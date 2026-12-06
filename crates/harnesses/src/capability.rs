@@ -21,24 +21,17 @@ use crate::{
 };
 use crate::{linked_delivery, shared_delivery};
 
-/// Native target rendering and receipt-constrained delivery Adapter.
 #[derive(Clone, Debug)]
 pub struct NativeHarnessTargetGateway {
     environment: HarnessEnvironment,
 }
 
 impl NativeHarnessTargetGateway {
-    /// Creates a target-delivery Adapter over the supplied Harness environment.
     #[must_use]
     pub const fn new(environment: HarnessEnvironment) -> Self {
         Self { environment }
     }
 
-    /// Plans a new Skill bundle composed for the participating Harnesses.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if policies conflict or the destination is unsafe.
     pub fn plan_shared_skill(
         &self,
         resource: &Resource,
@@ -50,11 +43,6 @@ impl NativeHarnessTargetGateway {
         crate::workflow::plan_shared_skill_install(resource, bundle, target, harnesses)
     }
 
-    /// Returns the committed shared physical files after revalidating the binding and plan.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the source binding, target content, or transaction cannot be verified.
     pub fn shared_delivery_files(
         &self,
         resource: &Resource,
@@ -65,11 +53,6 @@ impl NativeHarnessTargetGateway {
         shared_delivery::shared_delivery_files(&self.environment, resource, bundle, target, plan)
     }
 
-    /// Inspects a plan, resolving shared physical delivery through the binding when present.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the source binding, target content, or transaction cannot be verified.
     pub fn inspect_install_plan(
         &self,
         resource: &Resource,
@@ -98,11 +81,6 @@ impl NativeHarnessTargetGateway {
         }
     }
 
-    /// Inspects a plan's transaction journal, resolving shared physical delivery when present.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the source binding, target content, or transaction cannot be verified.
     pub fn inspect_install_recovery(
         &self,
         resource: &Resource,
@@ -129,11 +107,6 @@ impl NativeHarnessTargetGateway {
         }
     }
 
-    /// Resolves a reviewed transaction, resolving shared physical delivery when present.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the source binding, target content, or transaction cannot be verified.
     pub fn resolve_install_recovery(
         &self,
         resource: &Resource,
@@ -162,11 +135,6 @@ impl NativeHarnessTargetGateway {
         }
     }
 
-    /// Recovers one native transaction, including a physical shared source when discoverable.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the source binding, target content, or transaction cannot be verified.
     pub fn recover_install_transactions(
         &self,
         resource: &Resource,

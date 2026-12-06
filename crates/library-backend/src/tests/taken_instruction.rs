@@ -1,5 +1,5 @@
 //! A global instruction file taken by content Kitling did not write for an Instruction (Rule 3
-//! of `docs/instructions-scope-plan.md`): nothing is written automatically, the Resource detail
+//!): nothing is written automatically, the Resource detail
 //! names the Target, Keep excludes it, and Replace writes it while the old content stays
 //! recoverable.
 
@@ -49,9 +49,6 @@ impl Taken {
     }
 }
 
-/// "Project Conventions" is delivered to Codex (`~/.codex/AGENTS.md`); Claude Code's
-/// `~/.claude/CLAUDE.md` already holds the user's own notes. When `adopt_user_file`, those
-/// notes were adopted into the Library as their own Instruction first.
 fn taken_fixture(adopt_user_file: bool) -> Result<Taken, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
@@ -124,8 +121,6 @@ fn taken_fixture(adopt_user_file: bool) -> Result<Taken, Box<dyn Error>> {
     })
 }
 
-/// The Claude Code Target's plan names the taken file, automatic delivery would not apply it,
-/// and the detail shows the Target once; nothing is written.
 #[test]
 fn a_taken_global_instruction_file_is_named_in_the_detail_and_left_alone()
 -> Result<(), Box<dyn Error>> {
@@ -166,8 +161,6 @@ fn a_taken_global_instruction_file_is_named_in_the_detail_and_left_alone()
     Ok(())
 }
 
-/// Keep excludes the Target for this Instruction, so the detail no longer names it, and the
-/// user's file stays as it is.
 #[test]
 fn keep_excludes_the_taken_target() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
@@ -188,9 +181,6 @@ fn keep_excludes_the_taken_target() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Replace writes this Instruction to the taken file; the user's notes stay in the Library, in
-/// the capsule of the source they were adopted from, the head does not move, and the detail no
-/// longer names the Target.
 #[test]
 fn replace_writes_the_instruction_and_keeps_the_previous_content() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
@@ -254,9 +244,6 @@ fn replace_writes_the_instruction_and_keeps_the_previous_content() -> Result<(),
     Ok(())
 }
 
-/// A taken file the Library has not kept yet is saved as a saved copy of this Instruction before
-/// Replace overwrites it: Replace succeeds, the head stays unchanged with no `Restored` row, and
-/// the user's original notes are recoverable in Version history.
 #[test]
 fn replace_backs_up_an_unadopted_file_as_a_saved_copy_and_replaces_it() -> Result<(), Box<dyn Error>>
 {
@@ -364,9 +351,6 @@ fn replace_refuses_an_unreadable_file_without_overwriting() -> Result<(), Box<dy
     Ok(())
 }
 
-/// If an unadopted instruction file changes between backup and install, Replace stops without
-/// overwriting the newer bytes; if an interrupted Replace is retried after backup, it installs
-/// without duplicating the saved copy.
 #[test]
 fn replace_after_backup_is_race_and_crash_safe() -> Result<(), Box<dyn Error>> {
     // Race: file changes after backup is saved, before Install runs.
@@ -489,7 +473,6 @@ fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Resul
     Ok(())
 }
 
-/// Automatic delivery's link plan still refuses the taken file: only Replace gives it up.
 #[test]
 fn automatic_linked_delivery_leaves_the_taken_file_alone() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
@@ -529,8 +512,6 @@ fn automatic_linked_delivery_leaves_the_taken_file_alone() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// With the Codex copy delivered and in sync, Replace links Claude Code's `CLAUDE.md` to it, as
-/// automatic delivery would on a free path, and the user's notes stay in the Library.
 #[test]
 fn replace_links_to_the_delivered_codex_copy() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
@@ -575,10 +556,8 @@ fn replace_links_to_the_delivered_codex_copy() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Every file under a folder with its bytes.
 type FileContents = Vec<(std::path::PathBuf, Vec<u8>)>;
 
-/// Every file under `root` with its bytes, so a test can show nothing there was written.
 fn files_under(root: &std::path::Path) -> Result<FileContents, Box<dyn Error>> {
     let mut files = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -604,7 +583,6 @@ impl Taken {
 
 /// Codex reads a non-empty `AGENTS.override.md` instead of `AGENTS.md`, so the Instruction
 /// delivered there names the Codex Target; the detail read writes nothing in `~/.codex`
-/// (`docs/harness-copies-plan.md` section 1).
 #[test]
 fn a_non_empty_codex_override_is_named_in_the_detail() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(false)?;
@@ -627,7 +605,6 @@ fn a_non_empty_codex_override_is_named_in_the_detail() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// A missing, empty or blank override is not read by Codex, so nothing is named.
 #[test]
 fn a_missing_or_empty_codex_override_is_not_named() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(false)?;
@@ -646,7 +623,6 @@ fn a_missing_or_empty_codex_override_is_not_named() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// An Instruction no longer delivered to Codex is not shadowed there.
 #[test]
 fn a_codex_override_is_not_named_for_an_instruction_kept_out_of_codex() -> Result<(), Box<dyn Error>>
 {
@@ -663,12 +639,10 @@ fn a_codex_override_is_not_named_for_an_instruction_kept_out_of_codex() -> Resul
     Ok(())
 }
 
-/// How far an interrupted Replace got before the process died.
 #[derive(Clone, Copy, Debug)]
 enum ReplaceCrash {
     /// `CLAUDE.md` was moved to the plan's quarantine name; the link does not exist yet.
     BeforeLink,
-    /// The link exists; the quarantined file was not deleted yet.
     BeforeQuarantineDeleted,
 }
 
@@ -705,7 +679,6 @@ fn interrupt_replace(
     Ok(quarantine)
 }
 
-/// Opens the Library again, as the next launch does, and runs its startup refresh.
 fn reopen_and_refresh(taken: &Taken) -> Result<(), Box<dyn Error>> {
     let reopened = LibraryCoordinator::new(
         LibraryId::from_u128(1),

@@ -1,4 +1,4 @@
-//! The eval runs agents started in this host (docs/mcp-agent-ux-plan.md, 5.2).
+//! The eval runs agents started in this host.
 //!
 //! An agent starts a run over MCP and then asks how far it is, often from a new `kitling mcp`
 //! process: an MCP client may restart its server between calls. So the run lives here, in the
@@ -17,40 +17,26 @@ use std::time::Duration;
 
 use domain::eval_run::EvalRunId;
 use domain::harness::HarnessId;
-use domain::identifiers::{ResourceId, RevisionId};
+use domain::identifiers::RevisionId;
 use engine::operation::Actor;
 
 use crate::evals::{EvalRunEvent, EvalRunFailure, EvalRunFinished, EvalRunHandle};
 
-/// How many runs the registry keeps; past it, the oldest finished run is forgotten.
 pub const MAX_KEPT_RUNS: usize = 64;
 
-/// What a run's events said so far.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RunProgress {
-    /// Trials started, confirm trials included.
     pub trials_started: u64,
-    /// The trial started last: its number and total within its pass, and its harness.
     pub last: Option<(usize, usize, HarnessId)>,
-    /// How the run ended, once it has.
     pub finished: Option<Result<EvalRunFinished, EvalRunFailure>>,
-    /// When the progress last moved (started, a trial began, or it ended), in Unix
-    /// milliseconds.
     pub updated_at_ms: i64,
 }
 
-/// One agent-started run.
 pub struct AgentRun {
     pub run_id: EvalRunId,
-    pub resource_id: ResourceId,
-    /// The skill's slug.
     pub skill: String,
-    /// Who started it.
     pub actor: Actor,
-    /// The version under test, and the published version it is compared with (none when the
-    /// published version itself runs).
     pub versions: (RevisionId, Option<RevisionId>),
-    /// When this host started following the run, in Unix milliseconds.
     pub started_at_ms: i64,
     progress: Mutex<RunProgress>,
     moved: Condvar,
@@ -61,14 +47,11 @@ impl AgentRun {
         self.progress.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The progress now.
     #[must_use]
     pub fn progress(&self) -> RunProgress {
         self.lock().clone()
     }
 
-    /// Waits up to `timeout` for the run to finish or, with `after`, for more than `after`
-    /// trials to have started; then the progress. A zero timeout answers at once.
     #[must_use]
     pub fn wait(&self, timeout: Duration, after: Option<u64>) -> RunProgress {
         let still = |progress: &mut RunProgress| {
@@ -109,7 +92,6 @@ impl AgentRun {
     }
 }
 
-/// The time now, in Unix milliseconds.
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -118,15 +100,11 @@ fn now_ms() -> i64 {
         })
 }
 
-/// The kept runs by id, each with the order it was started in.
 type Kept = BTreeMap<EvalRunId, (u64, Arc<AgentRun>)>;
 
-/// Every agent-started run this host knows. Clones share the runs.
 #[derive(Clone, Default)]
 pub struct AgentRuns {
     runs: Arc<Mutex<Kept>>,
-    /// Insertion order, so the oldest finished run is forgotten first. Taken under the `runs`
-    /// lock, so orders follow insertion.
     next: Arc<AtomicU64>,
 }
 
@@ -138,14 +116,9 @@ impl AgentRuns {
     /// Keeps `handle`'s run as `actor`'s run of `skill` and follows its events on a thread of
     /// its own. `on_finished` runs on that thread when the run ends, before anyone waiting
     /// sees it finished, so what it records (the run's spend) is there by then.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error when the thread cannot start.
     pub fn follow(
         &self,
         handle: EvalRunHandle,
-        resource_id: ResourceId,
         skill: String,
         actor: Actor,
         versions: (RevisionId, Option<RevisionId>),
@@ -154,7 +127,6 @@ impl AgentRuns {
         let started_at_ms = now_ms();
         let run = Arc::new(AgentRun {
             run_id: handle.run_id.clone(),
-            resource_id,
             skill,
             actor,
             versions,
@@ -203,7 +175,6 @@ impl AgentRuns {
         Ok(run)
     }
 
-    /// The run `run_id`, when this host started it for an agent.
     #[must_use]
     pub fn get(&self, run_id: &EvalRunId) -> Option<Arc<AgentRun>> {
         self.runs().get(run_id).map(|(_, run)| Arc::clone(run))

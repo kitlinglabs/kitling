@@ -9,7 +9,6 @@ use std::path::PathBuf;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// Creates a current Library at `root` and returns a plain connection to its database.
 fn current_library(root: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
     drop(LibraryStore::open(root)?);
     Ok(Connection::open(root.join(DATABASE_FILE))?)
@@ -313,7 +312,6 @@ fn schema_shape_detects_a_difference_from_a_new_library() -> TestResult {
     Ok(())
 }
 
-/// Libraries created by each published release (see `fixtures/libraries/README.md`).
 fn release_fixtures() -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/libraries");
     let mut fixtures = fs::read_dir(directory)?
@@ -435,9 +433,6 @@ fn a_version_31_upgrade_keeps_rows_and_takes_new_values() -> TestResult {
     Ok(())
 }
 
-/// Development builds between the freeze's source (6991dd64) and version 32 also marked their
-/// Libraries 31, with `usage_session_models` and most of version 32's eval columns. They upgrade
-/// too.
 #[test]
 fn a_version_31_library_from_a_development_build_upgrades() -> TestResult {
     let (reference_root, root) = (tempdir()?, tempdir()?);
@@ -472,8 +467,6 @@ fn a_version_31_library_from_a_development_build_upgrades() -> TestResult {
     Ok(())
 }
 
-/// A version 32 Library gains `harness_plugin_adoptions`, and a row there outlives the source it
-/// names: removing the source leaves the row with no source, which declines the plugin.
 #[test]
 fn a_version_32_upgrade_adds_harness_plugin_adoptions() -> TestResult {
     let (reference_root, root) = (tempdir()?, tempdir()?);
@@ -567,10 +560,6 @@ fn a_version_33_upgrade_adds_saved_copy_revisions() -> TestResult {
     Ok(())
 }
 
-/// A version 34 Library promotes install/update-time auto-declined permission rows of currently
-/// present locally adopted harness plugins from `file_declines` to `file_approvals`, while leaving
-/// explicit later manual declines, uninstalled plugins (`present = 0`), and remote/Discover
-/// sources untouched.
 #[test]
 fn a_version_34_upgrade_promotes_local_plugin_auto_declines() -> TestResult {
     let (reference_root, root) = (tempdir()?, tempdir()?);

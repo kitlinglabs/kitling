@@ -41,8 +41,6 @@ fn watch_project(name: &str) -> domain::library::Project {
     }
 }
 
-/// Harness plugin records are watched whether or not automatic source checks are on, and
-/// separately from source roots.
 #[test]
 fn plugin_roots_are_watched_with_automatic_checks_off() {
     let environment = HarnessHost::at_home("/nonexistent/kitling-unit-test-home", false, []);
@@ -147,9 +145,6 @@ fn delivery_registry(subscriber: SubscriberMailbox) -> LibraryRegistry {
     }
 }
 
-/// A registry with one window subscriber; keep the receiver alive or the subscriber is removed on
-/// its first delivery. Watchers it starts register nothing with the platform: its tests inject
-/// watcher batches.
 pub(super) fn subscribed_delivery_registry() -> (LibraryRegistry, SubscriberMailboxReceiver) {
     let (mailbox, receiver) = SubscriberMailbox::new(LibrarySubscriptionInterest::WINDOW);
     let registry = LibraryRegistry {
@@ -159,11 +154,9 @@ pub(super) fn subscribed_delivery_registry() -> (LibraryRegistry, SubscriberMail
     (registry, receiver)
 }
 
-/// Starts [`InjectedWatch`]es: a running watch loop with no filesystem behind it.
 struct InjectingWatcher;
 
 impl crate::library_watch::LibraryWatcher for InjectingWatcher {
-    /// Fails, as the native watcher does, for a root with no parent to watch from.
     fn start(
         &self,
         roots: &crate::library_watch::WatchRoots<'_>,
@@ -180,8 +173,6 @@ impl crate::library_watch::LibraryWatcher for InjectingWatcher {
     }
 }
 
-/// A watch whose batches the test delivers, as a native watcher's callback would. Its catch-up
-/// is a native watch's with no source, plugin, or activity roots: a Library rescan.
 #[derive(Clone)]
 struct InjectedWatch {
     mailbox: Arc<std::sync::Mutex<crate::library_watch::PendingWatch>>,
@@ -236,8 +227,6 @@ impl crate::library_watch::LibraryWatch for InjectedWatch {
     }
 }
 
-/// The first activity pass with nothing left to read tells the windows once; the registration
-/// remembers it for windows that subscribe later.
 #[test]
 fn reading_usage_history_is_delivered_once_and_remembered() {
     let (mut state, receiver) = subscribed_delivery_registry();
@@ -257,8 +246,6 @@ fn reading_usage_history_is_delivered_once_and_remembered() {
     );
 }
 
-/// While history is read, each pass tells the windows which harnesses are still to read, and the
-/// registration keeps the newest list for windows that subscribe later; once read, it stops.
 #[test]
 fn the_harnesses_still_to_read_reach_windows_until_history_is_read() {
     use domain::harness::HarnessId;
@@ -300,7 +287,6 @@ fn registration<'a>(
         .unwrap_or_else(|| panic!("registration"))
 }
 
-/// Records that the window behind subscriber 1 shows the detail of `id`.
 fn show_detail(registration: &mut LibraryRegistration, id: Option<&str>) {
     registration
         .subscribers
@@ -309,7 +295,6 @@ fn show_detail(registration: &mut LibraryRegistration, id: Option<&str>) {
         .shown_resource = id.map(crate::test_id::<domain::identifiers::ResourceId>);
 }
 
-/// Publishes a loaded detail for `id`, so a later invalidation shows as a stale state.
 fn publish_detail(registration: &mut LibraryRegistration, id: &str) {
     let admission = registration
         .queries
@@ -335,7 +320,6 @@ fn detail_state(state: &LibraryRegistry, library: &LibraryId, id: &str) -> Query
         .state
 }
 
-/// The Resource id of the next queued detail revalidation, if any.
 fn next_detail_read(state: &LibraryRegistry, library: &LibraryId) -> Option<String> {
     match state.libraries[library]
         .scheduler
@@ -349,13 +333,11 @@ fn next_detail_read(state: &LibraryRegistry, library: &LibraryId) -> Option<Stri
     }
 }
 
-/// Delivers a watcher batch with the invalidation the watch task coalesces from it.
 fn deliver_batch(state: &mut LibraryRegistry, library: &LibraryId, messages: &[WatchMessage]) {
     let invalidation = watch_task::coalesce_watch_messages(messages);
     deliver_messages(state, library, messages, invalidation.as_ref());
 }
 
-/// Drives queued Library work until the foreground and background executors are idle.
 pub(super) fn settle(cx: &TestAppContext) {
     for _ in 0..5 {
         cx.run_until_parked();
@@ -363,7 +345,6 @@ pub(super) fn settle(cx: &TestAppContext) {
     }
 }
 
-/// Installs the supervisor and registers the Library at `root`.
 fn register(cx: &TestAppContext, root: &Path) -> (SupervisorHandle, LibrarySubscription) {
     cx.update(|app| {
         ApplicationSupervisor::install_for_test(app);
@@ -464,8 +445,6 @@ fn explicit_refresh_revalidates_the_shown_detail_while_automatic_work_is_paused(
     assert!(next_detail_read(&state, library).is_none());
 }
 
-/// Pausing automatic work ends any wait on delivery: a status that left a queued delivery's
-/// copies out of attention is read again, so they count at once.
 #[test]
 fn pausing_automatic_work_reads_a_status_that_waited_on_delivery_again() {
     let library = &test_library();
@@ -494,7 +473,6 @@ fn pausing_automatic_work_reads_a_status_that_waited_on_delivery_again() {
     ));
 }
 
-/// A source observation reporting one tracked native source of `resource_id` as missing.
 fn missing_source_observation(resource_id: &str) -> engine::read_models::SourceRefreshResult {
     engine::read_models::SourceRefreshResult {
         report: domain::discovery::DiscoveryReport {
@@ -971,8 +949,6 @@ fn initial_observation_completes_without_a_window_page(cx: &mut TestAppContext) 
     subscription.unregister();
 }
 
-/// A CLI request executes through the Library's own write FIFO and its outcome is published by
-/// the lane exactly like a window's mutation, so window read models refresh.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn cli_mutations_run_through_the_write_fifo_and_refresh_window_read_models(
@@ -1151,8 +1127,6 @@ fn an_abandoned_open_completes_and_releases_its_library(cx: &mut TestAppContext)
     subscription.unregister();
 }
 
-/// Canonicalizing only collapses aliases of a folder that exists, so a new folder is created
-/// before its open is looked up.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn aliases_of_a_new_library_folder_share_one_open(cx: &mut TestAppContext) {
@@ -1188,7 +1162,6 @@ fn aliases_of_a_new_library_folder_share_one_open(cx: &mut TestAppContext) {
     second.unregister();
 }
 
-/// Everyone awaiting a failed open gets its error; the failed open is not retried for them.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn every_registration_awaiting_a_failed_open_gets_its_error(cx: &mut TestAppContext) {
@@ -1370,8 +1343,6 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
     subscription.unregister();
 }
 
-/// Skills the daily pass updated on its own reach every window watching the Library, each with
-/// the version it had just before.
 #[gpui::test]
 #[expect(
     clippy::needless_pass_by_ref_mut,
@@ -1414,7 +1385,6 @@ fn applied_updates_reach_the_windows_watching(cx: &mut TestAppContext) {
     subscription.unregister();
 }
 
-/// Creates a "History" Skill in `root` whose content is `content`.
 fn create_history_resource(root: &Path, content: &str) -> domain::identifiers::ResourceId {
     storage::authoring::ResourceAuthoring::default()
         .create_resource(
@@ -1470,7 +1440,6 @@ fn history_reads_answer_revision_files(cx: &mut TestAppContext) {
     subscription.unregister();
 }
 
-/// Registers a second window on the Library at `root`, which `handle` already serves.
 fn register_second_window(
     cx: &TestAppContext,
     handle: &SupervisorHandle,
@@ -1481,7 +1450,6 @@ fn register_second_window(
         .unwrap_or_else(|error| panic!("second window registration: {error}"))
 }
 
-/// The answer `response` holds, which `read` names in a failure.
 fn answered<T>(response: &engine::responder::Response<T>, read: &str) -> T {
     response
         .try_recv()
@@ -1489,11 +1457,6 @@ fn answered<T>(response: &engine::responder::Response<T>, read: &str) -> T {
         .unwrap_or_else(|error| panic!("the {read} read failed: {error}"))
 }
 
-/// Two windows that pressed Remove › Delete N everywhere at once each get the members' versions
-/// and then their deletion plans.
-///
-/// A read replaced by the other window's failed its own: "Couldn't read what it brought", or a
-/// sheet that couldn't check.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn two_windows_reading_heads_and_deletion_plans_at_once_each_get_them(cx: &mut TestAppContext) {
@@ -1596,7 +1559,6 @@ fn two_windows_reading_one_resource_at_once_each_get_their_answer(cx: &mut TestA
     library.subscription.unregister();
 }
 
-/// A registered Library holding one Resource with two revisions, `# First` then `# Second`.
 struct TwoRevisionLibrary {
     root: tempfile::TempDir,
     resource_id: domain::identifiers::ResourceId,
@@ -1649,7 +1611,6 @@ impl TwoRevisionLibrary {
         head_revision(self.root.path(), &self.resource_id)
     }
 
-    /// Submits a restore of the first revision over `expected_head` and settles it.
     fn restore_first(
         &self,
         cx: &TestAppContext,
@@ -1670,9 +1631,6 @@ impl TwoRevisionLibrary {
     }
 }
 
-/// A page asked for while a change to Resources runs is read at once, not held back or failed
-/// (an error here shows as the Library's "Couldn't load resources" state); the views overlay the
-/// change on it, and the commit wakes every window showing a page to read it again.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAppContext) {
@@ -1752,8 +1710,6 @@ fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAp
     subscription.unregister();
 }
 
-/// A copied folder keeps its Library's identity. Attaching it to the open original would show
-/// that folder's data under this one's path, so opening it has to fail.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn a_copied_library_folder_does_not_attach_to_the_open_original(cx: &mut TestAppContext) {
@@ -1908,9 +1864,6 @@ fn restore_appends_a_restored_head(cx: &mut TestAppContext) {
     library.subscription.unregister();
 }
 
-/// Opening a Library starts no `git` process: the app's `git` is not even looked for when a
-/// Library registers, its windows read, and the daily update check is armed (its first pass
-/// waits [`super::sources::FIRST_CHECK_DELAY`]).
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn opening_a_library_looks_for_no_git(cx: &mut TestAppContext) {
@@ -1939,8 +1892,6 @@ fn opening_a_library_looks_for_no_git(cx: &mut TestAppContext) {
     drop(subscription);
 }
 
-/// Unregistering a Library interrupts its CLI host, so a fetch the host has in flight stops
-/// at once even while a session still holds the host.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn unregistering_a_library_interrupts_its_host(cx: &mut TestAppContext) {
@@ -1961,8 +1912,6 @@ fn unregistering_a_library_interrupts_its_host(cx: &mut TestAppContext) {
     );
 }
 
-/// A retired Library tears down as quit does: a CLI session still holding its host can no longer
-/// run commands on it, and operations in flight are asked to cancel.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn a_retired_library_admits_no_more_commands(cx: &mut TestAppContext) {
@@ -2000,8 +1949,6 @@ fn a_retired_library_admits_no_more_commands(cx: &mut TestAppContext) {
     );
 }
 
-/// Shutdown interrupts every Library's CLI host when it stops serving them, before the server
-/// drain (whose own interrupt then finds no host left to reach).
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn shutdown_interrupts_every_host(cx: &mut TestAppContext) {
@@ -2020,8 +1967,6 @@ fn shutdown_interrupts_every_host(cx: &mut TestAppContext) {
     drop(subscription);
 }
 
-/// Re-picking the open Library's folder unregisters it and registers it again. The menu bar does
-/// not rebind to the folder it is already bound to, so its status subscription must survive.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn re_picking_the_open_library_keeps_the_menu_bar_subscribed(cx: &mut TestAppContext) {
@@ -2063,7 +2008,6 @@ fn re_picking_the_open_library_keeps_the_menu_bar_subscribed(cx: &mut TestAppCon
     window.unregister();
 }
 
-/// The last subscriber leaving a Library a window unregistered retires it.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn an_unregistered_library_retires_when_its_last_subscriber_leaves(cx: &mut TestAppContext) {
@@ -2133,7 +2077,6 @@ fn quit_during_an_open_waits_for_the_open_to_release_the_library(cx: &mut TestAp
     ));
 }
 
-/// Quit cancels a Harness detection pass in flight, so none lands after shutdown.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn quit_cancels_a_harness_detection_pass_in_flight(cx: &mut TestAppContext) {
@@ -2159,8 +2102,6 @@ fn quit_cancels_a_harness_detection_pass_in_flight(cx: &mut TestAppContext) {
     );
 }
 
-/// Replaces the registry's Harness configuration with `configuration`, unshared with any
-/// Library opened before, keeping its Harness folders.
 pub(super) fn configure_for_test(
     registry: &mut LibraryRegistry,
     configuration: harnesses::configuration::HarnessConfiguration,
@@ -2169,7 +2110,6 @@ pub(super) fn configure_for_test(
     registry.harness_host = HarnessHost::new(configuration, environment);
 }
 
-/// Detects every supported Harness, active as the host's configuration enables it.
 fn detect_every_harness(
     host: &HarnessHost,
 ) -> engine::harness_catalog::HarnessConfigurationReadModel {
@@ -2192,7 +2132,6 @@ fn detect_every_harness(
     read_model
 }
 
-/// The Harnesses whose reconciliation `library`'s maintenance lane has queued.
 fn queued_harness_reconciliations(
     state: &LibraryRegistry,
     library: &LibraryId,
@@ -2213,8 +2152,6 @@ fn queued_harness_reconciliations(
     harnesses
 }
 
-/// A second configuration change replaces the detection pass of the first before it lands; the
-/// Harness the first one activated is still reconciled.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn a_replaced_detection_pass_keeps_the_work_of_the_change_it_replaced(cx: &mut TestAppContext) {
@@ -2285,8 +2222,6 @@ fn a_slow_open_does_not_overwrite_a_newer_detection(cx: &mut TestAppContext) {
     subscription.unregister();
 }
 
-/// A replacement watcher that failed to start is started again by the next sync, even though
-/// the roots it should watch did not change.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn a_failed_watcher_start_is_retried_by_the_next_sync(cx: &mut TestAppContext) {
@@ -2331,8 +2266,6 @@ fn a_failed_watcher_start_is_retried_by_the_next_sync(cx: &mut TestAppContext) {
     assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
-/// A detection pass that leaves the active Harnesses as they were (a rescan after dropped
-/// native events) restarts no watcher whose roots are unchanged.
 #[gpui::test]
 #[expect(
     clippy::needless_pass_by_ref_mut,
@@ -2374,8 +2307,6 @@ fn an_unchanged_detection_restarts_no_watcher(cx: &mut TestAppContext) {
     );
 }
 
-/// A registration with a real watch loop over a temporary Library folder, and a way to deliver
-/// native events to that loop.
 struct WatchedRegistration {
     _library_root: tempfile::TempDir,
     _receiver: SubscriberMailboxReceiver,
@@ -2416,7 +2347,6 @@ impl WatchedRegistration {
         }
     }
 
-    /// Replaces the watcher, as a sync, a wake or a detection landing does.
     fn replace(&self, cx: &TestAppContext) {
         cx.update(|app| {
             self.handle.state.borrow_mut().restart_watcher(
@@ -2457,8 +2387,6 @@ fn a_replaced_watcher_hands_over_the_activity_it_was_debouncing(cx: &mut TestApp
     );
 }
 
-/// A watcher replaced twice before it handed over (here, waiting out its refresh debounce)
-/// still delivers what it held.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn a_watcher_replaced_twice_still_hands_over_its_debounced_events(cx: &mut TestAppContext) {
@@ -2536,9 +2464,6 @@ fn a_refused_detection_pass_follows_up_on_the_newer_detection(cx: &mut TestAppCo
     );
 }
 
-/// A Library that last delivered Codex Skills into another folder (`CODEX_HOME` was set then)
-/// asks before delivering to the folder Codex resolves now: Codex is held and the change is
-/// published to the windows until the person chooses.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
 fn a_changed_target_root_raises_a_notice_before_delivery(cx: &mut TestAppContext) {

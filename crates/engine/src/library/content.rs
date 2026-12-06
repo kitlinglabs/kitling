@@ -2,7 +2,6 @@
 
 use domain::prompt_context::{ContextDocument, Prompt};
 
-/// A bounded, query-filtered page request for native Prompts or Context Collections.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentPageRequest {
     pub offset: usize,
@@ -11,10 +10,8 @@ pub struct ContentPageRequest {
 }
 
 impl ContentPageRequest {
-    /// The largest page any native content list returns.
     pub const MAX_LIMIT: usize = 512;
 
-    /// Creates a bounded request, clamping the page size to the engine limit.
     #[must_use]
     pub fn new(offset: usize, limit: usize, query: impl Into<String>) -> Self {
         Self {
@@ -25,7 +22,6 @@ impl ContentPageRequest {
     }
 }
 
-/// The digest and timestamp a Prompt or Context Document mutation expects to replace.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentPrecondition {
     pub digest: String,

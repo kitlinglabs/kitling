@@ -6,10 +6,11 @@ these numbers. Needs `gh auth login`. Takes a few minutes.
 
     python3 scripts/refresh-directory.py
 
-Three sources, each checked the same way:
+Four sources, each checked the same way:
 - The public skills.sh leaderboard page, for skills and their install counts. It is a web page, not
   an API, so a change to the site can break this script but not the app.
 - MAKERS, hand-kept below: what the "From the makers" sort lists.
+- LISTED, hand-kept below: repositories always listed, though not as makers.
 - GitHub search, for popular skill repositories and marketplaces with no install count. A repository
   must be about skills (see about_skills); one that only has a skill tucked inside stays out.
 
@@ -69,6 +70,10 @@ MAKERS = (
     "cursor/plugins",
     "huggingface/skills",
 )
+
+# Always listed, whatever search finds, but not under "From the makers". Each must be listable
+# the same way a maker's is.
+LISTED = ("janestreet/agent_skills",)
 
 # Never listed, whatever the numbers say: an owner's request, abuse, or a product that passes
 # about_skills but isn't a collection of skills. Lowercase.
@@ -344,21 +349,21 @@ def skills_from_leaderboard(today):
         return [found for found in pool.map(entry, rows) if found][:MAX_SKILLS]
 
 
-def from_makers(today):
+def hand_kept(today, names, maker):
     entries, missing = [], []
-    for full_name in MAKERS:
+    for full_name in names:
         repo = api(f"repos/{full_name}")
         tree = tree_of(repo) if listable(repo, today) else None
         if not repo or not listable(repo, today):
             missing.append(full_name)
         elif has_catalog(repo, tree):
-            entries.append(marketplace(repo, today, maker=True))
-        elif tree and (found := whole_repository(repo, tree, today, maker=True)):
+            entries.append(marketplace(repo, today, maker=maker))
+        elif tree and (found := whole_repository(repo, tree, today, maker=maker)):
             entries.append(found)
         else:
             missing.append(full_name)
     if missing:
-        sys.exit(f"these makers can't be listed: {', '.join(missing)}. Fix MAKERS, or the script.")
+        sys.exit(f"these can't be listed: {', '.join(missing)}. Fix MAKERS or LISTED, or the script.")
     return entries
 
 
@@ -416,8 +421,8 @@ def main():
     today = dt.date.today()
     skills = skills_from_leaderboard(today)
     print(f"skills: {len(skills)}")
-    makers = from_makers(today)
-    print(f"makers: {len(makers)}")
+    makers = hand_kept(today, MAKERS, maker=True) + hand_kept(today, LISTED, maker=False)
+    print(f"makers and listed: {len(makers)}")
     listed = {f"{entry['owner']}/{entry['repository']}".lower() for entry in skills + makers}
     others = from_search(today, listed)
     entries = skills + makers + others

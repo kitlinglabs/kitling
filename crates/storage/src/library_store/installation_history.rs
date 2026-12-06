@@ -12,11 +12,6 @@ use rusqlite::{Connection, Transaction, params};
 use std::collections::HashSet;
 
 impl LibraryStore {
-    /// The bounded installation history, newest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the history rows cannot be read or decoded.
     pub fn history(&self) -> Result<Vec<HistoryEntry>, LibraryError> {
         read_history(&self.connection)
     }
@@ -64,7 +59,6 @@ pub(super) fn read_history(connection: &Connection) -> Result<Vec<HistoryEntry>,
     .collect()
 }
 
-/// Appends `entry` as the newest entry and drops what falls past the cap.
 pub(super) fn append_history(
     transaction: &Transaction<'_>,
     entry: &HistoryEntry,

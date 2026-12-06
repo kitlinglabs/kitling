@@ -18,16 +18,12 @@ use crate::filesystem::confinement::{
 use crate::inventory::HarnessEnvironment;
 use crate::spec::UserPluginSpec;
 
-/// Largest manifest compared before rewriting it; Kitling's own is far smaller.
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 
-/// Whether `kind` installs into the plugin folder of `target`, per the Target's spec.
 fn installs_into_plugin(target: &HarnessTarget, kind: ResourceKind) -> bool {
     crate::spec::spec(target.harness).installs_into_plugin(target.scope, kind)
 }
 
-/// Whether a Target can take `kind` now: its install folder exists, or it is the plugin folder
-/// of a Target whose own root exists, which [`ensure`] creates before the first write.
 #[must_use]
 pub fn install_root_ready(target: &HarnessTarget, kind: ResourceKind) -> bool {
     target.install_root(kind).is_dir()
@@ -40,11 +36,6 @@ pub fn install_root_ready(target: &HarnessTarget, kind: ResourceKind) -> bool {
 /// `[user.plugin]`, an Instruction at the Target root) or the plugin root is unresolved.
 /// An existing manifest with the same bytes is left alone, so a delivery that changes nothing
 /// writes nothing.
-///
-/// # Errors
-///
-/// Returns an error when the plugin folder is outside the configuration root, a folder on the
-/// way is a link or a file, or the manifest cannot be written.
 pub fn ensure(
     environment: &HarnessEnvironment,
     target: &HarnessTarget,
@@ -76,10 +67,6 @@ pub fn ensure(
 ///
 /// A folder of that name must be absent, or already Kitling's plugin (its manifest is the one
 /// Kitling writes for that name).
-///
-/// # Errors
-///
-/// Returns the first problem found.
 pub fn check_plugin_name(
     environment: &HarnessEnvironment,
     name: &str,
@@ -103,8 +90,6 @@ pub fn check_plugin_name(
     Ok(())
 }
 
-/// Whether `folder` is a plugin folder Kitling wrote under `name`: a real folder whose manifest
-/// holds exactly the bytes Kitling writes for that name.
 fn is_kitlings(folder: &Path, manifest: &str, name: &str) -> bool {
     std::fs::symlink_metadata(folder).is_ok_and(|metadata| metadata.is_dir())
         && read_record(&folder.join(manifest), MAX_MANIFEST_BYTES)
@@ -113,8 +98,6 @@ fn is_kitlings(folder: &Path, manifest: &str, name: &str) -> bool {
             .is_some_and(|bytes| bytes == manifest_bytes(name))
 }
 
-/// The nearest ancestor of `path`, below `root`, that is a plugin folder Kitling wrote under its
-/// own folder name (the active plugin, or one used before a rename).
 fn kitling_folder_holding<'a>(
     plugin: &UserPluginSpec,
     root: &Path,
@@ -193,7 +176,6 @@ fn remove_empty_folders(folder: &Path) {
     }
 }
 
-/// Whether the only file below `folder` is `file` (and nothing is a link or other entry).
 fn folder_holds_only(folder: &Path, file: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return false;
@@ -224,11 +206,6 @@ fn write_manifest(config: &Path, manifest: &Path, plugin: &UserPluginSpec) -> Re
     Ok(())
 }
 
-/// The manifest Kitling writes: a name, a fixed version, and what the plugin is.
-///
-/// A struct keeps the keys in this order whatever `serde_json` features the build turns on
-/// (the desktop app's UI crates keep insertion order, other builds sort keys), so every build
-/// writes, and recognises as Kitling's, the same bytes.
 fn manifest_bytes(name: &str) -> Vec<u8> {
     #[derive(serde::Serialize)]
     struct Manifest<'a> {

@@ -1,5 +1,5 @@
 //! Reviews the edits made in harness folders to copies Kitling delivered of one Resource
-//! (docs/library-control-plan.md, Phase 5): each copy's edit as the Library would keep it, and
+//!: each copy's edit as the Library would keep it, and
 //! whether the edits are taken in on their own or which question each one asks.
 //!
 //! A copy's edit is read against the version its receipt delivered: the head or an earlier
@@ -27,10 +27,8 @@ use engine::target_application::DeliveryBundle;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// How many recent versions an edited copy's receipt is looked for in.
 const DELIVERED_VERSIONS_SEARCHED: usize = 20;
 
-/// One file's bytes and mode.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FileBytes {
     content: Vec<u8>,
@@ -38,32 +36,23 @@ struct FileBytes {
     media_type: String,
 }
 
-/// Files by their path in the Library (or, for a copy, the path the Library would keep).
 type Files = BTreeMap<String, FileBytes>;
 
-/// Why a reviewed edit to a delivered copy was not adopted into the Resource's head.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum EditHold {
-    /// Backed up into Version history and synced to Kitling's head automatically.
     AutoSync,
     /// Left untouched because the copy cannot be read, another Resource holds the same path, or
     /// it lives in an untrusted Project.
     Residual(TakenCopyReason),
 }
 
-/// What became of the edits to one Resource's copies.
 #[derive(Debug, Default)]
 pub(super) struct EditReview {
-    /// The edit to take in as the new head, and the copy it came from, when every copy that
-    /// can be taken in holds the same one.
     pub(super) adopt: Option<(InstallationReceipt, CopyFiles)>,
-    /// The copies whose edit did not adopt into the head, with whether they auto-sync or stay
-    /// untouched as a residual reason.
     pub(super) holds: Vec<(InstallationReceipt, EditHold)>,
 }
 
 impl EditReview {
-    /// Why `receipt` did not adopt into the head, if it was held.
     pub(super) fn hold(&self, receipt: &InstallationReceipt) -> Option<&EditHold> {
         self.holds
             .iter()
@@ -71,8 +60,6 @@ impl EditReview {
             .map(|(_, reason)| reason)
     }
 
-    /// The residual reason for `receipt` when automatic sync leaves it untouched
-    /// (`UntrustedProject`, `NameInUse`, or `Unreadable`).
     pub(super) fn residual_reason(
         &self,
         receipt: &InstallationReceipt,
@@ -84,15 +71,11 @@ impl EditReview {
     }
 }
 
-/// What the review knows of the Library besides the copies.
 pub(super) struct ReviewContext<'a> {
     pub(super) targets: &'a [HarnessTarget],
     pub(super) projects: &'a [Project],
-    /// The Projects this Mac trusts.
     pub(super) trusted: &'a BTreeSet<String>,
-    /// A Project that withholds the Resource until it is trusted.
     pub(super) withheld_by: Option<&'a str>,
-    /// One of the Resource's tracked copies is the user's own, so no edit is taken in alone.
     pub(super) own_copy: bool,
     /// Targets a harness plugin already provides the Resource to: an edit there is never taken
     /// in on its own.
@@ -100,7 +83,6 @@ pub(super) struct ReviewContext<'a> {
 }
 
 impl SqliteLibraryBackend {
-    /// Reviews the edited copies `receipts` of `resource` (its head as `context` reads it).
     pub(super) fn review_edits(
         &self,
         resource: &Resource,
@@ -205,9 +187,9 @@ impl SqliteLibraryBackend {
         }
         let path = Path::new(&receipt.artifact_root);
         let single_file = path.is_file();
-        // Check readability (D7) before `!agent_writes` and linked-alias/own-copy checks so an
+        // Check readability before `!agent_writes` and linked-alias/own-copy checks so an
         // unreadable copy with invalid frontmatter is never auto-synced and always surfaces as
-        // `Unreadable`, while untrusted projects above are rejected before any bytes are read (D6).
+        // `Unreadable`, while untrusted projects above are rejected before any bytes are read.
         let copy = read_copy(path, resource)
             .map_err(|why| EditHold::Residual(TakenCopyReason::Unreadable(why)))?;
         if !agent_writes {
@@ -219,8 +201,6 @@ impl SqliteLibraryBackend {
         self.edit_against_delivery(resource, receipt, target, &copy, single_file)
     }
 
-    /// `copy`'s edit against the version `receipt` delivered at `target`, merged with what the
-    /// head changed since.
     fn edit_against_delivery(
         &self,
         resource: &Resource,
@@ -240,7 +220,6 @@ impl SqliteLibraryBackend {
         Ok(copy_files(&merged))
     }
 
-    /// `(base, head, edit)` for `copy` against the version `receipt` delivered at `target`.
     fn edit_from_delivery(
         &self,
         resource: &Resource,
@@ -275,8 +254,6 @@ impl SqliteLibraryBackend {
         Some((base, head, edit))
     }
 
-    /// The head as Library files and as delivery rendered it at `target`, when `receipt`
-    /// recorded exactly that render.
     fn delivered_head(
         &self,
         resource: &Resource,
@@ -294,9 +271,6 @@ impl SqliteLibraryBackend {
             .map(|rendered| (head.clone(), rendered))
     }
 
-    /// An earlier version `receipt` delivered, and its files as delivered: one whose files the
-    /// receipt recorded verbatim, or whose render for `target` (with the harness's own keys,
-    /// such as invocation fields) is what the receipt recorded.
     fn delivered_version(
         &self,
         resource: &Resource,
@@ -402,8 +376,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// `delivery` rendered for `target`, each file by its path in the copy and in the Library
-/// (`library` holds the version's Library files).
 fn render_at(
     delivery: &DeliveryBundle,
     target: &HarnessTarget,
@@ -437,15 +409,12 @@ fn render_at(
     })
 }
 
-/// The files delivery wrote: each by its path in the copy, its path in the Library, and its
-/// bytes.
 #[derive(Clone, Debug)]
 struct Rendered {
     files: Vec<(String, String, FileBytes)>,
 }
 
 impl Rendered {
-    /// Whether `receipt` recorded exactly these files.
     fn recorded_by(&self, receipt: &InstallationReceipt) -> bool {
         receipt.files.len() == self.files.len()
             && receipt.files.iter().all(|delivered| {
@@ -474,8 +443,6 @@ fn read_copy(path: &Path, resource: &Resource) -> Result<Files, String> {
     copy_files_from_discovery(&files, path.is_file(), resource)
 }
 
-/// Validates that raw copy files already read from disk are readable (valid UTF-8 and valid
-/// Markdown frontmatter) before automatic sync saves and overwrites them (D7).
 pub(super) fn check_copy_readable(
     files: &[DiscoveryFile],
     single_file: bool,
@@ -533,8 +500,6 @@ pub(super) fn is_noise(relative: &str) -> bool {
     })
 }
 
-/// Whether the copy at `path` differs from what `receipt` recorded only by leftovers and line
-/// endings: no edit at all.
 pub(super) fn only_noise_changed(path: &Path, receipt: &InstallationReceipt) -> bool {
     let Ok(files) = harnesses::folder_import::read_copy(path) else {
         return false;
@@ -556,7 +521,6 @@ pub(super) fn only_noise_changed(path: &Path, receipt: &InstallationReceipt) -> 
         })
 }
 
-/// `content` with every `\r\n` read as `\n`.
 fn without_carriage_returns(content: &[u8]) -> Vec<u8> {
     let mut plain = Vec::with_capacity(content.len());
     let mut bytes = content.iter().peekable();
@@ -569,15 +533,12 @@ fn without_carriage_returns(content: &[u8]) -> Vec<u8> {
     plain
 }
 
-/// Whether two files hold the same text apart from line endings, and the same mode.
 fn same_file(left: &FileBytes, right: &FileBytes) -> bool {
     left.executable == right.executable
         && (left.content == right.content
             || without_carriage_returns(&left.content) == without_carriage_returns(&right.content))
 }
 
-/// `copy` with its files at the paths the Library keeps them: a delivered file at its Library
-/// path, anything the copy added where it is.
 fn copy_in_library_paths(
     copy: &Files,
     rendered: &Rendered,
@@ -646,8 +607,6 @@ fn edit_of(base: &Files, rendered: &Rendered, copy: &Files, entrypoint: &str) ->
     Some(edit)
 }
 
-/// The `---` frontmatter of a Markdown file as top-level entries (a key's line and the lines
-/// that continue it), and its body exactly as written.
 fn split_frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
     let rest = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Some(after_open) = rest
@@ -675,9 +634,6 @@ fn split_frontmatter(text: &str) -> (Vec<(String, String)>, &str) {
     (Vec::new(), text)
 }
 
-/// `library` with what `copy` changed from `rendered` taken in: each frontmatter key the copy
-/// added, changed or removed, and the body when the copy changed it. Keys the render left out
-/// (a Codex prompt's description) are kept.
 fn merge_frontmatter(library: &str, rendered: &str, copy: &str) -> String {
     let (mut fields, library_body) = split_frontmatter(library);
     let (rendered_fields, rendered_body) = split_frontmatter(rendered);
@@ -738,8 +694,6 @@ fn merge_frontmatter(library: &str, rendered: &str, copy: &str) -> String {
     merged
 }
 
-/// `edit` (made to `base`) merged with what `head` changed from `base`, file by file. The paths
-/// both changed when they conflict.
 fn merge_with_head(base: &Files, head: &Files, edit: &Files) -> Result<Files, Vec<String>> {
     let manifest = |files: &Files| {
         files
@@ -796,7 +750,6 @@ fn resource_file(path: &str, file: &FileBytes) -> ResourceFile {
     }
 }
 
-/// `files` as a copy's files the Library records.
 fn copy_files(files: &Files) -> CopyFiles {
     let files = files
         .iter()
@@ -822,8 +775,6 @@ fn copy_files(files: &Files) -> CopyFiles {
 mod tests {
     use super::*;
 
-    /// A Codex prompt holds only the body: an edit to it takes the body and keeps the
-    /// Library's description and every other key.
     #[test]
     fn a_lossy_render_keeps_what_it_left_out() {
         let library = "---\ndescription: Review a change\nargument-hint: <pr>\n---\n\nReview it.\n";
@@ -833,7 +784,6 @@ mod tests {
         );
     }
 
-    /// A key the copy changed, added or removed is taken; the body the copy left is kept.
     #[test]
     fn changed_keys_are_taken_and_an_unchanged_body_kept() {
         let library = "---\nname: review\ndescription: Old\nextra: kept\n---\n\nBody.\n";

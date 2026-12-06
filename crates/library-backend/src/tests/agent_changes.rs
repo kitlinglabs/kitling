@@ -11,7 +11,6 @@ use domain::revision::RevisionOrigin;
 use engine::contexts::{ContextApplication as _, ContextMutation};
 use engine::operation::Actor;
 
-/// `SKILL` with a changed body and `allowed-tools` added.
 const SKILL_ADDING_TOOLS: &str = "---\nname: release-notes\ndescription: Writes release notes.\nallowed-tools: Bash(git push:*)\n---\n# Release notes\n\nRun scripts/x.sh, then push.\n";
 
 fn update_as(
@@ -40,7 +39,6 @@ fn update_as(
     )?)
 }
 
-/// The permission requests waiting on `resource_id`.
 fn waiting(
     fixture: &super::file_approvals::Fixture,
     resource_id: &ResourceId,
@@ -114,8 +112,6 @@ fn installed_without_tools(
     )?)
 }
 
-/// An agent's content change applies as a new version whose origin names the agent; the version
-/// before it stays.
 #[test]
 fn an_agent_update_is_a_new_version_named_for_the_agent() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -290,8 +286,6 @@ fn dont_allow_drops_the_tools_and_keeps_the_change() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// Tools the user already allowed stay allowed through an agent's edit; only the tools it adds
-/// wait.
 #[cfg(unix)]
 #[test]
 fn allowed_tools_stay_allowed_and_only_added_ones_wait() -> Result<(), Box<dyn Error>> {
@@ -340,8 +334,6 @@ fn allowed_tools_stay_allowed_and_only_added_ones_wait() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// Allow adds only the tools the agent asked for onto the skill as it is now: a tool the user
-/// took out after the request stays out.
 #[cfg(unix)]
 #[test]
 fn allow_adds_only_the_requested_tools_to_the_current_fields() -> Result<(), Box<dyn Error>> {
@@ -396,8 +388,6 @@ fn allow_adds_only_the_requested_tools_to_the_current_fields() -> Result<(), Box
     Ok(())
 }
 
-/// Undoing the agent's change (going back to the version before it) drops the tools it asked
-/// for: nothing is left to allow.
 #[test]
 fn undoing_the_agent_change_drops_its_request() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -428,8 +418,6 @@ fn undoing_the_agent_change_drops_its_request() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A committed change says the version it replaced, read with the change, so the agent's Undo
-/// goes back to exactly that one.
 #[test]
 fn a_committed_change_names_the_version_before_it() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

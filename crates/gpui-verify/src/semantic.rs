@@ -18,11 +18,6 @@ use gpui::{Bounds, TestAppContext, VisualTestContext, WindowBounds, WindowOption
 /// the data template (as `--data-dir` gives the runner), so what one scenario writes into
 /// either never reaches the next. Capture `pristine`, then call [`VerifyApp::prepare`] once on
 /// `cx`, before the first scenario.
-///
-/// # Errors
-///
-/// Fails when `HOME` cannot be restored, the data cannot be copied, the window cannot open or
-/// be entered, or a hook fails.
 pub fn run_scenario<A: VerifyApp>(
     scenario: &Scenario<A::Route, A::Seed, A::Fault>,
     pristine: &Pristine,

@@ -25,7 +25,6 @@ pub(crate) struct ResourceRouteView {
     library_route: Entity<LibraryRoute>,
     selection: Entity<Selection>,
     collection: Entity<ResourceCollectionView>,
-    /// The detail pane, which the route builds when a selection first opens the inspector.
     detail: Option<Entity<ResourceDetailView>>,
     _subscriptions: Vec<Subscription>,
 }

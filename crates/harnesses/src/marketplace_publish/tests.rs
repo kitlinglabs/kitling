@@ -30,7 +30,6 @@ fn write(path: &Path, content: &str) -> TestResult {
     Ok(())
 }
 
-/// Every file under `root` (`.git` left out), relative, with its bytes.
 fn tree(root: &Path) -> Outcome<BTreeMap<String, Vec<u8>>> {
     fn walk(root: &Path, folder: &Path, files: &mut BTreeMap<String, Vec<u8>>) -> TestResult {
         for entry in fs::read_dir(folder)? {
@@ -57,7 +56,6 @@ fn paths(tree: &BTreeMap<String, Vec<u8>>) -> Vec<&str> {
     tree.keys().map(String::as_str).collect()
 }
 
-/// A folder named `team-plugins` holding an empty `.git`, as a fresh clone looks to Kitling.
 fn clone() -> Outcome<(tempfile::TempDir, PathBuf)> {
     let parent = tempfile::tempdir()?;
     let root = parent.path().join("team-plugins");
@@ -65,7 +63,6 @@ fn clone() -> Outcome<(tempfile::TempDir, PathBuf)> {
     Ok((parent, root))
 }
 
-/// A new bundle in `root`, applied.
 fn bundle(root: &Path) -> TestResult {
     apply(&create_bundle(root, "team-plugins", "Team")?)?;
     Ok(())
@@ -824,7 +821,6 @@ fn only_an_empty_folder_or_a_skills_only_repository_may_become_a_marketplace() -
     Ok(())
 }
 
-/// Runs `git` in `repository` with a fixed identity, failing when it does not succeed.
 fn git(repository: &Path, args: &[&str]) -> TestResult {
     let status = std::process::Command::new("git")
         .args([

@@ -1,4 +1,4 @@
-//! The Report a problem sheet (docs/library-control-plan.md, Phase 7; wireframe L10).
+//! The Report a problem sheet.
 //!
 //! A quiet pill naming what it was opened from (a crash or an error toast; none from Help), one
 //! optional description, then everything that goes with it: the diagnostics, collapsed to one
@@ -36,20 +36,15 @@ use super::help_presenters::{
 };
 use super::whats_new::VERSION;
 
-/// The sheet's width.
 const SHEET_WIDTH: f32 = 560.;
 
-/// What the sheet was opened from, when not from Help: a toast about something that went wrong.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ReportTrigger {
-    /// Kitling quit unexpectedly last time: the report reads that session's log lines.
     UnexpectedQuit(UncleanExit),
-    /// A delivery choice that changed nothing.
     DeliveryError,
 }
 
 impl ReportTrigger {
-    /// The pill atop the sheet.
     #[must_use]
     pub(crate) const fn label(&self) -> &'static str {
         match self {
@@ -58,7 +53,6 @@ impl ReportTrigger {
         }
     }
 
-    /// The session whose log lines the report reads; the latest when `None`.
     fn session(&self) -> Option<String> {
         match self {
             Self::UnexpectedQuit(exit) => Some(exit.session_id.clone()),
@@ -67,39 +61,31 @@ impl ReportTrigger {
     }
 }
 
-/// Which of the sheet's collapsed blocks are open.
 #[derive(Clone, Copy, Debug, Default)]
 struct Expanded {
     diagnostics: bool,
     logs: bool,
 }
 
-/// What the logs gave the report, read off the foreground.
 struct LogRead {
-    /// Readable and redacted.
     lines: Vec<String>,
     last_error: Option<String>,
     macos: Option<String>,
 }
 
-/// The sheet's description, what goes with it, and the log lines' state.
 pub(crate) struct ReportProblemSheet {
     description: Entity<TextareaState>,
     trigger: Option<ReportTrigger>,
     diagnostics: Diagnostics,
-    /// `None` while the logs are read.
     log_lines: Option<Vec<String>>,
     include_logs: bool,
     shown: Expanded,
-    /// Copy report put the report as it is now on the clipboard; a change to it clears this.
     copied: bool,
     _read: Task<()>,
     _description_changed: gpui::Subscription,
 }
 
 impl ReportProblemSheet {
-    /// The sheet for this Library's `status`, opened from `trigger` (an unexpected quit reports
-    /// that session, with its log lines).
     pub(crate) fn new(
         status: Option<&LibraryStatusReadModel>,
         trigger: Option<ReportTrigger>,
@@ -154,7 +140,6 @@ impl ReportProblemSheet {
         }
     }
 
-    /// The diagnostics block, as shown and sent.
     pub(crate) fn diagnostics_lines(&self) -> Vec<String> {
         diagnostics_lines(&self.diagnostics)
     }
@@ -163,8 +148,6 @@ impl ReportProblemSheet {
         self.description.read(cx).value().to_string()
     }
 
-    /// The report as it is sent: the description, the diagnostics and, when included, the
-    /// log lines.
     pub(crate) fn report(&self, cx: &App) -> String {
         let log_lines = self.log_lines.as_deref().filter(|_| self.include_logs);
         report_text(
@@ -174,7 +157,6 @@ impl ReportProblemSheet {
         )
     }
 
-    /// The collapsed diagnostics row: what goes with the report, in one line.
     pub(crate) fn diagnostics_summary(&self) -> String {
         let log_lines = self
             .include_logs
@@ -182,15 +164,12 @@ impl ReportProblemSheet {
         diagnostics_summary(&self.diagnostics, log_lines)
     }
 
-    /// Copy report: the report to the clipboard, to send privately; the button says Copied.
     fn copy(&mut self, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(self.report(cx)));
         self.copied = true;
         cx.notify();
     }
 
-    /// Open GitHub issue: the prefilled new-issue page, the report first on the clipboard when
-    /// it is too long for the link.
     fn open_issue(&self, window: &mut Window, cx: &mut Context<Self>) {
         let link = issue_link(&issue_title(&self.description_text(cx)), &self.report(cx));
         if let Some(text) = &link.clipboard {
@@ -210,7 +189,6 @@ impl ReportProblemSheet {
         }
     }
 
-    /// The footer: Copy report (Copied once it has), then Cancel and Open GitHub issue.
     pub(crate) fn footer(sheet: &Entity<Self>, cx: &App) -> AnyElement {
         let copied = sheet.read(cx).copied;
         let copy = sheet.clone();
@@ -243,14 +221,12 @@ impl ReportProblemSheet {
             .into_any_element()
     }
 
-    /// `lines` in the mono font on the muted panel, as one group named `label`.
     fn mono_block(id: &'static str, label: &'static str, lines: &[String], cx: &App) -> AnyElement {
         Self::mono_panel(cx)
             .child(Self::mono_lines(id, label, lines, cx))
             .into_any_element()
     }
 
-    /// The muted panel a mono block sits on.
     fn mono_panel(cx: &App) -> gpui::Div {
         div()
             .w_full()
@@ -347,7 +323,6 @@ impl ReportProblemSheet {
     }
 }
 
-/// The quiet pill that says what the sheet was opened from.
 fn trigger_pill(trigger: &ReportTrigger, cx: &App) -> AnyElement {
     let label = trigger.label();
     h_flex()
@@ -373,8 +348,6 @@ fn trigger_pill(trigger: &ReportTrigger, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// What a report says about this Mac and Library before the logs are read: versions, counts
-/// and the harnesses that get the Library (with the version a probe observed, when one did).
 fn diagnostics(status: Option<&LibraryStatusReadModel>, cx: &App) -> Diagnostics {
     let active = cx
         .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
@@ -495,8 +468,6 @@ impl gpui::Render for ReportProblemSheet {
     }
 }
 
-/// Opens the sheet over `window` for the Library whose status is `status`, opened from
-/// `trigger` (`None`: from Help).
 pub(crate) fn open(
     status: Option<&LibraryStatusReadModel>,
     trigger: Option<ReportTrigger>,

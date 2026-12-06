@@ -14,35 +14,25 @@ use harnesses::session_folders::{
     DEFAULT_SESSION_WINDOW, SessionFolderLimits, recent_session_folders,
 };
 
-/// Most suggestions offered at once: a few is a hint, more would be a list to work through.
 pub const MAX_SUGGESTIONS: usize = 3;
 
-/// One repository offered as a Project.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectSuggestion {
-    /// The repository's main checkout, canonical.
     pub path: PathBuf,
-    /// The folder's name, as the Project would be named.
     pub name: String,
-    /// When an agent last ran a session there.
     pub last_used: SystemTime,
 }
 
-/// A folder from the history, mapped to the repository it belongs to and made canonical.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SuggestionCandidate {
     pub root: PathBuf,
     pub last_used: SystemTime,
 }
 
-/// What the suggestions leave out, every path canonical.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SuggestionExclusions {
-    /// The home folder: running an agent there says nothing about a repository.
     pub home: Option<PathBuf>,
-    /// The Projects already in the Library.
     pub projects: Vec<PathBuf>,
-    /// The folders the user asked not to be suggested again.
     pub dismissed: Vec<PathBuf>,
     /// Scratch locations (temporary and app-data folders): agents work in throwaway clones and
     /// test repositories there, never in a Project, so nothing under them is suggested.
@@ -286,8 +276,6 @@ mod tests {
         }
     }
 
-    /// A folder is suggested as its repository; a folder outside any repository, or one that
-    /// no longer exists, not at all.
     #[test]
     fn folders_resolve_to_their_repository() -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
@@ -307,8 +295,6 @@ mod tests {
         Ok(())
     }
 
-    /// Temporary and app-data folders hold agents' scratch work, repositories included
-    /// (throwaway clones, test fixtures): nothing under them is suggested.
     #[test]
     fn nothing_under_a_scratch_location_is_suggested() {
         let exclusions = SuggestionExclusions {
@@ -333,8 +319,6 @@ mod tests {
         }
     }
 
-    /// A home inside a temporary folder (a sandbox's or a test's) keeps that folder suggestible;
-    /// a real home leaves every temporary folder and its own `Library` out.
     #[test]
     fn scratch_locations_never_hold_the_home_folder() -> Result<(), Box<dyn std::error::Error>> {
         let sandbox = tempfile::tempdir()?;
@@ -351,8 +335,6 @@ mod tests {
         Ok(())
     }
 
-    /// End to end over a scratch home: a Claude Code session in a repository's subfolder is
-    /// suggested as the repository until it is added or dismissed.
     #[test]
     fn a_session_in_a_repository_is_suggested_until_added_or_dismissed()
     -> Result<(), Box<dyn std::error::Error>> {

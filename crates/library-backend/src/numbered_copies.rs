@@ -1,7 +1,7 @@
 //! Copies an older Kitling made by mistake: byte-equal `impact-2`, `impact-3` folders beside a
 //! Skill's own `impact` folder, adopted as extra sources of that one Skill and delivered into
 //! since. A one-time review lists them; the person removes them or keeps them, and the decision
-//! is recorded so the review never runs again (docs/native-release-test-plan.md, D4).
+//! is recorded so the review never runs again.
 
 use std::path::Path;
 
@@ -13,7 +13,6 @@ use engine::{
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 
-/// Whether `folder` is `<slug>-<n>` for a positive number `n`.
 fn is_numbered_folder(folder: &str, slug: &str) -> bool {
     folder
         .strip_prefix(slug)
@@ -25,7 +24,6 @@ fn is_numbered_folder(folder: &str, slug: &str) -> bool {
         })
 }
 
-/// The `name` a Skill's `SKILL.md` (`entrypoint`) frontmatter gives it.
 fn frontmatter_name(entrypoint: &str) -> Option<String> {
     let (header, _) = domain::skill_frontmatter::split_skill_frontmatter(entrypoint)?;
     header.iter().find_map(|line| {
@@ -80,8 +78,6 @@ fn numbered_copy_sources<'a>(resource: &'a Resource, entrypoint: &str) -> Vec<&'
 }
 
 impl SqliteLibraryBackend {
-    /// Every `(Resource, copy)` made by mistake, whether or not the review was decided. Only a
-    /// Skill with a numbered source folder has its `SKILL.md` read.
     fn numbered_copies(
         &self,
     ) -> Result<Vec<(Resource, NativeSourceRef)>, SqliteLibraryBackendError> {
@@ -106,7 +102,6 @@ impl SqliteLibraryBackend {
         Ok(copies)
     }
 
-    /// The copies the one-time review lists; none once the person decided.
     pub(super) fn numbered_copy_review(
         &self,
         operation: &OperationContext,
@@ -132,8 +127,6 @@ impl SqliteLibraryBackend {
         Ok(OperationResult::Completed(copies))
     }
 
-    /// Removes the listed copies when `remove`, each through a reviewed availability removal
-    /// that leaves a copy changed since alone, then records the decision either way.
     pub(super) fn resolve_numbered_copy_review(
         &mut self,
         library: &LibraryId,

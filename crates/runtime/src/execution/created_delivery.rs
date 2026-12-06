@@ -24,9 +24,7 @@ enum LinkedDelivery {
     Unavailable,
 }
 
-/// Delivers a newly created Resource to every eligible active Harness, updating `read_model`
-/// with each install's committed state.
-pub(crate) fn deliver_created_resource(
+pub fn deliver_created_resource(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resource_id: &ResourceId,
     read_model: &mut LibraryStatusReadModel,

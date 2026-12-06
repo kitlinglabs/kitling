@@ -13,7 +13,6 @@ use crate::routes::settings::help_presenters::{
     COPIED_REPORT, COPY_REPORT, DELIVERY_ERROR, PREVIEW_DIAGNOSTICS, issue_link,
 };
 
-/// Logs with fixed lines, recording which session each read asked for.
 struct FakeHelp {
     lines: Vec<String>,
     sessions: Mutex<Vec<Option<String>>>,
@@ -45,7 +44,6 @@ impl HelpFiles for FakeHelp {
 
 const WARNING: &str = r#"{"timestamp":"2026-11-30T10:00:00Z","level":"WARN","fields":{"message":"failed to read","error":"permission denied at /Users/sam/.codex","token":"t0p-s3cret"},"target":"kitling"}"#;
 
-/// The app's window under a `Root` with `help` and a browser that records what it opens.
 fn window(
     help: Arc<FakeHelp>,
     cx: &mut TestAppContext,
@@ -81,8 +79,6 @@ fn open_sheet(
     sheet
 }
 
-/// What goes with the report is redacted, shown, and sent: the last problem names `~`, the
-/// log lines read as text without the token, and they go only while included.
 #[gpui::test]
 fn the_report_carries_redacted_logs_only_while_included(cx: &mut TestAppContext) {
     let help = Arc::new(FakeHelp {
@@ -116,8 +112,6 @@ fn the_report_carries_redacted_logs_only_while_included(cx: &mut TestAppContext)
     assert!(!report.contains("log lines"), "{report}");
 }
 
-/// Report problem on the unexpected-quit toast reads that session's lines; Report from About
-/// reads the latest.
 #[gpui::test]
 fn a_crash_report_reads_that_sessions_lines(cx: &mut TestAppContext) {
     let help = Arc::new(FakeHelp {
@@ -141,8 +135,6 @@ fn a_crash_report_reads_that_sessions_lines(cx: &mut TestAppContext) {
     );
 }
 
-/// Open GitHub issue opens the prefilled link in the browser and closes the sheet; a report too
-/// long for a link is on the clipboard and the issue says to paste it.
 #[gpui::test]
 fn a_long_report_opens_an_issue_that_says_to_paste_it(cx: &mut TestAppContext) {
     let long_line = format!(
@@ -178,7 +170,6 @@ fn a_long_report_opens_an_issue_that_says_to_paste_it(cx: &mut TestAppContext) {
     );
 }
 
-/// The labels the sheet and its footer draw, in order.
 fn labels(cx: &mut VisualTestContext) -> Vec<String> {
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -204,7 +195,6 @@ fn click(label: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The pill names what the sheet was opened from; from Help there is none.
 #[gpui::test]
 fn the_pill_names_what_happened_only_when_opened_from_a_toast(cx: &mut TestAppContext) {
     let help = Arc::new(FakeHelp {
@@ -219,7 +209,6 @@ fn the_pill_names_what_happened_only_when_opened_from_a_toast(cx: &mut TestAppCo
     assert!(labels(cx).iter().any(|label| label == DELIVERY_ERROR));
 }
 
-/// The diagnostics are one row until Preview shows every line.
 #[gpui::test]
 fn the_diagnostics_are_one_row_until_previewed(cx: &mut TestAppContext) {
     let help = Arc::new(FakeHelp {
@@ -247,7 +236,6 @@ fn the_diagnostics_are_one_row_until_previewed(cx: &mut TestAppContext) {
     assert!(labels(cx).contains(&first), "previewed");
 }
 
-/// Copy report puts the report on the clipboard and says Copied until the report changes.
 #[gpui::test]
 fn copy_report_says_copied_until_the_report_changes(cx: &mut TestAppContext) {
     let help = Arc::new(FakeHelp {

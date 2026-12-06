@@ -7,13 +7,9 @@
 
 use crate::approval_link::SCHEME;
 
-/// The host every Discover link uses.
 const HOST: &str = "discover";
-/// The longest segment a link carries: GitHub's owner and repository names are shorter, and a
-/// skill's folder name is kept to the same bound.
 const MAX_SEGMENT_LEN: usize = 100;
 
-/// One directory entry a link opens: a repository, or a skill inside one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DiscoverLink {
     owner: String,
@@ -21,26 +17,17 @@ pub struct DiscoverLink {
     skill: Option<String>,
 }
 
-/// Why a URL is not a Discover link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum DiscoverLinkError {
-    /// The URL is not a `kitling://` URL.
     #[error("not a kitling:// link")]
     NotKitling,
-    /// A `kitling://` URL that names something other than Discover.
     #[error("not a kitling://discover/ link")]
     NotDiscover,
-    /// A Discover link without two or three plain segments.
     #[error("the discover link's path is malformed")]
     Malformed,
 }
 
 impl DiscoverLink {
-    /// A link to a repository's page, or to `skill` inside it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DiscoverLinkError::Malformed`] when a name is not one plain segment.
     pub fn new(
         owner: &str,
         repository: &str,
@@ -70,13 +57,11 @@ impl DiscoverLink {
         &self.repository
     }
 
-    /// The skill inside the repository, when the link names one.
     #[must_use]
     pub fn skill(&self) -> Option<&str> {
         self.skill.as_deref()
     }
 
-    /// The link: `kitling://discover/<owner>/<repository>[/<skill>]`.
     #[must_use]
     pub fn url(&self) -> String {
         let repository = format!("{SCHEME}://{HOST}/{}/{}", self.owner, self.repository);
@@ -89,10 +74,6 @@ impl DiscoverLink {
     /// Reads a link. Only the scheme is case-insensitive; names keep their case for display and
     /// are matched against the directory without it. Nothing is percent-decoded, and a query, a
     /// fragment, an empty segment, or a fourth segment is refused rather than ignored.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DiscoverLinkError`] for any URL that is not exactly a Discover link.
     pub fn parse(url: &str) -> Result<Self, DiscoverLinkError> {
         let rest = url
             .split_once("://")

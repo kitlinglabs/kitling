@@ -50,7 +50,6 @@ impl ErrorState {
         self
     }
 
-    /// The alert's name: the title, then the description when there is one.
     fn label(&self) -> SharedString {
         if self.description.is_empty() {
             self.title.clone()

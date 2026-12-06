@@ -94,11 +94,6 @@ pub(crate) fn adopted_input(
     })
 }
 
-/// The Harness whose Kitling plugin folder holds every copy of the Skill `candidate`, which
-/// adoption then checks against that Harness's delivery of a same-named Command
-/// ([`AdoptedResourceInput::delivered_command_harness`]). Other Harnesses read that folder too
-/// (Cursor reads Claude Code's), so the Harness is the one owning the folder, not necessarily the
-/// one that found the copy.
 pub(crate) fn delivered_command_harness(
     environment: &harnesses::inventory::HarnessEnvironment,
     candidate: &DiscoveryCandidate,

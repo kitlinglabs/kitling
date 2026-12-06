@@ -12,26 +12,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// File name of the ownership lock inside a Library root.
 const OWNER_LOCK_FILE_NAME: &str = ".kitling-runtime.lock";
 
-/// Acquires process-lifetime ownership of Libraries.
 pub struct RuntimeOwner;
 
-/// Holds exclusive ownership of one Library until dropped.
 #[derive(Debug)]
 pub struct OwnerGuard {
     // Dropping the file closes its descriptor, which releases the lock.
     _file: File,
 }
 
-/// Why ownership of a Library could not be acquired.
 #[derive(Debug, thiserror::Error)]
 pub enum AlreadyOwned {
-    /// Another runtime, in this process or another one, already owns the Library.
     #[error("the library at {} is already open in another Kitling runtime", .path.display())]
     Held { path: PathBuf },
-    /// The lock file could not be opened or locked.
     #[error("the library ownership lock at {} is unavailable: {source}", .path.display())]
     Unavailable {
         path: PathBuf,
@@ -40,14 +34,12 @@ pub enum AlreadyOwned {
     },
 }
 
-/// A Library this runtime owns, with the identity read while owning it.
 #[derive(Debug)]
 pub struct OwnedLibrary {
     pub location: LibraryLocation,
     pub owner: OwnerGuard,
 }
 
-/// Why a Library could not be opened for this runtime.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenLibraryError {
     #[error(transparent)]
@@ -57,7 +49,6 @@ pub enum OpenLibraryError {
 }
 
 impl OpenLibraryError {
-    /// Whether a newer Kitling has used the Library, so only updating Kitling opens it.
     #[must_use]
     pub const fn is_from_newer_kitling(&self) -> bool {
         matches!(
@@ -68,12 +59,6 @@ impl OpenLibraryError {
 }
 
 impl RuntimeOwner {
-    /// Takes exclusive ownership of the Library at `location` without waiting.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AlreadyOwned::Held`] when another runtime owns the Library, and
-    /// [`AlreadyOwned::Unavailable`] when the lock file cannot be opened or locked.
     pub fn acquire(location: &LibraryLocation) -> Result<OwnerGuard, AlreadyOwned> {
         Self::acquire_root(&location.root)
     }
@@ -81,11 +66,6 @@ impl RuntimeOwner {
     /// Opens the Library at `root` for this runtime: takes ownership without waiting, then creates
     /// it if it is missing, so a runtime that is refused has written nothing but the folder and its
     /// lock file.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`OpenLibraryError::Owned`] when ownership cannot be taken and
-    /// [`OpenLibraryError::Library`] when the Library cannot be created or read.
     pub fn open(root: &Path) -> Result<OwnedLibrary, OpenLibraryError> {
         std::fs::create_dir_all(root).map_err(|source| storage::LibraryError::Write {
             path: root.to_path_buf(),
@@ -133,9 +113,6 @@ mod tests {
     const CHILD_READY_ENV: &str = "KITLING_RUNTIME_OWNER_CHILD_READY";
     const CHILD_RELEASE_ENV: &str = "KITLING_RUNTIME_OWNER_CHILD_RELEASE";
 
-    /// Runs `attempt` after a guard was dropped, retrying while the lock stays held. A child being
-    /// spawned by any test holds duplicates of this process's descriptors until its exec closes
-    /// them, and a duplicate briefly keeps a dropped guard's lock alive.
     fn after_release<T>(
         attempt: impl Fn() -> Result<T, OpenLibraryError>,
     ) -> Result<T, OpenLibraryError> {
@@ -152,7 +129,6 @@ mod tests {
         }
     }
 
-    /// Only the owner may create a Library, so a refused open leaves it untouched.
     #[test]
     fn a_library_owned_elsewhere_is_refused_before_it_is_written()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -242,7 +218,6 @@ mod tests {
         Ok(())
     }
 
-    /// A runtime holding the lock keeps the Library owned while any reference to it lives.
     #[test]
     fn a_runtime_releases_ownership_with_its_last_reference()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -309,7 +284,6 @@ mod tests {
         Ok(())
     }
 
-    /// The lock-holding child process; only the test above runs it, with `--ignored`.
     #[test]
     #[ignore = "spawned by another_process_cannot_own_a_library_this_process_owns"]
     fn owner_lock_holder_child() -> Result<(), Box<dyn std::error::Error>> {

@@ -12,20 +12,12 @@ use domain::{
 };
 use engine::install_preview::WaitingResource;
 
-/// The row marker of a Resource waiting for a yes on more tools.
 pub(crate) const WANTS_MORE_TOOLS: &str = "Wants more tools";
-/// Opens a request's own review: Add from Git for a source, the install review for a trust
-/// request.
 pub(crate) const REVIEW: &str = "Review";
-/// Removes a proposed source without adding it.
 pub(crate) const DISMISS: &str = "Dismiss";
-/// An answer that changed nothing.
 pub(crate) const ANSWER_FAILED: &str = "Couldn't save your answer. Nothing changed.";
-/// The line under permissions left waiting.
 pub(crate) const FILES_NOTE: &str = "Until you allow them, it's used without these.";
 
-/// Who filed a request, in plain words: "Claude" for `agent:claude-code`, "Terminal" for
-/// `cli:terminal`. Starts with a capital, as it opens every line it is in.
 pub(crate) fn requester(actor: &str) -> String {
     let name = actor
         .strip_prefix("agent:")
@@ -38,7 +30,6 @@ pub(crate) fn requester(actor: &str) -> String {
     })
 }
 
-/// "Claude wants to add acme/skills as a source".
 pub(crate) fn source_request_line(request: &ContentProposal) -> String {
     format!(
         "{} wants to add {} as a source",
@@ -47,7 +38,6 @@ pub(crate) fn source_request_line(request: &ContentProposal) -> String {
     )
 }
 
-/// "Terminal asks to trust release-tools".
 pub(crate) fn trust_request_line(request: &ContentProposal) -> String {
     format!(
         "{} asks to trust {}",
@@ -56,7 +46,6 @@ pub(crate) fn trust_request_line(request: &ContentProposal) -> String {
     )
 }
 
-/// What a request not about a Resource says, wherever it shows; `None` for any other request.
 pub(crate) fn request_line(request: &ContentProposal) -> Option<String> {
     match request.change {
         ProposedChange::Source(_) => Some(source_request_line(request)),
@@ -65,21 +54,17 @@ pub(crate) fn request_line(request: &ContentProposal) -> Option<String> {
     }
 }
 
-/// Review's accessible name: "Review acme/skills".
 pub(crate) fn review_label(request: &ContentProposal) -> String {
     format!("{REVIEW} {}", visible_text(&request.title))
 }
 
-/// The banner over a Resource's details while it waits for a yes on more tools.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RequestBanner {
     pub(crate) title: String,
-    /// What it asks for: the tools, or one line per file.
     pub(crate) asks: Vec<String>,
     pub(crate) note: String,
     /// Allow and Don't allow wait while an answer is in flight.
     pub(crate) answering: bool,
-    /// The last answer changed nothing.
     pub(crate) failed: bool,
 }
 
@@ -94,7 +79,6 @@ pub(crate) enum PendingAnswer<'a> {
 }
 
 impl PendingAnswer<'_> {
-    /// The key its answer is tracked by.
     pub(crate) fn key(&self) -> RequestKey {
         match self {
             Self::Request(request) => RequestKey::Request(request.id.clone()),
@@ -103,7 +87,6 @@ impl PendingAnswer<'_> {
     }
 }
 
-/// What `resource_id`'s banner answers, when it waits for a yes.
 pub(crate) fn pending_answer<'a>(
     requests: &'a LibraryRequests,
     resource_id: &ResourceId,
@@ -118,7 +101,6 @@ pub(crate) fn pending_answer<'a>(
         })
 }
 
-/// "1 tool" and "2 tools".
 fn tools(count: usize) -> String {
     if count == 1 {
         "1 tool".to_owned()
@@ -127,7 +109,6 @@ fn tools(count: usize) -> String {
     }
 }
 
-/// The banner for `name` (`resource_id`), or `None` while nothing waits on it.
 pub(crate) fn request_banner(
     requests: &LibraryRequests,
     resource_id: &ResourceId,
@@ -175,7 +156,6 @@ pub(crate) fn request_banner(
     })
 }
 
-/// Each waiting file's question in full, one line each: "<path> · <what it does>".
 pub(crate) fn waiting_details(resource: &WaitingResource) -> Vec<String> {
     resource
         .decisions
@@ -247,8 +227,6 @@ mod tests {
         );
     }
 
-    /// Tools an agent asked for come first and name the agent; permissions left waiting on the
-    /// files show when no agent request does.
     #[gpui::test]
     fn the_banner_shows_one_request_agent_first(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;

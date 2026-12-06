@@ -61,7 +61,6 @@ fn ids<'a>(proposals: impl Iterator<Item = &'a ContentProposal>) -> Vec<String> 
     proposals.map(|proposal| proposal.id.clone()).collect()
 }
 
-/// Sources, trust requests and tools an agent asked for are kept, each findable where it shows.
 #[gpui::test]
 fn requests_are_findable_where_they_show(cx: &mut TestAppContext) {
     let requests = requests(cx);
@@ -90,8 +89,6 @@ fn requests_are_findable_where_they_show(cx: &mut TestAppContext) {
     });
 }
 
-/// Which rows want more tools follows every read of requests and of waiting permissions: a
-/// read that no longer lists one clears its marker.
 #[gpui::test]
 fn wanting_more_tools_follows_each_read(cx: &mut TestAppContext) {
     let requests = requests(cx);
@@ -124,8 +121,6 @@ fn wanting_more_tools_follows_each_read(cx: &mut TestAppContext) {
     });
 }
 
-/// A source or trust request is announced once, when first seen; a re-read does not announce it
-/// again, and tools an agent asked for are not announced (they show on the skill).
 #[gpui::test]
 fn a_request_is_announced_once(cx: &mut TestAppContext) {
     let requests = requests(cx);
@@ -190,8 +185,6 @@ fn a_request_read_refused_while_the_library_is_busy_is_retried(cx: &mut TestAppC
     );
 }
 
-/// A read that keeps failing is tried a bounded number of times, then waits for the next
-/// change.
 #[gpui::test]
 fn a_request_read_that_keeps_failing_stops_retrying(cx: &mut TestAppContext) {
     let requests = requests(cx);

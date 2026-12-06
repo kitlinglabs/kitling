@@ -32,11 +32,6 @@ where
     I: IdGenerator,
     C: Clock,
 {
-    /// Adopts one native resource through the batch path; a test convenience.
-    ///
-    /// # Errors
-    ///
-    /// Fails as the batch adoption does.
     #[cfg(any(test, feature = "test-support"))]
     pub fn adopt_native_resource(
         &self,
@@ -60,12 +55,6 @@ where
     /// returned in their input positions without preventing other valid candidates from
     /// committing. Lock, recovery, filesystem, and publication failures abort the complete
     /// batch.
-    ///
-    /// # Errors
-    ///
-    /// Returns a fatal lock, recovery, filesystem, or persistence error when the batch
-    /// cannot be committed safely. Per-input validation and conflict errors are returned inside
-    /// the successful outer result.
     #[allow(clippy::too_many_lines)]
     pub fn adopt_native_resources(
         &self,
@@ -158,12 +147,6 @@ where
     /// revision of `resource_id`, with `origin`. A copy the person edited in their harness then
     /// holds a version the Library can give back, so replacing the Resource loses nothing of
     /// it. Refused when the Resource changed since `expected_bundle_digest` was read.
-    ///
-    /// # Errors
-    ///
-    /// Returns a not-found error for an unknown Resource, a conflict when it changed, a
-    /// validation error when the files do not hold the Resource's entrypoint, and a lock,
-    /// recovery, or persistence error otherwise.
     pub fn record_copy_revision(
         &self,
         data_root: &Path,
@@ -599,8 +582,6 @@ fn fullest_copies_first(inputs: &mut Vec<(usize, AdoptedResourceInput)>) {
     inputs.extend(keyed.into_iter().map(|(_, entry)| entry));
 }
 
-/// The description an adopted Resource takes: the one its source declares or derives, or its
-/// name and kind when the source has no prose to derive one from.
 pub(super) fn adopted_description(derived: String, name: &str, kind: ResourceKind) -> String {
     if derived.is_empty() {
         format!("{} {}", name.trim(), kind.wire_value())
@@ -609,7 +590,6 @@ pub(super) fn adopted_description(derived: String, name: &str, kind: ResourceKin
     }
 }
 
-/// The canonical bundle, manifest, and UTF-8 entrypoint text of adopted or imported files.
 pub(super) fn adopted_bundle(
     files: Vec<super::AdoptedResourceFile>,
     entrypoint_path: &str,
@@ -653,7 +633,6 @@ pub(super) struct AdoptionGuards {
     upstream_members: BTreeSet<String>,
 }
 
-/// Whether `source` is in a Project the user has not trusted on this machine.
 fn untrusted_project_source(source: &NativeSourceRef, trusted: &BTreeSet<String>) -> bool {
     source.scope == domain::resource::Scope::Project
         && !source
@@ -662,7 +641,6 @@ fn untrusted_project_source(source: &NativeSourceRef, trusted: &BTreeSet<String>
             .is_some_and(|project_id| trusted.contains(project_id))
 }
 
-/// Whether candidate `sources` already belong to `resource`.
 fn same_source_identity(resource: &Resource, sources: &[NativeSourceRef]) -> bool {
     sources.iter().any(|source| {
         resource
@@ -672,7 +650,6 @@ fn same_source_identity(resource: &Resource, sources: &[NativeSourceRef]) -> boo
     })
 }
 
-/// Whether two sources are the same tracked source: same id at the same location.
 fn same_source(left: &NativeSourceRef, right: &NativeSourceRef) -> bool {
     left.id == right.id
         && left.harness == right.harness
@@ -714,7 +691,6 @@ fn may_share_resource(
     }
 }
 
-/// `slug`, or the first `slug-2`, `slug-3`, … no Resource of `kind` uses.
 pub(super) fn free_slug(
     snapshot: &LibrarySnapshot,
     slug: domain::identifiers::ResourceSlug,
@@ -739,9 +715,6 @@ pub(super) fn free_slug(
     Ok(slug)
 }
 
-/// Whether `manifest` holds exactly the files Kitling installed for `resource` at some Target,
-/// such as its delivery seen through another Harness's compatible folder. Delivery renders the
-/// Library version (adding frontmatter, say), so those bytes are Kitling's, not the user's.
 fn delivered_by_kitling(
     snapshot: &LibrarySnapshot,
     resource: &Resource,
@@ -762,8 +735,6 @@ fn same_native_source_location(left: &NativeSourceRef, right: &NativeSourceRef) 
         && (left.logical_path == right.logical_path || left.real_path == right.real_path)
 }
 
-/// Existing Resources were loaded metadata-only; verify and hydrate only those returned. A
-/// Resource created earlier in the same batch already carries its entrypoint content.
 fn hydrate_existing_adoptions(
     data_root: &Path,
     prepared: &mut [PreparedNativeAdoption],

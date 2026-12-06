@@ -1,4 +1,4 @@
-//! Tagging Resources (docs/library-control-plan.md, Phase 3): one change to the Library's tags,
+//! Tagging Resources: one change to the Library's tags,
 //! published as one authority commit in which each Resource it changes gets a new revision.
 //! Tags are not part of what a harness reads, so no canonical bundle is written and no copy
 //! goes out of date.
@@ -24,11 +24,6 @@ where
     /// Applies `change` to each Resource's current tags, recording `revision_origin` on every
     /// new revision; returns the Resources it changed, in Library order. A Resource already as
     /// the change asks is left alone, and a change that alters none commits nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for a tag with no letter or digit, a not-found error when a
-    /// listed Resource is not in the Library, or another typed authoring failure.
     pub fn change_tags(
         &self,
         data_root: &Path,
@@ -82,8 +77,6 @@ where
     }
 }
 
-/// A [`TagChange`] ready to apply: the tag it removes, the tag it adds, and the Resources it is
-/// limited to (every Resource carrying `remove` for a rename or a delete).
 struct Retag {
     remove: Option<String>,
     add: Option<String>,
@@ -121,9 +114,6 @@ impl Retag {
         })
     }
 
-    /// `tags` after this change, or `None` when it leaves them as they are. A rename or a
-    /// delete touches only a Resource carrying the tag; a renamed tag keeps its place, and one
-    /// the Resource already carries under the new name is kept once.
     fn apply(&self, tags: &[String]) -> Option<Vec<String>> {
         if self.remove.is_some() && self.remove == self.add {
             return None;

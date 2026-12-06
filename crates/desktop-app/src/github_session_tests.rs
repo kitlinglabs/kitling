@@ -93,8 +93,6 @@ fn the_stored_connection_decides_where_it_starts(cx: &mut gpui::TestAppContext) 
     });
 }
 
-/// Connect shows the code; Copy and open GitHub copies it and opens GitHub's page; approving
-/// stores the tokens and finds the organizations' plugins.
 #[gpui::test]
 fn the_device_flow_signs_in_and_finds_plugins(cx: &mut gpui::TestAppContext) {
     let store = Arc::new(MemoryStore::default());
@@ -191,7 +189,6 @@ fn cancel_stops_the_sign_in(cx: &mut gpui::TestAppContext) {
     assert!(store.is_empty(), "a cancelled sign-in never stores tokens");
 }
 
-/// Choosing organizations opens GitHub; coming back to the window looks again, once.
 #[gpui::test]
 fn coming_back_from_choosing_organizations_looks_again(cx: &mut gpui::TestAppContext) {
     let store = Arc::new(MemoryStore::holding(&tokens("ghu", None, None)));

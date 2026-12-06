@@ -22,8 +22,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// The home folder whose Harness folders this supervisor reads: where a verify seed writes
-    /// the agent history it reads back.
     #[must_use]
     pub fn harness_home(&self) -> Option<PathBuf> {
         self.state

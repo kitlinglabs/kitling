@@ -29,17 +29,14 @@ use harnesses::{
 };
 use storage::{LibraryError, authoring::ResourceAuthoring};
 
-/// The agent's name when `actor` is an `agent:*` caller.
 fn agent_name(actor: &Actor) -> Option<&str> {
     actor.as_str().strip_prefix("agent:")
 }
 
-/// Who a revision written for `actor` came from: the agent it names, or the user in Kitling.
 pub(super) fn revision_origin(actor: &Actor) -> RevisionOrigin {
     origin_of(actor.as_str())
 }
 
-/// [`revision_origin`] for an actor as stored (`agent:claude-code`).
 fn origin_of(actor: &str) -> RevisionOrigin {
     actor
         .strip_prefix("agent:")
@@ -87,8 +84,6 @@ fn hold_back(
     }))
 }
 
-/// For an `agent:*` caller's create, holds back the permissions `content` (the new Resource's
-/// entrypoint) asks for; see [`hold_back`]. Anyone else's content is left alone.
 pub(super) fn hold_back_agent_create(
     actor: &Actor,
     kind: ResourceKind,
@@ -156,10 +151,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Allows a `permissions` request: what it added goes onto the Resource's current
-    /// entrypoint fields (a tool the user took out since stays out) as a new revision named for
-    /// the agent that asked, and the request goes. The approval itself
-    /// is recorded with the other approvals a mutation implies (`settle_file_approvals`).
     pub(super) fn allow_requested_permissions(
         &self,
         request_id: &str,
@@ -218,7 +209,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// Whether `approval` is the one Allow grants: the entrypoint's permissions.
 pub(super) fn allowed_by_request(
     resource: &Resource,
     approval: &domain::trust::FileApproval,

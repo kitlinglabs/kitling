@@ -21,7 +21,7 @@ use domain::{
 use engine::{canonical_bundle::CanonicalBundle, read_models::SavedCopyNote};
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 
-/// Machine-local `workspace_meta` key tracking the one-time automatic-sync notice (D1).
+/// Machine-local `workspace_meta` key tracking the one-time automatic-sync notice.
 /// Absent = nothing synced yet; `"<N>"` = pending notice for `N` backed-up copies;
 /// `"dismissed"` = already dismissed and never shown again.
 const AUTO_SYNC_NOTICE_META_KEY: &str = "auto_sync_notice";
@@ -33,12 +33,6 @@ impl LibraryStore {
     /// files. The head, the `resources` row and the canonical bundle are untouched.
     ///
     /// Saving the exact same revision twice (same content, parent and time) returns the first.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LibraryError::Conflict`] when the head does not match `expected_head` or moves
-    /// while the revision is pinned, an invalid error for a Resource without a head, or a
-    /// validation, filesystem or storage error.
     pub(crate) fn commit_saved_copy_revision(
         &mut self,
         projects: &[Project],
@@ -130,10 +124,6 @@ impl LibraryStore {
     /// Saved harness copies of `resource_id` whose parent is `head_revision_id`, newest first,
     /// at most one note per harness (so a Resource's detail shows one quiet note per harness and
     /// clears automatically as soon as the head moves).
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the indexed query fails or a stored identifier is invalid.
     pub fn recent_saved_copies(
         &self,
         resource_id: &ResourceId,
@@ -180,12 +170,6 @@ impl LibraryStore {
         Ok(notes)
     }
 
-    /// Pending count for the one-time automatic-sync notice (D1): `0` when no differing copy has
-    /// been backed up yet or once the notice has been dismissed.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when `workspace_meta` cannot be read.
     pub fn pending_auto_sync_notice_count(&self) -> Result<u64, LibraryError> {
         let Some(value) = meta_get(&self.connection, AUTO_SYNC_NOTICE_META_KEY)
             .map_err(|source| sqlite_error("read auto-sync notice count", source))?
@@ -198,12 +182,6 @@ impl LibraryStore {
         Ok(value.parse::<u64>().unwrap_or(0))
     }
 
-    /// Records one newly backed-up differing copy toward the one-time automatic-sync notice (D1).
-    /// Once dismissed, later syncs do not re-arm the notice.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when `workspace_meta` cannot be updated.
     pub fn record_auto_sync_notice_copy(&self) -> Result<(), LibraryError> {
         let current = meta_get(&self.connection, AUTO_SYNC_NOTICE_META_KEY)
             .map_err(|source| sqlite_error("read auto-sync notice state", source))?;
@@ -223,11 +201,7 @@ impl LibraryStore {
         .map_err(|source| sqlite_error("write auto-sync notice count", source))
     }
 
-    /// Marks the one-time automatic-sync notice (D1) dismissed so it is never shown again.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when `workspace_meta` cannot be updated.
+    /// Marks the one-time automatic-sync notice dismissed so it is never shown again.
     pub fn dismiss_auto_sync_notice(&self) -> Result<(), LibraryError> {
         meta_set(
             &self.connection,
@@ -237,7 +211,6 @@ impl LibraryStore {
         .map_err(|source| sqlite_error("dismiss auto-sync notice", source))
     }
 
-    /// How many saved-copy revisions are stored across every Resource.
     #[cfg(test)]
     pub(crate) fn saved_copy_revision_count(&self) -> Result<i64, LibraryError> {
         self.connection

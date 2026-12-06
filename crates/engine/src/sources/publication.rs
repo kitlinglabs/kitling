@@ -15,17 +15,13 @@ use std::path::PathBuf;
 use domain::identifiers::{BundleDigest, ResourceId, RevisionId};
 use domain::upstream::{UpstreamPath, UpstreamSourceKind};
 
-/// How the marketplace repository lays out its plugins, as the publication wrote into it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum PublicationLayout {
-    /// The repository is one plugin: the Skill is `skills/<name>/`.
     Bundle,
-    /// Each plugin is a folder: the Skill is a plugin of its own.
     PluginPerFolder,
 }
 
 impl PublicationLayout {
-    /// The stored spelling.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -34,7 +30,6 @@ impl PublicationLayout {
         }
     }
 
-    /// Parses [`Self::as_str`]'s spelling.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
@@ -45,39 +40,27 @@ impl PublicationLayout {
     }
 }
 
-/// What a publish does with a Skill folder in the marketplace that differs from what Kitling
-/// last published there (or holds someone else's Skill of that name).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum OnChangedThere {
-    /// Nothing is written: the publish is refused as changed there.
     #[default]
     Refuse,
-    /// The user chose Replace with yours: the folder becomes the Skill's files.
     Replace,
 }
 
-/// One Skill published into one marketplace clone.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Publication {
     pub resource_id: ResourceId,
-    /// The absolute path of the user's clone.
     pub clone_path: PathBuf,
-    /// Host and owner/repository of the clone's `origin`, when it has one Kitling accepts.
     pub remote_identity: Option<String>,
-    /// The Skill's folder relative to the clone, `/`-separated (`skills/ui-ux-review`).
     pub skill_path: String,
     pub layout: PublicationLayout,
-    /// Kitling made the clone a marketplace (Make it a marketplace, Start a new marketplace).
     pub created_by_kitling: bool,
-    /// The Revision last published.
     pub revision_id: RevisionId,
-    /// The digest of the Skill's folder as Kitling wrote it.
     pub files_digest: BundleDigest,
     pub published_at_ms: i64,
 }
 
 impl Publication {
-    /// The clone's folder name, which names the marketplace in the app ("team-plugins").
     #[must_use]
     pub fn marketplace_name(&self) -> String {
         self.clone_path
@@ -86,19 +69,12 @@ impl Publication {
     }
 }
 
-/// What a publication's folder is now, as the Skill's details show it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PublicationState {
-    /// The folder is as Kitling wrote it and git reports changes in it (untracked included):
-    /// "team-plugins · waiting for you to commit".
     WaitingToCommit,
-    /// The folder is as Kitling wrote it and committed: "team-plugins".
     Published,
-    /// The Skill has a newer version than the one published: "Update it there".
     Behind,
-    /// The folder differs from what Kitling wrote: "Replace with yours".
     ChangedThere,
-    /// The clone or the Skill's folder is gone: "Locate".
     Missing,
 }
 
@@ -124,13 +100,9 @@ pub fn publication_state(
     }
 }
 
-/// One change to the publications.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PublicationWrite {
-    /// A publish wrote the Skill into the clone: records it, replacing the row of the same
-    /// Skill and clone.
     Record(Box<Publication>),
-    /// The user removed the row (its folder is gone). The clone is not touched.
     Forget {
         resource_id: ResourceId,
         clone_path: PathBuf,

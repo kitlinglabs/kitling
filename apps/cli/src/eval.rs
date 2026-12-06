@@ -1,5 +1,4 @@
 //! `kitling eval <folder>`: runs a skill folder's cases in real harnesses and prints its score
-//! (docs/evals-plan.md, Teams: "Running evals for a team").
 //!
 //! It is the same engine as the app: the same suite reader, delivery, transports, grading,
 //! statistics and score. Progress goes to stderr, the answer to stdout. With `--baseline` it
@@ -33,7 +32,6 @@ use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 use crate::args::EvalArgs;
 use crate::eval_words;
 
-/// The exit code when Triggers or Task got worse than the baseline by its test.
 pub const REGRESSION_EXIT_CODE: i32 = 9;
 
 pub fn lookup(name: &str) -> Option<OsString> {
@@ -64,7 +62,6 @@ pub fn interrupt_flag() -> Arc<AtomicBool> {
     cancel
 }
 
-/// Runs `kitling eval`; returns the exit code.
 pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
     let current = match from_folder(arguments.folder()) {
         Ok(skill) => skill,
@@ -103,7 +100,7 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
             return fail("no harness can run the cases");
         }
         Err(EvalError::NoTests) => {
-            return fail("the skill has no cases: add them under evals/ (see docs/evals-plan.md)");
+            return fail("the skill has no eval cases: add them under evals/");
         }
         Err(error) => return fail(error),
     };
@@ -150,7 +147,6 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
     }
 }
 
-/// Says what the run does: how many tests, tries and versions, on which harnesses.
 fn print_running(request: &EvalRunRequest) {
     let selected = if request.cases.is_empty() {
         request.suite.cases().len()
@@ -188,7 +184,6 @@ fn print_skipped(skipped: &[runtime::evals::SkippedHarness]) {
     }
 }
 
-/// Progress on stderr, one line rewritten in place.
 fn print_progress(progress: &EvalProgress<'_>) {
     match progress {
         EvalProgress::TrialStarted {
@@ -211,7 +206,6 @@ fn print_progress(progress: &EvalProgress<'_>) {
     }
 }
 
-/// What a pause says on stderr: why the run waits.
 fn pause_line(pause: &engine::eval_run::RunPause) -> String {
     match pause {
         engine::eval_run::RunPause::UsageLimit { harness, .. } => format!(
@@ -231,26 +225,21 @@ fn pause_line(pause: &engine::eval_run::RunPause) -> String {
 /// Why `kitling eval` won't run on the harnesses and models it was given.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ModelRefusal {
-    /// A bare `--model` while several harnesses run.
     #[error("--model {0} names no harness and several run: use --model <harness>=<model>")]
     BareWithSeveral(String),
-    /// `--model` named a harness twice, or gave the only harness two models.
     #[error("--model gives {} two models", display_name(*.0))]
     Twice(HarnessId),
     /// `--model` named a harness that doesn't run.
     #[error("--model names {}, which doesn't run: add --harness {}", display_name(*.0), .0.wire_value())]
     NotRunning(HarnessId),
-    /// A harness with neither a `--model` nor a model in the eval.
     #[error(
         "{} has no model: pass --model {}=<model>, or name one under [models] in evals/config.toml",
         display_name(*.0),
         .0.wire_value()
     )]
     NoModel(HarnessId),
-    /// A bare `--effort` while several harnesses run.
     #[error("--effort {0} names no harness and several run: use --effort <harness>=<level>")]
     EffortBareWithSeveral(String),
-    /// `--effort` named a harness twice, or gave the only harness two efforts.
     #[error("--effort gives {} two efforts", display_name(*.0))]
     EffortTwice(HarnessId),
     /// `--effort` named a harness that doesn't run.
@@ -262,26 +251,16 @@ fn display_name(harness: HarnessId) -> &'static str {
     harnesses::spec::display_name(harness)
 }
 
-/// The model drafting and judging run on: the one Set up evals chose in the app on this Mac,
-/// else the default.
 fn drafting_model() -> EvalModel {
     drafting_model_of(runtime::preferences::eval_setup::load_eval_setup().as_ref())
 }
 
-/// The model drafting and judging run on for `setup`; the default when evals aren't set up.
 fn drafting_model_of(setup: Option<&EvalSetup>) -> EvalModel {
     setup.map_or_else(EvalModel::default_drafting, |setup| {
         setup.drafting_model().clone()
     })
 }
 
-/// The run's options from the arguments and the eval's own models (`pins`; `None` when the
-/// folder has no eval). The harnesses are `--harness`, else the ones `--model` names, else
-/// Claude Code; each needs a model from `--model` or the eval.
-///
-/// # Errors
-///
-/// Returns why the harnesses and models given can't run.
 fn options(
     arguments: &EvalArgs,
     pins: Option<&ModelPins>,
@@ -359,7 +338,6 @@ fn options(
     })
 }
 
-/// The first failure per (harness, case) in the current arm.
 fn current_failures(report: &EvalRunReport, current: &Arm) -> Vec<EvalFailure> {
     first_failures(
         report
@@ -370,7 +348,6 @@ fn current_failures(report: &EvalRunReport, current: &Arm) -> Vec<EvalFailure> {
     )
 }
 
-/// A failure in plain words: what each grader expected and saw, or why the try couldn't finish.
 fn failure_words(outcome: &TrialOutcome) -> String {
     match outcome {
         TrialOutcome::Fail { failed } => failed
@@ -583,8 +560,6 @@ fn json_report(summary: &EvalSummary, report: &EvalRunReport, current: &ArmInput
     .to_string()
 }
 
-/// `--draft-tests`: drafts tests from the skill (its description, `SKILL.md` and invocation
-/// policy) and writes them beside any already there.
 fn draft(arguments: &EvalArgs, current: &SkillUnderEval) -> i32 {
     let ArmInput::Revision {
         resource, bundle, ..
@@ -737,9 +712,6 @@ mod tests {
             .collect())
     }
 
-    /// `kitling eval` runs on `--harness` and `--model` or the eval's models, and refuses a
-    /// harness with neither (docs/evals-plan.md, "Agents over MCP and the CLI").
-    /// Drafting and judging run on Set up evals' drafting model, else haiku.
     #[test]
     fn drafting_runs_on_the_setup_drafting_model() {
         let model = |name: &str| EvalModel::new(name).unwrap_or_else(|error| panic!("{error}"));
@@ -819,7 +791,6 @@ mod tests {
         }
     }
 
-    /// `--effort` reads like `--model`: per harness, or bare for the only one.
     #[test]
     fn efforts_are_read_like_models() {
         use HarnessId::{ClaudeCode, Codex};

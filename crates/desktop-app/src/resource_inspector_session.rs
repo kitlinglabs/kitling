@@ -14,14 +14,9 @@ use std::sync::Arc;
 pub struct ResourceInspectorSession {
     request_route: Route,
     workspace_selection: WorkspaceSelection,
-    /// Shared with the query store that delivered it.
     detail: Option<Arc<ResourceDetail>>,
-    /// The previous selection's detail, kept on screen as a stand-in while the next one is read
-    /// so the pane does not flash empty between them. It is never `detail`: nothing acts on it,
-    /// and it goes once the next detail answers, its read fails, or the read is slow.
     outgoing: Option<Arc<ResourceDetail>>,
     loading: bool,
-    /// The read in flight has run past the loading delay, so the pane says it is loading.
     loading_slow: bool,
     error: Option<String>,
 }
@@ -59,13 +54,11 @@ impl ResourceInspectorSession {
         self.loading && self.detail.is_some()
     }
 
-    /// Whether the read in flight has run past the loading delay.
     #[must_use]
     pub const fn loading_slow(&self) -> bool {
         self.loading && self.loading_slow
     }
 
-    /// The previous selection's detail, shown only as a stand-in until the next one is read.
     #[must_use]
     pub const fn outgoing(&self) -> Option<&Arc<ResourceDetail>> {
         self.outgoing.as_ref()
@@ -81,7 +74,6 @@ impl ResourceInspectorSession {
         self.detail.as_deref()
     }
 
-    /// The shared detail, for presentation that keeps it without copying.
     #[must_use]
     pub const fn shared_detail(&self) -> Option<&Arc<ResourceDetail>> {
         self.detail.as_ref()
@@ -120,7 +112,6 @@ impl ResourceInspectorSession {
         }
     }
 
-    /// Whether a result for `resource_id` answers the request in flight for `selected_id`.
     #[must_use]
     pub fn accepts_result(
         &self,
@@ -131,7 +122,6 @@ impl ResourceInspectorSession {
         self.loading && self.request_route == route && selected_id == Some(resource_id)
     }
 
-    /// Replaces the verified payload after the caller has admitted its identity.
     pub fn replace_detail(&mut self, detail: impl Into<Arc<ResourceDetail>>) {
         self.detail = Some(detail.into());
         self.outgoing = None;
@@ -201,14 +191,12 @@ impl ResourceInspectorSession {
         true
     }
 
-    /// The read failed: the error shows at once, in place of any stand-in.
     pub fn finish_error(&mut self, message: String) {
         self.loading = false;
         self.outgoing = None;
         self.error = Some(message);
     }
 
-    /// Drops the detail and any request in flight: the selection, route, or Library changed.
     pub fn clear_detail(&mut self) {
         self.invalidate_request();
     }
@@ -222,8 +210,6 @@ impl ResourceInspectorSession {
         self.outgoing = outgoing;
     }
 
-    /// The loading delay ran out: the stand-in goes, and a read still in flight says it is
-    /// loading.
     pub fn loading_delay_elapsed(&mut self) {
         self.outgoing = None;
         self.loading_slow = self.loading;
@@ -268,9 +254,6 @@ mod tests {
         assert!(!session.accepts_result("one", Route::Resources, Some("two")));
     }
 
-    /// Moving to another Resource keeps the one being left only as a stand-in: the new
-    /// selection has no detail, and the stand-in goes once the next detail answers or fails, or
-    /// the loading delay runs out.
     #[test]
     fn moving_on_keeps_the_outgoing_detail_as_a_stand_in() {
         let detail = |id: &str| {

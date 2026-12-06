@@ -1,6 +1,5 @@
 //! `cargo xtask arch`: checks that dependencies point inward, as the layer rules in
-//! `docs/ddd-architecture-plan.md` and architecture.md ("Crates and dependency direction")
-//! require.
+//! `architecture.md` ("Crates and dependency direction") require.
 //!
 //! Two checks:
 //!
@@ -28,10 +27,8 @@ use serde::{Deserialize, Serialize};
 use super::{EXIT_REGRESSION, failure};
 use crate::support::fs::repo_root;
 
-/// The allowlist, relative to the repository root.
 pub const ALLOWLIST: &str = "xtask/arch-allowlist.toml";
 
-/// The desktop crate's sources, relative to the repository root.
 const DESKTOP_SRC: &str = "apps/desktop/src";
 
 /// `cargo xtask arch` options.
@@ -97,17 +94,14 @@ enum Gpui {
     Forbidden,
 }
 
-/// One rule for the desktop crate's layers.
 struct LayerRule {
     name: &'static str,
-    /// The files it covers: paths under `apps/desktop/src`, a trailing `/` for a directory.
     files: &'static [&'static str],
     /// Files it never covers, such as the composition root.
     exempt: &'static [&'static str],
     /// The paths those files must not name: `crate::presentation` also forbids every path
     /// below it.
     forbidden: &'static [&'static str],
-    /// Whether test files and inline `#[cfg(test)] mod` blocks count.
     tests: bool,
 }
 
@@ -119,7 +113,6 @@ const LAYER_RULES: &[LayerRule] = &[LayerRule {
     tests: true,
 }];
 
-/// One kind of violation in one file, as the allowlist records it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Key {
     pub rule: String,
@@ -140,12 +133,6 @@ struct Entry {
     count: usize,
 }
 
-/// `cargo xtask arch`.
-///
-/// # Errors
-///
-/// Fails when a violation is new or grew, when an allowlist entry overstates what is left
-/// (without `--prune`), or when `cargo metadata` or a source file cannot be read.
 pub fn run(options: &Options) -> Result<()> {
     let root = repo_root()?;
     let mut found = crate_violations(&cargo_metadata(&root)?)?;
@@ -173,7 +160,7 @@ pub fn run(options: &Options) -> Result<()> {
         return Err(failure(
             EXIT_REGRESSION,
             format!(
-                "architecture check failed: {} new, {} stale (see docs/ddd-architecture-plan.md)",
+                "architecture check failed: {} new, {} stale (see architecture.md)",
                 report.new.len(),
                 report.stale.len()
             ),
@@ -255,7 +242,7 @@ fn write_allowlist(path: &Path, entries: &BTreeMap<Key, usize>) -> Result<()> {
     };
     let body = toml::to_string(&list).context("could not serialize the allowlist")?;
     let text = format!(
-        "# Known violations of the layer rules in docs/ddd-architecture-plan.md, checked by\n\
+        "# Known violations of the layer rules in architecture.md, checked by\n\
          # `cargo xtask arch`. This list may only shrink: fix a violation, then run\n\
          # `cargo xtask arch --prune`. Never add an entry.\n\n{body}"
     );
@@ -277,7 +264,6 @@ fn cargo_metadata(root: &Path) -> Result<serde_json::Value> {
     serde_json::from_slice(&output.stdout).context("could not parse cargo metadata")
 }
 
-/// Violations of [`CRATE_RULES`] in `metadata` (`cargo metadata --no-deps`).
 fn crate_violations(metadata: &serde_json::Value) -> Result<BTreeMap<Key, usize>> {
     let packages = metadata["packages"]
         .as_array()
@@ -320,7 +306,6 @@ fn crate_violations(metadata: &serde_json::Value) -> Result<BTreeMap<Key, usize>
     Ok(found)
 }
 
-/// Violations of [`LAYER_RULES`] under `src`, the desktop crate's source directory.
 fn desktop_violations(src: &Path) -> Result<BTreeMap<Key, usize>> {
     let mut files = Vec::new();
     collect_rust_files(src, &mut files)?;
@@ -391,7 +376,6 @@ fn covers(rule: &LayerRule, relative: &str) -> bool {
     rule.files.iter().any(matches) && !rule.exempt.iter().any(matches)
 }
 
-/// Whether `relative` is a test-only file by the crate's naming conventions.
 fn is_test_file(relative: &str) -> bool {
     let name = relative.rsplit('/').next().unwrap_or(relative);
     name == "tests.rs"
@@ -401,14 +385,11 @@ fn is_test_file(relative: &str) -> bool {
         || relative.split('/').any(|part| part == "tests")
 }
 
-/// Whether `path` is `prefix` or a path below it.
 fn within(path: &str, prefix: &str) -> bool {
     path.strip_prefix(prefix)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
 }
 
-/// `text` without `//` comments (doc comments included). A `//` inside a string literal is
-/// kept when the line has an odd number of quotes before it; block comments are kept.
 fn strip_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
@@ -428,8 +409,6 @@ fn strip_comments(text: &str) -> String {
     out
 }
 
-/// `code` without inline test modules: each `#[cfg(test)]` directly followed by a `mod … {`
-/// block is dropped up to its matching brace.
 fn strip_test_modules(code: &str) -> String {
     let mut out = String::with_capacity(code.len());
     let mut rest = code;
@@ -455,8 +434,6 @@ fn strip_test_modules(code: &str) -> String {
     out
 }
 
-/// The index of the brace that closes the one `text` starts with. Braces in strings count,
-/// which the crate's balanced `format!` strings make harmless.
 fn matching_brace(text: &str) -> Option<usize> {
     let mut depth = 0usize;
     for (index, character) in text.char_indices() {
@@ -474,9 +451,6 @@ fn matching_brace(text: &str) -> Option<usize> {
     None
 }
 
-/// The paths `code` names from the roots the rules care about (`crate`, `storage`,
-/// `harnesses`), with `use` groups expanded: `use crate::{a::B, c};` names `crate::a::B` and
-/// `crate::c`.
 fn paths(code: &str) -> Vec<String> {
     const ROOTS: [&str; 4] = ["crate", "storage", "harnesses", "desktop_features"];
     let bytes = code.as_bytes();
@@ -510,8 +484,6 @@ const fn skip_space(bytes: &[u8], mut at: usize) -> usize {
     at
 }
 
-/// Parses one use tree (or plain path) starting at `at` under `prefix`, pushing each full
-/// path to `out`. Returns where it stopped.
 fn parse_tree(bytes: &[u8], mut at: usize, prefix: &str, out: &mut Vec<String>) -> usize {
     let mut path = prefix.to_owned();
     loop {
@@ -559,7 +531,6 @@ fn parse_tree(bytes: &[u8], mut at: usize, prefix: &str, out: &mut Vec<String>) 
     }
 }
 
-/// Skips ` as Name` after a use-tree leaf.
 fn skip_alias(bytes: &[u8], at: usize) -> usize {
     let after = skip_space(bytes, at);
     if bytes[after..].starts_with(b"as")

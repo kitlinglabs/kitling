@@ -44,10 +44,10 @@ fn a_read_without_a_request_handle_reports_the_library_unavailable() {
         Some(PROMPT_UNAVAILABLE)
     );
 
-    let mut documents = PagedQueryCollection::<ContextDocumentPage>::new(2, None);
-    documents.refresh(String::new());
+    let mut contexts = PagedQueryCollection::<ContextCollectionPage>::new(2, None);
+    contexts.refresh(String::new());
     assert_eq!(
-        documents.error().map(SharedString::as_ref),
+        contexts.error().map(SharedString::as_ref),
         Some(CONTEXT_UNAVAILABLE)
     );
 }
@@ -74,53 +74,19 @@ fn load_more_requests_only_while_the_collection_has_more() {
 }
 
 #[test]
-fn clear_drops_pages_scope_and_load_state() {
-    let mut documents = PagedQueryCollection::<ContextDocumentPage>::new(2, None);
-    documents.set_scope("research".into());
-    documents.pages_mut().accept(ContextDocumentPage {
-        collection_id: "research".into(),
-        offset: 0,
-        limit: 2,
-        query: String::new(),
-        total_count: 3,
-        entries: Vec::new(),
-    });
-    documents.load_more();
-    assert!(documents.error().is_some());
-
-    documents.clear();
-    assert!(documents.entries().is_empty());
-    assert_eq!(documents.total_count(), 0);
-    assert_eq!(documents.error(), None);
-    assert!(!documents.is_loading());
-    assert_eq!(documents.scope, String::new());
-}
-
-#[test]
-fn changing_scope_drops_entries_read_under_the_previous_one() {
+fn clear_drops_pages_and_load_state() {
     let mut contexts = PagedQueryCollection::<ContextCollectionPage>::new(2, None);
-    contexts.pages_mut().accept(contexts_page(1, &["alpha"]));
-    contexts.set_scope(());
-    assert_eq!(
-        contexts.entries().len(),
-        1,
-        "the same scope keeps its entries"
-    );
+    contexts
+        .pages_mut()
+        .accept(contexts_page(3, &["alpha", "beta"]));
+    contexts.load_more();
+    assert!(contexts.error().is_some());
 
-    let mut documents = PagedQueryCollection::<ContextDocumentPage>::new(2, None);
-    documents.set_scope("research".into());
-    documents.pages_mut().accept(ContextDocumentPage {
-        collection_id: "research".into(),
-        offset: 0,
-        limit: 2,
-        query: String::new(),
-        total_count: 5,
-        entries: Vec::new(),
-    });
-    documents.set_scope("research".into());
-    assert_eq!(documents.total_count(), 5);
-    documents.set_scope("notes".into());
-    assert_eq!(documents.total_count(), 0);
+    contexts.clear();
+    assert!(contexts.entries().is_empty());
+    assert_eq!(contexts.total_count(), 0);
+    assert_eq!(contexts.error(), None);
+    assert!(!contexts.is_loading());
 }
 
 #[test]
@@ -164,7 +130,6 @@ fn a_call_that_revalidates_reports_its_strongest_acceptance() {
     );
 }
 
-/// Drives queued Library work until the foreground and background executors are idle.
 fn settle(cx: &TestAppContext) {
     for _ in 0..5 {
         cx.run_until_parked();
@@ -172,8 +137,6 @@ fn settle(cx: &TestAppContext) {
     }
 }
 
-/// A first read submits and waits; once the Library publishes the page, the update accepts it.
-/// A second refresh of the same query reuses the published page without another read.
 #[gpui::test]
 fn a_refresh_reads_once_and_reuses_the_published_page(cx: &TestAppContext) {
     let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));

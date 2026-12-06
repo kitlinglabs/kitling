@@ -14,16 +14,12 @@ use engine::marketplace::{CatalogPlugin, MarketplaceCatalog, PluginSource, catal
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
-/// Where a marketplace catalog lives, relative to the marketplace root, as `(folder, file)`:
-/// Claude Code's, then Codex's, then Cursor's.
 pub const CATALOG_FILES: [(&str, &str); 3] = [
     (".claude-plugin", "marketplace.json"),
     (".agents/plugins", "marketplace.json"),
     (".cursor-plugin", "marketplace.json"),
 ];
 
-/// The harness whose format the catalog folder `folder` (one of [`CATALOG_FILES`]) is, and so
-/// the one whose installer takes the whole plugin.
 #[must_use]
 pub fn catalog_harness(folder: &str) -> HarnessId {
     match folder {
@@ -33,18 +29,12 @@ pub fn catalog_harness(folder: &str) -> HarnessId {
     }
 }
 
-/// Most plugins read from one catalog; the rest count as unreadable.
 pub const MAX_CATALOG_PLUGINS: usize = 1_000;
 
 /// Parses the catalog `bytes` of the marketplace repository `identity` (host and
 /// owner/repository, from its URL), flagging a name that claims what the repository is not.
 ///
 /// It reads the catalog in Claude Code's format; [`parse_catalog_for`] reads another harness's.
-///
-/// # Errors
-///
-/// Refuses a catalog over [`super::MAX_CATALOG_BYTES`] before parsing it, and one that is not a
-/// JSON object with a `plugins` list.
 pub fn parse_catalog(bytes: &[u8], identity: &str) -> Result<MarketplaceCatalog, CatalogError> {
     parse_catalog_for(bytes, identity, HarnessId::ClaudeCode)
 }
@@ -53,10 +43,6 @@ pub fn parse_catalog(bytes: &[u8], identity: &str) -> Result<MarketplaceCatalog,
 ///
 /// It reads as [`parse_catalog`] does, except that a Cursor catalog also takes a bare plugin
 /// name as a folder of the repository (under `metadata.pluginRoot` when it names one).
-///
-/// # Errors
-///
-/// Refuses what [`parse_catalog`] refuses.
 pub fn parse_catalog_for(
     bytes: &[u8],
     identity: &str,
@@ -105,7 +91,6 @@ pub fn parse_catalog_for(
     })
 }
 
-/// One readable catalog entry named `name`, flagged against the repository its files come from.
 fn catalog_plugin(
     entry: &Value,
     name: UpstreamName,
@@ -170,8 +155,6 @@ fn catalog_plugin(
     }
 }
 
-/// The member fields of an entry that defines its plugin, as one JSON object; inline commands
-/// keep only that they are inline. `None` when it names none.
 fn definition(entry: &Value) -> Option<String> {
     let mut fields = Map::new();
     for field in DEFINITION_FIELDS {
@@ -236,8 +219,6 @@ fn local_source(
     resolved.map_or_else(PluginSource::Refused, PluginSource::Folder)
 }
 
-/// The reference a git plugin source pins: its full commit (`sha`) over its branch or tag
-/// (`ref`).
 fn source_reference(source: &Value) -> Result<Option<GitReference>, String> {
     source
         .get("sha")
@@ -268,7 +249,6 @@ fn repository_source(
     parsed.map_or_else(PluginSource::Refused, PluginSource::Repository)
 }
 
-/// Whether a catalog source path names the repository root itself (`./` or `.`).
 fn is_root(path: &str) -> bool {
     matches!(path, "./" | ".")
 }

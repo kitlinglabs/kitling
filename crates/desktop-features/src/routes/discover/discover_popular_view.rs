@@ -31,7 +31,6 @@ use runtime::discovery::Bundle;
 use std::sync::Arc;
 
 impl DiscoverView {
-    /// A section's name over its rows.
     pub(super) fn section_heading(text: &'static str) -> AnyElement {
         div()
             .id(SharedString::from(text))
@@ -44,7 +43,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// A section's name that is counted, "37 skills", over its rows.
     pub(super) fn section_heading_text(id: &'static str, text: String) -> AnyElement {
         div()
             .id(id)
@@ -57,10 +55,9 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// The menu that orders Popular, the Library's sort control, named for what it is set to.
     pub(super) fn sort_menu(&self, cx: &Context<Self>) -> AnyElement {
         let selected = self.picks.read(cx).sort();
-        let state = self.picks.clone();
+        let state = self.picks.downgrade();
         resource_filter_button("discover-sort", sort_label(selected), cx)
             .icon(IconName::ChevronsUpDown)
             .tooltip(SORT_TIP)
@@ -72,7 +69,7 @@ impl DiscoverView {
                         PopupMenuItem::new(sort_label(sort))
                             .checked(sort == selected)
                             .on_click(move |_, _, cx| {
-                                state.update(cx, |picks, cx| picks.select_sort(sort, cx));
+                                let _ = state.update(cx, |picks, cx| picks.select_sort(sort, cx));
                             }),
                     )
                 })
@@ -80,8 +77,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// Popular's name, with a caption under it saying nothing here was reviewed, and the sort at
-    /// the far side: it orders only Popular.
     fn popular_heading(&self, cx: &Context<Self>) -> AnyElement {
         Self::section_header(
             "discover-sort-row",
@@ -109,8 +104,6 @@ impl DiscoverView {
         .into_any_element()
     }
 
-    /// The Discover page with a directory: its one sentence, the picks and what a harness already
-    /// has, then Popular, [`POPULAR_ROWS`] cards at a time.
     pub(super) fn popular_content(
         &self,
         results: &[DiscoverResult],
@@ -135,7 +128,6 @@ impl DiscoverView {
         content
     }
 
-    /// Install all: everything the repository holds, shown in the sheet. Busy while it is fetched.
     pub(super) fn install_all(
         &self,
         id: SharedString,
@@ -163,9 +155,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// A bundle's page: its tile and repository, what it is and its best skill's number, the
-    /// skills it holds by name; its source link and Install all at the far side; the trust note;
-    /// then its skills in a list.
     pub(super) fn bundle_content(
         &self,
         bundle: &Arc<Bundle>,

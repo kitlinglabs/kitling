@@ -5,11 +5,8 @@
 use super::*;
 use engine::ports::HarnessTargetGateway as _;
 
-/// Every file under a folder, with its bytes.
 type FolderBytes = Vec<(std::path::PathBuf, Vec<u8>)>;
 
-/// The Project fixture: Codex's own `.agents/skills`, and Claude Code's `.claude/skills` linked
-/// to it, both harnesses active.
 struct SharedFolder {
     library: tempfile::TempDir,
     _home: tempfile::TempDir,
@@ -175,7 +172,6 @@ impl SharedFolder {
         self.project.path().join(".agents/skills")
     }
 
-    /// Every file under the shared folder with its bytes.
     fn shared_bytes(&self) -> Result<FolderBytes, Box<dyn Error>> {
         let mut files = Vec::new();
         let mut pending = vec![self.shared()];
@@ -194,8 +190,6 @@ impl SharedFolder {
     }
 }
 
-/// One delivery lands in the shared folder, owned by Codex, and both Targets read as
-/// delivered: Claude Code's receipt says it reads Codex's copy, and nothing is written for it.
 #[test]
 fn a_shared_project_folder_gets_one_copy_that_both_targets_read() -> Result<(), Box<dyn Error>> {
     let fixture = shared_folder("Shared folder")?;
@@ -252,9 +246,6 @@ fn a_shared_project_folder_gets_one_copy_that_both_targets_read() -> Result<(), 
     Ok(())
 }
 
-/// Removing Claude Code's Target drops only its receipt: Codex's copy stays byte for byte.
-/// Removing Codex's copy on its own while Claude Code reads it is refused, as Phase 8 refuses
-/// removing the copy a linked alias points at.
 #[test]
 fn removing_the_reader_keeps_the_owner_copy_and_the_owner_copy_is_kept_while_read()
 -> Result<(), Box<dyn Error>> {
@@ -299,7 +290,6 @@ fn removing_the_reader_keeps_the_owner_copy_and_the_owner_copy_is_kept_while_rea
     Ok(())
 }
 
-/// Deleting the Resource removes the one physical copy once, through both receipts.
 #[test]
 fn deleting_the_resource_removes_the_shared_copy_once() -> Result<(), Box<dyn Error>> {
     let fixture = shared_folder("Shared folder")?;
@@ -341,8 +331,6 @@ fn deleting_the_resource_removes_the_shared_copy_once() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// Native discovery reads the shared folder once, as Codex's: Claude Code's linked folder is
-/// not a second copy to adopt.
 #[test]
 fn discovery_finds_one_copy_in_a_shared_project_folder() -> Result<(), Box<dyn Error>> {
     let fixture = shared_folder("Shared folder")?;
@@ -371,9 +359,6 @@ fn discovery_finds_one_copy_in_a_shared_project_folder() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// When the two harnesses would need different renderings of the one copy (Codex's was
-/// installed on its own, without Claude Code's controls), Claude Code's Target is refused with
-/// a plain reason, and nothing is written.
 #[test]
 fn a_reader_that_needs_a_different_format_is_refused_with_its_reason() -> Result<(), Box<dyn Error>>
 {

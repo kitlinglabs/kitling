@@ -36,7 +36,7 @@ zip.workspace = true
 flate2.workspace = true
 tar.workspace = true
 # Reads the authority, ledger, and update check rows a source test must not move.
-rusqlite = { version = "0.42", features = ["bundled"] }
+rusqlite.workspace = true
 # Makes the Adapter panic inside the coordinator, as a storage bug would.
 library-backend = { workspace = true, features = ["test-hooks"] }
 # `authority_fingerprint`, which those tests compare.

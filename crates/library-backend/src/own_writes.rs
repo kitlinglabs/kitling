@@ -11,13 +11,11 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// How long after a write the watcher's report of it is taken for its echo.
 pub const OWN_HARNESS_WRITE_ECHO_WINDOW: Duration = Duration::from_secs(2);
 
 /// Most entries a fingerprint reads; a larger folder is never taken for an echo.
 const MAX_FINGERPRINT_ENTRIES: usize = 512;
 
-/// The harness folders this Library's lanes wrote recently. Clones share one journal.
 #[derive(Clone, Debug, Default)]
 pub struct OwnHarnessWrites {
     writes: Arc<Mutex<Vec<OwnHarnessWrite>>>,
@@ -27,7 +25,6 @@ pub struct OwnHarnessWrites {
 struct OwnHarnessWrite {
     root: PathBuf,
     at: Instant,
-    /// What the folder held right after the write; `None` when it could not be read whole.
     fingerprint: Option<Fingerprint>,
 }
 
@@ -38,7 +35,6 @@ enum Fingerprint {
 }
 
 impl OwnHarnessWrites {
-    /// Records that a committed write left each of `roots` as it is now.
     pub fn record(&self, roots: impl IntoIterator<Item = PathBuf>, now: Instant) {
         let mut roots = roots.into_iter().collect::<Vec<_>>();
         roots.sort();
@@ -60,8 +56,6 @@ impl OwnHarnessWrites {
         writes.extend(written);
     }
 
-    /// Whether every one of `paths` lies in a folder written within the echo window that still
-    /// holds exactly what the write left: the change reported there is the write's own echo.
     #[must_use]
     pub fn covers_all(&self, paths: &[PathBuf], now: Instant) -> bool {
         let mut writes = self.lock();
@@ -87,8 +81,6 @@ fn prune(writes: &mut Vec<OwnHarnessWrite>, now: Instant) {
     writes.retain(|write| now.saturating_duration_since(write.at) <= OWN_HARNESS_WRITE_ECHO_WINDOW);
 }
 
-/// Every entry under `root` (itself included, links not followed) by relative path, kind,
-/// length, and modification time.
 fn fingerprint(root: &Path) -> Option<Fingerprint> {
     let metadata = match std::fs::symlink_metadata(root) {
         Ok(metadata) => metadata,

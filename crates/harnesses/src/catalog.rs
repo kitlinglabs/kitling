@@ -49,10 +49,6 @@ pub fn skill_document(resource: &Resource) -> String {
     framed_skill_document(resource, true)
 }
 
-/// Frames an entrypoint as a `SKILL.md`. `heading` adds a `# <name>` title to an entrypoint
-/// without frontmatter unless it already opens with that title, so the file holds it once; an
-/// empty entrypoint becomes just the title. A Command converted to a Skill keeps its body
-/// exactly as written.
 fn framed_skill_document(resource: &Resource, heading: bool) -> String {
     if let Some((mut header, body)) = split_skill_frontmatter(&resource.entrypoint_content) {
         let has_name = frontmatter_field_present(&header, "name:");
@@ -86,7 +82,6 @@ fn framed_skill_document(resource: &Resource, heading: bool) -> String {
     }
 }
 
-/// Whether `body`'s first line is the `# <name>` title.
 fn opens_with_title(body: &str, name: &str) -> bool {
     body.lines()
         .next()
@@ -124,8 +119,6 @@ fn command_as_skill_document(resource: &Resource, harness: HarnessId) -> String 
     policy_document(resource, harness, document)
 }
 
-/// The entrypoint delivery writes for a Command in `harness`: a `SKILL.md` when the Harness takes
-/// Commands as skills there, else its command file.
 fn delivered_command_document(resource: &Resource, harness: HarnessId, as_skill: bool) -> String {
     if as_skill {
         command_as_skill_document(resource, harness)
@@ -234,7 +227,6 @@ fn basename(path: &str) -> Result<String> {
         .ok_or_else(|| HarnessError::UnsafeRelativePath(path.to_owned()))
 }
 
-/// Compose spec-owned skill controls once for all consumers of a physical bundle.
 pub(crate) fn render_shared_skill(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -266,8 +258,6 @@ fn render_skill(
     render_skill_for_harnesses(resource, bundle, target, &[target.harness])
 }
 
-/// Every Harness's invocation fields for `resource`, refusing two that set one key differently.
-/// Harnesses from `sharing` on only read the folder and add only the fields the policy sets.
 fn invocation_fields(
     resource: &Resource,
     harnesses: &[HarnessId],
@@ -325,7 +315,7 @@ fn render_skill_for_harnesses(
         document = format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim());
     }
     let mut files = replace_entrypoint(resource, bundle, &document);
-    // A skill's eval cases travel with it but are never delivered (docs/evals-plan.md).
+    // A skill's eval cases travel with it but are never delivered.
     files.retain(|file| !domain::eval_suite::is_eval_path(&file.relative_path));
     let mut supplemental_files = BTreeMap::new();
     for &harness in harnesses {
@@ -461,10 +451,6 @@ fn native_command_source_path(resource: &Resource, target: &HarnessTarget) -> Op
         })
 }
 
-/// Sets the policy's frontmatter fields in a native command file and changes nothing else:
-/// other header lines, their order, blank lines, line endings and the body stay byte for byte.
-/// Only the parts of the policy the file does not already express (as discovery reads it) are
-/// written, so an unchanged Command comes back identical to its file.
 fn native_command_document(resource: &Resource, harness: HarnessId) -> String {
     let adapter = spec(harness);
     let document = adapter.command_document(resource);
@@ -537,9 +523,6 @@ fn native_command_document(resource: &Resource, harness: HarnessId) -> String {
     format!("{prefix}{}", lines.concat())
 }
 
-/// Renders a Command at the native command file it was discovered from. The resource is in the
-/// Harness's own command format, so its entrypoint is written as it is, with only the
-/// invocation policy's fields set.
 fn render_native_command(
     resource: &Resource,
     target: &HarnessTarget,
@@ -566,8 +549,6 @@ fn render_native_command(
     })
 }
 
-/// The harness-only files Kitling writes beside a skill (Codex's `agents/openai.yaml`), each
-/// with the bytes Kitling generates for `resource` when the file is not already there.
 #[must_use]
 pub fn generated_supplemental_skill_files(resource: &Resource) -> Vec<(String, Vec<u8>)> {
     crate::spec::registry::HarnessRegistry::current()
@@ -577,11 +558,6 @@ pub fn generated_supplemental_skill_files(resource: &Resource) -> Vec<(String, V
         .collect()
 }
 
-/// Renders one Resource for one Target.
-///
-/// # Errors
-///
-/// Returns an error if a generated single-file artifact has no safe UTF-8 basename.
 pub fn render(
     resource: &Resource,
     bundle: &CanonicalBundle,

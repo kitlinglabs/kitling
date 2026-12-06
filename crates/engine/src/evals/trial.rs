@@ -1,4 +1,4 @@
-//! One trial's normalized events and its deterministic grading (docs/evals-plan.md, Grading).
+//! One trial's normalized events and its deterministic grading.
 //!
 //! Every harness transport turns its own output into [`TrialEvent`]s, so graders never know
 //! which harness ran. Grading is pure: it reads the events, the final workspace and the stand-in
@@ -12,29 +12,29 @@ use domain::eval_suite::{
 
 use crate::insights::activity::ActivityConfidence;
 
-/// One normalized event of a trial, whichever harness ran it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TrialEvent {
-    /// The harness started; the model it reports, when it does.
-    Started { model: Option<String> },
-    /// The skill under test loaded, by the same evidence the activity collectors use.
+    Started {
+        model: Option<String>,
+    },
     SkillLoaded {
         name: String,
         confidence: ActivityConfidence,
     },
-    /// A tool call, with a short summary of its input.
-    ToolCall { tool: String, input_summary: String },
-    /// A shell command finished.
+    ToolCall {
+        tool: String,
+        input_summary: String,
+    },
     CommandFinished {
         command: String,
         exit_code: Option<i32>,
     },
-    /// The agent wrote a file (workspace-relative when it was inside the workspace).
-    FileWritten { path: String },
-    /// Text the agent said.
-    AssistantText { text: String },
-    /// Tokens one turn used: the harness's total for it, which every message's own
-    /// [`Self::MessageUsage`] is part of.
+    FileWritten {
+        path: String,
+    },
+    AssistantText {
+        text: String,
+    },
     Usage {
         input_tokens: u64,
         output_tokens: u64,
@@ -47,69 +47,56 @@ pub enum TrialEvent {
         input_tokens: u64,
         output_tokens: u64,
     },
-    /// The agent's turn ended.
     TurnEnded,
-    /// The harness reported an error (login, API, budget).
-    HarnessError { message: String },
-    /// The harness said a usage or rate limit refused the turn, with when it resets (Unix
-    /// milliseconds) when it said. Only a trial whose turn didn't end normally reads it.
-    LimitReached { resets_at_ms: Option<i64> },
+    HarnessError {
+        message: String,
+    },
+    LimitReached {
+        resets_at_ms: Option<i64>,
+    },
 }
 
-/// A stand-in tool's logged call.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StandInCall {
     pub tool: String,
-    /// The call's arguments, exactly as passed (an empty one included).
     pub arguments: Vec<String>,
 }
 
 impl StandInCall {
-    /// The arguments joined with spaces, as a `stand_in_called` pattern reads them.
     #[must_use]
     pub fn command_line(&self) -> String {
         self.arguments.join(" ")
     }
 }
 
-/// A text file the trial left in its workspace.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceFile {
-    /// Workspace-relative, `/`-separated.
     pub path: String,
     pub text: String,
 }
 
-/// A model judge's answer on one criterion.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum JudgeVerdict {
     Pass,
-    Fail {
-        reason: String,
-    },
-    /// The judge couldn't tell, or couldn't run: the criterion is left ungraded.
+    Fail { reason: String },
     Unknown,
 }
 
-/// One criterion and its verdict.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Judgement {
     pub criterion: String,
     pub verdict: JudgeVerdict,
 }
 
-/// Everything a trial is graded on.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TrialObservation {
     pub events: Vec<TrialEvent>,
     pub files: Vec<WorkspaceFile>,
     pub stand_in_calls: Vec<StandInCall>,
-    /// Model judges' verdicts, one per judge grader that ran.
     pub judgements: Vec<Judgement>,
 }
 
 impl TrialObservation {
-    /// Whether any event shows the skill loaded.
     #[must_use]
     pub fn skill_loaded(&self) -> bool {
         self.events
@@ -117,7 +104,6 @@ impl TrialObservation {
             .any(|event| matches!(event, TrialEvent::SkillLoaded { .. }))
     }
 
-    /// The last thing the agent said.
     #[must_use]
     pub fn last_message(&self) -> &str {
         self.events
@@ -132,7 +118,6 @@ impl TrialObservation {
             .unwrap_or("")
     }
 
-    /// The first harness error, which makes the trial an infrastructure failure.
     #[must_use]
     pub fn harness_error(&self) -> Option<&str> {
         self.events.iter().find_map(|event| match event {
@@ -141,8 +126,6 @@ impl TrialObservation {
         })
     }
 
-    /// The commands the trial ran, one per finished command. A harness that also reports the
-    /// call (Claude Code's `Bash` tool call) is not counted twice.
     fn commands(&self) -> impl Iterator<Item = &str> {
         self.events.iter().filter_map(|event| match event {
             TrialEvent::CommandFinished { command, .. } => Some(command.as_str()),
@@ -150,7 +133,6 @@ impl TrialObservation {
         })
     }
 
-    /// The whole trace as text, one event per line, for `regex` graders over the trace.
     fn trace(&self) -> String {
         let mut trace = String::new();
         for event in &self.events {
@@ -228,12 +210,9 @@ impl TrialObservation {
     }
 }
 
-/// The most steps a try keeps for the try viewer, and the longest text of one.
 pub const MAX_TRY_STEPS: usize = 60;
 pub const MAX_STEP_CHARS: usize = 240;
 
-/// `text` cut to at most `max_chars` characters, ending with `…` when it was cut: the one rule
-/// for bounding a trial's text, from a transport's events to a try step.
 #[must_use]
 pub fn bounded(text: &str, max_chars: usize) -> String {
     match text.char_indices().nth(max_chars) {
@@ -242,19 +221,14 @@ pub fn bounded(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// One step of a try: what happened, in a line. Stored as
-/// `{"exitCode": …, "kind": …, "text": …}`, the fields in that order.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TryStep {
-    /// A command's exit code.
     pub exit_code: Option<i32>,
     pub kind: TryStepKind,
     pub text: String,
 }
 
-/// The steps the try viewer shows for a trial's events: whether the skill loaded, the files
-/// read, the commands and their outcomes, the files changed, and the first line of each reply.
 #[must_use]
 pub fn try_steps(events: &[TrialEvent]) -> Vec<TryStep> {
     let line = |text: &str| -> String {
@@ -342,7 +316,6 @@ pub fn grade(case: &EvalCase, observation: &TrialObservation) -> TrialOutcome {
     }
 }
 
-/// What a judge grader observed when the judge couldn't decide: the trial counts as not passed.
 pub const JUDGE_UNDECIDED: &str = "the judge couldn't decide";
 
 /// Whether `outcome` failed because a model judge couldn't decide, so it is counted apart
@@ -367,17 +340,12 @@ pub const fn awaits_judge(graded: &TrialOutcome) -> bool {
     )
 }
 
-/// What one grader found.
 enum Check {
     Passed,
     Failed(GraderFailure),
-    /// A model judge gave no verdict, so the grader neither passed nor failed.
-    NotJudged {
-        criterion: String,
-    },
+    NotJudged { criterion: String },
 }
 
-/// What `grader` finds in `observation`.
 fn check(grader: &Grader, observation: &TrialObservation) -> Check {
     let fail = |observed: String| {
         Check::Failed(GraderFailure {

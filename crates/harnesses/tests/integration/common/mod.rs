@@ -13,7 +13,6 @@ use domain::{
 };
 use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
 
-/// Parses a test literal into a validated identifier, panicking on an invalid fixture.
 pub fn test_id<T>(value: impl Into<String>) -> T
 where
     T: TryFrom<String, Error = domain::errors::ValidationError>,
@@ -21,7 +20,6 @@ where
     T::try_from(value.into()).unwrap_or_else(|error| panic!("invalid test identifier: {error}"))
 }
 
-/// A portable Resource of `kind` whose only file is its entrypoint holding `content`.
 pub fn resource(kind: ResourceKind, slug: &str, content: &str) -> Resource {
     let entrypoint = match kind {
         ResourceKind::Skill => "SKILL.md",
@@ -61,7 +59,6 @@ pub fn resource(kind: ResourceKind, slug: &str, content: &str) -> Resource {
     resource
 }
 
-/// The Resource's entrypoint bundle, plus an executable `scripts/check.sh` when `script` is set.
 pub fn files(resource: &Resource, script: bool) -> CanonicalBundle {
     let mut result = vec![CanonicalBundleFile {
         relative_path: resource.entrypoint_path.clone(),
@@ -83,7 +80,6 @@ pub fn files(resource: &Resource, script: bool) -> CanonicalBundle {
     }
 }
 
-/// The native user configuration directory of a built-in Harness below `home`.
 pub fn native_root_name(harness: HarnessId) -> &'static str {
     match harness {
         HarnessId::ClaudeCode => ".claude",
@@ -101,7 +97,6 @@ pub fn native_root_name(harness: HarnessId) -> &'static str {
     }
 }
 
-/// An available user target for a built-in Harness, creating its native root below `home`.
 pub fn target(
     home: &Path,
     harness: HarnessId,
@@ -123,8 +118,6 @@ pub fn target(
     })
 }
 
-/// The `fingerprints` a real transaction journal records: the previous tree's and the staged
-/// tree's, each read where it sits now and fingerprinted as if it were at `artifact`.
 pub fn journal_fingerprints(
     root: &Path,
     previous: &Path,

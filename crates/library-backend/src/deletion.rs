@@ -76,8 +76,8 @@ use super::{
 use chrono::Utc;
 use domain::identifiers::ResourceId;
 use domain::{
-    installation::{HarnessTarget, InstallationStatus, ReceiptFile},
-    resource::{NativeSourceRef, ResourceFile, SourceStatus},
+    installation::{HarnessTarget, InstallationStatus},
+    resource::{NativeSourceRef, SourceStatus},
 };
 use engine::ports::HarnessTargetGateway as _;
 use engine::{
@@ -88,15 +88,9 @@ use engine::{
     operation::OperationContext,
 };
 use harnesses::{
-    filesystem::{
-        FlushedQuarantine, QuarantinedArtifact, inspect_artifact, remove_symlink_alias,
-        validate_symlink_alias,
-    },
-    fingerprint::{TargetArtifactEntry, TargetEntryKind, sha256, target_fingerprint},
-    inventory::{
-        HarnessEnvironment, native_source_is_confined, native_source_removal_roots,
-        target_discovery_roots,
-    },
+    filesystem::{FlushedQuarantine, QuarantinedArtifact},
+    fingerprint::sha256,
+    inventory::native_source_removal_roots,
 };
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::fs;
@@ -119,8 +113,6 @@ const fn deletion_state_rank(state: DeletionArtifactState) -> u8 {
     }
 }
 
-/// Merges one contributor's review into an artifact's: the state that stops the deletion most
-/// wins, and keeps its reason (the first one found for that state).
 const fn merge_deletion_review(
     artifact: &mut engine::insights::deletion::DeletionArtifactPlan,
     state: DeletionArtifactState,
@@ -144,630 +136,14 @@ fn block_disagreeing_artifact(artifact: &mut engine::insights::deletion::Deletio
     }
 }
 
-/// The bundle digest of what Kitling renders from `resource` (its `bundle`) for the harness
-/// and scope of the copy `source`, with the paths that copy is read with: a file copy by its
-/// own name, a folder's files under it. `None` when that harness does not take the Resource.
-pub(super) fn rendered_copy_digest(
-    resource: &domain::resource::Resource,
-    bundle: &engine::canonical_bundle::CanonicalBundle,
-    source: &NativeSourceRef,
-) -> Option<String> {
-    let copy = Path::new(&source.real_path);
-    // Rendered as Kitling delivers it where it owns the folder: not in place of this copy.
-    let mut delivered = resource.clone();
-    delivered.replace_sources(Vec::new()).ok()?;
-    let target = HarnessTarget {
-        id: domain::identifiers::TargetId::try_new(format!("source:{}", source.id)).ok()?,
-        harness: source.harness,
-        scope: source.scope,
-        label: source.logical_path.clone(),
-        root_path: copy.parent()?.to_string_lossy().into_owned(),
-        install_roots: domain::installation::ResourceInstallRoots::default(),
-        project_id: source.project_id.clone(),
-        available: true,
-    };
-    let artifact = harnesses::catalog::render(&delivered, bundle, &target).ok()?;
-    let copy_name = copy.file_name()?.to_str()?;
-    let files = artifact
-        .files
-        .iter()
-        .map(|file| ResourceFile {
-            relative_path: if artifact.directory {
-                file.target_relative_path.clone()
-            } else {
-                copy_name.to_owned()
-            },
-            digest: sha256(&file.content),
-            size: file.content.len() as u64,
-            media_type: file.media_type.clone(),
-            executable: file.executable,
-        })
-        .collect::<Vec<_>>();
-    (artifact.directory || files.len() == 1)
-        .then(|| domain::identifiers::BundleDigest::of_manifest(&files).to_string())
-}
-
-pub(super) struct SourceDeletionView {
-    artifact_root: PathBuf,
-    pub(super) state: engine::insights::deletion::DeletionArtifactState,
-    pub(super) reason: Option<DeletionBlock>,
-    expected_fingerprint: Option<String>,
-    target: Option<HarnessTarget>,
-    installation: Option<domain::installation::InstallationReceipt>,
-    /// For a link into a harness's plugin folder or outside every folder Kitling may remove
-    /// from, the target the link points at: only the link is removed (`artifact_root` is the
-    /// link's own path), never the files behind it.
-    link_only_target: Option<PathBuf>,
-}
-
-impl SourceDeletionView {
-    /// The physical path a tracked link to this source must still point at to be removed.
-    fn alias_target(&self) -> &Path {
-        self.link_only_target
-            .as_deref()
-            .unwrap_or(&self.artifact_root)
-    }
-}
-
-/// Whether `physical` lies inside one of `allowed_roots` once both are resolved.
-fn physically_inside_roots(physical: &Path, allowed_roots: &[PathBuf]) -> bool {
-    allowed_roots.iter().any(|root| {
-        let physical_root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        physical.starts_with(&physical_root) && physical != physical_root
-    })
-}
-
-/// Every folder Kitling may remove from at `source`'s scope, whichever Harness reads it: a link
-/// one Harness reads may point into another Harness's folder (Claude Code's link to the shared
-/// `~/.agents` copy), and only a target outside all of them is the person's alone.
-fn kitling_removal_roots(
-    environment: &HarnessEnvironment,
-    projects: &[domain::library::Project],
-    source: &NativeSourceRef,
-) -> Vec<PathBuf> {
-    harnesses::spec::registry::HarnessRegistry::current()
-        .harnesses()
-        .flat_map(|harness| {
-            let mut reader = source.clone();
-            reader.harness = harness;
-            native_source_removal_roots(environment, projects, &reader)
-        })
-        .collect()
-}
-
-/// The review of a source that is the person's link to files that are not Kitling's: inside a
-/// harness's plugin folder (a marketplace plugin's skill) or outside every folder Kitling may
-/// remove from. The link itself is the artifact, and its target is never touched.
-fn link_only_view(alias: &Path, target: PathBuf, allowed_roots: &[PathBuf]) -> SourceDeletionView {
-    let alias_root = source_alias_root(alias, allowed_roots);
-    let (state, reason) = match &alias_root {
-        None => (
-            engine::insights::deletion::DeletionArtifactState::Blocked,
-            Some(DeletionBlock::OutsideAllowedRoots),
-        ),
-        Some(root) if validate_symlink_alias(root, alias, &target).is_err() => (
-            engine::insights::deletion::DeletionArtifactState::Blocked,
-            Some(DeletionBlock::BadLink),
-        ),
-        Some(_) => (
-            engine::insights::deletion::DeletionArtifactState::Clean,
-            None,
-        ),
-    };
-    SourceDeletionView {
-        artifact_root: alias_path(alias),
-        state,
-        reason,
-        expected_fingerprint: (reason.is_none())
-            .then(|| sha256(target.to_string_lossy().as_bytes())),
-        target: None,
-        installation: None,
-        link_only_target: Some(target),
-    }
-}
-
-/// `library` is the Resource's current files: a Skill copy that holds them apart from the
-/// invocation fields Kitling writes for each Harness is Kitling's, as adoption already treats it.
-#[allow(clippy::too_many_lines)]
-pub(super) fn source_deletion_view(
-    recoverable_digests: &[String],
-    library: Option<&engine::canonical_bundle::CanonicalBundle>,
-    resource: &domain::resource::Resource,
-    source: &NativeSourceRef,
-    allowed_roots: &[PathBuf],
-    projects: &[domain::library::Project],
-    environment: &HarnessEnvironment,
-) -> SourceDeletionView {
-    let artifact_root = physical_path_or_original(Path::new(&source.real_path));
-    if let Some(alias) = tracked_source_alias(source)
-        && (harnesses::plugins::linked_plugin(environment, source).is_some()
-            || !physically_inside_roots(&artifact_root, allowed_roots)
-                && !physically_inside_roots(
-                    &artifact_root,
-                    &kitling_removal_roots(environment, projects, source),
-                ))
-    {
-        return link_only_view(alias, artifact_root, allowed_roots);
-    }
-    let Some(parent) = artifact_root.parent() else {
-        return SourceDeletionView {
-            artifact_root,
-            state: engine::insights::deletion::DeletionArtifactState::Blocked,
-            reason: Some(DeletionBlock::OutsideAllowedRoots),
-            expected_fingerprint: None,
-            target: None,
-            installation: None,
-            link_only_target: None,
-        };
-    };
-    // A Project source is removed only where delivery would reach it: through links that stay
-    // inside the Project.
-    let outside = if !source_location_is_allowed(source, &artifact_root, allowed_roots)
-        || parent == artifact_root
-    {
-        Some(DeletionBlock::OutsideAllowedRoots)
-    } else if native_source_is_confined(projects, source, &artifact_root) {
-        None
-    } else {
-        Some(DeletionBlock::EscapesProject)
-    };
-    if let Some(reason) = outside {
-        return SourceDeletionView {
-            artifact_root,
-            state: engine::insights::deletion::DeletionArtifactState::Blocked,
-            reason: Some(reason),
-            expected_fingerprint: None,
-            target: None,
-            installation: None,
-            link_only_target: None,
-        };
-    }
-    // Synthetic Target/receipt identities address the native source itself; an identity that
-    // cannot be represented blocks the artifact rather than guessing.
-    let (Ok(target_id), Ok(installation_id)) = (
-        domain::identifiers::TargetId::try_new(format!("source:{}", source.id)),
-        domain::identifiers::InstallationId::try_new(format!("source:{}", source.id)),
-    ) else {
-        return SourceDeletionView {
-            artifact_root,
-            state: engine::insights::deletion::DeletionArtifactState::Blocked,
-            reason: Some(DeletionBlock::CantInspect),
-            expected_fingerprint: None,
-            target: None,
-            installation: None,
-            link_only_target: None,
-        };
-    };
-    let target = HarnessTarget {
-        id: target_id,
-        harness: source.harness,
-        scope: source.scope,
-        label: source.logical_path.clone(),
-        root_path: parent.to_string_lossy().into_owned(),
-        install_roots: domain::installation::ResourceInstallRoots::default(),
-        project_id: source.project_id.clone(),
-        available: true,
-    };
-    let blocked = |target: HarnessTarget, reason: DeletionBlock| SourceDeletionView {
-        artifact_root: artifact_root.clone(),
-        state: engine::insights::deletion::DeletionArtifactState::Blocked,
-        reason: Some(reason),
-        expected_fingerprint: None,
-        target: Some(target),
-        installation: None,
-        link_only_target: None,
-    };
-    if let Some(alias) = tracked_source_alias(source) {
-        let valid = source_alias_root(alias, allowed_roots)
-            .is_some_and(|root| validate_symlink_alias(&root, alias, &artifact_root).is_ok());
-        if !valid {
-            return blocked(target, DeletionBlock::BadLink);
-        }
-    }
-    let current = match inspect_artifact(parent, &artifact_root) {
-        Ok(current)
-            if current
-                .iter()
-                .all(|entry| entry.kind == TargetEntryKind::File) =>
-        {
-            current
-        }
-        _ => return blocked(target, DeletionBlock::CantInspect),
-    };
-    // The copy is Kitling's to remove only while it holds content the Library can give back:
-    // the Resource as it is now or one of its recoverable revisions, or the Resource as it is
-    // now apart from the invocation fields Kitling writes per Harness. Anything else is the
-    // user's. A missing copy is compared against the Resource as it is now. A recoverable copy
-    // is still described by its own bytes, so removal verifies exactly what was reviewed.
-    let (state, reference) = if current.is_empty() {
-        (
-            engine::insights::deletion::DeletionArtifactState::Missing,
-            resource.files.clone(),
-        )
-    } else {
-        let manifest = current_manifest(&artifact_root, &current);
-        let state = if copy_is_recoverable(resource, recoverable_digests, &manifest)
-            || library.is_some_and(|library| {
-                copy_matches_apart_from_invocation_keys(resource, library, &artifact_root, &current)
-            }) {
-            engine::insights::deletion::DeletionArtifactState::Clean
-        } else {
-            engine::insights::deletion::DeletionArtifactState::Modified
-        };
-        (state, manifest)
-    };
-    let is_file_artifact =
-        fs::symlink_metadata(&artifact_root).is_ok_and(|metadata| metadata.is_file());
-    let expected_entries = reference
-        .iter()
-        .filter_map(|file| {
-            let path = if is_file_artifact
-                || (reference.len() == 1
-                    && artifact_root.file_name().and_then(|name| name.to_str())
-                        == Some(file.relative_path.as_str()))
-            {
-                artifact_root.clone()
-            } else {
-                artifact_root.join(&file.relative_path)
-            };
-            path.to_str().map(|path| TargetArtifactEntry {
-                path: path.to_owned(),
-                digest: file.digest.clone(),
-                executable: file.executable,
-                kind: TargetEntryKind::File,
-                size: file.size,
-            })
-        })
-        .collect::<Vec<_>>();
-    if expected_entries.len() != reference.len() || expected_entries.is_empty() {
-        return blocked(target, DeletionBlock::CantInspect);
-    }
-    let expected_fingerprint = target_fingerprint(&expected_entries);
-    let installation = (!current.is_empty())
-        .then(|| {
-            expected_entries
-                .iter()
-                .map(|entry| {
-                    Some(ReceiptFile {
-                        relative_path: relative_path(&artifact_root, &entry.path)?,
-                        absolute_path: entry.path.clone(),
-                        digest: entry.digest.clone(),
-                        executable: entry.executable,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()
-        })
-        .flatten()
-        .map(|files| domain::installation::InstallationReceipt {
-            id: installation_id,
-            resource_id: resource.id.clone(),
-            target_id: target.id.clone(),
-            harness: source.harness,
-            scope: source.scope,
-            target_label: source.logical_path.clone(),
-            absolute_path: source.real_path.clone(),
-            artifact_root: source.real_path.clone(),
-            digest: expected_fingerprint.clone(),
-            files,
-            installed_at: String::new(),
-            status: InstallationStatus::InSync,
-            shared_skill_harnesses: Vec::new(),
-            linked_alias: None,
-        });
-    SourceDeletionView {
-        artifact_root,
-        state,
-        reason: (state == engine::insights::deletion::DeletionArtifactState::Modified)
-            .then_some(DeletionBlock::ChangedInHarness),
-        expected_fingerprint: Some(expected_fingerprint),
-        target: Some(target),
-        installation,
-        link_only_target: None,
-    }
-}
-
-/// A file's path inside the artifact at `artifact_root`; a single-file artifact is named by
-/// its own file name.
-fn relative_path(artifact_root: &Path, path: &str) -> Option<String> {
-    Path::new(path)
-        .strip_prefix(artifact_root)
-        .ok()
-        .filter(|path| !path.as_os_str().is_empty())
-        .map_or_else(
-            || {
-                artifact_root
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(ToOwned::to_owned)
-            },
-            |path| Some(path.to_string_lossy().into_owned()),
-        )
-}
-
-/// The manifest of the copy on disk, for comparing with the Library's bundles. A bundle digest
-/// covers paths, file digests and modes only, so the media type is left empty.
-/// Whether a copy's files are content the Library can give back. A harness-only file beside a
-/// skill (Codex's `agents/openai.yaml`) differs between copies of one skill that several
-/// harnesses read, so it is set aside when it holds exactly what Kitling generates, and the
-/// Library's own copy of it stands in when the copy lacks it: either way nothing the person
-/// wrote is lost. Such a file with anything else in it keeps the copy theirs.
-fn copy_is_recoverable(
-    resource: &domain::resource::Resource,
-    recoverable_digests: &[String],
-    manifest: &[ResourceFile],
-) -> bool {
-    let matches = |files: &[ResourceFile]| {
-        resource.bundle_digest.matches_manifest(files)
-            || recoverable_digests
-                .iter()
-                .any(|digest| domain::bundle_digest::bundle_digest_matches(digest, files))
-    };
-    if matches(manifest) {
-        return true;
-    }
-    if resource.kind != domain::resource::ResourceKind::Skill {
-        return false;
-    }
-    let generated = harnesses::catalog::generated_supplemental_skill_files(resource);
-    if generated.is_empty() {
-        return false;
-    }
-    let mut files = manifest
-        .iter()
-        .filter(|file| {
-            !generated.iter().any(|(path, content)| {
-                *path == file.relative_path && sha256(content) == file.digest
-            })
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    if matches(&files) {
-        return true;
-    }
-    let library_supplemental = resource
-        .files
-        .iter()
-        .filter(|file| {
-            generated
-                .iter()
-                .any(|(path, _)| *path == file.relative_path)
-                && !files
-                    .iter()
-                    .any(|kept| kept.relative_path == file.relative_path)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    if library_supplemental.is_empty() {
-        return false;
-    }
-    files.extend(library_supplemental);
-    matches(&files)
-}
-
-/// Whether a Skill copy (its `current` entries under `artifact_root`) holds the Library's
-/// current files apart from every Harness's invocation fields. A file that cannot be read, or
-/// that no longer holds what was inspected, keeps the copy the user's.
-fn copy_matches_apart_from_invocation_keys(
-    resource: &domain::resource::Resource,
-    library: &engine::canonical_bundle::CanonicalBundle,
-    artifact_root: &Path,
-    current: &[TargetArtifactEntry],
-) -> bool {
-    if resource.kind != domain::resource::ResourceKind::Skill {
-        return false;
-    }
-    let Some(copy) = current
-        .iter()
-        .map(|entry| {
-            let content = fs::read(&entry.path).ok()?;
-            if sha256(&content) != entry.digest {
-                return None;
-            }
-            Some((relative_path(artifact_root, &entry.path)?, content))
-        })
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    let copy = copy
-        .iter()
-        .map(|(path, content)| (path.as_str(), content.as_slice()))
-        .collect::<Vec<_>>();
-    let library = library
-        .files()
-        .iter()
-        .map(|file| (file.relative_path.as_str(), file.content.as_slice()))
-        .collect::<Vec<_>>();
-    harnesses::invocation_keys::same_apart_from_invocation_keys(
-        &resource.entrypoint_path,
-        &library,
-        &copy,
-    )
-}
-
-fn current_manifest(artifact_root: &Path, current: &[TargetArtifactEntry]) -> Vec<ResourceFile> {
-    current
-        .iter()
-        .filter_map(|entry| {
-            Some(ResourceFile {
-                relative_path: relative_path(artifact_root, &entry.path)?,
-                digest: entry.digest.clone(),
-                size: entry.size,
-                media_type: String::new(),
-                executable: entry.executable,
-            })
-        })
-        .collect()
-}
-
-pub(super) fn source_location_is_allowed(
-    source: &NativeSourceRef,
-    artifact_root: &Path,
-    allowed_roots: &[PathBuf],
-) -> bool {
-    let logical_path = Path::new(&source.logical_path);
-    if !artifact_root.is_absolute() || !logical_path.is_absolute() {
-        return false;
-    }
-    allowed_roots.iter().any(|root| {
-        let logical_match = logical_path.starts_with(root)
-            && logical_path != root
-            && (!logical_path.exists() || physical_path_or_original(logical_path) == artifact_root);
-        let physical_root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        logical_match
-            || (artifact_root.starts_with(&physical_root) && artifact_root != physical_root)
-    })
-}
-
-/// A link's own path with its parent folder resolved, never the path it points at.
-fn alias_path(path: &Path) -> PathBuf {
-    path.parent()
-        .and_then(|parent| fs::canonicalize(parent).ok())
-        .and_then(|parent| path.file_name().map(|name| parent.join(name)))
-        .unwrap_or_else(|| path.to_path_buf())
-}
-
-pub(super) fn tracked_source_alias(source: &NativeSourceRef) -> Option<&Path> {
-    let logical_path = Path::new(&source.logical_path);
-    fs::symlink_metadata(logical_path)
-        .is_ok_and(|metadata| metadata.file_type().is_symlink())
-        .then_some(logical_path)
-}
-
-fn source_alias_root(alias: &Path, allowed_roots: &[PathBuf]) -> Option<PathBuf> {
-    allowed_roots
-        .iter()
-        .filter(|root| alias.starts_with(root) && alias != root.as_path())
-        .min_by_key(|root| root.components().count())
-        .cloned()
-}
-
-fn reviewed_source_path(
-    artifact: &engine::insights::deletion::DeletionArtifactPlan,
-    source: &NativeSourceRef,
-) -> bool {
-    artifact
-        .source_ids
-        .iter()
-        .position(|source_id| source_id == &source.id)
-        .and_then(|index| artifact.source_paths.get(index))
-        .is_some_and(|path| path == &source.logical_path)
-}
-
-fn reviewed_source_alias_state(
-    artifact: &engine::insights::deletion::DeletionArtifactPlan,
-    source: &NativeSourceRef,
-) -> Option<bool> {
-    artifact
-        .source_ids
-        .iter()
-        .position(|source_id| source_id == &source.id)
-        .and_then(|index| artifact.source_aliases.get(index).copied())
-}
-
-/// Revalidates one tracked source against its reviewed path and alias shape, returning the
-/// `(root, alias, artifact_root)` alias removal it requires, if any. `phase` names the reviewed
-/// operation in conflict messages.
-fn reviewed_source_alias_removal(
-    planned: &engine::insights::deletion::DeletionArtifactPlan,
-    source: &NativeSourceRef,
-    allowed_roots: &[PathBuf],
-    artifact_root: &Path,
-    phase: &str,
-) -> Result<Option<(PathBuf, PathBuf, PathBuf)>, SqliteLibraryBackendError> {
-    if !reviewed_source_path(planned, source) {
-        return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
-            format!("native source path changed after {phase} was prepared"),
-        )));
-    }
-    let current_alias = tracked_source_alias(source);
-    if reviewed_source_alias_state(planned, source) != Some(current_alias.is_some()) {
-        return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
-            format!("native source alias shape changed after {phase} was prepared"),
-        )));
-    }
-    let Some(alias) = current_alias else {
-        return Ok(None);
-    };
-    let root = source_alias_root(alias, allowed_roots).ok_or_else(|| {
-        SqliteLibraryBackendError::Index(LibraryError::Invalid(
-            "native source alias is outside its allowed root".to_owned(),
-        ))
-    })?;
-    validate_symlink_alias(&root, alias, artifact_root).map_err(|error| {
-        SqliteLibraryBackendError::Index(LibraryError::Conflict(format!(
-            "native source alias changed after {phase} was prepared: {error}"
-        )))
-    })?;
-    Ok(Some((
-        root,
-        alias.to_path_buf(),
-        artifact_root.to_path_buf(),
-    )))
-}
-
-fn remove_source_aliases(
-    removals: &[(PathBuf, PathBuf, PathBuf)],
-) -> Result<(), SqliteLibraryBackendError> {
-    for (root, alias, target) in removals {
-        remove_symlink_alias(root, alias, target)?;
-    }
-    Ok(())
-}
-
-fn add_compatible_artifact_harnesses(
-    environment: &HarnessEnvironment,
-    resource: &domain::resource::Resource,
-    targets: &[HarnessTarget],
-    artifact: &mut engine::insights::deletion::DeletionArtifactPlan,
-) {
-    let artifact_root = Path::new(&artifact.display_path);
-    for target in targets.iter().filter(|target| {
-        target.available
-            && target.supports_kind(resource.kind)
-            && artifact.scopes.contains(&target.scope)
-    }) {
-        let consumes_artifact = target_discovery_roots(environment, target, resource.kind)
-            .into_iter()
-            .any(|root| {
-                let root = physical_path_or_original(&root);
-                artifact_root.starts_with(&root) && artifact_root != root
-            });
-        if consumes_artifact && !artifact.harnesses.contains(&target.harness) {
-            artifact.harnesses.push(target.harness);
-        }
-    }
-    artifact
-        .harnesses
-        .sort_by_key(|harness| harness.wire_value());
-    artifact.harnesses.dedup();
-    artifact.scopes.sort_by_key(|scope| scope.wire_value());
-    artifact.scopes.dedup();
-    artifact.project_ids.sort();
-    artifact.project_ids.dedup();
-    artifact.installation_ids.sort();
-    artifact.installation_ids.dedup();
-    let mut source_contributors = artifact
-        .source_ids
-        .drain(..)
-        .zip(artifact.source_paths.drain(..))
-        .zip(artifact.source_aliases.drain(..))
-        .collect::<Vec<_>>();
-    source_contributors.sort();
-    source_contributors.dedup();
-    artifact.source_ids = source_contributors
-        .iter()
-        .map(|((source_id, _), _)| source_id.clone())
-        .collect();
-    artifact.source_paths = source_contributors
-        .iter()
-        .map(|((_, source_path), _)| source_path.clone())
-        .collect();
-    artifact.source_aliases = source_contributors
-        .into_iter()
-        .map(|((_, _), is_alias)| is_alias)
-        .collect();
-}
+mod sources;
+#[cfg(test)]
+pub(super) use sources::source_location_is_allowed;
+use sources::{
+    add_compatible_artifact_harnesses, alias_path, remove_source_aliases,
+    reviewed_source_alias_removal,
+};
+pub(super) use sources::{rendered_copy_digest, source_deletion_view, tracked_source_alias};
 
 type ResourceDeletionMetadata = (
     domain::resource::Resource,
@@ -810,7 +186,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// A reviewed deletion plan for `resource` at `head_revision_id`.
     pub(super) fn resource_deletion_plan(
         &self,
         resource: &domain::resource::Resource,
@@ -892,8 +267,6 @@ impl SqliteLibraryBackend {
         Ok(removable)
     }
 
-    /// The review state of the native artifact one receipt accounts for, and why it stops a
-    /// deletion when it does.
     fn receipt_artifact_review(
         &self,
         resource: &domain::resource::Resource,
@@ -929,7 +302,6 @@ impl SqliteLibraryBackend {
             )
     }
 
-    /// The Project whose folder holds the copy `installation` accounts for, if any.
     fn receipt_project_id(
         targets: &[HarnessTarget],
         installation: &domain::installation::InstallationReceipt,
@@ -978,17 +350,10 @@ impl SqliteLibraryBackend {
             .collect()
     }
 
-    /// The digests of the content Kitling can give back to `resource`'s harness copies: its
-    /// recoverable revisions, and what it renders from the Resource as it is now for each copy's
-    /// harness (a command delivered to `OpenCode` gains `OpenCode`'s header, so such a copy is
-    /// Kitling's, not the person's). A failed read leaves only the Resource as it is now, so
-    /// fewer copies count as Kitling's.
     pub(super) fn recoverable_digests(&self, resource: &domain::resource::Resource) -> Vec<String> {
         self.recoverable_content(resource).0
     }
 
-    /// [`Self::recoverable_digests`] and the Library files they were rendered from, which
-    /// deletion also compares a copy with apart from invocation fields.
     fn recoverable_content(
         &self,
         resource: &domain::resource::Resource,
@@ -1014,8 +379,6 @@ impl SqliteLibraryBackend {
         (digests, bundle)
     }
 
-    /// The Library files of `resource` that rendering reads, when it has harness copies to
-    /// compare them with. A failed read compares nothing, so fewer copies count as Kitling's.
     pub(super) fn rendering_bundle(
         &self,
         resource: &domain::resource::Resource,
@@ -1030,8 +393,6 @@ impl SqliteLibraryBackend {
             .ok()
     }
 
-    /// Whether `source`'s copy on disk is Kitling's to remove (its content is recoverable from
-    /// the Library), the user's own, missing, or out of reach.
     pub(super) fn source_copy_state(
         &self,
         resource: &domain::resource::Resource,
@@ -1061,7 +422,8 @@ impl SqliteLibraryBackend {
         targets: &[domain::installation::HarnessTarget],
         installations: &[domain::installation::InstallationReceipt],
     ) -> Vec<engine::insights::deletion::DeletionArtifactPlan> {
-        let mut artifacts = Vec::new();
+        let mut artifacts: Vec<engine::insights::deletion::DeletionArtifactPlan> = Vec::new();
+        let mut artifact_indices: HashMap<String, usize> = HashMap::new();
         for installation in installations {
             let (state, reason) = self.receipt_artifact_review(resource, targets, installation);
             let project_id = Self::receipt_project_id(targets, installation);
@@ -1071,11 +433,8 @@ impl SqliteLibraryBackend {
             let artifact_id = sha256(artifact_root.as_bytes());
             let expected_fingerprint = physical_receipt_fingerprint(installation)
                 .unwrap_or_else(|| installation.digest.clone());
-            if let Some(existing) = artifacts.iter_mut().find(
-                |artifact: &&mut engine::insights::deletion::DeletionArtifactPlan| {
-                    artifact.artifact_id == artifact_id
-                },
-            ) {
+            if let Some(&index) = artifact_indices.get(&artifact_id) {
+                let existing = &mut artifacts[index];
                 if existing.expected_fingerprint != Some(expected_fingerprint) {
                     block_disagreeing_artifact(existing);
                 }
@@ -1086,6 +445,7 @@ impl SqliteLibraryBackend {
                 existing.installation_ids.push(installation.id.to_string());
                 continue;
             }
+            artifact_indices.insert(artifact_id.clone(), artifacts.len());
             artifacts.push(engine::insights::deletion::DeletionArtifactPlan {
                 artifact_id,
                 display_path: artifact_root,
@@ -1104,23 +464,27 @@ impl SqliteLibraryBackend {
         // A changed copy is described by its own bytes, as a changed source copy is, so deleting
         // it anyway moves exactly what the person was shown to the Trash. A copy that cannot be
         // read that way is blocked.
+        let targets_by_id: HashMap<&str, &domain::installation::HarnessTarget> = targets
+            .iter()
+            .map(|target| (target.id.as_str(), target))
+            .collect();
+        let owners_by_id: HashMap<&str, &domain::installation::InstallationReceipt> = installations
+            .iter()
+            .filter(|installation| installation.linked_alias.is_none())
+            .map(|installation| (installation.id.as_str(), installation))
+            .collect();
         for artifact in &mut artifacts {
             if artifact.state != DeletionArtifactState::Modified {
                 continue;
             }
-            let Some((target, owner)) = installations
+            let Some((target, owner)) = artifact
+                .installation_ids
                 .iter()
-                .find(|installation| {
-                    installation.linked_alias.is_none()
-                        && artifact
-                            .installation_ids
-                            .iter()
-                            .any(|id| *id == installation.id)
-                })
+                .find_map(|id| owners_by_id.get(id.as_str()).copied())
                 .and_then(|owner| {
-                    targets
-                        .iter()
-                        .find(|target| target.id == owner.target_id)
+                    targets_by_id
+                        .get(owner.target_id.as_str())
+                        .copied()
                         .map(|target| (target, owner))
                 })
             else {
@@ -1151,11 +515,8 @@ impl SqliteLibraryBackend {
                 .project_id
                 .as_deref()
                 .and_then(|id| domain::identifiers::ProjectId::try_new(id).ok());
-            if let Some(existing) = artifacts.iter_mut().find(
-                |artifact: &&mut engine::insights::deletion::DeletionArtifactPlan| {
-                    artifact.artifact_id == artifact_id
-                },
-            ) {
+            if let Some(&index) = artifact_indices.get(&artifact_id) {
+                let existing = &mut artifacts[index];
                 if existing.expected_fingerprint != view.expected_fingerprint {
                     block_disagreeing_artifact(existing);
                 }
@@ -1169,6 +530,7 @@ impl SqliteLibraryBackend {
                     .source_aliases
                     .push(tracked_source_alias(source).is_some());
             } else {
+                artifact_indices.insert(artifact_id.clone(), artifacts.len());
                 artifacts.push(engine::insights::deletion::DeletionArtifactPlan {
                     artifact_id,
                     display_path: view.artifact_root.to_string_lossy().into_owned(),
@@ -1210,9 +572,6 @@ impl SqliteLibraryBackend {
         Ok((resource, projects, targets, installations))
     }
 
-    /// Opening phase shared by availability removal and Resource deletion: the reviewed plan's
-    /// age and shape are revalidated, the write session is taken, and the Resource's deletion
-    /// metadata is reloaded under it and checked against the reviewed precondition.
     fn begin_reviewed_deletion(
         &self,
         plan_validation: Result<(), engine::insights::deletion::ResourceDeletionPlanError>,
@@ -1224,8 +583,6 @@ impl SqliteLibraryBackend {
         Ok((session, metadata))
     }
 
-    /// The checks of [`Self::begin_reviewed_deletion`] for a caller already holding the write
-    /// session.
     fn review_deletion_locked(
         &self,
         plan_validation: Result<(), engine::insights::deletion::ResourceDeletionPlanError>,
@@ -1240,7 +597,6 @@ impl SqliteLibraryBackend {
         Ok(metadata)
     }
 
-    /// Records the external-effect intent before the first native root is touched.
     pub(super) fn checkpoint_external_effect(
         &self,
         operation: &OperationContext,
@@ -1259,8 +615,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Checkpoints a committed metadata publication, or marks the operation as requiring
-    /// recovery when the publication failed after native effects.
     pub(super) fn record_deletion_metadata<E>(
         &self,
         operation: &OperationContext,
@@ -1567,9 +921,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Checks the reviewed `plan` under the write session the caller holds: its age and shape,
-    /// the Resource's version, and every native artifact against what was reviewed. Removes
-    /// nothing; [`Self::remove_prepared_natives`] does.
     #[allow(clippy::too_many_lines)]
     fn prepare_resource_deletion_locked(
         &self,
@@ -1869,8 +1220,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Removes a prepared deletion's native artifacts. Changed copies go first: a Trash move
-    /// that fails leaves every copy in place.
     fn remove_prepared_natives(
         &self,
         prepared: &PreparedDeletion,
@@ -2039,8 +1388,6 @@ impl SqliteLibraryBackend {
         }))
     }
 
-    /// Steps 1 to 5 of a Delete run (module docs) for `members`, none of which sends a copy to
-    /// the Trash: what each Resource came to is recorded in `run`.
     fn delete_in_run<'a>(
         &self,
         members: Vec<(usize, &'a ResourceDeletionPlan)>,
@@ -2157,9 +1504,6 @@ impl SqliteLibraryBackend {
         self.maybe_crash(FailurePoint::RunDeleted);
     }
 
-    /// Step 1 for one Resource: its plan checked under the run's write session and its linked
-    /// aliases checked (they stay in place), its intent recorded (`TargetWritten`), and its
-    /// copies moved aside, unflushed.
     fn take_run_member<'a>(
         &self,
         index: usize,
@@ -2211,8 +1555,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Every linked alias of a prepared deletion still leads to its owner as Kitling wrote it
-    /// (or is already gone): it stays in place until the run deletes its owner.
     fn check_linked_aliases(
         &self,
         prepared: &PreparedDeletion,
@@ -2282,8 +1624,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// The run stopped: the copies of `aside` and of `taken` go back, `taken`'s deletions
-    /// recorded failed for the stop.
     fn put_back_after_stop<'a>(
         &self,
         mut aside: Vec<Aside<'a>>,
@@ -2322,11 +1662,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// A Resource of a deletion run that sends a changed copy to the Trash, deleted on its own
-    /// after the run's other Resources and recorded as its own `delete-resource` operation
-    /// `step`: checked, then its native artifacts removed as a lone deletion removes them. Its
-    /// Library metadata stays for the run's publication. A failure is recorded on its
-    /// operation, as a lone deletion's is.
     fn remove_deletion_step(
         &self,
         step: &OperationContext,
@@ -2357,8 +1692,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// The history entry an availability removal publishes, named after its operation: recovery
-/// reads it as proof that the removal's publication committed (`recovery::removal_committed`).
 pub(super) fn availability_removal_history(
     operation: &OperationContext,
     plan: &AvailabilityRemovalPlan,
@@ -2383,12 +1716,8 @@ pub(super) fn availability_removal_history(
     }
 }
 
-/// A reviewed Resource deletion checked under the write session: what its removal takes out of
-/// the harness folders, and the bundle digest its publication removes.
 struct PreparedDeletion {
     bundle_digest: String,
-    /// Copies that changed in a harness and that the person confirmed deleting anyway: each
-    /// goes to the Trash with the fingerprint the plan recorded.
     trash_moves: Vec<(
         HarnessTarget,
         domain::installation::InstallationReceipt,
@@ -2396,15 +1725,11 @@ struct PreparedDeletion {
     )>,
     receipt_removals: Vec<(HarnessTarget, domain::installation::InstallationReceipt)>,
     source_removals: Vec<(HarnessTarget, domain::installation::InstallationReceipt)>,
-    /// The links of a linked pair that lead to a changed copy, which leave without their own
-    /// content check.
     changed_copy_links: Vec<(HarnessTarget, domain::installation::InstallationReceipt)>,
     source_alias_removals: Vec<(PathBuf, PathBuf, PathBuf)>,
 }
 
 impl PreparedDeletion {
-    /// The native artifacts its removal takes out. A Target reading another's copy through its
-    /// Project folder removes nothing.
     fn native_artifact_count(&self) -> usize {
         self.receipt_removals
             .iter()
@@ -2419,7 +1744,6 @@ impl PreparedDeletion {
             + self.trash_moves.len()
     }
 
-    /// Its linked aliases: links to one of its own copies, which leave before it.
     fn linked_aliases(
         &self,
     ) -> impl Iterator<Item = &(HarnessTarget, domain::installation::InstallationReceipt)> {
@@ -2437,17 +1761,12 @@ impl PreparedDeletion {
             .filter(|(_, receipt)| receipt.linked_alias.is_none())
     }
 
-    /// Every copy it removes, each with the Target and receipt it is checked against: the
-    /// copies Kitling wrote, then the Resource's own native sources. A run moves them aside in
-    /// this order.
     fn copies(
         &self,
     ) -> impl Iterator<Item = &(HarnessTarget, domain::installation::InstallationReceipt)> {
         self.owner_receipts().chain(&self.source_removals)
     }
 
-    /// Moves each of its copies aside, checked against its receipt, unflushed, into
-    /// `quarantined` in [`Self::copies`] order.
     fn quarantine_copies(
         &self,
         quarantined: &mut Vec<QuarantinedArtifact>,
@@ -2464,7 +1783,6 @@ impl PreparedDeletion {
     }
 }
 
-/// Whether deleting with `plan` sends a changed copy the person confirmed to the Trash.
 fn goes_to_trash(plan: &ResourceDeletionPlan) -> bool {
     plan.artifacts
         .iter()
@@ -2508,7 +1826,6 @@ fn deletion_skip(error: &SqliteLibraryBackendError) -> Option<DeletionSkip> {
     }
 }
 
-/// Splits `items` back into groups of `counts`, in order.
 fn regroup<T>(items: Vec<T>, counts: &[usize]) -> Vec<Vec<T>> {
     let mut items = items.into_iter();
     counts
@@ -2522,9 +1839,6 @@ fn unflushed(flushed: Vec<FlushedQuarantine>) -> Vec<QuarantinedArtifact> {
     flushed.into_iter().map(QuarantinedArtifact::from).collect()
 }
 
-/// One Resource of a Delete run past its first checks: its position among the run's plans, its
-/// own `delete-resource` operation at its external-effect checkpoint, its plan, and what its
-/// removal takes out, checked under the run's write session.
 struct RunMember<'a> {
     index: usize,
     step: OperationContext,
@@ -2548,16 +1862,10 @@ impl RunMember<'_> {
     }
 }
 
-/// A Resource whose copies go back: its copies aside (as they were before any flush), and why
-/// its deletion is recorded failed.
 type Aside<'a> = (RunMember<'a>, Vec<QuarantinedArtifact>, String);
 
-/// Why a Resource did not join a run at step 1.
 enum Untaken<'a> {
-    /// Before its checkpoint: nothing of it was touched, and its operation (if it began) is
-    /// recorded failed.
     Untouched(SqliteLibraryBackendError),
-    /// Past its checkpoint: the copies it moved aside go back before its operation is recorded.
     Aside(
         Box<RunMember<'a>>,
         Vec<QuarantinedArtifact>,
@@ -2565,13 +1873,10 @@ enum Untaken<'a> {
     ),
 }
 
-/// What a Delete run did with each Resource, as it goes.
 #[derive(Default)]
 struct RunEnd<'a> {
     deleted: Vec<RunMember<'a>>,
-    /// Each skipped Resource's position, identity, why, and the error that said so.
     skipped: Vec<(usize, ResourceId, DeletionSkip, SqliteLibraryBackendError)>,
-    /// The Resource whose failure stopped the run, and the failure.
     stopped: Option<(ResourceId, SqliteLibraryBackendError)>,
 }
 
@@ -2587,14 +1892,12 @@ impl RunEnd<'_> {
         }
     }
 
-    /// The run stops at `resource_id` with `error`, unless it already stopped.
     fn stop(&mut self, resource_id: &ResourceId, error: SqliteLibraryBackendError) {
         if self.stopped.is_none() {
             self.stopped = Some((resource_id.clone(), error));
         }
     }
 
-    /// The mutation's error for a run that deleted nothing: its stop's, or its first skip's.
     fn into_error(self) -> Option<SqliteLibraryBackendError> {
         let mut skipped = self.skipped;
         skipped.sort_by_key(|(index, ..)| *index);
@@ -2636,8 +1939,6 @@ mod reviewed_status_tests {
     use domain::installation::InstallationStatus;
     use engine::insights::deletion::DeletionArtifactState;
 
-    /// The review sets a provided copy's status both ways: a stale `Modified` becomes `InSync`
-    /// when the copy matches again, an edited copy is `Modified` whatever was stored.
     #[test]
     fn a_review_sets_the_status_both_ways() {
         assert_eq!(

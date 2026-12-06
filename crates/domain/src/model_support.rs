@@ -28,7 +28,6 @@ macro_rules! string_enum {
         }
 
         impl $name {
-            /// Returns the stable wire value of this variant.
             #[must_use]
             pub const fn wire_value(self) -> &'static str {
                 match self {
@@ -36,7 +35,6 @@ macro_rules! string_enum {
                 }
             }
 
-            /// Parses a stable wire value, returning `None` for an unknown one.
             #[must_use]
             pub fn from_wire(value: &str) -> Option<Self> {
                 match value {

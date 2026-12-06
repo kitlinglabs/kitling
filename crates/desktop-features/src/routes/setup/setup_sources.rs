@@ -17,7 +17,6 @@ use runtime::sources::{GitPreview, Marketplace};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// How many popular repositories the step suggests.
 pub(crate) const POPULAR_SUGGESTIONS: usize = 2;
 
 pub(crate) const FIELD_LABEL: &str = "Repository or marketplace address";
@@ -26,8 +25,6 @@ pub(crate) const FIELD_ERROR: &str =
     "Paste a repository address, like github.com/owner/repository.";
 pub(crate) const PRIVATE_NOTE: &str = "Private repositories use your Git sign-in.";
 
-/// The address to fetch for what the person typed: `github.com/owner/repo` gains `https://`,
-/// and a trailing slash goes. A scheme they typed is kept.
 pub(crate) fn source_address(typed: &str) -> String {
     let typed = typed.trim().trim_end_matches('/');
     if typed.contains("://") || typed.starts_with("git@") {
@@ -37,47 +34,33 @@ pub(crate) fn source_address(typed: &str) -> String {
     }
 }
 
-/// Why a row is in the list.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SourceOrigin {
-    /// The person typed it.
     Typed,
-    /// One of the most-installed repositories in the Kitling directory.
     Popular,
-    /// A repository with plugins in one of the person's GitHub organizations.
     Organization,
 }
 
-/// How many organization repositories show before "Show N more".
 pub(crate) const ORGANIZATION_ROWS: usize = 5;
 
-/// Where a row stands.
 #[derive(Clone, Debug)]
 pub(crate) enum SourceState {
-    /// A suggestion not added yet.
     Suggested,
-    /// Being read; `add` when someone asked to add it, not only to see what it is.
     Checking {
         add: bool,
     },
-    /// A repository read and ready to install, waiting for Add.
     Repository(Arc<GitPreview>),
-    /// A marketplace read and its plugins listed; `choosing` while the list is open.
     Marketplace {
         marketplace: Arc<Marketplace>,
         chosen: Vec<UpstreamName>,
         choosing: bool,
     },
-    /// Installing what [`Adding`] says.
     Installing(Adding),
-    /// Installed: how many skills, agents and commands, the person's own that Replace replaced,
-    /// and where Undo replace stands.
     Added {
         items: usize,
         replaced: Vec<Replaced>,
         undo: UndoReplace,
     },
-    /// Nothing was added, for `reason`; Add… goes back to `before` and adds it again.
     NotAdded {
         reason: NotAddedReason,
         before: Box<Self>,
@@ -85,32 +68,23 @@ pub(crate) enum SourceState {
     Failed(String),
 }
 
-/// What a row is installing: a repository's items, or a marketplace's chosen plugins.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Adding {
     Items(usize),
     Plugins(usize),
 }
 
-/// Why nothing was added.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NotAddedReason {
-    /// The person closed the questions.
     Closed,
-    /// The person kept their own of every name.
     KeptYours,
 }
 
-/// A row's one action besides opening a marketplace's plugins.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RowAction {
-    /// Add a repository read and ready.
     Add,
-    /// Add again what was not added, asking the questions again.
     AddAgain,
-    /// Read it again after a failure.
     TryAgain,
-    /// Put back the person's own that Replace replaced.
     UndoReplace,
 }
 
@@ -125,7 +99,6 @@ impl RowAction {
     }
 }
 
-/// The row's action in `state`, if any.
 pub(crate) const fn row_action(state: &SourceState) -> Option<RowAction> {
     match state {
         SourceState::Repository(_) => Some(RowAction::Add),
@@ -140,13 +113,10 @@ pub(crate) const fn row_action(state: &SourceState) -> Option<RowAction> {
     }
 }
 
-/// Whether a row can be taken off the list: one that failed or added nothing. A row that added
-/// something stays, to say so, and a busy row finishes first.
 pub(crate) const fn removable(state: &SourceState) -> bool {
     matches!(state, SourceState::Failed(_) | SourceState::NotAdded { .. })
 }
 
-/// The accessible name and tooltip of a row's Remove: "Remove acme/skills".
 pub(crate) fn remove_label(name: &str) -> String {
     format!("Remove {name}")
 }
@@ -190,7 +160,6 @@ pub(crate) fn state_after(ends: Vec<InstallEnd>, before: SourceState) -> SourceS
     }
 }
 
-/// One source in the step.
 #[derive(Clone, Debug)]
 pub(crate) struct SourceRow {
     pub(crate) source: ProposedSource,
@@ -211,21 +180,15 @@ impl SourceRow {
         }
     }
 
-    /// The row's name: the repository as `owner/repository`.
     pub(crate) fn name(&self) -> String {
         self.source.url.short_name()
     }
 
-    /// The repository's identity, which tells two rows (or a row and a source) apart. GitHub
-    /// names ignore case, so neither does this.
     pub(crate) fn identity(&self) -> String {
         self.source.url.identity().to_ascii_lowercase()
     }
 }
 
-/// Puts a typed `source` first, right under the field where the person is looking: a row
-/// already listed moves up (a marketplace's plugin list opens again), else a new row is added.
-/// Returns whether to fetch it: a new row, a suggestion, or one that failed.
 pub(crate) fn bring_to_top(rows: &mut Vec<SourceRow>, source: ProposedSource) -> bool {
     let identity = source.url.identity().to_ascii_lowercase();
     let (row, fetch) = rows
@@ -254,23 +217,16 @@ pub(crate) fn bring_to_top(rows: &mut Vec<SourceRow>, source: ProposedSource) ->
     fetch
 }
 
-/// The heading over the directory suggestions, and the line that says where they come from.
 pub(crate) const SUGGESTED_HEADING: &str = "Suggested";
 pub(crate) const SUGGESTED_REASON: &str = "Popular in the Kitling directory";
 
-/// The rows' indices by group, each in list order.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub(crate) struct RowGroups {
-    /// What the person typed.
     pub(crate) own: Vec<usize>,
-    /// Found in their GitHub organizations.
     pub(crate) organization: Vec<usize>,
-    /// Popular in the Kitling directory.
     pub(crate) suggested: Vec<usize>,
 }
 
-/// Groups the rows. A suggestion the person types moves to their own, since `bring_to_top`
-/// makes it typed.
 pub(crate) fn group_rows(rows: &[SourceRow]) -> RowGroups {
     let mut groups = RowGroups::default();
     for (index, row) in rows.iter().enumerate() {
@@ -283,7 +239,6 @@ pub(crate) fn group_rows(rows: &[SourceRow]) -> RowGroups {
     groups
 }
 
-/// What a suggestion says before it is added.
 pub(crate) const fn suggestion_reason(origin: SourceOrigin) -> &'static str {
     match origin {
         SourceOrigin::Popular => SUGGESTED_REASON,
@@ -291,7 +246,6 @@ pub(crate) const fn suggestion_reason(origin: SourceOrigin) -> &'static str {
     }
 }
 
-/// Whether the row is waiting on work in flight, so its status line shows a spinner.
 pub(crate) const fn is_busy(state: &SourceState) -> bool {
     matches!(
         state,
@@ -304,7 +258,6 @@ pub(crate) const fn is_busy(state: &SourceState) -> bool {
     )
 }
 
-/// The row's status line and its tone.
 pub(crate) fn row_status(row: &SourceRow) -> (String, Tone) {
     match &row.state {
         SourceState::Suggested => (suggestion_reason(row.origin).to_owned(), Tone::Neutral),
@@ -356,7 +309,6 @@ pub(crate) fn row_status(row: &SourceRow) -> (String, Tone) {
     }
 }
 
-/// An added row's status: "Added · 14 items · study replaced", then where Undo replace stands.
 fn added_status(items: usize, replaced: &[Replaced], undo: UndoReplace) -> (String, Tone) {
     let added = format!("Added · {}", items_label(items));
     let Some(replaced_words) = replaced_words(replaced) else {
@@ -370,7 +322,6 @@ fn added_status(items: usize, replaced: &[Replaced], undo: UndoReplace) -> (Stri
     }
 }
 
-/// "1 item", "14 items".
 fn items_label(count: usize) -> String {
     if count == 1 {
         "1 item".to_owned()
@@ -387,7 +338,6 @@ fn plugins_label(count: usize, prefix: &str) -> String {
     }
 }
 
-/// How many skills, agents and commands a previewed repository would add.
 pub(crate) fn preview_count(preview: &GitPreview) -> usize {
     preview
         .preview
@@ -397,13 +347,10 @@ pub(crate) fn preview_count(preview: &GitPreview) -> usize {
         .count()
 }
 
-/// The "Add 3 plugins" button for `count` chosen plugins.
 pub(crate) fn add_plugins_label(count: usize) -> String {
     plugins_label(count, "Add ")
 }
 
-/// The most-installed repositories in the Kitling directory, by the installs of everything it
-/// holds, leaving out those in `skip` (identities): at most `count`.
 pub(crate) fn popular_sources(
     entries: &[Arc<DirectoryEntry>],
     skip: &[String],
@@ -576,8 +523,6 @@ mod tests {
         assert_eq!(row_action(&plain.state), None, "nothing to undo");
     }
 
-    /// Undo replace runs in place: busy while it runs, then says the person's own is back, or
-    /// why not with Undo replace again.
     #[test]
     fn undo_replace_runs_in_place() {
         let undo = |undo| {
@@ -608,9 +553,6 @@ mod tests {
         assert_eq!(row_action(&failed.state), Some(RowAction::UndoReplace));
     }
 
-    /// Closing the questions adds nothing and the row says so, with Add… to answer them again;
-    /// a failure says why, with Try again. Either can also be removed from the list; a row that
-    /// added something, or is still busy, cannot.
     #[test]
     fn a_closed_dialog_or_a_failure_is_said_on_the_row() {
         let before = SourceState::Suggested;
@@ -662,8 +604,6 @@ mod tests {
         ProposedSource::parse(address, None, None).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// Typing an address already listed further down brings that row to the top, under the
-    /// field, so its progress shows where the person is looking.
     #[test]
     fn a_typed_address_always_lands_at_the_top() {
         let mut rows = vec![
@@ -705,8 +645,6 @@ mod tests {
         assert_eq!(rows.len(), 3, "nothing is listed twice");
     }
 
-    /// Suggestions and organization finds sit apart from the person's own sources, and one
-    /// they type joins their own.
     #[test]
     fn suggestions_are_grouped_apart_from_typed_sources() {
         let mut rows = vec![

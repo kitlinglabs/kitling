@@ -101,7 +101,6 @@ fn disabled_harness_rejects_native_delivery_before_writing() -> Result<(), Box<d
     Ok(())
 }
 
-/// The `SKILL.md` Kitling delivers to Cursor for a Skill created as `name` with `content`.
 fn delivered_skill_document(name: &str, content: &str) -> Result<String, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
@@ -139,8 +138,6 @@ fn delivered_skill_document(name: &str, content: &str) -> Result<String, Box<dyn
     )?)
 }
 
-/// A Skill created with no instructions stores an empty body; delivery gives it its name's
-/// title once, under the frontmatter.
 #[test]
 fn an_empty_skill_is_delivered_with_its_title_once() -> Result<(), Box<dyn Error>> {
     let delivered = delivered_skill_document("Empty notes", "")?;
@@ -152,7 +149,6 @@ fn an_empty_skill_is_delivered_with_its_title_once() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// A body that already opens with its name's title is delivered with that title once.
 #[test]
 fn a_skill_that_opens_with_its_title_is_delivered_without_a_second() -> Result<(), Box<dyn Error>> {
     let delivered =
@@ -166,8 +162,6 @@ fn a_skill_that_opens_with_its_title_is_delivered_without_a_second() -> Result<(
     Ok(())
 }
 
-/// Only Instructions link at user scope: Claude Code's user Skills are regular copies in
-/// Kitling's plugin.
 #[test]
 fn linked_group_recovers_after_owner_write_before_alias() -> Result<(), Box<dyn Error>> {
     let kind = ResourceKind::Instruction;
@@ -176,8 +170,6 @@ fn linked_group_recovers_after_owner_write_before_alias() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// A Resource delivered to a Target outside the pair while the pair waits for review keeps that
-/// receipt, and recovery of the pair judges only the pair's own receipts.
 #[test]
 fn linked_group_recovers_beside_a_copy_at_another_target() -> Result<(), Box<dyn Error>> {
     let kind = ResourceKind::Instruction;
@@ -1102,9 +1094,6 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
     Ok(())
 }
 
-/// A linked group interrupted after the Codex owner's native swap committed but before its
-/// journal was removed: the Committed journal is finalised like an install's, and the group
-/// completes with both receipts.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn linked_group_finalizes_a_committed_owner_journal() -> Result<(), Box<dyn Error>> {
@@ -1233,8 +1222,6 @@ fn linked_group_finalizes_a_committed_owner_journal() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// The fingerprints a real transaction for `plan` records in its journal: the reviewed target
-/// and the target the plan writes.
 fn journal_fingerprints(plan: &domain::installation::InstallPlan) -> serde_json::Value {
     use harnesses::fingerprint::{TargetArtifactEntry, TargetEntryKind, target_fingerprint};
     let desired = if plan.changes.is_empty() {
@@ -1261,11 +1248,8 @@ fn journal_fingerprints(plan: &domain::installation::InstallPlan) -> serde_json:
     json!({ "previous": plan.expected_target_fingerprint, "desired": desired })
 }
 
-/// The outcome of planning the first Skill, its Target fingerprint, and the reads it verified.
 type PlannedFirst = (Result<CommandResult, String>, String, Vec<String>);
 
-/// A Library of two Skills with Claude Code and Cursor present, and a plan of the first Skill
-/// for `harness`'s user Target, with the reads that plan verified.
 fn plan_first_of_two(
     harness: HarnessId,
     damage_second: bool,
@@ -1336,7 +1320,6 @@ fn prepare_install_plan_reads_only_its_own_canonical_files() -> Result<(), Box<d
     Ok(())
 }
 
-/// One plan verifies its Resource's bundle once, and no other.
 #[test]
 fn one_install_plan_verifies_at_most_one_bundle() -> Result<(), Box<dyn Error>> {
     for harness in [HarnessId::ClaudeCode, HarnessId::Cursor] {

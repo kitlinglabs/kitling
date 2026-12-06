@@ -20,7 +20,6 @@ fn history_ids(store: &LibraryStore) -> Result<Vec<String>, LibraryError> {
     Ok(store.history()?.into_iter().map(|entry| entry.id).collect())
 }
 
-/// A store with one Resource and an empty history, and its snapshot.
 fn store_with_resource()
 -> Result<(tempfile::TempDir, LibraryStore, LibrarySnapshot), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -55,8 +54,6 @@ fn the_entry_past_the_cap_removes_the_oldest() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-/// Recovery of an availability removal looks for its history entry; the entry is found until
-/// `MAX_HISTORY_ROWS` newer entries have pushed it out.
 #[test]
 fn an_entry_is_found_until_it_rolls_off() -> Result<(), Box<dyn std::error::Error>> {
     let (_root, mut store, mut snapshot) = store_with_resource()?;

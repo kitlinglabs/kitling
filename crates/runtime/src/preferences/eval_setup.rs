@@ -1,4 +1,4 @@
-//! Set up evals (docs/evals-plan.md, "What the person chooses").
+//! Set up evals.
 //!
 //! It holds the AI harnesses evals run in, the model each runs on, the model that drafts cases
 //! and judges task results, how many trials run at once per harness, and a token budget per run.
@@ -19,13 +19,10 @@ use super::{PreferenceError, preference_file_path, settings_file, write_private_
 
 const EVAL_SETUP_FILE_NAME: &str = "eval-setup";
 
-/// The model drafting and judging run on until the person picks another (decided 2026-11-28).
 pub const DEFAULT_DRAFTING_MODEL: &str = "haiku";
 
-/// Longest model id, in bytes.
 pub const MAX_MODEL_BYTES: usize = 256;
 
-/// Most trials one harness runs at once.
 pub const MAX_TRIALS_AT_ONCE: u8 = 4;
 
 /// The model id a harness runs on: an alias such as `sonnet`, or a full id.
@@ -35,7 +32,6 @@ pub const MAX_TRIALS_AT_ONCE: u8 = 4;
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct EvalModel(String);
 
-/// Why text isn't a model id.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EvalModelError {
     #[error("the model ID is empty")]
@@ -47,11 +43,6 @@ pub enum EvalModelError {
 }
 
 impl EvalModel {
-    /// Checks `value`, ignoring whitespace around it.
-    ///
-    /// # Errors
-    ///
-    /// Returns why `value` isn't a model id: empty, too long, or with spaces inside.
     pub fn new(value: &str) -> Result<Self, EvalModelError> {
         let value = value.trim();
         if value.is_empty() {
@@ -68,13 +59,11 @@ impl EvalModel {
         }
     }
 
-    /// The model id.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
-    /// The default drafting and judging model.
     #[must_use]
     pub fn default_drafting() -> Self {
         Self(DEFAULT_DRAFTING_MODEL.to_owned())
@@ -87,15 +76,12 @@ impl fmt::Display for EvalModel {
     }
 }
 
-/// How many trials one harness runs at once: 1 to [`MAX_TRIALS_AT_ONCE`].
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TrialsAtOnce(u8);
 
 impl TrialsAtOnce {
-    /// One at a time: the default.
     pub const ONE: Self = Self(1);
 
-    /// `count`, when it is 1 to [`MAX_TRIALS_AT_ONCE`].
     #[must_use]
     pub const fn new(count: u8) -> Option<Self> {
         if count >= 1 && count <= MAX_TRIALS_AT_ONCE {
@@ -105,7 +91,6 @@ impl TrialsAtOnce {
         }
     }
 
-    /// The count.
     #[must_use]
     pub const fn get(self) -> u8 {
         self.0
@@ -121,17 +106,13 @@ impl Default for TrialsAtOnce {
 /// Why choices don't make a setup.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EvalSetupError {
-    /// No AI harness was chosen.
     #[error("choose at least one AI harness")]
     NoHarness,
 }
 
-/// What evals run on, as Set up evals saved it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalSetup {
     harnesses: BTreeMap<HarnessId, EvalModel>,
-    /// The effort each chosen harness runs at with its model; a harness missing here runs at
-    /// its (or the model's) own default.
     efforts: BTreeMap<HarnessId, EvalEffort>,
     drafting_model: EvalModel,
     trials_at_once: TrialsAtOnce,
@@ -139,12 +120,6 @@ pub struct EvalSetup {
 }
 
 impl EvalSetup {
-    /// Evals in `harnesses`, each on its model, drafted and judged in Claude Code on
-    /// `drafting_model`, one trial at a time per harness and with no token budget.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EvalSetupError::NoHarness`] when `harnesses` is empty.
     pub fn new(
         harnesses: BTreeMap<HarnessId, EvalModel>,
         drafting_model: EvalModel,
@@ -161,8 +136,6 @@ impl EvalSetup {
         })
     }
 
-    /// This setup with each chosen harness at its effort in `efforts`; an effort for a harness
-    /// that wasn't chosen is dropped.
     #[must_use]
     pub fn with_efforts(mut self, mut efforts: BTreeMap<HarnessId, EvalEffort>) -> Self {
         efforts.retain(|harness, _| self.harnesses.contains_key(harness));
@@ -170,62 +143,52 @@ impl EvalSetup {
         self
     }
 
-    /// This setup with `trials_at_once` per harness.
     #[must_use]
     pub const fn with_trials_at_once(mut self, trials_at_once: TrialsAtOnce) -> Self {
         self.trials_at_once = trials_at_once;
         self
     }
 
-    /// This setup with a token budget per run; `None` is no budget.
     #[must_use]
     pub const fn with_run_token_budget(mut self, budget: Option<NonZeroU64>) -> Self {
         self.run_token_budget = budget;
         self
     }
 
-    /// The chosen harnesses and their models, in the built-in order.
     #[must_use]
     pub const fn models(&self) -> &BTreeMap<HarnessId, EvalModel> {
         &self.harnesses
     }
 
-    /// The chosen harnesses, in the built-in order.
     pub fn harnesses(&self) -> impl Iterator<Item = HarnessId> + '_ {
         self.harnesses.keys().copied()
     }
 
-    /// The model `harness` runs on, when it was chosen.
     #[must_use]
     pub fn model_for(&self, harness: HarnessId) -> Option<&EvalModel> {
         self.harnesses.get(&harness)
     }
 
-    /// The chosen harnesses' efforts; a harness missing here runs at its own default.
     #[must_use]
     pub const fn efforts(&self) -> &BTreeMap<HarnessId, EvalEffort> {
         &self.efforts
     }
 
-    /// The effort `harness` runs at, when one was chosen.
     #[must_use]
     pub fn effort_for(&self, harness: HarnessId) -> Option<&EvalEffort> {
         self.efforts.get(&harness)
     }
 
-    /// The model Claude Code drafts cases and judges task results on.
     #[must_use]
     pub const fn drafting_model(&self) -> &EvalModel {
         &self.drafting_model
     }
 
-    /// Trials at once per harness.
     #[must_use]
     pub const fn trials_at_once(&self) -> TrialsAtOnce {
         self.trials_at_once
     }
 
-    /// How runs go at once: every harness side by side, each with [`Self::trials_at_once`].
     #[must_use]
     pub fn parallelism(&self) -> engine::eval_estimate::Parallelism {
         engine::eval_estimate::Parallelism {
@@ -234,7 +197,6 @@ impl EvalSetup {
         }
     }
 
-    /// The token budget per run, if any.
     #[must_use]
     pub const fn run_token_budget(&self) -> Option<NonZeroU64> {
         self.run_token_budget
@@ -265,7 +227,6 @@ impl EvalSetup {
         text
     }
 
-    /// Reads [`Self::to_file`]'s lines; any other shape is `None`.
     fn parse(value: &str) -> Option<Self> {
         let mut fields = BTreeMap::new();
         let mut harnesses = BTreeMap::new();
@@ -325,18 +286,12 @@ fn load_eval_setup_from(path: &Path) -> Option<EvalSetup> {
     EvalSetup::parse(&fs::read_to_string(path).ok()?)
 }
 
-/// Persists the setup.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
 pub fn save_eval_setup(setup: &EvalSetup) -> Result<(), PreferenceError> {
     let path = settings_file(EVAL_SETUP_FILE_NAME)?;
     let written = save_eval_setup_to(&path, setup);
     written_to(path, written)
 }
 
-/// Persists the setup at `path` atomically with owner-only permissions.
 fn save_eval_setup_to(path: &Path, setup: &EvalSetup) -> io::Result<()> {
     write_private_file(path, setup.to_file().as_bytes())
 }
@@ -388,7 +343,6 @@ mod tests {
         Ok(())
     }
 
-    /// A setup with efforts saves them as version 2; a version 1 file (no efforts) still loads.
     #[test]
     fn efforts_round_trip_and_a_version_1_file_still_loads() -> io::Result<()> {
         let temporary = tempdir()?;

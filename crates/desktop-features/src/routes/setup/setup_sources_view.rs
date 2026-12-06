@@ -53,14 +53,12 @@ const fn authority(origin: SourceOrigin) -> FetchAuthority {
     }
 }
 
-/// Why a row is read: to add it, or only to say what a suggestion is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Fetch {
     Add,
     Preview,
 }
 
-/// What the address field holds.
 fn input_value(input: Option<&Entity<InputState>>, cx: &App) -> String {
     input.map_or_default(|input| input.read(cx).value().to_string())
 }
@@ -68,22 +66,15 @@ fn input_value(input: Option<&Entity<InputState>>, cx: &App) -> String {
 #[allow(clippy::struct_excessive_bools)] // Independent view flags, not a state machine.
 pub(crate) struct SetupSourcesView {
     library: Entity<LibrarySessionController>,
-    /// Built on first render, which has the window an input needs.
     input: Option<Entity<InputState>>,
     rows: Vec<SourceRow>,
-    /// The typed text that could not be read as an address, while the field still holds it.
     refused: Option<String>,
     suggested: bool,
     github: Entity<GitHubSession>,
-    /// The search whose repositories are listed, so each is added once.
     synced: Option<Arc<Discovery>>,
-    /// Whether every organization repository shows, not only the first few.
     all_organization_rows: bool,
-    /// Whether the window-bound subscriptions are in place (made on first render).
     watching: bool,
-    /// Reading the directory for suggestions.
     suggesting: Option<Task<()>>,
-    /// Each row's read, by identity: starting another drops the one before.
     reads: HashMap<String, Task<()>>,
     subscriptions: Vec<Subscription>,
 }
@@ -109,8 +100,6 @@ impl SetupSourcesView {
         }
     }
 
-    /// On first render: follow the GitHub connection, look through the organizations again
-    /// (when connected), and look again on coming back from choosing organizations on GitHub.
     fn start_watching(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.watching, true) {
             return;
@@ -154,7 +143,6 @@ impl SetupSourcesView {
         self.read_shown_organization_rows(window, cx);
     }
 
-    /// Reads the organization rows on show that have not been read yet.
     fn read_shown_organization_rows(&mut self, window: &Window, cx: &mut Context<Self>) {
         let shown = self.shown_organization_rows();
         for index in shown {
@@ -164,7 +152,6 @@ impl SetupSourcesView {
         }
     }
 
-    /// The organization rows on show: the first few, or all once asked.
     fn shown_organization_rows(&self) -> Vec<usize> {
         let organization = group_rows(&self.rows).organization;
         let limit = if self.all_organization_rows {
@@ -175,7 +162,6 @@ impl SetupSourcesView {
         organization.into_iter().take(limit).collect()
     }
 
-    /// The address field, which takes focus when the step is shown.
     pub(crate) fn input(
         &mut self,
         window: &mut Window,
@@ -208,19 +194,16 @@ impl SetupSourcesView {
         input
     }
 
-    /// Whether the field shows its error.
     #[cfg(test)]
     pub(crate) const fn field_error(&self) -> bool {
         self.refused.is_some()
     }
 
-    /// The rows, by name.
     #[cfg(test)]
     pub(crate) fn names(&self) -> Vec<String> {
         self.rows.iter().map(SourceRow::name).collect()
     }
 
-    /// Identities of the repositories already Kitling sources.
     fn existing_sources(&self, cx: &App) -> Vec<String> {
         self.library
             .read(cx)
@@ -263,7 +246,6 @@ impl SetupSourcesView {
         }));
     }
 
-    /// Adds the most popular repositories in `directory` as suggestions and reads each.
     fn add_suggestions(
         &mut self,
         directory: &[Arc<runtime::discovery::DirectoryEntry>],
@@ -336,8 +318,6 @@ impl SetupSourcesView {
         self.reads.insert(identity, task);
     }
 
-    /// Applies a finished read to the row `identity`, by what the row wants now: typing a
-    /// suggestion's address while its preview is read makes it the person's own, to add.
     fn apply_read(
         &mut self,
         identity: &str,
@@ -378,7 +358,6 @@ impl SetupSourcesView {
         cx.notify();
     }
 
-    /// Installs the repository previewed in the row at `index`, in one click.
     fn install_repository(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get_mut(index) else {
             return;
@@ -402,8 +381,6 @@ impl SetupSourcesView {
         self.rows.iter().position(|row| row.identity() == identity)
     }
 
-    /// What runs when the installs for the row `identity` end: the row says how, in place
-    /// ([`state_after`]); `before` is what Add… goes back to when nothing was added.
     fn on_installed(identity: &str, before: SourceState, cx: &Context<Self>) -> SetupInstallDone {
         let view = cx.weak_entity();
         let identity = identity.to_owned();
@@ -418,8 +395,6 @@ impl SetupSourcesView {
         })
     }
 
-    /// Add… on a row that added nothing: back to what it was, then added again, so the
-    /// questions are asked again.
     fn add_again(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get_mut(index) else {
             return;
@@ -435,8 +410,6 @@ impl SetupSourcesView {
         }
     }
 
-    /// Remove on a row that failed or added nothing: it leaves the list, and a read of it still
-    /// running stops (its task drops).
     pub(crate) fn remove_row(&mut self, index: usize, cx: &mut Context<Self>) {
         if !self
             .rows
@@ -450,8 +423,6 @@ impl SetupSourcesView {
         cx.notify();
     }
 
-    /// Undo replace on a row: the person's own skills it replaced go back to their version
-    /// (and their updates pause), said in place.
     fn undo_replace(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get_mut(index) else {
             return;
@@ -542,8 +513,6 @@ impl SetupSourcesView {
         cx.notify();
     }
 
-    /// A row: its mark, name and status, its one action, and (when it failed or added
-    /// nothing) Remove.
     #[allow(clippy::too_many_lines)] // One row: its mark, status, action and Remove.
     fn render_row(index: usize, row: &SourceRow, cx: &Context<Self>) -> AnyElement {
         let (status, tone) = row_status(row);
@@ -715,8 +684,6 @@ impl SetupSourcesView {
     }
 }
 
-/// One row, named by its line: the mark in its tile, the name over its status, then its one
-/// action.
 fn source_line(
     id: gpui::ElementId,
     mark: AnyElement,
@@ -767,7 +734,6 @@ fn source_line(
         .into_any_element()
 }
 
-/// A group's heading with a muted aside beside it.
 fn group_heading(id: &'static str, heading: &'static str, aside: AnyElement) -> AnyElement {
     h_flex()
         .gap_2()
@@ -849,7 +815,6 @@ impl SetupSourcesView {
         ))
     }
 
-    /// "Show N more" under the first few organization repositories.
     fn render_show_more(hidden: usize, cx: &Context<Self>) -> AnyElement {
         h_flex()
             .px_4()
@@ -867,8 +832,6 @@ impl SetupSourcesView {
     }
 }
 
-/// The GitHub row: its mark, title and status, the code while it shows, and its action (with
-/// Cancel beside Copy and open GitHub).
 fn github_row(line: &GitHubLine, session: &Entity<GitHubSession>, cx: &App) -> AnyElement {
     let mark = Icon::empty()
         .path(GITHUB_ICON_PATH)
@@ -912,7 +875,6 @@ fn github_row(line: &GitHubLine, session: &Entity<GitHubSession>, cx: &App) -> A
     )
 }
 
-/// A list of rows in one rounded card.
 fn source_card(
     id: &'static str,
     label: &'static str,

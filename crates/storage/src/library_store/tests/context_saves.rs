@@ -15,7 +15,6 @@ fn note(path: &str, body: &str) -> NoteChange {
     }
 }
 
-/// A store with one registered Project at a fresh folder holding `src/lib.rs`.
 fn store_with_project()
 -> Result<(tempfile::TempDir, tempfile::TempDir, LibraryStore), Box<dyn std::error::Error>> {
     let root = tempdir()?;

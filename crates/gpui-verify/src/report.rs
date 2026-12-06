@@ -3,32 +3,24 @@
 
 use serde::Serialize;
 
-/// Exit code for a bad command line or a refused sandbox.
 pub const EXIT_USAGE: i32 = 2;
-/// Exit code when any scenario failed.
 pub const EXIT_REGRESSION: i32 = 4;
-/// Exit code when any scenario could not run, or the runner itself could not.
 pub const EXIT_RUNTIME: i32 = 7;
 
-/// How a scenario × theme × width ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Pass,
-    /// An expectation, rule, or settle failed.
     Fail,
-    /// The scenario could not run.
     Error,
 }
 
-/// One unmet expectation or rule.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Failure {
     pub expectation: String,
     pub actual: String,
 }
 
-/// A captured screenshot.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Shot {
     pub path: String,
@@ -36,7 +28,6 @@ pub struct Shot {
     pub height: u32,
 }
 
-/// One scenario × theme × width.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ResultLine {
     pub schema: &'static str,
@@ -52,7 +43,6 @@ pub struct ResultLine {
     pub logs: Vec<String>,
 }
 
-/// The run's last line.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct Summary {
     pub passed: usize,
@@ -61,7 +51,6 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// Counts `status`.
     pub const fn record(&mut self, status: Status) {
         match status {
             Status::Pass => self.passed += 1,
@@ -70,7 +59,6 @@ impl Summary {
         }
     }
 
-    /// The exit code: 7 when any scenario could not run, else 4 when any failed, else 0.
     #[must_use]
     pub const fn exit_code(&self) -> i32 {
         if self.errored > 0 {
@@ -100,13 +88,11 @@ struct ScenarioLine<'a> {
     id: &'a str,
 }
 
-/// The `result` line's JSON.
 #[must_use]
 pub fn result_line(line: &ResultLine) -> String {
     to_line(line)
 }
 
-/// The `summary` line's JSON.
 #[must_use]
 pub fn summary_line(schema: &'static str, summary: &Summary, fingerprint: &str) -> String {
     to_line(&SummaryLine {
@@ -119,7 +105,6 @@ pub fn summary_line(schema: &'static str, summary: &Summary, fingerprint: &str) 
     })
 }
 
-/// A `--list` line's JSON.
 #[must_use]
 pub fn scenario_line(schema: &'static str, id: &str) -> String {
     to_line(&ScenarioLine {

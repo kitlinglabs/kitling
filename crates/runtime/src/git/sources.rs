@@ -33,44 +33,27 @@ use engine::operation::Actor;
 use super::{Git, GitCache, GitError, GitSnapshot, MAX_CACHE_BYTES, cache_directory};
 use crate::private_fs::private_directory;
 
-/// The folder under the git cache holding one file per Library: its data folder and the URLs
-/// its sources fetch from.
 const REFERENCED_DIRECTORY: &str = "referenced";
-/// The empty private folder under the git cache that an anonymous fetch gets as `HOME`, so no
-/// `~/.netrc` or other per-user file of the user's is read.
 const ANONYMOUS_HOME_DIRECTORY: &str = "anonymous-home";
-/// Largest `referenced/` file read; a bigger one is not a file Kitling wrote.
 const MAX_REFERENCED_BYTES: u64 = 4 * 1024 * 1024;
-/// How long the app waits for another fetch to free the slot: one fetch's commands, a retry,
-/// and the local reads around them.
 pub const APP_FETCH_WAIT: Duration = Duration::from_mins(3);
 /// How long the command line and agents wait for the slot, so they never hold up the app.
 pub const CALLER_FETCH_WAIT: Duration = Duration::from_secs(2);
-/// Longest one fetch may run for the command line and agents, so a slow or stalled remote they
-/// chose holds the one fetch slot well short of the app's own limit.
 pub const CALLER_FETCH_TIMEOUT: Duration = Duration::from_secs(20);
-/// How often a waiting caller looks at the slot again.
 const SLOT_RETRY: Duration = Duration::from_millis(20);
 
 type Locate = Box<dyn Fn() -> Result<Git, GitError> + Send + Sync>;
 
-/// Who is fetching, and how: its cancel flag, whether it fetches anonymously, how long it
-/// waits for the fetch slot, and how long its fetch may run.
 #[derive(Clone, Copy, Debug)]
 pub struct Caller<'a> {
     pub cancel: &'a AtomicBool,
-    /// Fetches with none of the user's authority (see [`Git::anonymous`]).
     pub anonymous: bool,
-    /// Longest wait for another fetch to free the slot.
     pub wait: Duration,
-    /// Longest one fetch may run; `None` keeps `git`'s own limit (the app's 60 s).
     pub fetch_timeout: Option<Duration>,
-    /// Where a fetch stores the bytes it has received so far, for a progress bar.
     pub progress: Option<&'a AtomicU64>,
 }
 
 impl<'a> Caller<'a> {
-    /// The app: the user's credentials and a wait long enough for another fetch to finish.
     #[must_use]
     pub const fn app(cancel: &'a AtomicBool) -> Self {
         Self {
@@ -82,7 +65,6 @@ impl<'a> Caller<'a> {
         }
     }
 
-    /// This caller, storing a fetch's bytes so far in `progress`.
     #[must_use]
     pub const fn with_progress(self, progress: &'a AtomicU64) -> Self {
         Self {
@@ -91,8 +73,6 @@ impl<'a> Caller<'a> {
         }
     }
 
-    /// `actor` checking or reading a source the user added: the user's credentials, and a short
-    /// wait and fetch timeout for anyone but the app.
     #[must_use]
     pub fn of(actor: &Actor, cancel: &'a AtomicBool) -> Self {
         if actor == &Actor::app() {
@@ -108,7 +88,6 @@ impl<'a> Caller<'a> {
         }
     }
 
-    /// `actor` previewing a URL it chose: anonymous for anyone but the app.
     #[must_use]
     pub fn previewing(actor: &Actor, cancel: &'a AtomicBool) -> Self {
         Self {
@@ -129,8 +108,6 @@ impl<'a> Caller<'a> {
         }
     }
 
-    /// This caller without the user's authority, keeping its own wait and fetch limits: how a
-    /// repository a catalog names is fetched unless it shares the catalog's host and owner.
     #[must_use]
     pub const fn anonymous(self) -> Self {
         Self {
@@ -142,16 +119,11 @@ impl<'a> Caller<'a> {
 
 /// `git` and the git cache, found and opened only when a source is fetched.
 pub struct GitSources {
-    /// The cache root; `None` derives it from the Kitling support directory on first use.
     cache_root: Option<PathBuf>,
     locate: Locate,
-    /// `git` once looked for, or why it could not be used (kept for the session); holding the
-    /// lock is the one-fetch-at-a-time rule.
     git: Mutex<Option<Result<Git, GitError>>>,
-    /// Test fixtures: a stored URL fetched from a local `file://` repository instead.
     #[cfg(test)]
     remotes: Mutex<std::collections::BTreeMap<String, String>>,
-    /// Test fixtures: the folder of each fetch, in order (`""` for a repository's root).
     #[cfg(test)]
     fetched: Mutex<Vec<String>>,
 }
@@ -168,8 +140,6 @@ impl std::fmt::Debug for GitSources {
 type Slot<'a> = MutexGuard<'a, Option<Result<Git, GitError>>>;
 
 impl GitSources {
-    /// `git` from this process's `PATH`, with its cache under `cache_root` (or, for `None`, under
-    /// the Kitling support directory). Looks for nothing until the first fetch.
     #[must_use]
     pub fn new(cache_root: Option<PathBuf>) -> Self {
         Self::with_locator(cache_root, Box::new(Git::locate))
@@ -187,13 +157,11 @@ impl GitSources {
         }
     }
 
-    /// A fixture `git` with its cache at `cache_root`.
     #[cfg(test)]
     pub(crate) fn for_tests(git: Git, cache_root: PathBuf) -> Self {
         Self::with_locator(Some(cache_root), Box::new(move || Ok(git.clone())))
     }
 
-    /// Fetches `url` from the fixture repository `remote` in tests.
     #[cfg(test)]
     pub(crate) fn serve(&self, url: &str, remote: String) {
         self.remotes
@@ -202,7 +170,6 @@ impl GitSources {
             .insert(url.to_owned(), remote);
     }
 
-    /// The folder of each fetch so far, in order (`""` for a repository's root).
     #[cfg(test)]
     pub(crate) fn fetched_folders(&self) -> Vec<String> {
         self.fetched
@@ -221,7 +188,6 @@ impl GitSources {
             .is_some()
     }
 
-    /// What a URL is fetched from: the URL itself, except a test fixture.
     #[cfg_attr(not(test), allow(clippy::unused_self))] // Tests map URLs to fixtures here.
     fn remote(&self, url: &SourceUrl) -> String {
         #[cfg(test)]
@@ -267,8 +233,6 @@ impl GitSources {
         }
     }
 
-    /// Runs `work` with `git` (looked for now if it was not yet) and the cache, holding the
-    /// fetch slot; anonymously when `caller` is.
     fn with_git<T>(
         &self,
         caller: Caller<'_>,
@@ -294,12 +258,6 @@ impl GitSources {
         result
     }
 
-    /// Fetches `source`'s reference and reads its folder. An anonymous caller may not name a
-    /// private or shared address literal.
-    ///
-    /// # Errors
-    ///
-    /// Returns the typed [`GitError`].
     pub fn fetch(
         &self,
         source: &ProposedSource,
@@ -333,12 +291,6 @@ impl GitSources {
         })
     }
 
-    /// Reads a pinned commit, from the cache when it holds it, and refuses files that do not
-    /// reproduce the pin's digest.
-    ///
-    /// # Errors
-    ///
-    /// Returns the typed [`GitError`].
     pub fn read_pinned(
         &self,
         url: &SourceUrl,
@@ -354,11 +306,6 @@ impl GitSources {
 
     /// Reads the folder `path` of `commit` of `url` from the cache alone: never fetches, so it
     /// works offline.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitError::NotCached`] when the cache lacks the commit, or another typed
-    /// [`GitError`].
     pub fn read_cached(
         &self,
         url: &SourceUrl,
@@ -372,12 +319,6 @@ impl GitSources {
         })
     }
 
-    /// The folders of `source`'s repository (at its reference) that hold a `SKILL.md`, from
-    /// tree names alone, so a repository over the bundle limits still lists.
-    ///
-    /// # Errors
-    ///
-    /// Returns the typed [`GitError`].
     pub fn list_skill_folders(
         &self,
         source: &ProposedSource,
@@ -392,10 +333,6 @@ impl GitSources {
     /// Rewrites the file naming the URLs the Library at `library_root` references, which
     /// collection by any Library on this machine reads. The file is created owner-only without
     /// following a link and renamed into place. Starts no `git` and takes no fetch slot.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitError::Cache`] when the file cannot be written.
     pub fn record_references(&self, library_root: &Path, urls: &[String]) -> Result<(), GitError> {
         let referenced_root = self.referenced_root()?;
         let library = library_root.to_string_lossy().into_owned();
@@ -417,11 +354,6 @@ impl GitSources {
     /// that no longer exists stops counting, unless it sits on a volume that is not mounted
     /// (`/Volumes/<name>` absent): its URLs are kept until it returns. Only regular files under
     /// `referenced/` are read. Starts no `git`; waits for the fetch slot as `caller` allows.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitError::Cache`] when the cache cannot be listed or written, and
-    /// [`GitError::Busy`] or [`GitError::Cancelled`] when the slot stays taken.
     pub fn collect(
         &self,
         library_root: &Path,
@@ -465,7 +397,6 @@ impl GitSources {
         removed
     }
 
-    /// The private `referenced/` folder under the cache.
     fn referenced_root(&self) -> Result<PathBuf, GitError> {
         let root = self.cache_root()?;
         GitCache::open(root.clone())?;
@@ -476,7 +407,6 @@ impl GitSources {
     }
 }
 
-/// Whether `path` is under `/Volumes/<name>` and that volume is not mounted now.
 fn on_unmounted_volume(path: &Path) -> bool {
     let mut components = path.components();
     let (Some(std::path::Component::RootDir), Some(volumes), Some(name)) =
@@ -533,8 +463,6 @@ mod tests {
         Ok(())
     }
 
-    /// While one caller holds the fetch slot, another gives up as `Busy` within its wait, and
-    /// a command-line or agent caller waits only a moment.
     #[test]
     fn a_held_slot_makes_a_second_caller_busy_within_its_wait() -> TestResult {
         let temp = tempfile::tempdir()?;

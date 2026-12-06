@@ -10,18 +10,14 @@ use desktop_app::help::{HelpFiles, SAVED_LOG_DAYS, redact, session_lines};
 
 use super::logging::{FILE_COUNT, log_directory, log_file_name};
 
-/// Where the logs, Downloads and home are.
 pub(crate) struct LogFolder {
     logs: Option<PathBuf>,
     downloads: Option<PathBuf>,
     home: Option<PathBuf>,
-    /// Whether Show in Finder reaches Finder; the sandbox's only logs it.
     finder: bool,
 }
 
 impl LogFolder {
-    /// This process's: the logs where they are written (`KITLING_LOG_DIR`, else
-    /// `~/Library/Logs/Kitling`) and `~/Downloads`.
     pub(crate) fn machine() -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         Self {
@@ -32,7 +28,6 @@ impl LogFolder {
         }
     }
 
-    /// Only what is under `home`, whatever `KITLING_LOG_DIR` says: the verify sandbox's.
     #[cfg_attr(not(any(test, feature = "verify")), allow(dead_code))]
     pub(crate) fn under(home: &Path) -> Self {
         Self {
@@ -43,7 +38,6 @@ impl LogFolder {
         }
     }
 
-    /// The log files there are, oldest first.
     fn files(&self) -> Vec<PathBuf> {
         let Some(logs) = &self.logs else {
             return Vec::new();
@@ -91,7 +85,6 @@ impl LogFolder {
         })
     }
 
-    /// Writes `files`, each line redacted, into a zip at `path` under the folder `name`.
     fn write_zip(&self, name: &str, files: &[PathBuf], path: &Path) -> io::Result<()> {
         use zip::{CompressionMethod, write::SimpleFileOptions};
         let file = fs::File::create(path)?;
@@ -161,7 +154,6 @@ impl HelpFiles for LogFolder {
     }
 }
 
-/// `ProductVersion` from `SystemVersion.plist`'s XML.
 fn product_version(plist: &str) -> Option<String> {
     let after_key = &plist[plist.find("<key>ProductVersion</key>")?..];
     let start = after_key.find("<string>")? + "<string>".len();
@@ -178,8 +170,6 @@ mod tests {
         chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap_or_else(|| panic!("a date"))
     }
 
-    /// Save logs zips the files written in the last three days, each line with home as `~` and
-    /// tokens removed, as `Kitling-logs-<date>.zip` in Downloads; an older file stays out.
     #[test]
     fn saved_logs_are_recent_redacted_and_in_downloads() -> Result<(), Box<dyn std::error::Error>> {
         let home = tempfile::tempdir()?;
@@ -221,7 +211,6 @@ mod tests {
         Ok(())
     }
 
-    /// With no recent logs nothing is written, and the person is told why.
     #[test]
     fn no_recent_logs_saves_nothing() -> Result<(), Box<dyn std::error::Error>> {
         let home = tempfile::tempdir()?;
@@ -234,8 +223,6 @@ mod tests {
         Ok(())
     }
 
-    /// The last lines read across the rotated files, oldest first; a session's lines are only
-    /// what it wrote.
     #[test]
     fn log_lines_run_across_files_and_sessions() -> Result<(), Box<dyn std::error::Error>> {
         let home = tempfile::tempdir()?;

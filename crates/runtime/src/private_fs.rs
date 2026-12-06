@@ -7,7 +7,6 @@ use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Whether `metadata` belongs to the user this process runs as.
 pub fn owned_by_user(metadata: &fs::Metadata) -> bool {
     metadata.uid() == rustix::process::getuid().as_raw()
 }
@@ -16,10 +15,6 @@ pub fn owned_by_user(metadata: &fs::Metadata) -> bool {
 /// parents); an existing one is used only when it is a real directory (not a link) owned by this
 /// user with no group or other permissions. It is never re-permissioned, since it may be any
 /// directory an override points into.
-///
-/// # Errors
-///
-/// Returns an I/O error naming `purpose` when the directory cannot be created or is not private.
 pub fn private_directory(directory: &Path, purpose: &str) -> io::Result<fs::Metadata> {
     if let Err(error) = fs::symlink_metadata(directory) {
         if error.kind() != io::ErrorKind::NotFound {
@@ -56,12 +51,6 @@ pub fn private_directory(directory: &Path, purpose: &str) -> io::Result<fs::Meta
     Ok(metadata)
 }
 
-/// Creates a new file 0600 at `path` for writing, refusing a link or anything already there
-/// (`O_NOFOLLOW | O_CREAT | O_EXCL`).
-///
-/// # Errors
-///
-/// Returns an I/O error when something exists at `path` or it cannot be created.
 pub fn create_private_file(path: &Path) -> io::Result<File> {
     let no_follow = i32::try_from(rustix::fs::OFlags::NOFOLLOW.bits())
         .map_err(|_| io::Error::other("O_NOFOLLOW does not fit an open flag"))?;
@@ -75,10 +64,6 @@ pub fn create_private_file(path: &Path) -> io::Result<File> {
 
 /// Opens (creating 0600) a regular file this user owns, never following a link at `path`. The
 /// owner and type are checked on the opened file, so nothing can be swapped in between.
-///
-/// # Errors
-///
-/// Returns an I/O error when `path` is a link, not a regular file, or owned by another user.
 pub fn open_private_file(path: &Path) -> io::Result<File> {
     let no_follow = i32::try_from(rustix::fs::OFlags::NOFOLLOW.bits())
         .map_err(|_| io::Error::other("O_NOFOLLOW does not fit an open flag"))?;
@@ -100,12 +85,6 @@ pub fn open_private_file(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// Atomically and durably replaces `path` with `bytes`, owner-only (see
-/// [`replace_file_with`]).
-///
-/// # Errors
-///
-/// Returns an I/O error when the file cannot be written or renamed into place.
 pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace_file_with(path, |file| file.write_all(bytes))
 }
@@ -116,11 +95,6 @@ pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// file) whose name is unique to this process and call, so concurrent writers never share one.
 /// It is synced, renamed over `path`, and the directory synced so the rename survives a crash.
 /// On failure the temporary file is removed and `path` is untouched.
-///
-/// # Errors
-///
-/// Returns an I/O error when `path` has no parent or file name, or the file cannot be written
-/// or renamed into place.
 pub fn replace_file_with(
     path: &Path,
     write: impl FnOnce(&mut File) -> io::Result<()>,

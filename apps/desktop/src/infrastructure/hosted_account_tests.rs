@@ -1,11 +1,8 @@
 use super::stub_service::{StubService, oauth_error, query_value, return_to_app, tokens, userinfo};
 use super::*;
 
-/// A generous bound for work that should finish at once, so loaded runners do not flake.
 const TEST_WAIT: Duration = Duration::from_secs(30);
 
-/// A deadline short enough to expire in a test but long enough for a loaded runner to reach
-/// the listener before it passes.
 const SHORT_DEADLINE: Duration = Duration::from_millis(250);
 
 fn not_cancelled() -> BrowserAuthCancel {
@@ -23,7 +20,6 @@ fn owned(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Opens the flow's page in a "browser" that returns `query`, and waits for the code.
 fn wait_with_browser(
     flow: BrowserAuthFlow,
     query: &str,

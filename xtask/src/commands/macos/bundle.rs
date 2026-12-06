@@ -12,10 +12,7 @@ use crate::support::fs::{
 };
 
 const APP_NAME: &str = "Kitling";
-/// The executable inside `Kitling.app`, named by `CFBundleExecutable`.
 const BINARY_NAME: &str = "Kitling";
-/// The desktop package's Cargo binary. It differs from the CLI's `kitling` binary by more than
-/// case, so both coexist in one target directory on case-insensitive file systems.
 const CARGO_BINARY_NAME: &str = "kitling-desktop";
 /// The CLI package and binary, bundled as a helper tool so Settings can link it onto the PATH.
 /// It lives in `Contents/Helpers`, not beside `Kitling` in `Contents/MacOS`, where the two names
@@ -110,8 +107,6 @@ impl Signing {
         args
     }
 
-    /// Signs a bundled helper tool: the app's signing, without the app's entitlements, which
-    /// the command does not need.
     fn helper_codesign_args(&self, helper: &Path) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec!["--force".into()];
         match self {
@@ -133,7 +128,6 @@ impl Signing {
 pub struct VerifiedBundle {
     pub path: PathBuf,
     pub version: String,
-    /// The `.dSYM` produced by `split-debuginfo = "packed"`, when present.
     pub debug_symbols: Option<PathBuf>,
 }
 
@@ -515,7 +509,6 @@ fn plist_string_range(document: &str, key: &str) -> Result<(usize, usize)> {
     Ok((value_start, value_end))
 }
 
-/// The URL schemes the Info.plist registers (`CFBundleURLTypes` → `CFBundleURLSchemes`).
 fn plist_url_schemes(document: &str) -> Result<Vec<String>> {
     let key_marker = "<key>CFBundleURLSchemes</key>";
     let Some(key_end) = document
@@ -539,7 +532,6 @@ fn plist_url_schemes(document: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Fails unless the Info.plist registers the scheme approval links use.
 fn ensure_url_scheme(document: &str) -> Result<()> {
     let scheme = domain::approval_link::SCHEME;
     if !plist_url_schemes(document)?
@@ -720,8 +712,6 @@ mod tests {
         assert_eq!(cf_bundle_build_version("1.2.3-beta+build"), "1.2.3");
     }
 
-    /// The app opens approval links (`kitling://approval/<id>`), so the bundle registers the
-    /// `kitling` scheme with Launch Services, and a bundle without it fails verification.
     #[test]
     fn the_bundle_registers_the_kitling_url_scheme() -> anyhow::Result<()> {
         let source = include_str!("../../../../apps/desktop/macos/Info.plist");

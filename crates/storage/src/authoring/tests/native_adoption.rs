@@ -407,8 +407,6 @@ fn automatic_adoption_keeps_the_first_baseline_of_a_batch() -> Result<(), Box<dy
     Ok(())
 }
 
-/// Publication itself refuses to label a revision whose bytes equal its parent's as adopted from
-/// a Harness, whichever writer asks for that origin.
 #[test]
 fn a_revision_with_its_parents_bytes_is_never_recorded_as_adopted()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -436,13 +434,10 @@ fn a_revision_with_its_parents_bytes_is_never_recorded_as_adopted()
     Ok(())
 }
 
-/// The precondition an agent's etag names: the authored state it read, not the exact head.
 fn agent_etag(resource: &Resource) -> domain::lineage::Precondition {
     domain::lineage::Precondition::Authored(domain::lineage::AuthoredDigest::of(resource))
 }
 
-/// Creates a Resource, reads its etag, and links the copy Kitling just delivered to Claude Code
-/// back to it, as the app's watcher does after every agent write.
 fn create_and_adopt_delivered_copy(
     root: &Path,
     service: &ResourceAuthoring,
@@ -497,8 +492,6 @@ fn create_and_adopt_delivered_copy(
     Ok((created, read_etag))
 }
 
-/// Phase 1.1: an etag read before the watcher links Kitling's own delivered copy still names
-/// what the agent authored, so the next update with it succeeds.
 #[test]
 fn an_etag_survives_adopting_the_delivered_copy() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -524,8 +517,6 @@ fn an_etag_survives_adopting_the_delivered_copy() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
-/// Delivering a new Resource to a Harness and linking the copy back are machine-local
-/// bookkeeping: the Resource keeps the one version it was created with.
 #[test]
 fn delivery_and_linking_append_no_version() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -566,7 +557,6 @@ fn delivery_and_linking_append_no_version() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// Phase 1.1 guard: a real authored change between read and update still refuses the update.
 #[test]
 fn an_etag_is_stale_after_an_authored_change() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -602,10 +592,6 @@ fn an_etag_is_stale_after_an_authored_change() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-/// Kitling's own delivered copy, seen through another harness's folder under a name the Library
-/// does not use, is that Resource: no Resource is created, no slug taken, and no source tracked.
-/// Before, a copy that could not join its Resource took a free slug (`review-2`) and was
-/// delivered again, which a reading harness found again: the duplication loop.
 #[test]
 fn a_copy_holding_kitlings_delivered_bytes_never_becomes_a_resource()
 -> Result<(), Box<dyn std::error::Error>> {

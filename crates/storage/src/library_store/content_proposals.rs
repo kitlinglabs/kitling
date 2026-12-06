@@ -9,11 +9,6 @@ use rusqlite::{Connection, OptionalExtension as _, Row, TransactionBehavior, par
 use uuid::Uuid;
 
 impl LibraryStore {
-    /// Stores a command-line trust grant as a `trust` proposal for the user to decide in the app.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the request is malformed or cannot be stored.
     pub fn propose_trust(
         &self,
         title: &str,
@@ -36,10 +31,6 @@ impl LibraryStore {
     /// Stores an upstream source an agent or the command line proposed as a `source` proposal:
     /// its URL, reference, path, and `actor`. Nothing is fetched; the title is the source's
     /// owner/repository, never a self-declared name.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the proposal cannot be stored.
     pub fn propose_source(
         &self,
         source: &domain::upstream::ProposedSource,
@@ -55,10 +46,6 @@ impl LibraryStore {
     /// Stores the permissions an agent's change to `resource_id` asked for as a `permissions`
     /// request waiting on that Resource, in place of any earlier one: one request per Resource,
     /// its newest.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the request is malformed or cannot be stored.
     pub fn request_permissions(
         &mut self,
         resource_id: &str,
@@ -96,11 +83,6 @@ impl LibraryStore {
         Ok(request)
     }
 
-    /// Removes the `permissions` requests waiting on `resource_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when they cannot be removed.
     pub fn drop_permission_requests(&self, resource_id: &str) -> Result<(), LibraryError> {
         self.connection
             .execute(
@@ -111,7 +93,6 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Stores a new proposal about no existing item.
     fn persist_proposal(
         &self,
         title: String,
@@ -134,15 +115,10 @@ impl LibraryStore {
         )
     }
 
-    /// Lists the waiting requests, newest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the proposals cannot be read or decoded.
     pub fn content_proposals(&self, limit: usize) -> Result<Vec<ContentProposal>, LibraryError> {
         let limit = i64::try_from(limit.clamp(1, 512)).unwrap_or(512);
         self.connection
-            .prepare(
+            .prepare_cached(
                 "SELECT id, target_id, base_etag, title, actor, change_json, created_at_ms,
                         updated_at_ms
                  FROM content_proposals ORDER BY updated_at_ms DESC, id LIMIT ?1",
@@ -154,20 +130,10 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("decode content proposals", source))
     }
 
-    /// Reads one proposal.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the proposal does not exist or cannot be decoded.
     pub fn read_content_proposal(&self, id: &str) -> Result<ContentProposal, LibraryError> {
         read_proposal(&self.connection, id)
     }
 
-    /// Removes a proposal without applying it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the proposal does not exist or cannot be removed.
     pub fn delete_content_proposal(&self, id: &str) -> Result<(), LibraryError> {
         let removed = self
             .connection
@@ -195,7 +161,6 @@ fn read_proposal(connection: &Connection, id: &str) -> Result<ContentProposal, L
         .ok_or_else(|| LibraryError::NotFound(format!("proposal {id} was not found")))
 }
 
-/// Stores a proposal, replacing an earlier one with the same id.
 fn write_proposal(
     connection: &Connection,
     proposal: &ContentProposal,

@@ -46,7 +46,6 @@ const INTERACTIVE_ROLES: &[&str] = &[
 /// tree's items), by their lowercased accesskit name. Each is also in [`INTERACTIVE_ROLES`].
 const COLLECTION_ROLES: &[&str] = &["gridcell", "listboxoption", "treeitem"];
 
-/// Roles assistive technology announces by name, so they must have one.
 const NAMED_ROLES: &[gpui::Role] = &[
     gpui::Role::Heading,
     gpui::Role::Dialog,
@@ -55,38 +54,28 @@ const NAMED_ROLES: &[gpui::Role] = &[
     gpui::Role::Status,
 ];
 
-/// Characters drawn as decoration that a screen reader would read out ("check mark").
 const DECORATION_GLYPHS: &[char] = &['✓', '⚑', '‖', '|'];
 
-/// Slack for sub-pixel layout when checking that a control lies inside the viewport.
 const VIEWPORT_TOLERANCE: f32 = 0.5;
 
-/// Whether a node holds keyboard focus.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Focus {
     Focused,
     Unfocused,
-    /// The node exposes no focus binding, or advertises focus without one being observed.
     Unknown,
 }
 
-/// One accessibility node of a drawn frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameNode {
     /// The accesskit role.
     pub role: Option<gpui::Role>,
-    /// The accessible name.
     pub label: Option<String>,
     /// The last element id of the node's path, as GPUI displays it (`resource-search-control`).
     pub id: String,
-    /// Window-relative bounds in logical pixels.
     pub bounds: Bounds<Pixels>,
-    /// Whether any of the node was painted (not clipped away or hidden).
     pub visible: bool,
     pub focus: Focus,
     pub disabled: Option<bool>,
-    /// Whether the node is the selected one of its set (the current sidebar item, a chosen
-    /// tab or option); `None` when the node exposes no selected state.
     pub selected: Option<bool>,
 }
 
@@ -120,13 +109,10 @@ impl FrameNode {
             .is_some_and(|role| COLLECTION_ROLES.contains(&role.as_str()))
     }
 
-    /// Content that scrolls: a collection item, or a link (a card or row that opens a page).
-    /// Chrome such as a footer's buttons does not scroll, so it must fit.
     fn scrolls_with_content(&self) -> bool {
         self.is_collection_item() || self.role == Some(gpui::Role::Link)
     }
 
-    /// A scroll area (`Role::ScrollView`): what it holds scrolls inside its bounds.
     pub(crate) fn is_scroll_area(&self) -> bool {
         self.role == Some(gpui::Role::ScrollView)
     }
@@ -135,7 +121,6 @@ impl FrameNode {
         self.role == Some(gpui::Role::Heading)
     }
 
-    /// Top to bottom, then left to right.
     #[must_use]
     pub fn reading_order(&self, other: &Self) -> Ordering {
         let key = |node: &Self| {
@@ -149,7 +134,6 @@ impl FrameNode {
             .unwrap_or(Ordering::Equal)
     }
 
-    /// The center of the node's bounds, where a click lands.
     #[must_use]
     pub fn center(&self) -> gpui::Point<Pixels> {
         self.bounds.center()
@@ -162,7 +146,6 @@ impl FrameNode {
             .filter(|label| !label.is_empty())
     }
 
-    /// `role "name"`, as reports and failures name a node.
     #[must_use]
     pub fn describe(&self) -> String {
         let role = self.role_name().unwrap_or_else(|| "node".to_owned());
@@ -192,8 +175,6 @@ fn position(bounds: Bounds<Pixels>) -> String {
     )
 }
 
-/// Visible headings and interactive controls in reading order (top to bottom, then left to
-/// right), as `role "name"` with ` focused`, ` selected`, and ` disabled` markers.
 #[must_use]
 pub fn a11y_summary(nodes: &[FrameNode]) -> Vec<String> {
     let mut shown: Vec<&FrameNode> = nodes
@@ -351,17 +332,11 @@ pub fn contradiction_failures(
     }]
 }
 
-/// Whether a painted `node` fits `viewport`: wholly inside it, or, for a collection item, inside
-/// it horizontally. A collection item cut by the top or bottom edge is the next item of a
-/// scrolling list or grid; one running past the side, and any other control cut by any edge,
-/// is a layout that does not fit.
 fn fits_viewport(node: &FrameNode, viewport: Bounds<Pixels>) -> bool {
     within_horizontally(viewport, node.bounds)
         && (node.scrolls_with_content() || within_vertically(viewport, node.bounds))
 }
 
-/// Whether `control` sits on the line `content` is on: `content` is line-sized (a row's link,
-/// not a card), and the control's vertical center falls within it.
 fn on_the_line_of(content: Bounds<Pixels>, control: Bounds<Pixels>) -> bool {
     if f32::from(content.size.height) > 2. * f32::from(control.size.height) {
         return false;
@@ -482,8 +457,6 @@ mod tests {
         );
     }
 
-    /// An error beside "nothing here" is a contradiction; either alone, a hidden one, or a
-    /// status the app does not mark as an empty state is not.
     #[test]
     fn headings_dialogs_alerts_and_status_regions_are_named() {
         let mut unroled = node(gpui::Role::Label, Some("No notes yet"), 10., 90.);
@@ -576,10 +549,6 @@ mod tests {
         assert_eq!(contradiction_failures(&[alert, empty], |_| false), []);
     }
 
-    /// A button inside a card that scrolls (an Install on a Discover card), or on the same line
-    /// as a row's link (a table row's ⋯), scrolls with it: cut by the window's bottom edge, it
-    /// is reached the way its card or row is. A footer with no scrolling content on its line is
-    /// still reported.
     #[test]
     fn a_control_inside_scrolling_content_scrolls_with_it() {
         let at = |role: gpui::Role, label: &str, x: f32, y: f32, w: f32, h: f32| FrameNode {
@@ -608,9 +577,6 @@ mod tests {
         assert_eq!(actual, ["button \"Footer button\" at (600,785 100x60)"]);
     }
 
-    /// A control cut by the window's bottom edge inside a scroll area (a form at the end of a
-    /// long Settings page) is reached by scrolling the area; one outside it, or running past
-    /// its side, is not.
     #[test]
     fn a_control_cut_inside_a_scroll_area_is_reached_by_scrolling() {
         let at = |role: gpui::Role, label: &str, x: f32, y: f32, w: f32, h: f32| FrameNode {
@@ -636,10 +602,6 @@ mod tests {
         );
     }
 
-    /// A row of a scrolling collection, or a link (a card or row that opens a page), cut by the
-    /// window's bottom edge is the next item of the content, as one scrolled out entirely is:
-    /// scrolling reaches it. A button cut the same way, or a row running past the window's
-    /// side, is a layout that does not fit.
     #[test]
     fn a_collection_row_cut_by_the_top_or_bottom_edge_is_not_a_failure() {
         let row = |role: gpui::Role, label: &str, x: f32, y: f32, width: f32| FrameNode {

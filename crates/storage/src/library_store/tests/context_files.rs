@@ -9,7 +9,6 @@ use engine::contexts::ProjectChange;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// Registers a Project at `path` and returns its id.
 fn register_project(store: &mut LibraryStore, path: &Path) -> Result<String, LibraryError> {
     let mut snapshot = store.authoritative_snapshot()?;
     snapshot.projects.push(Project {
@@ -118,7 +117,6 @@ fn deleting_a_context_removes_it_from_search() -> TestResult {
     Ok(())
 }
 
-/// Fails unless every external-content search index matches its table exactly.
 fn assert_search_follows_tables(store: &LibraryStore) -> TestResult {
     for table in [
         "prompt_search",

@@ -9,7 +9,6 @@ use std::io::Write as _;
 enum Entry<'a> {
     File(&'a str, &'a [u8]),
     Symlink(&'a str, &'a str),
-    /// A header name written as is, past the builder's own path checks.
     RawName(&'a [u8], &'a [u8]),
 }
 
@@ -43,7 +42,6 @@ fn library_file(entries: &[Entry<'_>]) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(encoder.finish()?)
 }
 
-/// A real Library file's `state.json`, so a refusal is about the unsafe entry alone.
 fn exported_state() -> Result<Vec<u8>, Box<dyn Error>> {
     let source = tempdir()?;
     storage::authoring::ResourceAuthoring::default()

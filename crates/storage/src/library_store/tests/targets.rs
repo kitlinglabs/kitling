@@ -39,7 +39,6 @@ fn receipt(resource: &Resource, target: &HarnessTarget, id: &str) -> Installatio
     }
 }
 
-/// A Target names a Project exactly when it is a Project Target, and only a stored Project.
 #[test]
 fn a_target_names_a_project_exactly_when_it_is_project_scoped()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -75,8 +74,6 @@ fn a_target_names_a_project_exactly_when_it_is_project_scoped()
     Ok(())
 }
 
-/// A receipt write refreshes a stored Target's install folders to the ones just used and keeps
-/// the rest of the stored row.
 #[test]
 fn a_receipt_refreshes_the_install_roots_of_its_stored_target()
 -> Result<(), Box<dyn std::error::Error>> {

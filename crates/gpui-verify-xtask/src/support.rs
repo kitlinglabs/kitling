@@ -6,11 +6,6 @@ use tempfile::NamedTempFile;
 
 use crate::{EXIT_INVALID_ARTIFACT, failure};
 
-/// Copies one regular file, creating the destination's parent.
-///
-/// # Errors
-///
-/// Fails when `source` is not a regular file or cannot be copied.
 pub fn copy_file(source: &Path, destination: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(source)
         .with_context(|| format!("required file is missing: {}", source.display()))?;
@@ -31,11 +26,6 @@ pub fn copy_file(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Removes a regular file if it exists.
-///
-/// # Errors
-///
-/// Fails when `path` is not a regular file or cannot be removed.
 pub fn remove_file(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
@@ -58,10 +48,6 @@ pub fn remove_file(path: &Path) -> Result<()> {
 ///
 /// The write goes through a synced temporary sibling, and the refusal is decided by the final
 /// rename itself, so a concurrent writer can't slip in between a check and the write.
-///
-/// # Errors
-///
-/// Returns an artifact failure when `path` exists or has no parent, and an I/O error otherwise.
 pub fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
     match synced_temporary(path, value)?.persist_noclobber(path) {
         Ok(_) => Ok(()),
@@ -75,11 +61,6 @@ pub fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<
     }
 }
 
-/// Writes `value` as pretty JSON through a synced temporary sibling, replacing `path`.
-///
-/// # Errors
-///
-/// Returns an artifact failure when `path` has no parent, and an I/O error otherwise.
 pub fn write_json_replacing<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
     synced_temporary(path, value)?
         .persist(path)
@@ -111,7 +92,6 @@ fn synced_temporary<T: serde::Serialize>(path: &Path, value: &T) -> Result<Named
     Ok(file)
 }
 
-/// Lowercase hex SHA-256 of `bytes`.
 #[must_use]
 pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
     use sha2::Digest as _;

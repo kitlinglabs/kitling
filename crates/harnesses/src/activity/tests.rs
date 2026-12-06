@@ -1266,8 +1266,6 @@ fn developer_skills(timestamp: &str, roots: &[(&str, &Path)], entries: &[&str]) 
     })
 }
 
-/// A Codex session lists the Skills it offered by path below a root alias; each path is
-/// expanded and matched like any other native path.
 #[test]
 fn a_codex_session_offers_the_skills_its_skills_section_lists() -> Result<()> {
     let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {

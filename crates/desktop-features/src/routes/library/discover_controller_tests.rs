@@ -5,7 +5,6 @@ use gpui::{TestAppContext, VisualTestContext};
 use runtime::catalog::{CatalogConfig, CatalogTransport, FetchError, FetchLimits};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// Counts fetches; answers offline.
 #[derive(Default)]
 struct Counting(AtomicUsize);
 
@@ -16,7 +15,6 @@ impl CatalogTransport for Counting {
     }
 }
 
-/// Installs a catalog service over `transport`, with a test key so a refresh asks the host.
 fn serve(cx: &TestAppContext, transport: Arc<dyn CatalogTransport>) {
     let keys = CatalogKeys {
         primary: domain::catalog::public_key_of(&[0x11; 32]).ok(),
@@ -39,8 +37,6 @@ fn serve_with(cx: &TestAppContext, transport: Arc<dyn CatalogTransport>, keys: C
     });
 }
 
-/// A window whose first layer is a Root (sheets open as dialogs) and a controller with no
-/// Library attached.
 fn controller(
     cx: &mut TestAppContext,
 ) -> (Entity<LibrarySessionController>, &mut VisualTestContext) {
@@ -77,8 +73,6 @@ fn a_build_with_no_keys_never_says_offline(cx: &mut TestAppContext) {
     });
 }
 
-/// With automatic checks off, opening Discover reads the picks offline and fetches nothing;
-/// ⟳ (refresh) fetches. With them on, the first visit fetches once.
 #[gpui::test]
 fn the_first_refresh_follows_automatic_checks(cx: &mut TestAppContext) {
     let transport = Arc::new(Counting::default());
@@ -105,8 +99,6 @@ fn the_first_refresh_follows_automatic_checks(cx: &mut TestAppContext) {
     assert_eq!(fetches(), 2, "automatic checks on: the first visit fetches");
 }
 
-/// A refresh still waiting to show its spinner holds the picks weakly: closing the window
-/// (dropping the controller) releases them at once, so the app exits with no leaked handle.
 #[gpui::test]
 fn a_pending_refresh_does_not_keep_the_picks_alive(cx: &mut TestAppContext) {
     serve(cx, Arc::new(Counting::default()));
@@ -123,9 +115,6 @@ fn a_pending_refresh_does_not_keep_the_picks_alive(cx: &mut TestAppContext) {
     );
 }
 
-/// A repository discovery found is fetched with none of the user's authority (anonymous,
-/// as the Phase 6 previews from outside the app), keeping the app's own wait and fetch
-/// limits; a typed address keeps the user's.
 #[test]
 fn a_discovered_repository_is_fetched_anonymously() {
     let never = AtomicBool::new(false);
@@ -150,8 +139,6 @@ fn install(owner: &str) -> RepositoryInstall {
     }
 }
 
-/// Install on a repository result starts the fetch at once (Install shows busy) and opens no
-/// Add from Git sheet; a fetch that fails shows on the result with one recovery.
 #[gpui::test]
 fn install_on_a_result_fetches_without_a_sheet_and_fails_inline(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, open_library};
@@ -186,8 +173,6 @@ fn install_on_a_result_fetches_without_a_sheet_and_fails_inline(cx: &mut TestApp
     ));
 }
 
-/// While the Library has not opened, Install on a repository result fetches nothing and opens
-/// no sheet: it fails at once on the result, saying the Library isn't open yet, with Try again.
 #[gpui::test]
 fn install_before_the_library_opens_says_try_again(cx: &mut TestAppContext) {
     let (controller, cx) = controller(cx);
@@ -213,9 +198,6 @@ fn install_before_the_library_opens_says_try_again(cx: &mut TestAppContext) {
     }));
 }
 
-/// Install on a result, then a search that leaves it, then Install on another result: the
-/// first fetch answers while the second runs. Its answer neither ends the second fetch nor
-/// shows; only the second fetch's own answer does.
 #[gpui::test]
 fn an_install_the_page_left_does_not_end_the_next_one(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, open_library};
@@ -261,8 +243,6 @@ fn an_install_the_page_left_does_not_end_the_next_one(cx: &mut TestAppContext) {
     ));
 }
 
-/// A plugin of a marketplace discovery found is fetched anonymously (its marketplace was
-/// read so); a plugin of a marketplace the user added keeps the user's authority.
 #[test]
 fn a_plugin_of_a_discovered_marketplace_is_fetched_anonymously() {
     use crate::routes::library::git_sheet_preview::PluginRef;
@@ -281,12 +261,8 @@ fn a_plugin_of_a_discovered_marketplace_is_fetched_anonymously() {
     assert_eq!(plugin(false).authority(), FetchAuthority::User);
 }
 
-/// Add from Git filled in from a flagged result (its recovery) shows the result's flags
-/// beside the URL and fetches anonymously, while the URL names that repository (another
-/// spelling or folder of it included); another URL drops both.
 #[gpui::test]
 fn add_from_git_filled_in_from_a_result_keeps_its_flags(cx: &mut TestAppContext) {
-    /// The window's content; its `Root` draws the open dialog over it.
     struct Dialogs;
     impl gpui::Render for Dialogs {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
@@ -352,8 +328,6 @@ fn add_from_git_filled_in_from_a_result_keeps_its_flags(cx: &mut TestAppContext)
     );
 }
 
-/// A repository fetch is not one subscription's work. With no `git` installed it answers
-/// "unsupported" at once, after the re-open, and that answer alone ends Install's busy state.
 #[gpui::test]
 fn a_repository_fetch_answered_after_a_reopen_ends(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, open_library, settle_library};
@@ -382,7 +356,6 @@ fn a_repository_fetch_answered_after_a_reopen_ends(cx: &mut TestAppContext) {
     );
 }
 
-/// The fetch's Library is gone from the window: no failure of it shows in the new one.
 #[gpui::test]
 fn a_repository_fetch_answered_after_a_switch_does_not_reach_the_new_library(
     cx: &mut TestAppContext,

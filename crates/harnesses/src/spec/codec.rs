@@ -11,45 +11,31 @@ use domain::skill_frontmatter::{
     decode_yaml_scalar, set_frontmatter_field, split_skill_frontmatter, yaml_scalar,
 };
 
-/// Copies the document body verbatim.
 pub const PASSTHROUGH: &str = "passthrough";
-/// Markdown with a YAML frontmatter header.
 pub const MARKDOWN_FRONTMATTER: &str = "markdown-frontmatter";
-/// Flat TOML key/value documents such as Codex custom agents.
 pub const TOML: &str = "toml";
-/// Line-oriented YAML with `section.key` fields, such as Codex `agents/openai.yaml`.
 pub const YAML_SECTIONS: &str = "yaml-sections";
 
-/// One rendered metadata field.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Field<'a> {
     pub key: &'a str,
-    /// `None` removes the key when merging.
     pub value: Option<String>,
     /// Insert the value verbatim instead of escaping it for the format.
     pub raw: bool,
 }
 
-/// Code for one native document format.
 pub trait FormatCodec: Send + Sync {
-    /// Stable codec id referenced by specs.
     fn id(&self) -> &'static str;
 
-    /// Renders ordered fields and an optional body into a new native document.
     fn render(&self, fields: &[Field<'_>], body: Option<&str>) -> String;
 
-    /// Extracts the instruction body; `body_key` names the field carrying it for formats without
-    /// a separate body section.
     fn parse_body(&self, content: &str, body_key: Option<&str>) -> String;
 
-    /// Returns every value recorded for `key`, in document order.
     fn metadata_values(&self, content: &str, key: &str) -> Vec<String>;
 
-    /// Sets `fields` in `existing` while preserving unknown content.
     fn merge_preserving_unknown(&self, existing: &str, fields: &[Field<'_>]) -> String;
 }
 
-/// Returns the codec registered under `id`.
 #[must_use]
 pub fn codec(id: &str) -> Option<&'static dyn FormatCodec> {
     match id {
@@ -150,8 +136,6 @@ impl FormatCodec for MarkdownFrontmatter {
 
 struct Toml;
 
-/// Renders a TOML basic string. JSON string escapes are a subset of TOML's, except that JSON
-/// leaves U+007F (DEL) raw while TOML rejects it, so DEL is escaped explicitly.
 fn toml_string(value: &str) -> String {
     serde_json::to_string(value)
         .unwrap_or_else(|_| "\"\"".to_owned())
@@ -168,8 +152,6 @@ fn toml_value(field: &Field<'_>) -> Option<String> {
     })
 }
 
-/// Parses a complete TOML document. `str::parse::<toml::Value>` would parse a single value in
-/// `toml` 0.9, so documents must go through [`toml::Table`].
 fn toml_document(content: &str) -> Option<toml::Table> {
     toml::from_str::<toml::Table>(content).ok()
 }
@@ -186,9 +168,6 @@ impl FormatCodec for Toml {
             .collect()
     }
 
-    /// Parses `content` as a whole TOML document and returns the string at `body_key`. A missing
-    /// key, a non-string value, or a document that is not valid TOML falls back to the trimmed
-    /// text so a hand-edited file still yields something reviewable.
     fn parse_body(&self, content: &str, body_key: Option<&str>) -> String {
         if let Some(key) = body_key
             && let Some(body) = toml_document(content)

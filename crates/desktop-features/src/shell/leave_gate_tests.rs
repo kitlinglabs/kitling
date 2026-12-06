@@ -62,7 +62,6 @@ fn instruction_target(
     })
 }
 
-/// Starts a new Codex instruction on the Settings Harnesses page.
 fn start_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     let editor = editor(view, cx);
     editor.update_in(cx, |editor, window, cx| {
@@ -71,8 +70,6 @@ fn start_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) 
     settle_library(cx);
 }
 
-/// Settings, reached from Resources, on the Harnesses page with a new Codex instruction that
-/// has unsaved text.
 fn open_dirty_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, window, cx| {
         view.show_settings(&ShowSettings, window, cx);
@@ -85,12 +82,10 @@ fn open_dirty_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestCont
     assert!(editor_open(view, cx));
 }
 
-/// How many notices the window shows.
 fn notice_count(cx: &mut VisualTestContext) -> usize {
     cx.update(|window, cx| window.notifications(cx).len())
 }
 
-/// Asks to leave the dirty instruction page with `leave`, then answers the prompt.
 fn leave_and_answer(
     view: &Entity<KitlingDesktop>,
     answer: &str,
@@ -104,7 +99,6 @@ fn leave_and_answer(
     settle_library(cx);
 }
 
-/// Back to the Harnesses list through the page's own Back button.
 fn leave_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     let editor = editor(view, cx);
     editor.update_in(cx, |editor, window, cx| {
@@ -113,8 +107,6 @@ fn leave_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) 
     cx.run_until_parked();
 }
 
-/// A route shortcut (cmd-1) on a dirty instruction page asks first. Keep editing stays on the
-/// page with the edit; Discard closes the editor and then shows the route.
 #[gpui::test]
 fn a_route_shortcut_on_a_dirty_instruction_page_passes_the_leave_gate(
     cx: &mut gpui::TestAppContext,
@@ -154,7 +146,6 @@ fn a_route_shortcut_on_a_dirty_instruction_page_passes_the_leave_gate(
     })());
 }
 
-/// Back held by the discard prompt resumes after Discard, as a page change does.
 #[gpui::test]
 fn back_held_by_the_discard_prompt_resumes_after_discard(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -179,8 +170,6 @@ fn back_held_by_the_discard_prompt_resumes_after_discard(cx: &mut gpui::TestAppC
     })());
 }
 
-/// A page change pressed while the instruction saves is refused with a notice and no prompt,
-/// and nothing runs it once the save closes the editor.
 #[gpui::test]
 fn a_navigation_during_a_save_is_refused(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -280,7 +269,6 @@ fn a_refused_discard_drops_the_instruction_it_held(cx: &mut gpui::TestAppContext
     })());
 }
 
-/// Edit, chosen again while the sheet holds unsaved text, keeps that text.
 #[gpui::test]
 fn an_open_edit_is_not_replaced_by_another_edit(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -308,8 +296,6 @@ fn an_open_edit_is_not_replaced_by_another_edit(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A switch to another Library closes the create dialog and the editor sheet the old
-/// Library's editor opened.
 #[gpui::test]
 fn a_library_switch_closes_the_editor_overlay(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -360,7 +346,6 @@ fn a_library_switch_closes_the_editor_overlay(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// New prompt held by the discard prompt resumes as New prompt: a new draft on Prompts.
 #[gpui::test]
 fn a_held_new_prompt_resumes_as_a_new_prompt(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -386,7 +371,6 @@ fn a_held_new_prompt_resumes_as_a_new_prompt(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Check for Updates held by the discard prompt checks only once About opens after Discard.
 #[gpui::test]
 fn a_held_update_check_starts_only_after_discard(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -412,8 +396,6 @@ fn a_held_update_check_starts_only_after_discard(cx: &mut gpui::TestAppContext) 
     })());
 }
 
-/// Back pressed again while a discard is still clearing its draft is refused with a notice, so
-/// the history steps back once, not twice.
 #[gpui::test]
 fn a_second_leave_during_a_discard_is_refused(cx: &mut gpui::TestAppContext) {
     check((|| {

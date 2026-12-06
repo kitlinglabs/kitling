@@ -1,4 +1,4 @@
-//! The Run popover (E5; docs/evals-plan.md, "Run popover"): what the person chooses before a
+//! The Run popover (E5; architecture docs, "Run popover"): what the person chooses before a
 //! run, every word the popover shows, and the run its choices start, as pure functions of the
 //! card, so the copy is tested without a window.
 //!
@@ -34,14 +34,10 @@ pub(super) const COMPARE_ROW: &str = "Compare";
 pub(super) const CANCEL: &str = "Cancel";
 pub(super) const DONE: &str = "Done";
 pub(super) const CHANGE_MODEL: &str = "Change model";
-/// A harness's button when no layer names a model: it runs on its own default.
 pub(super) const OWN_MODEL: &str = "Its own model";
 /// A run longer than this is never the default: the popover leads with its time.
 const LONG_RUN: Duration = Duration::from_mins(30);
 
-/// What runs go on, from Set up evals: each harness's model and effort, and how many trials go
-/// at once (every harness side by side, each with its trials at once); and the models each
-/// harness offers, to name them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct RunSetup {
     pub(super) models: BTreeMap<HarnessId, EvalModel>,
@@ -51,8 +47,6 @@ pub(super) struct RunSetup {
 }
 
 impl RunSetup {
-    /// `setup`'s choices, with `probed`'s models; no harness, one trial at a time, before
-    /// evals are set up.
     pub(super) fn of(setup: Option<&EvalSetup>, probed: &[EvalHarness]) -> Self {
         let catalogs = ModelCatalogs::of(probed);
         match setup {
@@ -69,7 +63,6 @@ impl RunSetup {
         }
     }
 
-    /// The harnesses runs are offered in, in order.
     pub(super) fn harnesses(&self) -> Vec<HarnessId> {
         self.models.keys().copied().collect()
     }
@@ -86,7 +79,6 @@ impl Default for RunSetup {
     }
 }
 
-/// How many trials each case gets, as the popover offers it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Depth {
     QuickCheck,
@@ -109,42 +101,31 @@ impl Depth {
     }
 }
 
-/// Which of the head's cases run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CaseChoice {
     All,
-    /// The cases that failed in the latest result.
     Failed,
-    /// The cases new or changed since the baseline.
     Changed,
 }
 
-/// One harness Set up evals chose, as the popover offers it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HarnessChoice {
     pub(super) harness: HarnessId,
     pub(super) ticked: bool,
-    /// The model and effort for this run only; `None` runs on the eval's own.
     pub(super) choice: Option<ModelChoice>,
 }
 
-/// What the person chose in the open popover.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct RunChoices {
     pub(super) depth: Depth,
     pub(super) cases: CaseChoice,
     pub(super) harnesses: Vec<HarnessChoice>,
-    /// Run again: every planned trial runs, stored results or not.
     pub(super) stored: StoredResults,
     /// Finish run: exactly the trials the stopped run is missing; the other rows don't apply.
     pub(super) finish: Option<EvalRunStart>,
 }
 
 impl RunChoices {
-    /// What the popover opens with for `card`, offering `offered` (Set up evals' harnesses):
-    /// a quick check until the skill has a result, then standard; every case; the harnesses
-    /// the eval names a model or effort for (all of them when it names none), each on the
-    /// eval's model and effort.
     #[must_use]
     pub(super) fn opening(card: &EvalSkillCard, offered: &[HarnessId]) -> Self {
         let named: Vec<HarnessId> = offered
@@ -172,7 +153,6 @@ impl RunChoices {
         }
     }
 
-    /// Finish run: the popover set to the trials `card`'s stopped run is missing.
     #[must_use]
     pub(super) fn finishing(card: &EvalSkillCard, offered: &[HarnessId]) -> Option<Self> {
         Some(Self {
@@ -181,7 +161,6 @@ impl RunChoices {
         })
     }
 
-    /// Run standard under a quick check's result: the popover as it opens, set to Standard.
     #[must_use]
     pub(super) fn standard(card: &EvalSkillCard, offered: &[HarnessId]) -> Self {
         Self {
@@ -190,8 +169,6 @@ impl RunChoices {
         }
     }
 
-    /// Save and run quick check: the popover's opening choices set to a quick check, which
-    /// starts without the popover (the sheet's footer already said what it takes).
     #[must_use]
     pub(super) fn quick_check(card: &EvalSkillCard, offered: &[HarnessId]) -> Self {
         Self {
@@ -200,7 +177,6 @@ impl RunChoices {
         }
     }
 
-    /// The run these choices start on `card`; `None` with no harness ticked or no head.
     #[must_use]
     pub(super) fn start(&self, card: &EvalSkillCard) -> Option<EvalRunStart> {
         if let Some(finish) = &self.finish {
@@ -236,7 +212,6 @@ impl RunChoices {
         Some(start)
     }
 
-    /// The row of `harness`, ticked, so the person can change its model (Change model).
     pub(super) fn tick(&mut self, harness: HarnessId) {
         if let Some(choice) = self
             .harnesses
@@ -276,7 +251,6 @@ impl RunChoices {
     }
 }
 
-/// A run's start, the cells it runs (the rest reused) and what it takes.
 #[derive(Clone, Debug)]
 pub(super) struct PlannedRun {
     pub(super) start: EvalRunStart,
@@ -284,9 +258,6 @@ pub(super) struct PlannedRun {
     pub(super) estimate: RunEstimate,
 }
 
-/// Plans `start` on `card` as the runtime will: only the cells nothing stored fills, each
-/// harness on its model and effort (`setup`'s when neither the run nor the eval names one),
-/// estimated from `stats` with `setup`'s trials at once.
 #[must_use]
 pub(super) fn plan(
     card: &EvalSkillCard,
@@ -316,12 +287,10 @@ pub(super) fn plan(
 }
 
 impl PlannedRun {
-    /// Whether the run would run nothing: every cell is already stored.
     pub(super) fn is_up_to_date(&self) -> bool {
         self.to_run.is_empty() && self.start.stored == StoredResults::Reuse
     }
 
-    /// Whether the baseline's trials are all reused, when the run has a baseline.
     pub(super) fn baseline_reused(&self) -> bool {
         self.start.baseline.as_ref().is_some_and(|baseline| {
             let arm = Arm::Revision(baseline.clone());
@@ -329,8 +298,6 @@ impl PlannedRun {
         })
     }
 
-    /// "About 10–15 min · about 480k–680k tokens"; with nothing measured to go on, "First run:
-    /// rough estimate · about 10–15 min · about 480k–680k tokens".
     fn time_and_tokens(&self) -> String {
         if self.estimate.measured == eval_estimate::Measured::None {
             return format!(
@@ -350,7 +317,6 @@ impl PlannedRun {
     }
 }
 
-/// "Up to date: every case ran on v3 in Claude Code 2.1.330."
 #[must_use]
 pub(super) fn up_to_date(card: &EvalSkillCard, start: &EvalRunStart) -> String {
     let version = card
@@ -378,7 +344,6 @@ pub(super) fn more_where_results_disagree(count: u32) -> Option<String> {
     (count > 0).then(|| format!("up to {count} more where results disagree"))
 }
 
-/// The harnesses `start` runs in, by name: "Claude Code and Codex".
 fn harness_names(harnesses: &[HarnessId]) -> String {
     harnesses
         .iter()
@@ -397,7 +362,6 @@ pub(super) fn model_refused(refusal: &ModelRefusal) -> String {
     )
 }
 
-/// One option of a choice row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Choice<T> {
     pub(super) value: T,
@@ -405,33 +369,23 @@ pub(super) struct Choice<T> {
     pub(super) selected: bool,
 }
 
-/// One harness of the Run in row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HarnessRow {
     pub(super) harness: HarnessId,
     pub(super) name: SharedString,
     pub(super) ticked: bool,
-    /// Its model picker; only on a ticked harness.
     pub(super) picker: Option<RunPicker>,
 }
 
-/// A ticked harness's model picker in the Run in row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct RunPicker {
-    /// The harness's models, with the ones this run, the eval and Set up evals name.
     pub(super) catalog: ModelCatalog,
-    /// The model and effort this run is on.
     pub(super) value: ModelValue,
-    /// The button: "Sonnet 5.5 · High", or "Its own model".
     pub(super) label: SharedString,
-    /// Beside it, where that choice comes from when this run picked none: "the eval's model",
-    /// "your default".
     pub(super) source: Option<&'static str>,
 }
 
 impl RunPicker {
-    /// The button on a popover with one harness, which needs no checkbox: the model and where
-    /// it comes from, "Haiku 5.5 · Medium (default)".
     pub(super) fn single_label(&self) -> SharedString {
         match self.source {
             Some("your default") => format!("{} (default)", self.label).into(),
@@ -441,41 +395,33 @@ impl RunPicker {
     }
 }
 
-/// The popover's buttons.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum PopoverAction {
-    /// Cancel and "Run 13 trials"; disabled with no harness ticked.
-    Run { label: SharedString, enabled: bool },
-    /// Nothing to run: Done, and "Run again · 13 trials" to run every trial anyway.
+    Run {
+        label: SharedString,
+        enabled: bool,
+    },
     UpToDate {
         line: SharedString,
         run_again: SharedString,
     },
 }
 
-/// The open popover, every line in words.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct RunPopover {
-    /// "Run eval on v3".
     pub(super) title: SharedString,
-    /// Finish run: "The 6 trials the stopped run is missing." in place of the rows.
     pub(super) finishing: Option<SharedString>,
     pub(super) depths: Vec<Choice<Depth>>,
     pub(super) cases: Vec<Choice<CaseChoice>>,
     pub(super) harnesses: Vec<HarnessRow>,
     /// "v2 · results reused", only when the run compares two versions.
     pub(super) compare: Option<SharedString>,
-    /// What this run does differently: another model, a judge that changed.
     pub(super) notes: Vec<SharedString>,
-    /// The bold line: "About 10 min · about 120k tokens".
     pub(super) estimate: Option<SharedString>,
-    /// Under it: a long run's quicker option, the trials that may follow, the usage limit.
     pub(super) details: Vec<SharedString>,
     pub(super) action: PopoverAction,
 }
 
-/// The model and effort `harness` runs on for `card` unless this run picks others, and where
-/// they come from: the eval's `[models]` and `[efforts]`, else Set up evals'.
 fn default_choice(
     card: &EvalSkillCard,
     harness: HarnessId,
@@ -546,17 +492,12 @@ fn harness_row(card: &EvalSkillCard, choice: &HarnessChoice, setup: &RunSetup) -
     }
 }
 
-/// Another run a run started now waits for (docs/evals-plan.md, E5 "Another run is going"): the
-/// skill it starts after, and about how long until it starts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct QueueAhead {
     pub(super) after: String,
     pub(super) wait: Option<std::time::Duration>,
 }
 
-/// The popover for `choices` on `card`: its rows, what the run takes on `setup`'s models
-/// estimated from `stats`, and its buttons. While another run goes (`ahead`), the run queues:
-/// "Queue 13 trials", "Starts after api-design, in about 6 min.".
 #[must_use]
 pub(super) fn run_popover(
     card: &EvalSkillCard,
@@ -663,9 +604,6 @@ pub(super) fn run_popover(
     }
 }
 
-/// What the popover notes about `planned`: a model and effort this run alone uses, an estimate
-/// from another model's trials, and tasks the judging model runs again. Models and efforts are
-/// named as `setup`'s catalogs name them.
 fn run_notes(
     card: &EvalSkillCard,
     choices: &RunChoices,
@@ -728,9 +666,6 @@ fn run_notes(
     notes
 }
 
-/// The lines under `planned`'s estimate: the run it queues behind (`ahead`), a quick check's
-/// time when a standard run is long (planned on `setup` from `stats`), the confirm trials that
-/// may follow, and what a usage limit does.
 fn run_details(
     card: &EvalSkillCard,
     choices: &RunChoices,
@@ -823,11 +758,6 @@ fn rows(
     (depths, cases, harnesses)
 }
 
-/// The result page's stale line, when the head's results ran on another harness version,
-/// model or effort than a run would now: "Ran on Claude Code 2.1.329, now 2.1.331.", "Ran on
-/// Claude Code · Haiku 5.5, now Opus 5.5 · High.", "Ran on Claude Code · Haiku 5.5 at High
-/// effort, now at Max effort.", with "Run again · about 10 min" (which opens the popover)
-/// estimated as the popover would open.
 #[must_use]
 pub(super) fn stale(
     card: &EvalSkillCard,
@@ -890,8 +820,6 @@ pub(super) fn stale(
     Some((line.into(), action.into()))
 }
 
-/// "Run standard · about 35 min" under a quick check's result: the standard run as the popover
-/// opens it for Run standard, reusing the quick check's trials.
 #[must_use]
 pub(super) fn run_standard(
     card: &EvalSkillCard,

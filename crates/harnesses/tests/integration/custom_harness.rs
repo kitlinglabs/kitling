@@ -20,7 +20,6 @@ use harnesses::{
 };
 use tempfile::TempDir;
 
-/// A complete user spec: one skill surface below `~/.acme`.
 const ACME_SPEC: &str = r#"
 id = "custom:acme"
 name = "Acme Agent"

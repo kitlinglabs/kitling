@@ -52,7 +52,6 @@ fn request() -> ResourcePageRequest {
     ResourcePageRequest::new(0, 25, "", None)
 }
 
-/// A submitted change of `names` to `expected`.
 fn submit(
     registry: &mut LibraryRegistry,
     names: &[&str],
@@ -72,7 +71,6 @@ fn submit(
     change
 }
 
-/// Reads the shown page into the store: `names` listed.
 fn read_page(registry: &mut LibraryRegistry, names: &[&str]) {
     let key = LibraryQueryStore::resource_key(&request());
     let admission = registry
@@ -92,7 +90,6 @@ fn read_page(registry: &mut LibraryRegistry, names: &[&str]) {
     );
 }
 
-/// The window shows the page [`read_page`] reads.
 fn show_page(registry: &mut LibraryRegistry) {
     registry
         .libraries
@@ -122,8 +119,6 @@ fn is_busy(registry: &LibraryRegistry, name: &str) -> bool {
         .is_busy(&id(name))
 }
 
-/// A long Turn off holds only its own Resources: another Resource's change is admitted beside
-/// it, and pages and the status read meanwhile publish to every window at once.
 #[test]
 fn a_turn_off_in_flight_holds_back_neither_reads_nor_other_resources() {
     let (mut registry, mailbox) = subscribed_delivery_registry();
@@ -217,8 +212,6 @@ fn a_change_settles_only_once_the_shown_page_is_read_again() {
     );
 }
 
-/// A write that failed leaves nothing pending: the window shows the Library as published again,
-/// and the reads it went stale for are read again.
 #[test]
 fn a_failed_write_shows_its_resources_as_published() {
     let (mut registry, mailbox) = subscribed_delivery_registry();
@@ -249,8 +242,6 @@ fn a_failed_write_shows_its_resources_as_published() {
     );
 }
 
-/// A Delete run that skipped its second Resource and stopped at its third keeps the first
-/// shown deleted until its reads catch up, and shows the other two as they are at once.
 #[test]
 fn a_run_that_stopped_keeps_what_went_and_restores_the_rest() {
     let (mut registry, mailbox) = subscribed_delivery_registry();
@@ -288,8 +279,6 @@ fn a_run_that_stopped_keeps_what_went_and_restores_the_rest() {
     assert!(!is_busy(&registry, "a"));
 }
 
-/// An answer for a change the Library no longer knows (its window switched Library and back)
-/// moves nothing and leaves the Library's changes as they are.
 #[test]
 fn a_late_answer_for_an_abandoned_change_does_nothing() {
     let (mut registry, mailbox) = subscribed_delivery_registry();

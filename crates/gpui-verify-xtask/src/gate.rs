@@ -22,33 +22,22 @@ use serde::{Deserialize, Serialize};
 use crate::stamp::{self, Stamp};
 use crate::support::{remove_file, write_json_replacing};
 
-/// The block counter relative to the target directory.
 pub const BLOCKS_FILE: &str = "verify/gate-blocks";
 
-/// Per-session records (`<session>/dirty`, `<session>/blocks`, `<session>/bash-<call>`)
-/// relative to the target directory.
 pub const SESSIONS_DIR: &str = "verify/sessions";
 
-/// Marks a session that changed a verified path.
 const DIRTY_FILE: &str = "dirty";
 
-/// A session's block counter, inside its directory.
 const SESSION_BLOCKS_FILE: &str = "blocks";
 
-/// The hook events the gate records or decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookEvent {
-    /// After an edit tool (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) ran.
     Edited,
-    /// Before a shell command runs.
     BeforeBash,
-    /// After a shell command ran.
     AfterBash,
-    /// The agent wants to stop.
     Stop,
 }
 
-/// The fields of a hook's JSON input the gate reads; everything else is ignored.
 #[derive(Debug, Default, Deserialize)]
 pub struct HookInput {
     #[serde(default)]
@@ -61,7 +50,6 @@ pub struct HookInput {
     pub tool_input: ToolInput,
 }
 
-/// The edited file named by an edit tool's input.
 #[derive(Debug, Default, Deserialize)]
 pub struct ToolInput {
     #[serde(default)]
@@ -74,10 +62,6 @@ pub struct ToolInput {
 ///
 /// Recording events always allow; [`HookEvent::Stop`] decides. Without a session id the changes
 /// cannot be attributed, so a stop is decided on the tree alone, as [`run`] does.
-///
-/// # Errors
-///
-/// Returns an error when git fails or a session record cannot be read or written.
 pub fn hook(
     root: &Path,
     target: &Path,
@@ -128,8 +112,6 @@ pub fn hook(
     Ok(Decision::Allow)
 }
 
-/// A dirty session is decided on the tree with its own counter; a pass or a clean tree ends
-/// the session's record. A session that changed nothing may stop.
 fn stop(root: &Path, target: &Path, verified: &[&str], session: &Path) -> Result<Decision> {
     if !session.join(DIRTY_FILE).exists() {
         return Ok(Decision::Allow);
@@ -163,7 +145,6 @@ fn bash_file(input: &HookInput) -> String {
     format!("bash-{call}")
 }
 
-/// `value` when it is safe as one path component: ASCII letters, digits, `-` and `_`.
 fn file_name_part(value: &str) -> Option<&str> {
     (!value.is_empty()
         && value.len() <= 128
@@ -173,7 +154,6 @@ fn file_name_part(value: &str) -> Option<&str> {
     .then_some(value)
 }
 
-/// Whether the edit tool's file lies under one of the verified repository paths.
 fn edits_verified_path(root: &Path, verified: &[&str], input: &HookInput) -> bool {
     let Some(file) = input
         .tool_input
@@ -194,40 +174,28 @@ fn edits_verified_path(root: &Path, verified: &[&str], input: &HookInput) -> boo
         .is_ok_and(|relative| verified.iter().any(|path| relative.starts_with(path)))
 }
 
-/// Consecutive blocks on one tree before stopping is allowed anyway.
 pub const MAX_BLOCKS: u32 = 3;
 
-/// How many consecutive stops were blocked on `tree`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blocks {
     pub tree: Stamp,
     pub count: u32,
 }
 
-/// The verification state of the working tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tree {
-    /// No change under the verified paths against `HEAD`.
     Clean,
-    /// `last-pass` matches the tree.
     Verified,
-    /// Changes that no passing run covers.
     Unverified(Stamp),
 }
 
-/// What the hook does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Allow,
-    /// Block this stop; it is the `count`th consecutive block on this tree.
-    Block {
-        count: u32,
-    },
-    /// Allow stopping on an unverified tree after [`MAX_BLOCKS`] blocks.
+    Block { count: u32 },
     GiveUp,
 }
 
-/// How the counter file changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Record {
     Write(Blocks),
@@ -265,16 +233,10 @@ pub fn decide(previous: Option<Blocks>, tree: Tree) -> (Decision, Record) {
     )
 }
 
-/// Reads the tree state, decides, and updates the counter under `target`.
-///
-/// # Errors
-///
-/// Returns an error when git fails or the counter cannot be written.
 pub fn run(root: &Path, target: &Path, verified: &[&str]) -> Result<Decision> {
     decide_tree(root, target, verified, &target.join(BLOCKS_FILE))
 }
 
-/// Reads the tree state, decides, and updates the counter at `counter`.
 fn decide_tree(root: &Path, target: &Path, verified: &[&str], counter: &Path) -> Result<Decision> {
     let tree = if is_clean(root, verified)? {
         Tree::Clean
@@ -298,7 +260,6 @@ fn decide_tree(root: &Path, target: &Path, verified: &[&str], counter: &Path) ->
     Ok(decision)
 }
 
-/// Whether the verified paths have no tracked or untracked (non-ignored) change against `HEAD`.
 fn is_clean(root: &Path, verified: &[&str]) -> Result<bool> {
     let output = ProcessCommand::new("git")
         .args(["status", "--porcelain", "--"])
@@ -333,7 +294,6 @@ mod tests {
         }
     }
 
-    /// Replays stops on `trees`, carrying the counter between them.
     fn replay(trees: impl IntoIterator<Item = Tree>) -> Vec<Decision> {
         let mut blocks = None;
         trees
@@ -414,7 +374,6 @@ mod tests {
         }
     }
 
-    /// A repository with a committed verified file, changed afterwards by "someone else".
     fn dirty_repo() -> anyhow::Result<(tempfile::TempDir, tempfile::TempDir)> {
         let repo = tempfile::tempdir()?;
         let target = tempfile::tempdir()?;

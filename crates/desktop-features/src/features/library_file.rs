@@ -21,38 +21,29 @@ use gpui_component::{ActiveTheme as _, Disableable as _, IconName, h_flex, v_fle
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 use std::path::{Path, PathBuf};
 
-/// The Library file's extension, without the dot (`library_backend::library_file`'s).
 const EXTENSION: &str = "kitling-library";
 
-/// The name the save panel suggests.
 const SUGGESTED_NAME: &str = "Kitling Library.kitling-library";
 
-/// Where Setup's import offer says the file comes from, in the words Settings uses.
 pub(crate) const EXPORT_HINT: &str = "On your other Mac: Settings → General → Export Library.";
 
-/// Which way a Library file moves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Transfer {
     Export,
     Import,
 }
 
-/// Where the controls are shown, which decides which of them and their words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Placement {
-    /// Settings › General › Library: both Export and Import.
     Settings,
-    /// Setup's first step: Import only, as the way to start from another Mac's Library.
     Setup,
 }
 
-/// What the last export or import did.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum TransferStatus {
     #[default]
     Idle,
     Working(Transfer),
-    /// Saved to the file of this name.
     Exported(String),
     Imported {
         resources: usize,
@@ -61,8 +52,6 @@ pub(crate) enum TransferStatus {
     Failed(String),
 }
 
-/// The status line's words and tone, or `None` while there is nothing to say. Setup offers the
-/// import only to someone moving from another Mac, so its success line says where they came from.
 pub(crate) fn status_copy(status: &TransferStatus, placement: Placement) -> Option<(String, Tone)> {
     match status {
         TransferStatus::Idle => None,
@@ -109,7 +98,6 @@ pub(crate) fn failure_copy(transfer: Transfer, error: &LibraryMutationError) -> 
     }
 }
 
-/// `path` with the Library file extension, added when the person typed a name without it.
 pub(crate) fn with_extension(path: PathBuf) -> PathBuf {
     if path
         .extension()
@@ -170,7 +158,6 @@ pub(crate) fn choose_folder(
     }
 }
 
-/// The panel's answer: a path chosen, or the panel still open.
 enum Chosen {
     Answered(PathBuf),
     Panel(futures::channel::oneshot::Receiver<anyhow::Result<Option<PathBuf>>>),
@@ -178,7 +165,6 @@ enum Chosen {
 }
 
 impl Chosen {
-    /// The path chosen, `None` when the panel was dismissed, or why the panel failed.
     async fn path(self) -> Result<Option<PathBuf>, String> {
         match self {
             Self::Answered(path) => Ok(Some(path)),
@@ -195,15 +181,12 @@ impl Chosen {
     }
 }
 
-/// Export Library and Import Library controls with their status line.
 pub(crate) struct LibraryFileView {
     library: Entity<LibrarySessionController>,
     mutation_state: Entity<MutationState>,
     placement: Placement,
     status: TransferStatus,
-    /// The file panel in flight, then the transfer it started; dropped with the view.
     choosing: Option<Task<()>>,
-    transfer: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -214,9 +197,16 @@ impl LibraryFileView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mutation_state = library.read(cx).mutation_state().clone();
+        let mut has_subscription = library.read(cx).session().subscription().is_some();
         let subscriptions = [
             cx.observe(&mutation_state, |_, _, cx| cx.notify()),
-            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&library, move |_, library, cx| {
+                let current = library.read(cx).session().subscription().is_some();
+                if current != has_subscription {
+                    has_subscription = current;
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             library,
@@ -224,7 +214,6 @@ impl LibraryFileView {
             placement,
             status: TransferStatus::Idle,
             choosing: None,
-            transfer: None,
             _subscriptions: subscriptions,
         }
     }
@@ -253,7 +242,6 @@ impl LibraryFileView {
         }
     }
 
-    /// Asks for the file, then exports to it or imports it.
     pub(crate) fn start(&mut self, transfer: Transfer, window: &Window, cx: &Context<Self>) {
         if !self.available(cx) {
             return;
@@ -295,16 +283,16 @@ impl LibraryFileView {
         };
         let (admission, receiver) = operation.into_parts();
         let ticket = self.mutation_state.update(cx, MutationState::begin);
+        let mutation_state = self.mutation_state.downgrade();
         self.status = TransferStatus::Working(transfer);
         cx.notify();
-        self.transfer = Some(cx.spawn_in(window, async move |view, cx| {
+        cx.spawn_in(window, async move |view, cx| {
             let result = receiver
                 .recv()
                 .await
                 .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = view.update_in(cx, |this, _, cx| {
-                this.mutation_state
-                    .update(cx, |state, cx| state.finish(ticket, cx));
                 if !this.library.read(cx).session().same_library(admission) {
                     this.status = TransferStatus::Idle;
                     cx.notify();
@@ -343,7 +331,8 @@ impl LibraryFileView {
                 };
                 cx.notify();
             });
-        }));
+        })
+        .detach();
     }
 
     fn status_line(&self, cx: &App) -> Option<gpui::AnyElement> {

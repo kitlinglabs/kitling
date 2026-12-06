@@ -10,7 +10,6 @@ fn model(name: &str) -> EvalModel {
     EvalModel::new(name).unwrap_or_else(|error| panic!("model {name}: {error}"))
 }
 
-/// Every harness evals run in, `harnesses` installed, each listing the sandbox's models.
 fn installed(harnesses: &[(HarnessId, &'static str)]) -> Vec<EvalHarness> {
     desktop_app::eval_harnesses::fixed_harnesses(harnesses)
 }
@@ -30,12 +29,10 @@ fn nothing_typed(_: ModelSlot) -> String {
     String::new()
 }
 
-/// `pick` at the harness's own effort.
 fn just(pick: ModelPick) -> ModelValue {
     ModelValue { pick, effort: None }
 }
 
-/// The ids `catalog` lists, in order.
 fn ids(catalog: &ModelCatalog) -> Vec<&str> {
     catalog
         .models
@@ -225,10 +222,13 @@ fn copy_is_pinned() {
     assert_eq!(SAVE, "Save and continue");
     assert_eq!(CHOOSE_MODEL, "Choose a model");
     assert_eq!(OTHER_MODEL, "Other model ID…");
-    assert_eq!(
-        NO_HARNESS,
-        "No AI harness that can run evals is installed. Evals run in Claude Code or Codex."
-    );
+    let no_harness = no_harness();
+    for harness in runtime::evals::headless_harnesses() {
+        assert!(
+            no_harness.contains(runtime::harness_catalog::display_name(harness)),
+            "{no_harness} names {harness:?}"
+        );
+    }
     assert_eq!(CHECK_AGAIN, "Check again");
     assert_eq!(
         NO_CLAUDE_CODE,

@@ -1,6 +1,6 @@
 //! Runs a suite: every selected case, in every arm, on every harness.
 //!
-//! Harnesses run side by side (docs/evals-plan.md, Engine: time 2): separate vendors, separate
+//! Harnesses run side by side: separate vendors, separate
 //! rate limits. Each harness has up to [`Parallelism::workers_per_harness`] trials going at once
 //! (one by default), taken in plan order, so its trials share the person's one login and rate
 //! limit for that harness. Progress is reported on the caller's thread only: whoever records the
@@ -41,17 +41,14 @@ use super::trial::{ArmInput, TrialRequest, run_trial};
 
 /// The trial timeout when a run doesn't set one: a task trial's.
 pub const DEFAULT_TRIAL_TIMEOUT: Duration = Duration::from_secs(300);
-/// A trigger trial's timeout (docs/evals-plan.md, Engine: time 1).
+/// A trigger trial's timeout.
 ///
 /// The skill loads early or not at all, and a trial that runs this long without it is graded
 /// "didn't load". It applies to every harness, with or without a turn cap.
 pub const TRIGGER_TRIAL_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Whether changed cases get confirm trials.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfirmChanged {
-    /// After the first pass, a case whose count moved between two Revisions gets
-    /// [`CONFIRM_TRIALS`] more trials in both arms.
     Yes,
     No,
 }
@@ -59,15 +56,11 @@ pub enum ConfirmChanged {
 /// What a run does when it can't go on for now: the runtime's clock, sign-in check and token
 /// budget in the app; a stand-in in tests.
 pub trait RunWaits: Sync {
-    /// Now, in Unix milliseconds.
     fn now_ms(&self) -> i64;
-    /// The most tokens the run's own trials may use; read before each trial starts, so raising
-    /// it resumes a run paused on it.
     fn budget(&self) -> Option<NonZeroU64>;
     /// Whether the run pauses on `pause`. A limit or sign-out it doesn't pause on keeps the trial
     /// as an infrastructure failure, as any other.
     fn pauses_on(&self, pause: &RunPause) -> bool;
-    /// Blocks until the run may go on after `pause`, or `cancel` is set.
     fn wait(&self, pause: &RunPause, cancel: &AtomicBool);
 }
 
@@ -92,7 +85,6 @@ impl RunWaits for NeverPause {
     fn wait(&self, _pause: &RunPause, _cancel: &AtomicBool) {}
 }
 
-/// The system clock in Unix milliseconds.
 fn system_now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -101,24 +93,14 @@ fn system_now_ms() -> i64 {
         })
 }
 
-/// One run.
 pub struct EvalRunRequest {
     pub suite: EvalSuite,
-    /// The arms, baseline first.
     pub arms: Vec<ArmInput>,
     pub harnesses: Vec<HarnessSetup>,
-    /// The model each harness runs on: the eval's own model for it, else the one chosen in Set
-    /// up evals. A harness with none runs on its own default.
     pub models: BTreeMap<HarnessId, String>,
-    /// The effort each harness runs at, chosen with its model; a harness with none runs at its
-    /// (or the model's) own default.
     pub efforts: BTreeMap<HarnessId, EvalEffort>,
-    /// The cases to run; empty means all.
     pub cases: Vec<CaseId>,
-    /// How many trials each case gets before confirm trials.
     pub depth: RunDepth,
-    /// Which of the planned trials run: all, or only some (Finish run, or the cells nothing
-    /// stored fills).
     pub cells: RunCells,
     /// Stored trials the run reuses instead of running (`engine::eval_reuse`): counted in its
     /// report as if they ran, never run or recorded again.
@@ -126,11 +108,8 @@ pub struct EvalRunRequest {
     pub confirm: ConfirmChanged,
     pub timeout: Duration,
     pub budget_usd: Option<String>,
-    /// How many trials go at once in each harness; harnesses always run side by side.
     pub parallelism: Parallelism,
-    /// Where trial folders are made; each is deleted after its trial.
     pub scratch: PathBuf,
-    /// The model judge for `llm` graders.
     pub judge: Option<ClaudeHelper>,
     /// The tokens one trial is expected to use, judges included, until the run's own trials
     /// say: what a trial reserves of the token budget before it starts. `None` reserves
@@ -144,17 +123,13 @@ pub struct EvalRunRequest {
 /// adds to the count, which never restarts at 1.
 #[derive(Debug)]
 pub enum EvalProgress<'a> {
-    /// A pass planned its trials, counted per harness and kind: they add to the run's total.
     Planned {
         pass: RunPass,
-        /// The cases the pass runs.
         cases: usize,
         work: PlannedWork,
     },
     TrialStarted {
-        /// 1-based, across the whole run.
         number: usize,
-        /// Trials planned so far, across the whole run.
         total: usize,
         case_id: &'a CaseId,
         harness: HarnessId,
@@ -164,12 +139,9 @@ pub enum EvalProgress<'a> {
     TrialFinished {
         record: &'a TrialRecord,
         transcript: Vec<u8>,
-        /// The tokens its model judges used, apart from the trial's own metrics.
         judge_tokens: u64,
     },
-    /// The run waits, for `RunPause`'s reason; no trial starts until [`Self::Resumed`].
     Paused(RunPause),
-    /// The run goes on after a pause.
     Resumed,
 }
 
@@ -275,32 +247,22 @@ pub fn run_eval(
     run.report
 }
 
-/// The run's one count: trials started and planned so far, across every pass.
 #[derive(Clone, Copy, Debug, Default)]
 struct Count {
     started: usize,
     planned: usize,
 }
 
-/// How a run's workers wait together: one pause at a time, held in `gate` while it lasts.
 struct Pausing<'run> {
     waits: &'run dyn RunWaits,
-    /// Held while the run waits; every worker takes it before a trial starts.
     gate: Mutex<()>,
-    /// Pauses ended so far: a worker whose trial met a limit that a pause already waited out
-    /// runs it again at once.
     ended: AtomicU64,
-    /// Tokens the run's own trials (and their judges) used, against its budget.
     used: AtomicU64,
-    /// The trials going and what they reserved of the budget.
     going: Mutex<Going>,
-    /// Signalled whenever a trial going ends.
     landed: Condvar,
-    /// What a trial is expected to use before any has ended.
     expected: Option<u64>,
 }
 
-/// The trials going, what they reserved, and what the ended ones used.
 #[derive(Default)]
 struct Going {
     trials: u64,
@@ -310,7 +272,6 @@ struct Going {
 }
 
 impl Going {
-    /// What the next trial is expected to use: the mean of those ended, else `prior`.
     fn expected(&self, prior: Option<u64>) -> u64 {
         self.ended_tokens
             .checked_div(self.ended)
@@ -318,10 +279,8 @@ impl Going {
     }
 }
 
-/// How long a worker waiting for a trial to end looks again for a cancel.
 const LANDED_POLL: Duration = Duration::from_millis(200);
 
-/// A trial's reservation of the budget, released when it drops.
 struct Reserved<'pausing, 'run> {
     pausing: &'pausing Pausing<'run>,
     tokens: u64,
@@ -342,8 +301,6 @@ impl Drop for Reserved<'_, '_> {
 }
 
 impl<'run> Pausing<'run> {
-    /// Waits out `pause`, telling the run's thread as it starts and ends. The caller holds the
-    /// gate.
     fn wait_out(&self, pause: &RunPause, sender: &mpsc::Sender<Worked<'_>>, cancel: &AtomicBool) {
         let _ = sender.send(Worked::Paused(pause.clone()));
         self.waits.wait(pause, cancel);
@@ -351,10 +308,6 @@ impl<'run> Pausing<'run> {
         let _ = sender.send(Worked::Resumed);
     }
 
-    /// Before a trial starts: waits while another worker waits, and while the run's token
-    /// budget is used up (the run pauses); while trials go and this one would take the run
-    /// past its budget, waits for one of them to end. Returns the trial's reservation; `None`
-    /// once the run is cancelled.
     fn before_trial<'pausing>(
         &'pausing self,
         sender: &mpsc::Sender<Worked<'_>>,
@@ -403,8 +356,6 @@ impl<'run> Pausing<'run> {
         }
     }
 
-    /// Runs `trial` until it is a result: a trial a limit or a sign-out refused is waited out
-    /// and run again. `None` once the run is cancelled while it waited.
     fn run_until_result(
         &self,
         sender: &mpsc::Sender<Worked<'_>>,
@@ -441,7 +392,6 @@ impl<'run> Pausing<'run> {
     }
 }
 
-/// A run going pass after pass, reporting to its caller.
 struct Passes<'run, 'progress> {
     request: &'run EvalRunRequest,
     env: Env<'run>,
@@ -453,7 +403,6 @@ struct Passes<'run, 'progress> {
     report: EvalRunReport,
 }
 
-/// What a worker tells the run's thread.
 enum Worked<'a> {
     Started(&'a PlannedTrial<'a>),
     Finished(Box<TrialRecord>, Vec<u8>, u64),
@@ -573,8 +522,6 @@ impl Passes<'_, '_> {
     }
 }
 
-/// Runs one planned trial and says what it was, with its transcript and the tokens its
-/// judges used.
 fn run_one(
     request: &EvalRunRequest,
     planned: &PlannedTrial<'_>,
@@ -632,7 +579,6 @@ fn run_one(
     (record, run.transcript, run.judge_tokens)
 }
 
-/// Whether the harness refused the trial's model.
 const fn is_refusal(outcome: &TrialOutcome) -> bool {
     matches!(
         outcome,
@@ -642,7 +588,6 @@ const fn is_refusal(outcome: &TrialOutcome) -> bool {
     )
 }
 
-/// Whether the run ends after a pass: it was cancelled, or a harness refused its model.
 fn stops_here(report: &EvalRunReport) -> bool {
     report.cancelled || report.model_refusal().is_some()
 }

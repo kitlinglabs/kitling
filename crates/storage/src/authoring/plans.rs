@@ -120,8 +120,6 @@ pub(super) struct CanonicalUpdatePlan {
     pub(super) bundle: Vec<BundleContent>,
 }
 
-/// Plans an edit of `current`. `replacing` names a Resource the same operation deletes next,
-/// whose name the edit may already take (Use theirs on a name clash).
 pub(super) fn plan_update<C>(
     snapshot: &LibrarySnapshot,
     current_index: usize,
@@ -191,8 +189,6 @@ where
     })
 }
 
-/// A Skill's entrypoint with its frontmatter `name` and `description` taken from the fields
-/// ([`domain::skill_frontmatter::with_skill_identity`]); other kinds' content as written.
 fn with_identity(
     kind: domain::resource::ResourceKind,
     content: &str,
@@ -362,8 +358,6 @@ mod tests {
         }
     }
 
-    /// A Skill that loads on its own is refused without a description, and kept as written with
-    /// one; a Skill invoked only by hand may leave it empty.
     #[test]
     fn an_automatically_invoked_skill_needs_a_description() {
         let refused = plan_create(
@@ -416,8 +410,6 @@ mod tests {
         assert_eq!(plan.bundle[0].content, content.as_bytes());
     }
 
-    /// An 88-character name keeps every character as its name and is delivered under a slug of
-    /// at most 64 bytes, cut where a word ends.
     #[test]
     fn a_long_name_is_delivered_under_a_capped_slug() {
         let name = "Review pull requests for security regressions and summarize the risky changes, thank you";
@@ -486,7 +478,6 @@ mod tests {
         );
     }
 
-    /// `resource` under `id`, so a plan from [`FixedIds`] can follow it into the same snapshot.
     fn renumbered(resource: Resource, id: &str) -> Resource {
         let mut fields = resource.into_fields();
         fields.id = domain::identifiers::ResourceId::try_new(id)

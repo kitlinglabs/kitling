@@ -35,8 +35,6 @@ fn the_install_lands_in_the_previewed_project(cx: &mut gpui::TestAppContext) {
     assert_eq!(reviewed.project_id.as_deref(), Some("project-a"));
 }
 
-/// Replace yours submits the Library skill it replaces with the reviewed folder; Keep both is
-/// a folder import, which takes the next free name.
 #[test]
 fn replace_yours_submits_a_new_version_of_the_taken_skill() {
     use super::super::super::install_sheet::SheetConfirm;
@@ -78,7 +76,6 @@ fn skill_folder() -> tempfile::TempDir {
     folder
 }
 
-/// A skill folder and a window showing the Install sheet ready to confirm it.
 fn ready_install(
     cx: &mut gpui::TestAppContext,
 ) -> (
@@ -152,8 +149,6 @@ fn resource_count(
     })
 }
 
-/// The install committed across a re-open: the sheet ends as after any install, and no
-/// dialog stays that nothing can close.
 #[gpui::test]
 fn an_install_answered_after_a_reopen_closes_the_sheet(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -216,8 +211,6 @@ fn an_install_refused_after_a_reopen_reads_the_files_again(cx: &mut gpui::TestAp
     assert_eq!(resource_count(&view, cx), Some(0));
 }
 
-/// The install's Library is gone from the window. The sheet ends, closes, and offers no
-/// Retry that would send the old decision to the new Library; nothing of the answer shows.
 #[gpui::test]
 fn an_install_answered_after_a_switch_does_not_reach_the_new_library(
     cx: &mut gpui::TestAppContext,
@@ -266,8 +259,6 @@ fn press_confirm(
     crate::test_harness::settle_library(cx);
 }
 
-/// The twin takes writes, so a Confirm reaching it would really install. However the dialog is
-/// still pressed, nothing lands.
 #[gpui::test]
 fn a_sheet_open_at_a_switch_to_a_twin_installs_nothing(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -288,7 +279,6 @@ fn a_sheet_open_at_a_switch_to_a_twin_installs_nothing(cx: &mut gpui::TestAppCon
     assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
 }
 
-/// The new Library knows nothing of the sheet. No sheet stays, and no failure line.
 #[gpui::test]
 fn a_sheet_open_at_a_switch_leaves_no_failure_line(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -308,8 +298,6 @@ fn a_sheet_open_at_a_switch_leaves_no_failure_line(cx: &mut gpui::TestAppContext
     assert_eq!(resource_count(&view, cx), Some(0));
 }
 
-/// The switch lands while the sheet reads. The read stops, its answer shows nothing, and no
-/// dialog stays.
 #[gpui::test]
 fn a_read_answered_after_a_switch_shows_nothing(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{TempLibrary, open_library, settle_library};
@@ -336,8 +324,6 @@ fn a_read_answered_after_a_switch_shows_nothing(cx: &mut gpui::TestAppContext) {
     assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
 }
 
-/// The old Library's read answers while the twin's sheet loads the same folder: only the
-/// twin's own read can fill it.
 #[gpui::test]
 fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui::TestAppContext) {
     use super::super::super::install_sheet::{InstallPhase, SheetSource};
@@ -404,9 +390,6 @@ fn a_stopped_read_does_not_fail_the_sheet_reopened_on_its_source(cx: &mut gpui::
     );
 }
 
-/// A switch ends the Install sheet while a dialog it does not own is over it. Once that
-/// dialog closes, no empty Install dialog is left: a closed sheet renders nothing to take
-/// focus back into.
 #[gpui::test]
 fn an_install_sheet_ended_under_another_dialog_leaves_no_empty_dialog(
     cx: &mut gpui::TestAppContext,
@@ -454,7 +437,6 @@ fn an_install_sheet_ended_under_another_dialog_leaves_no_empty_dialog(
     assert_eq!(dialog_layers(cx), 0, "an empty Install dialog stayed");
 }
 
-/// A re-open is the same Library: its read still answers.
 #[gpui::test]
 fn a_read_answered_after_a_reopen_still_fills_the_sheet(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{TempLibrary, open_library, settle_library};
@@ -480,8 +462,6 @@ fn a_read_answered_after_a_reopen_still_fills_the_sheet(cx: &mut gpui::TestAppCo
     );
 }
 
-/// The old Library's decision answers while the new Library's own is in flight: only that
-/// decision's answer ends its sheet.
 #[gpui::test]
 fn an_old_decision_does_not_end_the_new_librarys_decision(cx: &mut gpui::TestAppContext) {
     use super::super::super::install_sheet::tests::{preview, question};
@@ -518,8 +498,6 @@ fn an_old_decision_does_not_end_the_new_librarys_decision(cx: &mut gpui::TestApp
     );
 }
 
-/// The Project the ready sheet's install previews (`None` for every project). Panics, naming the
-/// phase, when the sheet is not ready.
 fn previewed_project(
     view: &gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
     cx: &gpui::VisualTestContext,
@@ -534,8 +512,6 @@ fn previewed_project(
     })
 }
 
-/// While Projects exist, the sheet's place is a menu: choosing a Project reads the folder again
-/// for it, so the install previews and lands there; choosing All projects goes back.
 #[gpui::test]
 fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
     use super::super::super::install_sheet::InstallPlace;

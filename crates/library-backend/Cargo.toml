@@ -39,7 +39,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 
 [dev-dependencies]
 criterion.workspace = true
-rusqlite = { version = "0.42", features = ["bundled"] }
+rusqlite.workspace = true
 storage = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tracing-subscriber = { workspace = true, features = ["fmt"] }

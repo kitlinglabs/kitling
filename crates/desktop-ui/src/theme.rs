@@ -10,11 +10,6 @@ const fn configure_notification_placement(theme: &mut Theme) {
     theme.notification.placement = Anchor::BottomRight;
 }
 
-/// Registers the bundled Kitling light and dark themes and reapplies the current mode with them.
-///
-/// # Errors
-///
-/// Fails when the bundled theme set cannot be loaded or lacks either theme.
 pub fn install(cx: &mut App) -> Result<()> {
     ThemeRegistry::global_mut(cx)
         .load_themes_from_str(KITLING_THEME_SET)
@@ -39,9 +34,9 @@ pub fn install(cx: &mut App) -> Result<()> {
     Theme::update(cx, |theme| {
         theme.light_theme = light_theme;
         theme.dark_theme = dark_theme;
+        configure_notification_placement(theme);
     });
     Theme::change(mode, None, cx);
-    Theme::update(cx, configure_notification_placement);
     Ok(())
 }
 
@@ -63,7 +58,6 @@ mod tests {
         Ok(())
     }
 
-    /// WCAG relative luminance of an `#RRGGBB` color.
     fn luminance(rgb: [f32; 3]) -> f32 {
         let channel = |value: f32| {
             let value = value / 255.;
@@ -89,8 +83,6 @@ mod tests {
         [channel(1), channel(3), channel(5)]
     }
 
-    /// A destructive button (`danger().outline()`) draws its label in the danger color on a 10%
-    /// danger tint over a settings panel; that label meets WCAG AA (4.5:1) in both themes.
     #[test]
     fn destructive_button_label_meets_aa_contrast() -> Result<()> {
         let theme_set: serde_json::Value = serde_json::from_str(KITLING_THEME_SET)?;

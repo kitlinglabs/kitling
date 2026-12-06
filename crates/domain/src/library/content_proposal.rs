@@ -16,12 +16,10 @@ use crate::prompt_context::ContentFormat;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// A note a save writes: created at `path`, or replacing the note already there.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NoteChange {
     pub path: String,
     pub body: String,
-    /// Display name; a new note without one is named after its path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
@@ -29,38 +27,25 @@ pub struct NoteChange {
 /// One atomic change to a new or existing Context.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContextSave {
-    /// The existing Context, by id or slug; `None` creates one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
-    /// Required for a new Context; `None` keeps an existing title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// `None` keeps an existing description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The Project whose folder file paths are relative to; `None` keeps an existing one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<NoteChange>,
-    /// Paths of notes to remove.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove_notes: Vec<String>,
-    /// Paths of files to reference, inside the Project folder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
-    /// Paths of file references to drop.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove_files: Vec<String>,
 }
 
 impl ContextSave {
-    /// Checks the save's own shape: a title for a new Context, canonical and distinct paths, and
-    /// bounded text.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error naming the first malformed field.
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.context.is_none()
             && self
@@ -102,7 +87,6 @@ impl ContextSave {
         Ok(())
     }
 
-    /// Whether the save changes nothing beyond the Context's own fields.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.notes.is_empty()
@@ -112,11 +96,8 @@ impl ContextSave {
     }
 }
 
-/// A Prompt an agent proposes: a new one, or new fields for an existing one. It applies as a
-/// create or an update would.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProposedPrompt {
-    /// The existing Prompt, by id or slug; `None` proposes a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     pub name: String,
@@ -127,16 +108,12 @@ pub struct ProposedPrompt {
     pub content_format: ContentFormat,
 }
 
-/// A trust grant asked for from the command line. Nothing runs until the user approves it in
-/// the app, where it is reviewed again against the current files.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProposedTrust {
     /// The serialized `kitling.cli/1` request. Untrusted: the app re-reads what it names.
     pub request: String,
 }
 
-/// Tools and other permissions an agent's change to a Resource asked for, held back from the
-/// change until the user allows them. The rest of the change applied as a new version.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProposedPermissions {
     /// The entrypoint the agent wrote. Allow takes from its permission fields only what
@@ -147,10 +124,8 @@ pub struct ProposedPermissions {
     pub added: Vec<String>,
 }
 
-/// Largest serialized trust request kept, in bytes.
 pub const MAX_PROPOSED_TRUST_BYTES: usize = 256 * 1024;
 
-/// What a proposal would change.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProposedChange {
@@ -158,13 +133,10 @@ pub enum ProposedChange {
     /// An upstream source to review: its URL, reference, and path, never fetched bytes.
     /// Accepting it opens the install preview; it never installs.
     Source(crate::upstream::ProposedSource),
-    /// Permissions an agent's change asked for, waiting on the Resource it changed (the
-    /// proposal's `target_id`).
     Permissions(ProposedPermissions),
 }
 
 impl ProposedChange {
-    /// The stable kind name: `trust`, `source`, or `permissions`.
     #[must_use]
     pub const fn kind(&self) -> &'static str {
         match self {
@@ -175,19 +147,14 @@ impl ProposedChange {
     }
 }
 
-/// A request waiting for the user to accept or dismiss it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContentProposal {
     pub id: String,
-    /// The existing item's id, or `None` for a proposed new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_id: Option<String>,
-    /// The existing item's etag when the agent read it; accepting checks it still matches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_etag: Option<String>,
-    /// What the proposal is called in the inbox: the item's title or name.
     pub title: String,
-    /// Who proposed it, such as `agent:claude-code`.
     pub actor: String,
     pub change: ProposedChange,
     pub created_at: String,
@@ -195,11 +162,6 @@ pub struct ContentProposal {
 }
 
 impl ContentProposal {
-    /// Validates the proposal's identity, timestamps, and change.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when a field is malformed.
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.id.is_empty() || self.id.len() > 128 {
             return Err(ValidationError::new("Proposal id is invalid", "id"));

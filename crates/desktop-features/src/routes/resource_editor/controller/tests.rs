@@ -112,8 +112,6 @@ fn instruction_creation_keeps_ambient_invocation_policy() {
     assert_eq!(context.invocation_policy(), InvocationPolicy::default());
 }
 
-/// A new Skill loads on its own when a task matches, as an adopted one does; an Agent or
-/// Command waits to be asked for, as discovery defaults them.
 #[test]
 fn a_new_skill_starts_with_automatic_invocation_on() {
     let new = |kind| {
@@ -135,7 +133,6 @@ fn skill_creation_uses_the_selected_invocation_boolean() {
     assert!(context.invocation_policy().allow_model_invocation);
 }
 
-/// One Skill open in the editor sheet with text the Library holds as a recovery draft.
 fn open_edited_skill(
     cx: &mut gpui::TestAppContext,
 ) -> (
@@ -194,7 +191,6 @@ fn stored_draft(
         .unwrap_or_else(|error| panic!("{error:?}"))
 }
 
-/// The discard the person asked for still happens on a re-open of the same Library.
 #[gpui::test]
 fn a_discard_answered_after_a_reopen_closes_the_editor(cx: &mut gpui::TestAppContext) {
     let (_library, resource_id, view, editor, cx) = open_edited_skill(cx);
@@ -215,8 +211,6 @@ fn a_discard_answered_after_a_reopen_closes_the_editor(cx: &mut gpui::TestAppCon
     );
 }
 
-/// A discard of the old Library answers after a switch: the editor since opened in the new
-/// Library is not the one discarded, whichever step of the discard the switch lands on.
 #[gpui::test]
 fn a_discard_answered_after_a_switch_leaves_the_new_librarys_editor(cx: &mut gpui::TestAppContext) {
     for steps in 0..200 {

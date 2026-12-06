@@ -28,10 +28,6 @@ impl LibraryStore {
     /// absent from disk.
     ///
     /// Only stats files, so it is cheap enough to run for every Resource on a full scan.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage, validation, or filesystem error other than a missing file.
     pub fn resource_files_missing(&self, resource: &Resource) -> Result<bool, LibraryError> {
         if !missing_files(&self.canonical_root(resource), &resource.files)?.is_empty() {
             return Ok(true);
@@ -49,11 +45,6 @@ impl LibraryStore {
     ///
     /// Nothing is written when no source matches or a present file disagrees with its manifest.
     /// The caller holds the library write session.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage, validation, or filesystem error, or a verification error when the
-    /// restored files still do not match their manifest.
     pub fn restore_missing_files(&self, resource: &Resource) -> Result<(), LibraryError> {
         let canonical_root = self.canonical_root(resource);
         let canonical_missing = missing_files(&canonical_root, &resource.files)?;
@@ -133,8 +124,6 @@ impl LibraryStore {
             .join(CANONICAL_DIR)
     }
 
-    /// The selected head revision of `resource` when it pins local bytes, read without
-    /// verifying them.
     fn head_revision_with_content(
         &self,
         resource: &Resource,
@@ -158,7 +147,6 @@ impl LibraryStore {
     }
 }
 
-/// The manifest files absent from `root`. A missing `root` leaves every file missing.
 fn missing_files<'a>(
     root: &Path,
     files: &'a [ResourceFile],
@@ -175,7 +163,6 @@ fn missing_files<'a>(
     Ok(missing)
 }
 
-/// Whether every manifest file still present under `root` has its recorded size and digest.
 fn present_files_match(root: &Path, resource: &Resource, files: &[ResourceFile]) -> bool {
     let Ok(missing) = missing_files(root, files) else {
         return false;
@@ -215,8 +202,6 @@ fn expectation(file: &ResourceFile) -> CanonicalFileExpectation<'_> {
     }
 }
 
-/// The verified bytes for `file`, when the manifest the source matched records the same path
-/// with the same digest.
 fn verified_bytes<'a>(
     verified: &'a [(&ResourceFile, VerifiedCanonicalFile)],
     file: &ResourceFile,

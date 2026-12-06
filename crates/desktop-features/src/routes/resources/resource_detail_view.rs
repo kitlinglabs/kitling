@@ -459,7 +459,6 @@ impl ResourceDetailView {
                 model_invocation: (resource.kind != ResourceKind::Instruction)
                     .then_some(model_invocation),
                 mutation_pending,
-                files_shown: None,
                 has_local_files: false,
                 shareable: resource.kind == ResourceKind::Skill,
                 // The Evals page lists a skill whose files hold `evals/` as having an eval.
@@ -543,9 +542,6 @@ impl ResourceDetailView {
         let derived = self.derivations.derived(&detail, home.as_deref());
         let mut header =
             self.detail_header(route, resource, compact, detail_error, mutation_pending, cx);
-        // Show files is offered only when there are files.
-        header.actions.files_shown =
-            (!derived.facts.is_empty()).then(|| self.inspector.read(cx).locations_expanded());
         // Show in Finder and Open in Editor appear whenever the Resource has a local file/folder.
         let data_root = route.library.read(cx).data_root();
         header.actions.has_local_files = resource_local_path(&detail, data_root).is_some();
@@ -593,24 +589,29 @@ impl ResourceDetailView {
             });
             (follow_banner, check_banner)
         };
-        let mut library_tags = BTreeSet::new();
-        if let Some(status) = self
-            .library_route
-            .read(cx)
-            .model()
-            .library_status_read_model
-            .as_deref()
-        {
-            for tag in &status.tags {
-                library_tags.insert(tag.name.clone());
+        let library_tags: Arc<[String]> = if self.tag_popover.is_some() {
+            let mut tags = BTreeSet::new();
+            if let Some(status) = self
+                .library_route
+                .read(cx)
+                .model()
+                .library_status_read_model
+                .as_deref()
+            {
+                for tag in &status.tags {
+                    tags.insert(tag.name.clone());
+                }
             }
-        }
-        for tag in &resource.tags {
-            library_tags.insert(tag.clone());
-        }
+            for tag in &resource.tags {
+                tags.insert(tag.clone());
+            }
+            tags.into_iter().collect::<Vec<_>>().into()
+        } else {
+            Arc::from([])
+        };
         let tag_picker = facts::DetailTagPicker {
             resource_id: resource.id.clone(),
-            library_tags: library_tags.into_iter().collect::<Vec<_>>().into(),
+            library_tags,
             open: self.tag_popover.is_some(),
             input: self
                 .tag_popover
@@ -1089,7 +1090,7 @@ impl super::ResourceRoute {
     fn detail_mutation_pending(&self, detail: &ResourceDetail, cx: &App) -> bool {
         self.library_route
             .read(cx)
-            .resource_mutation_pending(&detail.resource.id.clone())
+            .resource_mutation_pending(&detail.resource.id)
     }
 
     /// The source the shown Resource follows.

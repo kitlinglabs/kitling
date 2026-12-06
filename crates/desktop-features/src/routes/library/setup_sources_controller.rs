@@ -17,21 +17,15 @@ use gpui::{App, Context, Task, Window};
 use runtime::sources::{GitPreview, Marketplace, SourceError};
 use std::sync::Arc;
 
-/// What reading a source for Setup found.
 pub(crate) enum SetupSourceRead {
-    /// A repository Kitling can install in one click.
     Repository(Box<GitPreview>),
-    /// A marketplace, whose plugins the person chooses from.
     Marketplace(Arc<Marketplace>),
-    /// Why it could not be read or installed, in plain words.
     Failed(String),
 }
 
-/// What runs once Setup's installs of one row end: how each ended, in order.
 pub(crate) type SetupInstallDone = Box<dyn FnOnce(Vec<InstallEnd>, &mut App)>;
 
 impl LibrarySessionController {
-    /// Fetches `source` and previews it: a repository, a marketplace's catalog, or why not.
     pub(crate) fn read_setup_source(
         &self,
         source: ProposedSource,
@@ -73,7 +67,6 @@ impl LibrarySessionController {
         })
     }
 
-    /// Installs a repository Setup previewed, in one click.
     pub(crate) fn install_setup_repository(
         &mut self,
         preview: GitPreview,
@@ -96,8 +89,6 @@ impl LibrarySessionController {
         );
     }
 
-    /// Brings `plugins` of `marketplace` over through the plugin queue: each is read, all are
-    /// asked about once, then each installs; `done` hears how each ended.
     pub(crate) fn install_setup_plugins(
         &mut self,
         marketplace: &Arc<Marketplace>,

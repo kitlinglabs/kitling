@@ -19,11 +19,6 @@ impl LibraryStore {
     /// removes notes, and adds, refreshes, and drops file references. An existing Context must
     /// still have `expected_updated_at` when one is given, or nothing changes and the current
     /// Context is returned as the conflict.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the save is malformed, names a missing Context, note, file,
-    /// or Project, or cannot be written.
     #[allow(clippy::too_many_lines)] // One transaction; splitting it hides the order of writes.
     pub fn apply_context_save(
         &mut self,
@@ -277,7 +272,6 @@ impl LibraryStore {
     }
 }
 
-/// A new note's display name: its file name without the extension.
 fn note_name(path: &str) -> String {
     std::path::Path::new(path)
         .file_stem()

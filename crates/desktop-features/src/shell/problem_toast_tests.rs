@@ -50,8 +50,6 @@ fn click(label: &str, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-/// After an unclean exit the window shows a toast in its bottom-right corner, with Report
-/// problem and the dismiss button side by side and no row in the Library.
 #[gpui::test]
 fn an_unexpected_quit_floats_bottom_right_with_its_actions_together(cx: &mut TestAppContext) {
     crashed(cx);
@@ -72,7 +70,6 @@ fn an_unexpected_quit_floats_bottom_right_with_its_actions_together(cx: &mut Tes
     );
 }
 
-/// Report problem opens the sheet with the Unexpected quit pill and ends the notice.
 #[gpui::test]
 fn reporting_opens_the_sheet_with_what_happened(cx: &mut TestAppContext) {
     crashed(cx);

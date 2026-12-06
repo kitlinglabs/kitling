@@ -1,4 +1,4 @@
-//! The eval loop's tools as `kitling.cli/1` eval requests (docs/mcp-agent-ux-plan.md, Phase 5).
+//! The eval loop's tools as `kitling.cli/1` eval requests.
 //!
 //! Each tool sends one request, except `eval_status` when the call carries a `progressToken`:
 //! it then waits in steps, one per trial the run starts, and reports each as an MCP progress
@@ -12,7 +12,6 @@ use super::{Calls, Failure, Library, Progress, flag, number, object, pick, requi
 use crate::mcp::present::Format;
 use crate::mcp::tools::DEFAULT_EVAL_WAIT;
 
-/// Runs the eval tool `tool`.
 pub(super) fn call<L: Library>(
     calls: &mut Calls<'_, L>,
     tool: &str,
@@ -93,8 +92,6 @@ pub(super) fn call<L: Library>(
     }
 }
 
-/// `eval_status`: one long poll, or with a progress callback, one per trial until the run ends
-/// or `wait_seconds` is over.
 fn status<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,

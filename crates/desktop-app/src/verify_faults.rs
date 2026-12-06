@@ -20,19 +20,13 @@ use runtime::errors::{CommandFailure, SupervisorError};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// One read fault, as a scenario lists it:
-/// `{"read":"read_usage_overview","answer":"busy","times":2}`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct ReadFault {
-    /// The read it applies to.
     pub read: ReadName,
-    /// What the read answers instead.
     pub answer: FaultAnswer,
-    /// How many matching reads answer [`Self::answer`]; every one when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub times: Option<u32>,
-    /// How many matching reads answer normally before the fault starts.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub after: u32,
     /// Only re-reads match: reads of a query that already holds rows (a Resource, Prompt,
@@ -60,7 +54,6 @@ const fn is_zero(value: &u32) -> bool {
 }
 
 impl ReadFault {
-    /// Every `read` answers `answer`.
     #[must_use]
     pub const fn new(read: OperationKind, answer: FaultAnswer) -> Self {
         Self {
@@ -72,7 +65,6 @@ impl ReadFault {
         }
     }
 
-    /// Every Prompt or Context `read` answers `answer`.
     #[must_use]
     pub const fn content(read: ContentRead, answer: FaultAnswer) -> Self {
         Self {
@@ -84,7 +76,6 @@ impl ReadFault {
         }
     }
 
-    /// Every refresh of the Kitling catalog answers `answer`.
     #[must_use]
     pub const fn catalog(answer: FaultAnswer) -> Self {
         Self {
@@ -96,7 +87,6 @@ impl ReadFault {
         }
     }
 
-    /// Every draft of the Add eval sheet answers `answer`.
     #[must_use]
     pub const fn draft_eval(answer: FaultAnswer) -> Self {
         Self {
@@ -108,40 +98,33 @@ impl ReadFault {
         }
     }
 
-    /// Only `times` matching reads answer the fault; later ones answer normally.
     #[must_use]
     pub const fn times(mut self, times: u32) -> Self {
         self.times = Some(times);
         self
     }
 
-    /// The first `after` matching reads answer normally.
     #[must_use]
     pub const fn after(mut self, after: u32) -> Self {
         self.after = after;
         self
     }
 
-    /// Only re-reads of a query that already holds rows match (the `after_rows` field).
     #[must_use]
     pub const fn after_rows(mut self) -> Self {
         self.after_rows = true;
         self
     }
 
-    /// Whether the read with this zero-based `index` among the matching ones is faulted.
     fn applies_to(&self, index: u32) -> bool {
         index >= self.after && self.times.is_none_or(|times| index - self.after < times)
     }
 }
 
-/// What a faulted read answers.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaultAnswer {
-    /// The Library is busy ([`FailureClass::Busy`]), as when admission is full.
     Busy,
-    /// The read fails ([`FailureClass::Storage`]).
     Fail,
     /// The read never answers.
     Hold,
@@ -168,8 +151,6 @@ impl FaultAnswer {
         self.request_error().map(SupervisorError::from)
     }
 
-    /// The error a faulted read that answers through its own reply, or a faulted refresh,
-    /// answers; `None` for [`Self::Hold`].
     pub(crate) fn request_error(self) -> Option<RequestError> {
         Some(match self {
             Self::Busy => RequestError::Busy {
@@ -182,8 +163,6 @@ impl FaultAnswer {
         })
     }
 
-    /// What a faulted change to the Library is refused with; `None` for [`Self::Hold`], which
-    /// leaves it unanswered.
     pub(crate) const fn mutation_failure(self) -> Option<&'static str> {
         match self {
             Self::Busy => Some("busy (a verify fault)"),
@@ -197,40 +176,29 @@ impl FaultAnswer {
 /// command, named for the command that serves it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContentRead {
-    /// A page of the Prompt list: `read_prompt_page`.
     PromptPage,
-    /// One Prompt: `read_prompt`.
     Prompt,
-    /// A page of the Context list: `read_context_collections`.
     ContextCollections,
-    /// A page of one Context's notes: `read_context_documents`.
-    ContextDocuments,
-    /// One Context with its notes and files: `read_context_collection`.
     ContextCollection,
-    /// One note: `read_context_document`.
     ContextDocument,
-    /// One Context rendered for loading: `render_context`.
     RenderContext,
 }
 
 impl ContentRead {
-    const NAMES: [(Self, &'static str); 7] = [
+    const NAMES: [(Self, &'static str); 6] = [
         (Self::PromptPage, "read_prompt_page"),
         (Self::Prompt, "read_prompt"),
         (Self::ContextCollections, "read_context_collections"),
-        (Self::ContextDocuments, "read_context_documents"),
         (Self::ContextCollection, "read_context_collection"),
         (Self::ContextDocument, "read_context_document"),
         (Self::RenderContext, "render_context"),
     ];
 
-    /// The read that answers `key`, when it is a Prompt or Context read.
     pub(crate) const fn for_key(key: &LibraryQueryKey) -> Option<Self> {
         Some(match key {
             LibraryQueryKey::PromptCollection { .. } => Self::PromptPage,
             LibraryQueryKey::PromptDetail(_) => Self::Prompt,
             LibraryQueryKey::ContextCollection { .. } => Self::ContextCollections,
-            LibraryQueryKey::ContextDocumentCollection { .. } => Self::ContextDocuments,
             LibraryQueryKey::ContextCollectionDetail(_) => Self::ContextCollection,
             LibraryQueryKey::ContextDocument(_) => Self::ContextDocument,
             LibraryQueryKey::ContextRendered(_) => Self::RenderContext,
@@ -251,14 +219,10 @@ impl ContentRead {
     }
 }
 
-/// The catalog refresh's name: Discover fetching newer picks from the Kitling host.
 const CATALOG_REFRESH: &str = "refresh_catalog";
 
-/// The Add eval sheet's draft's name: Claude Code drafting cases from a description.
 const DRAFT_EVAL: &str = "draft_eval";
 
-/// A read a fault can name: a Library command, a Prompt or Context read, or the catalog
-/// refresh.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Read {
     Command(OperationKind),
@@ -272,8 +236,6 @@ pub(crate) enum Read {
 }
 
 impl Read {
-    /// The read that answers `key`: a Resource page or detail is the Library command that reads
-    /// it (`read_resource_page`, `read_resource`), a Prompt or Context read its own name.
     pub(crate) const fn for_key(key: &LibraryQueryKey) -> Option<Self> {
         match key {
             LibraryQueryKey::ResourceCollection(_) => {
@@ -309,7 +271,6 @@ impl From<ContentRead> for Read {
 #[serde(try_from = "String", into = "String")]
 pub struct ReadName(Read);
 
-/// Why a string is not a [`ReadName`].
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error(
     "unknown read {0:?}; a read is a Library command kind in snake_case, such as \
@@ -354,7 +315,6 @@ impl From<ReadName> for String {
     }
 }
 
-/// `kind`'s name in `snake_case`: `ReadUsageOverview` is `read_usage_overview`.
 fn snake_name(kind: OperationKind) -> String {
     let mut name = String::new();
     for character in format!("{kind:?}").chars() {
@@ -375,14 +335,11 @@ pub struct VerifyFaults(Arc<Mutex<Vec<(ReadFault, u32)>>>);
 impl Global for VerifyFaults {}
 
 impl VerifyFaults {
-    /// Installs `faults` for the frame about to open, replacing an earlier frame's, with every
-    /// count at zero.
     pub fn install(cx: &mut App, faults: &[ReadFault]) {
         let armed = faults.iter().map(|fault| (fault.clone(), 0)).collect();
         cx.set_global(Self(Arc::new(Mutex::new(armed))));
     }
 
-    /// The installed faults, for a read about to run off the foreground.
     pub(crate) fn current(cx: &App) -> Option<Self> {
         cx.try_global::<Self>().cloned()
     }
@@ -394,8 +351,6 @@ impl VerifyFaults {
         self.answer_query(read, false)
     }
 
-    /// [`Self::answer`] for a read of a query that already holds rows when `holds_rows` is
-    /// set: only then do faults with `after_rows` match it.
     pub(crate) fn answer_query(
         &self,
         read: impl Into<Read>,

@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use crate::busy_backoff::BUSY_BACKOFF;
+use crate::busy_backoff::BusyRetry;
 use crate::debounce::Debounced;
 use crate::routes::library::library_collection_view::{
     ResourceCollectionEvent, ResourceCollectionView, ResourceRowAction,
@@ -83,35 +83,30 @@ pub(crate) enum InlineEditStatus {
     Clean,
     Dirty,
     Invalid,
-    /// A rename waits for the person to confirm it. Nothing is submitted, so it is not saving.
     AwaitingRename,
     Saving,
-    /// A save is in flight, and an edit finished behind it saves once it completes.
     SavingWithQueuedCommit,
-    /// Use this version is deleting the edit's draft before it discards the edit.
     Discarding,
     Error,
     Conflict,
 }
 
-/// What the inspector's commit waits on besides the save lane.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum CommitHold {
     #[default]
     None,
-    /// The rename prompt for edit session `session_id` is open.
-    AwaitingRename { session_id: uuid::Uuid },
-    /// An edit was finished while a save was in flight.
+    AwaitingRename {
+        session_id: uuid::Uuid,
+    },
     Queued,
-    /// Use this version asks whether to discard session `session_id`'s edit. Nothing commits it
-    /// meanwhile.
-    ConfirmingDiscard { session_id: uuid::Uuid },
-    /// The person chose to discard session `session_id`'s edit; its draft is being deleted.
-    Discarding { session_id: uuid::Uuid },
+    ConfirmingDiscard {
+        session_id: uuid::Uuid,
+    },
+    Discarding {
+        session_id: uuid::Uuid,
+    },
 }
 
-/// An edit the inspector moved away from while it still owed a save or a rename answer. It is
-/// kept until that settles, so the answer applies to the edit it was about.
 struct LeftEdit {
     session: ResourceEditSession,
     draft_id: Option<DraftId>,
@@ -125,16 +120,11 @@ struct ResourceInspectorEditRoute {
     base_bundle_digest: Option<String>,
     drafts: DraftTracker,
     hold: CommitHold,
-    /// Edits moved away from that still owe a save or a rename answer.
     left: Vec<LeftEdit>,
-    /// Writes the recovery draft once typing pauses.
     draft_write: Debounced,
-    /// The window the inspector shows in, for notices raised by saves that finish later.
     notice_window: Option<AnyWindowHandle>,
 }
 
-/// The inline edit's transitions. The session's own edits and save lane stay in
-/// [`ResourceEditSession`]; these are the steps the route adds around it.
 impl ResourceInspectorEditRoute {
     fn status(&self) -> Option<InlineEditStatus> {
         let session = self.session.as_ref()?;
@@ -153,8 +143,6 @@ impl ResourceInspectorEditRoute {
         })
     }
 
-    /// Whether Use this version is asking about, or discarding, the current edit: nothing may
-    /// commit it then.
     const fn discard_pending(&self) -> bool {
         matches!(
             self.hold,
@@ -162,8 +150,6 @@ impl ResourceInspectorEditRoute {
         )
     }
 
-    /// Whether leaving should write the edit's draft and commit it. A chosen discard does
-    /// neither; a discard still being asked about keeps the draft but does not commit.
     const fn leaving_keeps(&self) -> (bool, bool) {
         match self.hold {
             CommitHold::Discarding { .. } => (false, false),
@@ -174,7 +160,6 @@ impl ResourceInspectorEditRoute {
         }
     }
 
-    /// Whether moved-away edits are unsaved (a rename waits) or saving.
     fn left_status(&self) -> (bool, bool) {
         let saving = self.left.iter().any(|left| left.session.is_saving());
         let waiting = self
@@ -184,7 +169,6 @@ impl ResourceInspectorEditRoute {
         (waiting, saving)
     }
 
-    /// Opens the rename prompt for the current session.
     const fn await_rename(&mut self) {
         if let Some(session) = &self.session {
             self.hold = CommitHold::AwaitingRename {
@@ -193,8 +177,6 @@ impl ResourceInspectorEditRoute {
         }
     }
 
-    /// Closes the rename prompt of `session_id` on the current session. `false` when it is not
-    /// the current session's.
     fn finish_rename(&mut self, session_id: uuid::Uuid) -> bool {
         if self.hold != (CommitHold::AwaitingRename { session_id }) {
             return false;
@@ -203,8 +185,6 @@ impl ResourceInspectorEditRoute {
         true
     }
 
-    /// Closes the rename prompt of `session_id` on an edit moved away from, which is taken out
-    /// to be saved or dropped.
     fn take_left_rename(&mut self, session_id: uuid::Uuid) -> Option<LeftEdit> {
         let index = self
             .left
@@ -215,7 +195,6 @@ impl ResourceInspectorEditRoute {
         Some(left)
     }
 
-    /// Takes out the moved-away edit whose session admitted `request`.
     fn take_left_owner(&mut self, request: &SaveRequest) -> Option<LeftEdit> {
         let index = self
             .left
@@ -224,17 +203,14 @@ impl ResourceInspectorEditRoute {
         Some(self.left.swap_remove(index))
     }
 
-    /// Keeps `left` until its save in flight settles.
     fn keep_left(&mut self, left: LeftEdit) {
         self.left.push(left);
     }
 
-    /// An edit finished while a save is in flight saves once that save completes.
     const fn queue_commit(&mut self) {
         self.hold = CommitHold::Queued;
     }
 
-    /// Takes the queued commit, if any, as the save in flight completes.
     fn take_queued(&mut self) -> bool {
         if self.hold != CommitHold::Queued {
             return false;
@@ -243,7 +219,6 @@ impl ResourceInspectorEditRoute {
         true
     }
 
-    /// Use this version asks whether to discard the current edit.
     const fn confirm_discard(&mut self) {
         if let Some(session) = &self.session {
             self.hold = CommitHold::ConfirmingDiscard {
@@ -266,8 +241,6 @@ impl ResourceInspectorEditRoute {
         true
     }
 
-    /// The draft delete of `session_id`'s discard answered. `true` when that session is still
-    /// current, which the discard then applies to.
     fn end_discard(&mut self, session_id: uuid::Uuid) -> bool {
         if self.hold != (CommitHold::Discarding { session_id }) {
             return false;
@@ -276,8 +249,6 @@ impl ResourceInspectorEditRoute {
         true
     }
 
-    /// The inspector moved on. An edit that still owes a save or a rename answer is kept until
-    /// it settles; the current session and its waits go.
     fn leave(&mut self) {
         if let Some(session) = self.session.take()
             && (session.is_saving() || matches!(self.hold, CommitHold::AwaitingRename { .. }))
@@ -291,7 +262,6 @@ impl ResourceInspectorEditRoute {
         self.reset();
     }
 
-    /// Ends every edit, kept ones included, as a Library switch does.
     fn reset_all(&mut self) {
         self.left.clear();
         self.reset();
@@ -307,24 +277,17 @@ impl ResourceInspectorEditRoute {
     }
 }
 
-/// Where the selected Resource's current version came from, read once per head.
 struct HeadOrigin {
     revision_id: RevisionId,
     origin: Option<RevisionOrigin>,
-    /// Whether the head has no parent: the Resource's first version.
     first_version: bool,
-    /// When the head was made, parsed once; the stored text when it does not parse.
     created_at: Result<chrono::DateTime<chrono::FixedOffset>, String>,
-    /// How many versions the Resource has, up to the history's limit.
     versions: usize,
 }
 
-/// Window-local Resource inspector workflow. Selection changes invalidate inspector editing as
-/// one operation so no caller can retain an edit session for a different selected Resource.
 struct InspectorWorkflow {
     inspector: ResourceInspectorSession,
     edit: ResourceInspectorEditRoute,
-    /// The shown head's origin, for the inspector's delivery exception line.
     head_origin: Option<HeadOrigin>,
 }
 
@@ -337,7 +300,6 @@ impl InspectorWorkflow {
         }
     }
 
-    /// Whether a proposal review was waiting for `resource_id`'s detail; clears it.
     fn admit_detail(&mut self, detail: &ResourceDetail) -> (bool, bool) {
         let resource_id = Some(detail.resource.id.clone());
         let snapshot = ResourceEditSnapshot::new(
@@ -384,25 +346,17 @@ impl InspectorWorkflow {
         (sync_inputs, should_restore_draft)
     }
 
-    /// The selection changed or closed: the detail, any request in flight, and the edit go. An
-    /// edit still owing a save or a rename answer is kept until it settles.
     fn clear_selection(&mut self) {
         self.inspector.clear_detail();
         self.edit.leave();
         self.head_origin = None;
     }
 
-    /// The selection moved to another Resource: as [`Self::clear_selection`], but the detail
-    /// being left stays on screen as a stand-in until the next one is read. Its head origin stays
-    /// too, so the stand-in keeps its Versions fact and the body does not jump;
-    /// [`Self::shown_head_origin`] shows it only beside the head it was read for.
     fn move_to_next(&mut self) {
         self.inspector.move_to_next();
         self.edit.leave();
     }
 
-    /// The head origin, while it belongs to the head on screen: the selected detail's, or the
-    /// outgoing stand-in's.
     fn shown_head_origin(&self) -> Option<&HeadOrigin> {
         let shown = self
             .inspector
@@ -425,88 +379,47 @@ pub(crate) const fn should_render_resource_inspector(
     inspector_visible && has_visible_selection
 }
 
-/// What the Resources route reports: a loaded or failed detail, which a proposal review in the
-/// editor sheet and a Settings instruction page wait on, and the detail pane's close and the
-/// version history's opening and leaving, which the shell records in navigation history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceRouteEvent {
-    /// The selected Resource's detail was admitted.
     DetailLoaded,
-    /// The requested detail of `resource_id` could not be loaded.
     DetailFailed { resource_id: ResourceId },
-    /// The detail pane asked to close the details.
     CloseDetails,
-    /// Version history opens in place of the details, with `select` expanded (the current
-    /// version when `None`). The shell records it in navigation history.
     ShowVersionHistory { select: Option<RevisionId> },
-    /// See changes on a waiting update: the version history opens with the update above the
-    /// current version, expanded to what it would change.
     ShowWaitingUpdate,
-    /// The version history asked to return to the details.
     LeaveVersionHistory,
-    /// A Delete submitted to the Library ended, deleted or not (one, or a run of several).
     DeletionsEnded,
-    /// The details asked for Settings → Harnesses, where harnesses are enabled.
     ManageHarnesses,
-    /// A Project was just added; its page opens.
     ShowProject(String),
-    /// More actions → Add eval or Edit eval: Evals opens with the skill's eval sheet.
     OpenEvalSheet(ResourceId),
-    /// The update-check card's See cases: Evals opens on the skill's cases.
     SeeEvalCases(ResourceId),
-    /// The details asked to show another Resource (the one whose copy already uses this one's
-    /// name).
     OpenResource(ResourceId),
-    /// The details asked for a tag's page.
     ShowTag(String),
 }
 
-/// A follow-up action waiting for a row's detail read to arrive (from a row's context menu).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PendingRowOpen {
     Edit,
     VersionHistory,
 }
 
-/// Window-local Resources route entity: owns the inspector workflow, its detail delivery, the
-/// selection, the route view with its collection and detail panes, and the inline inspector edit
-/// and save workflow.
 pub(crate) struct ResourceRoute {
     workflow: InspectorWorkflow,
-    /// The shell route currently shown; detail requests are admitted only for it.
     active_route: Route,
-    /// A shell lifecycle transition (close, quit, Library switch) holds queued saves.
     saves_suspended: bool,
-    /// The selection the panes and the route layout observe; the route writes it.
     selection: Entity<Selection>,
-    /// Built, with the detail view that shows it, when a selection first opens the inspector.
     inspector_view: Option<Entity<ResourceInspectorView>>,
-    /// The selected Resource's version history, which the detail pane shows in place of the
-    /// details while it is open.
     version_history: Entity<VersionHistory>,
     collection_view: Entity<ResourceCollectionView>,
     view: Entity<ResourceRouteView>,
     library: Entity<LibrarySessionController>,
     library_route: Entity<LibraryRoute>,
-    /// Read for the Harnesses page, whose instruction selection outlives the Library page.
     settings_route: Entity<SettingsRoute>,
-    /// Busy while a deletion runs.
     mutation_state: Entity<MutationState>,
-    /// Where the last Remove copy on a plugin line of the selection stands.
     plugin_copy_removal: Option<PluginCopyRemoval>,
-    /// The Delete sheet: the Resources a Delete acts on and their plans.
     pub(crate) delete_sheet: Entity<delete::sheet::DeleteSheet>,
-    /// A just-saved Resource the accepted page may not list yet. It stays selected until a page
-    /// lists it or another Resource is selected.
     awaiting_listing: Option<ResourceId>,
-    /// A row context-menu Edit or Version history waiting for that Resource's detail read.
     pending_row_open: Option<(ResourceId, PendingRowOpen)>,
-    /// How many busy answers the selected Resource's detail read has had.
-    detail_busy_answers: u8,
-    /// The quiet retry waiting out a busy detail answer's pause.
-    detail_busy_retry: Debounced,
-    /// Waits out [`LOADING_DELAY`] while a detail is read, then drops the outgoing stand-in and
-    /// lets the pane say it is loading. The next selection or answer replaces or cancels it.
+    detail_busy_retry: BusyRetry,
     loading_delay: Debounced,
     subscriptions: Vec<Subscription>,
 }
@@ -514,7 +427,6 @@ pub(crate) struct ResourceRoute {
 impl EventEmitter<ResourceRouteEvent> for ResourceRoute {}
 
 impl ResourceRoute {
-    /// Builds the route over the window's Library session, following the shell's current route.
     pub(crate) fn new(
         library: Entity<LibrarySessionController>,
         shell_state: Entity<ShellState>,
@@ -589,16 +501,12 @@ impl ResourceRoute {
             delete_sheet: cx.new(|_| delete::sheet::DeleteSheet::default()),
             awaiting_listing: None,
             pending_row_open: None,
-            detail_busy_answers: 0,
-            detail_busy_retry: Debounced::default(),
+            detail_busy_retry: BusyRetry::default(),
             loading_delay: Debounced::default(),
             subscriptions,
         }
     }
 
-    /// Follows the Library session: a detached subscription drops the detail, a changed detail
-    /// query reaches the selection, an accepted page may drop a selection it no longer lists, and
-    /// an added project becomes the workspace.
     fn handle_library_event(
         &mut self,
         event: &LibrarySessionEvent,
@@ -626,9 +534,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Applies the collection's requests that stay on this route: opening the selection, the
-    /// harness filter's removal, clearing filters, and paging. Selection and filter changes that
-    /// navigation history records go to the shell.
     fn handle_collection_event(
         &mut self,
         event: &ResourceCollectionEvent,
@@ -796,8 +701,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Row context menu → Edit: selects `resource_id`, shows its details, and enters inline Edit
-    /// mode as soon as its detail is ready.
     pub(crate) fn open_row_for_edit(
         &mut self,
         resource_id: ResourceId,
@@ -823,8 +726,6 @@ impl ResourceRoute {
         self.request_detail(window, cx);
     }
 
-    /// Row context menu → Version history: selects `resource_id`, shows its details, and opens
-    /// its Version history as soon as its detail is ready.
     pub(crate) fn open_row_version_history(
         &mut self,
         resource_id: ResourceId,
@@ -846,17 +747,14 @@ impl ResourceRoute {
         self.request_detail(window, cx);
     }
 
-    /// Focuses the Resource collection, so keyboard navigation starts there.
     pub(crate) fn focus_collection(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.library_route.focus_handle(cx).focus(window, cx);
     }
 
-    /// The shell route the route follows.
     pub(crate) const fn active_route(&self) -> Route {
         self.active_route
     }
 
-    /// Starts the Library page over for a changed query: the selection and its details close.
     pub(crate) fn reset_query(&mut self, cx: &mut Context<Self>) {
         self.select(None, cx);
         self.set_inspector_visible(false, cx);
@@ -865,7 +763,6 @@ impl ResourceRoute {
             .update(cx, LibrarySessionController::request_library_resource_page);
     }
 
-    /// Shows `selection`'s Resources: the Library page starts over for the new workspace.
     pub(crate) fn select_workspace(
         &mut self,
         selection: WorkspaceSelection,
@@ -880,7 +777,6 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
-    /// Filters the Library to `filter` and starts the page over when it changed.
     pub(crate) fn set_kind_filter(&mut self, filter: KindFilter, cx: &mut Context<Self>) {
         if self.library_route.read(cx).model().kind_filter == filter {
             return;
@@ -891,7 +787,6 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
-    /// Filters the Library to `harness` and starts the page over when it changed.
     pub(crate) fn set_harness_filter(
         &mut self,
         harness: Option<HarnessId>,
@@ -906,7 +801,6 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
-    /// Lists only the Resources that are off, or lifts that filter; the page starts over.
     pub(crate) fn set_only_off(&mut self, value: bool, cx: &mut Context<Self>) {
         if self.library_route.read(cx).model().only_off == value {
             return;
@@ -917,7 +811,6 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
-    /// Lists only `filter`'s members (a source), or every Resource again.
     pub(crate) fn set_source_filter(
         &mut self,
         filter: Option<crate::routes::library::library_route::SourceFilter>,
@@ -932,8 +825,6 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
-    /// Clears the kind, harness, Off, Source, and search filters and hides the details; the page starts
-    /// over when a filter was set.
     pub(crate) fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (unchanged, search) = {
             let model = self.library_route.read(cx).model();
@@ -1024,9 +915,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Writes whether the inspector is loading or showing the selection, after a transition of
-    /// its request or detail. The setter notifies only on change, so an inspector edit
-    /// re-renders nothing that shows it.
     fn write_inspector_pending(&self, cx: &mut Context<Self>) {
         let inspector = &self.workflow.inspector;
         let pending = inspector.loading() || inspector.detail().is_some();
@@ -1041,8 +929,6 @@ impl ResourceRoute {
         });
     }
 
-    /// Selecting several ends without reopening the details: after a delete, or a Library
-    /// switch.
     pub(crate) fn end_selecting(&self, cx: &mut Context<Self>) {
         self.selection.update(cx, |selection, cx| {
             selection.end_many(cx);
@@ -1057,19 +943,15 @@ impl ResourceRoute {
         &self.version_history
     }
 
-    /// The view the shell places for the Resources route.
     pub(crate) const fn view(&self) -> &Entity<ResourceRouteView> {
         &self.view
     }
 
-    /// The inspector, once a selection has opened it.
     #[cfg(test)]
     pub(crate) const fn inspector_view(&self) -> Option<&Entity<ResourceInspectorView>> {
         self.inspector_view.as_ref()
     }
 
-    /// The inspector, built with the detail view that shows it on first use: its inputs and
-    /// rendered document are not needed until a selection opens the details.
     fn ensure_inspector_view(
         &mut self,
         window: &mut Window,
@@ -1111,7 +993,6 @@ impl ResourceRoute {
         inspector_view
     }
 
-    /// Lets the collection see whether the Resource editor, built on first use, is open.
     pub(crate) fn attach_editor(&self, editor: Entity<ResourceEditorState>, cx: &mut App) {
         self.collection_view
             .update(cx, |collection, _| collection.set_editor(editor));
@@ -1133,7 +1014,6 @@ impl ResourceRoute {
         self.selected_id(cx).cloned()
     }
 
-    /// Where the last Remove copy on a plugin line of the selection stands.
     pub(crate) const fn plugin_copy_removal(&self) -> Option<&PluginCopyRemoval> {
         self.plugin_copy_removal.as_ref()
     }
@@ -1147,8 +1027,6 @@ impl ResourceRoute {
         cx.notify();
     }
 
-    /// The loaded detail of the selected Resource. A selection change clears the detail, and a
-    /// replaced detail becomes the selection, so the detail is always the selected Resource's.
     pub(crate) fn selected_detail(&self) -> Option<&ResourceDetail> {
         self.workflow.inspector.detail()
     }
@@ -1157,13 +1035,10 @@ impl ResourceRoute {
         self.workflow.edit.session.as_ref()
     }
 
-    /// Where the inspector's inline edit stands, while one is open.
     pub(crate) fn inline_edit_status(&self) -> Option<InlineEditStatus> {
         self.workflow.edit.status()
     }
 
-    /// Whether edits the inspector moved away from are unsaved (a rename waits on the person)
-    /// or saving.
     pub(crate) fn left_edit_status(&self) -> (bool, bool) {
         self.workflow.edit.left_status()
     }
@@ -1175,13 +1050,10 @@ impl ResourceRoute {
         ))
     }
 
-    /// Holds queued saves while the shell settles a lifecycle transition (close, quit, switch).
     pub(crate) const fn suspend_saves(&mut self) {
         self.saves_suspended = true;
     }
 
-    /// Ends a lifecycle transition; `resume` restarts the draft write of an edit that is still
-    /// dirty.
     pub(crate) fn resume_saves(&mut self, resume: bool, cx: &mut Context<Self>) {
         self.saves_suspended = false;
         if resume {
@@ -1193,8 +1065,6 @@ impl ResourceRoute {
         self.workflow.edit.draft_write.cancel();
     }
 
-    /// Follows the shell to `route`. `clear_detail` drops the loaded detail when the Resource
-    /// file scope changed with the route.
     pub(crate) fn set_active_route(
         &mut self,
         route: Route,
@@ -1223,8 +1093,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Updates the inspector when it has been built; one that does not exist yet has nothing to
-    /// clear or show.
     fn update_resource_inspector(
         &self,
         cx: &mut Context<Self>,
@@ -1247,8 +1115,6 @@ impl ResourceRoute {
         });
     }
 
-    /// Selects `selected_id`; a changed selection drops the detail and the edit of the previous
-    /// one. Returns whether the selection changed.
     pub(crate) fn select(
         &mut self,
         selected_id: Option<ResourceId>,
@@ -1298,7 +1164,6 @@ impl ResourceRoute {
         });
     }
 
-    /// The selection's detail read failed: the error shows at once, in place of any stand-in.
     fn finish_detail_error(&mut self, message: String, cx: &mut Context<Self>) {
         let had_outgoing = self.workflow.inspector.outgoing().is_some();
         self.loading_delay.cancel();
@@ -1310,9 +1175,6 @@ impl ResourceRoute {
         cx.notify();
     }
 
-    /// Selects a Resource a save just committed. The Resource page re-reads itself after the
-    /// save, and the selection holds until a page lists the Resource, so a create is not
-    /// dropped by a page that does not show it yet.
     pub(crate) fn select_saved(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
         self.select(Some(resource_id.clone()), cx);
         self.awaiting_listing = Some(resource_id);
@@ -1325,8 +1187,6 @@ impl ResourceRoute {
         self.update_resource_inspector(cx, ResourceInspectorView::clear_detail);
     }
 
-    /// Clears the selection, its detail, and its edit, and hides the details. Closing finishes
-    /// the edit first.
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.pending_row_open = None;
         self.leave_resource_edit(cx);
@@ -1354,7 +1214,6 @@ impl ResourceRoute {
         });
     }
 
-    /// Drops the selection, the inspector, and its edit for a Library switch.
     pub(crate) fn reset_for_library_switch(&mut self, cx: &mut Context<Self>) {
         self.pending_row_open = None;
         self.end_selecting(cx);
@@ -1368,8 +1227,6 @@ impl ResourceRoute {
         cx.notify();
     }
 
-    /// Shows `detail` for the selection: admits it into the edit session, then offers the stored
-    /// draft or reports a waiting proposal review.
     pub(crate) fn replace_detail(
         &mut self,
         detail: impl Into<Arc<ResourceDetail>>,
@@ -1433,7 +1290,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Reads where the shown head came from, and how many versions there are, once per head.
     fn request_head_origin(&self, cx: &Context<Self>) {
         let Some(detail) = self.selected_detail() else {
             return;
@@ -1486,7 +1342,6 @@ impl ResourceRoute {
         .detach();
     }
 
-    /// The Versions fact for the shown Resource ("3 versions · changed 2m ago"), once read.
     pub(crate) fn versions_fact(&self) -> Option<String> {
         let head = self.workflow.shown_head_origin()?;
         let now = chrono::Local::now();
@@ -1501,8 +1356,6 @@ impl ResourceRoute {
         ))
     }
 
-    /// The shown head's origin, whether it is the first version, and how long ago it was made,
-    /// once read.
     pub(crate) fn head_origin(&self) -> Option<(&RevisionOrigin, bool, Option<String>)> {
         let head = self.workflow.shown_head_origin()?;
         let when = head.created_at.as_ref().ok().map(|created| {
@@ -1513,7 +1366,6 @@ impl ResourceRoute {
         Some((head.origin.as_ref()?, head.first_version, when))
     }
 
-    /// Starts an explicit single-resource hydration through the library coordinator.
     pub(crate) fn request_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(resource_id) = self.selection.read(cx).selected_id().cloned() else {
             self.clear_detail(cx);
@@ -1553,8 +1405,7 @@ impl ResourceRoute {
             .inspector
             .begin_request(self.active_route, Some(resource_id.as_str()));
         self.write_inspector_pending(cx);
-        self.detail_busy_retry.cancel();
-        self.detail_busy_answers = 0;
+        self.detail_busy_retry.reset();
         let Some(resource_id) = request else {
             return;
         };
@@ -1583,25 +1434,15 @@ impl ResourceRoute {
         );
     }
 
-    /// The Library was busy reading `id`'s detail: the inspector keeps waiting and it is asked
-    /// again after the next pause of [`BUSY_BACKOFF`], unless the selection moved on by then.
-    /// `false` once every pause is spent, when busy is a failure like any other.
     fn retry_busy_detail(&mut self, id: &ResourceId, cx: &Context<Self>) -> bool {
-        let Some(pause) = BUSY_BACKOFF.get(usize::from(self.detail_busy_answers)) else {
-            return false;
-        };
-        self.detail_busy_answers = self.detail_busy_answers.saturating_add(1);
         let id = id.clone();
-        self.detail_busy_retry
-            .schedule(*pause, cx, move |this, cx| {
-                if this.selected_id(cx) == Some(&id) && this.workflow.inspector.loading() {
-                    this.read_detail(id, cx);
-                }
-            });
-        true
+        self.detail_busy_retry.schedule(cx, move |this, cx| {
+            if this.selected_id(cx) == Some(&id) && this.workflow.inspector.loading() {
+                this.read_detail(id, cx);
+            }
+        })
     }
 
-    /// The Library's cached detail snapshot for the Resource the window shows.
     fn selected_detail_snapshot(
         &self,
         cx: &App,
@@ -1609,7 +1450,6 @@ impl ResourceRoute {
         self.library.read(cx).session().resource_detail_snapshot()
     }
 
-    /// Shows a delivered detail the inspector is still waiting for.
     fn receive_detail(
         &mut self,
         detail: Arc<ResourceDetail>,
@@ -1628,7 +1468,6 @@ impl ResourceRoute {
         cx.notify();
     }
 
-    /// Applies a changed detail query for `id` when it is the selected Resource.
     pub(crate) fn receive_detail_query(
         &mut self,
         id: &ResourceId,

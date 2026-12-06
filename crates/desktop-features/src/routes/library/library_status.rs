@@ -5,7 +5,6 @@ use crate::routes::resources::resource_presenters::home_shortened;
 use desktop_app::library_status::LibraryDataErrorKind;
 use desktop_app::setup::UnreadableHarnessFolder;
 
-/// The Library data failure the Resource list shows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct LibraryDataErrorBannerView {
     pub(crate) kind: LibraryDataErrorKind,
@@ -25,7 +24,6 @@ pub(crate) struct LibraryDataErrorBanner {
 }
 
 impl LibraryDataErrorBanner {
-    /// Folds in the current error and whether a refresh is running.
     pub(crate) const fn observe(&mut self, error: Option<LibraryDataErrorKind>, refreshing: bool) {
         self.refreshing = refreshing;
         match error {
@@ -35,7 +33,6 @@ impl LibraryDataErrorBanner {
         }
     }
 
-    /// The person pressed "Try again"; progress shows until the refresh is observed to finish.
     pub(crate) const fn retry(&mut self) {
         self.refreshing = true;
     }
@@ -51,18 +48,12 @@ impl LibraryDataErrorBanner {
     }
 }
 
-/// What a failed refresh says: the generic line, or which AI harness folders couldn't be read.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RefreshFailureCopy {
     pub(crate) message: String,
-    /// "Codex · ~/.codex", one per folder, behind a disclosure; empty when the message names
-    /// the only one.
     pub(crate) folders: Vec<String>,
 }
 
-/// The refresh bar's copy for a refresh that could not read `unreadable` (none when it failed
-/// for another reason), with paths under `home` shortened to `~`. What was tracked in an
-/// unreadable folder is left as it was, so the copy says so.
 pub(crate) fn refresh_failure_copy(
     unreadable: &[UnreadableHarnessFolder],
     home: Option<&str>,
@@ -105,8 +96,6 @@ pub(crate) fn refresh_failure_copy(
 
 const UNCHANGED: &str = "Your skills there are unchanged.";
 
-/// The one-time Library notice after Kitling automatically synced differing harness copies (D1),
-/// or `None` when none have been synced or the notice has been dismissed.
 #[must_use]
 pub(crate) fn auto_sync_notice_label(count: u64) -> Option<String> {
     match count {

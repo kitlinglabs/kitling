@@ -1,8 +1,8 @@
 //! Customer copy for the first-run setup route.
 
 use desktop_app::setup::{SetupAction, SetupAdoptionProgress};
+use domain::harness::HarnessId;
 
-/// Label for the setup page's primary action button.
 pub(crate) const fn setup_action_label(action: SetupAction) -> &'static str {
     match action {
         SetupAction::Retry => "Try again",
@@ -10,8 +10,6 @@ pub(crate) const fn setup_action_label(action: SetupAction) -> &'static str {
     }
 }
 
-/// Status line while discovered copies are added. Different copies can link to one Library
-/// resource and failed copies also advance completion, so the count is of copies, not resources.
 pub(crate) fn adoption_progress_label(progress: SetupAdoptionProgress) -> String {
     if progress.completed == 0 {
         "Adding your resources".to_owned()
@@ -31,7 +29,6 @@ pub(crate) fn adoption_progress_percent(progress: SetupAdoptionProgress) -> Opti
         .then(|| progress.completed.min(progress.total) as f32 * 100. / progress.total as f32)
 }
 
-/// The Library's size once Setup is done: "149 skills, agents and commands".
 pub(crate) fn library_size_label(count: usize) -> String {
     match count {
         0 => "No skills, agents or commands yet".to_owned(),
@@ -40,8 +37,6 @@ pub(crate) fn library_size_label(count: usize) -> String {
     }
 }
 
-/// The ready line, which also names the AI harnesses sharing the Library: "149 skills, agents
-/// and commands, shared with Claude Code and Codex".
 pub(crate) fn ready_summary_label(count: usize, shared_with: &[&str]) -> String {
     let size = library_size_label(count);
     match shared_with {
@@ -51,9 +46,41 @@ pub(crate) fn ready_summary_label(count: usize, shared_with: &[&str]) -> String 
     }
 }
 
-/// What to type in Claude Code to use a Library skill through Kitling's plugin.
-pub(crate) fn try_it_command(plugin_name: &str, skill: &str) -> String {
-    format!("/{plugin_name}:{skill}")
+/// What Setup's "Try it" card asks the person to do with `skill`, in the first harness sharing
+/// the Library that runs a Skill by name; with none that does, in the first harness, by asking.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum TryIt {
+    Type(String),
+    Ask(String),
+}
+
+pub(crate) fn try_it(
+    shared: &[HarnessId],
+    skill: &str,
+    plugin_name: &str,
+) -> Option<(HarnessId, TryIt)> {
+    shared
+        .iter()
+        .find_map(|harness| {
+            runtime::harness_catalog::skill_command(*harness, skill, plugin_name)
+                .map(|command| (*harness, TryIt::Type(command)))
+        })
+        .or_else(|| {
+            shared
+                .first()
+                .map(|harness| (*harness, TryIt::Ask(skill.to_owned())))
+        })
+}
+
+impl TryIt {
+    /// The card's accessible name, which says the whole step.
+    pub(crate) fn label(&self, harness: HarnessId) -> String {
+        let name = runtime::harness_catalog::display_name(harness);
+        match self {
+            Self::Type(command) => format!("Try it in {name}: type {command}"),
+            Self::Ask(skill) => format!("Try it in {name}: ask it to use {skill}"),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -104,6 +131,31 @@ mod tests {
             ready_summary_label(0, &[]),
             "No skills, agents or commands yet"
         );
-        assert_eq!(try_it_command("acme", "code-review"), "/acme:code-review");
+    }
+
+    #[test]
+    fn try_it_uses_the_first_harness_that_runs_a_skill_by_name() {
+        use HarnessId::{Amp, ClaudeCode, Codex, Pi};
+        let label = |shared: &[HarnessId]| {
+            try_it(shared, "deploy", "kitling").map(|(harness, step)| step.label(harness))
+        };
+        assert_eq!(
+            label(&[ClaudeCode, Codex]).as_deref(),
+            Some("Try it in Claude Code: type /kitling:deploy")
+        );
+        assert_eq!(
+            label(&[Codex, Pi]).as_deref(),
+            Some("Try it in Codex: type $deploy")
+        );
+        assert_eq!(
+            label(&[Amp, Pi]).as_deref(),
+            Some("Try it in Pi: type /skill:deploy"),
+            "Amp runs skills only by the model's choice"
+        );
+        assert_eq!(
+            label(&[Amp]).as_deref(),
+            Some("Try it in Amp: ask it to use deploy")
+        );
+        assert_eq!(label(&[]), None);
     }
 }

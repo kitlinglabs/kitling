@@ -18,16 +18,11 @@ use gpui_component::{
     ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, menu::DropdownMenu as _, v_flex,
 };
 
-/// What a Project's page lists, said once under its name.
 pub(crate) const PROJECT_PAGE_LEAD: &str =
     "Only what this project adds. Everything in All resources works here too.";
-/// The banner over a Project whose files have not reached the user's other agents. What copying
-/// does is said once, in the sheet its button opens.
 pub(crate) const PROJECT_NOT_COPIED_TITLE: &str =
     "Your other AI harnesses don't have these files yet";
-/// Opens the review of what would be copied.
 pub(crate) const PROJECT_REVIEW_AND_COPY: &str = "Review and copy";
-/// The banner over a Project whose folder is gone.
 pub(crate) const PROJECT_MISSING_TITLE: &str = "Folder not found";
 pub(crate) const PROJECT_MISSING_BODY: &str =
     "If the project moved, remove it here and add its new folder.";
@@ -38,14 +33,10 @@ pub(crate) const PROJECT_UNREADABLE_BODY: &str =
     "Allow Kitling in System Settings › Privacy & Security › Files and Folders, then check again.";
 pub(crate) const PROJECT_OPEN_PRIVACY_SETTINGS: &str = "Open Privacy settings";
 pub(crate) const PROJECT_CHECK_AGAIN: &str = "Check again";
-/// System Settings' Files and Folders privacy pane.
 const PRIVACY_FILES_AND_FOLDERS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
-/// Reveals the Project's folder, where the person commits the waiting changes.
 pub(crate) const PROJECT_SHOW_IN_FINDER: &str = "Show in Finder";
-/// Most waiting changes the banner names before "and N more".
 const MAX_NAMED_CHANGES: usize = 3;
-/// The More button's accessible name.
 pub(crate) const PROJECT_MORE_ACTIONS: &str = "More project actions";
 
 /// The banner a Project's page shows, if any. A missing or unreadable folder comes first:
@@ -54,8 +45,6 @@ pub(crate) const PROJECT_MORE_ACTIONS: &str = "More project actions";
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProjectBanner {
     MissingFolder,
-    /// The folder is still there, so the banner offers access, not removal (which stays in
-    /// the More menu).
     UnreadableFolder,
     ChangesToCommit,
     NotCopied,
@@ -77,7 +66,6 @@ impl ProjectBanner {
     }
 }
 
-/// The waiting changes by name, "deploy deleted · review changed", then "and N more".
 pub(crate) fn changes_body(project: &ProjectSummary) -> String {
     let mut lines = project
         .changes_to_commit
@@ -95,7 +83,6 @@ pub(crate) fn changes_body(project: &ProjectSummary) -> String {
     lines.join(" · ")
 }
 
-/// The page head for `project`, with its More menu offering what `menu` allows.
 pub(crate) fn render_project_page_header(
     project: &ProjectSummary,
     menu: SelectedProjectMenu,
@@ -188,7 +175,6 @@ pub(crate) fn render_project_page_header(
         .into_any_element()
 }
 
-/// The banner: what is the matter in words, then the one action that answers it.
 fn render_banner(banner: ProjectBanner, project: &ProjectSummary, cx: &App) -> AnyElement {
     let (title, body, action): (String, Option<String>, AnyElement) = match banner {
         ProjectBanner::ChangesToCommit => {

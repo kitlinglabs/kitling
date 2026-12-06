@@ -18,15 +18,10 @@ fn clone_path_text(path: &std::path::Path) -> Result<&str, LibraryError> {
 }
 
 impl LibraryStore {
-    /// Every publication, newest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a row that cannot be read back.
     pub fn publications(&self) -> Result<Vec<Publication>, LibraryError> {
         let mut statement = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT resource_id, clone_path, remote_identity, skill_path, layout,
                         created_by_kitling, revision_id, files_digest, published_at_ms
                  FROM marketplace_publications
@@ -81,12 +76,6 @@ impl LibraryStore {
             .collect()
     }
 
-    /// Records or forgets one publication.
-    ///
-    /// # Errors
-    ///
-    /// Returns an invalid-data error for a clone path that is not absolute UTF-8, a not-found
-    /// error when the Skill is not in the Library, and a storage error otherwise.
     pub fn record_publication(&self, write: &PublicationWrite) -> Result<(), LibraryError> {
         match write {
             PublicationWrite::Record(publication) => {

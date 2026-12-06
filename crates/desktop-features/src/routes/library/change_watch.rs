@@ -13,24 +13,18 @@ use engine::read_models::ResourcePage;
 use engine::upstream::UpstreamSourceStatus;
 use gpui::App;
 
-/// The change a window submitted last, until a frame shows its result.
 pub(super) struct ChangeWatch {
     resource_ids: Vec<ResourceId>,
     shown: Shown,
 }
 
-/// What shows a change's result.
 #[derive(Clone, Copy)]
 enum Shown {
-    /// None of its Resources is listed anywhere.
     Deleted,
-    /// Every one of its Resources the list shows is off (`true`) or on.
     Off(bool),
 }
 
 impl ChangeWatch {
-    /// The watch for `mutation`, when diagnostics are on and it is a change with a result the
-    /// views show.
     pub(super) fn of(mutation: &LibraryMutation) -> Option<Self> {
         if !diagnostics::enabled() {
             return None;
@@ -53,7 +47,6 @@ impl ChangeWatch {
         })
     }
 
-    /// Whether the shown `page` and `sources` show the change's result.
     fn shown_in(&self, page: Option<&ResourcePage>, sources: &[UpstreamSourceStatus]) -> bool {
         let listed = page
             .into_iter()
@@ -78,14 +71,12 @@ impl ChangeWatch {
 }
 
 impl LibrarySessionController {
-    /// Starts timing the feedback of `mutation`, which the window is about to submit.
     pub(super) fn watch_change(&mut self, mutation: &LibraryMutation) {
         if let Some(watch) = ChangeWatch::of(mutation) {
             self.change_watch = Some(watch);
         }
     }
 
-    /// Records [`Milestone::ChangeShown`] once the views hold the watched change's result.
     pub(super) fn check_change_watch(&mut self, cx: &App) {
         let Some(watch) = &self.change_watch else {
             return;

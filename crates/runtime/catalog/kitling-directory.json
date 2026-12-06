@@ -2947,6 +2947,19 @@
    "maker": true
   },
   {
+   "kind": "repository",
+   "name": "agent_skills",
+   "description": "Agent skills",
+   "skills": 1,
+   "owner": "janestreet",
+   "repository": "agent_skills",
+   "licence": "MIT",
+   "stars": 16960,
+   "active_weeks": 3,
+   "updated": "2026-11-30",
+   "created": "2026-11-03"
+  },
+  {
    "kind": "marketplace",
    "name": "rea",
    "description": "Reverse engineer anything with agents, from app behavior down to native binaries.",

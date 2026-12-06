@@ -11,7 +11,6 @@ use engine::insights::activity::ActivityWindow;
 use gpui::SharedString;
 use gpui_component::{IconName, IconNamed as _};
 
-/// The words the shell shows for `route`.
 pub(crate) const fn route_label(route: Route) -> &'static str {
     match route {
         Route::Setup => "Setup",
@@ -25,7 +24,6 @@ pub(crate) const fn route_label(route: Route) -> &'static str {
     }
 }
 
-/// The pages available within Settings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SettingsPage {
     General,
@@ -63,7 +61,6 @@ impl SettingsPage {
         }
     }
 
-    /// The page's icon asset; Evals takes the sidebar's flask, so both say the same place.
     pub(crate) fn icon_path(self) -> SharedString {
         let name = match self {
             Self::General => IconName::Settings,
@@ -89,7 +86,6 @@ pub struct NavigationLocation {
     pub(crate) settings_page: SettingsPage,
     pub(crate) resource_id: Option<domain::identifiers::ResourceId>,
     pub(crate) inspector_visible: bool,
-    /// The inspector shows the selected Resource's version history in place of its details.
     pub(crate) version_history: bool,
     pub(crate) library: LibraryNavigationState,
     pub(crate) prompt_query: String,
@@ -98,7 +94,6 @@ pub struct NavigationLocation {
     pub(crate) context_collection_id: Option<String>,
     pub(crate) context_document_id: Option<String>,
     pub(crate) discover: DiscoverLocation,
-    /// The Usage page's period.
     pub(crate) usage_window: ActivityWindow,
 }
 

@@ -46,7 +46,6 @@ fn linked_configuration() -> HarnessConfiguration {
     )
 }
 
-/// A real [`LibraryRuntime`] whose creates run on its serialized write lane.
 struct CreateHarness {
     runtime: LibraryRuntime,
 }
@@ -76,7 +75,6 @@ impl CreateHarness {
         self.runtime.scheduler()
     }
 
-    /// Runs a create on the write lane and returns its unsettled outcome for inspection.
     fn create(&self, input: domain::inputs::CreateResourceInput) -> ExecutionOutcome {
         let (result_sender, _) = async_channel::bounded(1);
         self.runtime.execute_scheduled(
@@ -442,8 +440,6 @@ fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back()
     Ok(())
 }
 
-/// Each Resource of a Turn off stands on its own: an Instruction beside a Skill is refused,
-/// with why, and the Skill still turns off in the same write.
 #[test]
 fn an_instruction_beside_a_skill_stays_on_and_the_skill_turns_off()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -509,7 +505,6 @@ fn an_instruction_beside_a_skill_stays_on_and_the_skill_turns_off()
     Ok(())
 }
 
-/// Creates a user-wide Instruction through the write lane, as a mutation answered in full.
 fn mutate_instruction(
     harness: &CreateHarness,
 ) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
@@ -939,9 +934,6 @@ fn a_stale_combined_reconcile_readmits_its_plugin_observation() {
     );
 }
 
-/// Each delivery fires the watcher, so writes kept superseding source observations and each
-/// retry rescanned at once. Retries back off from 250 ms, doubling to 2 s, and a completed
-/// observation starts over.
 #[test]
 fn superseded_source_observations_back_off_until_one_completes() {
     use super::maintenance::{source_observation_completed, source_observation_retry};
@@ -1028,7 +1020,6 @@ fn revision_command_result_survives_maintenance_generation_changes() {
     assert!(matches!(mapped, Ok(revisions) if revisions.is_empty()));
 }
 
-/// A create delivered into at least one Harness with no failure or collision.
 fn delivered_cleanly(delivery: &CreatedResourceDelivery) -> bool {
     matches!(
         delivery,
@@ -1099,8 +1090,6 @@ fn restore_rejections_keep_their_typed_reason() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
-/// One Project with a Claude Code skill and its script, in a Library whose runtime delivers to
-/// Claude Code and Codex.
 struct TrustFixture {
     _root: tempfile::TempDir,
     home: std::path::PathBuf,
@@ -1138,7 +1127,6 @@ fn mutate(
     }
 }
 
-/// Observes native sources and adopts what changed, as the app's setup does.
 fn observe_and_adopt(harness: &CreateHarness) -> Result<(), Box<dyn std::error::Error>> {
     let CommandResult::SourceRefresh { result, .. } = harness
         .runtime
@@ -1169,8 +1157,6 @@ fn trust_fixture() -> Result<TrustFixture, Box<dyn std::error::Error>> {
     trust_fixture_with(|_, _| Ok(()))
 }
 
-/// [`trust_fixture`], running `before_project` once the Library is open and before the
-/// Project is added.
 fn trust_fixture_with(
     before_project: impl FnOnce(&Path, &CreateHarness) -> Result<(), Box<dyn std::error::Error>>,
 ) -> Result<TrustFixture, Box<dyn std::error::Error>> {
@@ -1232,7 +1218,6 @@ fn trust_summary(
     }
 }
 
-/// Receipts recorded for the Project skill, by Harness.
 fn project_skill_receipts(
     fixture: &TrustFixture,
 ) -> Result<Vec<domain::installation::InstallationReceipt>, Box<dyn std::error::Error>> {
@@ -1254,7 +1239,6 @@ fn codex_copy(fixture: &TrustFixture) -> std::path::PathBuf {
     fixture.project.join(".agents/skills/deploy")
 }
 
-/// Runs `git` in `repository` with a fixed identity, failing the test when it does not succeed.
 fn git(repository: &Path, args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let status = std::process::Command::new("git")
         .args([
@@ -1274,7 +1258,6 @@ fn git(repository: &Path, args: &[&str]) -> Result<(), Box<dyn std::error::Error
     }
 }
 
-/// What `git status --porcelain` lists in `repository`, read-only.
 fn git_changes(repository: &Path) -> Result<String, Box<dyn std::error::Error>> {
     let output = std::process::Command::new("git")
         .args(["status", "--porcelain"])
@@ -1283,8 +1266,6 @@ fn git_changes(repository: &Path) -> Result<String, Box<dyn std::error::Error>> 
     Ok(String::from_utf8(output.stdout)?)
 }
 
-/// Editing a committed skill in Kitling is the person's own change: it reaches the repository's
-/// file, and git shows it as a change for them to commit. Kitling commits nothing.
 #[test]
 fn editing_a_committed_skill_in_kitling_leaves_a_change_to_commit()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1349,7 +1330,6 @@ fn an_agents_edit_never_rewrites_a_committed_skill() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// The adopted Project skill's detail, as the app reads it.
 fn project_skill_detail(
     fixture: &TrustFixture,
 ) -> Result<engine::read_models::ResourceDetail, Box<dyn std::error::Error>> {
@@ -1374,7 +1354,6 @@ fn project_skill_detail(
     Ok(*detail)
 }
 
-/// Edits the adopted Project skill in the Library, as the editor saves it.
 fn edit_project_skill(
     fixture: &TrustFixture,
     content: &str,
@@ -1382,7 +1361,6 @@ fn edit_project_skill(
     edit_project_skill_as(fixture, content, engine::operation::Actor::app())
 }
 
-/// [`edit_project_skill`], made by `actor`.
 fn edit_project_skill_as(
     fixture: &TrustFixture,
     content: &str,
@@ -1415,7 +1393,6 @@ fn edit_project_skill_as(
     Ok(())
 }
 
-/// A trust fixture whose Project is a git repository with everything in it committed.
 fn committed_trust_fixture() -> Result<TrustFixture, Box<dyn std::error::Error>> {
     trust_fixture_with(|home, _| {
         let project = home.parent().ok_or("home has no parent")?.join("comfy-app");
@@ -1426,8 +1403,6 @@ fn committed_trust_fixture() -> Result<TrustFixture, Box<dyn std::error::Error>>
     })
 }
 
-/// Trusting a Project whose skill is committed mirrors it to Codex, and changes nothing git
-/// sees in the repository: Kitling records the committed copy as it is.
 #[test]
 fn a_committed_skill_is_mirrored_to_other_harnesses_and_left_unchanged()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1448,8 +1423,6 @@ fn a_committed_skill_is_mirrored_to_other_harnesses_and_left_unchanged()
     Ok(())
 }
 
-/// Installing an agent's version over a committed skill's own folder by hand is refused,
-/// plainly: only the person's own version may reach committed files.
 #[test]
 fn installing_over_a_committed_skill_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = committed_trust_fixture()?;
@@ -1488,8 +1461,6 @@ fn installing_over_a_committed_skill_is_refused() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
-/// A Library adopted before the skill was committed learns so at the next observation, and
-/// from then on leaves the committed files alone unless the person edits them.
 #[test]
 fn a_skill_committed_after_adoption_becomes_committed() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = trust_fixture()?;
@@ -1532,7 +1503,6 @@ fn a_skill_committed_after_adoption_becomes_committed() -> Result<(), Box<dyn st
     Ok(())
 }
 
-/// An untracked Project skill is the person's own, so a Library edit still reaches it.
 #[test]
 fn editing_an_untracked_project_skill_still_updates_it() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = trust_fixture_with(|home, _| {
@@ -1595,8 +1565,6 @@ fn trusting_a_project_delivers_its_skill_to_other_harnesses()
     Ok(())
 }
 
-/// A script changed in a trusted Project's adopted skill stays the repository's edit: Kitling
-/// does not adopt it, so nothing new waits for trust and Codex keeps the reviewed script.
 #[test]
 fn a_project_script_changed_after_trust_is_not_taken() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = trust_fixture()?;
@@ -1645,7 +1613,7 @@ fn only_the_app_actor_can_trust_a_project() -> Result<(), Box<dyn std::error::Er
         assert!(
             matches!(
                 &refused,
-                Err(failure) if failure.class == engine::errors::FailureClass::Unexpected
+                Err(failure) if failure.class == engine::errors::FailureClass::Invalid
             ),
             "{actor:?} trusted a Project: {refused:?}"
         );
@@ -1681,7 +1649,6 @@ fn trust(
     Ok(summary)
 }
 
-/// Every Harness copy of `slug` at user scope.
 fn user_copies(fixture: &TrustFixture, slug: &str) -> Vec<std::path::PathBuf> {
     [".agents/skills", ".codex/skills", ".claude/skills"]
         .into_iter()
@@ -1915,7 +1882,6 @@ mod plugin;
 #[path = "delivery_attention_tests.rs"]
 mod delivery_attention;
 
-/// A temp Library runtime whose next `panics` jobs on this thread panic before running.
 fn panicking_runtime(
     root: &Path,
     panics: usize,
@@ -2004,8 +1970,6 @@ fn a_panicked_reconciliation_step_resumes_past_its_position_and_ends()
     Ok(())
 }
 
-/// One reconciliation step discovers the harness Targets once, with its Resource read; every
-/// Target's plan reuses them.
 #[test]
 fn a_reconciliation_step_discovers_targets_once() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
@@ -2051,8 +2015,6 @@ fn a_reconciliation_step_discovers_targets_once() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
-/// The Adapter itself panics inside the coordinator, poisoning the write lane's Adapter: the
-/// save settles, the lane reopens on a fresh Adapter, and the next save commits.
 #[test]
 fn a_save_after_an_adapter_panic_commits_on_the_reopened_write_lane()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2120,8 +2082,6 @@ fn a_panicked_automatic_install_resumes_its_pass_past_the_target()
     Ok(())
 }
 
-/// Arms a write on another thread that runs while this thread's next reconciliation read is
-/// admitted, so the read answers `Stale`. `skip` earlier reads pass first.
 fn overlap_a_write_with_read(harness: &CreateHarness, skip: usize) {
     let coordinator = std::sync::Arc::clone(harness.runtime.coordinator());
     let write = move || {
@@ -2159,7 +2119,6 @@ fn arm_read_hook(skip: usize, hook: Box<dyn FnOnce()>) {
     }
 }
 
-/// Creates two skills with automatic delivery paused, so only a reconciliation delivers them.
 fn two_undelivered_skills(
     root: &Path,
 ) -> Result<(CreateHarness, [std::path::PathBuf; 2]), Box<dyn std::error::Error>> {
@@ -2195,7 +2154,6 @@ fn two_undelivered_skills(
     Ok((harness, delivered))
 }
 
-/// A write overlapping the pass's id scan made the scan `Stale`, which ended the whole pass.
 #[test]
 fn a_stale_id_scan_reads_the_same_position_again() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
@@ -2219,7 +2177,6 @@ fn a_stale_id_scan_reads_the_same_position_again() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-/// A write overlapping a Resource's read made it read as missing, so the pass skipped it.
 #[test]
 fn a_stale_resource_read_reads_the_same_resource_again() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
@@ -2244,7 +2201,6 @@ fn a_stale_resource_read_reads_the_same_resource_again() -> Result<(), Box<dyn s
     Ok(())
 }
 
-/// A write overlapping a target's install plan stopped that Resource's remaining targets.
 #[test]
 fn a_stale_install_plan_plans_the_same_target_again() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
@@ -2274,7 +2230,7 @@ fn a_stale_install_plan_plans_the_same_target_again() -> Result<(), Box<dyn std:
 /// (which failed every launch with "the target changed after the plan was created"). The folder
 /// is the person's own copy beside the plugin, so nothing is delivered there on its own.
 /// Adopting a Claude Code user skill beside Kitling's plugin moves it into Kitling's plugin
-/// during automatic reconciliation (D4) while Codex also receives the skill in `~/.agents/skills`.
+/// during automatic reconciliation while Codex also receives the skill in `~/.agents/skills`.
 #[test]
 fn an_adopted_claude_skill_moves_into_the_plugin_and_reaches_codex()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2335,9 +2291,6 @@ fn an_adopted_claude_skill_moves_into_the_plugin_and_reaches_codex()
     Ok(())
 }
 
-/// An edit made outside Kitling to a copy Kitling delivered is noticed when sources are
-/// observed and, once it settles (the runtime's tests wait no quiet period), becomes the
-/// Resource's new version "Edited in Codex": the copy keeps the edit and reads in sync.
 #[test]
 fn an_outside_edit_to_a_delivered_copy_becomes_a_version_edited_in_its_harness()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2502,8 +2455,6 @@ fn a_rebuilt_library_records_an_identical_copy_it_finds_at_its_target()
     Ok(())
 }
 
-/// An unmanaged differing copy at a Target is saved into Version history as a saved copy before
-/// automatic delivery writes Kitling's version over it and records the receipt.
 #[test]
 fn a_rebuilt_library_saves_and_syncs_a_differing_copy_at_its_target()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2578,18 +2529,8 @@ fn a_rebuilt_library_saves_and_syncs_a_differing_copy_at_its_target()
     Ok(())
 }
 
-/// Direct reads issued at once while every lane is busy, as the app's Usage page and searches
-/// did in the production logs that showed `library operation admission rejected` at limit 3.
 const CONCURRENT_DIRECT_READS: usize = 8;
 
-/// Runs [`CONCURRENT_DIRECT_READS`] usage reads through `read`, each from its own thread and all
-/// released together, while three lane jobs hold every lane slot, and returns their answers.
-///
-/// The lane jobs enter through [`LibraryCoordinator::execute_maintenance`], the lanes' own
-/// admission. The first parks inside its read (`test_hooks::during_next_read`) holding the
-/// maintenance Adapter; the other two are admitted and wait for that Adapter. The interactive
-/// Adapter the reads use stays free, so only admission can refuse them. The lanes let go once
-/// every read has answered.
 fn usage_reads_while_every_lane_is_busy<R: Send>(
     read: impl Fn(&LibraryRuntime, LibraryCommand) -> R + Sync,
 ) -> Result<Vec<R>, Box<dyn std::error::Error>> {
@@ -2725,9 +2666,6 @@ fn the_old_shared_budget_refused_direct_reads_while_every_lane_was_busy()
     Ok(())
 }
 
-/// D4: A user's differing copy beside Kitling's plugin (`~/.claude/skills/<slug>`) is saved as a
-/// saved copy in Version history, removed from beside the plugin, and replaced by Kitling's
-/// version inside the plugin during reconciliation.
 #[test]
 fn beside_plugin_differing_copy_is_saved_and_moved_into_plugin()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2802,8 +2740,6 @@ fn beside_plugin_differing_copy_is_saved_and_moved_into_plugin()
     Ok(())
 }
 
-/// Never-overwrite guard: a permission-denied Target directory (`chmod 000`) is left alone by
-/// automatic sync and surfaces a residual `CouldntUpdate` error on the Resource detail.
 #[cfg(unix)]
 #[test]
 fn permission_denied_target_is_left_alone_and_surfaces_error()
@@ -3040,8 +2976,6 @@ fn git_committed_project_file_is_left_alone_by_automatic_sync()
     Ok(())
 }
 
-/// Never-overwrite guard: when another Library Resource holds the same Target path (`NameInUse`),
-/// automatic sync leaves it untouched and surfaces `TakenCopyReason::NameInUse`.
 #[test]
 fn name_in_use_target_is_left_alone_by_automatic_sync() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
@@ -3211,9 +3145,6 @@ fn excluded_target_is_left_alone_by_automatic_sync() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// D8: An unadopted user global instruction file (`~/.claude/CLAUDE.md`) is backed up into
-/// Version history and replaced automatically on reconciliation, whereas a global instruction
-/// file held by another Library Instruction is left alone for manual Replace/Keep.
 #[test]
 fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_stays_alone()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -3312,7 +3243,6 @@ fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_sta
     Ok(())
 }
 
-/// Installs a Command (`ai-daily`) with unreadable frontmatter permissions arrived declined.
 fn install_unreadable_ai_daily(
     library: &Path,
 ) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
@@ -3389,9 +3319,6 @@ fn install_unreadable_ai_daily(
         .clone())
 }
 
-/// Unreadable unapproved permissions are an expected user-gated state: reconciliation tallies
-/// every eligible target as `LeftAlone` (never `Failed`) and leaves disk untouched until the user
-/// approves the permissions, after which reconciliation delivers normally.
 #[test]
 fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved()
 -> Result<(), Box<dyn std::error::Error>> {

@@ -60,7 +60,6 @@ use crate::{
     usage::{ActivityScanRequest, UsageSourceChange},
 };
 
-/// Where an admitted operation runs and how it is ordered against other work.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum OperationExecutionClass {
     InteractiveRead,
@@ -68,7 +67,6 @@ pub(crate) enum OperationExecutionClass {
     Maintenance,
 }
 
-/// Library identity and generation applied to results before they are published.
 pub(crate) struct PublicationStamp<'a> {
     pub(crate) library_id: &'a LibraryId,
     pub(crate) generation: Generation,
@@ -88,7 +86,6 @@ impl PublicationStamp<'_> {
     }
 }
 
-/// Generates the command, kind, and result enums plus their descriptor mappings.
 macro_rules! library_commands {
     (@published) => { None };
     (@published $field:ident) => { Some($field) };
@@ -119,7 +116,6 @@ macro_rules! library_commands {
             )*
         }
 
-        /// The kind of work represented by an operation record: one per [`LibraryCommand`].
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum OperationKind {
             $(
@@ -129,7 +125,6 @@ macro_rules! library_commands {
         }
 
         impl OperationKind {
-            /// Every kind, in the command table's order.
             pub const ALL: &[Self] = &[$(Self::$command,)*];
 
             pub(crate) const fn execution_class(self) -> OperationExecutionClass {
@@ -140,7 +135,6 @@ macro_rules! library_commands {
         }
 
         impl LibraryCommand {
-            /// Returns the generation and lifecycle kind for this executable use case.
             #[must_use]
             pub const fn execution_descriptor(&self) -> (Generation, OperationKind) {
                 match self {
@@ -155,27 +149,22 @@ macro_rules! library_commands {
             }
         }
 
-        /// The result family a command must produce.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub(crate) enum ExecutionResultKind {
             $($result,)*
         }
 
-        /// Result produced by an executable library command.
         #[derive(Clone, Debug, Eq, PartialEq)]
         pub enum CommandResult {
             $(
                 $(#[$result_meta])*
                 $result { $($result_field: $result_type),* },
             )*
-            /// The backend acknowledged cancellation before completion.
             Cancelled,
-            /// Work completed but its result was superseded by a newer generation.
             Stale,
         }
 
         impl CommandResult {
-            /// Returns the compact read model this result republishes, if any.
             pub(crate) const fn published_read_model(&self) -> Option<&LibraryStatusReadModel> {
                 match self {
                     $(Self::$result { $($published,)? .. } => library_commands!(@published $($published)?),)*
@@ -184,14 +173,12 @@ macro_rules! library_commands {
             }
         }
 
-        /// Result produced by executing one application use case before coordinator publication.
         #[doc(hidden)]
         pub enum ExecutionResult {
             $(
                 $(#[$result_meta])*
                 $result { $($result_field: $result_type),* },
             )*
-            /// The capability stopped at an interruptible boundary.
             Cancelled,
         }
 
@@ -200,7 +187,6 @@ macro_rules! library_commands {
                 matches!(self, Self::Cancelled)
             }
 
-            /// Returns whether this result belongs to the family the command requires.
             pub(crate) fn satisfies(&self, expected: ExecutionResultKind) -> bool {
                 match self {
                     $(Self::$result { .. } => ExecutionResultKind::$result == expected,)*
@@ -229,50 +215,24 @@ macro_rules! library_commands {
 
 library_commands! {
     commands {
-        /// Refreshes the library and publishes the result only if its generation is current.
         Refresh {} => Maintenance, Completed;
-        /// Reads the compact status read model without ledger, recovery, or repair writes.
         ReadStatus {} => Maintenance, Completed;
-        /// Reconciles supported native source roots against authoritative library state without
-        /// changing either side.
         ObserveSources { request: SourceRefreshRequest } => Maintenance, SourceRefresh;
-        /// Reads the active harnesses' plugin records again (sources plan, Phase 8), outside
-        /// any mutation, so delivery decisions consult a fresh plugin inventory.
         ObservePlugins {} => Maintenance, PluginsObserved;
-        /// Brings into the Library, as sources with the safe one-click defaults, the plugins the
-        /// last plugin observation found enabled at user scope from a git marketplace, read
-        /// from the harness's own files alone, and with `update` (Update automatically) applies
-        /// the update a harness installed to a plugin brought in from it; at most a few per run.
         AdoptHarnessPlugins { update: bool } => Maintenance, PluginsAdopted;
-        /// Observes bounded local harness activity records without reading prompts or responses.
         ObserveActivity { request: ActivityScanRequest } => Maintenance, ActivityObserved;
-        /// Reads one bounded page of resource summaries for the observed generation.
         ReadResourcePage { request: ResourcePageRequest } => InteractiveRead, Page;
-        /// Scans bounded Resource identities in stable ID order, excluding the cursor.
         ReadResourceIds { after: Option<ResourceId>, limit: usize } => InteractiveRead, ResourceIds;
-        /// Hydrates one verified resource for an explicit detail workflow.
         ReadResource { resource_id: ResourceId } => InteractiveRead, Resource;
-        /// Hydrates one Resource for the app's detail view: also reviews Kitling's copies at
-        /// plugin-provided Targets (which can be removed now, and which the user edited), which
-        /// inspects those copies on disk. Reconciliation and protocol reads use
-        /// [`Self::ReadResource`], which inspects nothing.
         ReadResourceReview { resource_id: ResourceId } => InteractiveRead, Resource;
-        /// Resolves a kind plus id, slug, or display name to one Resource and its head.
         ResolveResource { selector: ResourceSelector } => InteractiveRead, ResourceResolution;
-        /// Reads the newest recoverable local draft for one Resource.
         ReadResourceDraft { resource_id: ResourceId } => InteractiveRead, ResourceDraft;
-        /// Lists recoverable drafts newest first, optionally for one Resource.
         ReadResourceDrafts {
             resource_id: Option<ResourceId>,
             limit: usize,
         } => InteractiveRead, ResourceDrafts;
-        /// Persists one validated local-only Resource draft.
         PersistResourceDraft { draft: Box<ResourceDraft> } => SerializedWrite, ResourceDraftPersisted;
-        /// Clears one local-only Resource draft idempotently.
         ClearResourceDraft { draft_id: DraftId } => SerializedWrite, ResourceDraftCleared;
-        /// Reads a bounded immutable revision history without loading canonical bundle bytes:
-        /// the published versions, and the unpublished attempts too (each marked) when
-        /// `include_unpublished` is set.
         ReadResourceRevisions {
             resource_id: ResourceId,
             limit: usize,
@@ -283,19 +243,12 @@ library_commands! {
             resource_id: ResourceId,
             revision_id: RevisionId,
         } => InteractiveRead, RevisionFiles;
-        /// Reads what one revision changed from the revision before it (its first parent), as
-        /// a bounded line diff per file (`revision_changes`). A first revision compares with
-        /// nothing, so every file is new.
         ReadRevisionChanges {
             resource_id: ResourceId,
             revision_id: RevisionId,
         } => InteractiveRead, RevisionChanges;
-        /// Reads a bounded activity summary and timeline for one Resource.
         ReadResourceActivity { request: ResourceActivityRequest } => InteractiveRead, ResourceActivity;
-        /// Reads the Usage page for one window: idle context per harness and every Resource's
-        /// verdict, classified by the engine from evidence storage reads in one pass.
         ReadUsageOverview { request: UsageOverviewRequest } => InteractiveRead, UsageOverview;
-        /// Builds a bounded Target artifact Files projection for one Resource/Target identity.
         ReadTargetArtifactPreview {
             resource_id: ResourceId,
             target_id: String,
@@ -304,9 +257,6 @@ library_commands! {
             offset: usize,
             limit: usize,
         } => InteractiveRead, TargetArtifactPreview;
-        /// Prepares a wire-compatible `InstallPlan` for one Resource/Target identity.
-        /// `targets` are the Targets the caller already discovered this step (a Resource
-        /// detail's), so planning does not discover them again; `None` discovers them.
         PrepareInstallPlan {
             resource_id: ResourceId,
             target_id: String,
@@ -314,53 +264,35 @@ library_commands! {
             precondition: Precondition,
             targets: Option<std::sync::Arc<[domain::installation::HarnessTarget]>>,
         } => InteractiveRead, TargetInstallPlan;
-        /// Reviews a compatible Instruction or Skill link group before writing either native path.
         PrepareLinkedInstallPlan {
             resource_id: ResourceId,
             owner_target_id: String,
             alias_target_id: String,
             precondition: Precondition,
         } => InteractiveRead, LinkedInstallGroupPlan;
-        /// Builds a read-only deletion preview for one Resource and all native artifacts.
         PrepareResourceDeletion {
             resource_id: ResourceId,
             precondition: Precondition,
         } => InteractiveRead, ResourceDeletionPlan;
-        /// Probes adapter-approved inert harness metadata and republishes the compact model.
         ProbeHarnessRuntime { harness: HarnessId } => Maintenance, Completed;
         /// Inspects one durable recovery operation without changing targets or receipts.
         InspectRecovery { operation_id: String } => InteractiveRead, RecoveryInspection;
-        /// Summarises what one Project's harness folders hold and whether it needs trust.
         ReadProjectTrust { project_id: String } => InteractiveRead, ProjectTrust;
-        /// Reads what installing from a source would do, for review: into `project_id`'s
-        /// Targets (a trusted Project), or user scope when it is `None`. Writes nothing.
         PreviewInstall { source: crate::install_preview::InstallSource, project_id: Option<String> } => InteractiveRead, InstallPreview;
-        /// Reads the files of one Resource that wait for the user's approval.
         ReadApprovalReview { resource_id: ResourceId } => InteractiveRead, ApprovalReview;
-        /// Reads every Resource whose current files wait for the user's approval: a script or
-        /// permissions question neither allowed nor declined at its current digest.
         ReadWaitingApprovals {} => InteractiveRead, WaitingApprovals;
-        /// Reads the one-time review of copies an older Kitling made by mistake: byte-equal
-        /// `<slug>-<n>` folders beside a Skill's own folder. Empty once the person decided.
         ReadNumberedCopies {} => InteractiveRead, NumberedCopies;
         /// Removes those copies (`remove`) or keeps them, and records the decision so the review
         /// never runs again.
         ResolveNumberedCopies { remove: bool } => SerializedWrite, NumberedCopiesResolved;
-        /// Reads upstream sources, or what installing or resolving a snapshot would do.
         ReadUpstream { query: crate::upstream::UpstreamQuery } => InteractiveRead, Upstream;
-        /// Records one update check, a skipped update, or a notification of a source: a
-        /// machine-local row outside authority, so it publishes nothing and wakes nothing.
         RecordUpdateCheck {
             source_id: domain::identifiers::UpstreamSourceId,
             write: crate::upstream::UpdateCheckWrite,
         } => SerializedWrite, UpdateCheckRecorded;
-        /// Follows or unfollows a marketplace, or records a read of a followed one: a
-        /// machine-local row outside authority, like an update check.
         RecordMarketplaceFollow {
             write: crate::marketplace_follow::MarketplaceFollowWrite,
         } => SerializedWrite, MarketplaceFollowRecorded;
-        /// Records that a Skill was published into a marketplace clone, replacing the row of the
-        /// same Skill and clone: a machine-local row outside authority, like a follow.
         RecordPublication {
             publication: Box<crate::publication::Publication>,
         } => SerializedWrite, PublicationRecorded;
@@ -370,190 +302,110 @@ library_commands! {
             resource_id: ResourceId,
             clone_path: std::path::PathBuf,
         } => SerializedWrite, PublicationRecorded;
-        /// Reads the latest eval runs, newest first, for one Resource or every Resource.
         ReadEvalRuns {
             resource_id: Option<ResourceId>,
             limit: usize,
         } => InteractiveRead, EvalRuns;
-        /// Reads each skill's newest trials per (delivered files, harness, case, trial number)
-        /// and its newest run, for the Evals overview.
         ReadEvalLatestResults {} => InteractiveRead, EvalLatestResults;
-        /// Reads one skill's newest trials per (delivered files, harness, case, trial number):
-        /// what a run's plan reuses (`crate::eval_reuse`).
         ReadEvalStoredResults {
             resource_id: ResourceId,
         } => InteractiveRead, EvalStoredResults;
-        /// Lists every skill for the Evals page, with their versions.
         ReadEvalSkills {} => InteractiveRead, EvalSkills;
-        /// Reads one Revision with its verified bytes, to deliver into a trial home.
         ReadEvalRevision {
             resource_id: ResourceId,
             revision_id: RevisionId,
         } => InteractiveRead, EvalRevision;
-        /// Reads a followed skill's waiting update: the source's files at its pin.
         ReadEvalIncoming { resource_id: ResourceId } => InteractiveRead, EvalIncoming;
-        /// Records the user's per-skill checks.
         SetEvalChecks {
             resource_id: ResourceId,
             checks: crate::eval_records::EvalChecks,
         } => SerializedWrite, EvalChecksRecorded;
-        /// Records a run as it starts (`running`), with the trials it plans.
         BeginEvalRun { begin: Box<crate::eval_records::EvalRunBegin> } => SerializedWrite, EvalRunBegun;
-        /// Records one finished trial of a running run with its arm and bounded transcript,
-        /// releasing the transcripts of that cell's older runs.
         RecordEvalTrial { trial: Box<crate::eval_records::EvalTrialWrite> } => SerializedWrite, EvalTrialRecorded;
-        /// Records how a running run ended; a run that recorded no trial is removed.
         FinishEvalRun { end: crate::eval_records::EvalRunEnd } => SerializedWrite, EvalRunEnded;
         /// Marks each of `runs` still `running` as `interrupted`: runs found running that no
         /// eval lane runs, cut short by a quit or crash. One that recorded no trial is removed.
         InterruptEvalRuns { runs: Vec<domain::eval_run::EvalRunId> } => SerializedWrite, EvalRunsInterrupted;
-        /// Deletes every eval result and transcript; the user's check choices stay.
         ClearEvalResults {} => SerializedWrite, EvalResultsCleared;
-        /// Reads what agent-started eval runs spent on one local day (`YYYY-MM-DD`), all agents
-        /// together.
         ReadAgentEvalSpend { day: String } => InteractiveRead, AgentEvalSpend;
-        /// Records one agent-started run's spend so far on one day, replacing what it recorded
-        /// before. Clearing eval results keeps it: it is what the budget counts.
         RecordAgentEvalSpend {
             entry: crate::eval_records::AgentEvalSpendEntry,
         } => SerializedWrite, AgentEvalSpendRecorded;
-        /// Reads every skill's measured trials (infrastructure failures left out), grouped by
-        /// harness, model and kind of trial: what run estimates are made from.
         ReadEvalTrialStats {} => InteractiveRead, EvalTrialStats;
-        /// Reads how many times each Resource was seen loaded in the 7 and the 30 days up to
-        /// `now_ms` (Unix milliseconds): the Evals picker's usage lines and suggestions.
         ReadRecentLoads { now_ms: i64 } => InteractiveRead, RecentLoads;
-        /// Reads the harness with the most top-level sessions started at or after `since_ms`
-        /// (Unix milliseconds): the harness Set up evals ticks first.
         ReadMostUsedHarness { since_ms: i64 } => InteractiveRead, MostUsedHarness;
-        /// Reads one trial's kept transcript, or `None` when the Library no longer keeps it.
         ReadEvalTranscript {
             trial: crate::eval_records::TrialAddress,
         } => InteractiveRead, EvalTranscript;
-        /// Applies one mutation against the caller's observed generation.
         Mutate { mutation: LibraryMutation } => SerializedWrite, Mutation;
     }
     results {
-        /// Work completed and the result belonged to the current generation.
         Completed { read_model: LibraryStatusReadModel } publishes read_model;
-        /// A read-only native-source reconciliation completed for the current generation.
         SourceRefresh {
             read_model: LibraryStatusReadModel,
             result: SourceRefreshResult,
         } publishes read_model;
-        /// A plugin observation completed; `changed` when Resources must reconcile again.
         PluginsObserved { changed: bool };
-        /// A plugin adoption run completed.
         PluginsAdopted { pass: crate::plugin_provision::PluginAdoptionPass };
-        /// A bounded harness activity scan completed for the current generation.
         ActivityObserved {
             read_model: LibraryStatusReadModel,
             events_recorded: usize,
             state_changed: bool,
             pending_sources: Vec<UsageSourceChange>,
         } publishes read_model;
-        /// A bounded resource page completed for the current generation.
         Page { page: ResourcePage } stamps page;
-        /// A bounded metadata-only identity scan completed.
         ResourceIds { resource_ids: Vec<ResourceId> };
-        /// A verified single-resource detail query completed for the current generation.
         Resource { detail: Box<ResourceDetail> };
-        /// A selector resolution completed for the current generation.
         ResourceResolution { resolution: ResourceResolution };
-        /// A local-only Resource draft read completed for the current generation.
         ResourceDraft { draft: Option<ResourceDraft> };
-        /// A bounded draft listing completed for the current generation.
         ResourceDrafts { drafts: Vec<ResourceDraft> };
-        /// A local-only Resource draft persist completed for the current generation.
         ResourceDraftPersisted { outcome: ResourceDraftWriteOutcome };
-        /// A local-only Resource draft clear completed for the current generation.
         ResourceDraftCleared { draft_id: DraftId, removed: bool };
-        /// A bounded immutable revision history completed for the current generation.
         Revisions { resource_id: ResourceId, revisions: Vec<ResourceRevision> };
-        /// A bounded revision content read completed for the current generation.
         RevisionFiles { files: RevisionFiles };
-        /// What one revision changed from the one before it, completed for the current
-        /// generation.
         RevisionChanges { changes: Box<crate::revision_changes::RevisionChanges> };
-        /// A detailed activity query completed for the current generation.
         ResourceActivity { activity: ResourceActivityReadModel };
-        /// A Usage overview completed for the current generation.
         UsageOverview { overview: Box<UsageOverview> };
-        /// A bounded Target artifact Files preview completed for the current generation.
         TargetArtifactPreview { preview: TargetArtifactPreview };
-        /// A wire-compatible Target `InstallPlan` completed for the current generation.
         TargetInstallPlan { plan: TargetInstallPlan };
-        /// A reviewed linked group completed for the current generation.
         LinkedInstallGroupPlan { plan: LinkedInstallGroupPlan };
-        /// A read-only deletion preview completed for the current generation.
         ResourceDeletionPlan { plan: ResourceDeletionPlan };
-        /// A bounded recovery evidence query completed for the current generation.
         RecoveryInspection { inspection: RecoveryInspection };
-        /// A Project trust summary completed for the current generation.
         ProjectTrust { summary: crate::project_trust::ProjectTrustSummary };
-        /// An install preview completed for the current generation.
         InstallPreview {
             preview: Box<Result<crate::install_preview::InstallPreview, crate::install_preview::InstallRefusal>>,
         };
-        /// The files of one Resource that wait for approval.
         ApprovalReview { review: Box<crate::install_preview::ApprovalReview> };
-        /// Every Resource whose files wait for approval, one entry each.
         WaitingApprovals { approvals: Box<crate::install_preview::WaitingApprovals> };
-        /// An upstream source read completed for the current generation.
         Upstream { answer: Box<crate::upstream::UpstreamAnswer> };
-        /// An update check row was written; nothing else changed.
         UpdateCheckRecorded { source_id: domain::identifiers::UpstreamSourceId };
-        /// A marketplace follow write was recorded.
         MarketplaceFollowRecorded {};
-        /// The copies an older Kitling made by mistake, for the one-time review.
         NumberedCopies { copies: Vec<crate::read_models::NumberedCopy> };
-        /// The one-time review of those copies was decided; `removed` copies left.
         NumberedCopiesResolved { removed: usize };
-        /// A publication was recorded or forgotten.
         PublicationRecorded {};
-        /// The skills the Evals page lists.
         EvalSkills { skills: Vec<crate::eval_records::EvalSkill> };
-        /// One Revision with its verified bytes.
         EvalRevision { revision: Box<crate::eval_records::EvalRevision> };
-        /// A followed skill's waiting update, when one waits.
         EvalIncoming { incoming: Option<Box<crate::eval_records::EvalIncoming>> };
-        /// The user's checks were recorded.
         EvalChecksRecorded {};
-        /// Eval runs, newest first.
         EvalRuns { runs: Vec<crate::eval_records::EvalRunRecord> };
-        /// Each skill's newest trials per cell, and its newest run.
         EvalLatestResults { results: crate::eval_records::LatestEvalResults };
-        /// One skill's newest trials per cell.
         EvalStoredResults { arms: Vec<crate::eval_records::LatestEvalArm> };
-        /// A run was recorded as running.
         EvalRunBegun { run_id: domain::eval_run::EvalRunId };
-        /// A trial was recorded.
         EvalTrialRecorded {};
-        /// A run's end was recorded.
         EvalRunEnded {};
-        /// Runs found still running were marked interrupted.
         EvalRunsInterrupted { interrupted: usize };
-        /// Eval results were cleared.
         EvalResultsCleared { removed: usize };
-        /// What agent-started eval runs spent on one day.
         AgentEvalSpend { spent: crate::eval_records::AgentEvalSpend };
-        /// An agent-started run's spend was recorded.
         AgentEvalSpendRecorded {};
-        /// Every skill's measured trials, grouped.
         EvalTrialStats { stats: crate::eval_estimate::TrialStats };
-        /// Each Resource's loads in the last 7 and 30 days; none for a Resource not loaded.
         RecentLoads {
             loads: std::collections::BTreeMap<
                 domain::identifiers::ResourceId,
                 crate::eval_overview::RecentLoads,
             >,
         };
-        /// The harness used most; ties go to the one with the latest session; `None` when
-        /// Usage recorded none.
         MostUsedHarness { harness: Option<domain::harness::HarnessId> };
-        /// One trial's transcript bytes, when kept.
         EvalTranscript { transcript: Option<Vec<u8>> };
-        /// A serialized mutation completed for the current generation.
         Mutation { read_model: LibraryStatusReadModel, outcome: MutationOutcome } publishes read_model;
     }
 }
@@ -567,18 +419,13 @@ impl OperationKind {
     }
 }
 
-/// Failure produced before the coordinator records the operation's terminal state.
 #[doc(hidden)]
 pub enum ExecutionError<E> {
     Backend(E),
-    /// The command's own input is out of bounds; the reason says how.
     Invalid(String),
     Unexpected,
 }
 
-/// Executes one command through the production Adapter's [`LibraryBackend`] capabilities.
-///
-/// This is the single dispatch point of the command table: one arm per [`LibraryCommand`].
 #[allow(clippy::too_many_lines)]
 fn execute_application<B: LibraryBackend>(
     backend: &mut B,
@@ -614,8 +461,8 @@ fn execute_application<B: LibraryBackend>(
             |pass| ExecutionResult::PluginsAdopted { pass },
         ),
         LibraryCommand::ObserveActivity { request, .. } => {
-            if request.validate().is_err() {
-                return Err(ExecutionError::Unexpected);
+            if let Err(error) = request.validate() {
+                return Err(ExecutionError::Invalid(error.to_string()));
             }
             checked(
                 backend.observe_activity(library, &request, operation),
@@ -730,7 +577,9 @@ fn execute_application<B: LibraryBackend>(
             ..
         } => {
             if !(1..=MAX_RESOURCE_REVISION_PAGE_SIZE).contains(&limit) {
-                return Err(ExecutionError::Unexpected);
+                return Err(ExecutionError::Invalid(format!(
+                    "revision page limit must be between 1 and {MAX_RESOURCE_REVISION_PAGE_SIZE}, not {limit}"
+                )));
             }
             completed(
                 backend.read_resource_revisions(
@@ -777,8 +626,8 @@ fn execute_application<B: LibraryBackend>(
             },
         ),
         LibraryCommand::ReadResourceActivity { request, .. } => {
-            if request.validate().is_err() {
-                return Err(ExecutionError::Unexpected);
+            if let Err(error) = request.validate() {
+                return Err(ExecutionError::Invalid(error.to_string()));
             }
             checked(
                 backend.read_resource_activity(library, &request, operation),
@@ -791,8 +640,8 @@ fn execute_application<B: LibraryBackend>(
             )
         }
         LibraryCommand::ReadUsageOverview { request, .. } => {
-            if request.validate().is_err() {
-                return Err(ExecutionError::Unexpected);
+            if let Err(error) = request.validate() {
+                return Err(ExecutionError::Invalid(error.to_string()));
             }
             completed(
                 backend.read_usage_evidence(library, &request, operation),
@@ -934,9 +783,10 @@ fn execute_application<B: LibraryBackend>(
             })
         }
         LibraryCommand::ResolveNumberedCopies { remove, .. } => {
-            // Removing or keeping the copies is the person's own decision.
             if !granted_by_user(operation) {
-                return Err(ExecutionError::Unexpected);
+                return Err(ExecutionError::Invalid(
+                    "only the app may resolve numbered copies".to_owned(),
+                ));
             }
             completed(
                 backend.resolve_numbered_copies(library, remove, operation),
@@ -968,9 +818,10 @@ fn execute_application<B: LibraryBackend>(
         LibraryCommand::RecordUpdateCheck {
             source_id, write, ..
         } => {
-            // Pausing, resuming, and skipping are the user's own decisions.
             if write.is_users_decision() && !granted_by_user(operation) {
-                return Err(ExecutionError::Unexpected);
+                return Err(ExecutionError::Invalid(
+                    "only the app may change source update preferences".to_owned(),
+                ));
             }
             completed(
                 backend.record_update_check(library, &source_id, &write, operation),
@@ -978,9 +829,10 @@ fn execute_application<B: LibraryBackend>(
             )
         }
         LibraryCommand::RecordMarketplaceFollow { write, .. } => {
-            // Following, unfollowing, and being shown a marketplace are the user's own choices.
             if write.is_users_decision() && !granted_by_user(operation) {
-                return Err(ExecutionError::Unexpected);
+                return Err(ExecutionError::Invalid(
+                    "only the app may change followed marketplaces".to_owned(),
+                ));
             }
             completed(
                 backend.record_marketplace_follow(library, &write, operation),
@@ -988,9 +840,10 @@ fn execute_application<B: LibraryBackend>(
             )
         }
         LibraryCommand::RecordPublication { publication, .. } => {
-            // Publishing is the user's own action, in the app.
             if !granted_by_user(operation) {
-                return Err(ExecutionError::Unexpected);
+                return Err(ExecutionError::Invalid(
+                    "only the app may record a publication".to_owned(),
+                ));
             }
             let write = crate::publication::PublicationWrite::Record(publication);
             completed(
@@ -1004,7 +857,9 @@ fn execute_application<B: LibraryBackend>(
             ..
         } => {
             if !granted_by_user(operation) {
-                return Err(ExecutionError::Unexpected);
+                return Err(ExecutionError::Invalid(
+                    "only the app may forget a publication".to_owned(),
+                ));
             }
             let write = crate::publication::PublicationWrite::Forget {
                 resource_id,
@@ -1158,7 +1013,9 @@ fn execute_application<B: LibraryBackend>(
                 _ => true,
             };
             if !executable {
-                return Err(ExecutionError::Unexpected);
+                return Err(ExecutionError::Invalid(
+                    "mutation is not executable for this input or actor".to_owned(),
+                ));
             }
             completed(
                 backend.mutate(library, &mutation, operation),
@@ -1174,8 +1031,6 @@ fn execute_application<B: LibraryBackend>(
     }
 }
 
-/// Whether a [`LibraryMutation::DeleteResources`] run can start: a bounded set of plans
-/// ([`resource_set_is_bounded`]), each executable.
 fn deletion_batch_is_executable(plans: &[crate::insights::deletion::ResourceDeletionPlan]) -> bool {
     resource_set_is_bounded(plans.iter().map(|plan| &plan.resource_id))
         && plans
@@ -1183,8 +1038,6 @@ fn deletion_batch_is_executable(plans: &[crate::insights::deletion::ResourceDele
             .all(crate::insights::deletion::ResourceDeletionPlan::is_executable)
 }
 
-/// Whether an action on several Resources names one to
-/// [`crate::mutations::MAX_RESOURCES_PER_ACTION`] of them, each once.
 fn resource_set_is_bounded<'id>(
     mut resource_ids: impl ExactSizeIterator<Item = &'id domain::identifiers::ResourceId>,
 ) -> bool {
@@ -1194,8 +1047,6 @@ fn resource_set_is_bounded<'id>(
         && resource_ids.all(|resource_id| seen.insert(resource_id))
 }
 
-/// Whether a trust grant or another decision only the user makes comes from the user: the
-/// in-process app. Logs and refuses any other actor.
 fn granted_by_user(operation: &crate::operation::OperationContext) -> bool {
     let app = operation.actor() == &crate::operation::Actor::app();
     if !app {
@@ -1212,14 +1063,8 @@ fn granted_by_user(operation: &crate::operation::OperationContext) -> bool {
 /// Production Adapters get this through [`LibraryBackend`]. Focused implementations can admit
 /// only the command families they support without implementing unrelated capabilities.
 pub trait LibraryCommandExecutor: Send {
-    /// The domain or persistence error returned by the Adapter.
     type Error: std::error::Error + Send + Sync + 'static;
 
-    /// Executes one already-admitted command.
-    ///
-    /// # Errors
-    ///
-    /// Returns the Adapter error or an unexpected-result contract failure.
     fn execute_library_command(
         &mut self,
         library: &LibraryId,

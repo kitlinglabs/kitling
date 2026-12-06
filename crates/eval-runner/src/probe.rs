@@ -15,19 +15,14 @@ use harnesses::trial::{Env, Next};
 
 use super::process::{self, Stdin};
 
-/// How long a harness may take to print its version.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A harness ready to run trials.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HarnessSetup {
     pub harness: HarnessId,
     pub spec: &'static HeadlessSpec,
-    /// The command found.
     pub command: PathBuf,
-    /// The version it reported, such as `2.1.330`.
     pub version: String,
-    /// The user's own configuration root, where a `link-file` login is linked from.
     pub user_configuration: Option<PathBuf>,
 }
 
@@ -54,11 +49,6 @@ pub enum ProbeError {
     VersionUnreadable { harness: HarnessId },
 }
 
-/// Probes `harness` with the app's environment (`env`).
-///
-/// # Errors
-///
-/// Returns why the harness can't run trials.
 pub fn probe(harness: HarnessId, env: Env<'_>) -> Result<HarnessSetup, ProbeError> {
     probe_within(harness, env, VERSION_TIMEOUT)
 }
@@ -123,20 +113,15 @@ fn probe_within(
     })
 }
 
-/// How long a harness may take to say whether it is signed in.
 const LOGIN_CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Whether a harness is signed in, by its own check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SignIn {
     SignedIn,
     SignedOut,
-    /// The harness has no check (`login_check_args` is empty), or the check couldn't run.
     Unknown,
 }
 
-/// Asks `setup`'s harness whether it is signed in (its spec's `login_check_args`, which exit 0
-/// when it is), with the app's `PATH` and `HOME`, as the probe does.
 #[must_use]
 pub fn signed_in(setup: &HarnessSetup, env: Env<'_>) -> SignIn {
     if setup.spec.login_check_args.is_empty() {
@@ -161,7 +146,6 @@ pub fn signed_in(setup: &HarnessSetup, env: Env<'_>) -> SignIn {
     }
 }
 
-/// The first `major.minor.patch` in a version banner.
 #[must_use]
 fn parse_version(text: &str) -> Option<String> {
     text.split(|character: char| !(character.is_ascii_digit() || character == '.'))

@@ -6,6 +6,7 @@ name = "Gemini CLI"
 install_url = "https://geminicli.com/docs/get-started/installation/"
 skills_only = true
 kinds = ["skill"]
+skill_command = "/{slug}"
 
 [roots.config]
 default = ["~/.gemini"]

@@ -86,7 +86,15 @@ cargo check --manifest-path patches/gpui-component/gpui-component/Cargo.toml --a
    cargo tree -d | grep -E '^gpui'
    ```
 
-5. Update [PATCHED.md](./PATCHED.md), run the vendored tests (below), the workspace checks from
+5. Refresh the agent guides from the new revision, then check
+   `.claude/skills/kitling-gpui/references/kitling-mapping.md` against the new tag (renamed
+   `gpui_kit::` paths, new test helpers, hooks this patch no longer needs):
+
+   ```sh
+   .claude/skills/kitling-gpui/scripts/sync-upstream.sh
+   ```
+
+6. Update [PATCHED.md](./PATCHED.md), run the vendored tests (below), the workspace checks from
    CI, and open the app to check the sidebar, settings, menus, and focus rings.
 
 ## Run the vendored tests

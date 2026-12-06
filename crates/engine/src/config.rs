@@ -23,11 +23,6 @@ pub struct CoordinatorConfig {
 }
 
 impl CoordinatorConfig {
-    /// Creates settings with a bounded lane-job count and the default direct budget.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ConfigError`] when the limit is zero.
     pub const fn new(max_admitted_jobs: usize) -> Result<Self, ConfigError> {
         if max_admitted_jobs == 0 {
             return Err(ConfigError::ZeroMaxAdmittedJobs);
@@ -39,8 +34,6 @@ impl CoordinatorConfig {
         })
     }
 
-    /// Admits at most `max_jobs` direct jobs at once; a direct job that finds them all taken
-    /// waits up to `wait` for one to finish before it is refused as at capacity.
     #[must_use]
     pub const fn with_direct_admission(self, max_jobs: NonZeroUsize, wait: Duration) -> Self {
         Self {
@@ -50,20 +43,16 @@ impl CoordinatorConfig {
         }
     }
 
-    /// Returns the maximum number of admitted lane jobs, including jobs waiting for mutation
-    /// order.
     #[must_use]
     pub const fn max_admitted_jobs(self) -> usize {
         self.max_admitted_jobs
     }
 
-    /// Returns the maximum number of admitted direct jobs.
     #[must_use]
     pub const fn max_direct_jobs(self) -> usize {
         self.max_direct_jobs.get()
     }
 
-    /// Returns how long a direct job waits for a slot before it is refused.
     #[must_use]
     pub const fn direct_admission_wait(self) -> Duration {
         self.direct_admission_wait
@@ -80,7 +69,6 @@ impl Default for CoordinatorConfig {
     }
 }
 
-/// Invalid coordinator settings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ConfigError {
     /// At least one job must be admitted.

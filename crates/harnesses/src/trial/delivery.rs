@@ -1,4 +1,4 @@
-//! Delivers one Revision into a trial's temporary home (docs/evals-plan.md, One trial).
+//! Delivers one Revision into a trial's temporary home.
 //!
 //! The trial uses the normal delivery code: the harness's user Target below the trial home, the
 //! same render and transactional apply as a real install, and Kitling's plugin folder where the
@@ -23,24 +23,14 @@ use crate::spec::PRIMARY_ROOT;
 use crate::spec::registry::HarnessRegistry;
 use crate::spec::resolve::resolve_root;
 
-/// The install time a trial's delivery records: the trial home is deleted with the trial, so
-/// no real time is kept.
 const TRIAL_INSTALLED_AT: &str = "1970-01-01T00:00:00.000Z";
 
-/// Where a skill landed in a trial home.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrialDelivery {
-    /// The delivered skill folder.
     pub skill: SkillUnderTest,
-    /// Kitling's plugin folder in the trial home, for a harness that loads skills from one.
     pub plugin_folder: Option<PathBuf>,
 }
 
-/// The harness's user configuration root below `home` (`<home>/.claude`, `<home>/.codex`).
-///
-/// # Errors
-///
-/// Returns an error when the spec's primary root doesn't resolve below `home`.
 pub fn configuration_root(home: &Path, harness: HarnessId) -> Result<PathBuf> {
     let environment = HarnessEnvironment::for_home(home);
     let spec = crate::spec::spec(harness);
@@ -68,12 +58,6 @@ pub fn user_configuration_root(harness: HarnessId, env: Env<'_>) -> Option<PathB
     resolved.map(|root| root.path)
 }
 
-/// Delivers `resource` (a Skill) with `bundle` into `home` for `harness`.
-///
-/// # Errors
-///
-/// Returns an error when the harness doesn't take Skills, has no user Target, or the render or
-/// apply fails.
 pub fn deliver_skill(
     home: &Path,
     harness: HarnessId,

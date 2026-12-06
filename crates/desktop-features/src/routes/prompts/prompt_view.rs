@@ -30,8 +30,6 @@ use desktop_app::query_state::QueryLoadState;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_ui::primitives::window_drag::WindowDrag;
 
-/// The key context of the focused prompt list, which binds list navigation to the shared
-/// selection actions.
 pub(crate) const PROMPT_LIST_CONTEXT: &str = "PromptList";
 
 /// The key context of the open prompt's editor, which binds Escape to leaving it.
@@ -39,54 +37,37 @@ pub(crate) const PROMPT_EDITOR_CONTEXT: &str = "PromptEditor";
 
 const PROMPT_PAGE_SIZE: usize = 128;
 
-/// How save messages name a prompt.
 const PROMPT_NOUN: AuthoredNoun = AuthoredNoun {
     item: "prompt",
     access: "Prompt",
 };
 
-/// A row's Copy could not read its prompt, or the read stayed busy past every quiet retry.
 pub(crate) const PROMPT_COPY_FAILED: &str = "Couldn’t copy this prompt.";
 
-/// Claude Code's slash command for the saved prompt with `slug`, an MCP prompt of Kitling's.
-pub(crate) fn prompt_command(slug: &str) -> String {
-    format!("/mcp__kitling__{slug}")
-}
-
-/// The plain words that use the saved prompt named `name` in any harness connected to Kitling.
 pub(crate) fn prompt_words(name: &str) -> String {
     format!("Use my Kitling prompt ‘{name}’")
 }
 
-/// A change the Prompts page made on its own that the shell follows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PromptViewEvent {
-    /// The page changed which prompt it has open without a navigation: one deleted elsewhere
-    /// (another window, an agent) closed, or the first listed opened beside an empty editor.
-    /// The shell rewrites the current history entry to name what the page shows.
     OpenChanged,
-    /// The person asked for Settings → Agent access to connect a harness.
     OpenAgentAccess,
 }
 
-/// What the editor side of the Prompts page shows.
 #[derive(Debug, Default)]
 enum PromptPane {
-    /// Nothing is open.
     #[default]
     Empty,
-    /// A prompt was chosen and its content has not arrived yet.
     Loading(PromptLoad),
-    /// The chosen prompt could not be read; choosing it again reads it again.
-    LoadFailed { id: PromptId },
-    /// A new draft or a loaded prompt is in the editor; the authoring session holds which.
+    LoadFailed {
+        id: PromptId,
+    },
     Editing(PromptEdit),
 }
 
 #[derive(Debug)]
 struct PromptLoad {
     id: PromptId,
-    /// Put the cursor in the content once this prompt arrives.
     focus_content: bool,
 }
 
@@ -103,7 +84,6 @@ impl PromptPane {
         })
     }
 
-    /// The prompt being read or whose read failed.
     const fn chosen_id(&self) -> Option<&PromptId> {
         match self {
             Self::Loading(load) => Some(&load.id),
@@ -116,18 +96,15 @@ impl PromptPane {
         matches!(self, Self::Loading(load) if load.id == *id)
     }
 
-    /// A prompt arrived in the editor: whether its own load asked for the cursor in the content.
     fn arrive(&mut self, id: &PromptId) -> bool {
         let previous = std::mem::replace(self, Self::Editing(PromptEdit::default()));
         matches!(previous, Self::Loading(load) if load.id == *id && load.focus_content)
     }
 
-    /// The read of `id` failed.
     fn fail(&mut self, id: PromptId) {
         *self = Self::LoadFailed { id };
     }
 
-    /// Puts the cursor in the content once the loading prompt arrives.
     const fn focus_content_on_arrival(&mut self) {
         if let Self::Loading(load) = self {
             load.focus_content = true;
@@ -174,10 +151,8 @@ pub struct PromptView {
     title: Entity<InputState>,
     description: Entity<InputState>,
     body: Entity<TextareaState>,
-    /// The widths of the list and editor columns, which the user can drag.
     panel_sizes: Entity<gpui_component::resizable::ResizableState>,
     list_scroll: UniformListScrollHandle,
-    /// Lets the toolbar row, which takes the window titlebar's place, drag the window.
     pub(super) window_drag: WindowDrag,
     list_focus_handle: FocusHandle,
     list_focus_index: Option<usize>,
@@ -185,26 +160,18 @@ pub struct PromptView {
     /// Row names, projected once per accepted page rather than every frame.
     prompt_rows: Vec<SharedString>,
     pane: PromptPane,
-    /// Side by side, or one pane at a time in a narrow window; the shell sets it.
     pane_layout: PaneLayout,
-    /// The pane a one-pane layout shows.
     stacked_pane: StackedPane,
     authoring: PromptAuthoringSession,
-    /// Editor and mutation messages; the prompt collection keeps its own load error, and a
-    /// failed read keeps its own in the pane.
     error: Option<SharedString>,
     save_task: Option<Task<()>>,
-    /// The prompt copied from its row, whose content has not arrived yet.
     pending_copy: Option<PromptId>,
-    /// The quiet retries of the chosen prompt's read and of a row Copy's read, each while
-    /// the Library answers busy.
     detail_busy: BusyRetry,
     copy_busy: BusyRetry,
-    /// The editor's Copy button shows a check until this timer clears it.
     copied_reset: Option<Task<()>>,
-    /// Whether any AI harness is connected to Kitling, once read; the open prompt links to
-    /// Agent access while none is.
     harness_connected: Option<bool>,
+    /// The harnesses the page shows this prompt's command for.
+    prompt_clients: Vec<desktop_app::agent_setup::McpClient>,
     harness_read: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -212,8 +179,6 @@ pub struct PromptView {
 impl EventEmitter<PromptViewEvent> for PromptView {}
 
 impl PromptView {
-    /// Applies a query the Library published: the prompt collection, the prompt open in the
-    /// editor, or a prompt waiting to be copied.
     fn receive_prompt_query(
         &mut self,
         key: &LibraryQueryKey,
@@ -283,10 +248,6 @@ impl PromptView {
         }
     }
 
-    /// Builds the view and its inputs over the window's Library session. The shell builds it on
-    /// the first visit to Prompts, often after the Library attached, so it starts from the
-    /// session's current data root and request handle; later changes arrive as
-    /// [`LibrarySessionEvent`]s.
     pub(crate) fn new(
         library: &Entity<LibrarySessionController>,
         window: &mut Window,
@@ -375,6 +336,7 @@ impl PromptView {
             copy_busy: BusyRetry::default(),
             copied_reset: None,
             harness_connected: None,
+            prompt_clients: crate::features::agent_facts::prompt_clients(None),
             harness_read: None,
             _subscriptions: vec![
                 library_subscription,
@@ -396,7 +358,6 @@ impl PromptView {
         )
     }
 
-    /// The prompt chosen in the list: the one loading, failed, or open in the editor.
     fn selected_prompt_id(&self) -> Option<&PromptId> {
         self.pane.chosen_id().or_else(|| {
             self.pane
@@ -406,9 +367,6 @@ impl PromptView {
         })
     }
 
-    /// Restores a history entry. An editor holding unsaved edits or a save keeps them and the
-    /// prompt it has open: Back and Forward keep a draft and leave, and the shell records what
-    /// the view kept.
     pub(crate) fn restore_navigation_state(
         &mut self,
         query: &str,
@@ -446,19 +404,18 @@ impl PromptView {
         cx.notify();
     }
 
-    /// Reads again whether any AI harness is connected to Kitling, off the main thread.
     pub(crate) fn refresh_harness_connection(&mut self, cx: &Context<Self>) {
         let read = crate::features::agent_facts::read_facts(cx);
         self.harness_read = Some(cx.spawn(async move |view, cx| {
             let facts = read.await;
             let _ = view.update(cx, |view, cx| {
                 view.harness_connected = Some(facts.any_connected());
+                view.prompt_clients = crate::features::agent_facts::prompt_clients(Some(&facts));
                 cx.notify();
             });
         }));
     }
 
-    /// Asks the shell for Settings → Agent access.
     pub(super) fn open_agent_access(cx: &mut Context<Self>) {
         cx.emit(PromptViewEvent::OpenAgentAccess);
     }
@@ -481,7 +438,6 @@ impl PromptView {
         self.prompts_changed(update, cx);
     }
 
-    /// Reads the prompt whose read failed again: the pane's Try again.
     pub(super) fn retry_failed_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let PromptPane::LoadFailed { id, .. } = &self.pane {
             let id = id.clone();
@@ -489,14 +445,11 @@ impl PromptView {
         }
     }
 
-    /// Asks again for the prompts whose read failed: the error's Try again.
     pub(super) fn retry_prompts(&mut self, cx: &mut Context<Self>) {
         let update = self.prompts.retry();
         self.prompts_changed(update, cx);
     }
 
-    /// Re-derives the rows and the active row from the prompts a paging call accepted, and
-    /// waits out a busy Library before asking again.
     fn prompts_changed(&mut self, update: PageUpdate, cx: &mut Context<Self>) {
         self.prompts
             .follow_busy_retry(update, cx, |view| &mut view.prompts, Self::prompts_changed);
@@ -511,12 +464,10 @@ impl PromptView {
         }
     }
 
-    /// Whether the open prompt is saving, being deleted, or has unsaved edits.
     fn holds_edits(&self) -> bool {
         self.is_busy() || self.authoring.is_dirty()
     }
 
-    /// Refuses to replace the open prompt while it is saving or has unsaved edits, and says why.
     fn block_for_pending_edits(&mut self, cx: &mut Context<Self>) -> bool {
         let message = if self.is_busy() {
             "Wait for this prompt to finish saving."
@@ -530,13 +481,11 @@ impl PromptView {
         true
     }
 
-    /// Whether the editor pane shows a prompt draft.
     #[cfg(test)]
     pub(crate) const fn is_editing(&self) -> bool {
         self.pane.is_editing()
     }
 
-    /// Opens a blank draft in the editor with the name field focused.
     pub(crate) fn new_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A refused draft leaves the open prompt, and the reason, in view.
         self.stacked_pane = StackedPane::Detail;
@@ -577,9 +526,6 @@ impl PromptView {
         }
     }
 
-    /// Follows the Library session's request handle. A save or delete in flight still answers
-    /// after a re-open, and only its answer says what happened; a switch already dropped it in
-    /// [`Self::set_data_root`].
     fn reconnect_prompts(
         &mut self,
         request_handle: Option<LibraryRequestHandle>,
@@ -604,16 +550,12 @@ impl PromptView {
         cx.notify();
     }
 
-    /// Asks for `id`'s detail for the pane to take when it answers, waiting out a queue that
-    /// refuses it.
     fn request_detail(&mut self, id: &PromptId, handle: &LibraryRequestHandle, cx: &Context<Self>) {
         if !handle.request_prompt_detail(id) {
             self.detail_busy(id, cx);
         }
     }
 
-    /// The Library was busy for the chosen prompt `id`: it is asked again after the next pause
-    /// of the backoff, the pane unchanged; past the last, the read failed.
     fn detail_busy(&mut self, id: &PromptId, cx: &Context<Self>) {
         let retry = id.clone();
         let retried = self.detail_busy.schedule(cx, move |view, cx| {
@@ -630,14 +572,11 @@ impl PromptView {
         }
     }
 
-    /// The chosen prompt `id` could not be read: the pane says so, with Try again.
     fn fail_detail(&mut self, id: PromptId) {
         self.authoring.close();
         self.pane.fail(id);
     }
 
-    /// A row Copy's read was answered busy, or refused: asked again after the next pause of
-    /// the backoff while the copy waits; past the last, the copy failed.
     fn copy_busy_or_fail(&mut self, cx: &mut Context<Self>) {
         if self.pending_copy.is_none() {
             return;
@@ -660,21 +599,18 @@ impl PromptView {
         }
     }
 
-    /// A row Copy's read failed: the copy ends, so no later read copies unasked, and says so.
     fn fail_copy(&mut self, cx: &mut Context<Self>) {
         self.pending_copy = None;
         self.error = Some(PROMPT_COPY_FAILED.into());
         cx.notify();
     }
 
-    /// Whether `id` is the prompt being read or open in the editor.
     fn shows_prompt(&self, id: &PromptId) -> bool {
         self.pane.is_loading(id)
             || (self.pane.is_editing()
                 && self.authoring.baseline().map(|prompt| &prompt.id) == Some(id))
     }
 
-    /// Opens a prompt in the editor, and in a one-pane layout shows the editor.
     pub(crate) fn edit_prompt(
         &mut self,
         id: &PromptId,
@@ -686,7 +622,6 @@ impl PromptView {
         cx.notify();
     }
 
-    /// Opens a prompt in the editor, straight from the cache when that copy is current.
     fn show_prompt(&mut self, id: &PromptId, window: &mut Window, cx: &mut Context<Self>) {
         if self.shows_prompt(id) {
             return;
@@ -694,7 +629,6 @@ impl PromptView {
         self.open_prompt(id, window, cx);
     }
 
-    /// Reads `id` into the editor.
     fn open_prompt(&mut self, id: &PromptId, window: &mut Window, cx: &mut Context<Self>) {
         if self.block_for_pending_edits(cx) {
             return;
@@ -724,7 +658,6 @@ impl PromptView {
         cx.notify();
     }
 
-    /// Copies a prompt's saved content from its row, loading it first when it is not cached.
     fn copy_prompt(&mut self, id: &PromptId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(request_handle) = self.prompts.request_handle().cloned() else {
             return;
@@ -921,8 +854,6 @@ impl PromptView {
         self.show_list(window, cx);
     }
 
-    /// Cancel: throws away unsaved edits without asking, as the Resource editor's Cancel does. A
-    /// loaded prompt returns to its saved text, and a new draft closes.
     pub(super) fn cancel_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_busy() || !self.authoring.is_dirty() {
             return;
@@ -949,7 +880,6 @@ impl PromptView {
         .detach();
     }
 
-    /// Throws away unsaved edits: returns the editor to the saved prompt, or closes a new draft.
     fn discard_confirmed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_busy() {
             return;
@@ -1028,8 +958,6 @@ impl PromptView {
         }
     }
 
-    /// Opens a prompt chosen from the list and puts the cursor in its content, now or once it
-    /// has loaded.
     fn choose_prompt(&mut self, id: &PromptId, window: &mut Window, cx: &mut Context<Self>) {
         self.edit_prompt(id, window, cx);
         if self.selected_prompt_id() != Some(id) {
@@ -1051,11 +979,8 @@ impl PromptView {
     }
 }
 
-/// How long the editor's Copy button shows its check.
 const COPIED_CHECK_DURATION: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Copies a prompt chosen in the list. The row's hover button may be gone, and the context menu
-/// has none, by the time the copy lands, so a notification names what was copied.
 fn copy_prompt_from_list(prompt: &Prompt, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt.content.clone()));
     window.push_notification(
@@ -1065,8 +990,6 @@ fn copy_prompt_from_list(prompt: &Prompt, window: &mut Window, cx: &mut App) {
 }
 
 impl PromptView {
-    /// Copies the open prompt's content. The Copy button confirms in place with a check, as
-    /// copy buttons in Settings do, so no notification is shown.
     fn copy_open_prompt(&mut self, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
             self.body.read(cx).value().to_string(),
@@ -1087,7 +1010,6 @@ impl PromptView {
 }
 
 impl PromptView {
-    /// Follows the shell's layout for the content column.
     pub(crate) fn set_pane_layout(&mut self, layout: PaneLayout, cx: &mut Context<Self>) {
         if self.pane_layout != layout {
             self.pane_layout = layout;
@@ -1095,8 +1017,6 @@ impl PromptView {
         }
     }
 
-    /// A one-pane layout's back control: shows the list with the open prompt kept, and puts
-    /// keyboard focus in the list.
     fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stacked_pane = StackedPane::List;
         self.list_focus_handle.focus(window, cx);
@@ -1105,7 +1025,6 @@ impl PromptView {
 }
 
 impl PromptView {
-    /// Moves the active row and keeps it scrolled into view.
     fn move_list_focus(&mut self, movement: ListMove, cx: &mut Context<Self>) {
         let count = self.prompts.entries().len();
         move_list_focus(
@@ -1129,7 +1048,6 @@ impl PromptView {
         self.choose_prompt(&id, window, cx);
     }
 
-    /// Re-projects row text after the loaded prompts change.
     fn project_prompt_rows(&mut self) {
         self.prompt_rows = self
             .prompts

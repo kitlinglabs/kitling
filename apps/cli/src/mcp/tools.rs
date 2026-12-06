@@ -12,17 +12,12 @@
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
-/// The page size `search` uses when the call names none.
 pub const DEFAULT_PAGE: usize = 20;
 
-/// The largest page `search` returns; a larger `limit` is cut to it.
 pub const MAX_PAGE: usize = 100;
 
-/// How long `eval_status` waits for a run to end when the call names no `wait_seconds`: under
-/// the request timeouts MCP clients use.
 pub const DEFAULT_EVAL_WAIT: u32 = 30;
 
-/// Every kind `search`, `get`, `save` and `delete` take, in the order a search merges them.
 pub const KINDS: [&str; 6] = [
     "skill",
     "agent",
@@ -32,13 +27,10 @@ pub const KINDS: [&str; 6] = [
     "context",
 ];
 
-/// The kinds that install into a harness: Resources.
 pub const RESOURCE_KINDS: [&str; 4] = ["skill", "agent", "command", "instruction"];
 
-/// The tool list, built once: `tools/list` returns it and `tools/call` checks names against it.
 pub static TOOLS: LazyLock<Vec<Value>> = LazyLock::new(tools);
 
-/// The tool named `name`, if there is one.
 pub fn find(name: &str) -> Option<&'static Value> {
     TOOLS
         .iter()
@@ -106,24 +98,16 @@ pub fn operations(tool: &str) -> &'static [&'static str] {
     }
 }
 
-/// What a tool does to the Library, which decides its annotations.
 #[derive(Clone, Copy)]
 enum Effect {
-    /// Changes nothing.
     Read,
     /// Creates or changes content. Not idempotent as a tool: only a call with `if_match` or
     /// `idempotency_key` is, which a static hint cannot say.
     Save,
-    /// Installs: repeating it leaves the same copy in place.
     Install,
-    /// Publishes an attempt: publishing the published version again changes nothing.
     Publish,
-    /// Deletes: what it removes is gone, and a repeat finds nothing more to remove.
     Remove,
-    /// Starts the user's harness CLIs, which reach their model providers and spend the user's
-    /// tokens: running evals and drafting cases.
     Spend,
-    /// Stops a run: what it would have tested is lost, and stopping again does nothing.
     Stop,
 }
 
@@ -191,13 +175,10 @@ fn response_format() -> Value {
     })
 }
 
-/// The JSON type of one output property.
 fn of(kind: &str) -> Value {
     json!({ "type": kind })
 }
 
-/// A task case's `fixtures`: `[{path, content}]`, as `eval_cases_draft` drafts them and
-/// `eval_suite_save` takes them.
 fn fixtures(description: &str) -> Value {
     json!({
         "type": "array",
@@ -218,7 +199,6 @@ fn fixtures(description: &str) -> Value {
     })
 }
 
-/// A task case's `checks`: `{kind: file_exists, path}` or `{kind: files_match, pattern}`.
 fn file_checks(description: &str) -> Value {
     json!({
         "type": "array",
@@ -252,8 +232,6 @@ fn file_checks(description: &str) -> Value {
     })
 }
 
-/// `waiting_for_you`: what the reply left for the user to decide in Kitling, each entry with a
-/// link that opens it there when the app has a place for it.
 fn waiting_for_you() -> Value {
     json!({
         "type": "array",
@@ -275,8 +253,6 @@ fn waiting_for_you() -> Value {
     })
 }
 
-/// An `outputSchema`: the success shape (its main properties, `required` naming what every
-/// success carries) or a failure, `{ error: { code, message } }`.
 fn output(required: &[&str], properties: &[(&str, Value)]) -> Value {
     let mut fields: Map<String, Value> = properties
         .iter()
@@ -297,7 +273,6 @@ fn output(required: &[&str], properties: &[(&str, Value)]) -> Value {
     })
 }
 
-/// `status`'s `agent_evals`: the eval settings, the budget, and today's spend.
 fn agent_evals() -> Value {
     let spend = json!({
         "type": "object",
@@ -324,7 +299,6 @@ fn agent_evals() -> Value {
     })
 }
 
-/// One tool's definition.
 struct Tool<'a> {
     name: &'a str,
     title: &'a str,
@@ -358,8 +332,6 @@ impl Tool<'_> {
     }
 }
 
-/// The fields `save` takes for each kind, beside `kind`, `slug_or_id`, `if_match`,
-/// `idempotency_key` and `from_path`.
 pub fn save_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "prompt" => &["name", "description", "content", "content_format"],
@@ -416,7 +388,6 @@ const SAVE_DESCRIPTION: &str = "Create or change one item in the user's Kitling 
     a skill, agent or command loading without deleting it, pass slug_or_id and off true; off \
     false turns it on again. An instruction can't be turned off.";
 
-/// Every tool, in a fixed order.
 #[allow(clippy::too_many_lines)] // A flat table of tools reads best in one place.
 fn tools() -> Vec<Value> {
     let page_size = json!({
@@ -1222,9 +1193,6 @@ mod tests {
     use protocol::request::Request;
     use serde_json::{Map, Value};
 
-    /// Every tool sends at least one operation, and each operation it may send is a real
-    /// `kitling.cli/1` operation. (`calls::send` refuses, in debug builds, an operation a tool
-    /// does not list here, so the CLI tests that call every tool hold the mapping to what runs.)
     #[test]
     fn every_tool_maps_to_protocol_operations() {
         for tool in TOOLS.iter() {
@@ -1241,8 +1209,6 @@ mod tests {
         }
     }
 
-    /// The consolidated surface: eight tools for the Library and eight for the eval loop, none
-    /// of the per-operation ones they replaced.
     #[test]
     fn the_tool_list_is_the_consolidated_tools_and_the_eval_loop() {
         let names: Vec<&str> = TOOLS
@@ -1272,9 +1238,6 @@ mod tests {
         );
     }
 
-    /// Discovery is app-only (sources plan, Phase 9): no MCP tool and no command searches
-    /// anything outside the Library, so an agent can neither start a remote search nor read
-    /// third-party text through Kitling.
     #[test]
     fn no_tool_or_command_discovers_outside_the_library() {
         use clap::Parser as _;
@@ -1313,7 +1276,6 @@ mod tests {
         );
     }
 
-    /// A page holds at least one entry and at most the maximum; skipping none is allowed.
     #[test]
     fn every_limit_is_between_one_and_the_maximum_and_every_offset_at_least_zero() {
         for tool in TOOLS.iter() {
@@ -1389,8 +1351,6 @@ mod tests {
         }
     }
 
-    /// Every reply that can leave something for the user says what each entry is and that its
-    /// `url` is a link for the user to open the decision in Kitling.
     #[test]
     fn waiting_for_you_entries_offer_the_user_a_link_into_kitling() {
         let mut described = 0;
@@ -1417,8 +1377,6 @@ mod tests {
         assert_eq!(described, 4, "save, publish, eval_run and eval_suite_save");
     }
 
-    /// Every tool name meets the MCP 2025-11-25 rule (1 to 128 characters of ASCII letters,
-    /// digits, `_`, `-` and `.`) and names one tool.
     #[test]
     fn every_tool_name_meets_the_mcp_naming_rule() {
         let mut seen = std::collections::BTreeSet::new();
@@ -1532,8 +1490,6 @@ mod tests {
         }
     }
 
-    /// Parameter names say what they hold: an item is always `slug_or_id`, never `id`,
-    /// `selector`, `prompt` or `context`.
     #[test]
     fn items_are_named_by_slug_or_id() {
         for tool in TOOLS.iter() {

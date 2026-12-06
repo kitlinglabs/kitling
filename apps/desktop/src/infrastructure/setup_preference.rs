@@ -13,7 +13,6 @@ use std::os::unix::fs::PermissionsExt;
 const LAUNCH_AGENT_LABEL: &str = "ai.kitling.desktop";
 const LAUNCH_AGENT_FILE_NAME: &str = "ai.kitling.desktop.plist";
 const LAUNCH_AGENT_EXECUTABLE_NAME: &str = "Kitling";
-/// Marks a launch the `LaunchAgent` started at login, which stays in the menu bar.
 pub(crate) const LAUNCHED_AT_LOGIN_ARG: &str = "--launched-at-login";
 
 /// The `LaunchAgent` is the only lifecycle artifact `Kitling` owns outside its
@@ -39,10 +38,6 @@ fn launch_agent_contents(executable: &Path) -> io::Result<String> {
     ))
 }
 
-/// Reconciles the user-owned `LaunchAgent` without invoking launchctl or any external harness.
-///
-/// Enabling atomically replaces only `Kitling`'s own regular plist. Disabling removes that plist,
-/// but refuses to follow or delete symlinks. A missing plist is already-clean state.
 fn reconcile_launch_agent(enabled: bool, home: &Path, executable: &Path) -> io::Result<()> {
     let path = launch_agent_path_for_home(home);
     if !enabled {

@@ -10,12 +10,9 @@ use gpui::{AppContext as _, Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use std::collections::BTreeSet;
 
-/// What a failed Follow or Unfollow says.
 pub(crate) const COULDNT_FOLLOW: &str = "Couldn't change following. Try again.";
 
 impl LibrarySessionController {
-    /// Reads the follow state of the marketplace Discover shows, once per marketplace shown,
-    /// and records its new plugins as seen (the page keeps marking them New while it is open).
     pub(crate) fn read_marketplace_follow(&self, cx: &mut Context<Self>) {
         let Some(library) = self.library_id() else {
             return;
@@ -84,7 +81,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Follows the marketplace Discover shows, counting its plugins as seen, or unfollows it.
     pub(crate) fn toggle_marketplace_follow(&self, window: &Window, cx: &mut Context<Self>) {
         let Some(library) = self.library_id() else {
             return;
@@ -144,8 +140,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Records `write` off the foreground; a failure is only logged (seen plugins are offered
-    /// again, which is harmless).
     fn record_follow(&self, write: MarketplaceFollowWrite, cx: &Context<Self>) {
         let Some(library) = self.library_id() else {
             return;

@@ -21,43 +21,31 @@ use domain::{
 use crate::ports::{HarnessTargetGateway, LibraryRepository};
 use domain::identifiers::ResourceId;
 
-/// Maximum number of Target artifact files returned in one preview page.
 pub const TARGET_PREVIEW_PAGE_SIZE: usize = 12;
-/// Maximum bytes retained from one UTF-8 Target artifact file preview.
 pub const TARGET_PREVIEW_FILE_BYTES: usize = 4 * 1024;
-/// Maximum UTF-8 preview bytes retained across one response.
 pub const TARGET_PREVIEW_TOTAL_BYTES: usize = 32 * 1024;
 /// Maximum changes accepted in an `InstallPlan` delivered to GPUI.
 ///
 /// A replacement can contain one removal and one creation for every file in the bounded 1,000-file
 /// canonical bundle, plus adapter-generated supplemental files.
 pub const TARGET_PLAN_CHANGE_LIMIT: usize = 2_048;
-/// Maximum text retained from one `InstallPlan` change description.
 pub const TARGET_PLAN_PREVIEW_BYTES: usize = 4 * 1024;
 
-/// A stable, path-aware Target identity safe for a read model.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct TargetIdentity {
-    /// Stable Target identity.
     pub id: TargetId,
-    /// Harness owning this Target.
     pub harness: HarnessId,
-    /// Scope label supplied by the domain Target.
     pub scope: domain::resource::Scope,
-    /// Customer-facing Target label.
     pub label: String,
-    /// Target root used for the generated Target artifact.
     pub root_path: String,
 }
 
-/// Whether the requested target artifact currently exists at its logical harness path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetPresence {
     Missing,
     Present,
 }
 
-/// The physical representation observed at the target artifact path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetRepresentation {
     Planned,
@@ -85,80 +73,46 @@ impl TargetIdentity {
     }
 }
 
-/// One bounded file projection of a Target artifact.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetArtifactPreviewFile {
-    /// Resource-relative path in the observed or generated artifact.
     pub relative_path: String,
-    /// Path written below the Target artifact root.
     pub target_relative_path: String,
-    /// UTF-8 preview when the file is textual and within the bounded projection.
     pub preview: Option<String>,
-    /// Whether the preview was truncated by a byte bound.
     pub preview_truncated: bool,
-    /// Full observed/generated file size, without exposing full bytes.
     pub size: u64,
-    /// Adapter-provided media type.
     pub media_type: String,
-    /// Executable bit preserved by the Harness Adapter.
     pub executable: bool,
-    /// Whether this is the primary entrypoint projection.
     pub primary: bool,
 }
 
 /// A bounded, read-only Target artifact projection for GPUI.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetArtifactPreview {
-    /// Resource identity represented by the preview.
     pub resource_id: ResourceId,
-    /// Resource digest captured before rendering.
     pub resource_bundle_digest: BundleDigest,
-    /// Resource head revision captured before rendering.
     pub head_revision_id: RevisionId,
-    /// Target identity represented by the preview.
     pub target: TargetIdentity,
-    /// Logical path of the Target artifact.
     pub artifact_path: String,
-    /// Whether the artifact is a directory.
     pub directory: bool,
-    /// Adapter compatibility classification.
     pub compatibility: domain::resource::Compatibility,
-    /// Adapter explanation for the compatibility classification.
     pub compatibility_note: String,
-    /// Current Target fingerprint observed without writing.
     pub current_target_fingerprint: Option<String>,
-    /// Whether the target artifact was present when the preview was read.
     pub presence: TargetPresence,
-    /// Whether the preview contains a generated fallback or observed native files.
     pub representation: TargetRepresentation,
-    /// Number of observed/generated files before paging.
     pub total_files: usize,
-    /// Zero-based file page offset.
     pub offset: usize,
-    /// Number of files requested after engine bounds are applied.
     pub limit: usize,
-    /// Whether another bounded page is available.
     pub has_more: bool,
-    /// Bounded observed/generated file projections.
     pub files: Vec<TargetArtifactPreviewFile>,
 }
 
-/// An engine-owned install-plan projection. The contained domain `InstallPlan` remains unchanged
-/// and is the exact value revalidated by the Harness Adapter during apply.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetInstallPlan {
-    /// Resource identity represented by the plan.
     pub resource_id: ResourceId,
-    /// Resource digest captured before planning.
     pub resource_bundle_digest: BundleDigest,
-    /// Resource head revision captured before planning.
     pub head_revision_id: RevisionId,
-    /// Target identity represented by the plan.
     pub target: TargetIdentity,
-    /// The wire-compatible domain `InstallPlan`.
     pub plan: InstallPlan,
-    /// Whether another Library Resource already holds the file or folder this plan would replace
-    /// (`NameInUse`, or another Instruction's copy under D8): automatic sync leaves it alone.
     pub held_by_other_resource: bool,
     /// Whether the in-memory fight guard is blocking automatic overwrites for this
     /// `(resource_id, target_id)` because the copy kept changing.
@@ -166,7 +120,6 @@ pub struct TargetInstallPlan {
 }
 
 impl TargetInstallPlan {
-    /// Admits changes or a stale shared-source baseline without replacing unverified native files.
     #[must_use]
     pub fn needs_automatic_delivery(&self, resource: &Resource) -> bool {
         let needs_source_baseline = self.plan.shared_source.as_ref().is_some_and(|shared| {
@@ -221,25 +174,20 @@ impl TargetInstallPlan {
             .map(|change| change.path.as_str())
     }
 
-    /// Returns the exact domain plan for the serialized Install mutation.
     #[must_use]
     pub fn into_plan(self) -> InstallPlan {
         self.plan
     }
 
-    /// Returns the expected Target fingerprint captured during planning.
     #[must_use]
     pub fn expected_target_fingerprint(&self) -> &str {
         &self.plan.expected_target_fingerprint
     }
 }
 
-/// A Codex owner Target and the Claude Code alias Target that links to its bundle.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LinkedDeliveryPair {
-    /// The Codex Target that owns the shared native bundle.
     pub owner_target_id: TargetId,
-    /// The Claude Code Target delivered as a link to the owner's bundle.
     pub alias_target_id: TargetId,
 }
 
@@ -256,7 +204,7 @@ pub struct AutomaticDeliveryOrder {
 ///
 /// Codex Targets are delivered first for those kinds. A Claude Code Target in the same scope
 /// links to Codex's Instruction; Claude Code's Skills are its own copies in Kitling's plugin
-/// (docs/ownership-model-plan.md), so they are never paired. An Instruction restricted to one
+///, so they are never paired. An Instruction restricted to one
 /// Harness is never linked.
 #[must_use]
 pub fn automatic_delivery_order(
@@ -342,7 +290,7 @@ pub fn automatic_target_is_eligible(
 /// Whether `target` steps aside because another active Target already delivers this Skill into
 /// a folder `target`'s harness reads.
 ///
-/// Decision 1 of docs/native-release-test-plan.md: Pi and `DeepSeek` read Codex's
+/// Decision 1: Pi and `DeepSeek` read Codex's
 /// `~/.agents/skills`, so they get no second copy of their own while Codex delivers it.
 /// `readers_of` names the harnesses that read a harness's user skills folder (spec
 /// `skill.user_readers`). Cursor always keeps its own `~/.cursor` copy, the folder Cursor Cloud
@@ -372,7 +320,7 @@ pub fn served_through_a_reader(
 /// source git tracks, found by the Target's own Harness in the Target's Project, holding a
 /// version other than the one the person saved in Kitling. That Harness reads the committed
 /// files where they are, and Kitling never writes over them on its own
-/// (docs/ownership-model-plan.md, Projects rule 2); other Harnesses of the Project still get a
+///; other Harnesses of the Project still get a
 /// copy. The harness Adapter refuses any write that would still reach those files.
 fn committed_copy_serves_target(resource: &Resource, target: &HarnessTarget) -> bool {
     target.scope == Scope::Project
@@ -449,98 +397,62 @@ fn resource_is_in_project(
 /// converted to [`TargetArtifactPreview`] before crossing into GPUI.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetArtifactDraft {
-    /// Target artifact root.
     pub root_path: String,
-    /// Generated artifact path relative to its root.
     pub artifact_relative_path: String,
-    /// Whether the generated artifact is a directory.
     pub directory: bool,
-    /// Adapter compatibility classification.
     pub compatibility: domain::resource::Compatibility,
-    /// Adapter explanation.
     pub compatibility_note: String,
-    /// Current Target fingerprint observed when the target is present.
     pub current_target_fingerprint: Option<String>,
-    /// Whether the target artifact was present when the draft was read.
     pub presence: TargetPresence,
-    /// The physical representation observed at the target artifact path.
     pub representation: TargetRepresentation,
-    /// Exact rendered instruction/entrypoint path in the same Target-relative coordinate system
-    /// as [`TargetArtifactDraftFile::target_relative_path`].
     pub primary_relative_path: String,
-    /// Observed or generated files retained only until the bounded engine projection is built.
     pub files: Vec<TargetArtifactDraftFile>,
 }
 
-/// One internal Harness Adapter file result before engine bounding.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetArtifactDraftFile {
-    /// Resource-relative path.
     pub relative_path: String,
-    /// Target-relative path.
     pub target_relative_path: String,
     /// Generated bytes; never exposed by the engine Interface.
     pub content: Vec<u8>,
-    /// Executable bit.
     pub executable: bool,
-    /// Media type.
     pub media_type: String,
 }
 
-/// The resolved identity needed by the Target application Module.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetContext {
-    /// Verified Resource metadata, its entrypoint content read from `bundle`.
     pub resource: Resource,
-    /// The Resource's canonical bytes, verified once when the context was loaded.
     pub bundle: crate::canonical_bundle::CanonicalBundle,
-    /// Immutable head revision selected for the Resource.
     pub head_revision_id: RevisionId,
-    /// Resolved Target identity and root.
     pub target: HarnessTarget,
-    /// Matching Installation receipt, if present.
     pub existing_receipt: Option<InstallationReceipt>,
     /// The Resource's file approvals, read only when its delivery depends on them (it has an
     /// executable or a capability field); empty otherwise.
     pub approvals: domain::trust::ApprovedFiles,
 }
 
-/// A Resource and its verified bytes as harnesses receive them: unapproved executables lose
-/// their bit and unapproved capability fields are left out.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeliveryBundle {
-    /// The Resource with its delivered entrypoint text; its identity and digest are canonical.
     pub resource: Resource,
-    /// The delivered bytes and modes.
     pub bundle: crate::canonical_bundle::CanonicalBundle,
-    /// Capability fields were left out, so the Target is lossy ("Without tool permissions").
     pub without_permissions: bool,
 }
 
-/// Typed failures at the Target application Module Seam.
 #[derive(Debug, thiserror::Error)]
 pub enum TargetApplicationError {
     /// The caller supplied an identity or input that can never be served as given.
     #[error("invalid Target request: {reason}")]
     Invalid { reason: String },
-    /// The Resource, Target, or source changed after the caller observed it.
     #[error("stale Target request: {reason}")]
     Stale { reason: String },
-    /// The Library Adapter could not resolve the requested Resource/Target.
     #[error("Target lookup failed: {0}")]
     Repository(#[source] Box<dyn std::error::Error + Send + Sync>),
-    /// Canonical bytes could not be verified.
     #[error("canonical Resource verification failed: {0}")]
     Bundle(#[source] Box<dyn std::error::Error + Send + Sync>),
-    /// A Harness Adapter failed while preparing or reading an artifact.
     #[error("Harness Target work failed: {0}")]
     HarnessAdapter(#[source] Box<dyn std::error::Error + Send + Sync>),
-    /// The Harness Adapter rejected rendering or inspection.
     #[error("Harness Target work failed: {0}")]
     Harness(String),
-    /// An enabled harness plugin already loads the Resource at this Target, where Kitling keeps
-    /// no copy: an install would add a second one (sources plan, Phase 8). `plugin` is visible
-    /// text.
     #[error(
         "provided_by_plugin: {harness} loads this skill from its plugin {plugin}, so Kitling does \
          not install a second copy"
@@ -553,9 +465,6 @@ pub enum TargetApplicationError {
          moment"
     )]
     AwaitingPluginCheck { harness: String },
-    /// The Project already has its own instruction file where this Instruction would be written,
-    /// so Kitling leaves it alone. `file_name` is the Harness's file name (`CLAUDE.md`,
-    /// `AGENTS.md`).
     #[error("This project already has its own {file_name}")]
     ProjectInstructionExists { file_name: String },
 }
@@ -617,16 +526,12 @@ fn paths_equivalent(left: &Path, right: &Path) -> bool {
         }
 }
 
-/// `path` with its nearest existing ancestor canonicalized and the missing rest re-appended, so
-/// a folder that does not exist yet (Kitling's plugin folder before its first write) still
-/// compares through an aliased ancestor such as `/var` and `/private/var`.
 fn canonical_through_missing(path: &Path) -> Option<std::path::PathBuf> {
     let existing = path.ancestors().find(|ancestor| ancestor.exists())?;
     let missing = path.strip_prefix(existing).ok()?;
     Some(existing.canonicalize().ok()?.join(missing))
 }
 
-/// The deep engine application Module for Target artifact work.
 pub struct TargetApplication<R, H> {
     repository: R,
     harness: H,
@@ -637,7 +542,6 @@ where
     R: LibraryRepository,
     H: HarnessTargetGateway,
 {
-    /// Creates a Target application Module from the repository and Harness Adapter seams.
     #[must_use]
     pub const fn new(repository: R, harness: H) -> Self {
         Self {
@@ -646,12 +550,6 @@ where
         }
     }
 
-    /// Prepares a bounded Target artifact Files preview.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed Target application error when identity, canonical verification, or
-    /// Harness rendering fails.
     pub fn preview(
         &mut self,
         resource_id: &ResourceId,
@@ -700,12 +598,6 @@ where
         )
     }
 
-    /// Prepares a wire-compatible `InstallPlan` through the Harness Adapter.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed Target application error when identity, canonical verification, planning,
-    /// or bounding fails.
     pub fn prepare_install_plan(
         &mut self,
         resource_id: &ResourceId,
@@ -724,10 +616,6 @@ where
 
     /// [`Self::prepare_install_plan`], with the verified bundle it rendered, so a caller that
     /// plans further from the same Resource never reads its files again.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::prepare_install_plan`].
     pub fn prepare_install_plan_with_delivery(
         &mut self,
         resource_id: &ResourceId,
@@ -772,9 +660,6 @@ where
         ))
     }
 
-    /// Refuses an Instruction for a Project that already has its own instruction file where the
-    /// Instruction would be written (for Claude Code, `CLAUDE.md` or `.claude/CLAUDE.md`). Only
-    /// this Resource's own tracked copy at that path may be updated.
     fn refuse_project_instruction_file(
         &self,
         context: &TargetContext,
@@ -972,9 +857,7 @@ fn project_preview(
     requested_limit: usize,
 ) -> Result<TargetArtifactPreview, TargetApplicationError> {
     validate_artifact_draft(resource, target, &draft)?;
-    let limit = requested_limit
-        .clamp(1, TARGET_PREVIEW_PAGE_SIZE)
-        .min(TARGET_PREVIEW_PAGE_SIZE);
+    let limit = requested_limit.clamp(1, TARGET_PREVIEW_PAGE_SIZE);
     let total_files = draft.files.len();
     let bounded_offset = offset.min(total_files);
     let end = bounded_offset.saturating_add(limit).min(total_files);
@@ -1664,8 +1547,6 @@ mod tests {
         assert!(!automatic_target_is_eligible(&detail, &target));
     }
 
-    /// Off is a fact about the Resource, not a list of Targets: a user Target and a Project
-    /// Target (as for a harness or Project added later) are both skipped.
     #[test]
     fn an_off_resource_is_eligible_for_no_target() {
         let mut target = test_target();
@@ -1800,7 +1681,7 @@ mod tests {
         detail.plugin_provided.clear();
 
         // A Target where the user has a copy beside Kitling's plugin is eligible for automatic
-        // reconciliation (D4): reconciliation saves it in Version history and moves it into the
+        // reconciliation: reconciliation saves it in Version history and moves it into the
         // plugin.
         detail.own_copy_targets = vec![target.id.to_string()];
         assert!(automatic_target_is_eligible(&detail, &target));
@@ -1808,7 +1689,6 @@ mod tests {
         assert!(automatic_target_is_eligible(&detail, &target));
     }
 
-    /// A user detail with one user Target per harness in `harnesses`, ids `<harness>-user`.
     fn reader_detail(harnesses: &[HarnessId]) -> crate::read_models::ResourceDetail {
         let targets = harnesses
             .iter()
@@ -1842,8 +1722,6 @@ mod tests {
         }
     }
 
-    /// The built-in readers: Cursor reads Claude Code's and Codex's folders, Pi and `DeepSeek`
-    /// read Codex's.
     fn builtin_readers(harness: HarnessId) -> Vec<HarnessId> {
         match harness {
             HarnessId::ClaudeCode => vec![HarnessId::Cursor],
@@ -2007,8 +1885,6 @@ mod tests {
         assert!(projection.needs_automatic_delivery(&resource));
     }
 
-    /// Only an Instruction's plain write over a file Kitling did not write for it is a taken
-    /// file: a Skill's, a shared source's baseline, or a new file are not.
     #[test]
     fn a_plain_instruction_restore_names_the_taken_file() {
         let instruction = instruction_resource();
@@ -2061,8 +1937,6 @@ mod tests {
         assert_eq!(projection.instruction_file_taken(&instruction), None);
     }
 
-    /// The Instruction's own source file, already holding its bytes, plans a Restore that changes
-    /// nothing: that file is not taken.
     #[test]
     fn a_restore_that_changes_nothing_is_not_a_taken_file() {
         let instruction = instruction_resource();
@@ -2197,8 +2071,6 @@ mod tests {
         ));
     }
 
-    /// Plans a standalone instruction file the way the real adapter does: one file named by the
-    /// Harness at the Target's install root.
     struct InstructionHarness;
 
     impl InstructionHarness {

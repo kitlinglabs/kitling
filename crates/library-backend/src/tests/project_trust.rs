@@ -35,7 +35,6 @@ fn write_skill(project: &Path, name: &str, script: Option<&str>) -> Result<(), B
     Ok(())
 }
 
-/// Observes native sources the way the app does and adopts the new files it finds.
 fn adopt_project_files(fixture: &ProjectFixture) -> Result<(), Box<dyn Error>> {
     let CommandResult::SourceRefresh { result, .. } =
         fixture
@@ -71,8 +70,6 @@ fn adopt_project_files(fixture: &ProjectFixture) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A Library with one added Project whose `.claude/skills/deploy` holds an executable script,
-/// adopted the way setup adopts it.
 fn project_fixture() -> Result<ProjectFixture, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
@@ -258,8 +255,6 @@ fn project_skill(fixture: &ProjectFixture) -> Result<domain::resource::Resource,
         .ok_or("project skill was not adopted")?)
 }
 
-/// An edit made to an adopted Project file stays the repository's: Kitling neither adopts it
-/// nor marks the copy for review; it only records the bytes it read there.
 #[cfg(unix)]
 #[test]
 fn a_projects_native_edit_is_not_adopted() -> Result<(), Box<dyn Error>> {
@@ -388,8 +383,6 @@ fn deleting_a_resource_drops_its_reviewed_scripts() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// Refreshing status opens no canonical file for trusted, unchanged Project Resources: with
-/// their files unreadable, the Project still needs no trust.
 #[cfg(unix)]
 #[test]
 fn status_reads_open_no_canonical_file_for_unchanged_trusted_resources()
@@ -442,9 +435,6 @@ fn an_untrusted_projects_permissions_are_approved_only_once_the_project_is_trust
     Ok(())
 }
 
-/// Removing a Project forgets it and what this machine recorded about it, drops the Resources
-/// that came only from its repository, keeps the user's own Resources, and leaves every file
-/// the repository holds where it was.
 #[test]
 fn removing_a_project_forgets_it_and_leaves_the_repository_alone() -> Result<(), Box<dyn Error>> {
     let fixture = project_fixture()?;
@@ -496,8 +486,6 @@ fn removing_a_project_forgets_it_and_leaves_the_repository_alone() -> Result<(),
     Ok(())
 }
 
-/// A Project whose Target holds a receipt is removed with that Target: the copy goes through
-/// the verified removal, and the Target leaves the Library with its Project.
 #[test]
 fn removing_a_project_with_a_project_receipt() -> Result<(), Box<dyn Error>> {
     let fixture = project_fixture()?;

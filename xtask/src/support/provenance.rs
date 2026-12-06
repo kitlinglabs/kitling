@@ -9,10 +9,8 @@ use sha2::{Digest as _, Sha256};
 
 use crate::commands::{EXIT_USAGE, failure};
 
-/// The cache states a measured scenario may declare.
 pub const CACHE_STATES: [&str; 4] = ["cold", "warm_fs", "warm_app", "incremental"];
 
-/// Where and how an artifact was produced; the environment half is its comparison key.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Provenance {
     pub commit: String,
@@ -29,10 +27,6 @@ pub struct Provenance {
 ///
 /// `KITLING_PERF_PROFILE` names the measured binary's profile (`release` or `debug`; anything
 /// else is `custom`); without it the profile is the one xtask itself was built with.
-///
-/// # Errors
-///
-/// Returns an error when the repository root cannot be located.
 pub fn provenance(binary_digest: String, cache_state: &str) -> Result<Provenance> {
     let root = crate::support::fs::repo_root()?;
     Ok(Provenance {
@@ -60,7 +54,6 @@ fn unknown() -> String {
     "unknown".to_owned()
 }
 
-/// The trimmed stdout of a successful command, or `None`.
 pub fn command_output(program: &str, args: &[&str]) -> Option<String> {
     let output = ProcessCommand::new(program).args(args).output().ok()?;
     if !output.status.success() {
@@ -109,11 +102,6 @@ fn pinned_revision(manifest: &str, name: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// The SHA-256 of a file's bytes, read as a stream.
-///
-/// # Errors
-///
-/// Returns an error when the file cannot be read.
 pub fn digest_file(path: &Path) -> Result<String> {
     let context = || format!("could not read {} for provenance", path.display());
     let mut file = fs::File::open(path).with_context(context)?;
@@ -122,11 +110,6 @@ pub fn digest_file(path: &Path) -> Result<String> {
     Ok(finalize_hex(hasher))
 }
 
-/// Rejects a cache state outside [`CACHE_STATES`] as invalid usage.
-///
-/// # Errors
-///
-/// Returns an invalid-usage failure for any other value.
 pub fn validate_cache_state(cache_state: &str) -> Result<()> {
     if CACHE_STATES.contains(&cache_state) {
         Ok(())

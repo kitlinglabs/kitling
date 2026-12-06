@@ -18,12 +18,11 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _,
+    ActiveTheme as _, FocusTrapElement as _,
     dialog::{DialogDescription, DialogFooter, DialogTitle},
     h_flex, v_flex,
 };
 
-/// The dialog's width: the app's confirmation width, narrower than a compact window.
 const PROMPT_WIDTH: f32 = 400.;
 
 /// Builds the confirmation for [`gpui::App::set_prompt_builder`].
@@ -46,7 +45,6 @@ pub fn render_prompt(
     handle.with_view(prompt, window, cx)
 }
 
-/// One open confirmation. Emits the chosen action's index.
 struct ConfirmationPrompt {
     level: PromptLevel,
     message: SharedString,
@@ -61,9 +59,16 @@ impl ConfirmationPrompt {
         self.actions.iter().position(wanted)
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
         let chosen = match event.keystroke.key.as_str() {
-            "enter" => self.index_of(|action| matches!(action, PromptButton::Ok(_))),
+            // Only treat Enter as the default OK choice when the dialog itself holds focus;
+            // when a specific button (such as Cancel) is focused, let its own keyboard click run.
+            "enter" if self.focus.is_focused(window) => {
+                self.index_of(|action| matches!(action, PromptButton::Ok(_)))
+            }
             "escape" => self.index_of(PromptButton::is_cancel),
             _ => None,
         };
@@ -73,8 +78,6 @@ impl ConfirmationPrompt {
         }
     }
 
-    /// The role an action's button takes: the OK choice of a critical prompt is destructive,
-    /// any other OK choice primary, and the rest neutral.
     const fn role_of(&self, action: &PromptButton) -> ButtonRole {
         match (action, self.level) {
             (PromptButton::Ok(_), PromptLevel::Critical) => ButtonRole::Destructive,
@@ -167,7 +170,8 @@ impl Render for ConfirmationPrompt {
                             .child(DialogDescription::new().child(detail))
                     })),
             )
-            .child(footer);
+            .child(footer)
+            .focus_trap("prompt", &self.focus);
         div()
             .id("prompt-layer")
             .on_key_down(cx.listener(Self::on_key_down))
@@ -234,8 +238,44 @@ mod tests {
         assert_eq!(answer.try_recv().ok().flatten(), Some(0));
     }
 
-    /// The confirmation follows the dialog layer's placement rule, as every app dialog does:
-    /// centred across the window, its top edge a tenth of the window's height down.
+    #[gpui::test]
+    fn enter_on_focused_cancel_button_cancels_instead_of_confirming(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_prompt_builder(render_prompt);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Page);
+        let mut answer = cx.update(|window, cx| {
+            window.prompt(
+                PromptLevel::Critical,
+                "Delete skill?",
+                None,
+                &[PromptButton::cancel("Cancel"), PromptButton::ok("Delete")],
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert!(
+            cx.update(|window, cx| gpui_base::active_focus_trap(window, cx).is_some()),
+            "an open confirmation must register a focus trap"
+        );
+
+        cx.simulate_keystrokes("cmd-enter");
+        assert_eq!(answer.try_recv().ok().flatten(), None);
+
+        cx.update(Window::focus_next);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let cancel = cx.update(|window, _| {
+            desktop_ui::rendered_node(window, ElementId::from(("prompt-action", 0usize)))
+        });
+        assert_eq!(cancel.focused(), Some(true));
+
+        desktop_ui::press(cx, "enter");
+        assert_eq!(answer.try_recv().ok().flatten(), Some(0));
+    }
+
     #[gpui::test]
     fn the_confirmation_sits_where_app_dialogs_do(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);

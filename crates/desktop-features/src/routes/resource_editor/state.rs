@@ -36,22 +36,12 @@ const EDIT_DESCRIPTION_PLACEHOLDER: &str = "Describe its purpose and when it app
 const EDIT_TAGS_PLACEHOLDER: &str = "e.g. security, frontend, code-review";
 const EDIT_INSTRUCTIONS_PLACEHOLDER: &str = "Write the instructions in Markdown";
 
-/// The name field's message for a name the domain refuses ([`ResourceName::for_authoring`]).
-///
-/// [`ResourceName::for_authoring`]: domain::identifiers::ResourceName::for_authoring
 pub(crate) const NAME_TOO_SHORT: &str = "Enter a name of at least two characters, on one line.";
-/// The name field's message, shown as the person types, for a new Resource's name without an
-/// ASCII letter or digit to derive its identifier from.
 pub(crate) const NAME_WITHOUT_ASCII_LETTER_OR_DIGIT: &str =
     "Use at least one letter (a–z) or number so AI harnesses can call it.";
-/// The description field's message when a Skill that loads on its own has none.
 pub(crate) const DESCRIPTION_REQUIRED: &str =
     "Describe when to use it. AI harnesses read this to decide when to load it on their own.";
 
-/// What Claude Code calls a new `kind` named `name` through Kitling's plugin `plugin`, shown
-/// under the create dialog's name as it is typed: `Claude Code calls it /kitling:review` for a
-/// Skill or Command, `kitling:review` for an Agent. `None` for an Instruction, which keeps a
-/// fixed file name, and for a name with no identifier to show yet.
 pub(crate) fn invocation_line(plugin: &str, kind: ResourceKind, name: &str) -> Option<String> {
     if kind == ResourceKind::Instruction || !ResourceSlug::follows_name(name) {
         return None;
@@ -61,8 +51,6 @@ pub(crate) fn invocation_line(plugin: &str, kind: ResourceKind, name: &str) -> O
     Some(format!("Claude Code calls it {slash}{plugin}:{slug}"))
 }
 
-/// Whether a new Resource's typed `name` can give no identifier: something is typed, but no
-/// ASCII letter or digit.
 fn lacks_identifier(name: &str) -> bool {
     !name.trim().is_empty() && !ResourceSlug::follows_name(name)
 }
@@ -97,7 +85,6 @@ impl EditorDraft {
     }
 }
 
-/// What an admitted edit does to the stored recovery draft.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum EditorDraftTransition {
     None,
@@ -127,12 +114,10 @@ pub(crate) struct EditorSaveCompletionAdmission {
 pub(crate) struct InstructionEditorContext {
     pub(crate) harness: domain::harness::HarnessId,
     pub(crate) shared_with: Vec<domain::harness::HarnessId>,
-    /// The native file, "AGENTS.md"; `None` for instructions not saved yet.
     pub(crate) file_name: Option<String>,
 }
 
 impl InstructionEditorContext {
-    /// Every harness that reads these instructions, this one first.
     pub(crate) fn used_by(&self) -> Vec<domain::harness::HarnessId> {
         std::iter::once(self.harness)
             .chain(self.shared_with.iter().copied())
@@ -140,7 +125,6 @@ impl InstructionEditorContext {
     }
 }
 
-/// Forwards an edit in one editor input to the editor state.
 fn on_input_event(
     state: &mut ResourceEditorState,
     field: DraftField,
@@ -161,12 +145,9 @@ fn on_input_event(
 }
 
 pub struct ResourceEditorState {
-    /// The window's Library session, which takes the editor's draft requests.
     pub(super) library: Entity<LibrarySessionController>,
     pub(crate) instruction_context: Option<InstructionEditorContext>,
-    /// The instruction text's line count at the last redraw.
     instruction_lines: usize,
-    /// The instruction editor shows its version history in place of the text.
     pub(crate) instruction_history_open: bool,
     pub(super) authoring: ResourceAuthoringSession,
     pub(super) surface: EditorSurface,
@@ -175,12 +156,10 @@ pub struct ResourceEditorState {
     pub(super) tags: Entity<InputState>,
     pub(super) content: Entity<TextareaState>,
     pub(super) preview: Entity<TextViewState>,
-    /// The content `preview` was built from, for the preview's accessibility tree.
     pub(super) preview_source: SharedString,
     pub(super) preview_truncated: bool,
     pub(super) drafts: DraftTracker,
     pub(super) name_error: Option<SharedString>,
-    /// The description field's message: a Skill that loads on its own was saved without one.
     pub(super) description_error: Option<SharedString>,
     pub(super) track_input_changes: bool,
     pub(super) draft_write: Debounced,
@@ -294,8 +273,6 @@ impl ResourceEditorState {
         Ok(session_generation)
     }
 
-    /// Starts an editor session for `draft` and loads it into the inputs; a refusal is surfaced
-    /// as the editor error.
     pub(crate) fn start_editor(
         &mut self,
         intent: ResourceAuthoringIntent,
@@ -326,7 +303,6 @@ impl ResourceEditorState {
         self.draft_write.cancel();
     }
 
-    /// Applies an edit to one input. Only that field is read and copied into the session.
     pub(crate) fn field_changed(&mut self, field: DraftField, cx: &mut Context<Self>) {
         let value = match field {
             DraftField::Name => self.name.read(cx).value(),
@@ -339,7 +315,6 @@ impl ResourceEditorState {
         self.settle_edit(transition, cx);
     }
 
-    /// Re-reads every input, as tests do after setting them all at once.
     #[cfg(test)]
     pub(crate) fn input_changed(&mut self, cx: &mut Context<Self>) {
         let draft = self.current_draft(cx);
@@ -391,8 +366,6 @@ impl ResourceEditorState {
         self.after_edit(edited)
     }
 
-    /// Updates a field's message for its typed `value`: in the create dialog a name with no
-    /// identifier to derive is said at once; a typed name or description clears its own message.
     fn revise_field_message(&mut self, field: DraftField, value: &str) {
         let creates = matches!(self.intent(), Some(ResourceAuthoringIntent::Create));
         match field {
@@ -406,13 +379,10 @@ impl ResourceEditorState {
         }
     }
 
-    /// Drops the description's message once it no longer applies: the Resource stopped being a
-    /// Skill that loads on its own.
     pub(crate) fn clear_description_error(&mut self) {
         self.description_error = None;
     }
 
-    /// Records the draft state an admitted edit leaves and says what to do with the stored draft.
     fn after_edit(
         &mut self,
         edited: Result<AuthoringEditIdentity, &'static str>,
@@ -469,7 +439,6 @@ impl ResourceEditorState {
         })
     }
 
-    /// The Markdown input, for tests outside the editor.
     #[cfg(test)]
     pub(crate) const fn content_input(&self) -> &Entity<TextareaState> {
         &self.content
@@ -528,9 +497,6 @@ impl ResourceEditorState {
         }
     }
 
-    /// Whether the inputs differ from the saved baseline. Compares the inputs' ropes in place, so
-    /// a render can ask without copying the document; only the short tag text is materialized,
-    /// to parse it.
     pub(crate) fn is_dirty(&self, cx: &App) -> bool {
         self.authoring.would_be_dirty_inputs(
             self.kind(),
@@ -638,7 +604,6 @@ impl ResourceEditorState {
         self.draft_write.cancel();
     }
 
-    /// Restarts the draft write [`Self::pause_autosave`] cancelled, for an edit still unsaved.
     pub(crate) fn resume_autosave(&mut self, cx: &Context<Self>) {
         if self.authoring.is_dirty() && self.authoring.update_identity().is_some() {
             let edit = AuthoringEditIdentity {
@@ -670,14 +635,12 @@ impl ResourceEditorState {
         &self.drafts
     }
 
-    /// The local-draft failure the editor shows, if any.
     pub(crate) fn draft_error(&self) -> Option<SharedString> {
         self.drafts
             .failure()
             .map(|failure| crate::presenters::draft_failure_message(failure).into())
     }
 
-    /// The local-draft state and the failure the editor shows, if any.
     #[cfg(test)]
     pub(crate) fn draft_status(&self) -> (DraftPersistence, Option<SharedString>) {
         (self.drafts.persistence(), self.draft_error())
@@ -687,7 +650,6 @@ impl ResourceEditorState {
         self.drafts.fail(DraftFailure::Message(error.into()));
     }
 
-    /// Changes the draft kind; returns whether it changed.
     pub(crate) fn set_kind(&mut self, kind: ResourceKind, cx: &mut Context<Self>) -> bool {
         if self.kind() == kind {
             return false;

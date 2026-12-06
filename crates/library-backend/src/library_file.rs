@@ -17,16 +17,10 @@ use uuid::Uuid;
 
 use super::SqliteLibraryBackendError;
 
-/// The Library file's extension, without the dot.
-pub const LIBRARY_FILE_EXTENSION: &str = "kitling-library";
-
-/// The one top folder every entry of a Library file sits in.
 const TOP_FOLDER: &str = "kitling-library";
 
-/// What a refused Library file is reported as.
 const NOT_A_LIBRARY_FILE: &str = "This file is not a Kitling Library file, or it is damaged.";
 
-/// A temporary folder removed when dropped.
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -49,13 +43,6 @@ fn io_failure(action: &str, error: &io::Error) -> SqliteLibraryBackendError {
     SqliteLibraryBackendError::LibraryFile(format!("Could not {action}: {error}"))
 }
 
-/// Writes the Library at `data_root` as a Library file at `destination`, replacing a file
-/// already there only once the new one is complete.
-///
-/// # Errors
-///
-/// Returns the export's own error, or [`SqliteLibraryBackendError::LibraryFile`] when the file
-/// cannot be written or would be inside the Library's folder.
 pub fn export_library_file(
     data_root: &Path,
     destination: &Path,
@@ -88,7 +75,6 @@ pub fn export_library_file(
     Ok(())
 }
 
-/// Packs the folder `package` (under `base`) into a gzip tarball at `file`.
 fn pack(base: &Path, package: &Path, file: &Path) -> io::Result<()> {
     let output = File::options().write(true).create_new(true).open(file)?;
     let mut builder = tar::Builder::new(GzEncoder::new(
@@ -123,13 +109,6 @@ fn pack(base: &Path, package: &Path, file: &Path) -> io::Result<()> {
     output.sync_all()
 }
 
-/// Imports the Library file at `file` into the Library at `data_root`.
-///
-/// # Errors
-///
-/// Returns [`SqliteLibraryBackendError::LibraryFile`] for a file that cannot be read or is not a
-/// safe Library file (nothing is written), and the import's own error otherwise: a Library that
-/// is not empty, a package from a newer Kitling, or a damaged package.
 pub fn import_library_file(
     data_root: &Path,
     file: &Path,

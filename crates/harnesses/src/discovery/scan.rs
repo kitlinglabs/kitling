@@ -12,7 +12,6 @@ use domain::{
 };
 use std::{fs, path::Path};
 
-/// Where discovered candidates come from: one Harness, scope, and optional Project.
 #[derive(Clone, Copy)]
 pub(super) struct ScanOrigin<'a> {
     pub(super) harness: HarnessId,
@@ -25,9 +24,6 @@ pub(super) struct ScanOrigin<'a> {
 }
 
 impl ScanOrigin<'_> {
-    /// The folder to read for `root`, if it may be read: `root` itself for user scope; for a
-    /// Project the folder it leads to through links that stay inside the Project, as delivery
-    /// resolves it (`None` for one that escapes, or leads into another harness's folder).
     fn reaches(&self, root: &Path) -> Option<std::path::PathBuf> {
         self.project_root.map_or_else(
             || Some(root.to_path_buf()),
@@ -39,7 +35,6 @@ impl ScanOrigin<'_> {
     }
 }
 
-/// The accumulators one discovery scan threads through every layout walk.
 struct ScanSink<'s, 'r> {
     reuse: &'s mut DiscoveryReuse<'r>,
     candidates: &'s mut Vec<DiscoveryCandidate>,
@@ -110,8 +105,6 @@ impl ScanSink<'_, '_> {
     }
 }
 
-/// How deep below its logical root a skill tree is walked. Skills sit one or two folders down
-/// (`skills/<name>`, `skills/<group>/<name>`); the cap only stops a runaway walk.
 pub(super) const MAX_SKILL_TREE_DEPTH: usize = 6;
 
 /// Folders a skill tree walk never enters: version control and installed packages hold no
@@ -120,19 +113,16 @@ fn never_walked(name: &std::ffi::OsStr) -> bool {
     crate::bundle_entries::is_version_control(name) || name == "node_modules"
 }
 
-/// How a skill tree is walked below its logical root.
 #[derive(Clone, Copy)]
 struct SkillTreeWalk<'a> {
     logical_root: &'a Path,
     direct_child_only: bool,
-    /// Top-level `*.md` files are Skills without limiting the walk's depth.
     root_markdown: bool,
     skip_system_skills: bool,
     /// Folders a harness manages itself; never walked, so nothing in them is adopted.
     managed: &'a crate::inventory::HarnessManagedFolders,
 }
 
-/// One flat directory of single-file resources of a kind.
 struct FlatDir<'a> {
     root: &'a Path,
     kind: ResourceKind,
@@ -145,6 +135,7 @@ pub(super) fn scan_user_harness(
     candidates: &mut Vec<DiscoveryCandidate>,
     diagnostics: &mut Vec<DiscoveryDiagnostic>,
     environment: &HarnessEnvironment,
+    managed: &crate::inventory::HarnessManagedFolders,
     harness: HarnessId,
     root: &Path,
 ) -> Result<()> {
@@ -161,7 +152,6 @@ pub(super) fn scan_user_harness(
         project_id: None,
         project_root: None,
     };
-    let managed = environment.harness_managed_folders();
     let diagnostics_start = diagnostics.len();
     let result = scan_layout(
         &mut ScanSink {
@@ -171,7 +161,7 @@ pub(super) fn scan_user_harness(
         },
         origin,
         &layout,
-        &managed,
+        managed,
     );
     attribute_diagnostics(&mut diagnostics[diagnostics_start..], harness);
     result
@@ -207,7 +197,6 @@ pub(super) fn scan_project_harness(
     result
 }
 
-/// Bundle readers do not know their Harness; the scan that called them does.
 fn attribute_diagnostics(diagnostics: &mut [DiscoveryDiagnostic], harness: HarnessId) {
     for diagnostic in diagnostics {
         diagnostic.harness.get_or_insert(harness);

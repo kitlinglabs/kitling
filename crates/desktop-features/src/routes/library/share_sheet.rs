@@ -1,4 +1,4 @@
-//! The Share sheet (docs/marketplace-publishing-plan.md, Desktop): More actions → Share on a
+//! The Share sheet: More actions → Share on a
 //! Skill offers Export a copy (its folder saved as one file) and Add to a marketplace, which
 //! lists the marketplace clones Kitling knows as radio rows and ends on a Done step. Its copy
 //! lives here, beside the state it describes, so the view only lays it out.
@@ -35,25 +35,20 @@ pub(crate) const REPLACE_WITH_YOURS: &str = "Replace with yours";
 pub(crate) const LOCATE: &str = "Locate";
 pub(crate) const REPLACE_DETAIL: &str =
     "Replacing puts back the version in Kitling. Git shows what changed before you commit.";
-/// What the folder pickers say on their button.
 pub(crate) const CHOOSE: &str = "Choose";
 
-/// The Share sheet's title: "Share ui-ux-review".
 pub(crate) fn share_title(skill: &str) -> String {
     format!("Share {skill}")
 }
 
-/// The marketplace step's title: "Add ui-ux-review to a marketplace".
 pub(crate) fn marketplace_title(skill: &str) -> String {
     format!("Add {skill} to a marketplace")
 }
 
-/// The marketplace step's primary action for a marketplace: "Add to team-plugins".
 pub(crate) fn add_to(name: &str) -> String {
     format!("Add to {name}")
 }
 
-/// The collapsed list of what a publish writes: "3 files to add".
 pub(crate) fn files_to_add(count: usize) -> String {
     match count {
         1 => "1 file to add".to_owned(),
@@ -61,7 +56,6 @@ pub(crate) fn files_to_add(count: usize) -> String {
     }
 }
 
-/// The changed-there dialog's collapsed list: "1 file differs".
 pub(crate) fn files_differ(count: usize) -> String {
     match count {
         1 => "1 file differs".to_owned(),
@@ -69,12 +63,10 @@ pub(crate) fn files_differ(count: usize) -> String {
     }
 }
 
-/// The changed-there dialog's title: "ui-ux-review was changed in team-plugins".
 pub(crate) fn changed_title(skill: &str, marketplace: &str) -> String {
     format!("{skill} was changed in {marketplace}")
 }
 
-/// The Done step: what happened, and that the commit and push are the user's.
 pub(crate) fn added_line(name: &str, wrote_files: bool) -> String {
     if wrote_files {
         format!(
@@ -86,7 +78,6 @@ pub(crate) fn added_line(name: &str, wrote_files: bool) -> String {
     }
 }
 
-/// Export a copy's Done step: "Saved ui-ux-review.zip."
 pub(crate) fn exported_line(file: &Path) -> String {
     format!(
         "Saved {}.",
@@ -97,12 +88,10 @@ pub(crate) fn exported_line(file: &Path) -> String {
     )
 }
 
-/// Export a copy's suggested file name: the Skill's folder name and the archive's extension.
 pub(crate) fn export_file_name(slug: &str) -> String {
     format!("{slug}.{}", runtime::marketplace_publish::EXPORT_EXTENSION)
 }
 
-/// `path` with the archive's extension, added when the person typed a name without it.
 pub(crate) fn with_export_extension(path: PathBuf) -> PathBuf {
     let extension = runtime::marketplace_publish::EXPORT_EXTENSION;
     if path
@@ -127,7 +116,6 @@ pub(crate) fn disabled_reason(status: &CandidateStatus) -> Option<String> {
     }
 }
 
-/// What a failed publish into `name` says in the sheet (a changed folder asks instead).
 pub(crate) fn failure_line(name: &str, failure: &PublishFailure) -> String {
     if let Some(why) = failure.unsupported_reason() {
         return sentence(&format!("{name} has a catalog Kitling can't add to: {why}"));
@@ -143,19 +131,16 @@ pub(crate) fn failure_line(name: &str, failure: &PublishFailure) -> String {
     }
 }
 
-/// `text` ending in one full stop.
 fn sentence(text: &str) -> String {
     let text = text.trim_end_matches(['.', ' ']);
     format!("{text}.")
 }
 
-/// One marketplace the sheet offers: a candidate Kitling found, or a folder the user chose.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MarketplaceRow {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
     pub(crate) status: CandidateStatus,
-    /// Chosen in a folder picker, so a publish names it as the user's choice.
     pub(crate) chosen: bool,
 }
 
@@ -169,7 +154,6 @@ impl MarketplaceRow {
         }
     }
 
-    /// Whether the row can be chosen.
     pub(crate) const fn enabled(&self) -> bool {
         matches!(
             self.status,
@@ -177,7 +161,6 @@ impl MarketplaceRow {
         )
     }
 
-    /// Where a publish into this row writes.
     pub(crate) fn destination(&self) -> Destination {
         if self.chosen {
             Destination::Chosen(self.path.clone())
@@ -194,14 +177,11 @@ impl MarketplaceRow {
             .map_or_else(|| folder.clone(), |reason| format!("{folder}, {reason}"))
     }
 
-    /// The folder as the row shows it, the home folder as `~`.
     pub(crate) fn folder(&self) -> String {
         crate::routes::settings::agents_settings::display_path(&self.path)
     }
 }
 
-/// A read the sheet waits for: only its answer fills the sheet, so one for a sheet that closed
-/// or moved on is dropped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ShareRequest(u64);
 
@@ -211,7 +191,6 @@ impl ShareRequest {
     }
 }
 
-/// The candidates' read.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Candidates {
     #[default]
@@ -220,27 +199,21 @@ pub(crate) enum Candidates {
     Ready(Vec<MarketplaceRow>),
 }
 
-/// The files the selected row's publish writes, once read.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum FilesPreview {
     #[default]
     Loading,
-    /// Relative to the clone.
     Ready(Vec<PathBuf>),
-    /// The publish would be refused; the primary action says why when pressed.
     Unavailable,
 }
 
-/// The marketplace step.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct MarketplaceStep {
     pub(crate) candidates: Candidates,
     pub(crate) selected: Option<usize>,
     pub(crate) files: FilesPreview,
     pub(crate) files_open: bool,
-    /// A publish runs.
     pub(crate) busy: bool,
-    /// The last publish failed, in words.
     pub(crate) error: Option<String>,
 }
 
@@ -257,21 +230,15 @@ impl MarketplaceStep {
     }
 }
 
-/// Where the sheet is.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ShareStep {
     #[default]
     Closed,
-    /// Export a copy or Add to a marketplace.
     Choose,
-    /// The copy is being saved.
     Exporting,
-    /// The copy is saved at this path.
     Exported(PathBuf),
-    /// Saving the copy failed, in words.
     ExportFailed(String),
     Marketplace(MarketplaceStep),
-    /// The Skill is in the marketplace `name`; `folder` is its folder there.
     Added {
         name: String,
         folder: PathBuf,
@@ -279,7 +246,6 @@ pub(crate) enum ShareStep {
     },
 }
 
-/// The Skill the sheet shares.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SharedSkill {
     pub(crate) resource_id: ResourceId,
@@ -287,14 +253,11 @@ pub(crate) struct SharedSkill {
     pub(crate) slug: String,
 }
 
-/// The Share sheet's state.
 #[derive(Default)]
 pub(crate) struct ShareSheet {
     skill: Option<SharedSkill>,
     step: ShareStep,
-    /// The candidates' read the sheet waits for.
     candidates_request: Option<ShareRequest>,
-    /// The selected row's preview read the sheet waits for.
     preview_request: Option<ShareRequest>,
     last_request: u64,
 }
@@ -308,7 +271,6 @@ impl ShareSheet {
         self.skill.as_ref()
     }
 
-    /// The sheet's title for its step.
     pub(crate) fn title(&self) -> String {
         let name = self.skill.as_ref().map_or("", |skill| skill.name.as_str());
         match &self.step {
@@ -337,7 +299,6 @@ impl ShareSheet {
         }
     }
 
-    /// Opens on Export a copy or Add to a marketplace for `skill`.
     pub(crate) fn open(&mut self, skill: SharedSkill, cx: &mut Context<Self>) {
         self.skill = Some(skill);
         self.step = ShareStep::Choose;
@@ -346,7 +307,6 @@ impl ShareSheet {
         cx.notify();
     }
 
-    /// Opens straight on the marketplace step, waiting for its candidates.
     #[cfg(test)]
     pub(crate) fn open_marketplace(
         &mut self,
@@ -357,7 +317,6 @@ impl ShareSheet {
         self.show_marketplace(cx)
     }
 
-    /// Add to a marketplace: the marketplace step, waiting for its candidates.
     pub(crate) fn show_marketplace(&mut self, cx: &mut Context<Self>) -> ShareRequest {
         let request = self.next_request();
         self.candidates_request = Some(request);
@@ -367,8 +326,6 @@ impl ShareSheet {
         request
     }
 
-    /// Takes the candidates `request` read. The first row that can be chosen is selected, and
-    /// returns the preview read it needs.
     pub(crate) fn receive_candidates(
         &mut self,
         request: ShareRequest,
@@ -401,7 +358,6 @@ impl ShareSheet {
         first.and_then(|index| self.select(index, cx))
     }
 
-    /// Selects the row `index` if it can be chosen; returns the preview read it needs.
     pub(crate) fn select(
         &mut self,
         index: usize,
@@ -427,7 +383,6 @@ impl ShareSheet {
         Some((request, path))
     }
 
-    /// Takes the files `request` previewed for the selected row.
     pub(crate) fn receive_preview(
         &mut self,
         request: ShareRequest,
@@ -450,8 +405,6 @@ impl ShareSheet {
         }
     }
 
-    /// A folder the user chose in a picker, read as `status`: added as a row (once) and selected
-    /// when it can be chosen. Returns the preview read it needs.
     pub(crate) fn add_chosen(
         &mut self,
         path: PathBuf,
@@ -501,7 +454,6 @@ impl ShareSheet {
         }
     }
 
-    /// The selected row, for the primary action, unless a publish already runs.
     pub(crate) fn begin_publish(&mut self, cx: &mut Context<Self>) -> Option<MarketplaceRow> {
         let step = self.marketplace_mut()?;
         if step.busy {
@@ -514,8 +466,6 @@ impl ShareSheet {
         Some(row)
     }
 
-    /// The publish into `name` ended: the Done step, or its error in the sheet. A changed
-    /// folder only ends the busy state; the dialog asks.
     pub(crate) fn publish_ended(
         &mut self,
         name: &str,
@@ -542,13 +492,11 @@ impl ShareSheet {
         cx.notify();
     }
 
-    /// Export a copy chose its file: saving.
     pub(crate) fn exporting(&mut self, cx: &mut Context<Self>) {
         self.step = ShareStep::Exporting;
         cx.notify();
     }
 
-    /// The copy was saved at `path`, or failed.
     pub(crate) fn export_ended(&mut self, result: Result<PathBuf, String>, cx: &mut Context<Self>) {
         if self.step != ShareStep::Exporting {
             return;

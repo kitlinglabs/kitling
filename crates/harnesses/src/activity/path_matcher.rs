@@ -128,12 +128,10 @@ pub(super) struct NameMatcher<'a> {
 }
 
 impl<'a> NameMatcher<'a> {
-    /// Matches [`ActivityResource::agent_names`].
     pub(super) fn agents(resources: &'a [ActivityResource]) -> Self {
         Self::new(resources, |resource| &resource.agent_names)
     }
 
-    /// Matches [`ActivityResource::skill_names`].
     pub(super) fn skills(resources: &'a [ActivityResource]) -> Self {
         Self::new(resources, |resource| &resource.skill_names)
     }

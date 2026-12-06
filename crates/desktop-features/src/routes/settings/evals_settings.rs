@@ -1,4 +1,4 @@
-//! Settings › Evals (E13; docs/evals-plan.md, "What the person chooses"): the Runs group's
+//! Settings › Evals (E13; architecture docs, "What the person chooses"): the Runs group's
 //! words and how its values read and write. The harness and drafting groups are Set up evals'
 //! own form ([`crate::routes::evals::eval_setup`]); this module adds what only Settings shows,
 //! and the setup a change saves. A change here applies to new evals and runs: an existing eval
@@ -15,16 +15,12 @@ pub(crate) const TRIALS_AT_ONCE_DETAIL: &str = "More is faster and reaches usage
 pub(crate) const TOKEN_BUDGET: &str = "Token budget per run";
 pub(crate) const TOKEN_BUDGET_DETAIL: &str =
     "A run pauses before its next trial once it reaches it.";
-/// The budget field's placeholder: empty is no budget.
 pub(crate) const NO_BUDGET: &str = "None";
-/// Why a typed budget isn't saved.
 pub(crate) const BUDGET_PROBLEM: &str =
     "Type a number of tokens, like 500k or 2M, or leave it empty for no budget.";
 
-/// The most a budget can be: 10 billion tokens.
 const MAX_RUN_TOKENS: u64 = 10_000_000_000;
 
-/// Each choice Trials at once offers, 1 to 4.
 #[must_use]
 pub(crate) fn trials_at_once_choices() -> Vec<TrialsAtOnce> {
     (1..=MAX_TRIALS_AT_ONCE)
@@ -32,12 +28,6 @@ pub(crate) fn trials_at_once_choices() -> Vec<TrialsAtOnce> {
         .collect()
 }
 
-/// A typed budget: empty is none; else tokens as digits (with `,`, `_` or spaces between
-/// groups), optionally scaled by `k` (thousand) or `M` (million), as in "500k" or "1.5M".
-///
-/// # Errors
-///
-/// Returns [`BUDGET_PROBLEM`] for anything else, zero, or more than 10 billion tokens.
 pub(crate) fn parse_run_tokens(typed: &str) -> Result<Option<NonZeroU64>, &'static str> {
     let compact: String = typed
         .trim()
@@ -78,8 +68,6 @@ pub(crate) fn parse_run_tokens(typed: &str) -> Result<Option<NonZeroU64>, &'stat
         .ok_or(BUDGET_PROBLEM)
 }
 
-/// A budget as the field shows it: empty for none, else the shortest of "2M", "500k" or the
-/// digits.
 #[must_use]
 pub(crate) fn format_run_tokens(budget: Option<NonZeroU64>) -> String {
     budget.map_or_else(String::new, |tokens| {
@@ -134,8 +122,6 @@ mod tests {
         NonZeroU64::new(count)
     }
 
-    /// The Runs group says what each control does, offers 1 to 4 trials at once, and reads a
-    /// budget the way people write one.
     #[test]
     fn runs_read_budgets_as_people_write_them() {
         assert_eq!(RUNS, "Runs");

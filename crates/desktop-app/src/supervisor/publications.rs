@@ -1,5 +1,5 @@
 //! Publishing Skills into marketplace clones, off the foreground
-//! (docs/marketplace-publishing-plan.md, Runtime and supervisor). States are read on demand:
+//!. States are read on demand:
 //! when a Skill's details open and after each publish. Nothing polls git.
 
 use super::{SupervisorHandle, SupervisorRequestError};
@@ -67,8 +67,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Make it a marketplace (or Start a new marketplace): makes `folder` a marketplace in the
-    /// bundle layout, then publishes the Skill into it.
     pub fn make_marketplace(
         &self,
         library: &LibraryId,
@@ -84,7 +82,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Every publication of the Skill with its state now.
     pub fn publication_states(
         &self,
         library: &LibraryId,
@@ -100,14 +97,10 @@ impl SupervisorHandle {
         })
     }
 
-    /// What the sheet can do with a folder the user chose (Choose another folder, Start a new
-    /// marketplace…). Reads its catalogs and, without one, what else it holds.
     pub fn folder_status(&self, folder: PathBuf, cx: &App) -> Task<CandidateStatus> {
         cx.background_spawn(async move { runtime::marketplace_publish::status_of(&folder) })
     }
 
-    /// The files a publish into `folder` would write or remove, relative to the clone, without
-    /// writing: the sheet's "N files to add", and with Replace with yours, what differs.
     pub fn publish_preview(
         &self,
         library: &LibraryId,
@@ -124,7 +117,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Export a copy: saves the Skill's folder at `destination` as one gzip tarball.
     pub fn export_skill_copy(
         &self,
         library: &LibraryId,

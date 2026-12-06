@@ -8,15 +8,6 @@ use crate::LibraryError;
 use chrono::{DateTime, Utc};
 use rusqlite::Row;
 
-/// Parses an RFC 3339 timestamp into the milliseconds since the Unix epoch a `*_ms` column
-/// stores.
-///
-/// Any offset is accepted and normalised to the same instant. Precision below a millisecond is
-/// truncated; every timestamp Kitling writes ([`crate::utc_timestamp`]) has milliseconds.
-///
-/// # Errors
-///
-/// Returns [`LibraryError::Invalid`] when `value` is not RFC 3339 or is before the Unix epoch.
 pub(crate) fn timestamp_ms(value: &str, field: &str) -> Result<i64, LibraryError> {
     let millis = DateTime::parse_from_rfc3339(value)
         .map_err(|error| {
@@ -33,19 +24,12 @@ pub(crate) fn timestamp_ms(value: &str, field: &str) -> Result<i64, LibraryError
     Ok(millis)
 }
 
-/// Formats stored milliseconds as the RFC 3339 UTC text, with milliseconds, that domain types
-/// carry.
-///
-/// # Errors
-///
-/// Returns [`LibraryError::Invalid`] when `millis` is outside the range `chrono` represents.
 pub(crate) fn timestamp_text(millis: i64) -> Result<String, LibraryError> {
     DateTime::<Utc>::from_timestamp_millis(millis)
         .map(crate::utc_timestamp)
         .ok_or_else(|| LibraryError::Invalid(format!("stored time {millis} ms is out of range")))
 }
 
-/// Reads the `*_ms` column at `index` as RFC 3339 text, for row mappers.
 pub(crate) fn row_timestamp(row: &Row<'_>, index: usize) -> rusqlite::Result<String> {
     timestamp_text(row.get(index)?).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(

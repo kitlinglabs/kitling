@@ -1,4 +1,4 @@
-//! The person's run while it goes, in words (docs/evals-plan.md, E6, E7 and E8): the run strip
+//! The person's run while it goes, in words: the run strip
 //! ("Quick check · 7 of 13 trials", "about 4 min left", the counts so far and each failure as
 //! it lands), a paused run's line ("Paused at 7 of 13 trials: Claude Code usage limit. Resumes
 //! at 15:00."), the list row ("Running · 4 min left", "Paused · resumes 15:00", "Queued · starts
@@ -32,11 +32,8 @@ use crate::routes::usage::usage_presenters::short_count;
 
 /// Said instead of a time left once a run is past 1.5 times its estimate.
 pub(super) const LONGER_THAN_USUAL: &str = "Taking longer than usual.";
-/// The strip's time while a first run has nothing measured to count down from.
 pub(super) const ROUGH_TIME: &str = "First run: time is a rough guess";
 
-/// Whether `run`'s time left is only a guess: nothing like it was measured before, and none of
-/// its trials has finished yet.
 fn rough(run: &EvalRun) -> bool {
     run.live.as_ref().is_some_and(|live| {
         live.finished.is_empty()
@@ -50,51 +47,32 @@ fn rough(run: &EvalRun) -> bool {
                 == engine::eval_estimate::Measured::None
     })
 }
-/// The failures heading while a run goes.
 pub(super) const FAILED_SO_FAR: &str = "Failed so far";
 
-/// The run strip of the person's run, every line in words.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct RunningStrip {
     /// What the strip's live region says: only when the run starts and when it pauses (and,
     /// from the page's notice, when it ends), never each trial.
     pub(super) announcement: SharedString,
-    /// "Quick check · 7 of 13 trials", "Confirming 2 changed cases · 15 of 18 trials", or while
-    /// paused "Paused at 7 of 13 trials: Claude Code usage limit. Resumes at 15:00.".
     pub(super) line: SharedString,
     /// Whether the run waits ([`Self::line`] says why): a pause glyph instead of the spinner.
     pub(super) paused: bool,
-    /// Under a pause, what makes it go on: "Resumes on its own once Claude Code is signed in
-    /// again."; `None` while it goes, or when the line says it.
     pub(super) pause_note: Option<SharedString>,
-    /// "about 4 min left", or "Taking longer than usual."; `None` until it can be said, and
-    /// while paused.
     pub(super) time: Option<SharedString>,
-    /// Trials finished of those planned so far, 0 to 100.
     pub(super) percent: u8,
-    /// "5 passed"; `None` before a trial ends.
     pub(super) passed: Option<SharedString>,
-    /// "1 failed"; `None` while none failed.
     pub(super) failed: Option<SharedString>,
-    /// "· 46k tokens so far"; `None` before a trial reports tokens.
     pub(super) tokens: Option<SharedString>,
-    /// While paused: "Triggers 5 of 6 so far · Task 1 of 1 so far"; no score until it ends.
     pub(super) so_far: Option<SharedString>,
-    /// "Claude Code 18 of 33 · Codex 13 of 33" when it runs in several harnesses.
     pub(super) harnesses: Option<SharedString>,
-    /// Each failing case as it lands, See a trial opening its trials (`try_index` counts from
-    /// the inspector's own tries).
     pub(super) failures: Vec<FailureGroup>,
 }
 
-/// When a paused run goes on, as a clock time in `zone`: "15:00".
 pub(super) fn clock_time(at_ms: i64, zone: chrono::FixedOffset) -> String {
     chrono::DateTime::from_timestamp_millis(at_ms)
         .map_or_default(|at| at.with_timezone(&zone).format("%H:%M").to_string())
 }
 
-/// Why a run waits, after "Paused at 7 of 13 trials: ": "Claude Code usage limit. Resumes at
-/// 15:00.", "Claude Code is signed out.", "token budget reached.".
 fn pause_reason(pause: &RunPause, zone: chrono::FixedOffset) -> String {
     match pause {
         RunPause::UsageLimit {
@@ -110,8 +88,6 @@ fn pause_reason(pause: &RunPause, zone: chrono::FixedOffset) -> String {
     }
 }
 
-/// The strip's line while `pause` holds a run at `finished` of `planned` trials: "Paused at 7
-/// of 13 trials: Claude Code usage limit. Resumes at 15:00."
 pub(super) fn pause_line(
     pause: &RunPause,
     finished: u32,
@@ -139,8 +115,6 @@ pub(super) fn pause_note(pause: &RunPause) -> Option<String> {
     }
 }
 
-/// The trials finished so far by kind: "Triggers 5 of 6 so far · Task 1 of 1 so far"; `None`
-/// before one was graded.
 fn so_far(live: &LiveRun) -> Option<String> {
     let graded = |trigger: bool| {
         let trials: Vec<&FinishedTrial> = live
@@ -164,9 +138,6 @@ fn so_far(live: &LiveRun) -> Option<String> {
     (!counts.is_empty()).then(|| counts.join(" · "))
 }
 
-/// The run strip for `run` on `card` as of `now_ms` (a resume time read in `zone`), and the
-/// trials its failures open, to be listed after the inspector's `tries_before` tries; `None` for
-/// a run with no live trials (an agent's run, which shows its progress line instead).
 pub(super) fn running_strip(
     card: &EvalSkillCard,
     run: &EvalRun,
@@ -271,9 +242,6 @@ pub(super) fn running_strip(
     ))
 }
 
-/// The list row's status while `run` goes: "Running · 4 min left", or for an automatic run
-/// checking version `checked` "Checking v4 · 2 min left" (E11); while it waits "Paused ·
-/// resumes 15:00" (a resume time read in `zone`).
 pub(super) fn running_row(
     run: &EvalRun,
     checked: Option<u32>,
@@ -315,9 +283,7 @@ pub(super) fn queued_row(starts_in: Option<Duration>) -> String {
     )
 }
 
-/// A queued run's status in a list row and the inspector.
 pub(super) const QUEUED: &str = "Queued";
-/// The inspector's button that takes a queued run out of the queue.
 pub(super) const CANCEL_QUEUED: &str = "Cancel";
 
 /// Under the Run popover's estimate while another run goes: "Starts after api-design, in about
@@ -329,9 +295,6 @@ pub(super) fn starts_after(after: &str, wait: Option<Duration>) -> String {
     )
 }
 
-/// Under the run going, the previous result in one muted line: "Last result 3 days ago: 68 Needs
-/// work · Triggers 14/20 · Task 4/6";
-/// `None` when the head has no result yet.
 pub(super) fn last_result(card: &EvalSkillCard, now_ms: i64) -> Option<String> {
     let ran_at = card.ran_at_ms.filter(|_| card.head_tested)?;
     card.head.as_ref()?;
@@ -344,18 +307,14 @@ pub(super) fn last_result(card: &EvalSkillCard, now_ms: i64) -> Option<String> {
     })
 }
 
-/// The sidebar's Evals item while a run goes, off the Evals page.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SidebarRun {
-    /// Beside the spinner: "4 min", or "Paused"; `None` while no time left can be said.
     pub(crate) time: Option<String>,
-    /// The item's accessible name: "Evals, a run is going, about 4 minutes left".
     pub(crate) label: String,
     /// Whether the run waits: a pause glyph instead of the spinner.
     pub(crate) paused: bool,
 }
 
-/// The sidebar's Evals item for `run` as of `now_ms` (a resume time read in `zone`).
 #[must_use]
 pub(crate) fn sidebar_run(run: &EvalRun, now_ms: i64, zone: chrono::FixedOffset) -> SidebarRun {
     if let Some(pause) = &run.paused {
@@ -385,7 +344,6 @@ pub(crate) fn sidebar_run(run: &EvalRun, now_ms: i64, zone: chrono::FixedOffset)
     }
 }
 
-/// A run's depth as the strip names it.
 const fn depth_label(depth: RunDepth) -> &'static str {
     match depth {
         RunDepth::QuickCheck => "Quick check",
@@ -395,7 +353,6 @@ const fn depth_label(depth: RunDepth) -> &'static str {
     }
 }
 
-/// Whether a finished trial failed: a stopped trial (Stop run) is not a failure.
 fn failed(trial: &FinishedTrial) -> bool {
     match &trial.outcome {
         TrialOutcome::Pass => false,
@@ -404,7 +361,6 @@ fn failed(trial: &FinishedTrial) -> bool {
     }
 }
 
-/// "Claude Code 18 of 33 · Codex 13 of 33".
 fn per_harness(live: &LiveRun, harnesses: &[HarnessId]) -> String {
     harnesses
         .iter()
@@ -427,8 +383,6 @@ fn per_harness(live: &LiveRun, harnesses: &[HarnessId]) -> String {
         .join(" · ")
 }
 
-/// The failing cases so far, each once (the harness named when the run has several), and the
-/// trials See a trial opens: one list per (case, harness), after `tries_before`.
 fn failures(
     card: &EvalSkillCard,
     failed: &[&FinishedTrial],
@@ -504,7 +458,6 @@ fn failures(
     (groups, tries)
 }
 
-/// "4 min", "1 h 10 min": whole minutes, rounded up, never "0 min".
 pub(super) fn short_time(left: Duration) -> String {
     let minutes = left.as_secs().div_ceil(60).max(1);
     if minutes < 60 {
@@ -516,7 +469,6 @@ pub(super) fn short_time(left: Duration) -> String {
     }
 }
 
-/// "4 minutes", "1 minute", "1 hour 10 minutes": for a screen reader.
 fn long_time(left: Duration) -> String {
     let minutes = left.as_secs().div_ceil(60).max(1);
     let unit = |count: u64, one: &str, many: &str| {

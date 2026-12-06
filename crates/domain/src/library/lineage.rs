@@ -70,7 +70,6 @@ pub fn portable_source_path(
         .map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
-/// Provenance attached to one current portable resource state.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RevisionProvenance {
@@ -78,44 +77,30 @@ pub struct RevisionProvenance {
     pub sources: Vec<RevisionSource>,
 }
 
-/// Ordered parent identities for an immutable Resource revision.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct RevisionParents(Vec<RevisionId>);
 
 impl RevisionParents {
-    /// Constructs the zero-parent state of an initial revision.
     #[must_use]
     pub const fn initial() -> Self {
         Self(Vec::new())
     }
 
-    /// Constructs the one-parent state of an ordinary revision.
     #[must_use]
     pub fn ordinary(parent: RevisionId) -> Self {
         Self(vec![parent])
     }
 
-    /// Constructs the required one-parent state for a tombstone revision.
     #[must_use]
     pub fn tombstone(deleted_head: RevisionId) -> Self {
         Self(vec![deleted_head])
     }
 
-    /// Constructs the two-parent state of a merge revision.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when both parent identities are the same.
     pub fn merge(left: RevisionId, right: RevisionId) -> Result<Self, ValidationError> {
         Self::try_new(vec![left, right])
     }
 
-    /// Validates an ordered set of zero, one, or two distinct revision parents.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for more than two parents or a duplicate parent identity.
     pub fn try_new(parents: Vec<RevisionId>) -> Result<Self, ValidationError> {
         if parents.len() > 2 {
             return Err(ValidationError::new(
@@ -149,11 +134,6 @@ impl RevisionParents {
         self.0.is_empty()
     }
 
-    /// Validates the parent shape against the revision's tombstone flag.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when a tombstone does not identify exactly one deleted head.
     pub fn validate_for_revision(&self, tombstone: bool) -> Result<(), ValidationError> {
         if tombstone && self.len() != 1 {
             return Err(ValidationError::new(
@@ -175,7 +155,6 @@ impl<'de> Deserialize<'de> for RevisionParents {
     }
 }
 
-/// Selected local head for one current Resource projection.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceHead {
@@ -207,7 +186,6 @@ impl AuthoredDigest {
     /// Schema tag embedded in every V1 authored-state document.
     pub const SCHEMA: &'static str = "kitling.authored.v1";
 
-    /// Computes the authored digest of a Resource's current state.
     #[must_use]
     pub fn of(resource: &Resource) -> Self {
         let document = CanonicalValue::object([
@@ -237,11 +215,6 @@ impl AuthoredDigest {
         Self(format!("{SHA256_PREFIX}{}", sha256_hex(document.encode())))
     }
 
-    /// Validates a digest received back from a caller.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error unless the value is `sha256:` and 64 lowercase hex characters.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         if !is_prefixed_sha256(&value) {
@@ -283,9 +256,7 @@ impl fmt::Display for AuthoredDigest {
 /// timestamps are never used as preconditions.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Precondition {
-    /// The Resource head must still be exactly this revision.
     Head(RevisionId),
-    /// The Resource head and its canonical bundle must both be unchanged.
     HeadAndBundle {
         head: RevisionId,
         bundle_digest: BundleDigest,
@@ -295,7 +266,6 @@ pub enum Precondition {
 }
 
 impl Precondition {
-    /// Returns the expected head revision, when the precondition pins one.
     #[must_use]
     pub const fn head(&self) -> Option<&RevisionId> {
         match self {
@@ -304,7 +274,6 @@ impl Precondition {
         }
     }
 
-    /// Returns the expected canonical bundle digest, when bytes are pinned separately.
     #[must_use]
     pub const fn bundle_digest(&self) -> Option<&BundleDigest> {
         match self {
@@ -313,13 +282,6 @@ impl Precondition {
         }
     }
 
-    /// Checks the precondition against the current authoritative state: the Resource's selected
-    /// head (`None` when it has none) and the Resource at that head.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed conflict naming the Resource when the head, pinned bundle, or authored
-    /// state changed, or when the Resource has no head.
     pub fn check(
         &self,
         resource_id: &ResourceId,
@@ -398,8 +360,6 @@ mod tests {
         );
     }
 
-    /// A user root outside home, such as a `CLAUDE_CONFIG_DIR` override, and a Project path
-    /// outside its root keep only their bundle or file name.
     #[test]
     fn paths_outside_their_root_keep_only_their_final_component() {
         assert_eq!(

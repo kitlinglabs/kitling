@@ -322,8 +322,6 @@ fn recovery_backend(root: &Path) -> SqliteLibraryBackend {
     SqliteLibraryBackend::new(root, HarnessEnvironment::for_home(root.join("home")))
 }
 
-/// A Harness instruction is created under kind `create-resource` with its own evidence name, and
-/// an interrupted one can still be inspected and resolved.
 #[test]
 fn an_interrupted_harness_instruction_create_can_be_resolved() -> Result<(), Box<dyn Error>> {
     let root = tempdir()?;

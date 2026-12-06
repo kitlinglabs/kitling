@@ -44,8 +44,6 @@ mod tests {
         }
     }
 
-    /// The heading is named by its title, painted (so queries see it), takes no room from the
-    /// page's content, and is a single point that draws nothing.
     #[gpui::test]
     fn the_heading_is_named_and_takes_no_room(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| Page);

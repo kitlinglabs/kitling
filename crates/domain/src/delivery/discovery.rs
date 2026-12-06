@@ -22,7 +22,6 @@ string_enum!(DiscoveryStatus {
 });
 
 impl DiscoveryStatus {
-    /// Returns the source-tracking label implied by discovery classification.
     #[must_use]
     pub const fn tracking(self) -> SourceTracking {
         match self {
@@ -45,7 +44,6 @@ pub struct DiscoveryLocation {
     pub relative_path: Option<String>,
     pub format: RepresentationFormat,
     pub fingerprint: String,
-    /// Whether git tracks the files here (the team's) or not (the person's own).
     #[serde(default, skip_serializing_if = "SourceOwnership::is_uncommitted")]
     pub ownership: SourceOwnership,
 }
@@ -78,18 +76,14 @@ pub struct DiscoveryFile {
     pub content: Vec<u8>,
 }
 
-/// A deterministic metadata repair that can be applied to the Library representation without
-/// changing the native source bundle.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MetadataRepair {
     MissingDescription { suggested_description: String },
 }
 
-/// A bounded, read-only observation of one native source and its verified bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DiscoveryCandidate {
     pub item: DiscoveredResource,
-    /// Immutable verified bytes shared by cloned discovery and reconciliation projections.
     pub files: Arc<[DiscoveryFile]>,
     pub metadata_repair: Option<MetadataRepair>,
     pub invocation_policy: InvocationPolicy,
@@ -107,21 +101,18 @@ pub struct DeclaredMetadata {
 }
 
 impl DeclaredMetadata {
-    /// How many of the two the copy states.
     #[must_use]
     pub fn fullness(self) -> u8 {
         u8::from(self.description) + u8::from(self.invocation_policy)
     }
 }
 
-/// Read-only native discovery output. Adoption is a separate application command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DiscoveryScan {
     pub report: DiscoveryReport,
     pub candidates: Vec<DiscoveryCandidate>,
 }
 
-/// Why discovery skipped something or could not finish a Harness scan.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     tag = "kind",
@@ -131,7 +122,6 @@ pub struct DiscoveryScan {
 pub enum DiscoveryDiagnosticKind {
     /// A resource entry is a symbolic link whose target does not resolve or cannot be read.
     BrokenSymlink,
-    /// A skill-tree entry is a symbolic link to something other than a Skill bundle.
     SymlinkNotSkillBundle,
     SymlinkInsideBundle,
     SpecialFileAtRoot,
@@ -139,17 +129,10 @@ pub enum DiscoveryDiagnosticKind {
     OversizedFile,
     FileCountLimitExceeded,
     TotalByteLimitExceeded,
-    /// A bundle holds a name that is not UTF-8 or not one plain path component.
     UnreadableName,
-    /// Two names in a bundle would be one file on a case- or normalisation-insensitive disk.
     CollidingNames,
-    /// A version-control folder (`.git`, `.hg`, `.svn`) was left out of a bundle.
     VersionControlFolder,
-    /// One bundle could not be read (it changed while being read, or a folder in it may not be
-    /// listed). The rest of the Harness was scanned; the bundle's last observation, if any, is
-    /// kept and blocked until a later scan reads it.
     UnreadableBundle,
-    /// A Harness's user or project roots could not be scanned, so the observation is incomplete.
     DiscoveryUnavailable {
         scope: Scope,
         harness_name: String,
@@ -167,7 +150,6 @@ pub enum DiscoveryDiagnosticKind {
 pub struct DiscoveryDiagnostic {
     #[serde(flatten)]
     pub kind: DiscoveryDiagnosticKind,
-    /// The Harness whose scan produced the diagnostic, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<HarnessId>,
     #[serde(skip)]
@@ -184,15 +166,12 @@ impl DiscoveryDiagnostic {
         }
     }
 
-    /// Records the affected native entry; see the type docs for how it is kept private.
     #[must_use]
     pub fn at(mut self, path: impl Into<PathBuf>) -> Self {
         self.path = Some(path.into());
         self
     }
 
-    /// Returns whether part of the observation is unknown, as opposed to a complete observation
-    /// that skipped a known-bad entry.
     #[must_use]
     pub const fn is_incomplete_observation(&self) -> bool {
         matches!(
@@ -253,7 +232,6 @@ impl fmt::Display for DiscoveryDiagnostic {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveryReport {
-    /// Timestamp of the complete source discovery pass represented by this report.
     pub scanned_at: String,
     pub items: Vec<DiscoveredResource>,
     pub diagnostics: Vec<DiscoveryDiagnostic>,

@@ -570,7 +570,6 @@ fn codex_user_target() -> HarnessTarget {
     }
 }
 
-/// Kitling's copy of `resource` at `target`, as `status` says it is.
 fn receipt(
     resource: &Resource,
     target: &HarnessTarget,
@@ -594,8 +593,6 @@ fn receipt(
     }
 }
 
-/// An `Outdated` copy an automatic delivery is queued or running for needs no attention until
-/// that delivery has finished; a copy in another state always counts.
 #[test]
 fn an_outdated_copy_awaiting_delivery_needs_no_attention() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -681,8 +678,6 @@ fn stale_resource_removal_is_not_bounded_by_sqlite_variable_limits()
     Ok(())
 }
 
-/// The Source filter (Settings › Sources, a Resource's Source line) lists one source's members
-/// alone, and binds after the Tag filter's parameter.
 #[test]
 fn the_source_filter_lists_one_sources_members() -> Result<(), Box<dyn std::error::Error>> {
     use engine::queries::ResourceTagFilter;
@@ -752,8 +747,6 @@ fn the_source_filter_lists_one_sources_members() -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-/// Tags (docs/library-control-plan.md, Phase 3): each tag counts the Resources carrying it,
-/// lists the Skills, Agents and Commands a tag page's Turn off acts on, and filters the list.
 #[test]
 fn tags_count_their_resources_and_filter_the_list() -> Result<(), Box<dyn std::error::Error>> {
     use engine::queries::ResourceTagFilter;

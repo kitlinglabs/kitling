@@ -49,8 +49,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Applies the collection's choices that navigation history records or that open another
-    /// route. The Resources route applies the rest itself.
     #[allow(clippy::too_many_lines)] // One arm per collection event, read top to bottom.
     pub(crate) fn handle_collection_event(
         &mut self,
@@ -170,8 +168,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Shows what a save or an import committed on the Resources route, and continues the
-    /// Settings navigation a discard prompt held back.
     pub(crate) fn handle_resource_editor_event(
         &mut self,
         event: &ResourceEditorEvent,
@@ -227,7 +223,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Shows an imported Resource on the unfiltered Resources route, its details closed.
     pub(crate) fn show_imported(
         &mut self,
         resource_id: domain::identifiers::ResourceId,
@@ -252,8 +247,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Opens a confirmed global search result: a Prompt in Prompts, or a Resource's details on
-    /// the unfiltered Resources route.
     pub(crate) fn open_global_search_target(
         &mut self,
         target: GlobalSearchTarget,
@@ -309,8 +302,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Edit from Usage: opens the Resource in the Library, as a row's name does, then its
-    /// editor once the detail is loaded, as the Library's Edit would. Usage adds no rules.
     pub(crate) fn open_resource_for_edit(
         &mut self,
         resource_id: domain::identifiers::ResourceId,
@@ -370,8 +361,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Opens the editor for the Resource Usage asked to edit, once it is the loaded selection.
-    /// Another selection drops the wait.
     pub(crate) fn edit_if_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(waiting) = self.edit_when_loaded.clone() else {
             return;
@@ -395,7 +384,6 @@ impl KitlingDesktop {
         self.restore_selection_after_usage_edit(window, cx);
     }
 
-    /// Gives the Library back the selection Usage borrowed; the open editor keeps its own state.
     pub(crate) fn restore_selection_after_usage_edit(
         &mut self,
         window: &mut Window,

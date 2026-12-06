@@ -18,10 +18,8 @@ use yaml_rust2::{
     parser::{Event, Parser},
 };
 
-/// Longest value text kept for a plain-sentence permission row.
 const MAX_VALUE_CHARS: usize = 200;
 
-/// One capability field and its value as text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CapabilityField {
     pub name: &'static str,
@@ -37,11 +35,8 @@ pub struct CapabilityField {
     pub entries: Vec<String>,
 }
 
-/// Fields whose values are tools an agent runs without asking. A change to one is compared tool
-/// by tool; any other capability field is compared whole.
 pub const TOOL_FIELDS: [&str; 2] = ["allowed-tools", "tools"];
 
-/// Every frontmatter capability key across all resource kinds, for [`frontmatter_reads`].
 fn all_frontmatter_capability_keys() -> Vec<&'static str> {
     let mut keys = Vec::new();
     for kind in [
@@ -92,48 +87,35 @@ pub fn frontmatter_reads(text: &str) -> bool {
     }
 }
 
-/// What a file says about capability fields.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Capabilities {
-    /// No capability field.
     None,
-    /// These fields, from a mapping the parser fully accounted for.
     Fields(Vec<CapabilityField>),
     /// The YAML cannot be read safely; it may hold capability fields.
     Unreadable,
 }
 
 impl Capabilities {
-    /// Whether the file needs approval before it is delivered as it is.
     #[must_use]
     pub const fn needs_approval(&self) -> bool {
         !matches!(self, Self::None)
     }
 }
 
-/// Where the YAML is: an entrypoint's leading `---` frontmatter, or a whole YAML file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum YamlShape {
     Frontmatter,
     Document,
 }
 
-/// Why fields could not be left out; the file is then not delivered.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("capability fields could not be left out of this file")]
 pub struct StripRefused;
 
-/// Largest YAML text the reader parses, in bytes; larger is unreadable.
 const MAX_YAML_BYTES: usize = 64 * 1024;
-/// Deepest block nesting (indentation columns plus leading `- `, `? `, `: ` markers on a line)
-/// the reader parses; deeper is unreadable, so no recursive load, emit, or drop runs on it.
 const MAX_BLOCK_DEPTH: usize = 128;
-/// Deepest flow nesting (`[` and `{`) the reader parses.
 const MAX_FLOW_DEPTH: usize = 64;
 
-/// The YAML text the reader looks at, with its byte range in `text`, or `None` when there is
-/// no frontmatter. `Err` when a block's boundary is not exact (see
-/// [`crate::spec::policy::shared::frontmatter_block`], the one boundary rule).
 fn yaml_span(text: &str, shape: YamlShape) -> Result<Option<(usize, usize)>, StripRefused> {
     match shape {
         YamlShape::Document => {
@@ -169,8 +151,6 @@ fn yaml_span(text: &str, shape: YamlShape) -> Result<Option<(usize, usize)>, Str
     }
 }
 
-/// Whether `yaml` is small and shallow enough to parse without unbounded recursion. Counted on
-/// the raw text, before any parser runs.
 fn within_bounds(yaml: &str) -> bool {
     if yaml.len() > MAX_YAML_BYTES {
         return false;
@@ -216,15 +196,12 @@ fn within_bounds(yaml: &str) -> bool {
     true
 }
 
-/// Open YAML container on the parser stack for [`plain_structure`].
 #[derive(Clone, Copy)]
 enum Container {
     Mapping { expecting_key: bool },
     Sequence,
 }
 
-/// Whether the event stream holds only constructs the reader accounts for: at most one
-/// document, no aliases, and plain scalar keys in the top-level mapping other than `<<`.
 fn plain_structure(yaml: &str) -> bool {
     let mut parser = Parser::new_from_str(yaml);
     let mut documents = 0_usize;
@@ -285,8 +262,6 @@ fn plain_structure(yaml: &str) -> bool {
     }
 }
 
-/// The top-level mapping of `yaml` under strict YAML parsing, or `Err` when it is not one the
-/// reader accounts for. Empty YAML is an empty mapping.
 fn top_level_strict(yaml: &str) -> Result<yaml_rust2::yaml::Hash, StripRefused> {
     if !within_bounds(yaml) || !plain_structure(yaml) {
         return Err(StripRefused);
@@ -299,8 +274,6 @@ fn top_level_strict(yaml: &str) -> Result<yaml_rust2::yaml::Hash, StripRefused> 
     }
 }
 
-/// Whether `key` is a plain identifier that is not a capability key (matched case-insensitively)
-/// and not a YAML merge key or structural marker.
 fn is_loose_non_capability_key(key: &str, capability_keys: &[&str]) -> bool {
     let mut bytes = key.bytes();
     let Some(first) = bytes.next() else {
@@ -317,8 +290,6 @@ fn is_loose_non_capability_key(key: &str, capability_keys: &[&str]) -> bool {
         .any(|capability| capability.eq_ignore_ascii_case(key))
 }
 
-/// Splits a top-level `key: value` line body (after stripping the mapping indentation) into
-/// `(key, trimmed_value)` when `key` is a plain identifier followed by `:` and ASCII whitespace.
 fn split_plain_entry(content: &str) -> Option<(&str, &str)> {
     let bytes = content.as_bytes();
     for (index, &byte) in bytes.iter().enumerate() {
@@ -336,8 +307,6 @@ fn split_plain_entry(content: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Encodes `raw` as a double-quoted single-line YAML scalar, or `None` when `raw` holds
-/// disallowed control characters.
 fn yaml_double_quote(raw: &str) -> Option<String> {
     let mut out = String::with_capacity(raw.len() + 2);
     out.push('"');
@@ -354,7 +323,6 @@ fn yaml_double_quote(raw: &str) -> Option<String> {
     Some(out)
 }
 
-/// Whether the next non-blank line in `rest` is indented deeper than `indent`.
 fn has_indented_continuation(rest: &[&str], indent: usize) -> bool {
     for &line in rest {
         let body = line.trim_end_matches(['\r', '\n']);
@@ -367,7 +335,6 @@ fn has_indented_continuation(rest: &[&str], indent: usize) -> bool {
     false
 }
 
-/// Splits a line into its content without line ending and its original line ending.
 fn split_line_ending(line: &str) -> (&str, &str) {
     line.strip_suffix("\r\n").map_or_else(
         || {
@@ -378,18 +345,11 @@ fn split_line_ending(line: &str) -> (&str, &str) {
     )
 }
 
-/// Whether `value` opens a single- or double-quoted scalar without closing it on the same line.
 fn starts_unclosed_quote(value: &str) -> bool {
     (value.starts_with('"') && value.matches('"').count() == 1)
         || (value.starts_with('\'') && value.matches('\'').count() == 1)
 }
 
-/// Rewrites unparseable unquoted single-line scalar values on non-capability top-level keys into
-/// double-quoted YAML strings, keeping every other line verbatim.
-///
-/// Returns `None` if no line was rewritten or if the mapping indentation is broken. The caller
-/// still parses the returned text with [`top_level_strict`], so malformed capability keys,
-/// duplicate keys, anchors/aliases, merge keys, and broken structure still fail closed.
 fn normalize_loose_frontmatter(yaml: &str, capability_keys: &[&str]) -> Option<String> {
     let lines = yaml.split_inclusive('\n').collect::<Vec<_>>();
     let is_blank_or_comment = |line: &str| {
@@ -445,12 +405,6 @@ fn normalize_loose_frontmatter(yaml: &str, capability_keys: &[&str]) -> Option<S
     changed.then_some(out)
 }
 
-/// The top-level mapping of `yaml`, or `Err` when it is not one the reader accounts for.
-///
-/// Tries strict YAML first. For [`YamlShape::Frontmatter`], when strict parsing fails, tolerates
-/// loose unquoted single-line scalar values on non-capability top-level keys (such as
-/// `argument-hint: [day|week|month] [--save [path]]`) while still failing closed on malformed
-/// capability keys, duplicate keys, anchors/aliases, merge keys, and broken structure.
 fn top_level(
     yaml: &str,
     shape: YamlShape,
@@ -480,8 +434,6 @@ fn flatten(value: &Yaml, into: &mut Vec<String>) {
     }
 }
 
-/// Whether `value` holds an invalid tagged scalar anywhere. Every such scalar loads as the same
-/// `BadValue`, so two different ones would compare equal.
 fn has_bad_value(value: &Yaml) -> bool {
     match value {
         Yaml::BadValue => true,
@@ -493,7 +445,6 @@ fn has_bad_value(value: &Yaml) -> bool {
     }
 }
 
-/// Reads the capability fields named in `keys` from `text`.
 #[must_use]
 pub fn read_capabilities(text: &str, shape: YamlShape, keys: &[&'static str]) -> Capabilities {
     if keys.is_empty() {
@@ -543,8 +494,6 @@ pub fn read_capabilities(text: &str, shape: YamlShape, keys: &[&'static str]) ->
     }
 }
 
-/// The separate permissions in one scalar: split on commas and whitespace outside brackets, so
-/// `Bash(git push:*), Read` is `Bash(git push:*)` and `Read`.
 fn split_entries(text: &str) -> Vec<String> {
     let mut entries = Vec::new();
     let mut current = String::new();
@@ -615,11 +564,6 @@ pub fn added_permissions(before: &Capabilities, after: &Capabilities) -> Option<
 ///
 /// It is how a change keeps the permissions the user allowed while the ones it adds wait, and
 /// how allowing them later takes just those fields onto the current text.
-///
-/// # Errors
-///
-/// Refuses when either text cannot be read safely, `text` has no frontmatter to hold the fields,
-/// or the result fails verification.
 pub fn with_capabilities_of(
     text: &str,
     source: &str,
@@ -673,11 +617,6 @@ pub fn with_capabilities_of(
 /// again, as a list when either side lists it and as one comma-separated line when not.
 ///
 /// It is how allowing what an agent asked for grants just that, on the skill as it is now.
-///
-/// # Errors
-///
-/// Refuses when either text cannot be read safely, `text` has no frontmatter to hold the fields,
-/// or the result fails verification.
 pub fn with_added_permissions(
     text: &str,
     requested: &str,
@@ -757,8 +696,6 @@ pub fn with_added_permissions(
     with_capabilities_of(text, &source, shape, keys)
 }
 
-/// The top-level key a line starts, when it starts one at `indent`: plain, or single- or
-/// double-quoted without escapes.
 fn line_key(line: &str, indent: usize) -> Option<String> {
     let content = line.strip_prefix(&" ".repeat(indent))?;
     if content.starts_with([' ', '\t', '#', '-', '?', '[', '{', '\r', '\n']) || content.is_empty() {
@@ -779,20 +716,14 @@ fn line_key(line: &str, indent: usize) -> Option<String> {
     (rest.starts_with(':')).then_some(key)
 }
 
-/// `yaml` with the top-level block keys in `keys` cut out, line spans and all, every other byte
-/// kept. `None` when the mapping is not a plain block mapping this can cut safely.
 fn splice(yaml: &str, keys: &[&str]) -> Option<String> {
     split_lines(yaml, keys).map(|(kept, _)| kept)
 }
 
-/// Only the lines of the top-level block keys in `keys` from `yaml`, as they are.
 fn pick(yaml: &str, keys: &[&str]) -> Option<String> {
     split_lines(yaml, keys).map(|(_, cut)| cut)
 }
 
-/// `yaml`'s lines split into the ones outside the top-level block keys in `keys` and the ones
-/// of those keys, each kept byte for byte. `None` when the mapping is not a plain block mapping
-/// this can split safely.
 fn split_lines(yaml: &str, keys: &[&str]) -> Option<(String, String)> {
     let lines = yaml.split_inclusive('\n').collect::<Vec<_>>();
     let blank = |line: &str| {
@@ -822,7 +753,6 @@ fn split_lines(yaml: &str, keys: &[&str]) -> Option<(String, String)> {
     Some((kept, cut))
 }
 
-/// The mapping `yaml` reads as once `keys` are removed, for comparing results.
 fn without_keys(
     yaml: &str,
     shape: YamlShape,
@@ -841,10 +771,6 @@ fn without_keys(
 /// Plain block keys are cut out of the original text, so comments and every other value keep
 /// their exact bytes. Anything else is re-emitted from the parsed mapping, which keeps the
 /// values but drops comments and may respell scalars (`010`, `n`, an empty value as `~`).
-///
-/// # Errors
-///
-/// Refuses when the YAML cannot be read safely or the result fails verification.
 pub fn strip_capabilities(
     text: &str,
     shape: YamlShape,
@@ -1034,8 +960,6 @@ mod tests {
         );
     }
 
-    /// Thousands of nesting levels are refused before any recursive parse, emit, or drop runs,
-    /// on the test thread's ordinary stack.
     #[test]
     fn deep_nesting_is_unreadable_without_crashing() {
         let deep_sequence = format!("---\nallowed-tools: {}x\n---\n", "- ".repeat(20_000));
@@ -1099,8 +1023,6 @@ mod tests {
         }
     }
 
-    /// The boundary is exact: an indented or disguised `---` is not a closer, so a block that
-    /// hides a key behind one is unreadable, never "no permissions".
     #[test]
     fn a_disguised_closing_line_is_unreadable() {
         for text in [
@@ -1127,8 +1049,6 @@ mod tests {
         );
     }
 
-    /// Plain block keys are cut out of the original text, so comments and other values keep
-    /// their exact bytes.
     fn fields(text: &str) -> Capabilities {
         read_capabilities(text, YamlShape::Frontmatter, &KEYS)
     }

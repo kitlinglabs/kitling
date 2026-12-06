@@ -217,7 +217,6 @@ fn report(binary: &Path, package: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The size, file count, and digest of one file or folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Measured {
     bytes: u64,
@@ -260,7 +259,6 @@ impl Measurements {
         }
     }
 
-    /// One component per entry of `folder`, in name order.
     fn children(&mut self, folder: &Path) -> Result<Vec<SizeComponent>> {
         let mut entries = fs::read_dir(folder)?.collect::<std::result::Result<Vec<_>, _>>()?;
         entries.sort_by_key(std::fs::DirEntry::file_name);
@@ -271,7 +269,6 @@ impl Measurements {
             .collect()
     }
 
-    /// Measures `path`, reusing what an earlier walk already measured there.
     fn measure(&mut self, path: &Path) -> Result<Measured> {
         if let Some(measured) = self.0.get(path) {
             return Ok(measured.clone());

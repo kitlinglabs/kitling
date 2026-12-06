@@ -36,24 +36,17 @@ pub struct PluginChanges {
     /// Whether the inventory is the fallback (no plugin provides anything) rather than one
     /// observed, so a slow retry keeps observing until one commits.
     fallback: Arc<AtomicBool>,
-    /// Whether a slow retry of the fallback is already scheduled.
     fallback_retry_pending: Arc<AtomicBool>,
-    /// Whether what a display peeked changed though nothing must reconcile: the first
-    /// observation found plugins after a list was shown without them.
     display_changed: Arc<AtomicBool>,
-    /// Whether a committed observation read plugins Kitling may bring in on its own, or update
-    /// from their harness's files, so an adoption run is due.
     adoption_due: Arc<AtomicBool>,
 }
 
 impl PluginChanges {
-    /// Whether a change waits, clearing it.
     #[must_use]
     pub fn take(&self) -> bool {
         self.changed.swap(false, Ordering::AcqRel)
     }
 
-    /// Plugin observations that failed since the last one that committed.
     #[must_use]
     pub fn failures(&self) -> u32 {
         self.failures.load(Ordering::Acquire)
@@ -65,26 +58,21 @@ impl PluginChanges {
         self.display_changed.swap(false, Ordering::AcqRel)
     }
 
-    /// Whether an adoption run is due, clearing it.
     #[must_use]
     pub fn take_adoption(&self) -> bool {
         self.adoption_due.swap(false, Ordering::AcqRel)
     }
 
-    /// Whether the inventory is the fallback after observations kept failing.
     #[must_use]
     pub fn in_fallback(&self) -> bool {
         self.fallback.load(Ordering::Acquire)
     }
 
-    /// Claims the one slow retry of the fallback: true when the inventory is the fallback and no
-    /// slow retry is scheduled yet. [`Self::release_fallback_retry`] ends the claim.
     #[must_use]
     pub fn claim_fallback_retry(&self) -> bool {
         self.in_fallback() && !self.fallback_retry_pending.swap(true, Ordering::AcqRel)
     }
 
-    /// Ends a claim of [`Self::claim_fallback_retry`] once its retry is admitted.
     pub fn release_fallback_retry(&self) {
         self.fallback_retry_pending.store(false, Ordering::Release);
     }
@@ -106,11 +94,9 @@ struct CacheState {
     read: PluginReadState,
 }
 
-/// What one observation read, not yet committed.
 #[derive(Debug)]
 pub struct PluginObservation(PluginRead);
 
-/// The plugin inventory one Library keeps, shared by every execution lane.
 #[derive(Clone, Debug, Default)]
 pub struct PluginCache {
     state: Arc<Mutex<CacheState>>,
@@ -118,7 +104,6 @@ pub struct PluginCache {
 }
 
 impl PluginCache {
-    /// A cache that records its changes in `changes`.
     #[must_use]
     pub fn with_changes(changes: PluginChanges) -> Self {
         Self {
@@ -127,9 +112,6 @@ impl PluginCache {
         }
     }
 
-    /// Locks the cache. A panic while holding it may have left its stamps ahead of its
-    /// inventory, so a poisoned cache forgets the stamps (the next observation reads every record
-    /// again) and keeps the inventory, which is only ever replaced whole.
     fn lock(&self) -> std::sync::MutexGuard<'_, CacheState> {
         self.state.lock().unwrap_or_else(|poisoned| {
             let mut state = poisoned.into_inner();
@@ -139,7 +121,6 @@ impl PluginCache {
         })
     }
 
-    /// The inventory as last observed. Reads no file.
     #[must_use]
     pub fn snapshot(&self) -> Arc<PluginInventory> {
         let mut state = self.lock();
@@ -161,8 +142,6 @@ impl PluginCache {
         Arc::clone(&state.inventory)
     }
 
-    /// Whether an observation has committed. Unlike [`Self::snapshot`], it records no
-    /// consultation and reads no file.
     #[must_use]
     pub fn is_observed(&self) -> bool {
         *self.lock().inventory != PluginInventory::NotObserved
@@ -248,7 +227,6 @@ impl PluginCache {
         }
     }
 
-    /// [`Self::read`] then [`Self::commit`].
     #[must_use]
     pub fn observe(
         &self,
@@ -283,7 +261,6 @@ mod tests {
         Ok(())
     }
 
-    /// A Claude Code home with `acme-tools@acme` installed for the user and enabled.
     fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let home = dir.path().canonicalize()?.join("home");
@@ -341,8 +318,6 @@ mod tests {
         Ok(())
     }
 
-    /// A panic while holding the cache may leave its stamps ahead of its inventory, so a poisoned
-    /// cache forgets its stamps and the next observation reads every record again.
     #[test]
     fn a_poisoned_cache_reads_every_record_again() -> TestResult {
         let fixture = fixture()?;
@@ -406,8 +381,6 @@ mod tests {
         Ok(())
     }
 
-    /// A list that peeked before the first observation is shown again when that observation
-    /// finds plugins, without reconciling: no delivery decision waited for it.
     #[test]
     fn a_first_observation_after_a_peek_refreshes_the_display_only() -> TestResult {
         let fixture = fixture()?;
@@ -435,8 +408,6 @@ mod tests {
         Ok(())
     }
 
-    /// Observations that keep failing stop deferral: after the bound, nothing counts as
-    /// provided and the change is reported so what waited is delivered.
     #[test]
     fn repeated_failures_fall_back_to_no_plugin() -> TestResult {
         let fixture = fixture()?;

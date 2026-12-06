@@ -10,7 +10,6 @@ use engine::{
 use gpui::{App, AppContext as _, Task};
 
 impl SupervisorHandle {
-    /// Reads what `project_id`'s harness folders hold and whether it needs trust.
     pub fn read_project_trust(
         &self,
         library: &LibraryId,

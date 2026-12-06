@@ -18,8 +18,8 @@
 //! change.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
-/// One node of a canonical JSON document.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CanonicalValue {
     Null,
@@ -31,19 +31,16 @@ pub enum CanonicalValue {
 }
 
 impl CanonicalValue {
-    /// Builds a string node.
     #[must_use]
     pub fn string(value: impl Into<String>) -> Self {
         Self::String(value.into())
     }
 
-    /// Builds a string node, or `null` when the value is absent.
     #[must_use]
     pub fn optional_string(value: Option<&str>) -> Self {
         value.map_or(Self::Null, Self::string)
     }
 
-    /// Builds an object node from `(key, value)` members.
     #[must_use]
     pub fn object<const N: usize>(members: [(&str, Self); N]) -> Self {
         Self::Object(
@@ -54,7 +51,6 @@ impl CanonicalValue {
         )
     }
 
-    /// Encodes this node using the canonical rules documented on the module.
     #[must_use]
     pub fn encode(&self) -> String {
         let mut output = String::new();
@@ -67,7 +63,9 @@ impl CanonicalValue {
             Self::Null => output.push_str("null"),
             Self::Bool(true) => output.push_str("true"),
             Self::Bool(false) => output.push_str("false"),
-            Self::Integer(value) => output.push_str(&value.to_string()),
+            Self::Integer(value) => {
+                let _ = write!(output, "{value}");
+            }
             Self::String(value) => write_string(value, output),
             Self::Array(values) => {
                 output.push('[');

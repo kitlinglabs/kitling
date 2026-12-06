@@ -24,8 +24,6 @@ fn a_missing_line_loads_its_default() -> io::Result<()> {
     Ok(())
 }
 
-/// A file from before the avatar was retired keeps its theme; the avatar line is read past,
-/// whatever it holds, and is not written back.
 #[test]
 fn the_retired_avatar_line_is_read_past_and_dropped() -> io::Result<()> {
     let temporary = tempdir()?;
@@ -57,8 +55,6 @@ fn invalid_values_are_rejected() -> io::Result<()> {
     Ok(())
 }
 
-/// A file from before the Usage page dropped its context window control keeps its theme; the
-/// context window line is read past, whatever it holds, and is not written back.
 #[test]
 fn the_retired_context_window_line_is_read_past_and_dropped() -> io::Result<()> {
     let temporary = tempdir()?;

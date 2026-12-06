@@ -20,31 +20,23 @@ use gpui_component::{
     notification::Notification,
 };
 
-/// A notification held while Setup shows.
 pub(crate) enum HeldNotice {
     Change(ChangeNotice),
     Request(ContentProposal),
-    /// A Library status notification (attention, or a failed refresh).
     Status(gpui::SystemNotification),
-    /// The one-time review of copies an older Kitling made by mistake.
     NumberedCopies(Vec<engine::read_models::NumberedCopy>),
 }
 
-/// Keys a change's notification by the skill it is about, so a newer one replaces it.
 struct ChangeNoticeId;
 
-/// Keys a harness folder change's notification by its harness.
 struct RootChangeNoticeId;
 
-/// The buttons a change's notification offers.
 const UNDO: &str = "Undo";
 const WHAT_CHANGED: &str = "What changed";
 const SHOW: &str = "Show";
-/// The button on a harness folder change: Settings → Harnesses, where the folder is chosen.
 pub(crate) const CHOOSE_FOLDER: &str = "Choose folder";
 
 impl KitlingDesktop {
-    /// Shows `notice`, or holds it while Setup shows.
     pub(crate) fn announce_change(
         &mut self,
         notice: ChangeNotice,
@@ -58,7 +50,6 @@ impl KitlingDesktop {
         Self::show_change(&notice, window, cx);
     }
 
-    /// Announces a request that is not about a Resource, or holds it while Setup shows.
     pub(crate) fn announce_request(
         &mut self,
         request: ContentProposal,
@@ -74,7 +65,6 @@ impl KitlingDesktop {
         });
     }
 
-    /// Shows what was held while Setup showed, once it no longer does.
     pub(crate) fn release_held_notices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.route(cx) == Route::Setup || self.held_notices.is_empty() {
             return;
@@ -93,7 +83,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Tells this window once, outside Setup, that Kitling quit unexpectedly last time.
     pub(crate) fn announce_unexpected_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.unexpected_quit_announced || self.route(cx) == Route::Setup {
             return;
@@ -105,8 +94,6 @@ impl KitlingDesktop {
         show_unexpected_quit(crash, &self.library_route, window, cx);
     }
 
-    /// Shows the unexpected-quit toast once the window is in its `Root`, and removes it when
-    /// another window's is reported or dismissed.
     pub(super) fn observe_unexpected_quit(
         window: &Window,
         cx: &mut Context<Self>,
@@ -123,8 +110,6 @@ impl KitlingDesktop {
         })
     }
 
-    /// Tells each harness folder that changed since the last launch once, outside Setup, with
-    /// Choose folder opening Settings → Harnesses, where its question waits.
     pub(crate) fn announce_root_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.route(cx) == Route::Setup {
             return;
@@ -163,8 +148,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// "Claude changed backend" with Undo (the primary) and What changed; a change with nothing
-    /// to undo offers only What changed (or Show for a skill an agent added).
     fn show_change(notice: &ChangeNotice, window: &mut Window, cx: &mut Context<Self>) {
         let shell = cx.weak_entity();
         let key = gpui::SharedString::from(notice.resource_id.to_string());
@@ -230,8 +213,6 @@ impl KitlingDesktop {
         window.push_notification(notification.id1::<ChangeNoticeId>(key), cx);
     }
 
-    /// What changed: the skill's Version history, on the version before the change. Show (a
-    /// skill an agent added) opens its details.
     fn open_change(&mut self, notice: &ChangeNotice, window: &mut Window, cx: &mut Context<Self>) {
         self.open_global_search_target(
             GlobalSearchTarget::LibraryResource(notice.resource_id.clone()),

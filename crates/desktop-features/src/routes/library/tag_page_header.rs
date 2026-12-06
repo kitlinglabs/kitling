@@ -1,4 +1,4 @@
-//! The head of a tag's page (docs/library-control-plan.md, Phase 3, L4): the tag, how many
+//! The head of a tag's page: the tag, how many
 //! Resources carry it and what they cost at the start of every session, Turn off (or on) for its
 //! Skills, Agents and Commands, and More with Rename tag and Remove tag. Built like a Project's
 //! page head; the list under it is the Library filtered by the tag.
@@ -20,8 +20,6 @@ use gpui_component::{
     v_flex,
 };
 
-/// The page head for `tag`; `busy` while a change of one of its Resources is in flight, which
-/// holds its Turn off.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn render_tag_page_header(
     tag: &TagSummary,

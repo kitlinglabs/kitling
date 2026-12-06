@@ -1,4 +1,4 @@
-//! Draws the Run popover (E5) anchored to Run eval, the stale line and its Run again, and
+//! Draws the Run popover anchored to Run eval, the stale line and its Run again, and
 //! Change model beside a refused model. Every word is already in
 //! [`super::run_popover::RunPopover`]; rendering formats nothing.
 
@@ -22,14 +22,10 @@ use super::model_picker::ModelPicker;
 use super::run_popover::{self, HarnessRow, PopoverAction, RunPopover};
 use crate::actions::ConfirmRunPopover;
 
-/// The popover's width.
 const POPOVER_WIDTH: f32 = 440.;
-/// The label column of its rows.
 const ROW_LABEL_WIDTH: f32 = 100.;
 
 impl EvalsView {
-    /// Run eval: the button that opens the Run popover, or the disabled button while nothing
-    /// can run (another run is going, or no version to test).
     pub(super) fn render_run_action(&self, cx: &Context<Self>) -> AnyElement {
         let button = app_button("evals-run", ButtonRole::Primary)
             .label(copy::RUN)
@@ -70,7 +66,6 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// The stale line under the result, with Run again (which opens the popover).
     pub(super) fn render_stale(
         &self,
         stale: &(SharedString, SharedString),
@@ -91,7 +86,6 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// A run's notice; beside a refused model, Change model.
     pub(super) fn render_notice(&self, notice: SharedString, cx: &Context<Self>) -> AnyElement {
         let refused_here = self
             .refused
@@ -116,7 +110,6 @@ impl EvalsView {
     }
 }
 
-/// A row of the popover: its label, then its options.
 fn row(label: &'static str, body: impl IntoElement, cx: &App) -> AnyElement {
     h_flex()
         .gap_3()
@@ -274,8 +267,6 @@ fn case_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> A
         .into_any_element()
 }
 
-/// The only harness a run can go in: its mark and name, then its model picker, whose button says
-/// where the model comes from ("Haiku 5.5 · Medium (default)").
 fn single_harness(row: &HarnessRow, view: &WeakEntity<EvalsView>, cx: &App) -> AnyElement {
     let harness = row.harness;
     let wire = harness.wire_value();
@@ -323,7 +314,6 @@ fn single_harness(row: &HarnessRow, view: &WeakEntity<EvalsView>, cx: &App) -> A
         .into_any_element()
 }
 
-/// A harness: its checkbox and, while ticked, its model picker and where its model comes from.
 fn harness_row(row: &HarnessRow, view: &WeakEntity<EvalsView>, cx: &App) -> AnyElement {
     let harness = row.harness;
     let wire = harness.wire_value();
@@ -389,7 +379,6 @@ fn harness_row(row: &HarnessRow, view: &WeakEntity<EvalsView>, cx: &App) -> AnyE
         .into_any_element()
 }
 
-/// Cancel and Run N trials; up to date, the line, Run again and Done.
 fn buttons(model: &RunPopover, view: &WeakEntity<EvalsView>) -> AnyElement {
     let (cancel, primary) = (view.clone(), view.clone());
     match &model.action {

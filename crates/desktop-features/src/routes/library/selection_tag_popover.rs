@@ -1,4 +1,4 @@
-//! The selection bar's Tag popover (docs/library-control-plan.md, Phase 3, L3): one checkbox
+//! The selection bar's Tag popover: one checkbox
 //! per tag in the Library, a dash and "2 of 3" for a tag only some of the selected Resources
 //! carry, and a New tag field that keeps to lowercase words and hyphens as it is typed. Each
 //! click applies at once.
@@ -24,12 +24,8 @@ use gpui_component::{
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// The popover's width.
 pub(crate) const POPOVER_WIDTH: f32 = 280.;
 
-/// Builds the "New tag" input field shared by the selection bar popover, the detail pane
-/// popover, and the row context menu's Tag dialog: normalizes typed text with [`typed_tag`] and
-/// invokes `on_enter` on Return.
 pub(crate) fn new_tag_input<V: 'static>(
     window: &mut Window,
     cx: &mut Context<V>,
@@ -54,13 +50,10 @@ pub(crate) fn new_tag_input<V: 'static>(
     (input, subscription)
 }
 
-/// Callback invoked when a tag checkbox is toggled (`add` is true to apply, false to remove).
 pub(crate) type TagToggleHandler = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
 
-/// Callback invoked when the user submits the "New tag" input via Add or Return.
 pub(crate) type TagAddHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Shared tag picker body: heading, scrollable tag checkboxes, and the New tag field with Add.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_tag_picker_body(
     id_prefix: &'static str,
@@ -104,14 +97,12 @@ pub(crate) fn render_tag_picker_body(
         .into_any_element()
 }
 
-/// The open Tag popover: its New tag field.
 pub(super) struct TagPopover {
     input: Entity<InputState>,
     _subscription: Subscription,
 }
 
 impl ResourceCollectionView {
-    /// Opens the Tag popover with an empty New tag field, focused.
     fn open_tag_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (input, subscription) = new_tag_input(window, cx, |this, window, cx| {
             this.add_typed_tag(window, cx);
@@ -129,8 +120,6 @@ impl ResourceCollectionView {
         }
     }
 
-    /// Add: gives the typed tag to every selected Resource. A tag the Library has already is
-    /// ticked, not made twice: tags are their names.
     fn add_typed_tag(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(popover) = &self.tag_popover else {
             return;
@@ -144,7 +133,6 @@ impl ResourceCollectionView {
         cx.emit(ResourceCollectionEvent::TagSelected { tag, add: true });
     }
 
-    /// The selection bar's Tag: the button, and the popover it opens.
     pub(super) fn render_tag_button(&self, disabled: bool, cx: &Context<Self>) -> AnyElement {
         let button = app_button("resource-selection-tag", ButtonRole::Neutral)
             .icon(tag_icon())
@@ -220,8 +208,6 @@ impl ResourceCollectionView {
     }
 }
 
-/// One checkbox per tag: ticked when every selected Resource carries it, a dash and "2 of 3"
-/// when only some do. Clicking gives it to all of them, or takes it from all once all have it.
 fn render_tag_checkboxes(
     id_prefix: &'static str,
     tags: &[String],

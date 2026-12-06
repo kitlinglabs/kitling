@@ -36,8 +36,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const PAGE_SIZE: u32 = 100;
 const MAX_PAGES: usize = 5;
 
-/// Aliases of the catalog and plugin-manifest fields in the repository query: `catalog0`,
-/// `catalog1`, … and `manifest0`, …, one per file the add pipeline recognises.
 const CATALOG_ALIAS: &str = "catalog";
 const MANIFEST_ALIAS: &str = "manifest";
 
@@ -87,7 +85,6 @@ pub(crate) struct HttpGitHubClient {
 }
 
 impl HttpGitHubClient {
-    /// The client for this build's GitHub App, or `None` when the build has none.
     pub(crate) fn from_environment() -> Option<Self> {
         let setting = |name: &str, built: Option<&'static str>| {
             std::env::var(name)
@@ -120,7 +117,6 @@ impl HttpGitHubClient {
         }
     }
 
-    /// A form post to GitHub's OAuth endpoints, which answer JSON when asked.
     fn oauth_post(&self, url: &str, form: &[(&str, &str)]) -> Result<Response<Body>, GitHubError> {
         let response = self
             .agent
@@ -172,8 +168,6 @@ impl HttpGitHubClient {
     }
 }
 
-/// An API answer's status: 401 is a token GitHub no longer accepts; 403 and 429 with no
-/// requests left is the rate limit.
 fn checked(response: Response<Body>) -> Result<Response<Body>, GitHubError> {
     let status = response.status().as_u16();
     let exhausted = response
@@ -218,7 +212,6 @@ struct DeviceCodeAnswer {
     interval: u64,
 }
 
-/// GitHub's token endpoint answers 200 with either tokens or an `error`.
 #[derive(Deserialize)]
 struct TokenAnswer {
     #[serde(default)]
@@ -246,7 +239,6 @@ impl TokenAnswer {
     }
 }
 
-/// What one device-flow poll means.
 fn poll_outcome(answer: TokenAnswer) -> Result<TokenPoll, GitHubError> {
     match answer.error.as_deref() {
         None => answer
@@ -290,7 +282,6 @@ struct InstallationAccount {
     login: String,
 }
 
-/// The accounts whose repositories Kitling may look through, from `/user/installations`.
 fn installed_accounts(answer: Installations) -> Vec<String> {
     answer
         .installations
@@ -351,7 +342,6 @@ struct GraphRepository {
     owner: GraphLogin,
     #[serde(default)]
     skills: Option<serde_json::Value>,
-    /// The aliased catalog and manifest fields, by alias; null when the file is absent.
     #[serde(flatten)]
     objects: BTreeMap<String, Option<serde_json::Value>>,
 }
@@ -362,7 +352,6 @@ struct GraphLogin {
 }
 
 impl GraphRepository {
-    /// Whether any of the files behind the aliases starting with `alias` exists.
     fn holds(&self, alias: &str) -> bool {
         self.objects
             .iter()
@@ -600,10 +589,6 @@ mod tests {
         );
     }
 
-    /// Reproduces the report: `adamthewilliam/Moracle` has `.codex-plugin/plugin.json` and a
-    /// `skills/` folder. Discovery only looked for Claude Code's files, so it suggested Moracle
-    /// as skills, while adding it failed: the runtime treats every harness's plugin manifest as
-    /// a plugin, and reads every harness's catalog. Discovery must ask about exactly those files.
     #[test]
     fn discovery_asks_about_every_file_the_add_pipeline_recognises() {
         use harnesses::marketplace::{catalog::CATALOG_FILES, plugin::HARNESS_PLUGIN_MANIFESTS};
@@ -651,8 +636,6 @@ mod tests {
         assert_eq!(found[0].identity(), "github.com/acme/agent-plugins");
     }
 
-    /// Reproduces the report: the app installed on the person's own account (not an
-    /// organization) was ignored, so Setup said Kitling couldn't see anything.
     #[test]
     fn an_install_on_the_persons_own_account_counts() {
         let answer: Installations = serde_json::from_str(

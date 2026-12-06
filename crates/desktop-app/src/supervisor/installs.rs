@@ -17,12 +17,9 @@ use gpui::{App, AppContext as _, Task};
 use runtime::catalog::{FetchError, PickError};
 use std::sync::Arc;
 
-/// What the sheet says when a pick holds more than one skill: picks install one at a time.
 const PICK_HOLDS_SEVERAL: &str = "This pick holds more than one skill";
 
 impl SupervisorHandle {
-    /// Reads what installing the folder at `path` into `project_id` (user scope when `None`)
-    /// would do, or why it holds nothing to install.
     pub fn preview_install(
         &self,
         library: &LibraryId,
@@ -99,7 +96,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Reads the files of one Resource that wait for the user's approval.
     pub fn read_approval_review(
         &self,
         library: &LibraryId,
@@ -123,8 +119,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Reads every Resource whose current files' permissions wait for the user, for the
-    /// "Wants more tools" marker and banner on each.
     pub fn read_waiting_approvals(
         &self,
         library: &LibraryId,

@@ -18,12 +18,6 @@ use rusqlite::params;
 use std::path::Path;
 
 impl LibraryStore {
-    /// Returns compact status counts from the indexed metadata without opening canonical files.
-    /// The `Outdated` copies `awaited` covers do not count as needing attention.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the import or indexed count queries cannot complete.
     pub fn read_model(
         &mut self,
         awaited: &AwaitedDelivery,
@@ -72,12 +66,6 @@ impl LibraryStore {
         })
     }
 
-    /// What needs attention, exactly as [`Self::read_model`] counts it, without the rest of the
-    /// status: a cheap recount once `awaited` changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the import or indexed count queries cannot complete.
     pub fn attention(
         &mut self,
         awaited: &AwaitedDelivery,
@@ -86,7 +74,6 @@ impl LibraryStore {
         self.counted_attention(awaited)
     }
 
-    /// The installations needing attention and the interrupted changes waiting for review.
     fn counted_attention(
         &self,
         awaited: &AwaitedDelivery,
@@ -203,10 +190,6 @@ impl LibraryStore {
     ///
     /// Activity-aware sorts aggregate and order the complete filtered collection before
     /// pagination; name sorting pages matching IDs first so enrichment is bounded to the page.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when filters are invalid or the indexed query cannot complete.
     pub fn indexed_resource_page(
         &mut self,
         request: &ResourcePageRequest,

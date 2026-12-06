@@ -5,12 +5,6 @@ use crate::routes;
 use crate::verify::scenario::Scenario;
 use gpui_verify::scenario::InvalidScenarioId;
 
-/// Every registered scenario, grouped by route in sidebar order, then Setup.
-///
-/// # Errors
-///
-/// Returns [`InvalidScenarioId`] when a route registers a malformed state name; the registry
-/// tests catch that before it can reach a run.
 pub fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok([
         routes::resources::verify_scenarios::scenarios()?,

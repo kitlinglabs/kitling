@@ -25,12 +25,9 @@ use storage::{
 
 use crate::support::fs::{copy_file, copy_tree, repo_root};
 
-/// Library directory relative to the repository root.
 pub const LIBRARY_FIXTURE: &str = "apps/desktop/tests/fixtures/library";
-/// Text sources relative to the repository root.
 pub const LIBRARY_FIXTURE_SOURCE: &str = "apps/desktop/tests/fixtures/library-source";
 
-/// Fixed authoring time recorded on every fixture Resource.
 const FIXTURE_TIMESTAMP: &str = "2026-01-01T00:00:00.000Z";
 
 pub fn run() -> Result<()> {
@@ -50,7 +47,6 @@ struct FixtureManifest {
     #[serde(rename = "description")]
     _description: String,
     resources: Vec<FixtureResource>,
-    /// Recorded eval runs, so the Evals page has rows to show (docs/evals-plan.md).
     #[serde(default, rename = "evalRuns")]
     eval_runs: Vec<storage::library_store::evals::FixtureEvalRun>,
 }
@@ -62,15 +58,11 @@ struct FixtureResource {
     name: String,
     description: String,
     tags: Vec<String>,
-    /// Markdown content path relative to the source directory.
     content: PathBuf,
-    /// Folder (relative to the source directory) holding the skill's `evals/` files, saved as
-    /// its second version the way Save in the eval sheet does.
     #[serde(default)]
     evals: Option<PathBuf>,
 }
 
-/// Deterministic, UUID-shaped identifiers in authoring order.
 #[derive(Default)]
 struct SequentialIds(Cell<u64>);
 
@@ -93,11 +85,6 @@ impl Clock for FixedClock {
 /// Authors the fixture from `source` and atomically replaces `output`.
 ///
 /// Returns the number of Resources written.
-///
-/// # Errors
-///
-/// Returns an error when a source is missing or invalid, authoring fails, the generated library
-/// fails full schema validation, or `output` cannot be replaced.
 pub fn regenerate_library(source: &Path, output: &Path) -> Result<usize> {
     let parent = output
         .parent()
@@ -120,16 +107,11 @@ pub fn regenerate_library(source: &Path, output: &Path) -> Result<usize> {
 }
 
 /// Checks that the library at `library` opens with the current schema.
-///
-/// # Errors
-///
-/// Fails when the library cannot be opened or was written by another schema version.
 pub fn validate_library(library: &Path) -> Result<()> {
     LibraryStore::open(library)?.validate_current_schema()?;
     Ok(())
 }
 
-/// Authors every manifest Resource into a new library at `library` and validates it.
 fn build_library(source: &Path, library: &Path) -> Result<usize> {
     let manifest_path = source.join("fixture.json");
     let manifest: FixtureManifest = serde_json::from_slice(
@@ -174,7 +156,6 @@ fn build_library(source: &Path, library: &Path) -> Result<usize> {
     Ok(manifest.resources.len())
 }
 
-/// Saves every file under `folder` as the skill's `evals/` folder, on top of its head.
 fn save_evals(
     authoring: &ResourceAuthoring<SequentialIds, FixedClock>,
     library: &Path,

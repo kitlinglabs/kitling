@@ -39,24 +39,15 @@ use rollout_files::{
     rollout_files, root_identity, sort_events,
 };
 
-/// Native transcript format read by an activity scan.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TranscriptFormat {
-    /// Codex rollout JSONL below date-partitioned `YYYY/MM/DD` directories.
     CodexRollout,
-    /// Claude Code session JSONL below per-project directories, including subagent transcripts.
     ClaudeCodeProjects,
-    /// Cursor agent transcript JSONL below `<project>/agent-transcripts/`, including subagent
-    /// transcripts. Records carry no timestamps; each transcript is dated by its file.
     CursorAgentTranscripts,
-    /// Pi session JSONL below per-working-directory folders (`<cwd folder>/<session>.jsonl`).
     PiSessions,
 }
 
-/// What each format's transcripts hold and where they lie: the one place a format's behaviour
-/// is decided, so a new harness format is one variant here.
 impl TranscriptFormat {
-    /// Whether `relative`, a path below the sessions root, is one of this format's transcripts.
     #[must_use]
     pub(crate) fn accepts_path(self, relative: &Path) -> bool {
         let text = relative.to_str();
@@ -88,12 +79,6 @@ impl TranscriptFormat {
         }
     }
 
-    /// This format's transcripts below `root` modified since `since_ms`, newest first, and
-    /// whether the directory-entry budget cut the listing short.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when `root` is not a readable folder.
     pub(crate) fn candidates(
         self,
         root: &Path,
@@ -132,65 +117,45 @@ impl TranscriptFormat {
         matches!(self, Self::ClaudeCodeProjects | Self::CodexRollout)
     }
 
-    /// Whether each load carries the time it happened. Cursor's records have no times, so its
-    /// loads are dated by their transcript file.
     #[must_use]
     pub const fn times_loads(self) -> bool {
         !matches!(self, Self::CursorAgentTranscripts)
     }
 
-    /// Whether the transcripts name the Resources they use: Agents invoked by name and Skills
-    /// listed by name, so those are matched by name as well as by path.
     #[must_use]
     pub(crate) const fn names_resources(self) -> bool {
         matches!(self, Self::ClaudeCodeProjects)
     }
 
-    /// Whether a transcript's opening records name the folder its session worked in (`"cwd"`).
     #[must_use]
     pub(crate) const fn records_working_folder(self) -> bool {
         !matches!(self, Self::CursorAgentTranscripts)
     }
 
-    /// Whether transcripts are grouped in one folder per working folder, so the newest
-    /// transcript of each folder speaks for all of them.
     #[must_use]
     pub(crate) const fn groups_sessions_by_folder(self) -> bool {
         matches!(self, Self::ClaudeCodeProjects | Self::PiSessions)
     }
 }
 
-/// Default maximum number of transcript files inspected by one scan.
 pub const DEFAULT_ACTIVITY_MAX_FILES: usize = 128;
-/// Default maximum number of bytes read by one scan.
 pub const DEFAULT_ACTIVITY_MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
-/// Default maximum number of observations returned by one scan.
 pub const DEFAULT_ACTIVITY_MAX_EVENTS: usize = 10_000;
-/// Default maximum number of directory entries examined by one scan.
 pub const DEFAULT_ACTIVITY_MAX_DIRECTORY_ENTRIES: usize = 4_096;
 
-/// Most Resources one session transcript may report as offered: the engine's bound
-/// ([`engine::insights::activity::MAX_OFFERED_PER_SESSION`]).
 const MAX_OFFERED_PER_SESSION: usize = engine::insights::activity::MAX_OFFERED_PER_SESSION;
 
-/// Most bytes of a transcript re-read from its start while no timestamped record has been read,
-/// so a session caught mid-write is still counted without re-reading an untimed log forever.
 const MAX_SESSION_START_REPLAY_BYTES: u64 = 64 * 1024;
 
-/// Bounds for one read-only activity scan.
 #[allow(
     clippy::struct_field_names,
     reason = "`max_*` names match the public scan-limit vocabulary"
 )]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ActivityLimits {
-    /// Maximum transcript files to inspect.
     pub max_files: usize,
-    /// Maximum bytes to read across all transcript files.
     pub max_total_bytes: u64,
-    /// Maximum observations returned by one scan.
     pub max_events: usize,
-    /// Maximum directory entries to examine while discovering transcript files.
     pub max_directory_entries: usize,
 }
 
@@ -205,65 +170,38 @@ impl Default for ActivityLimits {
     }
 }
 
-/// One Resource that the activity observer may match.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ActivityResource {
-    /// Stable Resource identity supplied by the caller.
     pub resource_key: String,
-    /// Exact absolute native paths owned by this Resource.
     pub native_paths: Vec<PathBuf>,
-    /// Native agent names that invoke this Resource, for harnesses that invoke agents by name.
     pub agent_names: Vec<String>,
-    /// Names a harness lists this Skill under when it records the Skills a session offered by
-    /// name. A listed name with a plugin prefix (`plugin:name`) matches by the part after it.
     pub skill_names: Vec<String>,
 }
 
-/// The bounded evidence source that produced an activity event.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActivityDetectionMethod {
-    /// A user turn contained both the skill link and Codex's injected `<skill>` block.
     CodexInjectedSkillBlock,
-    /// A completed Codex `exec` call contained an exact registered native path.
     CompletedExecInputPath,
-    /// Claude Code named the skill's base directory when loading it.
     ClaudeSkillBaseDirectory,
-    /// Claude Code listed an instruction file in a session's `instructions` attachment.
     ClaudeInstructionsAttachment,
-    /// A Claude Code `Skill` tool call named the skill.
     ClaudeSkillTool,
-    /// A Claude Code `Agent` tool call named the agent's subagent type.
     ClaudeAgentSubagentType,
-    /// A Claude Code `Bash` tool call contained an exact registered native path.
     ClaudeBashInputPath,
-    /// A Cursor `Read` or `ReadFile` tool call named an exact registered native path.
     CursorReadToolPath,
-    /// A completed `OpenCode` `skill` tool call named the skill's folder or id.
     OpenCodeSkillTool,
-    /// The user invoked a skill in `OpenCode` (a `skill` session message).
     OpenCodeSkillCommand,
-    /// A completed `OpenCode` `read` tool call named an exact registered native path.
     OpenCodeReadToolPath,
-    /// A Pi `/skill:name` load named the skill's `SKILL.md` in its injected `<skill>` block.
     PiSkillBlock,
-    /// A Pi `read` tool call named an exact registered native path.
     PiReadToolPath,
-    /// A Pi `bash` tool call contained an exact registered native path.
     PiBashInputPath,
 }
 
-/// One metadata-only Resource activity observation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityEvent {
-    /// Stable Resource identity supplied in the scan request.
     pub resource_key: String,
-    /// Timestamp emitted by the transcript record, in Unix milliseconds.
     pub observed_at_ms: i64,
-    /// Stable hash of the transcript-relative path, record identity, and Resource identity.
     pub event_key: String,
-    /// Evidence confidence.
     pub confidence: ActivityConfidence,
-    /// Evidence source.
     pub detection_method: ActivityDetectionMethod,
 }
 
@@ -275,7 +213,6 @@ pub struct ActivityEvent {
 pub struct ActivitySession {
     /// Source-root-relative transcript path. Callers hash it; it is never persisted as is.
     pub relative_path: String,
-    /// Timestamp of the session's first timestamped record, in Unix milliseconds.
     pub started_at_ms: i64,
 }
 
@@ -288,42 +225,28 @@ pub struct ActivitySession {
 pub struct ActivityOffer {
     /// Source-root-relative transcript path. Callers hash it; it is never persisted as is.
     pub relative_path: String,
-    /// Stable Resource identity supplied in the scan request.
     pub resource_key: String,
 }
 
-/// Result of one bounded activity scan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityReport {
-    /// Deduplicated activity events in deterministic order.
     pub events: Vec<ActivityEvent>,
-    /// Sessions whose start this scan read, ordered by relative path. At most one per file.
     pub sessions: Vec<ActivitySession>,
-    /// Resources the sessions read by this scan offered, ordered by path then Resource.
     pub offers: Vec<ActivityOffer>,
-    /// Number of transcript files examined.
     pub files_scanned: usize,
-    /// Number of bytes read from transcript files.
     pub bytes_scanned: u64,
-    /// Whether a configured bound stopped the scan before all candidate data was read.
     pub truncated: bool,
-    /// Deterministic cursor for the next older file page in this scan cycle.
     pub continuation: Option<ActivityContinuation>,
-    /// Safe resumable positions for files inspected by this page.
     pub file_cursors: Vec<ActivityFileCursor>,
 }
 
-/// Adapter-owned position for incrementally reading one transcript file.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct ActivityFileCursor {
     /// Source-root-relative path. Absolute session paths are never persisted.
     pub relative_path: String,
-    /// Beginning of the last possibly incomplete turn, or the last complete JSONL boundary.
     pub offset: u64,
-    /// Filesystem device identity used to detect replacement on Unix.
     #[serde(default)]
     pub device: Option<u64>,
-    /// Filesystem inode identity used to detect replacement on Unix.
     #[serde(default)]
     pub inode: Option<u64>,
 }
@@ -401,11 +324,6 @@ impl ActivityContinuation {
 /// Matching is against exact registered native path strings and agent names; malformed or
 /// unsupported records are ignored. The report contains no command input, turn identifiers, or
 /// transcript content, and file cursors contain only root-relative paths and positions.
-///
-/// # Errors
-///
-/// Returns an error when the session root or continuation is unsafe, a rollout descriptor cannot
-/// be revalidated, or bounded filesystem reads fail.
 pub fn observe_activity_page(
     format: TranscriptFormat,
     sessions_root: &Path,
@@ -494,11 +412,6 @@ pub fn observe_activity_page(
 /// bounded replay lets a skill link and its injected block arrive in separate appends without
 /// persisting turn identifiers or transcript content. A changed path that no longer exists is
 /// skipped.
-///
-/// # Errors
-///
-/// Returns an error when a changed path escapes the sessions root or a rollout cannot be opened
-/// and revalidated safely.
 pub fn observe_activity_changes(
     format: TranscriptFormat,
     sessions_root: &Path,
@@ -590,7 +503,6 @@ pub fn observe_activity_changes(
     Ok(scan.into_report(truncated, None))
 }
 
-/// Events, cursors, and counters accumulated across the transcript files of one report.
 struct ActivityScan<'scan, 'resources> {
     format: TranscriptFormat,
     path_matcher: &'scan ActivityPathMatcher<'resources>,
@@ -609,11 +521,8 @@ struct ActivityScan<'scan, 'resources> {
     files_scanned: usize,
 }
 
-/// What reading one transcript's records produced: how the read ended, bytes read, whether a
-/// line was cut off, and the offset a later scan resumes from ([`append_file_events`]).
 type CollectedRecords = std::io::Result<(FileEventOutcome, u64, bool, u64)>;
 
-/// How one rollout file scan ended.
 struct RolloutFileScan {
     outcome: FileEventOutcome,
     exceeded: bool,
@@ -647,8 +556,6 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
         }
     }
 
-    /// Reads one opened rollout from `start_offset` to the end captured in `metadata`, collecting
-    /// its events and recording the offset a later scan resumes from.
     fn scan_rollout_file(
         &mut self,
         mut file: File,
@@ -718,8 +625,6 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
         Ok(RolloutFileScan { outcome, exceeded })
     }
 
-    /// Reads the records of one transcript with its format's interpreter. `None` when a
-    /// Cursor transcript has no file date to give its records.
     #[allow(
         clippy::too_many_arguments,
         reason = "one transcript read's position, identity and per-session outputs"

@@ -18,15 +18,9 @@ use similar::{Algorithm, ChangeTag, TextDiff};
 
 use crate::read_models::{RevisionFile, RevisionFileContent};
 
-/// Unchanged lines kept around each change; longer unchanged runs become one
-/// [`ChangedLine::Skipped`].
 pub const CONTEXT_LINES: usize = 3;
-/// How long one file's line diff may search before it settles for a longer, still correct,
-/// diff.
 const DIFF_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// What one comparison may still list: lines, and bytes of their text. Spent across every file,
-/// so a read's answer stays bounded however many files changed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChangeBudget {
     lines: usize,
@@ -34,7 +28,6 @@ pub struct ChangeBudget {
 }
 
 impl ChangeBudget {
-    /// What a Library read lists: 5,000 lines and 512 KiB of their text.
     pub const READ: Self = Self::new(5_000, 512 * 1024);
 
     #[must_use]
@@ -42,7 +35,6 @@ impl ChangeBudget {
         Self { lines, bytes }
     }
 
-    /// Takes one listed line of `text`; `false` once either bound is spent.
     const fn take(&mut self, text: &str) -> bool {
         if self.lines == 0 || self.bytes < text.len() {
             self.lines = 0;
@@ -54,39 +46,26 @@ impl ChangeBudget {
     }
 }
 
-/// What one version changed from the one it is compared with.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RevisionChanges {
     pub resource_id: ResourceId,
-    /// The version compared; `None` for a waiting update, which has no version until it
-    /// applies.
     pub revision_id: Option<RevisionId>,
-    /// What it is compared with: the version before it, or the current version for a waiting
-    /// update. `None` for a first version, compared with nothing.
     pub base: Option<RevisionId>,
     /// The description, which is version metadata rather than a file, when it changed.
     pub description: Option<TextChanges>,
-    /// The files that differ, in path order.
     pub files: Vec<FileChanges>,
 }
 
-/// How one file differs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileChanges {
-    /// Bundle-relative path.
     pub path: String,
     pub presence: FilePresence,
-    /// Whether the file is executable: in the newer side, or in the older for a removed file.
     pub executable: bool,
-    /// Whether it became, or stopped being, executable. Only for a file on both sides.
     pub executable_change: ExecutableChange,
-    /// The change brought code that runs: a new script (by mode, name, or `#!`), or a file that
-    /// became one.
     pub runs_code: bool,
     pub content: ContentChanges,
 }
 
-/// Whether a file is new, gone, or on both sides.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FilePresence {
     Added,
@@ -94,44 +73,33 @@ pub enum FilePresence {
     Kept,
 }
 
-/// A change to a kept file's executable bit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExecutableChange {
     Unchanged,
-    /// It was not executable and now is.
     Became,
-    /// It was executable and now is not.
     NoLonger,
 }
 
-/// How a file's bytes differ.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContentChanges {
-    /// The bytes are the same: only the executable bit changed.
     Same,
-    /// One side is not UTF-8 text, so there are no lines to compare.
     Binary,
     Text(TextChanges),
 }
 
-/// A text's line changes: every added and removed line counted, the listed lines bounded.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TextChanges {
     pub added: usize,
     pub removed: usize,
-    /// The unified diff, with [`CONTEXT_LINES`] of context around each change.
     pub lines: Vec<ChangedLine>,
-    /// The comparison's budget ran out, so `lines` stops before the end.
     pub truncated: bool,
 }
 
-/// One line of a unified diff, without its line ending.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ChangedLine {
     Unchanged(String),
     Added(String),
     Removed(String),
-    /// This many unchanged lines are left out.
     Skipped(usize),
 }
 
@@ -144,8 +112,6 @@ impl ChangedLine {
     }
 }
 
-/// The changes from `before` to `after`, the description (version metadata, not a file) first
-/// when both sides have one and it changed. Lists at most [`ChangeBudget::READ`].
 #[must_use]
 pub fn compare_revisions(
     resource_id: ResourceId,
@@ -169,7 +135,6 @@ pub fn compare_revisions(
     }
 }
 
-/// A source's files (a waiting update's) as revision files, so they compare with a version's.
 #[must_use]
 pub fn upstream_revision_files(files: Vec<UpstreamFile>) -> Vec<RevisionFile> {
     files
@@ -188,7 +153,6 @@ pub fn upstream_revision_files(files: Vec<UpstreamFile>) -> Vec<RevisionFile> {
         .collect()
 }
 
-/// Whether `file` runs as code: executable, named like a script, or starting with `#!`.
 fn is_script(file: &RevisionFile) -> bool {
     domain::trust::script_by_name(&file.relative_path, file.executable)
         || match &file.content {
@@ -197,8 +161,6 @@ fn is_script(file: &RevisionFile) -> bool {
         }
 }
 
-/// The files that differ from `before` to `after`, in path order: added, removed, or changed in
-/// bytes or executable bit. Identical files are left out.
 #[must_use]
 pub fn compare_files(
     before: &[RevisionFile],
@@ -268,7 +230,6 @@ pub fn compare_files(
         .collect()
 }
 
-/// A file on one side only: every line added (or removed), as `compare` lists them.
 fn whole_file(
     content: &RevisionFileContent,
     budget: &mut ChangeBudget,
@@ -280,7 +241,6 @@ fn whole_file(
     }
 }
 
-/// Lists `line` while the budget lasts; past it, marks the changes truncated.
 fn push(changes: &mut TextChanges, line: ChangedLine, budget: &mut ChangeBudget) {
     if changes.truncated {
         return;
@@ -292,7 +252,6 @@ fn push(changes: &mut TextChanges, line: ChangedLine, budget: &mut ChangeBudget)
     }
 }
 
-/// The line changes from `before` to `after`.
 #[must_use]
 pub fn compare_text(before: &str, after: &str, budget: &mut ChangeBudget) -> TextChanges {
     let diff = TextDiff::configure()
@@ -381,8 +340,6 @@ mod tests {
         ResourceId::try_new("skill").unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// A changed file counts every added and removed line, lists them with three lines of
-    /// context, and says how many unchanged lines lie between; identical files are left out.
     #[test]
     fn a_changed_file_counts_its_lines_and_keeps_context_around_them() {
         use ChangedLine::{Added, Removed, Skipped, Unchanged};
@@ -430,8 +387,6 @@ mod tests {
         );
     }
 
-    /// A new file lists every line added, a removed one every line removed, and a binary file
-    /// on either side has no lines.
     #[test]
     fn added_removed_and_binary_files_say_so() {
         let changes = compare_files(
@@ -464,8 +419,6 @@ mod tests {
         assert_eq!((text(&changes[2]).added, text(&changes[2]).removed), (2, 0));
     }
 
-    /// A file whose bytes are the same but whose executable bit changed is listed, with no
-    /// lines, and says which way it changed.
     #[test]
     fn an_executable_bit_change_is_a_change_of_its_own() {
         let script = "#!/bin/sh\necho hi\n";
@@ -484,8 +437,6 @@ mod tests {
         assert!(!changes[1].runs_code, "it stopped being one");
     }
 
-    /// A waiting update's source files compare with a version's like any version: a changed
-    /// description leads, and a source file becoming a script says it runs code.
     #[test]
     fn a_waiting_update_compares_with_the_current_version() {
         let incoming = upstream_revision_files(vec![
@@ -529,8 +480,6 @@ mod tests {
         assert_eq!(same.description, None);
     }
 
-    /// The budget is shared by the whole comparison: once spent, a file's lines stop and it is
-    /// marked truncated, later files list nothing, and every count still covers every line.
     #[test]
     fn a_long_comparison_stops_listing_lines_but_counts_them_all() {
         let long: String = (0..300).fold(String::new(), |text, n| text + &format!("added {n}\n"));

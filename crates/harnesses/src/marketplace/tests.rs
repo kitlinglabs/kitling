@@ -9,8 +9,6 @@ use domain::upstream::{
 };
 use engine::marketplace::*;
 
-/// A Claude Code marketplace as the Claude Code docs show it: a relative plugin, a GitHub
-/// plugin pinned to a commit, a `git-subdir` plugin, and package-manager sources.
 const CLAUDE_CATALOG: &str = r#"{
   "name": "acme-plugins",
   "owner": { "name": "Acme" },
@@ -34,7 +32,6 @@ const CLAUDE_CATALOG: &str = r#"{
   ]
 }"#;
 
-/// A Codex marketplace as the Codex docs show it.
 const CODEX_CATALOG: &str = r#"{
   "name": "local-example-plugins",
   "interface": { "displayName": "Example plugins" },
@@ -311,7 +308,6 @@ fn a_plugin_with_hooks_imports_its_skills_and_reports_the_hooks() -> Result<(), 
     Ok(())
 }
 
-/// An agent is a Markdown file, as a command is: a manifest naming another file adds nothing.
 #[test]
 fn a_manifest_agent_must_be_markdown() -> Result<(), CatalogError> {
     let contents = plugin_contents(
@@ -468,8 +464,6 @@ fn a_root_skill_leaves_out_the_plugins_components() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
-/// A catalog entry that defines its plugin (`strict: false`) names its members and the parts
-/// Kitling does not import; its member fields win over the plugin's own manifest.
 #[test]
 fn a_catalog_entry_that_defines_its_plugin_is_read_with_it() -> Result<(), CatalogError> {
     let catalog = parse_catalog(
@@ -528,7 +522,6 @@ fn a_catalog_entry_that_defines_its_plugin_is_read_with_it() -> Result<(), Catal
     Ok(())
 }
 
-/// A catalog reads at most 1,000 plugins; the rest count as unreadable.
 #[test]
 fn a_catalog_reads_at_most_a_thousand_plugins() -> Result<(), CatalogError> {
     let plugins = (0..MAX_CATALOG_PLUGINS + 5)
@@ -544,8 +537,6 @@ fn a_catalog_reads_at_most_a_thousand_plugins() -> Result<(), CatalogError> {
     Ok(())
 }
 
-/// A plugin's name and display name are flagged like a catalog's, against the repository its
-/// files come from; simple ASCII confusables and missing separators do not hide a claim.
 #[test]
 fn plugin_names_and_confusable_spellings_are_flagged() -> Result<(), CatalogError> {
     let catalog = parse_catalog(
@@ -616,8 +607,6 @@ fn a_skill_naming_its_plugin_folder_is_lossy_with_its_reason() {
     );
 }
 
-/// An owner spelled like one the user already uses, once the ASCII confusables are folded, is a
-/// lookalike; the same owner in another case, or an unrelated one, is not.
 #[test]
 fn a_confusable_owner_is_a_lookalike() {
     use engine::marketplace::{MAKER_OWNERS, lookalike_owner};
@@ -632,8 +621,6 @@ fn a_confusable_owner_is_a_lookalike() {
     assert_eq!(lookalike_owner("0penai", MAKER_OWNERS), Some("openai"));
 }
 
-/// An owner one edit from a known owner, once folded, is a lookalike when both are at least four
-/// characters; shorter owners are too easily one edit apart to say.
 #[test]
 fn an_owner_one_edit_away_is_a_lookalike() {
     use engine::marketplace::{MAKER_OWNERS, lookalike_owner};
@@ -652,8 +639,6 @@ fn an_owner_one_edit_away_is_a_lookalike() {
     assert_eq!(lookalike_owner("initech", known), None);
 }
 
-/// An owner that is a known owner with a word added before or after a separator is a
-/// lookalike.
 #[test]
 fn an_owner_extending_a_known_owner_is_a_lookalike() {
     use engine::marketplace::{MAKER_OWNERS, lookalike_owner};
@@ -677,8 +662,6 @@ fn an_owner_extending_a_known_owner_is_a_lookalike() {
     assert_eq!(lookalike_owner("globex-labs", MAKER_OWNERS), None);
 }
 
-/// A short followed owner (under four characters folded) is too common a word to flag every
-/// owner that adds a word to it: `aws-samples` does not imitate `aws`, nor `ai-tools` `ai`.
 #[test]
 fn a_short_owner_extended_with_a_word_is_not_a_lookalike() {
     use engine::marketplace::lookalike_owner;
@@ -694,7 +677,6 @@ fn a_short_owner_extended_with_a_word_is_not_a_lookalike() {
     );
 }
 
-/// `rn` reads as `m` and `vv` as `w`.
 #[test]
 fn letter_pairs_that_read_as_one_letter_fold() {
     use engine::marketplace::lookalike_owner;
@@ -705,8 +687,6 @@ fn letter_pairs_that_read_as_one_letter_fold() {
     assert_eq!(lookalike_owner("corner", ["acme"]), None);
 }
 
-/// A repository whose name holds a harness maker's owner name, outside that maker's own
-/// account, is named after the maker.
 #[test]
 fn a_maker_name_in_another_owners_repository_is_found() {
     use engine::marketplace::maker_name_in_repository;
@@ -766,7 +746,6 @@ fn a_repository_mentioning_a_maker_is_not_named_after_it() {
     );
 }
 
-/// The maker owners are the owners the catalog flags trust for maker words.
 #[test]
 fn maker_owners_are_the_trusted_owners() {
     use engine::marketplace::MAKER_OWNERS;
@@ -780,8 +759,6 @@ fn maker_owners_are_the_trusted_owners() {
     );
 }
 
-/// A bundle: the repository is its one plugin, in every harness's format, modelled on the
-/// manifests obra/superpowers ships (our own names). Its catalogs are named `-dev`.
 const BUNDLE_CLAUDE_CATALOG: &str = r#"{
   "name": "field-kit-dev",
   "description": "Development marketplace for field-kit",
@@ -802,8 +779,6 @@ const BUNDLE_CODEX_CATALOG: &str = r#"{
   ]
 }"#;
 
-/// The bundle's plugin files: every harness's manifest pointing at `skills/`, and the part
-/// that exists only to inject a skill at session start (hooks), which Kitling does not import.
 fn bundle_files() -> Vec<UpstreamFile> {
     vec![
         file(".claude-plugin/marketplace.json", BUNDLE_CLAUDE_CATALOG),
@@ -890,8 +865,6 @@ fn a_bundle_catalog_names_its_own_repository_root() -> Result<(), CatalogError> 
     Ok(())
 }
 
-/// The bundle's members are its `skills/` folders, read through the first manifest found;
-/// its hooks are Not imported, and its manifests and tests are no member.
 #[test]
 fn a_bundle_plugin_reads_every_skill_under_skills() -> Result<(), CatalogError> {
     let contents = plugin_contents(&bundle_files(), None)?;
@@ -906,8 +879,6 @@ fn a_bundle_plugin_reads_every_skill_under_skills() -> Result<(), CatalogError> 
     Ok(())
 }
 
-/// A plugin-per-folder marketplace: each plugin a folder of the repository, written as `./x`
-/// or as a bare name under `metadata.pluginRoot`.
 #[test]
 fn a_plugin_per_folder_marketplace_reads_each_folder() -> Result<(), CatalogError> {
     let catalog = parse_catalog(
@@ -948,8 +919,6 @@ fn a_plugin_per_folder_marketplace_reads_each_folder() -> Result<(), CatalogErro
     Ok(())
 }
 
-/// A Cursor-only marketplace: Cursor's catalog is read (its format is Cursor's), a bare name is
-/// a folder at the repository root, and Cursor's manifest names where the skills are.
 #[test]
 fn a_cursor_only_marketplace_is_read() -> Result<(), CatalogError> {
     assert_eq!(

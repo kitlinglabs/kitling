@@ -6,6 +6,7 @@ name = "Kiro"
 install_url = "https://kiro.dev/downloads/"
 skills_only = true
 kinds = ["skill"]
+skill_command = "/{slug}"
 
 [roots.config]
 default = ["~/.kiro"]

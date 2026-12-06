@@ -13,26 +13,19 @@ use crate::config::DiskGuard;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
-/// Whether this workspace path has been built before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildDir {
-    /// The build directory exists: an incremental build.
     Warm,
-    /// No build directory yet: every dependency compiles from scratch.
     Cold,
 }
 
-/// What to do before building.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiskVerdict {
     Proceed,
-    /// Build, but say space is low.
     Warn,
-    /// Do not start a cold build.
     Refuse,
 }
 
-/// Decides from the free bytes on the build directory's volume.
 #[must_use]
 pub const fn decide(guard: &DiskGuard, build_dir: BuildDir, free_bytes: u64) -> DiskVerdict {
     match build_dir {
@@ -42,11 +35,6 @@ pub const fn decide(guard: &DiskGuard, build_dir: BuildDir, free_bytes: u64) -> 
     }
 }
 
-/// Free bytes on the volume holding `path` (or its nearest existing ancestor), from `df -Pk`.
-///
-/// # Errors
-///
-/// Fails when no ancestor exists or `df` cannot be run or read.
 pub fn free_bytes(path: &Path) -> Result<u64> {
     let existing = path
         .ancestors()
@@ -64,7 +52,6 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
         .with_context(|| format!("could not read free space for {}", existing.display()))
 }
 
-/// The available kilobytes column of `df -Pk` output, in bytes.
 fn parse_df(output: &str) -> Result<u64> {
     let line = output.lines().nth(1).context("df printed no volume")?;
     let available = line
@@ -77,7 +64,6 @@ fn parse_df(output: &str) -> Result<u64> {
     Ok(kilobytes.saturating_mul(1024))
 }
 
-/// Whole gibibytes in `bytes`, for messages.
 #[must_use]
 pub const fn gib(bytes: u64) -> u64 {
     bytes / GIB

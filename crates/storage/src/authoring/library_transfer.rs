@@ -33,7 +33,6 @@ use engine::upstream::PauseReason;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-/// Writes the Library held by `session` as a package folder at `destination`.
 pub(super) fn export(
     session: &mut LibraryWriteSession,
     destination: &Path,
@@ -127,9 +126,6 @@ fn damaged(reason: impl Into<String>) -> AuthoringError {
     AuthoringError::PortableSchema(reason.into())
 }
 
-/// Checks the history of a version-6 package and reads each revision's verified bytes: every
-/// revision belongs to an imported Resource, comes after its parents, and appears once; every
-/// Resource has a head among its revisions whose bundle is the Resource's current one.
 fn imported_revisions(
     package_root: &Path,
     package: &PortableLibrary,
@@ -207,7 +203,6 @@ fn imported_revisions(
     Ok(Some((revisions, heads)))
 }
 
-/// One source's rows as an import inserts them.
 fn source_rows(
     source: &PortableSource,
     resources: &BTreeSet<&str>,
@@ -262,7 +257,6 @@ fn source_rows(
     })
 }
 
-/// One member's baseline read from a package: its capsule, owner, verified files, and member.
 type PackageBaseline<'a> = (
     String,
     UpstreamBaselineOwner,
@@ -270,7 +264,6 @@ type PackageBaseline<'a> = (
     &'a PortableMember,
 );
 
-/// Reads and verifies every member's baseline at its Pin. A Resource follows one source at most.
 fn package_baselines<'a>(
     package_root: &Path,
     package: &'a PortableLibrary,
@@ -305,7 +298,6 @@ fn package_baselines<'a>(
     Ok(baselines)
 }
 
-/// Imports the package at `package_root` into the empty Library at `data_root`.
 pub(super) fn import(
     data_root: &Path,
     package_root: &Path,

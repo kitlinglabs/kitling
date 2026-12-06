@@ -6,10 +6,6 @@
 
 use serde_json::Value;
 
-/// Checks a package's version and that it holds no machine-local state, and returns its version.
-///
-/// Versions 5 and 6 are read. A newer version is refused with
-/// [`super::AuthoringError::PackageTooNew`]; an older one is not supported.
 pub(super) fn validate_package_state(value: Value) -> Result<(u64, Value), super::AuthoringError> {
     let object = value.as_object().ok_or_else(|| {
         super::AuthoringError::PortableSchema("portable state must contain an object".into())

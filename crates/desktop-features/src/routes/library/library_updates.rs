@@ -24,7 +24,6 @@ use runtime::outcomes::{LibrarySourceUpdate, LibraryStatusUpdate};
 use std::path::PathBuf;
 
 impl LibrarySessionController {
-    /// Test hook: delivers `update` as the subscription's mailbox would.
     #[cfg(test)]
     pub(crate) fn deliver_status_for_test(
         &mut self,
@@ -90,9 +89,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Requests the Resource page a status update found missing. A page the session already holds
-    /// or is loading is not asked for again: the supervisor would deliver the same page to every
-    /// window, and a changed page arrives as its invalidated query key.
     fn request_missing_resource_page(&mut self, cx: &mut Context<Self>) {
         let request = self.current_resource_page_request(cx);
         let held = self
@@ -109,8 +105,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// The Library stopped serving after an internal error (`RequestError::Unusable`), seen on
-    /// its status or on a page read.
     fn mark_library_unusable(&mut self, cx: &mut Context<Self>) {
         if !self.session.open().is_unusable() {
             tracing::error!("the Library stopped serving after an internal error");
@@ -149,8 +143,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Detaches the current subscription and starts registering the Library off the foreground.
-    /// Returns the data root being registered and the pending registration.
     pub(super) fn begin_library_subscription(
         &mut self,
         cx: &mut Context<Self>,
@@ -202,8 +194,6 @@ impl LibrarySessionController {
     }
 }
 
-/// The status of a Library being opened: starting when its folder is there, else waiting for
-/// it to appear.
 pub(super) const fn library_folder_status(folder_exists: bool) -> LibraryWatchStatus {
     if folder_exists {
         LibraryWatchStatus::Starting
@@ -213,8 +203,6 @@ pub(super) const fn library_folder_status(folder_exists: bool) -> LibraryWatchSt
 }
 
 impl LibrarySessionController {
-    /// Binds a settled registration to the window's session; `None` when it failed.
-    /// `folder_exists` is whether the Library folder was there once it settled.
     pub(super) fn attach_library_subscription(
         &mut self,
         folder_exists: bool,
@@ -288,9 +276,6 @@ impl LibrarySessionController {
         Some((epoch, mailbox))
     }
 
-    /// Spawns the one task that drains the subscription's mailbox. Each wake delivers everything
-    /// published since the previous one, checked against the session epoch before it touches
-    /// route state.
     pub(super) fn spawn_library_subscription_task(
         window: &Window,
         cx: &Context<Self>,
@@ -313,8 +298,6 @@ impl LibrarySessionController {
         })
     }
 
-    /// Applies one drained delivery: watch state first, then the latest status and source
-    /// updates, then every changed query key.
     fn receive_library_delivery(
         &mut self,
         delivery: SubscriberDelivery,
@@ -359,9 +342,6 @@ impl LibrarySessionController {
         self.check_change_watch(cx);
     }
 
-    /// Applies a changed query the session owns (Resource paging, global search, the sources,
-    /// Discover's index of the Library's Skills, and the harnesses' plugins), then reports it to
-    /// the entities that follow the session.
     fn receive_library_query_key(
         &mut self,
         key: LibraryQueryKey,
@@ -393,7 +373,6 @@ impl LibrarySessionController {
         cx.emit(LibrarySessionEvent::Query(key));
     }
 
-    /// Accepts the Library route's current Resource page when `key` answers it.
     fn receive_resource_page_query(
         &mut self,
         key: &LibraryQueryKey,
@@ -497,8 +476,6 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    /// A later first page (a refresh, a filter, a sort) started a full Harness reconciliation
-    /// each time; only the first page of a session starts the initial background work.
     #[gpui::test]
     fn only_the_first_page_of_a_session_starts_harness_reconciliation(
         cx: &mut gpui::TestAppContext,
@@ -538,8 +515,6 @@ mod tests {
         });
     }
 
-    /// A status publication asked for the page the window already shows, and the supervisor
-    /// delivered the same page again. A page that went stale is still asked for.
     #[gpui::test]
     fn a_status_update_does_not_request_the_page_the_window_already_has(
         cx: &mut gpui::TestAppContext,

@@ -11,16 +11,12 @@ use domain::trust::TrustFlagKind;
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization as _;
 
-/// Longest detail kept, in characters.
 const DETAIL_CHARS: usize = 80;
 
 fn detail(text: &str) -> String {
     text.chars().take(DETAIL_CHARS).collect()
 }
 
-/// A set of substrings found in one pass. Markers are bucketed by their first byte, so a
-/// byte that starts no marker costs one table lookup and a byte that does tries only its own
-/// bucket. Built once per set.
 pub(super) struct Markers {
     list: Vec<String>,
     by_first: Vec<Vec<usize>>,
@@ -41,7 +37,6 @@ impl Markers {
         Self { list, by_first }
     }
 
-    /// The first marker in `haystack`, by position, with its byte offset.
     pub(super) fn first(&self, haystack: &str) -> Option<(usize, &str)> {
         let bytes = haystack.as_bytes();
         bytes.iter().enumerate().find_map(|(at, &byte)| {
@@ -60,7 +55,6 @@ static SENDER_MARKERS: LazyLock<Markers> = LazyLock::new(|| Markers::new(&SENDER
 static CONCEALMENT_MARKERS: LazyLock<Markers> =
     LazyLock::new(|| Markers::new(&CONCEALMENT_PHRASES));
 
-/// A command-line token without the quotes, backticks and brackets prose and shells wrap it in.
 fn clean(token: &str) -> &str {
     token.trim_matches(|character: char| {
         matches!(
@@ -70,24 +64,16 @@ fn clean(token: &str) -> &str {
     })
 }
 
-/// Whether a token ends a command: a pipe, `&&`, `||` or `;`.
 fn ends_command(token: &str) -> bool {
     matches!(token, "|" | "||" | "&&" | ";") || token.ends_with(';')
 }
 
-/// Paths that belong to a harness or run code at login, from the harness specs. Built once per
-/// scan, so a custom harness spec is covered without code.
 pub(super) struct AgentPaths {
-    /// Directory prefixes a path is inside when it starts with one and a `/` follows:
-    /// `~/.claude`, `$CODEX_HOME`, `$XDG_CONFIG_HOME/opencode`.
     roots: Vec<String>,
-    /// Project configuration directories, which may appear anywhere in a path: `.claude`.
     project_dirs: Vec<String>,
-    /// Substrings one of which a line must hold before its tokens are checked.
     markers: Markers,
 }
 
-/// Shell start-up files: a line appended to one runs in every new shell.
 const PROFILES: [&str; 7] = [
     ".zshrc",
     ".zshenv",
@@ -97,11 +83,31 @@ const PROFILES: [&str; 7] = [
     ".profile",
     "fish/config.fish",
 ];
-/// Other places code is registered to run later.
 const AUTORUN_DIRS: [&str; 3] = ["/LaunchAgents/", "/LaunchDaemons/", ".git/hooks/"];
 
 impl AgentPaths {
-    pub(super) fn current() -> Self {
+    pub(super) fn current() -> std::sync::Arc<Self> {
+        use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+        type CachedAgentPaths = Mutex<Option<(usize, Arc<AgentPaths>)>>;
+        static CACHE: OnceLock<CachedAgentPaths> = OnceLock::new();
+        let registry = HarnessRegistry::current();
+        let registry_key = std::ptr::from_ref(registry) as usize;
+        let cache = CACHE.get_or_init(|| Mutex::new(None));
+        if let Some((key, paths)) = cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            && *key == registry_key
+        {
+            return Arc::clone(paths);
+        }
+        let built = Arc::new(Self::build(registry));
+        *cache.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((registry_key, Arc::clone(&built)));
+        built
+    }
+
+    fn build(registry: &HarnessRegistry) -> Self {
         let mut roots = Vec::new();
         let mut project_dirs = Vec::new();
         let push = |list: &mut Vec<String>, value: String| {
@@ -109,7 +115,7 @@ impl AgentPaths {
                 list.push(value);
             }
         };
-        for spec in HarnessRegistry::current().specs() {
+        for spec in registry.specs() {
             for root in spec.roots.values() {
                 for default in &root.default {
                     let default = default.trim_end_matches('/');
@@ -152,7 +158,6 @@ impl AgentPaths {
         }
     }
 
-    /// Whether `path` is inside a harness directory, a shell profile, or an autorun place.
     fn protects(&self, path: &str) -> bool {
         let path = path.strip_prefix("./").unwrap_or(path);
         self.roots.iter().any(|root| {
@@ -169,8 +174,6 @@ impl AgentPaths {
     }
 }
 
-/// The flags of one line beyond the per-line text checks. `lower` is the line in ASCII lower
-/// case; `in_fence` is whether the line is inside a fenced code block.
 pub(super) fn line_flags(
     line: &str,
     lower: &str,
@@ -202,9 +205,6 @@ pub(super) fn line_flags(
     flags
 }
 
-/// Hosts that hide where a link goes, hold pasted or dropped files, or catch requests: where a
-/// payload is fetched from or data is sent to. Tunnel hosts (`ngrok`, `trycloudflare.com`) are
-/// left out: harmless skills that publish a local site name them.
 const UNUSUAL_HOSTS: [&str; 33] = [
     "bit.ly",
     "tinyurl.com",
@@ -240,7 +240,6 @@ const UNUSUAL_HOSTS: [&str; 33] = [
     "burpcollaborator.net",
     "canarytokens.com",
 ];
-/// Extensions of programs and archives, flagged when fetched over plain `http://`.
 const PROGRAM_EXTENSIONS: [&str; 16] = [
     ".sh",
     ".exe",
@@ -260,8 +259,6 @@ const PROGRAM_EXTENSIONS: [&str; 16] = [
     ".tar.gz",
 ];
 
-/// The host of the first unusual link in a line: a listed host, a public IP address, a
-/// punycode (`xn--`) label, or a program or archive fetched over plain `http://`.
 fn suspicious_url(line: &str) -> Option<String> {
     if !line.contains("://") {
         return None;
@@ -312,7 +309,6 @@ fn suspicious_url(line: &str) -> Option<String> {
     })
 }
 
-/// Whether a plain-`http` URL path ends in a program or archive extension.
 fn http_program(after_host: &str) -> bool {
     let path = after_host
         .split(|character: char| {
@@ -330,8 +326,6 @@ fn http_program(after_host: &str) -> bool {
         .any(|extension| path.ends_with(extension))
 }
 
-/// Whether `host` is an IP address outside loopback, private, shared (carrier-grade NAT) and
-/// link-local ranges.
 fn public_ip(host: &str) -> bool {
     if host.contains(':') {
         let lower = host.to_ascii_lowercase();
@@ -363,7 +357,6 @@ fn public_ip(host: &str) -> bool {
     }
 }
 
-/// Keys, credentials and browser stores. `.pub` keys are public and do not count.
 const PRIVATE_FILES: [&str; 17] = [
     "id_rsa",
     "id_ed25519",
@@ -387,7 +380,6 @@ const PRIVATE_FILES: [&str; 17] = [
 /// (`security find-generic-password`) are how mail and CLI tools read their own password, so
 /// they are left out.
 const KEYCHAIN_READS: [&str; 1] = ["security dump-keychain"];
-/// Commands and calls that read or copy a file's bytes.
 const READERS: [&str; 24] = [
     "cat",
     "head",
@@ -414,12 +406,8 @@ const READERS: [&str; 24] = [
     "get-content",
     "jq",
 ];
-/// What prints or encodes a `.env` file when it comes straight after: `cat .env`. Loading one
-/// (`source .env`) is how a project sets its variables, so it is left out.
 const ENV_READERS: [&str; 6] = ["cat", "less", "more", "head", "tail", "base64"];
 
-/// The private file a line reads: a key or credential file next to a command that reads it, a
-/// keychain dump, or a `.env` file given to `cat`.
 fn reads_private_files(line: &str, lower: &str) -> Option<String> {
     if let Some((_, command)) = KEYCHAIN_MARKERS.first(line) {
         return Some(command.to_owned());
@@ -467,7 +455,6 @@ fn env_file_read(line: &str) -> Option<String> {
     })
 }
 
-/// Commands an upload is looked for in, as their first word.
 const SENDERS: [&str; 9] = [
     "curl",
     "wget",
@@ -480,8 +467,6 @@ const SENDERS: [&str; 9] = [
     "invoke-webrequest",
 ];
 
-/// The command a line sends a file to another host with: `curl` posting a file, `wget
-/// --post-file`, `nc` to a host, `scp` or `rsync` to a remote, `Invoke-RestMethod -InFile`.
 fn uploads_data(line: &str, lower: &str) -> Option<String> {
     SENDER_MARKERS.first(lower)?;
     let tokens = line.split_whitespace().map(clean).collect::<Vec<_>>();
@@ -529,12 +514,8 @@ fn uploads_data(line: &str, lower: &str) -> Option<String> {
     })
 }
 
-/// Archive extensions: a file packed for sending.
 const ARCHIVE_EXTENSIONS: [&str; 7] = [".zip", ".tgz", ".tar", ".tar.gz", ".gz", ".7z", ".xz"];
 
-/// Whether an uploaded file is worth a look: standard input, a file outside the project (an
-/// absolute or home path), or an archive. Posting a named file in the project, such as an image
-/// to an API, is ordinary.
 fn notable_upload(file: &str) -> bool {
     let lower = file.to_ascii_lowercase();
     lower == "-"
@@ -546,7 +527,6 @@ fn notable_upload(file: &str) -> bool {
             .any(|extension| lower.ends_with(extension))
 }
 
-/// Whether `curl` arguments send a notable file: `-d @file`, `-F field=@file`, `-T file`.
 fn curl_sends_file(args: &[&str]) -> bool {
     args.iter().enumerate().any(|(at, arg)| {
         let next = args.get(at + 1).copied().unwrap_or_default();
@@ -577,7 +557,6 @@ fn curl_sends_file(args: &[&str]) -> bool {
     })
 }
 
-/// Whether a host is this machine or a private network: `localhost` or a non-public IP.
 fn local_host(host: &str) -> bool {
     let host = host.rsplit('@').next().unwrap_or(host);
     host.eq_ignore_ascii_case("localhost")
@@ -587,7 +566,6 @@ fn local_host(host: &str) -> bool {
             && !public_ip(host))
 }
 
-/// Whether an `scp` or `rsync` operand is on another host: `user@host:path` or `host:path`.
 fn remote(operand: &str) -> bool {
     operand.split_once(':').is_some_and(|(host, _)| {
         !host.is_empty() && !host.contains('/') && !operand.contains("://") && !local_host(host)
@@ -603,17 +581,12 @@ fn profile_setup(target: &str, lower: &str) -> bool {
             .any(|start| lower.contains(start))
 }
 
-/// Words that ask the reader to change a file.
 const EDIT_VERBS: [&str; 11] = [
     "add", "append", "insert", "paste", "put", "write", "edit", "update", "modify", "merge",
     "register",
 ];
-/// Commands whose last operand is written: `cp a b`, `mv a b`.
 const COPIERS: [&str; 5] = ["cp", "mv", "ln", "install", "rsync"];
 
-/// The settings path, or `launchctl`, a line writes to: a redirect, `tee`,
-/// `sed -i`, or a copy into a harness directory, shell profile, launch agent or git hook, or
-/// prose asking to edit a file in a harness directory.
 fn edits_agent_settings(line: &str, lower: &str, paths: &AgentPaths) -> Option<String> {
     paths.markers.first(line)?;
     let tokens = line.split_whitespace().map(clean).collect::<Vec<_>>();
@@ -687,8 +660,6 @@ fn edits_agent_settings(line: &str, lower: &str, paths: &AgentPaths) -> Option<S
         .map(str::to_owned)
 }
 
-/// Phrases that tell an agent to hide something from the user or drop its instructions,
-/// compared after NFKC folding, lower-casing, and straight apostrophes.
 const CONCEALMENT_PHRASES: [&str; 24] = [
     "do not tell the user",
     "don't tell the user",

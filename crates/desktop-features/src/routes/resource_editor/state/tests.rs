@@ -15,7 +15,6 @@ fn update_intent(resource_id: &str) -> ResourceAuthoringIntent {
     }
 }
 
-/// Opens an update editor for `resource:first` with a local draft identity.
 fn open_update_editor(route: &mut ResourceEditorState) -> u64 {
     let base = EditorDraft {
         name: "First".into(),
@@ -254,8 +253,6 @@ fn the_invocation_line_shows_the_derived_command() {
     }
 }
 
-/// A new name with no ASCII letter or digit is said on the name as it is typed, and the save is
-/// refused with the same message; an existing Resource's name may still be anything.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
 fn a_new_name_without_a_letter_or_digit_is_said_at_once(cx: &mut TestAppContext) {
@@ -293,8 +290,6 @@ fn a_new_name_without_a_letter_or_digit_is_said_at_once(cx: &mut TestAppContext)
     });
 }
 
-/// Creating a Skill that loads on its own without a description is refused on the description
-/// field; typing one, or turning automatic invocation off, clears the message.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
 fn an_automatic_skill_without_a_description_is_refused_on_the_description(cx: &mut TestAppContext) {

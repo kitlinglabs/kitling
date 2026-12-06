@@ -44,6 +44,15 @@ not change; only verify changes your own session made.
 - The `verify` cargo feature (`gpui/test-support`, the `kitling-desktop verify` runner) is
   dev-only and never part of a release bundle.
 
+## GPUI and gpui-component
+
+<!-- kitling-gpui:start -->
+Kitling builds against patched, pinned GPUI (`patches/gpui-pre`) and gpui-component
+(`patches/gpui-component`). Before writing, changing, or reviewing UI code, load the `kitling-gpui`
+skill and answer API questions from the vendored source it points to. Never answer from memory,
+gpui-kit.com, or the `../zed` and `../gpui-kit` clones: they describe other versions.
+<!-- kitling-gpui:end -->
+
 ## Product docs: which one to trust
 
 - `vision.md`: what Kitling is for. Unbuilt parts are marked **(planned)** or **(later)**.
@@ -53,6 +62,21 @@ not change; only verify changes your own session made.
 - `docs/*-plan.md`: planned work, each with a dated Status section saying what is built.
 - Removed plans live only in git history (most were removed in `1dc5073f`). Never cite one as
   current, and never describe a feature from memory or an old plan: read the code first.
+
+## Website (kitling.app)
+
+The website lives in the separate `cloud` repository (`kitlinglabs/cloud`), checked out beside
+this one at `../cloud`; the page is `apps/landing`. Read and follow that repository's own
+`AGENTS.md` when working there, and never describe its implementation in this public repository.
+
+Two things there depend on this tree:
+
+- `bun run sync:kitling` copies the skills directory, the brand files in `public/` and the
+  harness marks from here. Change them here, never in the copies.
+- `scripts/build-app-media.ts` renders the page's app recordings and posters from this tree's
+  `cargo xtask verify` shots. Renaming or reshaping a scenario it lists (in
+  `crates/desktop-features/src/routes/{resources,evals,discover}/verify_scenarios.rs`) changes or
+  breaks the website's recordings.
 
 ## Library database
 

@@ -91,19 +91,14 @@ pub(super) enum AppendOutcome {
     LimitReached,
 }
 
-/// Whether one transcript read is looking for its session's start.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SessionStart {
-    /// The read did not begin at the first byte, or the file is not a session transcript.
     NotTracked,
-    /// No timestamped record has been read yet.
     Pending,
-    /// The first timestamped record was read.
     Found { started_at_ms: i64 },
 }
 
 impl SessionStart {
-    /// Records the first timestamp of a pending session.
     pub(super) const fn observe(&mut self, timestamp_ms: i64) {
         if matches!(self, Self::Pending) {
             *self = Self::Found {
@@ -113,7 +108,6 @@ impl SessionStart {
     }
 }
 
-/// Deduplicated, bounded destination for the events of one scan.
 pub(super) struct EventSink<'scan> {
     pub(super) events: &'scan mut Vec<ActivityEvent>,
     pub(super) seen: &'scan mut HashSet<String>,
@@ -140,11 +134,8 @@ impl EventSink<'_> {
     }
 }
 
-/// Turns one native transcript format's JSONL records into activity events.
 pub(super) trait RecordInterpreter<'scan> {
-    /// Interprets one complete or final JSONL line starting at `line_start`.
     fn append(&mut self, line: &[u8], line_start: u64) -> AppendOutcome;
-    /// Offset a later incremental scan must replay from, when evidence may span appends.
     fn replay_offset(&self) -> Option<u64>;
     fn sink(&mut self) -> &mut EventSink<'scan>;
 }
@@ -157,7 +148,6 @@ pub(super) struct CodexRolloutCollector<'scan, 'resources> {
     pub(super) skill_evidence: HashMap<String, TurnSkillEvidence>,
     pub(super) last_turn: Option<(String, u64)>,
     pub(super) session: SessionStart,
-    /// Resource keys the session's `## Skills` sections listed.
     pub(super) offered: &'scan mut BTreeSet<&'resources str>,
 }
 
@@ -227,8 +217,6 @@ impl CodexRolloutCollector<'_, '_> {
         self.append_exec_path_event(&record, payload)
     }
 
-    /// Adds the Resources a developer message's `## Skills` section lists to the session's
-    /// offers. They are offers, not loads.
     fn record_offered_skills(&mut self, record: &RolloutRecord<'_>, payload: &RolloutPayload<'_>) {
         if record
             .timestamp
@@ -363,11 +351,6 @@ impl CodexRolloutCollector<'_, '_> {
     }
 }
 
-/// The absolute `SKILL.md` paths a Codex `## Skills` section lists.
-///
-/// The section maps root aliases to folders (`` - `r0` = `/Users/me/.codex/skills` ``) and then
-/// lists one Skill per line ending in `(file: r0/name/SKILL.md)`. A path below an alias is
-/// expanded; an absolute one is kept; anything else names nothing.
 pub(super) fn offered_skill_paths(text: &str) -> Vec<String> {
     let Some(start) = text.find("## Skills") else {
         return Vec::new();

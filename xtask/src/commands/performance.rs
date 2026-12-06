@@ -31,7 +31,6 @@ use crate::support::{
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_NATIVE_DURATION_MS: u64 = 120_000;
-/// Checked-in fixture manifests, relative to the repository root.
 const MANIFEST_DIRECTORY: &str = "xtask/performance/manifests";
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]

@@ -1,4 +1,4 @@
-//! The eval lane (docs/evals-plan.md, Runtime): at most one eval run per Library, and a queue of
+//! The eval lane: at most one eval run per Library, and a queue of
 //! the runs waiting for it.
 //!
 //! A run takes minutes and spawns harness processes, so it never runs on the coordinator's
@@ -28,19 +28,13 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-/// Who started a run and what it runs, so a refused caller can be told whose run holds the
-/// lane (docs/mcp-agent-ux-plan.md, 5.2).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RunLabel {
-    /// `agent:<name>` for an agent's run; `None` for the user's.
     pub started_by: Option<String>,
-    /// The skill's slug.
     pub skill: String,
-    /// The skill's Resource, when the run tests one.
     pub resource_id: Option<ResourceId>,
 }
 
-/// The run going now: its id, label, the trial it has reached, and why it waits, if it does.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunningRun {
     pub run_id: EvalRunId,
@@ -48,9 +42,7 @@ pub struct RunningRun {
     /// The trials started and planned so far, one count across the whole run (it never
     /// restarts at 1 for a later pass); `None` before the first.
     pub trial: Option<(usize, usize)>,
-    /// The harness and case of the trial started last; `None` before the first.
     pub at: Option<(HarnessId, CaseId)>,
-    /// Why the run waits now (a usage limit, a sign-out, its token budget); `None` while it goes.
     pub paused: Option<RunPause>,
 }
 
@@ -66,16 +58,12 @@ impl RunningRun {
     }
 }
 
-/// Why the lane didn't admit a run.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EvalLaneRefusal {
-    /// Another run of this Library is going.
     #[error("another eval run is going for this Library")]
     Busy { running: Box<RunningRun> },
-    /// The Library is closing.
     #[error("the Library closed")]
     Closed,
-    /// A queued run was cancelled before its turn.
     #[error("the run was taken out of the queue before it started")]
     Withdrawn,
 }
@@ -83,19 +71,13 @@ pub enum EvalLaneRefusal {
 #[derive(Default)]
 struct Slot {
     running: Option<(RunningRun, Arc<AtomicBool>)>,
-    /// Every other run id the run going records under (the update's own cases after its
-    /// check); emptied whenever the lane changes hands.
     recording: Vec<EvalRunId>,
-    /// Runs waiting for the lane, first in first out, each with its cancel flag.
     queue: VecDeque<(RunningRun, Arc<AtomicBool>)>,
     closed: bool,
-    /// Woken whenever the run going starts, moves on, pauses, or ends.
     watchers: Vec<async_channel::Sender<()>>,
 }
 
 impl Slot {
-    /// Wakes every watcher; a watcher that is gone is forgotten. A full channel already holds
-    /// a wake, so a slow watcher reads the latest state once.
     fn wake(&mut self) {
         self.watchers.retain(|watcher| {
             !matches!(
@@ -105,7 +87,6 @@ impl Slot {
         });
     }
 
-    /// Gives the free lane to the first queued run.
     fn hand_on(&mut self) {
         if self.running.is_none() {
             self.recording.clear();
@@ -117,19 +98,15 @@ impl Slot {
 #[derive(Default)]
 struct Shared {
     slot: Mutex<Slot>,
-    /// Signalled whenever the lane changes hands or a queued run leaves the queue.
     turn: Condvar,
 }
 
-/// One Library's eval admission. Clones share the slot.
 #[derive(Clone, Default)]
 pub struct EvalLane {
     shared: Arc<Shared>,
 }
 
 impl EvalLane {
-    /// The slot only holds ids, labels and flags, so a panic while holding it leaves it
-    /// coherent.
     fn lock(&self) -> MutexGuard<'_, Slot> {
         self.shared
             .slot
@@ -137,13 +114,6 @@ impl EvalLane {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Admits `run_id`, labelled `label`, when no other run goes or waits. The returned
-    /// admission holds the slot until it drops.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EvalLaneRefusal::Busy`] with the run that holds the lane (or is next for it)
-    /// while another run goes or waits, or [`EvalLaneRefusal::Closed`] once the Library closed.
     pub fn admit(
         &self,
         run_id: EvalRunId,
@@ -172,10 +142,6 @@ impl EvalLane {
     /// Queues `run_id`, labelled `label`, behind the run going and every run queued before it;
     /// it takes the lane at once when nothing goes or waits. Wait for its turn with
     /// [`QueuedRun::wait`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EvalLaneRefusal::Closed`] once the Library closed.
     pub fn enqueue(
         &self,
         run_id: EvalRunId,
@@ -199,8 +165,6 @@ impl EvalLane {
         })
     }
 
-    /// Asks `run_id` to stop: the run going ends after killing its current trial, and a queued
-    /// one leaves the queue without starting. `false` when the lane neither runs nor queues it.
     #[must_use]
     pub fn cancel(&self, run_id: &EvalRunId) -> bool {
         let mut slot = self.lock();
@@ -228,7 +192,6 @@ impl EvalLane {
         true
     }
 
-    /// The run going now, if any.
     #[must_use]
     pub fn running(&self) -> Option<EvalRunId> {
         self.lock()
@@ -237,8 +200,6 @@ impl EvalLane {
             .map(|(running, _)| running.run_id.clone())
     }
 
-    /// Every run id the run going records under: its own, then each later run it records on the
-    /// same admission ([`EvalAdmission::recording`]). Empty while nothing goes.
     #[must_use]
     pub fn recording(&self) -> Vec<EvalRunId> {
         let slot = self.lock();
@@ -249,7 +210,6 @@ impl EvalLane {
             .collect()
     }
 
-    /// The run going now with its label and progress, if any.
     #[must_use]
     pub fn current(&self) -> Option<RunningRun> {
         self.lock()
@@ -258,7 +218,6 @@ impl EvalLane {
             .map(|(running, _)| running.clone())
     }
 
-    /// The runs waiting for the lane, first to start first.
     #[must_use]
     pub fn queued(&self) -> Vec<RunningRun> {
         self.lock()
@@ -268,8 +227,6 @@ impl EvalLane {
             .collect()
     }
 
-    /// Wakes (holding at most one wake) whenever a run starts, reaches a trial, pauses, or
-    /// ends; read [`Self::current`] then. Closes when the lane is dropped.
     #[must_use]
     pub fn watch(&self) -> async_channel::Receiver<()> {
         let (sender, receiver) = async_channel::bounded(1);
@@ -277,8 +234,6 @@ impl EvalLane {
         receiver
     }
 
-    /// Refuses every later run, cancels the one going and every queued one, and closes every
-    /// watch.
     pub(crate) fn close(&self) {
         let mut slot = self.lock();
         slot.closed = true;
@@ -294,7 +249,6 @@ impl EvalLane {
     }
 }
 
-/// A run waiting for the lane.
 pub struct QueuedRun {
     lane: EvalLane,
     run_id: EvalRunId,
@@ -307,12 +261,6 @@ impl QueuedRun {
         &self.run_id
     }
 
-    /// Blocks until it is this run's turn, then holds the lane for it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EvalLaneRefusal::Withdrawn`] when the run was cancelled before its turn, or
-    /// [`EvalLaneRefusal::Closed`] when the Library closed.
     pub fn wait(self) -> Result<EvalAdmission, EvalLaneRefusal> {
         let mut slot = self.lane.lock();
         loop {
@@ -349,7 +297,6 @@ impl QueuedRun {
     }
 }
 
-/// A run the lane admitted; dropping it frees the lane for the first queued run.
 pub struct EvalAdmission {
     lane: EvalLane,
     run_id: EvalRunId,
@@ -362,13 +309,11 @@ impl EvalAdmission {
         &self.run_id
     }
 
-    /// Set once the run is asked to stop.
     #[must_use]
     pub fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel
     }
 
-    /// Changes the run going, when it is still this one, and wakes the watchers.
     fn change(&self, change: impl FnOnce(&mut RunningRun)) {
         let mut slot = self.lane.lock();
         if let Some((running, _)) = slot.running.as_mut()
@@ -379,8 +324,6 @@ impl EvalAdmission {
         }
     }
 
-    /// Records that trial `number` of `total` started, of `case_id` in `harness`, for a refused
-    /// caller and the lane's watchers to read.
     pub fn reached(&self, (number, total): (usize, usize), harness: HarnessId, case_id: &CaseId) {
         self.change(|running| {
             running.trial = Some((number, total));
@@ -388,7 +331,6 @@ impl EvalAdmission {
         });
     }
 
-    /// Records that the run waits for `pause`'s reason, or (`None`) goes on again.
     pub fn paused(&self, pause: Option<RunPause>) {
         self.change(|running| running.paused = pause);
     }
@@ -477,7 +419,6 @@ mod tests {
         assert!(lane.admit(id("second"), label(None)).is_ok());
     }
 
-    /// A watcher wakes once per change it has not read yet, and reads the run's progress.
     #[test]
     fn a_watcher_wakes_when_a_run_starts_moves_on_and_ends() {
         let lane = EvalLane::default();
@@ -535,8 +476,6 @@ mod tests {
         );
     }
 
-    /// A run that records a second run on its admission (the update's own cases after its
-    /// check) lists both ids while it goes, and neither once it ends.
     #[test]
     fn an_admission_lists_every_run_it_records_until_it_ends() {
         let lane = EvalLane::default();
@@ -603,8 +542,6 @@ mod tests {
         assert_eq!(lane.running(), None);
     }
 
-    /// Cancelling a queued run takes it out of the queue: its wait ends withdrawn and the run
-    /// behind it moves up. Closing withdraws every queued run.
     #[test]
     fn cancelling_a_queued_run_takes_it_out_and_close_ends_every_wait() {
         let lane = EvalLane::default();

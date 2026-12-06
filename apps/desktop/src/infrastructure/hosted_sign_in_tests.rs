@@ -12,8 +12,6 @@ use desktop_app::account::{
 };
 use desktop_app::account_session::{AccountAuthError, AccountRuntime};
 
-/// A runtime over the loopback stand-in for the service, whose "browser" returns to the
-/// app with `callback` (its `STATE` replaced by the authorize request's state).
 fn hosted_runtime(
     cx: &mut gpui::TestAppContext,
     stub: &super::stub_service::StubService,
@@ -42,8 +40,6 @@ fn hosted_runtime(
     (runtime, opened)
 }
 
-/// Runs the executor until `done` holds or a generous bound passes; the loopback wait and
-/// the stub service run on their own threads.
 fn run_until(
     cx: &mut gpui::TestAppContext,
     mut done: impl FnMut(&mut gpui::TestAppContext) -> bool,
@@ -57,9 +53,6 @@ fn run_until(
     cx.run_until_parked();
 }
 
-/// The production sign-in end to end against a loopback stand-in for the service: it opens
-/// the authorize page, the browser returns a code to the loopback listener, the code is
-/// exchanged, `userinfo` names the account, and the tokens are stored.
 #[gpui::test]
 fn oauth_sign_in_stores_the_tokens(cx: &mut gpui::TestAppContext) {
     use super::stub_service::{StubService, query_value, tokens, userinfo};

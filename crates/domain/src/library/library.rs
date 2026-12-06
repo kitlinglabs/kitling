@@ -16,17 +16,13 @@ pub struct Project {
     pub resource_ids: Vec<String>,
 }
 
-/// A committed file in a Project's agent folders that differs from what git has: a change the
-/// person made through Kitling (or anywhere else) and has yet to commit. Kitling only reads git.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectChange {
-    /// The file's path relative to its repository, as git names it.
     pub path: String,
     pub kind: ProjectChangeKind,
 }
 
-/// What happened to a committed file.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProjectChangeKind {
@@ -72,7 +68,6 @@ pub struct ReviewedFile {
 }
 
 impl ReviewedFile {
-    /// The file `file` of the Resource `resource_id`, as a review would record it.
     #[must_use]
     pub fn of(resource_id: &str, file: &crate::resource::ResourceFile) -> Self {
         Self {
@@ -84,7 +79,6 @@ impl ReviewedFile {
     }
 }
 
-/// One Project Resource as the user reviewed it before trusting: its identity and bundle digest.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewedResource {
@@ -107,7 +101,6 @@ pub struct ProjectTrust {
 }
 
 impl ProjectTrust {
-    /// Returns whether `file` (path, digest, and mode) was reviewed when the Project was trusted.
     #[must_use]
     pub fn reviewed(&self, file: &ReviewedFile) -> bool {
         self.files.contains(file)
@@ -126,12 +119,9 @@ pub struct HistoryEntry {
     pub summary: String,
 }
 
-/// The portable package version accepted by [`LibrarySnapshot`].
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct PortablePackageVersion;
 
-/// The current portable package version. Version 6 added each Resource's history, the sources
-/// it follows with their Pins, and the followed marketplaces; version 5 carried Resources only.
 pub const CURRENT_PORTABLE_PACKAGE_VERSION: u8 = 6;
 
 impl Serialize for PortablePackageVersion {

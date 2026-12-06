@@ -18,7 +18,6 @@ fn check(result: TestResult) {
     }
 }
 
-/// Selects `resource_id` the way a click on its row does, and waits for its detail.
 fn select(view: &Entity<KitlingDesktop>, resource_id: &ResourceId, cx: &mut VisualTestContext) {
     let collection = view.read_with(cx, collection_pane);
     collection.update(cx, |_, cx| {
@@ -31,7 +30,6 @@ fn select(view: &Entity<KitlingDesktop>, resource_id: &ResourceId, cx: &mut Visu
     settle_library(cx);
 }
 
-/// Focuses the inspector's source editor and types `text` at its start.
 fn type_into_inspector(view: &Entity<KitlingDesktop>, text: &str, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, window, cx| {
         inspector(view, cx).update(cx, |inspector, cx| {
@@ -75,8 +73,6 @@ fn edit_status(
     })
 }
 
-/// The recovery draft the Library stores for `resource_id`, read through the window's own
-/// request handle.
 fn stored_draft(
     view: &Entity<KitlingDesktop>,
     resource_id: &ResourceId,
@@ -92,15 +88,12 @@ fn stored_draft(
         .ok_or("the draft read was not answered")??)
 }
 
-/// Waits past the draft debounce so the typed edit is written as a recovery draft.
 fn write_draft(cx: &mut VisualTestContext) {
     cx.executor()
         .advance_clock(crate::routes::resource_editor::drafts::EDITOR_DRAFT_DEBOUNCE_DELAY);
     settle_library(cx);
 }
 
-/// Dispatches Quit through the app's handler and answers the unsaved-changes prompt with
-/// `answer`.
 fn quit_answering(answer: &str, cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         cx.on_action(crate::keymap::quit);
@@ -112,8 +105,6 @@ fn quit_answering(answer: &str, cx: &mut VisualTestContext) {
     settle_library(cx);
 }
 
-/// A Library holding one Skill whose inspector holds an unsaved edit already written as a
-/// recovery draft.
 struct DraftedEdit<'a> {
     library: TempLibrary,
     resource_id: ResourceId,
@@ -185,7 +176,6 @@ fn quitting_and_saving_commits_a_new_head_and_clears_the_draft(cx: &mut gpui::Te
     })());
 }
 
-/// Delivers the watcher batch a content change of `resource_id`'s canonical file produces.
 fn deliver_canonical_change(
     view: &Entity<KitlingDesktop>,
     resource_id: &ResourceId,
@@ -223,7 +213,6 @@ fn deliver_canonical_change(
     Ok(())
 }
 
-/// The names in the Resource list's current page.
 fn listed_names(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Vec<String> {
     view.read_with(cx, |view, cx| {
         view.library_route
@@ -240,8 +229,6 @@ fn listed_names(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Vec<St
     })
 }
 
-/// Another writer (the CLI, another Kitling) commits a change: once the watcher reports the
-/// changed file, the list and the open inspector show it.
 #[gpui::test]
 fn another_writers_commit_refreshes_the_list_and_the_inspector(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -295,8 +282,6 @@ fn another_writers_commit_keeps_an_unsaved_local_edit(cx: &mut gpui::TestAppCont
     })());
 }
 
-/// Preview shows the description: the rendered body drops the frontmatter that holds it, so
-/// the summary above the body is the only place it appears in full.
 #[gpui::test]
 fn preview_shows_the_description_above_the_body(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -313,9 +298,6 @@ fn preview_shows_the_description_above_the_body(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Saving an edit whose base another writer replaced is refused by the Library's stale-head
-/// precondition: the inspector shows its conflict status and keeps the typed text, and the
-/// other writer's head stands.
 #[gpui::test]
 fn saving_over_a_stale_head_shows_the_conflict_and_keeps_the_edit(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -350,7 +332,6 @@ fn saving_over_a_stale_head_shows_the_conflict_and_keeps_the_edit(cx: &mut gpui:
     })());
 }
 
-/// Turns Edit on and focuses the field `focus` picks from the inspector.
 fn edit_field(
     view: &Entity<KitlingDesktop>,
     focus: fn(
@@ -368,7 +349,6 @@ fn edit_field(
     settle_library(cx);
 }
 
-/// Turns Edit on and types `text` at the start of the description field.
 fn type_into_description(view: &Entity<KitlingDesktop>, text: &str, cx: &mut VisualTestContext) {
     edit_field(
         view,
@@ -379,7 +359,6 @@ fn type_into_description(view: &Entity<KitlingDesktop>, text: &str, cx: &mut Vis
     settle_library(cx);
 }
 
-/// Turns Edit on and replaces the name field's text with `text`.
 fn retype_name(view: &Entity<KitlingDesktop>, text: &str, cx: &mut VisualTestContext) {
     edit_field(
         view,
@@ -413,14 +392,12 @@ fn inspector_name(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Stri
     })
 }
 
-/// Lets time pass well beyond every typing debounce, as a person pausing mid-sentence does.
 fn pause(cx: &mut VisualTestContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(5));
     settle_library(cx);
 }
 
-/// Binds the app's shortcuts and makes the window key, so focus changes report blur.
 fn bind_app_keys(cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         cx.bind_keys(crate::keymap::app_key_bindings());
@@ -429,7 +406,6 @@ fn bind_app_keys(cx: &mut VisualTestContext) {
     settle_library(cx);
 }
 
-/// The Library, its Skill, and the window [`open_with_selected_skill`] opened.
 type SelectedSkill<'a> = (
     TempLibrary,
     ResourceId,
@@ -437,7 +413,6 @@ type SelectedSkill<'a> = (
     &'a mut VisualTestContext,
 );
 
-/// A Library holding one Skill, open with the Skill selected and the app's shortcuts bound.
 fn open_with_selected_skill(
     cx: &mut gpui::TestAppContext,
 ) -> Result<SelectedSkill<'_>, Box<dyn std::error::Error>> {
@@ -469,7 +444,6 @@ fn typing_with_pauses_creates_no_version(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Leaves Edit, as Done does.
 fn press_done(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, _, cx| {
         inspector(view, cx).update(
@@ -480,8 +454,6 @@ fn press_done(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     settle_library(cx);
 }
 
-/// Done finishes the whole edit: the description and the body, however many pauses they had,
-/// become one version.
 #[gpui::test]
 fn done_commits_every_field_as_one_version(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -516,7 +488,6 @@ fn done_commits_every_field_as_one_version(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Moves keyboard focus to the Resource list, as a click outside the inspector does.
 fn focus_list(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, window, cx| {
         view.resource_route
@@ -525,7 +496,6 @@ fn focus_list(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     settle_library(cx);
 }
 
-/// Moving between fields, or out of the details, does not finish the edit: only Done does.
 #[gpui::test]
 fn leaving_a_field_creates_no_version(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -711,7 +681,6 @@ fn an_unfinished_edit_is_kept_as_a_recoverable_draft(cx: &mut gpui::TestAppConte
     })());
 }
 
-/// Moving on to another Resource finishes the edit of the one being left.
 #[gpui::test]
 fn choosing_another_resource_commits_the_edit(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -726,8 +695,6 @@ fn choosing_another_resource_commits_the_edit(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A rename that changes the name AI harnesses invoke the Skill by asks first; cancelling
-/// keeps the current name and creates no version.
 #[gpui::test]
 fn renaming_asks_before_changing_the_invocation_name(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -752,8 +719,6 @@ fn renaming_asks_before_changing_the_invocation_name(cx: &mut gpui::TestAppConte
     })());
 }
 
-/// Choosing Save when quitting or closing asks before a rename too. Declining the rename keeps
-/// the window open with the name restored; confirming it saves and lets the window close.
 #[gpui::test]
 fn saving_on_close_asks_before_a_rename(cx: &mut gpui::TestAppContext) {
     use std::{cell::Cell, rc::Rc};
@@ -797,7 +762,6 @@ fn saving_on_close_asks_before_a_rename(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A rename that keeps the invocation name commits without asking.
 #[gpui::test]
 fn a_rename_that_keeps_the_invocation_name_commits_without_asking(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -815,12 +779,10 @@ fn editing(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> bool {
     view.read_with(cx, |view, cx| inspector(view, cx).read(cx).editing())
 }
 
-/// Whether the last frame rendered an element with `id`.
 fn rendered(id: &'static str, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, _| gpui_base::test_support::find(window, &[], &id.into()).is_some())
 }
 
-/// Clicks the center of the element whose debug selector is `selector`.
 fn click_selector(selector: &'static str, cx: &mut VisualTestContext) -> TestResult {
     let bounds = cx
         .debug_bounds(selector)
@@ -830,7 +792,6 @@ fn click_selector(selector: &'static str, cx: &mut VisualTestContext) -> TestRes
     Ok(())
 }
 
-/// A long description opens with a Skill whose description runs over many lines.
 fn open_with_long_description(
     cx: &mut gpui::TestAppContext,
 ) -> Result<(TempLibrary, Entity<KitlingDesktop>, &mut VisualTestContext), Box<dyn std::error::Error>>
@@ -844,8 +805,6 @@ fn open_with_long_description(
     Ok((library, view, cx))
 }
 
-/// The description reads in full, with no Show more toggle, under its "When agents use this"
-/// label. Reading is only reading: clicking the name or the description edits neither.
 #[gpui::test]
 fn reading_shows_the_full_description_and_edits_nothing(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -871,8 +830,6 @@ fn reading_shows_the_full_description_and_edits_nothing(cx: &mut gpui::TestAppCo
     })());
 }
 
-/// Edit turns the name, the description, and the body into fields together; Cancel, with
-/// nothing changed, returns every one of them to reading.
 #[gpui::test]
 fn edit_turns_every_field_into_a_field_and_cancel_returns(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -935,7 +892,6 @@ fn an_instructions_label_starts_the_body(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Clicks the rendered control `id`.
 fn click_control(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) {
     let id = id.into();
     let center = cx.update(|window, _| desktop_ui::rendered_node(window, id).bounds().center());
@@ -943,8 +899,6 @@ fn click_control(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) {
     settle_library(cx);
 }
 
-/// While an edit is unsaved, one row under the header says so; the header's Save makes it a
-/// version and returns to reading.
 #[gpui::test]
 fn the_unsaved_row_shows_while_dirty_and_save_clears_it(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -976,8 +930,6 @@ fn the_unsaved_row_shows_while_dirty_and_save_clears_it(cx: &mut gpui::TestAppCo
     })());
 }
 
-/// Cancel gives every unsaved edit up, without asking: the current version shows again, its
-/// draft is gone, and the details return to reading.
 #[gpui::test]
 fn cancel_clears_the_unsaved_row_and_the_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -996,9 +948,6 @@ fn cancel_clears_the_unsaved_row_and_the_draft(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// At the compact width (720 px) the details are one column, reading and editing: the header,
-/// the unsaved row, the facts, the description, the "Instructions" label, and the body start on
-/// one left edge, and every field and row ends on one right edge.
 #[gpui::test]
 fn a_narrow_details_pane_keeps_one_column(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1065,7 +1014,6 @@ fn a_narrow_details_pane_keeps_one_column(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Reports `event` from the detail pane, as its menu item or link does.
 fn detail_event(
     view: &Entity<KitlingDesktop>,
     event: crate::routes::resources::resource_route::detail_view::ResourceDetailEvent,
@@ -1079,7 +1027,6 @@ fn detail_event(
     settle_library(cx);
 }
 
-/// More actions → Version history.
 fn open_version_history(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     detail_event(
         view,
@@ -1088,9 +1035,6 @@ fn open_version_history(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContex
     );
 }
 
-/// A Resource's first version, brought in from outside Kitling (an imported file or a Harness
-/// folder found on first scan), is not an outside change: nothing changed. The inspector shows no
-/// "Changed in" line, and history calls the version added, not changed.
 #[gpui::test]
 fn a_first_version_from_outside_kitling_is_not_an_outside_change(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1133,8 +1077,6 @@ fn a_first_version_from_outside_kitling_is_not_an_outside_change(cx: &mut gpui::
     })());
 }
 
-/// Two imports run at once, since nothing stops a second while the first is in flight. The first
-/// to answer ends only itself: the shell stays busy until the other answers too.
 #[gpui::test]
 fn the_first_of_two_overlapping_mutations_to_answer_leaves_the_shell_busy(
     cx: &mut gpui::TestAppContext,
@@ -1172,8 +1114,6 @@ fn the_first_of_two_overlapping_mutations_to_answer_leaves_the_shell_busy(
     })());
 }
 
-/// A Library holding one Skill with two versions, open with the Skill selected. The first
-/// version has a description and the second none, so the versions differ in metadata too.
 fn open_with_two_versions(
     cx: &mut gpui::TestAppContext,
 ) -> Result<SelectedSkill<'_>, Box<dyn std::error::Error>> {
@@ -1188,7 +1128,6 @@ fn open_with_two_versions(
     Ok((library, resource_id, view, cx))
 }
 
-/// The rendered label of history row `index`.
 fn version_row(
     index: usize,
     cx: &mut VisualTestContext,
@@ -1196,7 +1135,6 @@ fn version_row(
     cx.update(|window, _| desktop_ui::rendered_node(window, ("version-history-row", index)))
 }
 
-/// Whether one of the inspector's text inputs holds keyboard focus.
 fn an_inspector_input_is_focused(
     view: &Entity<KitlingDesktop>,
     cx: &mut VisualTestContext,
@@ -1213,7 +1151,6 @@ fn an_inspector_input_is_focused(
     })
 }
 
-/// Whether the editor sheet holds an open session.
 fn editor_sheet_open(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> bool {
     view.read_with(cx, |view, cx| {
         view.resource_editor
@@ -1222,7 +1159,6 @@ fn editor_sheet_open(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> b
     })
 }
 
-/// The label of the rendered element `id`.
 fn rendered_label(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) -> String {
     let id = id.into();
     cx.update(|window, _| {
@@ -1233,7 +1169,6 @@ fn rendered_label(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) ->
     })
 }
 
-/// A Library holding one Skill with three versions, open with the Skill selected.
 fn open_with_three_versions(
     cx: &mut gpui::TestAppContext,
 ) -> Result<SelectedSkill<'_>, Box<dyn std::error::Error>> {
@@ -1250,9 +1185,6 @@ fn open_with_three_versions(
     Ok((library, resource_id, view, cx))
 }
 
-/// Version history opens in place in the inspector: no sheet, no focused field, a back
-/// control, the title with the Resource's name under it, and one list of versions, newest
-/// first, the current one marked with a Current badge.
 #[gpui::test]
 fn version_history_opens_in_the_inspector(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1308,8 +1240,6 @@ fn version_history_opens_in_the_inspector(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// The comparison a busy Library could not read yet is asked again quietly: no error shows
-/// while it retries, and the changes do once the Library has room.
 #[gpui::test]
 fn a_busy_version_comparison_is_asked_again_quietly(cx: &mut gpui::TestAppContext) {
     use desktop_app::verify_faults::{FaultAnswer, ReadFault, VerifyFaults};
@@ -1379,7 +1309,6 @@ fn a_version_comparison_busy_past_every_retry_fails_in_plain_words(cx: &mut gpui
     })());
 }
 
-/// The labels of the open version's diff lines, in order.
 fn diff_line_labels(cx: &mut VisualTestContext) -> Vec<String> {
     (0..24_usize)
         .filter_map(|index| {
@@ -1395,10 +1324,6 @@ fn diff_line_labels(cx: &mut VisualTestContext) -> Vec<String> {
         .collect()
 }
 
-/// The open version says what it changed from the version before it (L5): each file with its
-/// +/− counts in words, then its lines (lines that came marked +, lines that went marked −).
-/// The current version has nothing to use; an earlier one offers Use this version. The newest
-/// earlier version opens first; Enter collapses it and Space expands the current one.
 #[gpui::test]
 fn the_open_version_shows_what_it_changed_from_the_version_before(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1447,7 +1372,6 @@ fn the_open_version_shows_what_it_changed_from_the_version_before(cx: &mut gpui:
     })());
 }
 
-/// The arrow keys move between the versions, the current one included.
 #[gpui::test]
 fn the_arrow_keys_move_between_versions(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1479,8 +1403,6 @@ fn the_arrow_keys_move_between_versions(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A Resource with one version lists just that row, marked current, with no explanation
-/// under it.
 #[gpui::test]
 fn a_single_version_shows_just_its_row(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1506,9 +1428,6 @@ fn a_single_version_shows_just_its_row(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Version history keeps the details' header: the same height, the name as the title on the
-/// same left edge, the back control where the details show the kind tile, and "Version
-/// history" as a section label on the content's left edge, like "When agents use this".
 #[gpui::test]
 fn version_history_keeps_the_details_header(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1548,8 +1467,6 @@ fn version_history_keeps_the_details_header(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// In a narrow window Version history stacks its header exactly like the details: back on its
-/// own line above, then the kind tile and the name, each in the same place.
 #[gpui::test]
 fn a_narrow_version_history_stacks_its_header_like_the_details(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1604,7 +1521,6 @@ fn a_narrow_version_history_stacks_its_header_like_the_details(cx: &mut gpui::Te
     })());
 }
 
-/// A fact's value starts right after its label, left-aligned, not centred in the space left.
 #[gpui::test]
 fn a_fact_value_sits_next_to_its_label(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1625,7 +1541,6 @@ fn a_fact_value_sits_next_to_its_label(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// View change opens the history on the current version, showing what the change did.
 #[gpui::test]
 fn view_change_opens_the_history_on_what_the_change_did(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1691,7 +1606,6 @@ fn leaving_version_history_returns_to_the_details(cx: &mut gpui::TestAppContext)
     })());
 }
 
-/// The editor sheet edits; it no longer has a History surface.
 #[gpui::test]
 fn the_editor_sheet_offers_no_history(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1717,8 +1631,6 @@ fn the_editor_sheet_offers_no_history(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Use this version makes an older version current through a new Revision with its content,
-/// then lists the new head as current.
 #[gpui::test]
 fn use_this_version_creates_a_new_head_with_the_old_digest(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1773,8 +1685,6 @@ fn settle_notifications(cx: &mut VisualTestContext) {
     });
 }
 
-/// Use this version on a skill that follows a source pauses its updates, and the notification
-/// says so with Resume updates.
 #[gpui::test]
 fn use_this_version_on_a_following_skill_offers_resume_updates(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1796,7 +1706,6 @@ fn use_this_version_on_a_following_skill_offers_resume_updates(cx: &mut gpui::Te
     })());
 }
 
-/// Shows `resource_id` as the one member of a git source, taking its updates as `updates`.
 fn follow_a_source(
     view: &Entity<KitlingDesktop>,
     resource_id: &ResourceId,
@@ -1866,8 +1775,6 @@ fn a_paused_skill_shows_why_in_its_details(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// An update the person's edit kept out offers Use update; one kept out by a pause offers
-/// Resume updates as well.
 #[gpui::test]
 fn a_waiting_update_offers_use_update(cx: &mut gpui::TestAppContext) {
     use engine::upstream::{FollowState, PauseReason, WaitingBecause};
@@ -1909,9 +1816,6 @@ fn a_waiting_update_offers_use_update(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// An update the banner offers (Use update) is said once: the Source line names the source
-/// without repeating "Update available" or its Update button. A member following as usual
-/// keeps the Source line's Update.
 #[gpui::test]
 fn an_update_the_banner_offers_is_not_repeated_on_the_source_line(cx: &mut gpui::TestAppContext) {
     use crate::routes::library::sources_state::tests::{check as checked, pin};
@@ -1959,7 +1863,6 @@ fn an_update_the_banner_offers_is_not_repeated_on_the_source_line(cx: &mut gpui:
     })());
 }
 
-/// Use this version with unsaved edits asks first; confirming discards them and their draft.
 #[gpui::test]
 fn use_this_version_with_unsaved_edits_asks_and_discards_them(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -1988,8 +1891,6 @@ fn use_this_version_with_unsaved_edits_asks_and_discards_them(cx: &mut gpui::Tes
     })());
 }
 
-/// Creating a Resource from the editor sheet commits it to the Library, lists it, closes the
-/// sheet, and raises one completion notice.
 #[gpui::test]
 fn creating_from_the_sheet_lists_the_resource_and_raises_a_notice(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2042,8 +1943,6 @@ fn creating_from_the_sheet_lists_the_resource_and_raises_a_notice(cx: &mut gpui:
     })());
 }
 
-/// A created Resource is shown where it lands: selected, its details open, and its row
-/// scrolled into view even far down a long list.
 #[gpui::test]
 fn a_created_resource_is_selected_shown_and_in_view(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2122,8 +2021,6 @@ fn a_created_resource_is_selected_shown_and_in_view(cx: &mut gpui::TestAppContex
     })());
 }
 
-/// Save and Cancel Editing have nothing to act on without an editor, so the menu shows them
-/// disabled; opening the New resource sheet makes them available.
 #[gpui::test]
 fn save_is_unavailable_without_an_editor(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2156,13 +2053,11 @@ fn save_is_unavailable_without_an_editor(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Opens global search as Cmd-K does and waits for the empty query's suggestions.
 fn open_global_search(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, window, cx| view.open_global_search(window, cx));
     settle_library(cx);
 }
 
-/// Types into the focused search palette and waits out the query debounce and the pages.
 fn type_search_query(text: &str, cx: &mut VisualTestContext) {
     cx.simulate_input(text);
     cx.executor().advance_clock(crate::debounce::INPUT_DEBOUNCE);
@@ -2250,8 +2145,6 @@ fn escape_clears_the_global_search_query_then_closes_search(cx: &mut gpui::TestA
     })());
 }
 
-/// A search in flight when the Library re-opens is asked again over the new subscription, and
-/// only its answers show.
 #[gpui::test]
 fn a_search_in_flight_at_a_reopen_still_answers(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2278,7 +2171,6 @@ fn a_search_in_flight_at_a_reopen_still_answers(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// The registration failure the Library error page shows for, in the presenter's copy.
 fn library_error(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Option<String> {
     view.read_with(cx, |view, cx| {
         view.library
@@ -2337,7 +2229,6 @@ fn a_library_owned_elsewhere_is_waited_for_and_opens_once_released(cx: &mut gpui
     })());
 }
 
-/// A database that is not a Library fails registration, which shows the Library error page.
 #[gpui::test]
 fn an_invalid_library_database_shows_the_error_page(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2453,8 +2344,6 @@ fn a_failed_switch_shows_none_of_the_old_librarys_sources(cx: &mut gpui::TestApp
     })());
 }
 
-/// An unusable Library (its lane failed twice) shows the quit-and-reopen notice. Refresh could
-/// only fail the same way, so it does not run.
 #[gpui::test]
 fn an_unusable_library_shows_its_notice_and_does_not_refresh(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2552,8 +2441,6 @@ fn an_unusable_page_read_shows_the_unusable_notice(cx: &mut gpui::TestAppContext
     })());
 }
 
-/// Makes the Library's Resource detail reads answer `answer`, `times` times (every time when
-/// `None`), as a verify scenario does.
 fn fault_details(
     answer: desktop_app::verify_faults::FaultAnswer,
     times: Option<u32>,
@@ -2570,7 +2457,6 @@ fn fault_details(
     cx.update(|_, cx| desktop_app::verify_faults::VerifyFaults::install(cx, &[fault]));
 }
 
-/// Whether a painted node has `id`, or a label that contains `text`.
 fn painted(id: &'static str, cx: &mut VisualTestContext) -> bool {
     let id = gpui::ElementId::from(id);
     cx.update(|window, cx| {
@@ -2634,7 +2520,6 @@ fn a_detail_that_fails_to_open_offers_a_retry(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A busy Library is retried quietly until the detail opens; no error shows while it does.
 #[gpui::test]
 fn a_busy_detail_is_retried_quietly_until_it_opens(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2657,10 +2542,8 @@ fn a_busy_detail_is_retried_quietly_until_it_opens(cx: &mut gpui::TestAppContext
     })());
 }
 
-/// Longer than any delay before the pane says a detail is loading.
 const PAST_LOADING_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The label of the shown Resource's name heading, if one is drawn.
 fn shown_name(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -2669,9 +2552,6 @@ fn shown_name(cx: &mut VisualTestContext) -> Option<String> {
     })
 }
 
-/// Switching to another Resource keeps the one being left on screen while the next one is
-/// read, so the pane does not flash an empty state between them; once the next one answers,
-/// it takes its place.
 #[gpui::test]
 fn switching_resources_keeps_the_outgoing_detail_until_the_next_answers(
     cx: &mut gpui::TestAppContext,
@@ -2735,8 +2615,6 @@ fn the_outgoing_detail_keeps_its_versions_fact(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A detail keeps its Versions row while its version list is still being read, so the body
-/// does not move down when the count arrives.
 #[gpui::test]
 fn the_versions_row_is_kept_while_the_count_is_read(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2771,8 +2649,6 @@ fn the_versions_row_is_kept_while_the_count_is_read(cx: &mut gpui::TestAppContex
     })());
 }
 
-/// The outgoing detail is only a stand-in: clicking its Edit does not start editing, since the
-/// selection has already moved on.
 #[gpui::test]
 fn the_outgoing_detail_cannot_be_edited(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2836,7 +2712,6 @@ fn a_slow_detail_says_loading_after_a_delay_with_the_close_button_in_place(
     })());
 }
 
-/// The first detail opened also waits out the delay before saying it is loading.
 #[gpui::test]
 fn a_first_detail_says_loading_only_after_a_delay(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -2853,8 +2728,6 @@ fn a_first_detail_says_loading_only_after_a_delay(cx: &mut gpui::TestAppContext)
     })());
 }
 
-/// A harness's instructions whose read fails say so as the other pages do: what failed, in a
-/// title that does not repeat the action, and a "Try again" button.
 #[gpui::test]
 fn instructions_that_fail_to_load_say_so_with_a_retry(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -3045,9 +2918,6 @@ fn a_status_that_failed_before_the_window_attached_is_still_shown(cx: &mut gpui:
     })());
 }
 
-/// A Skill's name and description have one home, their fields: the source editor shows only the
-/// body, and a description edit rewrites the frontmatter of the Library file and of the
-/// `SKILL.md` every harness receives, keeping the Skill's other keys.
 #[gpui::test]
 fn description_field_edit_reaches_frontmatter_and_harness_copy(cx: &mut gpui::TestAppContext) {
     check((|| {

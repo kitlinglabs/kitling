@@ -24,13 +24,10 @@ use std::collections::BTreeSet;
 
 mod new_members;
 
-/// One member row: the Resource, its folder, the digest of its baseline at the pin, and how it
-/// takes the source's updates.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamMemberRow {
     pub resource_id: ResourceId,
     pub upstream_path: Option<UpstreamPath>,
-    /// Bundle digest of the member's files at the pin, which names its baseline capsule.
     pub baseline_digest: BundleDigest,
     pub follow: MemberFollow,
 }
@@ -47,19 +44,12 @@ pub struct UpstreamMemberRow {
 /// overwrite the version the user went back to.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MemberFollow {
-    /// Why its updates are paused, if they are.
     pub(crate) paused: Option<PauseReason>,
-    /// The baseline digest of an update it did not take (it kept its copy): the update waits to
-    /// be used while the baseline is still this one.
     pub(crate) held_digest: Option<BundleDigest>,
-    /// The Library copy's bundle digest when the user resumed its updates: a copy still at it is
-    /// not the user's edit, so the next update replaces it.
     pub(crate) resumed_digest: Option<BundleDigest>,
 }
 
 impl MemberFollow {
-    /// What an update does to the member's copy, from this state, whether the copy differs from
-    /// the baseline (`locally_modified`), and the copy's bundle digest.
     #[must_use]
     pub fn copy(&self, locally_modified: bool, bundle_digest: &str) -> MemberCopy {
         match self.paused {
@@ -96,7 +86,6 @@ impl MemberFollow {
     }
 }
 
-/// A stored source with its member rows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredUpstreamSource {
     pub id: UpstreamSourceId,
@@ -116,7 +105,6 @@ fn domain_members(members: &[UpstreamMemberRow]) -> Vec<UpstreamMember> {
 }
 
 impl StoredUpstreamSource {
-    /// The source as the domain names it.
     #[must_use]
     pub fn source(&self) -> UpstreamSource {
         UpstreamSource {
@@ -127,7 +115,6 @@ impl StoredUpstreamSource {
         }
     }
 
-    /// The member row of `resource_id`.
     #[must_use]
     pub fn member(&self, resource_id: &str) -> Option<&UpstreamMemberRow> {
         self.members
@@ -136,15 +123,8 @@ impl StoredUpstreamSource {
     }
 }
 
-/// How a change moves the source row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum UpstreamPinChange {
-    /// A new source of `kind`; its members join it. `request_id` names the `source` proposal
-    /// the install answers, which must propose this source and is consumed with it. `replaces`
-    /// names the sources of this plugin found moved to another repository, which go in the
-    /// same transaction (their Resources stay). `switches` names the members a Replace takes
-    /// from the source they followed: they leave it first, and a source left with no member
-    /// goes.
     Insert {
         kind: UpstreamSourceKind,
         added_at: String,
@@ -152,34 +132,26 @@ pub(crate) enum UpstreamPinChange {
         replaces: Vec<String>,
         switches: Vec<ResourceId>,
     },
-    /// The source moves from `expected` (the pin the review read) to the new pin; its members'
-    /// baselines move with it. `repoint` is the source's new kind when Change source folder
-    /// moved it to another folder of the same repository and reference.
     Move {
         expected: UpstreamPin,
         repoint: Option<UpstreamSourceKind>,
     },
-    /// The source stays at `expected`; only how the listed members take its updates changes.
-    /// Each must still be a member at its stored baseline.
-    Stay { expected: UpstreamPin },
-    /// The source stays at `expected` and the listed members join it (Add on a new member):
-    /// their folders become known, and are no longer offered as new.
-    Join { expected: UpstreamPin },
+    Stay {
+        expected: UpstreamPin,
+    },
+    Join {
+        expected: UpstreamPin,
+    },
 }
 
-/// The source rows one install or resolve writes, in the authority publication transaction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct UpstreamRowsChange {
     pub(crate) source_id: UpstreamSourceId,
     pub(crate) pin: UpstreamPin,
     pub(crate) change: UpstreamPinChange,
     pub(crate) members: Vec<UpstreamMemberRow>,
-    /// What the user allowed in the review, per Resource.
     pub(crate) approvals: Vec<(ResourceId, FileApproval)>,
-    /// What the user declined when installing, per Resource. An update records none: its
-    /// answers only leave changed files restricted, so they wait again.
     pub(crate) declines: Vec<(ResourceId, FileApproval)>,
-    /// Targets the user deselected, per Resource.
     pub(crate) excluded_targets: Vec<(ResourceId, String)>,
     pub(crate) approved_at_ms: i64,
 }
@@ -197,7 +169,6 @@ fn decode_path(path: &str) -> Result<Option<UpstreamPath>, LibraryError> {
         .map_err(|error| LibraryError::Validation(Box::new(error)))
 }
 
-/// Most bytes of an update check error kept, at a character boundary.
 const MAX_CHECK_ERROR_BYTES: usize = 4096;
 
 fn bounded_error(message: &str) -> &str {
@@ -268,14 +239,12 @@ fn consume_source_proposal(
         .map_err(|source| sqlite_error("consume the request", source))
 }
 
-/// The stored sources that are the same source as `kind` ([`UpstreamSourceKind::is_same_source`]),
-/// each with whether its last check found it moved to another repository.
 fn sources_of_kind(
     connection: &rusqlite::Connection,
     kind: &UpstreamSourceKind,
 ) -> Result<Vec<(String, bool)>, LibraryError> {
     let rows = connection
-        .prepare(
+        .prepare_cached(
             "SELECT s.source_id, s.kind_json, c.error_kind IS 'moved' FROM upstream_sources s
              LEFT JOIN upstream_checks c ON c.source_id = s.source_id",
         )
@@ -301,9 +270,6 @@ fn sources_of_kind(
         .collect())
 }
 
-/// Whether a stored source is the same source as `kind`. A source whose last check found it
-/// moved to another repository does not count: installing the plugin again replaces it
-/// ([`moved_sources_of_kind`]).
 fn source_kind_exists(
     connection: &rusqlite::Connection,
     kind: &UpstreamSourceKind,
@@ -313,8 +279,6 @@ fn source_kind_exists(
         .any(|(_, moved)| !moved))
 }
 
-/// The sources of `kind` whose last check found them moved to another repository: installing
-/// the plugin again replaces them.
 fn moved_sources_of_kind(
     connection: &rusqlite::Connection,
     kind: &UpstreamSourceKind,
@@ -325,8 +289,6 @@ fn moved_sources_of_kind(
         .collect())
 }
 
-/// Removes the moved sources of `kind` an install `replaces`, read in its transaction under the
-/// Library lock: each must still be one.
 fn replace_moved_sources(
     connection: &Connection,
     kind: &UpstreamSourceKind,
@@ -344,8 +306,6 @@ fn replace_moved_sources(
     Ok(())
 }
 
-/// `switched` leave the sources they follow, each of which goes once it has no member left (its
-/// check row by cascade). The Resources stay.
 fn leave_followed_sources(
     connection: &Connection,
     switched: &[ResourceId],
@@ -364,7 +324,6 @@ fn leave_followed_sources(
     remove_empty_sources(connection)
 }
 
-/// Removes `source_id` and its member rows; its check row goes by cascade. Its Resources stay.
 fn delete_source_rows(connection: &Connection, source_id: &str) -> Result<(), LibraryError> {
     connection
         .execute(
@@ -381,7 +340,6 @@ fn delete_source_rows(connection: &Connection, source_id: &str) -> Result<(), Li
         .map_err(|source| sqlite_error("remove upstream source", source))
 }
 
-/// Applies one install or resolve inside the publication transaction.
 pub(crate) fn apply_upstream_change(
     transaction: &Transaction<'_>,
     change: &UpstreamRowsChange,
@@ -462,7 +420,6 @@ pub(crate) fn apply_upstream_change(
     record_review(transaction, change)
 }
 
-/// Inserts `members` into `source_id`, each with how it takes the updates.
 fn insert_members(
     transaction: &Transaction<'_>,
     source_id: &str,
@@ -488,7 +445,6 @@ fn insert_members(
     Ok(())
 }
 
-/// Moves each member of `source_id` to its new baseline, with how it takes the updates now.
 fn move_baselines(
     transaction: &Transaction<'_>,
     source_id: &str,
@@ -517,8 +473,6 @@ fn move_baselines(
     Ok(())
 }
 
-/// Writes how `members` take the updates of `source_id`, which must still be at `expected`, each
-/// member at its stored baseline.
 fn stay_at_pin(
     transaction: &Transaction<'_>,
     source_id: &str,
@@ -600,7 +554,6 @@ fn write_member_follow(
         .map_err(|source| sqlite_error("record member updates", source))
 }
 
-/// Forgets which members an earlier check found changed: they were changed against the old pin.
 fn forget_check_members(connection: &Connection, source_id: &str) -> Result<(), LibraryError> {
     connection
         .execute(
@@ -682,8 +635,6 @@ fn repoint_source(
         .map_err(|source| sqlite_error("forget the old folder's check", source))
 }
 
-/// Records what the user allowed and declined and the Targets they deselected, per Resource,
-/// and the name clashes the install left.
 fn record_review(connection: &Connection, change: &UpstreamRowsChange) -> Result<(), LibraryError> {
     for (resource_id, approval) in &change.approvals {
         super::file_approvals::insert_file_approvals(
@@ -711,8 +662,6 @@ fn record_review(connection: &Connection, change: &UpstreamRowsChange) -> Result
     Ok(())
 }
 
-/// Removes every source with no members left, with its machine-local check row. Runs in the
-/// transaction that deletes a Resource, after its membership cascaded away.
 pub(crate) fn remove_empty_sources(connection: &Connection) -> Result<(), LibraryError> {
     connection
         .execute(
@@ -726,12 +675,58 @@ pub(crate) fn remove_empty_sources(connection: &Connection) -> Result<(), Librar
 
 type SourceRow = (String, String, String, String);
 
-fn source_from_row(
-    connection: &Connection,
+type RawMemberRow = (
+    (String, String, String),
+    (Option<String>, Option<String>, Option<String>),
+);
+
+fn decode_member_row(
+    ((resource_id, path, digest), (paused, held, resumed)): RawMemberRow,
+) -> Result<UpstreamMemberRow, LibraryError> {
+    let digest_of = |value: Option<String>| {
+        value
+            .map(|value| BundleDigest::try_new(value).map_err(invalid))
+            .transpose()
+    };
+    Ok(UpstreamMemberRow {
+        resource_id: ResourceId::try_new(resource_id).map_err(invalid)?,
+        upstream_path: decode_path(&path)?,
+        baseline_digest: BundleDigest::try_new(digest).map_err(invalid)?,
+        follow: MemberFollow {
+            paused: paused
+                .map(|paused| {
+                    PauseReason::parse(&paused).ok_or_else(|| {
+                        LibraryError::Invalid(format!("unknown pause reason {paused}"))
+                    })
+                })
+                .transpose()?,
+            held_digest: digest_of(held)?,
+            resumed_digest: digest_of(resumed)?,
+        },
+    })
+}
+
+fn build_stored_source(
     (source_id, kind_json, commit, digest): SourceRow,
+    members: Vec<UpstreamMemberRow>,
 ) -> Result<StoredUpstreamSource, LibraryError> {
     let kind = serde_json::from_str::<UpstreamSourceKind>(&kind_json)
         .map_err(|error| LibraryError::Invalid(format!("decode source {source_id}: {error}")))?;
+    Ok(StoredUpstreamSource {
+        id: UpstreamSourceId::try_new(source_id).map_err(invalid)?,
+        kind,
+        pin: UpstreamPin {
+            commit: CommitId::parse(&commit).map_err(invalid)?,
+            upstream_digest: BundleDigest::try_new(digest).map_err(invalid)?,
+        },
+        members,
+    })
+}
+
+fn source_from_row(
+    connection: &Connection,
+    row: SourceRow,
+) -> Result<StoredUpstreamSource, LibraryError> {
     let members = connection
         .prepare_cached(
             "SELECT members.resource_id, members.upstream_path, members.baseline_digest,
@@ -744,7 +739,7 @@ fn source_from_row(
         )
         .and_then(|mut statement| {
             statement
-                .query_map(params![source_id], |row| {
+                .query_map(params![row.0], |row| {
                     Ok((
                         (
                             row.get::<_, String>(0)?,
@@ -758,51 +753,76 @@ fn source_from_row(
                         ),
                     ))
                 })?
-                .collect::<Result<Vec<_>, _>>()
+                .collect::<Result<Vec<RawMemberRow>, _>>()
         })
         .map_err(|source| sqlite_error("read upstream members", source))?
         .into_iter()
-        .map(|((resource_id, path, digest), (paused, held, resumed))| {
-            let digest_of = |value: Option<String>| {
-                value
-                    .map(|value| BundleDigest::try_new(value).map_err(invalid))
-                    .transpose()
-            };
-            Ok(UpstreamMemberRow {
-                resource_id: ResourceId::try_new(resource_id).map_err(invalid)?,
-                upstream_path: decode_path(&path)?,
-                baseline_digest: BundleDigest::try_new(digest).map_err(invalid)?,
-                follow: MemberFollow {
-                    paused: paused
-                        .map(|paused| {
-                            PauseReason::parse(&paused).ok_or_else(|| {
-                                LibraryError::Invalid(format!("unknown pause reason {paused}"))
-                            })
-                        })
-                        .transpose()?,
-                    held_digest: digest_of(held)?,
-                    resumed_digest: digest_of(resumed)?,
-                },
-            })
-        })
+        .map(decode_member_row)
         .collect::<Result<Vec<_>, LibraryError>>()?;
-    Ok(StoredUpstreamSource {
-        id: UpstreamSourceId::try_new(source_id).map_err(invalid)?,
-        kind,
-        pin: UpstreamPin {
-            commit: CommitId::parse(&commit).map_err(invalid)?,
-            upstream_digest: BundleDigest::try_new(digest).map_err(invalid)?,
-        },
-        members,
-    })
+    build_stored_source(row, members)
+}
+
+fn sources_from_rows(
+    connection: &Connection,
+    rows: Vec<SourceRow>,
+) -> Result<Vec<StoredUpstreamSource>, LibraryError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids_json = serde_json::to_string(
+        &rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+    )
+    .map_err(|source| LibraryError::Invalid(format!("encode upstream source ids: {source}")))?;
+    let member_rows = connection
+        .prepare_cached(
+            "SELECT members.source_id, members.resource_id, members.upstream_path,
+                    members.baseline_digest, updates.paused, updates.held_digest,
+                    updates.resumed_digest
+             FROM upstream_members AS members
+             LEFT JOIN upstream_member_updates AS updates
+               ON updates.resource_id = members.resource_id
+             WHERE members.source_id IN (SELECT value FROM json_each(?1))
+             ORDER BY members.source_id, members.upstream_path, members.resource_id",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map(params![ids_json], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        (
+                            (
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, String>(3)?,
+                            ),
+                            (
+                                row.get::<_, Option<String>>(4)?,
+                                row.get::<_, Option<String>>(5)?,
+                                row.get::<_, Option<String>>(6)?,
+                            ),
+                        ),
+                    ))
+                })?
+                .collect::<Result<Vec<(String, RawMemberRow)>, _>>()
+        })
+        .map_err(|source| sqlite_error("read upstream members", source))?;
+    let mut members_by_source: std::collections::HashMap<String, Vec<UpstreamMemberRow>> =
+        std::collections::HashMap::with_capacity(rows.len());
+    for (source_id, member_row) in member_rows {
+        members_by_source
+            .entry(source_id)
+            .or_default()
+            .push(decode_member_row(member_row)?);
+    }
+    rows.into_iter()
+        .map(|row| {
+            let members = members_by_source.remove(&row.0).unwrap_or_default();
+            build_stored_source(row, members)
+        })
+        .collect()
 }
 
 impl LibraryStore {
-    /// The sources, oldest first, at most `limit`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or decoding error.
     pub fn upstream_sources(
         &self,
         limit: usize,
@@ -810,7 +830,7 @@ impl LibraryStore {
     ) -> Result<Vec<StoredUpstreamSource>, LibraryError> {
         let rows = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT source_id, kind_json, pin_commit, pin_upstream_digest
                  FROM upstream_sources ORDER BY added_at_ms, source_id LIMIT ?1 OFFSET ?2",
             )
@@ -826,17 +846,9 @@ impl LibraryStore {
                     .collect::<Result<Vec<SourceRow>, _>>()
             })
             .map_err(|source| sqlite_error("read upstream sources", source))?;
-        rows.into_iter()
-            .map(|row| source_from_row(&self.connection, row))
-            .collect()
+        sources_from_rows(&self.connection, rows)
     }
 
-    /// Whether a source that is the same source as `kind` exists, not counting one found
-    /// moved to another repository.
-    ///
-    /// # Errors
-    ///
-    /// Returns a read or encoding failure.
     pub fn has_upstream_source_of_kind(
         &self,
         kind: &UpstreamSourceKind,
@@ -844,12 +856,6 @@ impl LibraryStore {
         source_kind_exists(&self.connection, kind)
     }
 
-    /// The sources of `kind` found moved to another repository, which installing it again
-    /// replaces, each with its members.
-    ///
-    /// # Errors
-    ///
-    /// Returns a read or encoding failure.
     pub fn moved_upstream_sources_of_kind(
         &self,
         kind: &UpstreamSourceKind,
@@ -871,11 +877,6 @@ impl LibraryStore {
             .collect()
     }
 
-    /// One source, or `None` when there is none with that id.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or decoding error.
     pub fn upstream_source(
         &self,
         source_id: &str,
@@ -894,33 +895,30 @@ impl LibraryStore {
             .transpose()
     }
 
-    /// The source `resource_id` follows, with every member row, or `None` when it follows none.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or decoding error.
     pub(crate) fn upstream_source_of(
         &self,
         resource_id: &str,
     ) -> Result<Option<StoredUpstreamSource>, LibraryError> {
-        let source_id = self
+        let row = self
             .connection
-            .query_row(
-                "SELECT source_id FROM upstream_members WHERE resource_id = ?1",
-                params![resource_id],
-                |row| row.get::<_, String>(0),
+            .prepare_cached(
+                "SELECT s.source_id, s.kind_json, s.pin_commit, s.pin_upstream_digest
+                 FROM upstream_members AS m
+                 JOIN upstream_sources AS s ON s.source_id = m.source_id
+                 WHERE m.resource_id = ?1",
             )
-            .optional()
-            .map_err(|source| sqlite_error("read upstream member", source))?;
-        source_id.map_or_else(|| Ok(None), |source_id| self.upstream_source(&source_id))
+            .and_then(|mut statement| {
+                statement
+                    .query_row(params![resource_id], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    })
+                    .optional()
+            })
+            .map_err(|source| sqlite_error("read upstream source of member", source))?;
+        row.map(|row| source_from_row(&self.connection, row))
+            .transpose()
     }
 
-    /// The kind of the source `resource_id` follows and the member's path in it, or `None`
-    /// when it follows none: one indexed row, without the source's other members.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or decoding error.
     pub fn upstream_membership(
         &self,
         resource_id: &str,
@@ -950,12 +948,6 @@ impl LibraryStore {
         .transpose()
     }
 
-    /// A member Resource (its name, description, kind and manifest), from its metadata alone
-    /// (no bytes are read).
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or decoding error.
     pub fn resource_summary_for_upstream(
         &self,
         resource_id: &str,
@@ -966,14 +958,10 @@ impl LibraryStore {
     /// Every Skill of the Library as `(id, name, slug)`, in name order, from the index alone:
     /// what Discover matches its entries against. A Skill whose indexed metadata holds no slug
     /// takes its name's.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or decoding error.
     pub fn library_skills(&self) -> Result<Vec<engine::upstream::LibrarySkill>, LibraryError> {
         let rows = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT id, name, json_extract(payload_json, '$.slug') FROM resources
                  WHERE kind = 'skill'
                  ORDER BY name COLLATE NOCASE, id",
@@ -1002,14 +990,9 @@ impl LibraryStore {
             .collect()
     }
 
-    /// Every Resource that follows a source.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn upstream_member_ids(&self) -> Result<BTreeSet<String>, LibraryError> {
         self.connection
-            .prepare("SELECT resource_id FROM upstream_members")
+            .prepare_cached("SELECT resource_id FROM upstream_members")
             .and_then(|mut statement| {
                 statement
                     .query_map([], |row| row.get::<_, String>(0))?
@@ -1018,15 +1001,9 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("read upstream members", source))
     }
 
-    /// Every member's `(source, resource, baseline digest)`, which name the baseline capsules
-    /// to keep.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub(crate) fn upstream_baselines(&self) -> Result<Vec<(String, String, String)>, LibraryError> {
         self.connection
-            .prepare("SELECT source_id, resource_id, baseline_digest FROM upstream_members")
+            .prepare_cached("SELECT source_id, resource_id, baseline_digest FROM upstream_members")
             .and_then(|mut statement| {
                 statement
                     .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -1035,12 +1012,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("read upstream baselines", source))
     }
 
-    /// Applies a change that touches no file (a pin moved by files outside every member
-    /// folder) in its own transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns a conflict when the source moved since the review, and a storage error otherwise.
     pub(crate) fn apply_upstream_rows(
         &mut self,
         change: &UpstreamRowsChange,
@@ -1055,13 +1026,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("commit upstream change", source))
     }
 
-    /// Removes `source_id`: every member row, the source, and (by cascade) its machine-local
-    /// check row, in one transaction. The Resources and their revisions stay. Returns the
-    /// former members, or `None` when no such source exists.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub(crate) fn remove_upstream_source(
         &mut self,
         source_id: &str,
@@ -1084,7 +1048,7 @@ impl LibraryStore {
         }
         let members = {
             let mut statement = transaction
-                .prepare(
+                .prepare_cached(
                     "SELECT resource_id FROM upstream_members WHERE source_id = ?1
                      ORDER BY resource_id",
                 )
@@ -1117,12 +1081,6 @@ impl LibraryStore {
             .map_err(invalid)
     }
 
-    /// Stops `resource_id` following its source: its member row goes, and the source with its
-    /// last member. The Resource and its revisions stay. Returns whether it followed one.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub(crate) fn stop_upstream_updates(
         &mut self,
         resource_id: &str,
@@ -1153,10 +1111,6 @@ impl LibraryStore {
     /// keeps it, so an update found before going offline can still be reviewed. A check of a
     /// source whose pin, folder, or kind changed since it started is dropped, and so is a check
     /// of a source removed since it started (a pass checking every source carries on).
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or a not-found error for any other write to an unknown source.
     pub fn record_update_check(
         &self,
         source_id: &str,
@@ -1239,13 +1193,6 @@ impl LibraryStore {
         .map_err(|source| sqlite_error("record update check", source))
     }
 
-    /// Records a failed check: an offline one keeps the time of the last check that reached the
-    /// source; any other records its time.
-    ///
-    /// A move found before survives an offline, folder-missing, or unavailable check, which did
-    /// not reach the catalog: only a check that does (finding the plugin back, or another move)
-    /// replaces it. A move also forgets any update found before (one found before came from
-    /// where the plugin no longer is).
     fn write_failed_check(
         connection: &Connection,
         source_id: &str,
@@ -1355,11 +1302,6 @@ impl LibraryStore {
         )
     }
 
-    /// The last update check of a source.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or decoding error.
     pub fn upstream_check(
         &self,
         source_id: &str,
@@ -1399,7 +1341,7 @@ impl LibraryStore {
         let changed_members = {
             let mut statement = self
                 .connection
-                .prepare(
+                .prepare_cached(
                     "SELECT resource_id FROM upstream_check_members
                      WHERE source_id = ?1 ORDER BY resource_id",
                 )

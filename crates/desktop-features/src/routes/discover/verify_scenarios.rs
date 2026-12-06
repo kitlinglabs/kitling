@@ -9,12 +9,9 @@ use desktop_app::verify_faults::{FaultAnswer, ReadFault};
 use gpui_verify::query::{Query, RoleName};
 use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
-/// The directory's code-review skill (mattpocock/skills), as a search result's card: the
-/// fixture Library has a Code Review of its own.
 const CODE_REVIEW: &str =
     "discover-result-repository-mattpocock/skills/skills/engineering/code-review";
 
-/// A query for the element with `id`.
 fn by_id(id: &str) -> Query {
     Query {
         id: Some(id.to_owned()),
@@ -22,7 +19,6 @@ fn by_id(id: &str) -> Query {
     }
 }
 
-/// The Discover route's scenarios.
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let offline = Scenario::new(ScenarioRoute::Discover, "offline", Seed::EmptyLibrary)?
         .expect(Expectation::Present(

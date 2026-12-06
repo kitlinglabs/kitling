@@ -15,54 +15,37 @@ use std::time::{Duration, Instant};
 
 use harnesses::trial::Next;
 
-/// How often the loop checks the deadline and the cancel flag while no line arrives.
 const POLL: Duration = Duration::from_millis(100);
-/// How often the loop checks whether a child that closed stdout has exited.
 const REAP_POLL: Duration = Duration::from_millis(5);
-/// How long stderr may stay open once the group is killed (a process that left the group).
 const STDERR_GRACE: Duration = Duration::from_millis(500);
-/// The most stderr kept, for an infrastructure failure's detail.
 const MAX_STDERR_BYTES: usize = 16 * 1024;
 /// The longest stdout line kept; the rest of a longer line is read and dropped, so one line
 /// can't hold unbounded memory.
 pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Why the child stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Ending {
-    /// It exited by itself.
     Exited,
-    /// The caller asked to stop: it has what it needs.
     StoppedEarly,
-    /// The deadline passed.
     TimedOut,
-    /// The run was cancelled.
     Cancelled,
 }
 
-/// A finished child.
 #[derive(Debug)]
 pub struct Finished {
     pub ending: Ending,
     pub status: Option<ExitStatus>,
     pub stderr: String,
-    /// Stdout lines longer than [`MAX_LINE_BYTES`], each passed on cut there.
     pub cut_lines: usize,
 }
 
-/// The child's stdin.
 #[derive(Debug)]
 pub enum Stdin<'a> {
-    /// Nothing: stdin is null.
     Null,
-    /// Written, then closed (a prompt on stdin).
     Once(&'a [u8]),
-    /// A conversation such as ACP's JSON-RPC: these lines are written at once, each reply's
-    /// lines after it, and stdin closes when stdout does.
     Conversation(Vec<String>),
 }
 
-/// What the caller does after a line: go on or stop, and lines to write (in a conversation).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Reply {
     pub next: Next,
@@ -82,10 +65,6 @@ impl From<Next> for Reply {
 /// `on_line` until the child exits, `on_line` asks to stop, `deadline` passes or `cancel` is
 /// set. Stdin is written on its own thread, so a child that writes before it reads cannot
 /// deadlock the run.
-///
-/// # Errors
-///
-/// Returns the spawn error when the command cannot start.
 pub fn run<R: Into<Reply>>(
     command: &mut Command,
     stdin: Stdin<'_>,
@@ -163,7 +142,6 @@ pub fn run<R: Into<Reply>>(
     })
 }
 
-/// Writes `lines`, each followed by a newline, in one batch.
 fn send(writer: &mpsc::Sender<Vec<u8>>, lines: &[String]) {
     if lines.is_empty() {
         return;
@@ -192,7 +170,6 @@ impl ChildGroup {
         })
     }
 
-    /// Whether the leader has exited, leaving it unreaped so the group id stays reserved.
     fn leader_exited(&self) -> bool {
         let options = rustix::process::WaitIdOptions::EXITED
             | rustix::process::WaitIdOptions::NOHANG
@@ -204,8 +181,6 @@ impl ChildGroup {
         )
     }
 
-    /// Kills whatever is left of the group (stragglers the leader started, or the leader
-    /// itself), then reaps the leader.
     fn finish(&mut self) -> Option<ExitStatus> {
         if self.reaped {
             return None;
@@ -226,8 +201,6 @@ impl Drop for ChildGroup {
     }
 }
 
-/// Sends each stdout line, without its line ending and read as UTF-8 with any invalid bytes
-/// replaced, counting in `cut_lines` the lines cut at [`MAX_LINE_BYTES`].
 fn read_lines(stdout: Option<ChildStdout>, cut_lines: Arc<AtomicUsize>) -> mpsc::Receiver<String> {
     let (sender, receiver) = mpsc::channel();
     if let Some(stdout) = stdout {
@@ -250,8 +223,6 @@ fn read_lines(stdout: Option<ChildStdout>, cut_lines: Arc<AtomicUsize>) -> mpsc:
     receiver
 }
 
-/// Reads one line into `line` (cleared first) without its `\n` or `\r\n`, keeping at most
-/// `cap` bytes and reading past the rest. `None` at the end of input; else whether it was cut.
 fn read_capped_line(
     reader: &mut impl BufRead,
     line: &mut Vec<u8>,
@@ -306,7 +277,6 @@ fn read_stderr(stderr: Option<ChildStderr>) -> mpsc::Receiver<String> {
     receiver
 }
 
-/// Writes each batch sent on the returned channel to `stdin`; dropping every sender closes it.
 fn write_in_background(stdin: Option<ChildStdin>) -> Option<mpsc::Sender<Vec<u8>>> {
     let mut pipe = stdin?;
     let (sender, receiver) = mpsc::channel::<Vec<u8>>();

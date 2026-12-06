@@ -37,13 +37,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-/// How long work runs before its busy label or spinner shows (design spec States).
 pub(crate) const SPINNER_DELAY: Duration = Duration::from_millis(300);
-/// How often a running fetch's bytes so far are read for its progress bar.
 const PROGRESS_POLL: Duration = Duration::from_millis(250);
 
 impl LibrarySessionController {
-    /// The window's sources.
     pub(crate) const fn sources(&self) -> &Entity<SourcesState> {
         &self.sources
     }
@@ -54,11 +51,6 @@ impl LibrarySessionController {
             .map(|subscription| subscription.library_id().clone())
     }
 
-    /// Shows the sources of `library`, attached now: what the Library's query store holds, read
-    /// first if it holds nothing. The store reads them again whenever anyone changes them (this
-    /// or another window, the `kitling` command, an agent, an update check), and the window
-    /// shows each read as its query key arrives ([`Self::show_sources`]). Its eval runs are
-    /// followed with them, for an update that waits on its check.
     pub(super) fn watch_sources(&self, library: &LibraryId, cx: &mut Context<Self>) {
         self.sources.update(cx, SourcesState::reset);
         if let Some(handle) = self.request_handle() {
@@ -73,7 +65,6 @@ impl LibrarySessionController {
         self.show_library_skills(cx);
     }
 
-    /// Retry on "Couldn't read sources": reads the sources again.
     pub(crate) fn retry_sources(&self, cx: &mut Context<Self>) {
         if let Some(library) = self.library_id() {
             cx.global::<ApplicationSupervisor>()
@@ -83,8 +74,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Shows the sources the Library's query store holds, and asks for them again when they went
-    /// stale. A failed read keeps the list shown.
     pub(super) fn show_sources(&self, cx: &mut Context<Self>) {
         let Some((library, snapshot)) =
             self.query_snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
@@ -100,8 +89,6 @@ impl LibrarySessionController {
             .update(cx, |sources, cx| sources.show(snapshot, cx));
     }
 
-    /// Shows the Library's Skills the query store holds, for Discover's "In your Library", as
-    /// [`Self::show_sources`] shows the sources.
     pub(super) fn show_library_skills(&self, cx: &mut Context<Self>) {
         let Some((library, snapshot)) =
             self.query_snapshot::<Vec<LibrarySkill>>(&LibraryQueryKey::LibrarySkills)
@@ -122,7 +109,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// The query store's `T` for `key` in the attached Library, with that Library.
     pub(super) fn query_snapshot<T: desktop_app::library_queries::CachedQuery>(
         &self,
         key: &LibraryQueryKey,
@@ -132,10 +118,6 @@ impl LibrarySessionController {
         Some((library, snapshot))
     }
 
-    /// Check Sources for Updates (⌥⌘R) for `None` (paused sources skipped), or Check now, Try
-    /// again, and Check for updates on one source. An update found applies with Update
-    /// automatically on, else waits for Update. After 300 ms the check shows: "Checking" on
-    /// its rows and, for every source, "Checking Sources" in the File menu.
     pub(crate) fn check_sources(&self, only: Option<UpstreamSourceId>, cx: &mut Context<Self>) {
         let Some(library) = self.library_id() else {
             return;
@@ -184,8 +166,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Collects the git cache after a preview that installed nothing, or records a new git
-    /// source's URL as this Library's.
     pub(crate) fn collect_git_cache(&self, cx: &Context<Self>) {
         if let (Some(library), Some(git)) = (self.library_id(), GitService::get(cx)) {
             cx.global::<ApplicationSupervisor>()
@@ -194,8 +174,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Asks before Stop updates on one member from its Resource page, and stops it: the
-    /// confirmation names the member, since the rest of the source keeps updating.
     pub(crate) fn confirm_stop_updates(
         &self,
         source_id: &UpstreamSourceId,
@@ -241,11 +219,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Remove (Settings → Sources, S8b, or a member's More actions): asks first, naming each
-    /// member the source brought, with two outcomes. Keep them, stop updates removes the source
-    /// alone (its Resources stay, without updates). Delete N everywhere hands the members to
-    /// `delete`, which opens the Delete sheet on them; the source goes with its last member.
-    /// A source with no member to delete asks the old Remove question.
     pub(crate) fn confirm_remove_source(
         &self,
         source_id: &UpstreamSourceId,
@@ -331,7 +304,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Submits a change to a source; a failure shows inline on its row.
     fn submit_source_change(
         &self,
         source_id: UpstreamSourceId,
@@ -363,9 +335,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// See changes on a waiting update: what the update waiting for `resource_id` would change
-    /// in its current version `head`, read off the foreground. `None` when the Library is not
-    /// open or `resource_id` follows no source.
     pub(crate) fn read_waiting_update_changes(
         &self,
         resource_id: &ResourceId,
@@ -401,10 +370,6 @@ impl LibrarySessionController {
         )
     }
 
-    /// Update on a source's waiting update (the Resource page's source line). The update is
-    /// read and answered off the foreground (every flagged row from the update, no permission
-    /// granted), then its resolve is submitted through the write FIFO as the app. A member the
-    /// user edited or paused keeps its copy; the update then waits on that member.
     pub(crate) fn update_source(&self, source_id: &UpstreamSourceId, cx: &mut Context<Self>) {
         let Some(library) = self.library_id() else {
             return;
@@ -475,14 +440,13 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Ends Update on `source_id`; the source line follows once the sources are read again.
     fn finish_update(&self, source_id: UpstreamSourceId, failed: bool, cx: &mut Context<Self>) {
         self.sources.update(cx, |sources, cx| {
             sources.update_ended(source_id, failed, cx);
         });
     }
 
-    /// Pause updates or Resume updates on one source (S8a): machine-local, like its check row.
+    /// Pause updates or Resume updates on one source: machine-local, like its check row.
     /// A paused source is never checked automatically.
     pub(crate) fn set_source_paused(
         &self,
@@ -581,8 +545,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Open marketplace's read landed for the window's Library: Discover opens scoped to it,
-    /// or the failure shows where it was pressed.
     fn finish_open_marketplace(
         &self,
         source_id: UpstreamSourceId,
@@ -606,7 +568,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Reads the marketplace catalog at `source` as the app, with `authority`, off the foreground.
     pub(crate) fn read_marketplace(
         git: Arc<runtime::git::sources::GitSources>,
         source: ProposedSource,
@@ -619,8 +580,6 @@ impl LibrarySessionController {
         })
     }
 
-    /// Opens Discover scoped to `marketplace`, with the `flags` of the result it came from;
-    /// focus moves to its plugins.
     pub(crate) fn show_marketplace(
         &self,
         marketplace: runtime::sources::Marketplace,
@@ -642,19 +601,12 @@ impl LibrarySessionController {
             .detach();
     }
 
-    // -----------------------------------------------------------------------------------------
     // Add from Git
-    // -----------------------------------------------------------------------------------------
 
-    /// Opens Add from Git (File menu, ⌥⌘I).
     pub(crate) fn open_add_from_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_add_sheet(None, window, cx);
     }
 
-    /// Opens Add from Git with a Discover result's repository filled in, for the user to choose
-    /// a branch or folder (the recovery of a result that could not be installed as a whole).
-    /// The result's flags show, and it is fetched anonymously, while the URL still names that
-    /// repository. Nothing happens while another sheet is open.
     pub(crate) fn open_add_from_git_at(
         &mut self,
         install: &crate::routes::discover::discover_view::RepositoryInstall,
@@ -681,12 +633,10 @@ impl LibrarySessionController {
         }
     }
 
-    /// Whether one of the session's sheets is open (one sheet at a time).
     pub(crate) fn sheet_open(&self, cx: &App) -> bool {
         self.sheet_dialogs().read(cx).any_open()
     }
 
-    /// Opens the sheet for a source an agent or the command line proposed (S6a).
     pub(crate) fn open_proposed_source(
         &mut self,
         request: SourceRequestRef,
@@ -762,7 +712,6 @@ impl LibrarySessionController {
         focus.focus(window, cx);
     }
 
-    /// Continue: validates, fetches, and installs the files in one click.
     #[allow(clippy::too_many_lines)] // One fetch, its progress, and each way it can end.
     pub(crate) fn continue_add_from_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.add_from_git_view.clone() else {
@@ -898,9 +847,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Reads the marketplace catalog Add from Git found and opens Discover scoped to it (read
-    /// anonymously, its result's flags in the header, when a Discover result filled it in);
-    /// the sheet keeps getting files until then, and a failure shows under the field.
     fn open_marketplace(
         git: Arc<runtime::git::sources::GitSources>,
         source: ProposedSource,
@@ -939,14 +885,12 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Cancel: stops a fetch and closes the sheet; a proposed source keeps waiting.
     pub(crate) fn cancel_add_from_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_from_git.update(cx, AddFromGitSheet::close);
         self.add_from_git_view = None;
         self.close_sheet(Sheet::AddFromGit, window, cx);
     }
 
-    /// Decline on a proposed source: removes the proposal; nothing is fetched or added.
     pub(crate) fn decline_add_from_git_request(
         &mut self,
         window: &mut Window,
@@ -966,8 +910,6 @@ impl LibrarySessionController {
         self.dismiss_proposal(id, cx);
     }
 
-    /// Removes a proposal or command-line request without running anything, and wakes the
-    /// windows that list them.
     pub(crate) fn dismiss_proposal(&self, id: String, cx: &Context<Self>) {
         let Some(handle) = self.request_handle() else {
             return;
@@ -984,11 +926,8 @@ impl LibrarySessionController {
         .detach();
     }
 
-    // -----------------------------------------------------------------------------------------
     // Change source folder
-    // -----------------------------------------------------------------------------------------
 
-    /// Opens Change source folder (S4c) for `target`.
     pub(crate) fn open_change_source_folder(
         &self,
         target: SourceTarget,
@@ -1028,8 +967,6 @@ impl LibrarySessionController {
         focus.focus(window, cx);
     }
 
-    /// Reads the folders the source could move to, for the read the sheet waits for. Without a
-    /// Library or the app's git the read fails at once, so the sheet offers Try again.
     pub(crate) fn list_source_folders(&self, cx: &mut Context<Self>) {
         let Some((request, source_id)) = self
             .source_folder
@@ -1057,15 +994,11 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Retry after the folders could not be listed.
     pub(crate) fn retry_source_folders(&self, cx: &mut Context<Self>) {
         self.source_folder.update(cx, SourceFolderSheet::retry);
         self.list_source_folders(cx);
     }
 
-    /// Use folder: moves the source to the chosen folder and takes its files as an update
-    /// Kitling applies (nothing approved; an edited member keeps its copy). A move that changes
-    /// nothing says "Couldn't change the folder" on the source's line.
     pub(crate) fn use_source_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.source_folder.read(cx).chosen_target() else {
             return;
@@ -1134,7 +1067,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Cancel on Change source folder.
     pub(crate) fn cancel_source_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.source_folder.update(cx, SourceFolderSheet::close);
         self.close_sheet(Sheet::SourceFolder, window, cx);

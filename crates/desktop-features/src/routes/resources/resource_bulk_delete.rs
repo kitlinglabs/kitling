@@ -21,31 +21,22 @@ use runtime::outcomes::LibraryMutationUpdate;
 const UNEXPECTED_RESULT: &str =
     "The Library returned an unexpected deletion result. Refresh and check the item.";
 
-/// One Resource of a run: its context, its name, and the plan the sheet showed.
 type Queued = (ResourceDeletionContext, String, ResourceDeletionPlan);
 
-/// How one Resource of a run ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MemberEnd {
     Deleted,
-    /// Left as it was, for a reason of its own; the run went on.
     Skipped(DeletionSkip),
     /// The run stopped (or never ran) before deleting it.
     Left,
 }
 
-/// How a run ended, from the Library's answer.
 struct RunEnd {
-    /// How each Resource of the run ended, in order.
     ends: Vec<MemberEnd>,
-    /// Why the Resources it left stayed, when any did.
     reason: Option<String>,
 }
 
 impl ResourceRoute {
-    /// The confirmed run: deletes every Resource that has no other change in flight, in one
-    /// write. The Library admits them as one change, all or nothing, and every view hides them
-    /// from the next frame until the run ends.
     pub(super) fn delete_in_turn(
         &self,
         queue: Vec<Queued>,
@@ -102,7 +93,6 @@ impl ResourceRoute {
         .detach();
     }
 
-    /// How the run ended, from the Library's answer; a completed run's status is taken in.
     fn run_end(
         &self,
         result: Result<LibraryMutationUpdate, async_channel::RecvError>,
@@ -162,8 +152,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Says which Resources of the run went and which stayed, in one notice: those that stayed
-    /// show again as the Library publishes them.
     fn finish_deletion_run(
         &mut self,
         resource_ids: &[ResourceId],

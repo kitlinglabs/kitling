@@ -12,10 +12,8 @@ use crate::plan::Step;
 use crate::stamp::Stamp;
 use crate::support::{sha256_hex, write_json_replacing};
 
-/// The cache file relative to the target directory.
 pub const CACHE_FILE: &str = "verify/gates.json";
 
-/// Whether earlier passes count (`--no-cache` ignores them, but still records new ones).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheMode {
     Use,
@@ -28,7 +26,6 @@ struct Record {
     passed: BTreeSet<String>,
 }
 
-/// The passed steps for one tree.
 #[derive(Debug)]
 pub struct GateCache {
     path: PathBuf,
@@ -37,8 +34,6 @@ pub struct GateCache {
 }
 
 impl GateCache {
-    /// Loads the cache at `path` for `tree`; entries recorded for another tree are dropped. A
-    /// missing or unreadable file is an empty cache.
     #[must_use]
     pub fn load(path: PathBuf, tree: Stamp, mode: CacheMode) -> Self {
         let recorded = fs::read(&path)
@@ -52,30 +47,22 @@ impl GateCache {
         Self { path, record, mode }
     }
 
-    /// Whether `step` already passed on this tree.
     #[must_use]
     pub fn passed(&self, step: &Step) -> bool {
         self.mode == CacheMode::Use && self.record.passed.contains(&key(step))
     }
 
-    /// The tree the entries describe.
     #[must_use]
     pub const fn tree(&self) -> Option<&Stamp> {
         self.record.tree.as_ref()
     }
 
-    /// Records that `step` passed on this tree.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the file cannot be written.
     pub fn record(&mut self, step: &Step) -> Result<()> {
         self.record.passed.insert(key(step));
         write_json_replacing(&self.path, &self.record)
     }
 }
 
-/// A step's key: a digest of its command line.
 fn key(step: &Step) -> String {
     sha256_hex(step.args.join("\0"))
 }

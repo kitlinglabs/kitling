@@ -38,8 +38,6 @@ fn drawn(id: &'static str, cx: &mut VisualTestContext) -> bool {
     })
 }
 
-/// A seeded overview draws the headline over one bar per harness of what loads at session start,
-/// every section, and the footnote, under the page heading and its period control.
 #[gpui::test]
 fn the_page_renders_every_section_of_an_overview(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -180,8 +178,6 @@ fn tabs_choose_the_group_and_leaving_suggested_clears_the_selection(cx: &mut gpu
     });
 }
 
-/// The fixed columns keep their widths beside a long name: the name column takes only what is
-/// left, so neither the column names nor a row's cells run into each other.
 #[gpui::test]
 fn the_trim_columns_keep_their_widths(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -219,8 +215,6 @@ fn the_trim_columns_keep_their_widths(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Every session and Each use sort the table largest first; until one is chosen each group
-/// keeps its own order.
 #[gpui::test]
 fn the_number_columns_sort_the_table(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -265,7 +259,6 @@ fn the_number_columns_sort_the_table(cx: &mut gpui::TestAppContext) {
     assert_eq!(first(cx).as_deref(), Some("seo-hreflang"));
 }
 
-/// A skill list near its limit is the headline, and its bar says how full it is.
 #[gpui::test]
 fn a_known_skill_list_limit_shows_how_full_it_is(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -293,7 +286,6 @@ fn a_known_skill_list_limit_shows_how_full_it_is(cx: &mut gpui::TestAppContext) 
     });
 }
 
-/// Sections without rows are left out, and thin history says so above what remains.
 #[gpui::test]
 fn thin_history_keeps_the_sections_that_have_data(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -309,7 +301,6 @@ fn thin_history_keeps_the_sections_that_have_data(cx: &mut gpui::TestAppContext)
     assert!(drawn("usage-trim", cx), "what was seen is still listed");
 }
 
-/// Only the latest read's answer is shown: an older read finishing late is dropped.
 #[gpui::test]
 fn a_stale_answer_never_replaces_a_newer_one(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -347,7 +338,6 @@ fn a_stale_answer_never_replaces_a_newer_one(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A new period is a history step: Back and Forward restore it on the Usage page.
 #[gpui::test]
 fn back_and_forward_restore_the_period(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -382,7 +372,6 @@ fn back_and_forward_restore_the_period(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// Visiting Usage over a real Library reads its overview through the supervisor.
 #[gpui::test]
 fn a_visit_reads_the_overview_from_the_library(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -423,7 +412,6 @@ fn notice_count(cx: &mut VisualTestContext) -> usize {
     cx.update(|window, cx| window.notifications(cx).len())
 }
 
-/// A Can go row for a real Resource of `library`, at its current version.
 fn real_candidate(library: &TempLibrary, resource_id: &ResourceId, name: &str) -> UsageRow {
     let mut row = candidate(name, 500, DeletionCandidate::NeverUsed);
     row.resource_id = resource_id.clone();
@@ -440,7 +428,6 @@ fn real_candidate(library: &TempLibrary, resource_id: &ResourceId, name: &str) -
     row
 }
 
-/// A real Library with one Skill per name, Usage showing them all as candidates.
 fn usage_over_candidates<'a>(
     cx: &'a mut gpui::TestAppContext,
     names: &[&str],
@@ -476,8 +463,6 @@ fn usage_over_candidates<'a>(
     (library, ids, shell, view, cx)
 }
 
-/// Not used draws a row per candidate with named controls, and the selection bar only once a
-/// row is chosen, totalling what deleting the selection frees.
 #[gpui::test]
 fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -555,7 +540,6 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
     assert!(!drawn("usage-selection-bar", cx));
 }
 
-/// [`overview_with_candidates`] with six more, so Not used holds more rows than it shows.
 fn overview_with_many_candidates() -> engine::insights::usage_overview::UsageOverview {
     let mut many = overview_with_candidates();
     for name in ["pptx", "xlsx", "docx", "pdf", "csv", "odt"] {
@@ -567,8 +551,6 @@ fn overview_with_many_candidates() -> engine::insights::usage_overview::UsageOve
     many
 }
 
-/// More than eight rows collapse behind Show all; Select all shows them all, so nothing is
-/// selected out of sight.
 #[gpui::test]
 fn the_trim_list_shows_eight_rows_until_asked_for_all(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -621,7 +603,6 @@ fn the_trim_list_shows_eight_rows_until_asked_for_all(cx: &mut gpui::TestAppCont
     });
 }
 
-/// The ⋯ menu offers Keep, Edit description, Open in Library, and Delete.
 #[gpui::test]
 fn a_rows_menu_offers_keep_edit_open_and_delete(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -658,8 +639,6 @@ fn a_rows_menu_offers_keep_edit_open_and_delete(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// While session history is first read, the trim list says so and shows only what was used so
-/// far; once it is read, every group shows.
 #[gpui::test]
 fn reading_history_shows_its_status_and_only_used_rows(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -742,9 +721,6 @@ fn a_long_reading_status_wraps_inside_the_trim_panel(cx: &mut gpui::TestAppConte
     });
 }
 
-/// A new period keeps the old numbers until the answer arrives, and says it is updating; a
-/// background re-read of the same period changes nothing the reader asked for, so it says
-/// nothing.
 #[gpui::test]
 fn only_a_new_period_says_it_is_updating(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -774,8 +750,6 @@ fn only_a_new_period_says_it_is_updating(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A capped group says how much it shows; rows without enough evidence wait behind a tab whose
-/// group title counts them.
 #[gpui::test]
 fn the_trim_list_says_when_it_is_capped_or_too_early(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -808,7 +782,6 @@ fn the_trim_list_says_when_it_is_capped_or_too_early(cx: &mut gpui::TestAppConte
     });
 }
 
-/// Delete of one row asks as the Library does, deletes it everywhere, and reads Usage again.
 #[gpui::test]
 fn deleting_a_row_removes_it_and_reads_usage_again(cx: &mut gpui::TestAppContext) {
     let (library, ids, shell, view, cx) = usage_over_candidates(cx, &["Review"]);
@@ -828,7 +801,6 @@ fn deleting_a_row_removes_it_and_reads_usage_again(cx: &mut gpui::TestAppContext
     assert_eq!(notice_count(cx), 1, "the delete says it was done");
 }
 
-/// The rows Usage draws now, by Resource.
 fn drawn_usage_rows(cx: &mut VisualTestContext) -> Vec<gpui::ElementId> {
     cx.update(|window, cx| {
         window.refresh();
@@ -837,7 +809,6 @@ fn drawn_usage_rows(cx: &mut VisualTestContext) -> Vec<gpui::ElementId> {
     })
 }
 
-/// The frame after Delete is pressed no longer draws the row, before the write has run.
 #[gpui::test]
 fn a_deleted_row_leaves_usage_before_the_write_commits(cx: &mut gpui::TestAppContext) {
     let (library, ids, shell, view, cx) = usage_over_candidates(cx, &["Alpha", "Review"]);
@@ -863,9 +834,6 @@ fn a_deleted_row_leaves_usage_before_the_write_commits(cx: &mut gpui::TestAppCon
     assert!(!drawn_usage_rows(cx).contains(&row(&ids[1])));
 }
 
-/// A row whose Resource changed since Usage read it is read again at its current version: the
-/// sheet shows that plan with "This changed since you opened it.", and nothing goes until
-/// Delete is pressed.
 #[gpui::test]
 fn a_stale_row_shows_its_current_plan(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::delete_sheet_presenters::{SheetAction, SheetBody};
@@ -902,9 +870,6 @@ fn a_stale_row_shows_its_current_plan(cx: &mut gpui::TestAppContext) {
     assert!(library.head(&ids[0]).is_err(), "the press deleted it");
 }
 
-/// Several rows are deleted in turn after one sheet; a row whose Resource changed since Usage
-/// read it is read again at its current version, the sheet says it changed, and all go on the
-/// press.
 #[gpui::test]
 fn a_bulk_delete_follows_the_one_that_changed(cx: &mut gpui::TestAppContext) {
     let (library, ids, shell, view, cx) = usage_over_candidates(cx, &["Alpha", "Beta", "Gamma"]);
@@ -965,7 +930,6 @@ fn delete_sheet_open(shell: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> 
     })
 }
 
-/// Delete in the open Delete sheet.
 fn press_delete(shell: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     shell.update_in(cx, |shell, window, cx| {
         shell.resource_route.update(cx, |route, cx| {
@@ -974,7 +938,6 @@ fn press_delete(shell: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     });
 }
 
-/// Keep applies at once and hides the row; its notice's Undo takes the Keep back.
 #[gpui::test]
 fn keep_hides_the_row_and_undo_takes_it_back(cx: &mut gpui::TestAppContext) {
     let (library, ids, _shell, view, cx) = usage_over_candidates(cx, &["Review"]);
@@ -1007,8 +970,6 @@ fn keep_hides_the_row_and_undo_takes_it_back(cx: &mut gpui::TestAppContext) {
     assert_eq!(kept(), None, "Undo took the Keep back");
 }
 
-/// Keep of more rows than the write lane holds requests keeps every one, in one write, and says
-/// so once.
 #[gpui::test]
 fn keep_of_many_rows_keeps_every_one(cx: &mut gpui::TestAppContext) {
     let names = (0..40)
@@ -1042,7 +1003,6 @@ fn keep_of_many_rows_keeps_every_one(cx: &mut gpui::TestAppContext) {
     assert_eq!(notice_count(cx), 1, "one notice for the action");
 }
 
-/// Edit opens the Resource in the Library and its editor once the detail loads.
 #[gpui::test]
 fn edit_opens_the_editor_for_that_resource(cx: &mut gpui::TestAppContext) {
     let (_library, ids, shell, view, cx) = usage_over_candidates(cx, &["Review"]);
@@ -1074,8 +1034,6 @@ fn edit_opens_the_editor_for_that_resource(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Every control the page adds is a Tab stop: Totals by harness, Select all, the sortable
-/// columns, a row's name and ⋯ menu, Show all, and Edit.
 #[gpui::test]
 fn tab_reaches_every_control_on_the_page(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -1120,8 +1078,6 @@ fn tab_reaches_every_control_on_the_page(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// The page is derived once per overview and history, not on every render: redrawing reuses
-/// it, and a new answer derives it again.
 #[gpui::test]
 fn the_page_is_derived_once_per_answer(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -1227,7 +1183,6 @@ fn busy_is_retried_until_it_answers(cx: &mut gpui::TestAppContext) {
     assert!(!drawn("usage-error", cx));
 }
 
-/// Busy during a refresh keeps the page and says nothing at all.
 #[gpui::test]
 fn a_busy_refresh_keeps_the_page(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -1247,7 +1202,6 @@ fn a_busy_refresh_keeps_the_page(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// A Library that stays busy past every retry is a failure after all, with Try again.
 #[gpui::test]
 fn busy_that_never_clears_becomes_an_error(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -1340,8 +1294,6 @@ fn busy() -> CommandFailure {
     }
 }
 
-/// A return to Usage within a minute shows the overview it has; one after a Library change
-/// made while the page was away, or a minute later, reads it again.
 #[gpui::test]
 fn a_return_reads_again_only_once_the_overview_is_stale(cx: &mut gpui::TestAppContext) {
     use crate::features::relative_time::PinnedClock;
@@ -1384,8 +1336,6 @@ fn a_return_reads_again_only_once_the_overview_is_stale(cx: &mut gpui::TestAppCo
     assert_eq!(reads(cx), first + 2, "a minute later reads again");
 }
 
-/// The id of the focused element, as last drawn: the deepest node reporting focus, since a
-/// container holding the focus reports it too.
 fn focused_id(cx: &mut VisualTestContext) -> Option<gpui::ElementId> {
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1397,8 +1347,6 @@ fn focused_id(cx: &mut VisualTestContext) -> Option<gpui::ElementId> {
     })
 }
 
-/// The selection bar is a toolbar: Left and Right move between Keep and Delete, wrapping at
-/// either end, while Tab still enters and leaves through its buttons.
 #[gpui::test]
 fn the_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);

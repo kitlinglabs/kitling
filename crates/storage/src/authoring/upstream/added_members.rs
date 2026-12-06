@@ -26,13 +26,10 @@ use domain::{
 };
 use std::path::Path;
 
-/// A reviewed Add of new members to an existing source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamAddInput {
     pub source_id: UpstreamSourceId,
-    /// The source's pin the members were read at; the add refuses a source that moved.
     pub pin: UpstreamPin,
-    /// Each becomes a new Resource (`MemberResource::New`); no other choice is offered.
     pub members: Vec<UpstreamInstallMember>,
     pub approved_at_ms: i64,
 }
@@ -45,12 +42,6 @@ where
     /// Adds new members to the source `input.source_id`, still at `input.pin`, as new
     /// Resources with their baselines and member rows in one authoring transaction. They join
     /// the Projects the source's members belong to. Returns the new Resources.
-    ///
-    /// # Errors
-    ///
-    /// Returns a conflict when the source moved or a folder is already a member, a not-found
-    /// error when the source is gone, and a validation, lock, recovery, or persistence error
-    /// otherwise.
     #[expect(
         clippy::too_many_lines,
         reason = "one authoring transaction, as an install's: check, build, commit"

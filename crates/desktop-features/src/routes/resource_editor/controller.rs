@@ -71,11 +71,8 @@ pub(super) fn resource_editor_scroll_host(child: impl IntoElement) -> impl IntoE
         .child(child)
 }
 
-/// What the discard confirmation says about a Resource's unsaved edits.
 pub(crate) const RESOURCE_DISCARD_DETAIL: &str = "Your edits have not been saved.";
 
-/// Asks before unsaved edits are thrown away; `detail` says whose edits. Resolves to whether the
-/// person chose to discard them.
 pub(crate) fn confirm_discard_changes(
     detail: &str,
     window: &mut Window,
@@ -94,8 +91,6 @@ pub(crate) fn confirm_discard_changes(
     async move { matches!(prompt.await, Ok(1)) }
 }
 
-/// The create dialog is on top exactly when focus is inside it: opening a dialog focuses it and
-/// closing one restores focus to the dialog beneath.
 fn create_dialog_is_on_top(dialog: &FocusHandle, window: &Window, cx: &App) -> bool {
     dialog.contains_focused(window, cx)
 }
@@ -117,8 +112,6 @@ pub(crate) struct CreateResourceContext {
 }
 
 impl CreateResourceContext {
-    /// A new `kind`: a Skill loads on its own when a task matches, as a Skill adopted from a
-    /// harness folder does; Agents and Commands wait to be asked for.
     pub(crate) const fn new(
         kind: ResourceKind,
         return_scope: KindFilter,
@@ -143,12 +136,9 @@ impl CreateResourceContext {
     }
 }
 
-/// The editor sheet's create flow: what it creates, and the create dialog it opened.
 #[derive(Default)]
 pub(crate) struct ResourceCreation {
     context: Option<CreateResourceContext>,
-    /// The name of Kitling's plugin in Claude Code when this creation began, for the command
-    /// the dialog shows under the name. Read once, not on every render.
     plugin_name: SharedString,
     /// Root focus of the create dialog this flow opened. Dialogs form a stack, so the editor
     /// uses it to close its own dialog rather than whichever dialog happens to be on top.
@@ -161,7 +151,6 @@ impl ResourceCreation {
         self.context.as_ref()
     }
 
-    /// The plugin name Claude Code shows before the new Resource's name.
     pub(crate) const fn plugin_name(&self) -> &SharedString {
         &self.plugin_name
     }
@@ -212,9 +201,6 @@ impl ResourceCreation {
     }
 }
 
-/// Submits a change to Resources ([`LibrarySessionController::submit_resource_change`]). The
-/// editor sheet, the inspector, Delete, Turn off and Usage submit here; the window shows the
-/// change's expected result from the next frame, and its commit invalidates the reads it changed.
 pub(crate) fn submit_resource_mutation(
     library: &Entity<LibrarySessionController>,
     mutation: LibraryMutation,
@@ -288,7 +274,6 @@ impl ResourceEditorController {
         });
     }
 
-    /// Opens the creation flow using the same composable editor surface as Resource updates.
     pub(crate) fn open_resource_create_dialog(
         &mut self,
         window: &mut Window,
@@ -355,9 +340,6 @@ impl ResourceEditorController {
             .focus(window, cx);
     }
 
-    /// Closes the create dialog this editor opened. `close_dialog` only closes the top dialog, so
-    /// when another dialog (search, a confirmation) was opened over it, that dialog stays open and
-    /// the create dialog closes once focus returns to it. Returns whether a create dialog was open.
     pub(crate) fn close_resource_create_dialog(
         &mut self,
         window: &mut Window,
@@ -380,8 +362,6 @@ impl ResourceEditorController {
         true
     }
 
-    /// Opens the editor for the Settings instruction page waiting on the selected detail, while
-    /// the window still shows Settings.
     pub(crate) fn finish_harness_instruction_open(
         &mut self,
         window: &mut Window,
@@ -424,8 +404,6 @@ impl ResourceEditorController {
         }
     }
 
-    /// The instruction editor's context when `resource_id` is user-wide instructions: read by
-    /// `harness`, or else by the first harness that reads them, and shared with the rest.
     fn global_instruction_context(
         &self,
         resource_id: &ResourceId,
@@ -491,13 +469,10 @@ impl ResourceEditorController {
         }
     }
 
-    /// Opens the selected Resource in the editor sheet, or on its Settings instruction page.
     pub(crate) fn edit_resource(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_resource_editor(true, window, cx);
     }
 
-    /// Opens the selected Resource in the editor; `offer_draft` offers a stored draft to restore.
-    /// Returns whether the editor opened.
     pub(crate) fn open_resource_editor(
         &mut self,
         offer_draft: bool,
@@ -598,8 +573,6 @@ impl ResourceEditorController {
         self.clear_editor(cx);
     }
 
-    /// Closes the editor once its local draft is gone, then hands the shell the navigation the
-    /// discard prompt held. A refused or failed discard drops it.
     fn discard_editor_changes(
         &mut self,
         sheet_is_closed: bool,
@@ -812,8 +785,6 @@ impl ResourceEditorController {
         self.confirm_discard(None, window, cx);
     }
 
-    /// Asks to discard the unsaved changes, holding `held` until the answer: Discard resumes it,
-    /// Keep editing drops it. Nothing is asked, and nothing held, while a save is in flight.
     fn confirm_discard(
         &mut self,
         held: Option<HeldNavigation>,
@@ -843,10 +814,7 @@ impl ResourceEditorController {
     }
 }
 
-/// The Settings harness instruction page's editor: opening, retrying, and leaving an instruction,
-/// each settling an open editor first.
 impl ResourceEditorController {
-    /// Opens `harness`'s instruction page on its first instruction, or a new one when it has none.
     pub(crate) fn open_harness_instruction_page(
         &mut self,
         harness: HarnessId,
@@ -889,7 +857,6 @@ impl ResourceEditorController {
         });
     }
 
-    /// Back to the Harnesses list, settling an open instruction editor first.
     pub(crate) fn leave_harness_instruction(
         &mut self,
         window: &mut Window,
@@ -928,9 +895,6 @@ impl ResourceEditorController {
         self.finish_harness_instruction_open(window, cx);
     }
 
-    /// Settles an open instruction editor before navigation leaves its Settings page. Returns
-    /// whether unsaved changes stop the navigation: it waits behind the discard prompt as
-    /// `held`, or, while a save is in flight, is refused.
     pub(crate) fn settle_instruction_editor(
         &mut self,
         held: HeldNavigation,
@@ -950,7 +914,6 @@ impl ResourceEditorController {
     }
 }
 
-/// Importing a file as a Resource.
 impl ResourceEditorController {
     pub(crate) fn import_resource(window: &Window, cx: &Context<Self>) {
         let selection = cx.prompt_for_paths(PathPromptOptions {
@@ -984,9 +947,6 @@ impl ResourceEditorController {
         .detach();
     }
 
-    /// Imports what the person chose or dropped at `path`: a skill folder or a shared skill
-    /// (`.zip`) opens the Install sheet, which shows what it holds and asks about each
-    /// permission; any other file is imported as it is.
     pub(crate) fn open_import_path(
         &self,
         path: &Path,
@@ -1006,7 +966,6 @@ impl ResourceEditorController {
         }
     }
 
-    /// Imports the file at `path`; the shell shows the imported Resource once it commits.
     pub(crate) fn import_resource_from_path(
         &self,
         path: &Path,

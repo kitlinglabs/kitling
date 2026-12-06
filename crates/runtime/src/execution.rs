@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use writes::WriteOutcome;
 
 pub mod content;
-pub mod created_delivery;
+pub(crate) mod created_delivery;
 pub mod harness_reconciliation;
 pub mod maintenance;
 pub mod reads;
@@ -42,31 +42,23 @@ pub mod source_check;
 mod tests;
 pub mod writes;
 
-/// The result of one scheduled job, grouped by the lane module that executed it.
 pub enum ExecutionOutcome {
     Read(ReadOutcome),
     Content(ContentOutcome),
     Write(WriteOutcome),
     Maintenance(MaintenanceOutcome),
     Reconciliation(ReconciliationOutcome),
-    /// The coordinator generation moved on before the job could run; nothing is published.
     Superseded,
-    /// The job panicked and owed nothing beyond its one-shot responders, which were dropped. A
-    /// job with a journal entry or a continuation settles through its own outcome instead; see
-    /// [`PanicSettlement`].
     Panicked,
 }
 
 impl ExecutionOutcome {
-    /// Whether this outcome is a completed usage-activity observation.
     #[must_use]
     pub const fn is_activity(&self) -> bool {
         matches!(self, Self::Maintenance(MaintenanceOutcome::Activity { .. }))
     }
 }
 
-/// A typed one-shot reply whose value type is erased, so every read or draft-write that answers
-/// through its own responder shares one outcome variant.
 pub struct OneShotResponse(Box<dyn FnOnce() + Send>);
 
 impl OneShotResponse {
@@ -77,7 +69,6 @@ impl OneShotResponse {
         Self(Box::new(move || answer(responder, response)))
     }
 
-    /// Answers every caller of a read that identical requests joined with one result.
     fn to_all<T: Clone + Send + 'static, E: Clone + Send + 'static>(
         responders: Responders<T, E>,
         response: Result<T, E>,
@@ -85,7 +76,6 @@ impl OneShotResponse {
         Self(Box::new(move || responders.respond(response)))
     }
 
-    /// Answers the request's own responder.
     pub fn deliver(self) {
         (self.0)();
     }
@@ -101,7 +91,6 @@ pub(crate) struct LaneRuntime {
     pub(crate) content_backend: Arc<Mutex<SqliteLibraryBackend>>,
     pub(crate) harness_configuration: HarnessConfiguration,
     pub(crate) harness_environment: HarnessEnvironment,
-    /// Rewrites the Library's git cache references after its sources change.
     pub(crate) source_references: Arc<crate::sources::SourceReferences>,
     pub(crate) library_root: std::path::PathBuf,
 }
@@ -134,21 +123,14 @@ pub fn log_rejected_admission(admitted: bool, work: &'static str) {
 /// It is taken from the work before the work runs, because a panic consumes the work. A panic
 /// decides whether a result applies, never whether settlement runs.
 pub(crate) enum PanicSettlement {
-    /// Nothing beyond its one-shot responders, which answer as cancelled once dropped.
     Nothing,
-    /// A submitted Library mutation: the submitter and the Resource journal entry learn that
-    /// the outcome is unknown, so the Resource is no longer busy.
     Mutation {
         result_sender: Sender<LibraryMutationUpdate>,
         journal_id: Option<ResourceMutationId>,
     },
-    /// A reconciliation step: the pass resumes past the position that panicked, so a
-    /// deterministic panic costs one Resource per step and the pass still ends. When the position
-    /// is not yet known (its batch was unread) the pass ends; the next trigger starts a new one.
     ReconciliationStep {
         next: Option<HarnessReconciliationRequest>,
     },
-    /// A queued automatic install: its pass resumes past the target, as after any failure.
     AutomaticMutation {
         resume: HarnessReconciliationRequest,
         target_id: String,
@@ -233,12 +215,9 @@ pub(crate) fn execute_contained(
 
 #[cfg(test)]
 thread_local! {
-    /// How many of this thread's next jobs panic before running, as a storage or Harness bug
-    /// would.
     pub(crate) static PANICKING_JOBS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Executes one scheduled job on the calling thread.
 pub(crate) fn execute_scheduled_library_work(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     work: ScheduledLibraryWork,

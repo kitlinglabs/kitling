@@ -19,12 +19,10 @@ use std::{
     rc::Rc,
 };
 
-/// [`test_shell`] without a Library, as a window-view builder.
 pub(crate) fn desktop(window: &mut Window, cx: &mut Context<KitlingDesktop>) -> KitlingDesktop {
     test_shell(None, ThemePreference::System, false)(window, cx)
 }
 
-/// A window whose root view is a Library-less shell, as the app's window hosts it.
 pub(crate) fn shell_window(
     cx: &mut TestAppContext,
 ) -> (Entity<KitlingDesktop>, &mut VisualTestContext) {
@@ -32,7 +30,6 @@ pub(crate) fn shell_window(
     cx.add_window_view(desktop)
 }
 
-/// [`shell_window`] inside the app's frame under a `Root`, so dialogs and sheets open and draw.
 pub(crate) fn root_shell_window(
     cx: &mut TestAppContext,
 ) -> (Entity<KitlingDesktop>, &mut VisualTestContext) {
@@ -52,7 +49,6 @@ pub(crate) fn root_shell_window(
     (shell, cx)
 }
 
-/// The Resources route's collection pane.
 pub(crate) fn collection_pane(
     view: &KitlingDesktop,
     cx: &App,
@@ -60,7 +56,6 @@ pub(crate) fn collection_pane(
     view.resource_route.read(cx).collection_view().clone()
 }
 
-/// The Resources route's inspector, which a selection's loaded detail builds.
 pub(crate) fn inspector(
     view: &KitlingDesktop,
     cx: &App,
@@ -72,7 +67,6 @@ pub(crate) fn inspector(
         .unwrap_or_else(|| panic!("the inspector is built once a selection opens it"))
 }
 
-/// Selects `resource_id` on the Resources route and shows or hides the inspector.
 pub(crate) fn select_resource(
     view: &KitlingDesktop,
     resource_id: &str,
@@ -87,8 +81,6 @@ pub(crate) fn select_resource(
     });
 }
 
-/// Opens a window whose root `wrap` builds around a Library-less shell that shows `route` and
-/// `seed` loaded Skills. Nothing is drawn yet.
 pub(crate) fn mount<H: Render>(
     cx: &mut TestAppContext,
     route: Route,
@@ -119,8 +111,6 @@ pub(crate) fn mount<H: Render>(
     (shell, harness, cx)
 }
 
-/// Hosts the whole shell frame: the mutation progress bar above the shell's sidebar, titlebar,
-/// and current route content.
 pub(crate) struct ShellFrame {
     shell: Entity<KitlingDesktop>,
     mutation_progress: Entity<crate::shell::desktop_render::MutationProgressView>,
@@ -134,8 +124,6 @@ impl ShellFrame {
         Self::new(shell, true, cx)
     }
 
-    /// The shell as an uncached child, so every window draw renders the shell and only the
-    /// shell's own cached views can skip work.
     pub(crate) fn uncached(shell: Entity<KitlingDesktop>, cx: &mut Context<Self>) -> Self {
         Self::new(shell, false, cx)
     }
@@ -171,7 +159,6 @@ impl Render for ShellFrame {
     }
 }
 
-/// Mounts the cached shell frame on `route` with six loaded Skills and draws it.
 pub(crate) fn frame_harness(
     route: Route,
     cx: &mut TestAppContext,
@@ -181,14 +168,11 @@ pub(crate) fn frame_harness(
     (view, cx)
 }
 
-/// Runs every ready task, then draws the window.
 pub(crate) fn settle(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// The ids of the `name` rows the last frame drew, top to bottom. Rows keyed by their data
-/// ([`desktop_ui::keyed_id`]) are found by where they are drawn when a test means "the first".
 pub(crate) fn keyed_rows(name: &'static str, window: &gpui::Window) -> Vec<gpui::ElementId> {
     let parent = gpui::ElementId::from(name);
     let mut rows = gpui_base::test_support::snapshots(window)
@@ -206,7 +190,6 @@ pub(crate) fn keyed_rows(name: &'static str, window: &gpui::Window) -> Vec<gpui:
     ids
 }
 
-/// The id of the `n`th `name` row the last frame drew, top to bottom ([`keyed_rows`]).
 pub(crate) fn nth_keyed(name: &'static str, n: usize, window: &gpui::Window) -> gpui::ElementId {
     keyed_rows(name, window)
         .into_iter()
@@ -214,8 +197,6 @@ pub(crate) fn nth_keyed(name: &'static str, n: usize, window: &gpui::Window) -> 
         .unwrap_or_else(|| panic!("no {name} row {n} drawn"))
 }
 
-/// Draws the window afresh, running nothing else, and returns the label of every option it drew
-/// (the Library list's rows and cards), top to bottom.
 pub(crate) fn drawn_option_labels(cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|window, cx| {
         window.refresh();
@@ -230,8 +211,6 @@ pub(crate) fn drawn_option_labels(cx: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
-/// Counts notifications of `entity`, so a test can prove a change bypassed it. Keep the
-/// subscription alive for as long as the count matters.
 pub(crate) fn notification_counter<T: 'static>(
     entity: &Entity<T>,
     cx: &mut VisualTestContext,
@@ -252,7 +231,6 @@ impl Render for EditorHost {
     }
 }
 
-/// A window holding a bare Resource editor state bound to an unattached Library session.
 pub(crate) fn editor_window(
     cx: &TestAppContext,
 ) -> (Entity<ResourceEditorState>, VisualTestContext) {
@@ -276,9 +254,6 @@ pub(crate) fn editor_window(
     (editor, VisualTestContext::from_window(window.into(), cx))
 }
 
-/// How many tests an "at any step" test is split into, so its steps run in parallel. Shard `k`
-/// interrupts the operation after steps `k`, `k + STEP_SHARDS`, … until it answers, so together
-/// the shards cover every step the single loop covered.
 pub(crate) const STEP_SHARDS: usize = 4;
 // The shards are written out as `steps_<k>_mod_4` tests; a different count needs other shards.
 const _: () = assert!(
@@ -286,7 +261,6 @@ const _: () = assert!(
     "write out one `steps_<k>_mod_N` test per shard"
 );
 
-/// The steps shard `first` of an "at any step" test interrupts at, up to `limit` (exclusive).
 pub(crate) fn shard_steps(first: usize, limit: usize) -> impl Iterator<Item = usize> {
     (first..limit).step_by(STEP_SHARDS)
 }
@@ -307,9 +281,6 @@ impl TempLibrary {
         self.root.path()
     }
 
-    /// Everything in this Library's folder, in another folder. It keeps the Library's identity, so
-    /// it opens only once this one closed, and it holds the same Resources under the same ids: an
-    /// answer of this Library that reached it would really apply.
     pub(crate) fn twin(&self) -> std::io::Result<Self> {
         fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
             for entry in std::fs::read_dir(from)? {
@@ -329,7 +300,6 @@ impl TempLibrary {
         Ok(Self { root })
     }
 
-    /// Creates a Skill through the authoring path the app's own writes use.
     pub(crate) fn create_skill(
         &self,
         name: &str,
@@ -338,8 +308,6 @@ impl TempLibrary {
         self.create_described_skill(name, "", content)
     }
 
-    /// [`Self::create_skill`] with `description`, which may be empty: the Skill is invoked only
-    /// by hand, so none is required and none is made up.
     pub(crate) fn create_described_skill(
         &self,
         name: &str,
@@ -360,8 +328,6 @@ impl TempLibrary {
         Ok(resource.id.clone())
     }
 
-    /// Creates a Resource of `kind` carrying `tags`, through the authoring path the app's own
-    /// writes use.
     pub(crate) fn create_tagged(
         &self,
         name: &str,
@@ -382,7 +348,6 @@ impl TempLibrary {
         Ok(resource.id.clone())
     }
 
-    /// Creates `harness`'s user-wide instructions, as Settings' Add instructions does.
     pub(crate) fn create_harness_instruction(
         &self,
         harness: domain::harness::HarnessId,
@@ -398,7 +363,6 @@ impl TempLibrary {
         Ok(resource.id.clone())
     }
 
-    /// Creates a Prompt through the storage backend the app's own writes use.
     pub(crate) fn create_prompt(
         &self,
         name: &str,
@@ -426,7 +390,6 @@ impl TempLibrary {
         Ok(*prompt)
     }
 
-    /// Applies `save` as the app does and returns the saved Context.
     pub(crate) fn save_context(
         &self,
         save: domain::content_proposal::ContextSave,
@@ -457,7 +420,6 @@ impl TempLibrary {
         Ok(backend.mutate_context(mutation, actor)?)
     }
 
-    /// Commits `content` over `expected_head` as another writer would.
     pub(crate) fn update_skill(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -480,7 +442,6 @@ impl TempLibrary {
         Ok(())
     }
 
-    /// The Resource's committed head revision.
     pub(crate) fn head(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -491,7 +452,6 @@ impl TempLibrary {
             .revision_id)
     }
 
-    /// The bundle digest of each Revision, newest first.
     pub(crate) fn revision_digests(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -503,7 +463,6 @@ impl TempLibrary {
             .collect())
     }
 
-    /// How many Revisions the Resource's history holds.
     pub(crate) fn revision_count(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -514,11 +473,6 @@ impl TempLibrary {
     }
 }
 
-/// Opens a window composed as the app composes its main window (`Root`, the app frame with its
-/// dialog, sheet, and notification layers, and the shell registered for quit handling) whose
-/// shell binds `library` through the real supervisor, then settles until the first Resource
-/// page is shown. Registrations on this test thread start no native watcher; deliver watcher
-/// batches with [`desktop_app::supervisor::SupervisorHandle::deliver_watch_batch_for_test`].
 pub(crate) fn open_library<'a>(
     cx: &'a mut TestAppContext,
     library: &TempLibrary,
@@ -526,7 +480,6 @@ pub(crate) fn open_library<'a>(
     open_library_with(cx, library, |_| {})
 }
 
-/// [`open_library`], with `prepare` run on the installed supervisor before the window registers.
 pub(crate) fn open_library_with<'a>(
     cx: &'a mut TestAppContext,
     library: &TempLibrary,
@@ -535,7 +488,6 @@ pub(crate) fn open_library_with<'a>(
     open_library_at(cx, library.path(), prepare)
 }
 
-/// [`open_library_with`] on the Library folder `data_root`, which need not hold a Library.
 pub(crate) fn open_library_at<'a>(
     cx: &'a mut TestAppContext,
     data_root: &Path,
@@ -563,10 +515,6 @@ pub(crate) fn open_library_at<'a>(
     (view, cx)
 }
 
-/// Opens another window on `library`, beside the one [`open_library`] opened in `cx`.
-///
-/// It has its own shell and subscription on the same supervisor, as when a person opens a
-/// second window on the Library. Settles until its first Resource page is shown.
 pub(crate) fn open_another_window(
     cx: &mut VisualTestContext,
     library: &TempLibrary,
@@ -589,9 +537,6 @@ pub(crate) fn open_another_window(
     (view, other)
 }
 
-/// The app's main window, as [`open_library`] composes it, whose shell binds `data_root`.
-///
-/// `slot` receives the shell.
 fn library_window(
     data_root: std::path::PathBuf,
     slot: Rc<RefCell<Option<Entity<KitlingDesktop>>>>,
@@ -606,7 +551,6 @@ fn library_window(
     }
 }
 
-/// How many dialogs the window drew at its last draw, counted up from the bottom.
 pub(crate) fn dialog_layers(cx: &mut VisualTestContext) -> usize {
     ["dialog-0", "dialog-1", "dialog-2", "dialog-3"]
         .into_iter()
@@ -614,9 +558,6 @@ pub(crate) fn dialog_layers(cx: &mut VisualTestContext) -> usize {
         .count()
 }
 
-/// Drives Library work (registration, lanes, deliveries) and the window until both executors
-/// are idle. The supervisor's work runs on the deterministic test executors, so a few passes
-/// settle every chained step without real time passing.
 pub(crate) fn settle_library(cx: &mut VisualTestContext) {
     for _ in 0..8 {
         cx.run_until_parked();

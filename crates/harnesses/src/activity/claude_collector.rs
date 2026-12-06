@@ -37,7 +37,6 @@ struct ClaudeRecord<'a> {
     record_type: Option<Cow<'a, str>>,
     #[serde(borrow)]
     uuid: Option<Cow<'a, str>>,
-    /// The tool call a meta record answers: a `Skill` call's id on its `Base directory` record.
     #[serde(borrow, rename = "sourceToolUseID")]
     source_tool_use_id: Option<Cow<'a, str>>,
     #[serde(borrow)]
@@ -56,7 +55,6 @@ struct ClaudeMessage<'a> {
     content: ClaudeContent<'a>,
 }
 
-/// Message content: Claude Code writes either a plain string or an array of content blocks.
 #[derive(Debug, Default)]
 enum ClaudeContent<'a> {
     #[default]
@@ -135,7 +133,6 @@ struct ClaudeAttachment<'a> {
     attachment_type: Option<Cow<'a, str>>,
     #[serde(borrow, default)]
     files: Vec<ClaudeAttachedFile<'a>>,
-    /// The Skill names a `skill_listing` attachment offered.
     #[serde(borrow, default)]
     names: Vec<Cow<'a, str>>,
 }
@@ -154,7 +151,6 @@ pub(super) struct ClaudeSessionCollector<'scan, 'resources> {
     pub(super) since_ms: Option<i64>,
     pub(super) sink: EventSink<'scan>,
     pub(super) session: SessionStart,
-    /// Resource keys the session's skill listings named.
     pub(super) offered: &'scan mut BTreeSet<&'resources str>,
 }
 
@@ -193,8 +189,6 @@ impl<'scan> RecordInterpreter<'scan> for ClaudeSessionCollector<'scan, '_> {
 }
 
 impl<'resources> ClaudeSessionCollector<'_, 'resources> {
-    /// Adds the Resources a `skill_listing` attachment names to the session's offers. Claude Code
-    /// writes one when a session starts and another when its Skills change.
     fn record_skill_listing(&mut self, record: &ClaudeRecord<'_>) {
         let Some(attachment) = record.attachment.as_ref() else {
             return;
@@ -213,8 +207,6 @@ impl<'resources> ClaudeSessionCollector<'_, 'resources> {
         }
     }
 
-    /// The one Resource a Skill name resolves to, with or without a plugin prefix
-    /// (`plugin:name`). A name two Resources share resolves to neither.
     fn named_skill(&self, name: &str) -> Option<&'resources str> {
         self.skill_matcher.matched_resource(name).or_else(|| {
             name.split_once(':')
@@ -409,7 +401,6 @@ impl<'resources> ClaudeSessionCollector<'_, 'resources> {
     }
 }
 
-/// Keeps the strongest outcome of several appends from one record.
 const fn merge(current: AppendOutcome, next: AppendOutcome) -> AppendOutcome {
     match (current, next) {
         (AppendOutcome::LimitReached, _) | (_, AppendOutcome::LimitReached) => {
@@ -420,10 +411,8 @@ const fn merge(current: AppendOutcome, next: AppendOutcome) -> AppendOutcome {
     }
 }
 
-/// Path components of a Claude Code session transcript: `<project>/<session>.jsonl`.
 pub(super) const CLAUDE_SESSION_DEPTH: usize = 2;
 
-/// Whether a transcript is a subagent's (`<project>/<session>/subagents/<agent>.jsonl`).
 fn is_subagent_transcript(relative_path: &str) -> bool {
     std::path::Path::new(relative_path)
         .parent()
@@ -431,7 +420,6 @@ fn is_subagent_transcript(relative_path: &str) -> bool {
         .is_some_and(|parent| parent == "subagents")
 }
 
-/// Extracts the skill directory Claude Code names when it loads a skill.
 pub fn skill_base_directory(text: &str) -> Option<&str> {
     text.lines()
         .find_map(|line| line.trim_start().strip_prefix(SKILL_BASE_DIRECTORY_MARKER))

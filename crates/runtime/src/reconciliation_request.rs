@@ -85,8 +85,6 @@ impl HarnessReconciliationRequest {
         (!next.pending_resource_ids.is_empty() || !next.scan_exhausted).then_some(next)
     }
 
-    /// Only an unstarted pass covers a new invalidation. A continuation may have
-    /// already visited the changed Resource, even when its scope is broader.
     #[must_use]
     pub fn subsumes(&self, other: &Self) -> bool {
         self.is_unstarted()
@@ -141,7 +139,6 @@ impl HarnessReconciliationRequest {
         })
     }
 
-    /// The same position read again after a stale read, until `max_reads` in a row.
     #[must_use]
     pub fn after_stale_read(&self, max_reads: u8) -> Option<Self> {
         (self.stale_reads < max_reads).then(|| {
@@ -176,7 +173,7 @@ pub fn newly_active_harnesses(
 /// the newly active ones.
 ///
 /// Whether each keeps its own copy of a Skill depends on that harness (decision 1 of
-/// docs/native-release-test-plan.md), so its Targets are checked again.
+/// architecture docs), so its Targets are checked again.
 #[must_use]
 pub fn readers_to_recheck(
     previous_active: &[HarnessId],

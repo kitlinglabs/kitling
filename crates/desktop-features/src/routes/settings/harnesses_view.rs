@@ -1,6 +1,6 @@
 //! Harness configuration presented as a Settings page: every built-in harness on this Mac (full
 //! and skills-only alike, each with the same switch), those not installed, and the harnesses the
-//! person added (docs/library-control-plan.md, Phase 6; wireframes L7 and L8).
+//! person added.
 
 use super::settings_view::SettingsGroup;
 use crate::features::harness_icons::icon as harness_icon;
@@ -11,8 +11,7 @@ use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::settings::add_harness_sheet::{AddHarnessEvent, AddHarnessSheet, SHEET_WIDTH};
 use crate::routes::settings::harness_presenters::{
     self as copy, ADD_A_HARNESS, ADD_A_HARNESS_DETAIL, ADD_HARNESS, CANCEL, EDIT, NOT_INSTALLED,
-    ON_THIS_MAC, ON_THIS_MAC_DETAIL, REMOVE, REMOVE_DETAIL, REMOVED_WAITS, RESTART_NOW, STILL_ON,
-    YOUR_OWN,
+    ON_THIS_MAC, ON_THIS_MAC_DETAIL, REMOVE, REMOVE_DETAIL, REMOVED_WAITS, RESTART_NOW, YOUR_OWN,
 };
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::settings::settings_view::{
@@ -25,6 +24,7 @@ use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_butt
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use domain::harness::HarnessId;
+use domain::resource::ResourceKind;
 use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription, Task,
@@ -45,7 +45,6 @@ use gpui_component::{
 };
 use runtime::custom_harness::{self, CustomHarness};
 
-/// A harness the person added while its folder is not found on this Mac.
 const NOT_FOUND: &str = "Not found";
 
 /// Said once above the list while no AI harness is on this Mac, instead of on every row.
@@ -53,32 +52,19 @@ const NOT_FOUND: &str = "Not found";
 pub(crate) const NONE_FOUND_NOTE: &str =
     "No AI harness on this Mac yet. Install one and open it once.";
 
-/// The error state in place of the harness list when the Library's status, which detects the
-/// harnesses, failed to load. Only the list failed: the plugin name and harness checks below it
-/// still work.
 const LOAD_FAILED: &str = "Couldn’t check your harnesses";
 
-/// The choice on a harness folder that changed since the last launch: deliver to the folder it
-/// resolves now.
 const USE_NEW_FOLDER: &str = "Use new folder";
 
-/// The other choice: Kitling leaves the new folder alone this session.
 const KEEP_PREVIOUS_FOLDER: &str = "Keep previous";
 
-/// Where the Library's status, which the page lists harnesses from, stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StatusLoad {
     Loading,
     Loaded,
-    /// The read failed before the status ever loaded; `retryable` unless the Library is
-    /// unusable, when trying again can only fail the same way.
-    Failed {
-        retryable: bool,
-    },
+    Failed { retryable: bool },
 }
 
-/// Where a harness the person wrote a spec for by hand stands, as its row's description: its
-/// spec file, not a switch, turns it on.
 const fn spec_status(detected: bool, enabled: bool) -> &'static str {
     match (detected, enabled) {
         (true, _) => "Enabled by its spec file",
@@ -87,42 +73,26 @@ const fn spec_status(detected: bool, enabled: bool) -> &'static str {
     }
 }
 
-/// Opening a harness's instructions goes through the Resource editor, which the Settings view
-/// holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HarnessesEvent {
     OpenInstructions(HarnessId),
 }
 
-/// The Harnesses settings page. It observes the Library session (for whether its status loaded),
-/// Settings preferences (for harness enablement), the supervisor's Harness availability (for
-/// what is detected and enabled), and the last harness check's skipped items, and changes
-/// enablement itself.
 pub(crate) struct HarnessesView {
     settings_route: Entity<SettingsRoute>,
-    /// The Library session, which Try again reloads.
     library: Entity<LibrarySessionController>,
-    /// The supervisor's published Harness read model; absent only without a supervisor.
     harness_availability: Option<Entity<HarnessAvailability>>,
-    /// Whether the Library status has loaded; the page shows a loading panel until it has, or
-    /// the failure when it could not.
     status: StatusLoad,
-    /// What Kitling did with the plugins Claude Code and Codex load, as last read.
     plugins: Entity<HarnessPlugins>,
     /// The harnesses whose plugins Kitling can't follow are listed, by Show details.
     plugin_details_open: Vec<HarnessId>,
     /// Every known Harness and the skipped spec files, read once by the shell and shared with
     /// Setup rather than read on every render.
     catalog: std::sync::Arc<engine::harness_catalog::HarnessCatalog>,
-    /// The harnesses the person added in Kitling (`harnesses/<slug>.toml`), read off the
-    /// foreground.
     custom: Vec<CustomHarness>,
     custom_load: Option<Task<()>>,
-    /// The person's harnesses changed, and those removed, in this session: the registry reads
-    /// spec files at launch, so each change waits for a restart.
     changed: Vec<HarnessId>,
     removed: Vec<HarnessId>,
-    /// The open Add a harness sheet, and the dialog that holds it.
     sheet: Option<(Entity<AddHarnessSheet>, Subscription)>,
     sheet_dialog: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
@@ -173,7 +143,6 @@ impl HarnessesView {
         view
     }
 
-    /// Reads the harnesses the person added from the folder Add a harness saves to.
     fn load_custom(&mut self, cx: &Context<Self>) {
         let Some(directory) = desktop_app::host::Host::get(cx).harness_specs else {
             return;
@@ -189,8 +158,6 @@ impl HarnessesView {
         }));
     }
 
-    /// Opens the Add a harness sheet, or (`editing`) the same sheet on a harness the person
-    /// added.
     fn open_sheet(
         &mut self,
         editing: Option<CustomHarness>,
@@ -248,7 +215,6 @@ impl HarnessesView {
         cx.notify();
     }
 
-    /// The sheet saved a harness: it closes, and the row shows it waiting for a restart.
     fn sheet_saved(
         &mut self,
         harness: CustomHarness,
@@ -281,8 +247,6 @@ impl HarnessesView {
         cx.notify();
     }
 
-    /// Remove, once confirmed: deletes the spec file. The registry keeps the harness until
-    /// Kitling restarts, and what Kitling sent to its folder stays there.
     fn remove_custom(harness: CustomHarness, window: &mut Window, cx: &mut Context<Self>) {
         let name = harness.draft.name.clone();
         let confirmation = window.prompt(
@@ -458,7 +422,6 @@ impl HarnessesView {
         );
     }
 
-    /// Opens the harness's instructions page.
     fn harness_instructions_button(harness: HarnessId, cx: &Context<Self>) -> impl IntoElement {
         let harness_name = runtime::harness_catalog::display_name(harness);
         settings_action_button(
@@ -474,7 +437,6 @@ impl HarnessesView {
         }))
     }
 
-    /// Turns the harness on or off; a harness not on this Mac can only be turned off.
     fn harness_switch(
         harness: HarnessId,
         detected: bool,
@@ -499,12 +461,6 @@ impl HarnessesView {
             }))
     }
 
-    /// One row per harness: its mark, name, and where it stands as the description, then the
-    /// instructions page (full harnesses only) and the enable switch, which every harness on
-    /// this Mac has. The switch carries no state label beside it. On this Mac the description is
-    /// the folder Kitling syncs to while the harness is on, or Off, with Skills only for one
-    /// that gets only Skills. A harness not on this Mac offers its maker's install page instead,
-    /// under a heading that says so, so its row carries no status unless it is still on.
     fn render_harness_settings_row(
         harness: HarnessId,
         catalog: &engine::harness_catalog::HarnessCatalog,
@@ -530,7 +486,7 @@ impl HarnessesView {
                 skills_only,
             ))
         } else {
-            enabled.then(|| STILL_ON.to_owned())
+            copy::not_installed_status(enabled, skills_only)
         };
         // Only a spec written by hand keeps its folder on a line of its own: a built-in's is
         // its status.
@@ -554,19 +510,21 @@ impl HarnessesView {
             .find(|entry| entry.harness == harness)
             .and_then(|entry| entry.install_url)
             .filter(|_| !has_controls);
+        // One whose spec takes no instructions has no Instructions button.
+        let instructions = (has_controls
+            && runtime::harness_catalog::supports_kind(harness, ResourceKind::Instruction))
+        .then(|| Self::harness_instructions_button(harness, cx));
         let row = settings_row_with_leading(
             gpui::SharedString::from(format!("harness-settings-row-{}", harness.wire_value())),
             harness_name,
             status.map(Into::into),
             Self::mark(harness, cx),
             // A harness not on this Mac has nothing to switch on and no instructions file yet:
-            // its row offers only the way to get it. A skills-only one has no instructions.
+            // its row offers only the way to get it.
             h_flex()
                 .items_center()
                 .gap_3()
-                .when(has_controls && !skills_only, |this| {
-                    this.child(Self::harness_instructions_button(harness, cx))
-                })
+                .children(instructions)
                 .when(has_controls, |this| this.child(switch))
                 .children(install_url.map(|url| install_link("settings", harness, url))),
             cx,
@@ -619,7 +577,6 @@ impl HarnessesView {
             )
     }
 
-    /// A harness's mark on its tile, leading its row.
     fn mark(harness: HarnessId, cx: &Context<Self>) -> impl IntoElement {
         div()
             .size_8()
@@ -631,9 +588,6 @@ impl HarnessesView {
             .child(harness_icon(harness, cx.theme().mode.is_dark()))
     }
 
-    /// A muted line under a harness's name, lined up with the row's text (past the 32 px mark
-    /// and its 12 px gap): where Kitling delivers for it, or that it gets skills through
-    /// another harness's folder.
     fn note(id: String, line: String, cx: &Context<Self>) -> impl IntoElement + use<> {
         div()
             .id(SharedString::from(id))
@@ -646,7 +600,6 @@ impl HarnessesView {
             .child(line)
     }
 
-    /// A titled group of harness rows: the title is a level 2 heading, with `note` under it.
     fn group(id: &'static str, title: &'static str, note: Option<AnyElement>) -> SettingsGroup {
         settings_group(id).accessibility_label(title).title(
             v_flex()
@@ -664,8 +617,6 @@ impl HarnessesView {
         )
     }
 
-    /// A harness the person added in Kitling: where it reads skills, Restart now while a change
-    /// waits for one, and ⋯ with Edit and Remove.
     fn render_custom_row(&self, harness: &CustomHarness, cx: &Context<Self>) -> AnyElement {
         let id = harness.harness.wire_value();
         let waits = !self.catalog.ids().any(|loaded| loaded == harness.harness)
@@ -712,7 +663,6 @@ impl HarnessesView {
         .into_any_element()
     }
 
-    /// A harness the person removed in this session, still read until Kitling restarts.
     fn render_removed_row(harness: HarnessId, cx: &Context<Self>) -> AnyElement {
         let id = harness.wire_value();
         settings_row_with_leading(
@@ -726,7 +676,6 @@ impl HarnessesView {
         .into_any_element()
     }
 
-    /// Restarts Kitling, so the registry reads the person's harnesses again.
     fn restart_button(id: &str, cx: &Context<Self>) -> impl IntoElement {
         settings_action_button(
             SharedString::from(format!("harness-restart-{id}")),
@@ -735,8 +684,6 @@ impl HarnessesView {
         .on_click(cx.listener(|_, _, _, cx| cx.restart()))
     }
 
-    /// The group of harnesses the person added: theirs from Add a harness, any spec they wrote
-    /// by hand, those removed in this session, then the Add a harness row.
     fn render_your_own(
         &self,
         read_model: &HarnessConfigurationReadModel,
@@ -886,8 +833,6 @@ impl HarnessesView {
         )
     }
 
-    /// Asks which folder a harness whose folder changed since the last launch gets: Kitling
-    /// delivers nothing to it until the person chooses.
     fn render_root_change(
         change: &engine::harness_catalog::TargetRootChange,
         cx: &Context<Self>,
@@ -935,8 +880,6 @@ impl HarnessesView {
             .into_any_element()
     }
 
-    /// The built-ins grouped by installation: On this Mac (left out while none is, when Not
-    /// installed says so once) and Not installed (left out while every one is on this Mac).
     fn render_installation_groups(
         &self,
         read_model: &HarnessConfigurationReadModel,
@@ -983,8 +926,6 @@ impl HarnessesView {
         (on_this_mac, not_installed)
     }
 
-    /// The muted line under a group's heading: what On this Mac's switches do, or, under Not
-    /// installed, that no harness is on this Mac yet.
     fn group_note(text: &'static str, cx: &Context<Self>) -> AnyElement {
         div()
             .id("harness-install-note")
@@ -1071,7 +1012,6 @@ impl HarnessesView {
     }
 }
 
-/// `rows` with a line between each two.
 fn separated(rows: Vec<AnyElement>) -> impl Iterator<Item = AnyElement> {
     rows.into_iter().enumerate().flat_map(|(index, row)| {
         (index > 0)
@@ -1100,8 +1040,6 @@ mod tests {
         atomic::{AtomicBool, Ordering},
     };
 
-    /// Hosts the page as the Settings view does: a cached child, so a draw re-renders it only
-    /// once it notified.
     struct Page {
         harnesses: Entity<HarnessesView>,
     }
@@ -1116,7 +1054,6 @@ mod tests {
             Self::before_status(shell, cx)
         }
 
-        /// The page before the Library's status has loaded.
         fn before_status(shell: &Entity<KitlingDesktop>, cx: &mut Context<Self>) -> Self {
             let (library, settings_route) = {
                 let shell = shell.read(cx);
@@ -1242,8 +1179,6 @@ mod tests {
         });
     }
 
-    /// Cursor turned off still reads Codex's skills folder while Codex is on: its row carries
-    /// the presenter's line, and the writer and a reader that is on carry none.
     #[gpui::test]
     fn a_turned_off_reader_of_codexs_folder_says_it_still_gets_skills(cx: &mut TestAppContext) {
         let handle = cx.update(|app| {
@@ -1374,7 +1309,12 @@ mod tests {
                 description("kiro").description(),
                 Some("~/.kiro (default) · Skills only")
             );
-            assert_eq!(description("copilot").description(), None, "not installed");
+            assert_eq!(
+                description("copilot").description(),
+                Some("Skills only"),
+                "not installed, but says what it gets"
+            );
+            assert_eq!(description("cursor").description(), None, "not installed");
             assert!(present(window, "open-harness-instructions-codex"));
             assert!(
                 !present(window, "open-harness-instructions-gemini"),

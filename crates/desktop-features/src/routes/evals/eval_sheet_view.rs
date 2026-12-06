@@ -1,4 +1,4 @@
-//! The Add eval sheet (docs/evals-plan.md, Desktop; E3 and E4): a dialog over the Evals page that
+//! The Add eval sheet: a dialog over the Evals page that
 //! reads the skill's head, drafts cases from its `SKILL.md` (or opens the cases it has), lets the
 //! person edit them in one scrolling list, and saves them as a new version of the skill.
 //!
@@ -49,22 +49,16 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// The sheet's width; a narrow window shrinks it.
 pub(super) const EVAL_SHEET_WIDTH: f32 = 640.;
 
-/// The most rows a case's field grows to before it scrolls.
 const FIELD_MAX_ROWS: usize = 8;
 
-/// How tall the model editor's harness rows grow before they scroll: about three harnesses.
 const MODEL_ROWS_MAX_HEIGHT: f32 = 132.;
 
-/// How often the drafting line's elapsed time moves on.
 const DRAFT_TICK: Duration = Duration::from_secs(1);
 
-/// The files a save writes: each path in the skill folder, and its bytes.
 pub(super) type SuiteFileBytes = Vec<(String, Vec<u8>)>;
 
-/// The skill the sheet is for, and the head it builds on.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct SheetTarget {
     pub(super) resource_id: ResourceId,
@@ -72,8 +66,6 @@ pub(super) struct SheetTarget {
     pub(super) head: (RevisionId, u32),
 }
 
-/// What the sheet read of the head: what a draft reads (its `SKILL.md` and invocation policy),
-/// the files Save keeps, and the cases it has.
 pub(super) struct SheetSource {
     draft: DraftSource,
     files: Vec<(String, Vec<u8>)>,
@@ -81,7 +73,6 @@ pub(super) struct SheetSource {
 }
 
 impl SheetSource {
-    /// The head Revision as the sheet uses it.
     pub(super) fn of(revision: EvalRevision) -> Self {
         let files: Vec<(String, Vec<u8>)> = revision
             .files
@@ -103,7 +94,6 @@ impl SheetSource {
 
 #[cfg(test)]
 impl SheetSource {
-    /// Test hook: a head that drafts from `draft`, with `files`.
     pub(super) fn for_test(draft: DraftSource, files: Vec<(String, Vec<u8>)>) -> Self {
         let suite = read_suite(&suite_inputs(&files)).map_err(|error| error.to_string());
         Self {
@@ -124,9 +114,6 @@ fn suite_inputs(files: &[(String, Vec<u8>)]) -> Vec<SuiteFile<'_>> {
         .collect()
 }
 
-/// The files Save writes: the head's `evals/` folder with `drafts` as its cases, and
-/// `evals/config.toml` naming exactly `choice`'s models and efforts, so every saved eval names
-/// its models.
 pub(super) fn saved_files(
     files: &[(String, Vec<u8>)],
     drafts: &[DraftCase],
@@ -138,11 +125,8 @@ pub(super) fn saved_files(
     )
 }
 
-/// What the sheet tells the Evals page.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum EvalSheetEvent {
-    /// Save made version `version` of `resource_id` with `cases` cases; `then` says whether a
-    /// quick check of it starts.
     Saved {
         resource_id: ResourceId,
         version: u32,
@@ -151,10 +135,8 @@ pub(super) enum EvalSheetEvent {
     },
 }
 
-/// One case's fields, each growing with its text.
 struct CaseFields {
     prompt: Entity<TextareaState>,
-    /// A new task's Passes when; `None` for a trigger case or a saved task.
     passes_when: Option<Entity<TextareaState>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -164,33 +146,21 @@ pub(crate) struct EvalSheet {
     pub(super) model: SheetModel,
     library: Entity<LibrarySessionController>,
     request_handle: Option<LibraryRequestHandle>,
-    /// One per case of each section, in [`CaseSection::ALL`]'s order.
     fields: [Vec<CaseFields>; 3],
     source: Option<SheetSource>,
-    /// Stops the draft in flight once dropped.
     draft: Option<DraftCancel>,
-    /// The draft in flight, answered by [`Self::receive_draft`].
     draft_task: Option<Task<()>>,
-    /// When the draft in flight started, on the executor's clock, and the timer that redraws
-    /// its elapsed time.
     draft_started: Option<(Instant, Task<()>)>,
     task: Option<Task<()>>,
     focus: FocusHandle,
-    /// Earlier trials, for the footer's quick-check estimate.
     stats: TrialStats,
-    /// The models each harness offers, as the Evals page last probed them: each fills its
-    /// model picker and names its models in the footer line.
     catalogs: ModelCatalogs,
-    /// The typed model ID per harness whose menu holds Other model ID…, made when it is chosen.
     other_fields: BTreeMap<HarnessId, (Entity<InputState>, Subscription)>,
 }
 
 impl EventEmitter<EvalSheetEvent> for EvalSheet {}
 
 impl EvalSheet {
-    /// The sheet for `target`; it starts reading the skill's head at once. `stats` are the
-    /// earlier trials its quick-check estimate is measured from; `probed` lends each harness's
-    /// models.
     pub(super) fn new(
         target: SheetTarget,
         library: Entity<LibrarySessionController>,
@@ -217,10 +187,13 @@ impl EvalSheet {
             other_fields: BTreeMap::new(),
         };
         // Probed, and Claude Code isn't among the installed: nothing can draft.
-        sheet.model.no_drafter = !probed.is_empty()
+        let no_drafter = !probed.is_empty()
             && !probed
                 .iter()
                 .any(|harness| harness.harness == HarnessId::ClaudeCode && harness.probed.is_ok());
+        if no_drafter {
+            sheet.model.draft_state = super::eval_sheet::DraftState::NoDrafter;
+        }
         sheet.read(window, cx);
         sheet
     }
@@ -234,7 +207,6 @@ impl EvalSheet {
         catalog
     }
 
-    /// Reads the head: its `SKILL.md` and any cases it has.
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(handle) = self.request_handle.clone() else {
             self.receive_source(Err(SupervisorRequestError::NotOpen.to_string()), window, cx);
@@ -253,7 +225,6 @@ impl EvalSheet {
         }));
     }
 
-    /// The head was read: open its cases, or draft some.
     pub(super) fn receive_source(
         &mut self,
         source: Result<SheetSource, String>,
@@ -285,7 +256,7 @@ impl EvalSheet {
         self.other_fields.clear();
         self.source = source.ok();
         self.rebuild_fields(window, cx);
-        if draft && self.model.no_drafter {
+        if draft && self.model.draft_state == super::eval_sheet::DraftState::NoDrafter {
             // Drafting would only fail: the person writes the cases, starting now.
             self.write_own(window, cx);
         } else if draft {
@@ -294,8 +265,6 @@ impl EvalSheet {
         cx.notify();
     }
 
-    /// Drafts cases from `SKILL.md` with the app's drafter; the busy line counts the time it
-    /// takes on the executor's clock, so a test's clock moves it too.
     fn draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model.draft_again();
         let Some(source) = self.source.as_ref().map(|source| source.draft.clone()) else {
@@ -325,7 +294,6 @@ impl EvalSheet {
         cx.notify();
     }
 
-    /// How long the draft in flight has taken.
     pub(super) fn draft_elapsed(&self, cx: &App) -> Duration {
         self.draft_started
             .as_ref()
@@ -336,8 +304,6 @@ impl EvalSheet {
             })
     }
 
-    /// The draft answered: its cases join the list after any the person wrote, whose fields
-    /// (and the cursor in one) stay as they are.
     pub(super) fn receive_draft(
         &mut self,
         drafted: DraftResult,
@@ -351,8 +317,6 @@ impl EvalSheet {
         cx.notify();
     }
 
-    /// Write your own cases: the list opens now, the cursor in its first field, while the draft
-    /// goes on.
     pub(super) fn write_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let added = self.model.write_own();
         self.add_missing_fields(window, cx);
@@ -370,7 +334,6 @@ impl EvalSheet {
         cx.notify();
     }
 
-    /// Try again: reads the head again, or drafts again.
     fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.model.problem {
             Some(SheetProblem::Read(_)) => {
@@ -388,7 +351,6 @@ impl EvalSheet {
         self.add_missing_fields(window, cx);
     }
 
-    /// Makes fields for the cases past the ones each section already has fields for.
     fn add_missing_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for section in CaseSection::ALL {
             let cases = self.model.cases.cases(section).to_vec();
@@ -476,7 +438,6 @@ impl EvalSheet {
         }
     }
 
-    /// Adds an empty case to `section` and puts the cursor in it.
     pub(super) fn add_case(
         &mut self,
         section: CaseSection,
@@ -510,7 +471,6 @@ impl EvalSheet {
         self.model.phase != SheetPhase::Saving
     }
 
-    /// The files Save would write now: the cases and this eval's models and efforts.
     pub(super) fn files_to_save(&self) -> Option<Result<SuiteFileBytes, String>> {
         let source = self.source.as_ref()?;
         let choice = match self.model.models.chosen() {
@@ -525,9 +485,6 @@ impl EvalSheet {
         )
     }
 
-    /// Save (`after` [`AfterSave::Close`]) or Save and run quick check: writes the cases, and
-    /// the eval's models and efforts into `evals/config.toml`, into the head's `evals/` folder as a new
-    /// version. A new task without its Passes when stops it, saying so under that task.
     pub(super) fn save(&mut self, after: AfterSave, cx: &mut Context<Self>) {
         if !self.model.can_save() {
             return;
@@ -589,14 +546,11 @@ impl EvalSheet {
 }
 
 impl EvalSheet {
-    /// Change: opens the model editor, one model picker per harness row.
     pub(super) fn open_models(&mut self, cx: &mut Context<Self>) {
         self.model.models.editing = true;
         cx.notify();
     }
 
-    /// What `harness`'s picker holds: Other model ID… while its field shows, else its model,
-    /// with its effort.
     fn model_value(&self, row: &SheetModelRow) -> ModelValue {
         let pick = if self.other_fields.contains_key(&row.harness) {
             ModelPick::Other
@@ -611,8 +565,6 @@ impl EvalSheet {
         }
     }
 
-    /// Sets what `harness`'s picker holds; Other model ID… shows a field to type it in,
-    /// focused.
     pub(super) fn pick_model(
         &mut self,
         harness: HarnessId,
@@ -653,13 +605,11 @@ impl EvalSheet {
         cx.notify();
     }
 
-    /// Done: closes the model editor, keeping its choices for Save.
     pub(super) fn close_models(&mut self, cx: &mut Context<Self>) {
         self.model.models.editing = false;
         cx.notify();
     }
 
-    /// Ticks or unticks `harness` in the model editor.
     pub(super) fn toggle_model(
         &mut self,
         harness: HarnessId,
@@ -670,7 +620,6 @@ impl EvalSheet {
         cx.notify();
     }
 
-    /// The footer's estimate line and Change.
     fn render_runs_on(sheet: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         let this = sheet.read(cx);
         let shapes = this.model.cases.shapes(
@@ -716,8 +665,6 @@ impl EvalSheet {
         )
     }
 
-    /// The model editor: one row per harness (tick, name, model field), the problems that stop
-    /// Save, and Done.
     fn render_models(sheet: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         let this = sheet.read(cx);
         if !this.model.models.editing {
@@ -795,8 +742,6 @@ impl EvalSheet {
         )
     }
 
-    /// One harness's row in the model editor: its tick, name and model picker, the field for a
-    /// model typed by hand, and the problem with it that stops Save.
     fn render_model_row(
         &self,
         sheet: &Entity<Self>,
@@ -882,9 +827,6 @@ impl EvalSheet {
 }
 
 impl EvalSheet {
-    /// The footer, pinned under the cases: the quick check's estimate with Change (and the
-    /// model editor it opens), what Save makes, Cancel, Save, and Save and run quick check
-    /// (the primary one for a first eval).
     pub(super) fn footer(sheet: &Entity<Self>, cx: &App) -> AnyElement {
         let model = &sheet.read(cx).model;
         let saving = model.phase == SheetPhase::Saving;
@@ -952,8 +894,6 @@ impl EvalSheet {
             .into_any_element()
     }
 
-    /// What went wrong, with Try again when it can help, and Write your own cases beside it
-    /// when a draft failed before the list was open (E3's failed state).
     fn render_problem(&self, problem: &SheetProblem, cx: &Context<Self>) -> AnyElement {
         let message = problem.message();
         let write_own = matches!(problem, SheetProblem::Draft(_)) && self.model.offers_write_own();
@@ -989,8 +929,6 @@ impl EvalSheet {
             .on_click(cx.listener(|sheet, _, window, cx| sheet.write_own(window, cx)))
     }
 
-    /// While only the draft shows (E3): how long it usually takes (or that it is taking
-    /// longer) under the busy line, and Write your own cases.
     fn render_drafting(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let elapsed = self.draft_elapsed(cx);
         let model = desktop_app::preference_writer::current_eval_setup(cx)
@@ -1018,7 +956,6 @@ impl EvalSheet {
         .into_any_element()
     }
 
-    /// A muted label before a task's field: "Passes when", "Files".
     fn field_label(text: &'static str, cx: &Context<Self>) -> AnyElement {
         div()
             .flex_none()
@@ -1031,8 +968,6 @@ impl EvalSheet {
             .into_any_element()
     }
 
-    /// One case: its prompt, growing to fit, and its remove button; a task also shows what it
-    /// passes when (with the error Save left there) and the files it starts from.
     fn render_case(&self, section: CaseSection, position: usize, cx: &Context<Self>) -> AnyElement {
         let (Some(fields), Some(case)) = (
             self.fields[section.index()].get(position),
@@ -1126,8 +1061,6 @@ impl EvalSheet {
             .into_any_element()
     }
 
-    /// One section of the list: its heading (what its cases pass on) with the cases Save
-    /// writes of it, its cases, and its add button.
     fn render_section(&self, section: CaseSection, cx: &Context<Self>) -> AnyElement {
         let count = self.model.cases.cases(section).len();
         v_flex()

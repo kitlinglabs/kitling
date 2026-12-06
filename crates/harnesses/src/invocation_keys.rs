@@ -28,7 +28,6 @@ pub fn same_apart_from_invocation_keys(
     keys.neutral(entrypoint_path, left) == keys.neutral(entrypoint_path, right)
 }
 
-/// Whether `key` is an entrypoint frontmatter key some Harness reads its invocation policy from.
 pub(crate) fn is_invocation_frontmatter_key(key: &str) -> bool {
     InvocationKeys::registered()
         .frontmatter
@@ -38,7 +37,6 @@ pub(crate) fn is_invocation_frontmatter_key(key: &str) -> bool {
 
 struct InvocationKeys {
     frontmatter: Vec<String>,
-    /// Supplemental path to its model-invocation key (`section.leaf`).
     supplemental: BTreeMap<String, String>,
 }
 
@@ -69,8 +67,6 @@ impl InvocationKeys {
         }
     }
 
-    /// Each file without its invocation fields, keyed by path; whitespace around the
-    /// entrypoint's body is not content.
     fn neutral(&self, entrypoint_path: &str, files: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
         files
             .iter()
@@ -101,8 +97,6 @@ impl InvocationKeys {
     }
 }
 
-/// Line-oriented YAML `content` without `section.leaf` (and without its section once that holds
-/// nothing else); `None` when nothing but blank lines is left.
 fn without_section_key(content: &[u8], key: &str) -> Option<Vec<u8>> {
     let Ok(text) = std::str::from_utf8(content) else {
         return Some(content.to_vec());

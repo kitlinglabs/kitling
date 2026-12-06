@@ -10,7 +10,6 @@ use domain::catalog::CatalogCategory;
 use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext};
 use gpui_component::input::InputEvent;
 
-/// Puts `query` in the search field as one keystroke would, without waiting for typing to pause.
 fn press_query(view: &Entity<DiscoverView>, cx: &mut VisualTestContext, query: &str) {
     let query = query.to_owned();
     view.update_in(cx, |view, window, cx| {
@@ -22,8 +21,6 @@ fn press_query(view: &Entity<DiscoverView>, cx: &mut VisualTestContext, query: &
     cx.run_until_parked();
 }
 
-/// Types `query` into the search field and lets typing pause, so the search runs, and lets
-/// its background ranking land.
 fn type_query(view: &Entity<DiscoverView>, cx: &mut VisualTestContext, query: &str) {
     press_query(view, cx, query);
     cx.executor().advance_clock(crate::debounce::INPUT_DEBOUNCE);
@@ -33,8 +30,6 @@ fn type_query(view: &Entity<DiscoverView>, cx: &mut VisualTestContext, query: &s
     redraw(view, cx);
 }
 
-/// Ranking runs in the background: the draw after a query starts it, and its results show once
-/// it has run. Until then nothing claims "No matches".
 #[gpui::test]
 fn search_results_arrive_from_the_background(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, two_picks);
@@ -50,8 +45,6 @@ fn search_results_arrive_from_the_background(cx: &mut TestAppContext) {
     assert!(present(cx, "discover-result-pick-notes-open"));
 }
 
-/// A newer query supersedes one still ranking: only the newer one's results show, whichever
-/// ranking finishes last.
 #[gpui::test]
 fn a_newer_query_supersedes_one_still_ranking(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, two_picks);
@@ -73,8 +66,6 @@ fn a_newer_query_supersedes_one_still_ranking(cx: &mut TestAppContext) {
     assert!(!present(cx, "discover-result-pick-tags-open"));
 }
 
-/// A burst of keystrokes searches for its first and then only its last words, once typing
-/// pauses, so the results are not ranked again for every key.
 #[gpui::test]
 fn a_burst_of_keystrokes_searches_once_typing_pauses(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, two_picks);
@@ -96,8 +87,6 @@ fn a_burst_of_keystrokes_searches_once_typing_pauses(cx: &mut TestAppContext) {
     assert_eq!(query(cx), "rel", "the last key searches once typing pauses");
 }
 
-/// Leaving the search while keystrokes still wait for the debounce drops them: they do not
-/// start the search again once typing would have paused.
 #[gpui::test]
 fn leaving_a_search_drops_keystrokes_still_waiting(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, two_picks);
@@ -191,8 +180,6 @@ fn search_keys_move_through_results_and_escape_leaves(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, cx| view.search.read(cx).value().is_empty()));
 }
 
-/// The filter shows one kind of result at a time, and with none of that kind says so with a
-/// way back to every kind. Emptying the field shows every kind again.
 #[gpui::test]
 fn the_filter_shows_one_kind_at_a_time(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, two_picks);
@@ -251,8 +238,6 @@ fn the_filter_shows_one_kind_at_a_time(cx: &mut TestAppContext) {
     });
 }
 
-/// The field searches from inside a collection too: words typed there leave it for the search.
-/// Opening a collection empties the field, which leaves it be.
 #[gpui::test]
 fn typing_inside_a_collection_searches(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, two_picks);
@@ -273,8 +258,6 @@ fn typing_inside_a_collection_searches(cx: &mut TestAppContext) {
     assert!(present(cx, "discover-result-pick-notes-open"));
 }
 
-/// Search is local, so "No matches" shows at once, with nothing waiting and no way to search
-/// further; matching words find the picks and the directory.
 #[gpui::test]
 fn no_matches_shows_at_once_and_matches_are_local(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, two_picks);
@@ -301,11 +284,6 @@ fn no_matches_shows_at_once_and_matches_are_local(cx: &mut TestAppContext) {
     ));
 }
 
-/// A directory result: a row shows the repository and its owner, a
-/// lookalike owner is flagged once (its reason the pill's tooltip and description, on the
-/// row and the detail), and the detail shows the description and a source link. Install asks for the anonymous
-/// fetch with the flags; it shows busy while that runs, a failure shows inline with Retry,
-/// and one the Library follows shows "Added" with focus on Back.
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -456,9 +434,6 @@ fn a_directory_result_is_flagged_detailed_and_installed(cx: &mut TestAppContext)
     );
 }
 
-/// A flagged result keeps its flags on every route away from the results: opening a
-/// marketplace result carries them to the marketplace's scope, Install on a plugin result to
-/// the Install sheet, and a recovery that edits the address to Add from Git.
 #[gpui::test]
 fn a_flagged_result_carries_its_flags_on(cx: &mut TestAppContext) {
     use engine::marketplace::CatalogFlag;
@@ -548,10 +523,6 @@ fn a_flagged_result_carries_its_flags_on(cx: &mut TestAppContext) {
     );
 }
 
-/// A marketplace result is titled by its catalog's name with its repository under it; the
-/// Library's own marketplace catalogs (read from the git cache) are searched too, so a
-/// followed marketplace's other plugins are found; a plugin installed from its detail
-/// leaves the results, and focus goes back to the list.
 #[gpui::test]
 fn marketplaces_read_or_followed_are_searched(cx: &mut TestAppContext) {
     let (view, picks, sources, _, cx) = view(cx, two_picks);
@@ -606,8 +577,6 @@ fn marketplaces_read_or_followed_are_searched(cx: &mut TestAppContext) {
     );
 }
 
-/// When a Discover item's instructions fail to load, its detail Install button is demoted from
-/// primary to neutral so it aligns with "Read its instructions before you install it."
 #[test]
 fn install_is_demoted_to_neutral_when_instructions_fail_to_load() {
     use super::repository_detail_install_role;

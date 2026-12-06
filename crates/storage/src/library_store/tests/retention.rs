@@ -20,7 +20,6 @@ fn session_key(name: &str) -> String {
     format!("{name:0>64}")
 }
 
-/// One row of every pruned kind just inside its retention and one just past it.
 fn seed_history(store: &LibraryStore, resource_id: &str, live_path: &Path) -> rusqlite::Result<()> {
     let kept = NOW - USAGE_HISTORY_RETENTION_MS + DAY;
     let expired = NOW - USAGE_HISTORY_RETENTION_MS - DAY;
@@ -278,7 +277,6 @@ fn search_finds_every_kind_after_a_forced_vacuum() -> TestResult {
     Ok(())
 }
 
-/// A clock that reads one instant per call.
 struct Instants(std::cell::RefCell<std::collections::VecDeque<&'static str>>);
 
 impl crate::authoring::Clock for Instants {
@@ -291,7 +289,6 @@ impl crate::authoring::Clock for Instants {
     }
 }
 
-/// `NOW` is 2027-01-15T08:00:00Z; these are eight and six days before it.
 const EIGHT_DAYS_AGO: &str = "2027-01-07T08:00:00.000Z";
 const SIX_DAYS_AGO: &str = "2027-01-09T08:00:00.000Z";
 

@@ -7,7 +7,6 @@ pub(crate) const RESOURCE_PAGE_SIZE: usize = 256;
 /// Extra rows the first read asks for, so a Library just over one page loads whole instead of
 /// leaving a few rows behind a Show more button.
 pub(crate) const RESOURCE_FIRST_PAGE_SLACK: usize = 64;
-/// The first read's size; within the engine's 512-row page limit.
 pub(crate) const RESOURCE_FIRST_PAGE_SIZE: usize = RESOURCE_PAGE_SIZE + RESOURCE_FIRST_PAGE_SLACK;
 const _: () = assert!(RESOURCE_FIRST_PAGE_SIZE <= engine::queries::MAX_RESOURCE_PAGE_SIZE);
 pub(crate) const DEFAULT_RESOURCE_SORT: ResourceSort = ResourceSort::Name;
@@ -59,7 +58,6 @@ impl gpui::EventEmitter<LibraryRouteEvent> for LibraryRoute {}
 pub enum LibraryCollectionView {
     #[default]
     List,
-    /// One-line rows for scanning a large Library.
     CompactList,
     Grid,
 }
@@ -79,7 +77,6 @@ pub enum ResourcePageAcceptance {
     Revalidating,
 }
 
-/// The Source filter: one source's members, named by the source's list name for its chip.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SourceFilter {
     pub(crate) source_id: domain::identifiers::UpstreamSourceId,
@@ -89,23 +86,15 @@ pub(crate) struct SourceFilter {
 
 pub(crate) struct LibraryViewState {
     pub(crate) projects: Vec<Project>,
-    /// Repositories agents ran in recently that are not Projects yet, newest first, for the
-    /// sidebar to offer.
     pub(crate) project_suggestions: Vec<runtime::project_suggestions::ProjectSuggestion>,
     pub(crate) workspace_selection: WorkspaceSelection,
     pub(crate) kind_filter: KindFilter,
     pub(crate) kind_operator: engine::queries::ResourceFilterOperator,
     pub(crate) harness_filter: Option<HarnessId>,
     pub(crate) harness_operator: engine::queries::ResourceFilterOperator,
-    /// Only Resources that are off (Filters › Off).
     pub(crate) only_off: bool,
-    /// Only one tag's Resources, or the untagged ones (Filters › Tag, or a tag's page).
     pub(crate) tag_filter: Option<engine::queries::ResourceTagFilter>,
-    /// The Library shows a tag's page: the tag filter is the page's, headed by the tag, not a
-    /// chip.
     pub(crate) tag_page: bool,
-    /// Only one source's members (a source's count in Settings › Sources, or a Resource's
-    /// Source line).
     pub(crate) source_filter: Option<SourceFilter>,
     pub(crate) search: Entity<InputState>,
     pub(crate) activity_window: ActivityWindow,
@@ -141,11 +130,7 @@ pub struct LibraryRoute {
     pub(crate) panel_sizes: Entity<gpui_component::resizable::ResizableState>,
     model: LibraryViewState,
     navigation_scroll: HashMap<usize, navigation::ResourceScrollOffsets>,
-    /// The current Resource page request and where it stands.
     page_request: page_transitions::PageRequest,
-    /// The changes to Resources in flight, as the Library's supervisor last told the window:
-    /// every view overlays them on what it shows (`pending_projection`), and a busy Resource's
-    /// actions wait.
     pending_changes: Arc<PendingResources>,
     projected_page: RefCell<Option<ProjectedPageCache>>,
     refresh_task: Option<Task<()>>,
@@ -156,8 +141,6 @@ pub struct LibraryRoute {
     _input_subscriptions: Vec<Subscription>,
 }
 
-/// The Resource collection's focus: the list or grid tracks it, and keyboard navigation starts
-/// there.
 impl Focusable for LibraryRoute {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.model().collection_focus.clone()
@@ -169,8 +152,6 @@ impl LibraryRoute {
         &self.model
     }
 
-    /// Applies `update` to `route` and notifies its observers: the one way controllers change
-    /// the Library route's model. A caller with nothing to change does not call it.
     pub(crate) fn mutate<R>(
         route: &gpui::Entity<Self>,
         cx: &mut gpui::App,
@@ -183,7 +164,6 @@ impl LibraryRoute {
         })
     }
 
-    /// Shows `status`; a shared read model from a status delivery is kept without a copy.
     pub(crate) fn accept_status(&mut self, status: impl Into<Arc<LibraryStatusReadModel>>) {
         self.model.library_status_read_model = Some(status.into());
     }
@@ -230,8 +210,6 @@ impl LibraryRoute {
         self.model.only_off = value;
     }
 
-    /// Filters by `filter` (Filters › Tag), leaving a tag's page, or shows `filter`'s tag as a
-    /// page when `page`.
     pub(crate) fn set_tag_filter(
         &mut self,
         filter: Option<engine::queries::ResourceTagFilter>,
@@ -241,12 +219,10 @@ impl LibraryRoute {
         self.model.tag_filter = filter;
     }
 
-    /// Lists only `filter`'s members, or every Resource again.
     pub(crate) fn set_source_filter(&mut self, filter: Option<SourceFilter>) {
         self.model.source_filter = filter;
     }
 
-    /// The tag whose page the Library shows, if any.
     pub(crate) fn tag_page(&self) -> Option<&str> {
         match (&self.model.tag_filter, self.model.tag_page) {
             (Some(engine::queries::ResourceTagFilter::Tag(tag)), true) => Some(tag),
@@ -369,7 +345,6 @@ impl LibraryRoute {
         }
     }
 
-    /// Shows `suggestions` in place of the ones shown; returns whether they changed.
     pub(crate) fn accept_project_suggestions(
         &mut self,
         suggestions: Vec<runtime::project_suggestions::ProjectSuggestion>,
@@ -381,7 +356,6 @@ impl LibraryRoute {
         true
     }
 
-    /// Stops showing the suggestion of `path`, as one added or dismissed is gone at once.
     pub(crate) fn forget_project_suggestion(&mut self, path: &std::path::Path) {
         self.model
             .project_suggestions
@@ -410,7 +384,6 @@ impl LibraryRoute {
         true
     }
 
-    /// Takes in the changes to Resources in flight; returns whether they changed.
     pub(crate) fn accept_pending_changes(&mut self, pending: Arc<PendingResources>) -> bool {
         if Arc::ptr_eq(&pending, &self.pending_changes) {
             return false;
@@ -420,12 +393,10 @@ impl LibraryRoute {
         true
     }
 
-    /// The changes to Resources in flight, as every view overlays them.
     pub(crate) const fn pending_changes(&self) -> &Arc<PendingResources> {
         &self.pending_changes
     }
 
-    /// Whether `resource_id` has a change in flight: its actions wait for it.
     pub(crate) fn resource_mutation_pending(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -433,12 +404,10 @@ impl LibraryRoute {
         self.pending_changes.is_busy(resource_id)
     }
 
-    /// Whether a change to Resources is still being written: a refresh waits for it.
     pub(crate) fn resource_changes_writing(&self) -> bool {
         self.pending_changes.any_writing()
     }
 
-    /// The Library's tags as the sidebar and a Tag page show them, with the changes in flight.
     pub(crate) fn shown_tags(&self) -> std::borrow::Cow<'_, [engine::read_models::TagSummary]> {
         let Some(status) = self.model.library_status_read_model.as_deref() else {
             return std::borrow::Cow::Borrowed(&[]);
@@ -476,8 +445,6 @@ impl LibraryRoute {
         true
     }
 
-    /// Marks every row of the accepted page as lacking activity coverage, copying the page only
-    /// while another holder shares it.
     fn mark_page_coverage_unavailable(&mut self) {
         if let Some(page) = self.model.library_resource_page.as_mut() {
             for entry in &mut Arc::make_mut(page).entries {
@@ -499,8 +466,6 @@ impl LibraryRoute {
         self.subscription_task = Some(task);
     }
 
-    /// Holds a pending Library registration. It is not dropped when it installs the
-    /// subscription task (it is still running then); a completed task is inert.
     pub(crate) fn set_registration_task(&mut self, task: Task<()>) {
         self.subscription_task = None;
         self.registration_task = Some(task);
@@ -518,7 +483,6 @@ impl LibraryRoute {
     }
 }
 
-/// The Library route's Resource list as the collection and the route layout show it.
 pub(crate) fn project_library_route_resources(route: &LibraryRoute) -> ResourceListView {
     project_resource_list_view(
         route.projected_resource_rows(),

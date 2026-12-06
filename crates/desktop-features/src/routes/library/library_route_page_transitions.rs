@@ -9,21 +9,15 @@ use desktop_app::paged_collection::PrefixRevalidation;
 use engine::{queries::ResourcePageRequest, read_models::ResourcePage};
 use std::sync::Arc;
 
-/// The current Resource page request.
 #[derive(Default)]
 pub(crate) enum PageRequest {
-    /// Nothing asked since the last reset.
     #[default]
     None,
-    /// The request is in flight.
     Pending(PageAsk),
-    /// The request ended: answered, or finished without a page (search open, detached).
     Settled(PageAsk),
-    /// The request failed; Try again asks for its collection from the start.
     Failed(PageAsk),
 }
 
-/// A request and the background revalidation of the shown prefix it belongs to.
 pub(crate) struct PageAsk {
     request: ResourcePageRequest,
     revalidation: Option<PrefixRevalidation>,
@@ -68,7 +62,6 @@ impl PageRequest {
         }
     }
 
-    /// Moves the pending `request` on to `next`; any other request is left alone.
     fn end(&mut self, request: &ResourcePageRequest, next: fn(PageAsk) -> Self) -> bool {
         if !matches!(self, Self::Pending(ask) if ask.request == *request) {
             return false;
@@ -80,7 +73,6 @@ impl PageRequest {
         true
     }
 
-    /// Asks for `next`, a continuation of this ended request, carrying on its revalidation.
     pub(super) fn continue_with(&mut self, next: ResourcePageRequest) {
         let revalidation = match std::mem::take(self) {
             Self::Settled(ask) | Self::Failed(ask) => ask.revalidation,
@@ -89,7 +81,6 @@ impl PageRequest {
         *self = Self::start(next, revalidation);
     }
 
-    /// Ends the pending `request` without a page.
     pub(super) fn finish(&mut self, request: &ResourcePageRequest) -> bool {
         self.end(request, Self::Settled)
     }
@@ -98,7 +89,6 @@ impl PageRequest {
         self.end(request, Self::Failed)
     }
 
-    /// Fails the pending request when `key` is the collection it reads.
     pub(super) fn fail_key(&mut self, key: &LibraryQueryKey) -> bool {
         let Some(request) = self
             .request()
@@ -110,13 +100,10 @@ impl PageRequest {
         self.fail(&request)
     }
 
-    /// Whether `page` answers the pending request.
     pub(super) fn answered_by(&self, page: &ResourcePage) -> bool {
         matches!(self, Self::Pending(ask) if answers_request(page, &ask.request))
     }
 
-    /// A page of the collection that does not yet cover the revalidated prefix: the request
-    /// settles and the next one continues the revalidation.
     pub(super) fn revalidating(&mut self, page: &ResourcePage) -> bool {
         let Self::Pending(ask) = self else {
             return false;
@@ -134,7 +121,6 @@ impl PageRequest {
         true
     }
 
-    /// Takes `page` for the pending request it answers; whether it ended a revalidation.
     pub(super) fn accept(
         &mut self,
         current_page: &mut Option<Arc<ResourcePage>>,
@@ -157,7 +143,6 @@ impl PageRequest {
         acceptance
     }
 
-    /// The next request: the revalidation's next window, or the page's continuation.
     pub(super) fn next(
         &self,
         page: Option<&ResourcePage>,
@@ -189,8 +174,6 @@ pub(super) fn next_resource_page_request(
     Some(ResourceCollectionKey::from_page(page).page_request(page.entries.len(), limit))
 }
 
-/// Whether `page` is the authoritative prefix `request` waits for: offset zero and long enough
-/// to cover the requested window.
 fn answers_request(page: &ResourcePage, request: &ResourcePageRequest) -> bool {
     page.matches_request(request)
         && page.offset == 0

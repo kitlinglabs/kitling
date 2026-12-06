@@ -6,48 +6,33 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::{ModuleScope, TestRules, path_listed};
 
-/// One workspace member, as `cargo metadata --no-deps` describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Package {
     pub name: String,
-    /// The manifest's directory relative to the repository root, ending in `/` (`crates/a/`);
-    /// empty for a package at the root.
     pub dir: String,
-    /// The workspace members it depends on (normal, build, or dev).
     pub dependencies: BTreeSet<String>,
 }
 
-/// Which of one package's tests run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageTests {
-    /// The whole suite.
     All,
-    /// Only tests whose path starts with one of these modules (`presentation::routes::usage`).
     Modules(BTreeSet<String>),
 }
 
-/// What the default gate lints and tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
-    /// Everything (`--workspace`), for `--full` or a change that affects every package.
     Workspace { reason: String },
-    /// The packages a change touches and their dependents.
     Packages(PackageScope),
 }
 
-/// The packages a change reaches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackageScope {
-    /// Packages with a changed file: linted with `--all-targets`.
     pub changed: BTreeSet<String>,
-    /// Packages whose tests run, and which of them.
     pub tests: BTreeMap<String, PackageTests>,
-    /// One line per tested package saying what runs and why.
     pub reasons: Vec<String>,
 }
 
 impl Scope {
-    /// One line per decision, for the log.
     #[must_use]
     pub fn describe(&self) -> Vec<String> {
         match self {
@@ -60,7 +45,6 @@ impl Scope {
     }
 }
 
-/// How many paths a reason names before summarizing the rest.
 const REASON_PATHS: usize = 3;
 
 /// The lockfile entries (by name) that differ between two `Cargo.lock` texts, when every one of
@@ -96,7 +80,6 @@ pub fn lock_change_packages(before: &str, after: &str) -> Option<BTreeSet<String
     Some(changed)
 }
 
-/// A lockfile's tables other than `package`, and its packages by (name, version).
 type LockEntries = (toml::Table, BTreeMap<(String, String), toml::Table>);
 
 fn lock_entries(text: &str) -> Option<LockEntries> {
@@ -220,7 +203,6 @@ fn summarize(paths: &[String]) -> String {
     }
 }
 
-/// Widens `package`'s selection by `selected`: the whole suite absorbs any module list.
 fn merge(tests: &mut BTreeMap<String, PackageTests>, package: &str, selected: PackageTests) {
     match (tests.get_mut(package), selected) {
         (None, selected) => {
@@ -234,7 +216,6 @@ fn merge(tests: &mut BTreeMap<String, PackageTests>, package: &str, selected: Pa
     }
 }
 
-/// The package whose directory holds `path` (the deepest, for nested packages).
 fn owner<'a>(packages: &'a [Package], path: &str) -> Option<&'a Package> {
     packages
         .iter()
@@ -242,9 +223,6 @@ fn owner<'a>(packages: &'a [Package], path: &str) -> Option<&'a Package> {
         .max_by_key(|package| package.dir.len())
 }
 
-/// Every workspace package that depends, directly or not, on one of `changed`, in dependency
-/// order (a package after the packages it depends on). A changed package that depends on
-/// another changed package is included too: it needs its whole suite.
 fn dependents(packages: &[Package], changed: &BTreeSet<String>) -> Vec<String> {
     let mut reached: BTreeSet<String> = BTreeSet::new();
     let mut order = Vec::new();
@@ -268,9 +246,6 @@ fn dependents(packages: &[Package], changed: &BTreeSet<String>) -> Vec<String> {
     }
 }
 
-/// The module a changed path in a module-scoped package narrows to, or `None` when the change
-/// needs the package's whole suite (shared infrastructure, the crate root, a non-Rust file, or
-/// anything outside the source directory).
 fn changed_module(
     scoped: &ModuleScope,
     path: &str,
@@ -283,7 +258,6 @@ fn changed_module(
     module_path(relative, includes)
 }
 
-/// How deep `#[path]` includes are followed before giving up (whole suite).
 const MAX_INCLUDE_DEPTH: usize = 8;
 
 /// The module path of a source file relative to the crate root's directory: `a/b.rs`,
@@ -354,7 +328,6 @@ fn is_rust(name: &str) -> bool {
         .is_some_and(|extension| extension == "rs")
 }
 
-/// The sibling `.rs` file declaring `#[path = "<file name>"]` for `relative`.
 fn includer_of(root: &std::path::Path, scoped: &ModuleScope, relative: &str) -> Option<String> {
     let (directory, name) = relative.rsplit_once('/').unwrap_or(("", relative));
     if !is_rust(name) {
@@ -409,7 +382,6 @@ mod tests {
         }
     }
 
-    /// `domain` <- `storage` <- `app`, `domain` <- `cli`; `tool` stands alone.
     fn workspace() -> Vec<Package> {
         vec![
             package("domain", "crates/domain/", &[]),

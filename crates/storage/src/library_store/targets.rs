@@ -16,20 +16,10 @@ const TARGET_COLUMNS: &str =
      FROM targets";
 
 impl LibraryStore {
-    /// Every stored Harness Target: the Targets that have received an installation receipt.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Target rows cannot be read or decoded.
     pub fn targets(&self) -> Result<Vec<HarnessTarget>, LibraryError> {
         read_targets(&self.connection)
     }
 
-    /// The stored Harness Target `id`, if it has received an installation receipt.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Target row cannot be read or decoded.
     pub fn target(&self, id: &str) -> Result<Option<HarnessTarget>, LibraryError> {
         read_target(&self.connection, id)
     }
@@ -105,7 +95,6 @@ pub(super) fn upsert_target(
     Ok(())
 }
 
-/// Writes `targets` by id and deletes every stored Target not among them.
 pub(super) fn replace_targets(
     transaction: &Transaction<'_>,
     targets: &[HarnessTarget],
@@ -151,9 +140,6 @@ fn target_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HarnessTarget> {
     })
 }
 
-/// Checks a receipt's Target against the plan it was applied under and returns the Target to
-/// record: the stored one, with its install folders refreshed to the ones just used, or the
-/// observed one when the Target receives its first receipt.
 pub(super) fn validate_installation_target(
     connection: &Connection,
     installation: &InstallationReceipt,

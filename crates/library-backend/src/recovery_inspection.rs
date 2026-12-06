@@ -16,14 +16,10 @@ use harnesses::{
 };
 use storage::library_store::LibraryStore;
 
-/// What the Library records for one linked pair. Receipts at other Targets are not the pair's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PairReceipts {
-    /// Neither the owner nor the link has a receipt.
     Absent,
-    /// The owner's receipt from this plan and the link's receipt, and nothing else at the pair.
     Recorded,
-    /// Anything else at the pair's Targets, such as one receipt without the other.
     Partial,
 }
 
@@ -78,8 +74,6 @@ impl SqliteLibraryBackend {
         Ok(context)
     }
 
-    /// The install's recorded plan and Target, without verifying a linked owner first: what
-    /// inspection observes (a changed owner reads as Blocked) and what giving up restores.
     pub(super) fn observed_install_recovery_context(
         &self,
         details: &serde_json::Value,

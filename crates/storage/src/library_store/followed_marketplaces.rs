@@ -7,10 +7,8 @@ use engine::marketplace_follow::{FollowedMarketplace, MarketplaceFollowWrite, ma
 use rusqlite::{OptionalExtension as _, params};
 use std::collections::BTreeSet;
 
-/// Longest plugin name kept; a catalog's longer names are left out of the lists.
 const MAX_PLUGIN_NAME: usize = 128;
 
-/// Most plugin names kept per list, as many as a catalog is read for.
 const MAX_PLUGINS: usize = 1_000;
 
 fn names_json(names: &BTreeSet<String>) -> Result<String, LibraryError> {
@@ -30,15 +28,10 @@ fn parse_names(json: &str) -> Result<BTreeSet<String>, LibraryError> {
 }
 
 impl LibraryStore {
-    /// The followed marketplaces, oldest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a row that cannot be read back.
     pub fn followed_marketplaces(&self) -> Result<Vec<FollowedMarketplace>, LibraryError> {
         let mut statement = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT catalog_json, followed_at_ms, catalog_commit, catalog_plugins_json,
                         seen_plugins_json, checked_at_ms, notified_at_ms
                  FROM followed_marketplaces ORDER BY followed_at_ms, marketplace_key",
@@ -85,10 +78,6 @@ impl LibraryStore {
     ///
     /// A read (`Checked`) or notification of a marketplace no longer followed is dropped, so a
     /// check that ran while the user unfollowed records nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn record_marketplace_follow(
         &self,
         write: &MarketplaceFollowWrite,

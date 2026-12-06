@@ -20,17 +20,13 @@ use gpui::{App, Entity, Role, SharedString, prelude::*};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 
-/// Which requests a page lists.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RequestList {
-    /// Sources an agent or the command line proposed (Settings › Sources).
     Sources,
-    /// Trust requests from the command line (Settings › Agents).
     Trust,
 }
 
 impl RequestList {
-    /// The group's heading.
     pub(crate) const fn title(self) -> &'static str {
         match self {
             Self::Sources => "Suggested sources",
@@ -38,7 +34,6 @@ impl RequestList {
         }
     }
 
-    /// The prefix of every element id in the group.
     const fn prefix(self) -> &'static str {
         match self {
             Self::Sources => "source-request",
@@ -56,7 +51,6 @@ impl RequestList {
     }
 }
 
-/// The group of `list`'s requests, or `None` while none waits.
 pub(crate) fn request_rows(
     list: RequestList,
     library: &Entity<LibrarySessionController>,

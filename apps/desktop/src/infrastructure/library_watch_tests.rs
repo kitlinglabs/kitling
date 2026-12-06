@@ -27,7 +27,6 @@ fn start(
     )
 }
 
-/// Forwards one watcher result for a runtime that watches `root` and `source_roots` only.
 fn forward(
     root: &Path,
     source_roots: &[PathBuf],
@@ -49,8 +48,6 @@ fn forward(
     );
 }
 
-/// An event at or below a plugin root asks only for a plugin observation, and a plugin root
-/// appearing asks for nothing more.
 #[test]
 fn plugin_root_events_ask_only_for_a_plugin_observation() -> TestResult {
     let temporary = tempfile::tempdir()?;
@@ -116,7 +113,6 @@ fn plugin_root_events_ask_only_for_a_plugin_observation() -> TestResult {
     Ok(())
 }
 
-/// Waits for the native watcher to report a plugin observation.
 fn wait_for_plugin_invalidation(runtime: &LibraryWatchRuntime) -> Option<WatchInvalidation> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut seen: Option<WatchInvalidation> = None;
@@ -137,8 +133,6 @@ fn wait_for_plugin_invalidation(runtime: &LibraryWatchRuntime) -> Option<WatchIn
     seen
 }
 
-/// A plugin record missing when the watcher armed is found by the presence poll, which
-/// re-arms, so a later edit to it is observed natively.
 #[test]
 fn a_plugin_root_created_after_arming_is_watched_after_its_rearm() -> TestResult {
     let temporary = tempfile::tempdir()?;
@@ -179,7 +173,6 @@ fn a_plugin_root_created_after_arming_is_watched_after_its_rearm() -> TestResult
     Ok(())
 }
 
-/// Replacing or removing a watched plugin root itself re-arms; a write inside it does not.
 #[test]
 fn plugin_root_replacement_rearms_and_inner_writes_do_not() {
     let settings = PathBuf::from("/tmp/home/.claude/settings.json");
@@ -433,8 +426,6 @@ fn source_events_trigger_only_a_read_only_source_refresh() {
     );
 }
 
-/// A content or metadata edit of a file-typed source root is an ordinary change under it;
-/// only creating, removing, or renaming the root (or an ancestor) replaces it.
 #[test]
 fn editing_a_file_source_root_is_not_a_root_replacement() {
     let root = PathBuf::from("/tmp/project/AGENTS.md");
@@ -741,8 +732,6 @@ fn nested_activity_root_does_not_install_an_overlapping_native_watch() -> TestRe
     Ok(())
 }
 
-/// `FSEvents` streams are always recursive, so a parent watch for a missing Harness folder
-/// would wake the process for every write under a project or Harness home.
 #[test]
 fn missing_roots_never_watch_their_existing_parent() -> TestResult {
     let temporary = tempfile::tempdir()?;
@@ -1049,8 +1038,6 @@ fn project_source_watches_are_bounded_and_leave_the_repo_instruction_files_alone
     );
 }
 
-/// An inert watcher registers nothing with the platform (under a parallel test run every native
-/// `FSEvents` registration queues on the one system daemon) but still plans the Library root.
 #[test]
 fn an_inert_watcher_registers_no_native_watch() -> TestResult {
     let library = tempfile::tempdir()?;

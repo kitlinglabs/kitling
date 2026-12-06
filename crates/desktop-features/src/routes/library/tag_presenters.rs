@@ -1,4 +1,4 @@
-//! Tags in words (docs/library-control-plan.md, Phase 3): the details' Tags row, Filters › Tag
+//! Tags in words: the details' Tags row, Filters › Tag
 //! and its chip, the sidebar's Tags, a tag's page, and the selection's Tag popover. A tag is a
 //! label across the whole Library; acting on one acts once, on what carries it now.
 
@@ -7,33 +7,21 @@ use crate::routes::usage::usage_presenters::tokens_label;
 use engine::queries::ResourceTagFilter;
 use engine::read_models::TagSummary;
 
-/// The details' fact label, and the sidebar's group.
 pub(crate) const TAGS: &str = "Tags";
-/// Filters › Tag, and the selection bar's button.
 pub(crate) const TAG: &str = "Tag";
-/// The details' Tags row while the Resource has no tag: quiet words that open the tag picker.
 pub(crate) const ADD_TAG_PROMPT: &str = "Add tag…";
-/// The accessible name of the details' way to the tag picker, and the `+` button's tooltip.
 pub(crate) const ADD_TAG_LABEL: &str = "Add tag";
-/// Filters › Tag › Untagged: the Resources carrying no tag, for tidying up.
 pub(crate) const UNTAGGED: &str = "Untagged";
-/// A tag page's More menu.
 pub(crate) const RENAME_TAG: &str = "Rename tag";
 pub(crate) const REMOVE_TAG: &str = "Remove tag";
-/// A tag page's More button.
 pub(crate) const TAG_MORE_ACTIONS: &str = "More tag actions";
-/// The Rename tag field.
 pub(crate) const TAG_NAME: &str = "Tag name";
-/// The Tag filter chip's remove button.
 pub(crate) const REMOVE_TAG_FILTER: &str = "Remove tag filter";
-/// The Tag popover's field and its button.
 pub(crate) const NEW_TAG: &str = "New tag";
 pub(crate) const ADD_TAG: &str = "Add";
-/// The Rename tag dialog's buttons.
 pub(crate) const RENAME: &str = "Rename";
 pub(crate) const CANCEL: &str = "Cancel";
 
-/// The Tag filter's chip: "Tag is review", or "Untagged".
 pub(crate) fn tag_filter_label(filter: &ResourceTagFilter) -> String {
     match filter {
         ResourceTagFilter::Tag(tag) => format!("Tag is {}", visible(tag)),
@@ -41,20 +29,16 @@ pub(crate) fn tag_filter_label(filter: &ResourceTagFilter) -> String {
     }
 }
 
-/// The Source filter's chip: "Source is rust-skills".
 pub(crate) fn source_filter_label(name: &str) -> String {
     format!("Source is {}", visible(name))
 }
 
-/// The Source filter chip's remove button.
 pub(crate) const REMOVE_SOURCE_FILTER: &str = "Remove source filter";
 
-/// A tag chip in the details opens the tag's page.
 pub(crate) fn open_tag_label(tag: &str) -> String {
     format!("Open tag {}", visible(tag))
 }
 
-/// A tag in the sidebar, for assistive technology: "review, 4 resources".
 pub(crate) fn sidebar_tag_label(tag: &TagSummary) -> String {
     format!(
         "{}, {}",
@@ -63,20 +47,14 @@ pub(crate) fn sidebar_tag_label(tag: &TagSummary) -> String {
     )
 }
 
-/// How many tags the sidebar lists before "Show N more".
 pub(crate) const SIDEBAR_TAGS_SHOWN: usize = 5;
 
-/// The sidebar's Tags group: the tags it lists, most-used first, and the row that shows the
-/// rest or folds them away again.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct SidebarTags<'a> {
     pub(crate) shown: Vec<&'a TagSummary>,
-    /// "Show 7 more" while folded, "Show fewer" once open; nothing when all fit.
     pub(crate) toggle: Option<String>,
 }
 
-/// The tags the sidebar lists: by how many Resources carry each, then by name. Folded, the
-/// first [`SIDEBAR_TAGS_SHOWN`], and the tag whose page is open (`active`) wherever it falls.
 pub(crate) fn sidebar_tags<'a>(
     tags: &'a [TagSummary],
     expanded: bool,
@@ -112,9 +90,6 @@ pub(crate) fn sidebar_tags<'a>(
     SidebarTags { shown, toggle }
 }
 
-/// Under a tag page's name: "4 resources · about 520 tokens at the start of every session",
-/// the cost in the harness where its Skills, Agents and Commands that are on cost most. Without
-/// a known cost, only the count.
 pub(crate) fn tag_page_summary(tag: &TagSummary) -> String {
     let count = resource_count_label(tag.resource_count);
     match tag.idle_tokens {
@@ -129,15 +104,11 @@ pub(crate) fn tag_page_summary(tag: &TagSummary) -> String {
 /// What a tag page offers for its Skills, Agents and Commands (Instructions are never off).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TagSwitch {
-    /// "2 of 4 are off", or "Off · costs nothing now" once all are; nothing while none is.
     pub(crate) status: Option<String>,
-    /// "Turn off these 4", "Turn off the other 2", or "Turn on these 4".
     pub(crate) action: String,
-    /// The action turns them on (every one is off).
     pub(crate) turn_on: bool,
 }
 
-/// The tag page's switch; `None` when the tag holds only Instructions.
 pub(crate) fn tag_switch(tag: &TagSummary) -> Option<TagSwitch> {
     let total = tag.switchable.len();
     let off = tag.switchable.iter().filter(|member| member.off).count();
@@ -169,7 +140,6 @@ pub(crate) fn tag_switch(tag: &TagSummary) -> Option<TagSwitch> {
     }
 }
 
-/// "these 4"; "this one" for one.
 fn these(count: usize) -> String {
     if count == 1 {
         "this one".to_owned()
@@ -178,29 +148,22 @@ fn these(count: usize) -> String {
     }
 }
 
-/// The Tag popover's heading: "Tag 3 resources".
 pub(crate) fn tag_popover_title(selected: usize) -> String {
     format!("Tag {}", resource_count_label(selected))
 }
 
-/// One tag's checkbox in the Tag popover.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TagCheck {
-    /// Every selected Resource carries it.
     pub(crate) checked: bool,
-    /// "2 of 3" while some but not all carry it (the box shows a dash).
     pub(crate) partial: Option<String>,
 }
 
 impl TagCheck {
-    /// Clicking it gives the tag to every selected Resource, unless every one has it already,
-    /// when it takes it from them all.
     pub(crate) const fn adds(&self) -> bool {
         !self.checked
     }
 }
 
-/// The checkbox of a tag `carrying` of the `selected` Resources carry.
 pub(crate) fn tag_check(carrying: usize, selected: usize) -> TagCheck {
     TagCheck {
         checked: selected > 0 && carrying >= selected,
@@ -208,7 +171,6 @@ pub(crate) fn tag_check(carrying: usize, selected: usize) -> TagCheck {
     }
 }
 
-/// The accessible name of a tag's checkbox: "code, 2 of 3", or the tag.
 pub(crate) fn tag_check_label(tag: &str, check: &TagCheck) -> String {
     check.partial.as_ref().map_or_else(
         || visible(tag),
@@ -216,7 +178,6 @@ pub(crate) fn tag_check_label(tag: &str, check: &TagCheck) -> String {
     )
 }
 
-/// Remove tag asks first: it changes every Resource carrying the tag.
 pub(crate) fn remove_tag_prompt(tag: &str, count: usize) -> (String, String) {
     (
         format!("Remove the tag {}?", visible(tag)),
@@ -227,7 +188,6 @@ pub(crate) fn remove_tag_prompt(tag: &str, count: usize) -> (String, String) {
     )
 }
 
-/// A tag change that changed nothing, and why.
 pub(crate) fn tag_change_failed(reason: &str) -> String {
     let reason = domain::trust::visible_text(reason.trim().trim_end_matches('.'));
     if reason.is_empty() {

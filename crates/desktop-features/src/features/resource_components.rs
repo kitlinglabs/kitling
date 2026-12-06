@@ -6,26 +6,20 @@ use gpui_component::{ActiveTheme as _, Icon, IconName, IconNamed};
 
 const SKILL_ICON_PATH: &str = "ui/graduation-cap.svg";
 const COMMAND_ICON_PATH: &str = "ui/command.svg";
-/// A person with a gear: a helper with a job, not a robot (DESIGN.md avoids robots).
 const AGENT_ICON_PATH: &str = "ui/user-cog.svg";
-/// Any AI harness, where no one harness's own mark applies: an app window, not a robot.
 pub(crate) const HARNESS_ICON_PATH: &str = "ui/app-window.svg";
-/// Off (Turn off, Turn on, the Off filter and fact): a power symbol.
 pub(crate) const POWER_ICON_PATH: &str = "ui/power.svg";
 
-/// The power symbol, for everything that says or changes whether a Resource is off.
 pub(crate) fn power_icon() -> Icon {
     Icon::empty().path(POWER_ICON_PATH)
 }
 
 pub(crate) const TAG_ICON_PATH: &str = "ui/tag.svg";
 
-/// The tag symbol, for tags in the sidebar, the filter chip, and a tag's page.
 pub(crate) fn tag_icon() -> Icon {
     Icon::empty().path(TAG_ICON_PATH)
 }
 
-/// The icon for each resource kind, shared by every surface that shows a resource's kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResourceKindIcon(ResourceKind);
 
@@ -45,8 +39,6 @@ impl IconNamed for ResourceKindIcon {
     }
 }
 
-/// A fixed resource-kind icon tile. No upstream equivalent: `avatar::Avatar` is for people,
-/// and `empty::EmptyMedia` is the empty-state media slot.
 pub fn kind_tile(kind: ResourceKind, selected: bool, cx: &App) -> impl gpui::IntoElement {
     div()
         .flex()

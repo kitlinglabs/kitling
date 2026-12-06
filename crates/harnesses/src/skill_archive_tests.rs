@@ -12,7 +12,6 @@ enum Entry<'a> {
     Link(&'a str, &'a str),
 }
 
-/// Writes a zip of `entries` to `<dir>/<name>`.
 fn zip_of(dir: &Path, name: &str, entries: &[Entry<'_>]) -> PathBuf {
     let path = dir.join(name);
     let file = std::fs::File::create(&path).unwrap_or_else(|error| panic!("{error}"));
@@ -33,7 +32,6 @@ fn zip_of(dir: &Path, name: &str, entries: &[Entry<'_>]) -> PathBuf {
     path
 }
 
-/// Unpacks `entries` (as `name`) with `limits` into a fresh folder.
 fn unpack_with(
     name: &str,
     entries: &[Entry<'_>],

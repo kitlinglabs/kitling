@@ -31,11 +31,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// Package folder holding each published revision's files.
 const REVISIONS_DIR: &str = "revisions";
-/// Package folder holding each followed Resource's baseline at its Pin.
 const BASELINES_DIR: &str = "baselines";
-/// Largest `state.json` of a package: it lists every revision, so it outgrows a Library's state.
 const MAX_PACKAGE_STATE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(super) const fn empty_library_snapshot() -> LibrarySnapshot {
@@ -51,7 +48,6 @@ pub(super) const fn empty_library_snapshot() -> LibrarySnapshot {
     }
 }
 
-/// One published revision in a package, with the origin history labels it by.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct PortableRevision {
@@ -60,8 +56,6 @@ pub(super) struct PortableRevision {
     pub(super) origin: Option<RevisionOrigin>,
 }
 
-/// One Resource that follows a source: its folder, its baseline at the Pin (whose files are in
-/// the package), and how it takes the source's updates.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct PortableMember {
@@ -78,8 +72,6 @@ pub(super) struct PortableMember {
     pub(super) resumed_digest: Option<BundleDigest>,
 }
 
-/// One followed source with its Pin and members. Update checks are machine-local and stay
-/// behind; the importing Library checks the source again.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct PortableSource {
@@ -89,7 +81,6 @@ pub(super) struct PortableSource {
     pub(super) members: Vec<PortableMember>,
 }
 
-/// One followed marketplace. What its catalog lists is read again after import.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct PortableMarketplace {
@@ -97,15 +88,10 @@ pub(super) struct PortableMarketplace {
     pub(super) followed_at_ms: i64,
 }
 
-/// A portable package of the current version, or a version-5 package read into it (with no
-/// history, sources, or marketplaces).
 #[derive(Clone, Debug, Default)]
 pub(super) struct PortableLibrary {
     pub(super) resources: Vec<Resource>,
-    /// Published revisions, Resource by Resource, parents before children. Empty for a
-    /// version-5 package, whose import starts each Resource's history.
     pub(super) revisions: Vec<PortableRevision>,
-    /// The head of each Resource, by Resource id.
     pub(super) heads: BTreeMap<String, RevisionId>,
     pub(super) sources: Vec<PortableSource>,
     pub(super) followed_marketplaces: Vec<PortableMarketplace>,
@@ -114,7 +100,6 @@ pub(super) struct PortableLibrary {
     pub(super) off: Vec<ResourceId>,
 }
 
-/// The version-6 wire layout. The machine-local keys of version 5 stay, always empty.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PortableLibraryWire {
@@ -131,14 +116,11 @@ struct PortableLibraryWire {
     heads: BTreeMap<String, RevisionId>,
     sources: Vec<PortableSource>,
     followed_marketplaces: Vec<PortableMarketplace>,
-    /// The Resources that are off. Absent in a package written before Off, which reads as
-    /// none off; every reader of version 6 reads it, so the version stays.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     off: Vec<ResourceId>,
 }
 
 impl PortableLibrary {
-    /// The package of `resources` with their native source links removed.
     pub(super) fn from_resources(resources: Vec<Resource>) -> Self {
         Self {
             resources: PortablePackageV5::from_resources(resources)
@@ -166,7 +148,6 @@ impl PortableLibrary {
         }
     }
 
-    /// Decodes a validated package state of version 5 or 6.
     fn decode(version: u64, state: Value) -> Result<Self, AuthoringError> {
         if version == u64::from(PORTABLE_PACKAGE_V5) {
             let package = PortablePackageV5::decode(state)?;
@@ -201,12 +182,9 @@ impl PortableLibrary {
     }
 }
 
-/// The bytes a package holds beside the current bundles, which come from the Library itself.
 #[derive(Default)]
 pub(super) struct PackageFiles {
-    /// Each revision's files, by revision.
     pub(super) revisions: Vec<(ResourceId, RevisionId, Vec<BundleContent>)>,
-    /// Each member baseline's files, by capsule id.
     pub(super) baselines: Vec<(String, Vec<BundleContent>)>,
 }
 
@@ -243,9 +221,6 @@ fn portable_state_bytes(package: &PortableLibrary) -> Result<Vec<u8>, AuthoringE
     Ok(bytes)
 }
 
-/// Loads, hydrates, and verifies the current bundles of a version-5 or version-6 package.
-///
-/// A package from a newer Kitling is refused with [`AuthoringError::PackageTooNew`].
 pub(super) fn load_portable_package(
     package_root: &Path,
 ) -> Result<PortableLibrary, AuthoringError> {
@@ -275,7 +250,6 @@ pub(super) fn load_portable_package(
     PortableLibrary::decode(version, package_state)
 }
 
-/// The package folder name of one revision: `sha256:<hex>` becomes `sha256-<hex>`.
 fn revision_folder(revision_id: &RevisionId) -> Result<String, AuthoringError> {
     if is_prefixed_sha256(revision_id.as_str()) {
         Ok(revision_id.as_str().replacen(':', "-", 1))
@@ -322,7 +296,6 @@ fn read_manifest_files(
         .collect()
 }
 
-/// Reads and verifies one revision's files from a package.
 pub(super) fn read_package_revision(
     package_root: &Path,
     revision: &ResourceRevision,
@@ -336,7 +309,6 @@ pub(super) fn read_package_revision(
     read_manifest_files(&root, &revision.files, Some(&revision.bundle_digest))
 }
 
-/// Reads and verifies one member's baseline files from a package.
 pub(super) fn read_package_baseline(
     package_root: &Path,
     capsule_id: &str,

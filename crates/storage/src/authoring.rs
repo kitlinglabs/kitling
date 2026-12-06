@@ -57,14 +57,9 @@ use self::validation::{
 const LOCK_FILE: &str = ".kitling-library.lock";
 const OPERATION_ADMISSION_FILE: &str = ".kitling-operations.lock";
 const JOURNAL_FILE: &str = ".kitling-authoring-transaction.json";
-/// Library directory holding upstream baseline capsules (named for the native capsules older
-/// builds kept there).
 pub(crate) const NATIVE_CAPSULES_DIR: &str = "native-capsules";
-/// Library directory holding one directory per Resource.
 pub(crate) const RESOURCES_DIR: &str = "resources";
-/// A Resource directory's current canonical bundle.
 pub(crate) const CANONICAL_DIR: &str = "canonical";
-/// Where a transaction keeps the previous canonical bundle until the authority commits.
 const CANONICAL_BACKUP_DIR: &str = ".canonical.kitling-authoring-backup";
 const NATIVE_CAPSULE_MANIFEST: &str = "manifest.json";
 const NATIVE_CAPSULE_FILES_DIR: &str = "files";
@@ -81,19 +76,14 @@ pub fn project_paths_equivalent(left: &Path, right: &Path) -> bool {
         }
 }
 
-/// Supplies identifiers to authoring workflows.
 pub trait IdGenerator {
-    /// Returns a new opaque identifier.
     fn next_id(&self) -> String;
 }
 
-/// Supplies timestamps to authoring workflows.
 pub trait Clock {
-    /// Returns an ISO-8601 timestamp.
     fn now(&self) -> String;
 }
 
-/// Production identifier and clock implementation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemDependencies;
 
@@ -109,7 +99,6 @@ impl Clock for SystemDependencies {
     }
 }
 
-/// A bounded file copied from a validated native discovery candidate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdoptedResourceFile {
     pub relative_path: String,
@@ -118,16 +107,12 @@ pub struct AdoptedResourceFile {
     pub media_type: String,
 }
 
-/// Where a copy recorded as a revision (`ResourceAuthoring::record_copy_revision`) came from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CopyOrigin {
-    /// A copy Kitling adopted from or tracks: "Changed in <harness>".
     Adopted,
-    /// Kitling's own delivered copy, edited in its harness: "Edited in <harness>".
     EditedInHarness,
 }
 
-/// The explicit input to the safe native-to-canonical adoption workflow.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdoptedResourceInput {
     pub name: String,
@@ -139,15 +124,11 @@ pub struct AdoptedResourceInput {
     pub entrypoint_path: String,
     pub files: Vec<AdoptedResourceFile>,
     pub sources: Vec<NativeSourceRef>,
-    /// Existing resource selected by reconciliation for source linking.
-    /// Automatic adoption preserves its canonical bundle and advances observed source baselines.
     pub linked_resource_id: Option<String>,
     /// Set for a Skill whose every copy lies in Kitling's own plugin folder of this Harness:
     /// the copy may be a Command Kitling delivered there as a skill, which joins that Command
     /// (see [`CommandCopyEquivalence`]) instead of becoming a Skill.
     pub delivered_command_harness: Option<domain::harness::HarnessId>,
-    /// What the copy's own files state about the Resource. Of copies of one name adopted
-    /// together, the fullest becomes the Resource's version.
     pub declared: domain::discovery::DeclaredMetadata,
 }
 
@@ -171,14 +152,12 @@ struct StagedFileKey {
     executable: bool,
 }
 
-/// Canonical and target identity captured before applying a harness plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstallationPrecondition {
     pub expected_bundle_digest: String,
     pub expected_target_root: String,
 }
 
-/// Failures produced by canonical resource authoring.
 #[derive(Debug, Error)]
 pub enum AuthoringError {
     #[error(transparent)]
@@ -189,13 +168,11 @@ pub enum AuthoringError {
     NotFound(#[from] NotFoundError),
     #[error(transparent)]
     Conflict(#[from] ConflictError),
-    /// Another Resource of the same kind already has the name's slug.
     #[error(transparent)]
     NameTaken(#[from] Box<domain::resource::ResourceNameTaken>),
     /// Kept as a distinct source (not transparent) so transports can find the typed reason.
     #[error("revision restore was rejected: {0}")]
     Restore(#[from] RestoreRevisionError),
-    /// The Library already has a source of this kind; nothing was installed.
     #[error(transparent)]
     SourceAlreadyAdded(#[from] domain::upstream::SourceAlreadyAdded),
     #[error("library is locked by another writer: {path}")]
@@ -221,12 +198,10 @@ pub enum AuthoringError {
     },
     #[error("unsupported or unsafe portable schema: {0}")]
     PortableSchema(String),
-    /// The Library file was made by a newer Kitling than this one.
     #[error(
         "This Library file was made by a newer version of Kitling. Update Kitling, then import it again."
     )]
     PackageTooNew { version: u64 },
-    /// Import Library goes only into a Library without Resources or sources.
     #[error("This Library already has skills. Import into a new Library.")]
     LibraryNotEmpty,
     #[error("could not encode capsule manifest {path}: {source}")]
@@ -265,15 +240,11 @@ pub type CopyEquivalence = fn(&str, &[(&str, &[u8])], &[(&str, &[u8])]) -> bool;
 pub type CommandCopyEquivalence =
     fn(&Resource, domain::harness::HarnessId, domain::resource::Scope, &[(&str, &[u8])]) -> bool;
 
-/// Typed create/update/import service backed by the current library.
 #[derive(Clone, Debug)]
 pub struct ResourceAuthoring<I = SystemDependencies, C = SystemDependencies> {
     ids: I,
     clock: C,
-    /// Without it, every adopted copy that differs from the Library is the user's own.
     copy_equivalence: Option<CopyEquivalence>,
-    /// Without it, a Command Kitling delivered as a skill is adopted as a Skill, and a Command's
-    /// copy in another Harness's format that differs from the Library is the user's own.
     command_copy_equivalence: Option<CommandCopyEquivalence>,
 }
 
@@ -291,24 +262,16 @@ impl Default for ResourceAuthoring {
 /// installation receipts, approvals, Project trust, usage, eval runs, update checks, native
 /// source links, and `SQLite` metadata are left out. The destination is created atomically and
 /// must not exist.
-///
-/// # Errors
-///
-/// Returns a typed lock, validation, canonical-verification, filesystem, or serialization error.
 pub fn export_portable_package(data_root: &Path, destination: &Path) -> Result<(), AuthoringError> {
     let mut session = LibraryWriteSession::acquire(data_root)?;
     reject_package_overlap(data_root, destination)?;
     library_transfer::export(&mut session, destination)
 }
 
-/// What an import brought into the Library.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LibraryImport {
-    /// Resources imported.
     pub resources: usize,
-    /// Sources their Resources follow, at the Pins they had.
     pub sources: usize,
-    /// Marketplaces followed.
     pub marketplaces: usize,
 }
 
@@ -319,12 +282,6 @@ pub struct LibraryImport {
 /// is written, and the whole import commits in one authoring transaction. A version-5 package
 /// carries no history or sources: each Resource starts its history here. A package from a newer
 /// Kitling is refused.
-///
-/// # Errors
-///
-/// Returns [`AuthoringError::LibraryNotEmpty`] for a Library that has Resources or sources,
-/// [`AuthoringError::PackageTooNew`] for a newer package, and a typed validation,
-/// canonical-verification, filesystem, or serialization error for a damaged one.
 pub fn import_portable_package(
     data_root: &Path,
     package_root: &Path,
@@ -337,10 +294,6 @@ pub fn import_portable_package(
 /// The target bytes must already have been committed by the harness workflow. This function
 /// serializes metadata writers with resource authoring, re-reads the current library under the
 /// shared advisory lock, and atomically publishes the authoritative `SQLite` metadata.
-///
-/// # Errors
-///
-/// Returns a typed lock, validation, not-found, conflict, recovery, or persistence failure.
 pub fn record_installation(
     data_root: &Path,
     installation: InstallationReceipt,
@@ -353,10 +306,6 @@ pub fn record_installation(
 /// Removes a completed tracked-installation receipt from canonical library metadata.
 ///
 /// The harness artifact must already have been safely removed by the harness workflow.
-///
-/// # Errors
-///
-/// Returns a typed lock, not-found, recovery, or persistence failure.
 pub fn record_installation_removal(
     data_root: &Path,
     expected: &InstallationReceipt,
@@ -421,7 +370,6 @@ enum Checkpoint {
     BundleSwapped,
     RevisionsPinned,
     AuthorityCommitted,
-    /// Inside recovery, before it cleans up after a committed authority.
     FinalizingCommitted,
 }
 
@@ -460,8 +408,7 @@ struct TransactionJournal {
 }
 
 struct LibraryLock {
-    _file: File,
-    /// The lock file's `(device, inode)`, registered while this process holds it.
+    file: Option<File>,
     identity: (u64, u64),
     span: tracing::Span,
     acquired_at: std::time::Instant,
@@ -482,8 +429,6 @@ pub struct OperationAdmission {
 /// not await while this session is alive.
 pub struct LibraryWriteSession {
     data_root: PathBuf,
-    /// The authoritative store, opened on first use and reused by every step of the session's
-    /// writes. Declared before the lock so the connection closes before the lock is released.
     store: Option<crate::library_store::LibraryStore>,
     _lock: LibraryLock,
 }

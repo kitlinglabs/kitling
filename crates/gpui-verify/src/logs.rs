@@ -10,18 +10,12 @@ use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::prelude::*;
 
-/// Warnings and errors logged since the last [`LogCapture::take`].
 #[derive(Clone, Debug, Default)]
 pub struct LogCapture {
     lines: Arc<Mutex<Vec<String>>>,
 }
 
 impl LogCapture {
-    /// Installs the capture as the global subscriber.
-    ///
-    /// # Errors
-    ///
-    /// Fails when another global subscriber is already installed.
     pub fn install() -> Result<Self, tracing::subscriber::SetGlobalDefaultError> {
         let capture = Self::default();
         tracing::subscriber::set_global_default(
@@ -30,7 +24,6 @@ impl LogCapture {
         Ok(capture)
     }
 
-    /// Drains what was captured.
     pub fn take(&self) -> Vec<String> {
         std::mem::take(&mut *self.lines.lock().unwrap_or_else(PoisonError::into_inner))
     }

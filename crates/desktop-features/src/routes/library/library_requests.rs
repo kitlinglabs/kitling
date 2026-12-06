@@ -19,49 +19,29 @@ use engine::install_preview::{WaitingApprovals, WaitingResource};
 use gpui::{App, Context, EventEmitter, Task};
 use std::collections::HashSet;
 
-/// How many times a failed request read is tried again before waiting for the next change.
 const PROPOSAL_READ_RETRIES: u32 = 5;
-/// The first retry's delay; each later one doubles it (100 ms to 1.6 s).
 const PROPOSAL_READ_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// One answer in flight, or one that changed nothing: by Resource for permissions left waiting,
-/// by request id for everything else.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum RequestKey {
-    /// The permissions waiting on one Resource's files.
     Files(ResourceId),
-    /// One stored request.
     Request(String),
 }
 
-/// Raised when a request that is not about a Resource (a proposed source, a command-line trust
-/// request) is first seen, so the window can announce it once.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RequestArrived(pub(crate) ContentProposal);
 
-/// Raised when an approval link the app was asked to open has been read against the Library:
-/// where its decision is made, or that nothing waits.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ApprovalLinkResolved(pub(crate) ApprovalPlace);
 
-/// Raised when an approval link names a permissions request this window saw, which has since
-/// been answered: the Resource it was about.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ApprovalLinkDecided(pub(crate) ResourceId);
 
-/// What waits for the user in one Library.
 #[derive(Default)]
 pub(crate) struct LibraryRequests {
-    /// The Library watched, for reading what waits again.
     library: Option<LibraryId>,
-    /// Resources whose files hold permissions neither allowed nor declined.
     waiting: Vec<WaitingResource>,
-    /// Requests waiting for a yes: tools an agent asked for, proposed sources, and command-line
-    /// trust requests. Prompt and Context proposals from before agents applied their changes are
-    /// left out: nothing answers them any more.
     requests: Vec<ContentProposal>,
-    /// The Resources that `waiting` or a permissions request in `requests` names, rebuilt with
-    /// them, so each Library row's "Wants more tools" is one lookup.
     wanting_more_tools: HashSet<ResourceId>,
     answering: Vec<RequestKey>,
     failed: Vec<RequestKey>,
@@ -69,12 +49,8 @@ pub(crate) struct LibraryRequests {
     announced: HashSet<String>,
     waiting_task: Option<Task<()>>,
     watch_task: Option<Task<()>>,
-    /// An approval link to read once a Library is watched (a link can open the app before its
-    /// Library is), and the read of the newest one.
     pending_link: Option<ApprovalLink>,
     link_task: Option<Task<()>>,
-    /// The Resource each permissions request this window saw was about, kept once it is
-    /// answered, so a link to it can still open its Resource.
     seen_permissions: std::collections::HashMap<String, ResourceId>,
 }
 
@@ -82,7 +58,6 @@ impl EventEmitter<RequestArrived> for LibraryRequests {}
 impl EventEmitter<ApprovalLinkResolved> for LibraryRequests {}
 impl EventEmitter<ApprovalLinkDecided> for LibraryRequests {}
 
-/// Whether `proposal` is one of the requests this model keeps.
 const fn kept(proposal: &ContentProposal) -> bool {
     matches!(
         proposal.change,
@@ -91,7 +66,6 @@ const fn kept(proposal: &ContentProposal) -> bool {
 }
 
 impl LibraryRequests {
-    /// The tools an agent's change to `resource_id` asked for, when a request waits.
     pub(crate) fn permission_request(&self, resource_id: &ResourceId) -> Option<&ContentProposal> {
         self.requests.iter().find(|proposal| {
             matches!(proposal.change, ProposedChange::Permissions(_))
@@ -99,19 +73,16 @@ impl LibraryRequests {
         })
     }
 
-    /// The permissions waiting on `resource_id`'s files, when any do.
     pub(crate) fn waiting_files(&self, resource_id: &ResourceId) -> Option<&WaitingResource> {
         self.waiting
             .iter()
             .find(|resource| resource.resource_id == *resource_id)
     }
 
-    /// Whether `resource_id` waits for a yes on more tools: its row's "Wants more tools".
     pub(crate) fn wants_more_tools(&self, resource_id: &ResourceId) -> bool {
         self.wanting_more_tools.contains(resource_id)
     }
 
-    /// Rebuilds [`Self::wants_more_tools`]'s set from `requests` and `waiting`.
     fn index_wanting_more_tools(&mut self) {
         let requested = self.requests.iter().filter_map(|proposal| {
             matches!(proposal.change, ProposedChange::Permissions(_))
@@ -127,37 +98,31 @@ impl LibraryRequests {
         self.wanting_more_tools = requested.chain(waiting).collect();
     }
 
-    /// Whether any Resource's permissions wait, for tests.
     #[cfg(test)]
     pub(crate) const fn has_waiting_files(&self) -> bool {
         !self.waiting.is_empty()
     }
 
-    /// Proposed sources, oldest first.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &ContentProposal> {
         self.requests
             .iter()
             .filter(|proposal| matches!(proposal.change, ProposedChange::Source(_)))
     }
 
-    /// Command-line trust requests, oldest first.
     pub(crate) fn trust_requests(&self) -> impl Iterator<Item = &ContentProposal> {
         self.requests
             .iter()
             .filter(|proposal| matches!(proposal.change, ProposedChange::Trust(_)))
     }
 
-    /// Whether the answer `key` names is in flight.
     pub(crate) fn is_answering(&self, key: &RequestKey) -> bool {
         self.answering.contains(key)
     }
 
-    /// Whether the last answer `key` names changed nothing.
     pub(crate) fn answer_failed(&self, key: &RequestKey) -> bool {
         self.failed.contains(key)
     }
 
-    /// Marks the answer `key` names in flight: its buttons wait.
     pub(crate) fn begin_answer(&mut self, key: RequestKey, cx: &mut Context<Self>) {
         self.failed.retain(|failed| *failed != key);
         if !self.answering.contains(&key) {
@@ -166,8 +131,6 @@ impl LibraryRequests {
         cx.notify();
     }
 
-    /// Ends the answer `key` names; `failed` says it changed nothing. What waits is read again,
-    /// so an answered request goes.
     pub(crate) fn finish_answer(&mut self, key: RequestKey, failed: bool, cx: &mut Context<Self>) {
         self.answering.retain(|answering| *answering != key);
         if failed && !self.failed.contains(&key) {
@@ -182,8 +145,6 @@ impl LibraryRequests {
         }
     }
 
-    /// Reads which Resources' permissions wait again, after the Library changed. The newest
-    /// read wins.
     pub(crate) fn refresh_waiting(&mut self, cx: &mut Context<Self>) {
         let Some(library) = self.library.clone() else {
             return;
@@ -221,7 +182,6 @@ impl LibraryRequests {
         cx.notify();
     }
 
-    /// Lists `waiting` as the Library's Resources whose permissions wait, for view tests.
     #[cfg(test)]
     pub(crate) fn receive_test_waiting(
         &mut self,
@@ -266,7 +226,6 @@ impl LibraryRequests {
         cx.notify();
     }
 
-    /// Lists `proposals` as the Library's requests, for view tests.
     #[cfg(test)]
     pub(crate) fn receive_test_proposals(
         &mut self,
@@ -313,8 +272,6 @@ impl LibraryRequests {
         }));
     }
 
-    /// Keeps the requests current for `library`: read now, then after every change the CLI host
-    /// or this app reports.
     pub(crate) fn watch(&mut self, library: LibraryId, cx: &mut Context<Self>) {
         self.requests.clear();
         self.watch_task = None;

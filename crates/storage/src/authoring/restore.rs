@@ -31,12 +31,6 @@ where
     /// [`RevisionOrigin::Restored`] origin. Installs and receipts therefore see
     /// the restore exactly like an editor save. A Resource that follows a source has its
     /// updates paused in the same transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`RestoreRevisionError`] when the head moved, the revision is unknown, belongs
-    /// to another Resource, has no local content, is already the head, or a draft is unsaved;
-    /// otherwise a typed lock, recovery, validation, or persistence error.
     pub fn restore_revision(
         &self,
         data_root: &Path,
@@ -142,7 +136,6 @@ where
     }
 }
 
-/// A revision that passed every restore precondition, with its verified file bytes.
 type RestorableRevision = (ResourceRevision, Vec<(ResourceFile, Vec<u8>)>);
 
 /// Checks every restore precondition and reads the revision's verified bytes.

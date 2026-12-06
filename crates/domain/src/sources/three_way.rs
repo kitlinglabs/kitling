@@ -29,7 +29,6 @@ string_enum!(FileAspect {
     Mode => "mode",
 });
 
-/// The three file lists of one comparison.
 #[derive(Clone, Copy, Debug)]
 pub struct ThreeWayFiles<'a> {
     pub baseline: &'a [ResourceFile],
@@ -37,7 +36,6 @@ pub struct ThreeWayFiles<'a> {
     pub observed: &'a [ResourceFile],
 }
 
-/// Selects the canonical or the observed side of one plan row.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum FileChoice {
     #[serde(rename = "canonical")]
@@ -46,7 +44,6 @@ pub enum FileChoice {
     Observed,
 }
 
-/// One explicit decision for one plan row.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDecision {
@@ -55,14 +52,12 @@ pub struct FileDecision {
     pub choice: FileChoice,
 }
 
-/// One changed aspect of one path in a three-way plan.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreeWayChange {
     pub relative_path: String,
     pub aspect: FileAspect,
     pub classification: ThreeWayClassification,
-    /// The side a review prefills: the side that changed, or none when both did.
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub default_choice: Option<FileChoice>,
     #[serde(deserialize_with = "deserialize_required_nullable")]
@@ -80,8 +75,6 @@ pub struct ThreeWayChange {
 }
 
 impl ThreeWayChange {
-    /// Whether the incoming (observed or upstream) side changed this row: only it did, or both
-    /// sides did.
     #[must_use]
     pub const fn changed_upstream(&self) -> bool {
         matches!(
@@ -102,7 +95,6 @@ pub struct ThreeWayPlan {
     pub changes: Vec<ThreeWayChange>,
 }
 
-/// How rows without an explicit decision are resolved.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UndecidedRows {
     /// A row without a decision takes its default side; a both-sides row must be decided.
@@ -111,7 +103,6 @@ pub enum UndecidedRows {
     Refuse,
 }
 
-/// Invalid per-file decisions for a three-way plan.
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum FileDecisionError {
     #[error("decision path is unsafe: {0}")]
@@ -126,7 +117,6 @@ pub enum FileDecisionError {
     AmbiguousPath(String),
 }
 
-/// One side's entry for a path.
 #[derive(Clone, Copy)]
 enum SideEntry<'a> {
     Missing,
@@ -156,7 +146,6 @@ impl<'a> SideEntry<'a> {
         }
     }
 
-    /// Whether two entries hold the same file identity (or are both absent).
     fn matches(self, other: Self) -> bool {
         match (self, other) {
             (Self::Missing, Self::Missing) => true,
@@ -166,7 +155,6 @@ impl<'a> SideEntry<'a> {
     }
 }
 
-/// Indexes one file list by path; a repeated path becomes [`SideEntry::Duplicate`].
 fn index_files(files: &[ResourceFile]) -> HashMap<&str, SideEntry<'_>> {
     let mut index = HashMap::with_capacity(files.len());
     for file in files {
@@ -182,7 +170,6 @@ fn index_files(files: &[ResourceFile]) -> HashMap<&str, SideEntry<'_>> {
     index
 }
 
-/// Looks up one path, treating an absent path as [`SideEntry::Missing`].
 fn side_entry<'a>(index: &HashMap<&str, SideEntry<'a>>, path: &str) -> SideEntry<'a> {
     index.get(path).copied().unwrap_or(SideEntry::Missing)
 }
@@ -284,7 +271,6 @@ const fn classify(canonical_changed: bool, observed_changed: bool) -> ThreeWayCl
     }
 }
 
-/// Classifies each aspect of one path, returning `(aspect, classification)` for changed ones.
 fn classify_path(entries: [SideEntry<'_>; 3]) -> Vec<(FileAspect, ThreeWayClassification)> {
     let [baseline, canonical, observed] = entries;
     if entries
@@ -338,11 +324,6 @@ pub fn plan_three_way(files: ThreeWayFiles<'_>) -> ThreeWayPlan {
 /// on both sides must always be decided. Unchanged paths keep the canonical file. For a path
 /// present on all three sides, the content and mode rows are decided independently, so one
 /// side's bytes can carry the other side's executable bit. The result is sorted by path.
-///
-/// # Errors
-///
-/// Returns a typed error for an unsafe, unknown, or repeated decision, an undecided row that
-/// needs a decision, or a chosen side that lists the path more than once.
 pub fn resolve_three_way(
     files: ThreeWayFiles<'_>,
     decisions: &[FileDecision],

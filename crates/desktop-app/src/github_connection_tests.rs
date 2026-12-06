@@ -6,7 +6,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// An in-memory Keychain item.
 #[derive(Default)]
 pub struct MemoryStore {
     value: Mutex<Option<String>>,
@@ -48,8 +47,6 @@ impl CredentialStore for MemoryStore {
     }
 }
 
-/// GitHub, scripted: polls answer in order (then stay pending), and every other call answers
-/// what its field holds.
 pub struct FakeGitHub {
     pub(crate) device_code: Result<DeviceAuthorization, GitHubError>,
     pub(crate) polls: Mutex<VecDeque<Result<TokenPoll, GitHubError>>>,
@@ -58,7 +55,6 @@ pub struct FakeGitHub {
     pub(crate) login: Result<String, GitHubError>,
     pub(crate) organizations: Result<Vec<String>, GitHubError>,
     pub(crate) repositories: Vec<OrganizationRepository>,
-    /// The access token each API call was made with.
     pub(crate) used: Mutex<Vec<String>>,
 }
 

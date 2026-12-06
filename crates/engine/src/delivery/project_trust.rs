@@ -59,7 +59,6 @@ pub fn withholding_projects<'a>(
         .collect()
 }
 
-/// Whether delivery must skip `resource` given all of its current `scripts`.
 #[cfg(test)]
 fn withholds_delivery(
     resource: &Resource,
@@ -78,52 +77,34 @@ pub fn may_install(withheld: bool, actor: &Actor) -> bool {
     !withheld || actor == &Actor::app()
 }
 
-/// One Project Resource as storage read it for review.
 #[derive(Clone, Debug)]
 pub struct ProjectResourceReview {
-    /// The Resource's metadata.
     pub resource: Resource,
-    /// Its script files, or `None` when its files could not be read.
     pub scripts: Option<Vec<ReviewedFile>>,
-    /// Display labels of those scripts, such as `deploy/scripts/run.sh`.
     pub script_labels: Vec<String>,
-    /// How many capability fields its entrypoint declares.
     pub capability_fields: usize,
 }
 
-/// What a Project's harness folders hold, for the user to review before trusting it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectTrustSummary {
-    /// The Project reviewed.
     pub project_id: String,
-    /// The Project's display name.
     pub project_name: String,
-    /// Whether the user trusted the Project on this machine.
     pub trusted: bool,
-    /// Whether anything from the Project is withheld until the user trusts it.
     pub needs_trust: bool,
-    /// Adopted Skills, Agents, Commands, and Instructions from the Project's harness folders.
     pub skills: usize,
     pub agents: usize,
     pub commands: usize,
     pub instructions: usize,
-    /// Every Resource reviewed, with its bundle digest: a trust grant is refused if any changed.
     pub resources: Vec<ReviewedResource>,
-    /// Every script in those Resources: what trusting the Project records as reviewed.
     pub scripts: Vec<ReviewedFile>,
-    /// Display labels of `scripts`, in the same order.
     pub script_labels: Vec<String>,
     /// Scripts not reviewed at the last trust; every one when the Project was never trusted.
     pub new_scripts: usize,
-    /// Frontmatter fields that widen what an agent may do (`allowed-tools`, `hooks`, …).
     pub capability_fields: usize,
-    /// Project Resources whose files could not be read. They stay withheld, and a grant is
-    /// refused while any remain.
     pub unreadable: usize,
 }
 
 impl ProjectTrustSummary {
-    /// Summarises `reviews` (the Resources adopted from `project`) against its trust record.
     #[must_use]
     pub fn build(
         project: &Project,
@@ -170,7 +151,6 @@ impl ProjectTrustSummary {
         summary
     }
 
-    /// How many Resources the Project's harness folders hold.
     #[must_use]
     pub const fn resource_count(&self) -> usize {
         self.skills + self.agents + self.commands + self.instructions

@@ -196,8 +196,6 @@ fn the_sweep_fails_a_row_that_never_started() -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-/// The read model lists operations that started and have not finished, with who started them;
-/// finished and recovery-required ones are not running.
 #[test]
 fn the_read_model_lists_running_operations_with_their_actor()
 -> Result<(), Box<dyn std::error::Error>> {

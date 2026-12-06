@@ -1,7 +1,5 @@
 use super::*;
 
-/// "Added" and "Copied" are read as words; the check beside them is an icon, not a glyph in
-/// the name.
 #[test]
 fn done_states_are_words_without_glyphs() {
     assert_eq!(ADDED, "Added");
@@ -35,8 +33,6 @@ fn discover_copy_never_vouches_for_a_pick() {
     }
 }
 
-/// Reasons read as sentences ("From an npm package"), and a name claiming to be official is
-/// flagged with the glossary's word.
 #[test]
 fn reasons_read_as_sentences() {
     assert_eq!(from_source("npm package"), "From an npm package");
@@ -65,8 +61,6 @@ fn reasons_read_as_sentences() {
     );
 }
 
-/// Show more says how many one press reveals and how many are left, not "6 more of 8"; a page
-/// fills whole rows of the grid at three, two or one columns.
 #[test]
 fn show_more_says_how_many_are_left() {
     use super::super::discover_picks::MAX_CARDS;
@@ -77,8 +71,6 @@ fn show_more_says_how_many_are_left() {
     assert_eq!(show_more_page_label(30, 21), "Show 21 more · 30 left");
 }
 
-/// Search copy stays short (at most eight words a line), and a repository's details carry
-/// its dates and licence.
 #[test]
 fn search_copy_is_short_and_repositories_show_their_dates() {
     let words = NO_MATCHES.split_whitespace().count();
@@ -107,8 +99,6 @@ fn entry(json: &str) -> CatalogPlugin {
         .unwrap_or_else(|| panic!("a plugin"))
 }
 
-/// Fit comes only from what the entry says: nothing declared is no line, declared parts are
-/// named in running text, a package source needs its harness, and a refused one says why.
 #[test]
 fn fit_says_only_what_is_known() {
     let claude = parts_marketplace(HarnessId::ClaudeCode, None);
@@ -196,8 +186,6 @@ fn team(plugin: &str) -> TeamPlugin {
     }
 }
 
-/// A team plugin is offered to every active harness but Claude Code, whose committed settings
-/// enable it; none is offered to a person with Claude Code alone.
 #[test]
 fn team_offers_cover_the_other_active_harnesses() {
     let active = [
@@ -220,8 +208,6 @@ fn team_offers_cover_the_other_active_harnesses() {
     );
 }
 
-/// A search announces its count; an imitated owner is a Lookalike whose reason names the
-/// owner.
 #[test]
 fn counts_and_owner_flags_read_plainly() {
     assert_eq!(results_count(3), "3 results");

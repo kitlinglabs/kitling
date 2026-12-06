@@ -18,12 +18,10 @@ fn fixture() -> Seed {
     Seed::Fixture(LIBRARY_FIXTURE.to_owned())
 }
 
-/// Every overview read answers `answer`.
 const fn overview_fault(answer: FaultAnswer) -> ReadFault {
     ReadFault::new(OperationKind::ReadUsageOverview, answer)
 }
 
-/// The node with element id `id`.
 fn by_id(id: &str) -> Query {
     Query {
         id: Some(id.to_owned()),
@@ -31,8 +29,6 @@ fn by_id(id: &str) -> Query {
     }
 }
 
-/// The page's content: what the fixture's overview shows once it is read. No harness reports
-/// usage there, so the section shows what each item costs, not what to trim.
 fn content() -> Query {
     Query::role(RoleName::Heading).named(crate::routes::usage::usage_presenters::COST_HEADING)
 }
@@ -46,17 +42,14 @@ fn load_error() -> Query {
     by_id("usage-error")
 }
 
-/// The no-Library empty state, the page's only one.
 fn empty_state() -> Query {
     by_id("usage-empty-state")
 }
 
-/// Refresh Status (⇧⌘R): the Library reads its status again, and the page shown reads with it.
 fn refresh_status() -> Act {
     Act::keys("cmd-shift-r")
 }
 
-/// The Usage route's loading, error, and busy states.
 fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // A read that never answers: the skeleton, announced once, and nothing else.
@@ -107,7 +100,6 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// Too early to tell says why as a short list, a line a reason, not one long sentence.
 fn too_early_reasons() -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(
         ScenarioRoute::Usage,
@@ -123,8 +115,6 @@ fn too_early_reasons() -> Result<Scenario, InvalidScenarioId> {
     )))
 }
 
-/// The Usage route's scenarios, and the Library rows' usage meter, which shows the same
-/// evidence.
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let mut overview = Scenario::new(ScenarioRoute::Usage, "overview", fixture())?
         .expect(Expectation::Present(
@@ -237,7 +227,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(scenarios)
 }
 
-/// Delete pressed in the bulk sheet, its write held: both rows leave the page at once.
 fn pending_delete() -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(
         ScenarioRoute::Usage,
@@ -264,8 +253,6 @@ fn pending_delete() -> Result<Scenario, InvalidScenarioId> {
     )))
 }
 
-/// Library rows draw no usage meter while no harness reports usage: an empty meter would say
-/// nothing. The meter only shows under an activity order, so the scenario switches to one.
 fn usage_meter_unreported() -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(
         ScenarioRoute::Resources,

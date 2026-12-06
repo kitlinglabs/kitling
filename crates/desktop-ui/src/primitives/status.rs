@@ -26,8 +26,6 @@ pub fn announce(status_id: impl Into<ElementId>, text: impl Into<SharedString>) 
         .overflow_hidden()
 }
 
-/// One line of text read as a label: it has an id and a `Role::Label` named by its text, so a
-/// screen reader reaches it (an element with no role has no accessibility node).
 pub fn text_line(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -41,8 +39,6 @@ pub fn text_line(
         .child(text)
 }
 
-/// One muted line of text: a secondary fact or a quiet status beside the controls it explains.
-/// A `Role::Label` named by its text; a line that is itself a status or alert takes that role.
 pub fn muted_line(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -62,7 +58,6 @@ pub enum Tone {
 }
 
 impl Tone {
-    /// The icon a status line in this tone shows: a check, a warning triangle, or an info mark.
     #[must_use]
     pub const fn icon(self) -> IconName {
         match self {
@@ -94,7 +89,6 @@ impl Tone {
     }
 }
 
-/// A status line: a small tone-colored icon and label, announced by its label.
 pub fn status_line(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -106,8 +100,6 @@ pub fn status_line(
     line(id, label.clone(), label, tone, icon.into().size_3(), cx)
 }
 
-/// A status line for work in flight: an animated spinner and a muted label, announced by its
-/// label.
 pub fn busy_line(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -124,8 +116,6 @@ pub fn busy_line(
     )
 }
 
-/// A busy line whose shown words move on while it goes ("Drafting · 0:24") under a steady
-/// `label`: the live region announces `label` once, not every time the shown words change.
 pub fn ticking_busy_line(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -142,8 +132,6 @@ pub fn ticking_busy_line(
     )
 }
 
-/// A status line with no mark, for a status that is neither good nor bad news ("First run"):
-/// its words sit flush with the text around them, announced by its label.
 pub fn plain_status_line(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -164,8 +152,6 @@ pub fn plain_status_line(
         .child(label)
 }
 
-/// A status line announced by `label`, showing `shown` (the same words, except on a line whose
-/// shown words tick).
 fn line(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -192,7 +178,6 @@ fn line(
         )
 }
 
-/// A status pill, read as a label with the row it sits in.
 pub fn badge(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -202,7 +187,6 @@ pub fn badge(
     pill(id, label.clone(), tag(tone).child(label))
 }
 
-/// A status pill led by `icon` ("Added" with a check): the icon is drawn, the label is read.
 pub fn icon_badge(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -217,8 +201,6 @@ pub fn icon_badge(
     )
 }
 
-/// `tag` inside an observed `Role::Label` named `label`. The wrapper is a non-growing row, so
-/// it is exactly the pill's size and sits where the pill did.
 fn pill(
     id: impl Into<ElementId>,
     label: SharedString,

@@ -42,7 +42,6 @@ fn the_usage_meter_needs_reported_usage() {
     );
 }
 
-/// Beside the meter, a short count says what it measures; nothing used, no count.
 #[test]
 fn the_usage_meter_carries_a_short_count() {
     assert_eq!(super::resource_usage_caption(0), None);
@@ -186,8 +185,6 @@ fn row_labels_carry_the_badge_and_one_line_description() {
     );
 }
 
-/// An Off row says so in words: "Off" leads its description, and its accessible name ends in
-/// it, so neither sight nor a screen reader depends on the dimmed icon.
 #[test]
 fn an_off_row_leads_its_description_with_off() {
     use engine::{
@@ -235,8 +232,6 @@ fn an_off_row_leads_its_description_with_off() {
     );
 }
 
-/// An edit taken in from a harness reads as a plain fact before the description and is included
-/// in the accessible name in words.
 #[test]
 fn an_edited_row_says_where_it_was_edited() {
     use engine::{
@@ -406,8 +401,6 @@ fn rows_whose_every_copy_is_gone_are_installed_nowhere_in_the_library_lens() {
     );
 }
 
-/// A Skill an enabled plugin loads is available in that harness though Kitling keeps no
-/// copy, so its row does not say "Not installed anywhere".
 #[test]
 fn a_plugin_only_resource_is_not_installed_nowhere() {
     let row = engine::read_models::ResourceListEntry {
@@ -435,8 +428,6 @@ fn a_plugin_only_resource_is_not_installed_nowhere() {
     ));
 }
 
-/// The selection bar names the count, offers Select all while a shown row is out, and labels
-/// Delete with the kind's noun ("resources" when kinds mix).
 #[test]
 fn the_selection_bar_counts_and_names_the_kind() {
     use super::{SelectionBarLabels, selection_bar_labels};
@@ -474,9 +465,6 @@ fn the_selection_bar_counts_and_names_the_kind() {
     );
 }
 
-/// Turn off acts on the selected Skills, Agents and Commands only: it counts them when an
-/// Instruction is among the selection, goes when only Instructions are, and reads Turn on
-/// once every one it acts on is off.
 #[test]
 fn the_selection_bar_turns_off_all_but_instructions() {
     use super::selection_bar_labels;

@@ -41,7 +41,6 @@ impl SupervisorHandle {
         enqueued
     }
 
-    /// Reads the Library's shared query store, if it is registered.
     pub(super) fn with_queries<T>(
         &self,
         library: &LibraryId,
@@ -54,7 +53,6 @@ impl SupervisorHandle {
             .map(|registration| read(&registration.queries))
     }
 
-    /// Requests an indexed refresh for a registered library.
     #[must_use]
     pub fn request_refresh(&self, library: &LibraryId) -> bool {
         let _span = scheduling::observation_span("refresh", Some(library)).entered();
@@ -66,8 +64,6 @@ impl SupervisorHandle {
             .is_some_and(|registration| registration.scheduler.enqueue_reconcile(true, false))
     }
 
-    /// Admits one request whose typed result answers through a one-shot responder. `None` when
-    /// the Library is not registered or its lane refused the request.
     pub(super) fn respond<T, E>(
         &self,
         library: &LibraryId,
@@ -78,10 +74,6 @@ impl SupervisorHandle {
         enqueue(&state.libraries.get(library)?.scheduler, sender).then_some(receiver)
     }
 
-    /// Admits `mutation` to the Library's write lane. A change to Resources is first admitted
-    /// as a pending change, all or nothing over its Resources, and every window shows its
-    /// expected result from here; `None` when it was refused (one of its Resources is busy) or
-    /// the lane is full.
     pub(super) fn submit_mutation(
         &self,
         library: &LibraryId,
@@ -128,8 +120,6 @@ impl SupervisorHandle {
         enqueued.then_some(result_receiver)
     }
 
-    /// Admits one Prompt or Context read for `key`. A read the full content lane rejects fails
-    /// the query it started so windows leave the loading state.
     pub(super) fn request_content_query(
         &self,
         library: &LibraryId,
@@ -153,9 +143,6 @@ impl SupervisorHandle {
     }
 }
 
-/// The pending change a mutation a window submits makes: the existing Resources it changes (none
-/// for a create or an import, which have none yet) and the result every view shows from the
-/// click on. `None` for a mutation that changes no Resource this way.
 fn pending_change(mutation: &LibraryMutation) -> Option<(Vec<ResourceId>, Expected)> {
     match mutation {
         LibraryMutation::CreateResource { .. } | LibraryMutation::ImportResource { .. } => {

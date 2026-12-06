@@ -16,10 +16,6 @@ pub fn keyed_id(name: &'static str, key: impl Into<gpui::SharedString>) -> gpui:
 
 /// The role, name, selection, and focus the last frame rendered for the element `id`,
 /// read from `gpui-base`'s test observation (every gpui-component control registers).
-///
-/// # Panics
-///
-/// Panics when no element `id` was rendered.
 #[cfg(any(test, feature = "test-support"))]
 pub fn rendered_node(
     window: &gpui::Window,
@@ -32,10 +28,6 @@ pub fn rendered_node(
 
 /// Presses and releases `key`, the sequence GPUI turns into a keyboard click on the
 /// focused control.
-///
-/// # Panics
-///
-/// Panics when `key` is not a keystroke.
 #[cfg(any(test, feature = "test-support"))]
 pub fn press(cx: &mut gpui::VisualTestContext, key: &str) {
     let keystroke = gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)

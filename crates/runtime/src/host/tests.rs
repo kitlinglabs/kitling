@@ -180,7 +180,6 @@ fn create_get_and_conditional_update_round_trip_etags() -> TestResult {
     Ok(())
 }
 
-/// The revisions of `selector`, newest first, as the app reads them.
 fn revisions(
     host: &Host,
     selector: &str,
@@ -208,8 +207,6 @@ fn revisions(
     Ok(revisions)
 }
 
-/// An agent's update applies at once as a new version whose origin names the agent; the version
-/// before it stays in the history, so the change can be undone.
 #[test]
 fn an_agent_update_applies_as_a_new_version_named_for_the_agent() -> TestResult {
     let fixture = fixture(AgentWritePolicy::On)?;
@@ -267,8 +264,6 @@ fn an_agent_update_applies_as_a_new_version_named_for_the_agent() -> TestResult 
     Ok(())
 }
 
-/// Tools an agent's update adds are not applied: the response says they wait for the user,
-/// and the rest of the change applied.
 #[test]
 fn tools_an_agent_adds_wait_and_the_response_says_so() -> TestResult {
     let fixture = fixture(AgentWritePolicy::On)?;
@@ -312,8 +307,6 @@ fn tools_an_agent_adds_wait_and_the_response_says_so() -> TestResult {
     Ok(())
 }
 
-/// `propose` from an agent applies the change, like `update`, keeping the command for agents
-/// that still call it.
 #[test]
 fn an_agent_propose_applies_the_change() -> TestResult {
     let fixture = fixture(AgentWritePolicy::On)?;
@@ -349,7 +342,6 @@ fn an_agent_propose_applies_the_change() -> TestResult {
     Ok(())
 }
 
-/// Agent Prompt and Context proposals apply directly too.
 #[test]
 fn agent_prompt_and_context_proposals_apply_directly() -> TestResult {
     let fixture = fixture(AgentWritePolicy::On)?;
@@ -587,8 +579,6 @@ fn create_responses_report_create_time_delivery_per_harness() -> TestResult {
     Ok(())
 }
 
-/// An agent's applied change is reported to the embedding app with the version before it, so
-/// the app can offer Undo; nobody else's change is.
 #[test]
 fn agent_changes_are_reported_with_the_version_before_them() -> TestResult {
     use std::sync::Mutex;
@@ -732,8 +722,6 @@ fn an_agent_change_is_reported_from_its_own_commit() -> TestResult {
     Ok(())
 }
 
-/// `status` only reads: it neither queues scheduler work nor drives work someone else queued
-/// (a queued reconciliation could write Harness files).
 #[test]
 fn status_is_read_only_and_does_not_drive_queued_work() -> TestResult {
     use crate::scheduling::LibraryExecutionClass;
@@ -761,8 +749,6 @@ fn status_is_read_only_and_does_not_drive_queued_work() -> TestResult {
     Ok(())
 }
 
-/// Status says whether agents may change the Library, which Targets an install can write to
-/// (by Harness), and what is running.
 #[test]
 fn status_names_the_write_policy_the_targets_and_running_work() -> TestResult {
     use domain::harness::HarnessId;
@@ -800,7 +786,6 @@ fn status_names_the_write_policy_the_targets_and_running_work() -> TestResult {
     Ok(())
 }
 
-/// Every entry of a Resource page carries the slug other requests address it by.
 #[test]
 fn resource_list_entries_carry_their_slugs() -> TestResult {
     let fixture = fixture(AgentWritePolicy::On)?;
@@ -828,8 +813,6 @@ fn resource_list_entries_carry_their_slugs() -> TestResult {
     Ok(())
 }
 
-/// A skill an agent creates does not let the model use it on its own, and the reply says it
-/// waits for the user; the same create from the command line says nothing.
 #[test]
 fn an_agent_created_skill_says_model_invocation_waits_for_the_user() -> TestResult {
     let fixture = fixture(AgentWritePolicy::On)?;
@@ -943,8 +926,6 @@ fn the_host_directory_is_keyed_by_library_identity() -> TestResult {
     Ok(())
 }
 
-/// A skill folder with one executable script and a permission field, previewed through the
-/// host.
 fn previewed_folder(
     fixture: &Fixture,
 ) -> Result<(String, protocol::install_preview::InstallPreviewDto), Box<dyn std::error::Error>> {
@@ -974,7 +955,6 @@ fn previewed_folder(
     Ok((path, dto))
 }
 
-/// Every question of the preview, answered `allow` or not.
 fn answers(
     preview: &protocol::install_preview::InstallPreviewDto,
 ) -> Vec<domain::trust::FileApproval> {
@@ -1060,7 +1040,6 @@ fn trust_grants_are_refused_to_agents_under_every_setting() -> TestResult {
     Ok(())
 }
 
-/// A command-line grant is stored as a `trust` proposal for the app; nothing is installed.
 #[cfg(unix)]
 #[test]
 fn a_command_line_trust_grant_waits_for_the_app() -> TestResult {
@@ -1126,8 +1105,6 @@ fn mode(path: &std::path::Path) -> Result<u32, Box<dyn std::error::Error>> {
     Ok(std::fs::metadata(path)?.permissions().mode() & 0o777)
 }
 
-/// A script is delivered executable with nothing approved; approving the permissions
-/// redelivers only the fields, through automatic reconciliation.
 #[cfg(unix)]
 #[test]
 fn a_script_is_delivered_executable_and_approving_permissions_redelivers_the_fields() -> TestResult
@@ -1214,9 +1191,6 @@ fn agents_cannot_see_or_decline_a_trust_request() -> TestResult {
     Ok(())
 }
 
-/// The source requests on the wire follow the sources plan's Access table: listing is a read,
-/// proposing is a proposal that fetches nothing, and a hostile URL is refused before it is
-/// stored.
 #[test]
 fn source_requests_follow_the_access_table() -> TestResult {
     let propose = |url: &str| Request::SourcePropose {
@@ -1323,7 +1297,6 @@ fn source_requests_are_rate_limited_by_caller_class() -> TestResult {
     Ok(())
 }
 
-/// A host whose `git` is `git` (or none), with its cache under the fixture.
 fn fixture_with_git(
     locate: impl Fn() -> Result<crate::git::Git, crate::git::GitError> + Send + Sync + 'static,
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
@@ -1338,8 +1311,6 @@ fn fixture_with_git(
     })
 }
 
-/// A non-app preview that fails after `git` reached the remote keeps the rate budget it spent;
-/// one that fails before `git` runs (no `git`, refused input) is refunded.
 #[test]
 fn a_failed_preview_keeps_its_budget_only_once_git_reached_the_remote() -> TestResult {
     use std::os::unix::fs::PermissionsExt as _;
@@ -1407,8 +1378,6 @@ fn a_failed_preview_keeps_its_budget_only_once_git_reached_the_remote() -> TestR
     Ok(())
 }
 
-/// A CLI create opens the Library, observes the harness plugins before the request, and so
-/// writes no copy to a Target an enabled plugin provides; it says so.
 #[test]
 fn a_cli_create_writes_no_copy_where_an_enabled_plugin_provides_it() -> TestResult {
     use domain::harness::HarnessId;
@@ -1523,8 +1492,6 @@ fn an_inline_host_observes_plugins_only_before_a_write() -> TestResult {
     Ok(())
 }
 
-/// An explicit install (CLI `install`, MCP `install_apply`) to a Target an enabled plugin
-/// provides is refused with a typed reason, and writes nothing.
 #[test]
 fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
     use domain::harness::HarnessId;
@@ -1596,8 +1563,6 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
     Ok(())
 }
 
-/// Installing an Instruction into a Project that keeps its own CLAUDE.md is refused with just
-/// that sentence, not the coordinator and backend error chain around it.
 #[test]
 fn a_project_instruction_refusal_reads_as_its_own_sentence() -> TestResult {
     use domain::harness::HarnessId;
@@ -1671,7 +1636,6 @@ fn a_project_instruction_refusal_reads_as_its_own_sentence() -> TestResult {
     Ok(())
 }
 
-/// `update`, saved as an attempt that is not published.
 fn attempt(selector: &str, if_match: &str, content: &str) -> Request {
     let Request::ResourceUpdate {
         kind,
@@ -1707,8 +1671,6 @@ fn publish(selector: &str, revision_id: &str, if_match: &str) -> Request {
     }
 }
 
-/// A host whose Claude Code is active in a temporary HOME, so a skill is delivered into
-/// `.claude/skills/kitling/skills/<slug>` as soon as it changes.
 fn delivering_fixture() -> Result<(Fixture, std::path::PathBuf), Box<dyn std::error::Error>> {
     use domain::harness::HarnessId;
     let root = tempfile::tempdir()?;
@@ -1739,9 +1701,6 @@ fn operation_kinds(fixture: &Fixture) -> Result<Vec<String>, Box<dyn std::error:
     )
 }
 
-/// 5.1: an attempt is saved as a version that is not published. The harness copy, the head,
-/// the content `get` reads and the history stay as they were, and no adoption or install runs;
-/// publishing it fast-forwards the head and delivers it like any change.
 #[test]
 fn an_attempt_delivers_nothing_until_it_is_published() -> TestResult {
     let (fixture, delivered) = delivering_fixture()?;
@@ -1824,7 +1783,6 @@ fn an_attempt_delivers_nothing_until_it_is_published() -> TestResult {
     Ok(())
 }
 
-/// Publishing after the published version moved is a conflict, and the user's change stays.
 #[test]
 fn publishing_after_the_head_moved_is_a_conflict() -> TestResult {
     let (fixture, delivered) = delivering_fixture()?;
@@ -1911,7 +1869,6 @@ fn resource_history_lists_attempts_only_when_asked() -> TestResult {
     Ok(())
 }
 
-/// Saving an attempt is a write: refused while agent writes are off.
 #[test]
 fn attempts_and_publishing_follow_the_write_policy() -> TestResult {
     let agent = Actor::agent("claude-code")?;
@@ -1990,8 +1947,6 @@ fn spending_and_transcripts_follow_their_own_settings() -> TestResult {
     Ok(())
 }
 
-/// `status` says whether agents may run evals and read transcripts, the budget, and what agents
-/// spent today and have left.
 #[test]
 fn status_reports_the_agent_eval_settings_and_todays_spend() -> TestResult {
     use crate::preferences::{

@@ -5,16 +5,11 @@ use desktop_app::setup::{SetupSession, SetupState};
 use domain::harness::HarnessId;
 use gpui::{AnyWindowHandle, App, Context, FocusHandle, Focusable, Window};
 
-/// The steps of Setup, in order. The first holds the choices adding waits for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
 pub(crate) enum SetupStep {
-    /// Which harnesses share the Library.
     Tools,
-    /// Optional: repositories and marketplaces to add plugins from.
     Sources,
-    /// Optional: the command-line tool and connecting AI tools to Kitling.
     Agents,
-    /// The Library being added, then ready.
     Ready,
 }
 
@@ -25,14 +20,11 @@ pub(crate) enum SetupStep {
 /// is chosen and the bundled command-line tool is available.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct StepPlan {
-    /// At least one AI harness is detected on this Mac.
     pub(crate) sources: bool,
-    /// A harness is chosen and the command-line tool is available, so there is one to connect.
     pub(crate) agents: bool,
 }
 
 impl StepPlan {
-    /// The steps shown, in order.
     pub(crate) fn steps(self) -> Vec<SetupStep> {
         [
             Some(SetupStep::Tools),
@@ -49,7 +41,6 @@ impl StepPlan {
         self.steps().len()
     }
 
-    /// `step`'s position, from 1; a step this plan skips counts as the one before it.
     pub(crate) fn number(self, step: SetupStep) -> usize {
         let steps = self.steps();
         steps.iter().position(|shown| *shown == step).map_or_else(
@@ -69,7 +60,6 @@ impl StepPlan {
         self.steps().into_iter().rev().find(|shown| *shown < step)
     }
 
-    /// The step whose Continue saves the choices adding waits for.
     pub(crate) const fn saving_step(self) -> SetupStep {
         let _ = self;
         SetupStep::Tools
@@ -80,21 +70,15 @@ impl StepPlan {
 pub struct SetupRoute {
     session: SetupSession,
     focus_handle: FocusHandle,
-    /// The window Setup is shown in, which draws the ready screen the milestones time.
     window: AnyWindowHandle,
     step: SetupStep,
-    /// The harnesses the person picked; `None` until they change the preselection, which is
-    /// what the harnesses' current configuration enables.
     chosen_harnesses: Option<Vec<HarnessId>>,
     /// Setup was opened again after launch (Settings → Run setup again), so it can be left
     /// for where it was opened from.
     rerun: bool,
-    /// Where Settings returned to when Setup was opened from it, so leaving Setup for Settings
-    /// keeps that, not Setup, as Settings' way back.
     settings_return: Option<desktop_app::navigation::Route>,
 }
 
-/// Setup takes focus when the window opens on it, so its controls are keyboard-reachable first.
 impl Focusable for SetupRoute {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -134,7 +118,6 @@ impl SetupRoute {
         }
     }
 
-    /// Setup is shown again: it starts over at the first step, from the current configuration.
     pub(crate) fn restart_steps(&mut self, cx: &mut Context<Self>) {
         self.chosen_harnesses = None;
         self.rerun = true;
@@ -150,7 +133,6 @@ impl SetupRoute {
         self.settings_return = route;
     }
 
-    /// Where Settings returned to when Setup was opened from it.
     pub(crate) const fn settings_return(&self) -> Option<desktop_app::navigation::Route> {
         self.settings_return
     }
@@ -164,7 +146,6 @@ impl SetupRoute {
         self.chosen_harnesses.as_deref()
     }
 
-    /// Turns `harness` on or off, starting from `preselected` the first time.
     pub(crate) fn toggle_harness(
         &mut self,
         harness: HarnessId,
@@ -213,18 +194,13 @@ impl SetupRoute {
     }
 }
 
-/// The built-in harnesses Setup offers, those on this Mac, and which are chosen.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ToolChoices {
-    /// Built-in harnesses detected on this Mac, in presentation order.
     pub(crate) detected: Vec<HarnessId>,
-    /// The chosen harnesses, always among `detected`.
     pub(crate) chosen: Vec<HarnessId>,
 }
 
 impl ToolChoices {
-    /// The choices for `chosen` (the person's picks, or `None` for the preselection) given
-    /// what is detected and what the current configuration enables.
     pub(crate) fn new(
         chosen: Option<&[HarnessId]>,
         detected: &[HarnessId],
@@ -244,8 +220,6 @@ impl ToolChoices {
         Self { detected, chosen }
     }
 
-    /// The choices on this Mac now, from the supervisor's detection and the saved
-    /// configuration.
     pub(crate) fn current(chosen: Option<&[HarnessId]>, cx: &mut App) -> Self {
         let detected = cx
             .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
@@ -375,8 +349,6 @@ mod tests {
         assert_eq!(session.primary_action(), Some(SetupAction::Retry));
     }
 
-    /// Adding a found copy to the Library delivers it to every enabled harness, so on a first
-    /// run nothing is added until the person has chosen the harnesses and the plugin name.
     #[gpui::test]
     fn a_first_run_adds_nothing_until_the_choices_are_confirmed(cx: &mut gpui::TestAppContext) {
         let cx = cx.add_empty_window();
@@ -409,8 +381,6 @@ mod tests {
         });
     }
 
-    /// Reaching Complete registers the one next-frame callback that records the frame after the
-    /// ready screen; staying Complete registers no more.
     #[gpui::test]
     fn completing_setup_schedules_the_ready_frame_milestone(cx: &mut gpui::TestAppContext) {
         let cx = cx.add_empty_window();

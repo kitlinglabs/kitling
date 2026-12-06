@@ -1,4 +1,4 @@
-//! Eval runs (docs/evals-plan.md, Storage): machine-local rows outside authority, never
+//! Eval runs: machine-local rows outside authority, never
 //! exported or synced, and bounded transcripts under the Library's data folder.
 //!
 //! A run is written as it goes: its row when it starts (`running`), each trial in one short
@@ -30,19 +30,14 @@ use rusqlite::{OptionalExtension as _, params};
 
 use super::{LibraryError, LibraryStore, sqlite_error};
 
-/// Which skills a listing includes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Listing {
-    /// Skills whose head has `evals/` cases, or that have runs.
     TestedOrRun,
     Every,
 }
 
-/// The folder below the data root that holds trial transcripts, one file per trial.
 const TRANSCRIPTS_FOLDER: &str = "eval-transcripts";
 
-/// The trial columns every read selects after the run, arm and harness, in [`trial_record`]'s
-/// order.
 macro_rules! trial_columns {
     () => {
         "trial.run_id, trial.arm, trial.harness, trial.case_id, trial.trial_no,
@@ -52,7 +47,6 @@ macro_rules! trial_columns {
     };
 }
 
-/// The arm columns every read selects, in [`arm_row`]'s order.
 macro_rules! arm_columns {
     () => {
         "arm.run_id, arm.arm, arm.harness, arm.model, arm.harness_version, arm.suite_digest,
@@ -60,14 +54,8 @@ macro_rules! arm_columns {
     };
 }
 
-/// The number of columns [`arm_columns`] selects.
 const ARM_COLUMNS: usize = 9;
 
-/// Each skill's newest trial per (delivered files, harness, case, trial number), of the skill
-/// `?1` or (`NULL`) every skill: the run that recorded it and is the newest to finish, then to
-/// start, then has the greatest run id, as the overview always chose among equal finishes. A
-/// running or interrupted run's finish is its newest trial's. Arms that delivered the same
-/// files share their cells, whichever version recorded them: what results are reused by.
 macro_rules! latest_cells {
     () => {
         "WITH latest AS (
@@ -96,7 +84,6 @@ fn validation(error: domain::errors::ValidationError) -> LibraryError {
     LibraryError::Validation(Box::new(error))
 }
 
-/// `values` as a JSON array, for `json_each`.
 fn json_list<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<String, LibraryError> {
     serde_json::to_string(&values.into_iter().collect::<Vec<_>>())
         .map_err(|error| LibraryError::Invalid(error.to_string()))
@@ -110,10 +97,6 @@ impl LibraryStore {
     /// Records a run as it starts: `running`, with the trials it plans. The start is
     /// validated by the command that records it (`BeginEvalRun`); the schema's checks still
     /// refuse rows out of bounds.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, such as for a run id already recorded or an unknown Resource.
     pub fn begin_eval_run(&mut self, begin: &EvalRunBegin) -> Result<(), LibraryError> {
         self.connection
             .execute(
@@ -137,13 +120,6 @@ impl LibraryStore {
     /// Records one finished trial of a running run, with its arm and transcript, in one short
     /// transaction; releases the transcripts older runs kept for the same (arm, harness, case)
     /// and prunes past the cap. Released files go at the run's end.
-    ///
-    /// # Errors
-    ///
-    /// Returns not-found for an unknown run; invalid for a run that isn't running, a trial that
-    /// ended before its run started, or a run that already holds [`MAX_TRIALS_PER_RUN`]
-    /// trials; or a storage or filesystem error. Nothing is recorded then, and a transcript
-    /// written for it is removed.
     pub fn record_eval_trial(&mut self, write: &EvalTrialWrite) -> Result<(), LibraryError> {
         let (started_at_ms, status, recorded) = self.running_run(&write.run_id)?;
         if status != EvalRunStatus::Running {
@@ -189,7 +165,6 @@ impl LibraryStore {
         committed
     }
 
-    /// `run_id`'s start, status and how many trials it recorded.
     fn running_run(&self, run_id: &EvalRunId) -> Result<(i64, EvalRunStatus, usize), LibraryError> {
         let row = self
             .connection
@@ -324,13 +299,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("commit eval trial", source))
     }
 
-    /// Records how a running run ended, then removes the transcripts nothing names any more.
-    /// A run that recorded no trial is removed: it measured nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns not-found for an unknown run, invalid for one that isn't running or an end
-    /// before its start, or a storage error.
     pub fn finish_eval_run(&mut self, end: &EvalRunEnd) -> Result<(), LibraryError> {
         let (started_at_ms, status, recorded) = self.running_run(&end.run_id)?;
         if status != EvalRunStatus::Running {
@@ -369,10 +337,6 @@ impl LibraryStore {
     /// Marks each of `runs` still `running` as `interrupted`: the app that ran it quit or
     /// crashed (the caller lists runs it found running that no eval lane runs). One that
     /// recorded no trial is removed instead. Returns how many runs were marked.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn interrupt_eval_runs(&mut self, runs: &[EvalRunId]) -> Result<usize, LibraryError> {
         let runs = json_list(runs.iter().map(EvalRunId::as_str))?;
         let transaction = self
@@ -439,11 +403,6 @@ impl LibraryStore {
         }
     }
 
-    /// The newest `limit` runs, for `resource_id` or every Resource, with their trials.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a row that can't be read back.
     pub fn eval_runs(
         &self,
         resource_id: Option<&ResourceId>,
@@ -544,10 +503,6 @@ impl LibraryStore {
     /// overview reads of the runs, however many other skills ran since. A partial run hides
     /// only the cells it ran. An arm whose harness or digests no longer parse is left out, as
     /// the overview always skipped it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a row that can't be read back.
     pub fn eval_latest_results(&self) -> Result<LatestEvalResults, LibraryError> {
         Ok(LatestEvalResults {
             arms: self.latest_eval_arms(None)?,
@@ -556,12 +511,6 @@ impl LibraryStore {
         })
     }
 
-    /// `resource_id`'s newest trials per (delivered files, harness, case, trial number), as
-    /// [`Self::eval_latest_results`] reads them: what a run's plan reuses.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a row that can't be read back.
     pub fn eval_stored_results(
         &self,
         resource_id: &ResourceId,
@@ -569,7 +518,6 @@ impl LibraryStore {
         self.latest_eval_arms(Some(resource_id))
     }
 
-    /// The newest trials per cell of `resource_id`, or of every skill.
     fn latest_eval_arms(
         &self,
         resource_id: Option<&ResourceId>,
@@ -637,7 +585,6 @@ impl LibraryStore {
         Ok(arms)
     }
 
-    /// Every run still recorded `running`.
     fn running_eval_runs(&self) -> Result<Vec<EvalRunId>, LibraryError> {
         let ids = self
             .connection
@@ -653,8 +600,6 @@ impl LibraryStore {
             .collect()
     }
 
-    /// Each skill's newest run, by the same order its newest cells are chosen, with how many
-    /// trials it recorded and what it planned.
     fn latest_eval_runs(&self) -> Result<Vec<LatestEvalRun>, LibraryError> {
         let rows = self
             .connection
@@ -702,10 +647,6 @@ impl LibraryStore {
     /// infrastructure failures are left out, and tokens are summed over the trials that
     /// reported any. The model is the one the run asked for (what a person chooses and an
     /// estimate is asked about), else the one it ran on.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a row that can't be read back.
     pub fn eval_trial_stats(&self) -> Result<TrialStats, LibraryError> {
         let rows = self
             .connection
@@ -772,10 +713,6 @@ impl LibraryStore {
     /// the 30 days up to `now_ms`, as Usage counts a window ([`super::ActivityWindow`]: from
     /// its cutoff to `now_ms`, both included). A Resource with no load in the 30 days is left
     /// out.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a malformed identity.
     pub fn recent_loads(
         &self,
         now_ms: i64,
@@ -817,29 +754,14 @@ impl LibraryStore {
             .collect()
     }
 
-    /// The skills whose head Revision has `evals/` cases or that have runs, by name, each with
-    /// its newest versions.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a malformed identity.
     pub fn eval_skills(&self) -> Result<Vec<EvalSkill>, LibraryError> {
         self.list_eval_skills(Listing::TestedOrRun)
     }
 
-    /// Every skill, tested or not, as [`Self::eval_skills`] lists them.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a malformed identity.
     pub fn eval_skills_including_untested(&self) -> Result<Vec<EvalSkill>, LibraryError> {
         self.list_eval_skills(Listing::Every)
     }
 
-    /// Two queries for the whole listing: the skills with their suite, runs, checks and waiting
-    /// update, then their newest versions. Whether the head has `evals/` cases is read from its
-    /// Revision's file list, once per head: a column derived at write time would live in the
-    /// authority table every Revision writer, import and the authority digest go through.
     fn list_eval_skills(&self, listing: Listing) -> Result<Vec<EvalSkill>, LibraryError> {
         let rows = self
             .connection
@@ -916,9 +838,6 @@ impl LibraryStore {
             .collect()
     }
 
-    /// The newest [`MAX_EVAL_VERSIONS`] published versions of each of `resources`, newest first,
-    /// numbered from 1 among the published ones: unpublished attempts and saved copies are not
-    /// published versions.
     fn eval_versions<'a>(
         &self,
         resources: impl IntoIterator<Item = &'a str>,
@@ -973,11 +892,6 @@ impl LibraryStore {
         Ok(versions)
     }
 
-    /// The user's checks for `resource_id`; all off when none were chosen.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a malformed kept revision.
     pub fn eval_checks(&self, resource_id: &ResourceId) -> Result<EvalChecks, LibraryError> {
         let row = self
             .connection
@@ -1010,11 +924,6 @@ impl LibraryStore {
         })
     }
 
-    /// Records the user's checks for `resource_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn set_eval_checks(
         &mut self,
         resource_id: &ResourceId,
@@ -1038,12 +947,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("record eval checks", source))
     }
 
-    /// One Revision of `resource_id` with its verified bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns not-found for an unknown Revision, invalid for one of another Resource or
-    /// without local bytes, or a digest error when the bytes fail verification.
     pub fn eval_revision(
         &self,
         resource_id: &ResourceId,
@@ -1067,11 +970,6 @@ impl LibraryStore {
         Ok(EvalRevision { revision, files })
     }
 
-    /// One kept transcript, by run, arm, harness, case and trial.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or filesystem error; `None` when it isn't kept.
     pub fn eval_transcript(
         &self,
         run_id: &EvalRunId,
@@ -1111,11 +1009,6 @@ impl LibraryStore {
             .map_err(|source| LibraryError::Read { path, source })
     }
 
-    /// Deletes every eval run and transcript. Check choices stay: they are decisions.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn clear_eval_results(&mut self) -> Result<usize, LibraryError> {
         let removed = self
             .connection
@@ -1131,8 +1024,6 @@ impl LibraryStore {
     }
 }
 
-/// One listed skill as stored: the checks are `NULL` when none were chosen, and `paused` is
-/// the reason a waiting update waits.
 struct SkillRow {
     id: String,
     name: String,
@@ -1145,7 +1036,6 @@ struct SkillRow {
     from_source: bool,
 }
 
-/// One stored arm, as read.
 struct ArmRow {
     run_id: String,
     arm: String,
@@ -1158,7 +1048,6 @@ struct ArmRow {
     asked_effort: Option<String>,
 }
 
-/// The arm in a row's first [`ARM_COLUMNS`] columns ([`arm_columns`]).
 fn arm_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArmRow> {
     Ok(ArmRow {
         run_id: row.get(0)?,
@@ -1173,11 +1062,8 @@ fn arm_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArmRow> {
     })
 }
 
-/// Trials keyed by their (run, arm, harness).
 type TrialsByArm = HashMap<(String, String, String), Vec<EvalTrialRecord>>;
 
-/// `row`'s arm with its trials, taken from `trials`; `None` when its harness or a digest no
-/// longer parses.
 fn arm_record(
     row: ArmRow,
     trials: &mut TrialsByArm,
@@ -1207,8 +1093,6 @@ fn arm_record(
     }))
 }
 
-/// The trials `sql` selects ([`trial_columns`], ordered by run, arm, harness, case and trial),
-/// grouped by arm in that order.
 fn trials_by_arm(
     connection: &rusqlite::Connection,
     sql: &str,
@@ -1253,19 +1137,15 @@ fn trials_by_arm(
     Ok(trials)
 }
 
-/// One stored trial row after its run, arm and harness, as [`trial_columns`] selects it.
 struct TrialRow {
     case_id: String,
     trial_no: u32,
-    /// The outcome's JSON.
     outcome: String,
     input_tokens: Option<i64>,
     output_tokens: Option<i64>,
     commands: u32,
     duration_ms: i64,
-    /// Whether its transcript is kept.
     kept: bool,
-    /// The steps' JSON.
     steps: String,
     kind: String,
     case_digest: String,
@@ -1331,8 +1211,6 @@ fn write_transcript(
     Ok((name.to_owned(), transcript.len() as u64))
 }
 
-/// `planned` as stored: one `[arm, harness, case, [trial, ...]]` entry per (arm, harness,
-/// case), in that order.
 fn planned_json(planned: &[EvalCell]) -> Result<String, LibraryError> {
     let mut grouped: BTreeMap<(&Arm, HarnessId, &CaseId), Vec<u32>> = BTreeMap::new();
     for cell in planned {
@@ -1356,8 +1234,6 @@ fn planned_json(planned: &[EvalCell]) -> Result<String, LibraryError> {
     serde_json::to_string(&entries).map_err(|error| LibraryError::Invalid(error.to_string()))
 }
 
-/// The cells [`planned_json`] stored, ordered by arm, harness, case and trial. An entry whose
-/// harness Kitling no longer knows is left out, as its arms are.
 fn planned_cells(json: &str) -> Result<Vec<EvalCell>, LibraryError> {
     let entries: Vec<(String, String, String, Vec<u32>)> =
         serde_json::from_str(json).map_err(|error| invalid("eval plan", &error.to_string()))?;
@@ -1378,9 +1254,6 @@ fn planned_cells(json: &str) -> Result<Vec<EvalCell>, LibraryError> {
     Ok(cells)
 }
 
-/// Releases the oldest transcripts past `cap` bytes ([`MAX_EVAL_TRANSCRIPT_BYTES`]): newest run
-/// first, a running total over the kept files, and every file once the total passes the cap.
-/// The sweep after the commit removes the files.
 pub(super) fn prune_over_cap(
     connection: &rusqlite::Connection,
     cap: u64,
@@ -1404,22 +1277,16 @@ pub(super) fn prune_over_cap(
         .map_err(|source| sqlite_error("prune eval transcripts", source))
 }
 
-/// One recorded eval run of a fixture skill's head, on one harness, as the desktop fixture's
-/// `fixture.json` lists it, so the Evals page has rows to show.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FixtureEvalRun {
-    /// The skill's display name.
     pub resource: String,
     pub harness: HarnessId,
     pub model: String,
     #[serde(rename = "harnessVersion")]
     pub harness_version: String,
-    /// Each case's trials, in order: `pass`, `fail` or `infrastructure`.
     pub cases: BTreeMap<String, Vec<String>>,
-    /// Each case's kind of trial (`should-load`, `should-not-load` or `task`); a case left
-    /// out is a task.
     #[serde(default)]
     pub kinds: BTreeMap<String, TrialKind>,
     /// A run interrupted after this many of its trials (cases in name order, each case's
@@ -1437,11 +1304,6 @@ impl LibraryStore {
     /// `read` reads the head as a run would (the runtime's `loaded_head`), so the run is stored
     /// under what the head really delivers and its cases' real digests, and the overview and
     /// reuse find it; a head it can't read gets stand-in digests.
-    ///
-    /// # Errors
-    ///
-    /// Returns an invalid-data error for an unknown skill, case id or outcome word, or a
-    /// storage error when the run can't be written.
     pub fn record_fixture_eval_run(
         &mut self,
         index: usize,
@@ -1545,9 +1407,6 @@ impl LibraryStore {
         )
     }
 
-    /// Records `run` as a run records itself, all at once: its start planning `planned`, each
-    /// trial ending when the run finished, and its status (`running` left as it is,
-    /// `interrupted` as a later read finds it).
     pub(crate) fn record_whole_eval_run(
         &mut self,
         run: &EvalRunRecord,
@@ -1602,7 +1461,6 @@ impl LibraryStore {
     }
 }
 
-/// Every trial of `arm` as a planned cell.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn planned_of(arm: &EvalArmRecord) -> Vec<EvalCell> {
     arm.trials
@@ -1616,8 +1474,6 @@ pub(crate) fn planned_of(arm: &EvalArmRecord) -> Vec<EvalCell> {
         .collect()
 }
 
-/// A fixture trial's outcome from its word: `pass`, `fail` (the skill didn't load) or
-/// `infrastructure` (a timeout).
 #[cfg(any(test, feature = "test-support"))]
 fn fixture_outcome(word: &str) -> Result<TrialOutcome, LibraryError> {
     use domain::eval_result::{GraderFailure, InfrastructureReason};
@@ -1638,7 +1494,6 @@ fn fixture_outcome(word: &str) -> Result<TrialOutcome, LibraryError> {
     }
 }
 
-/// A fixture try's steps: a load and a reply when it passed, a reply alone when it didn't.
 #[cfg(any(test, feature = "test-support"))]
 fn fixture_steps(skill: &str, outcome: &str) -> Vec<TryStep> {
     use domain::eval_run::TryStepKind;

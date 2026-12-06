@@ -11,7 +11,6 @@ use engine::{
 use gpui::{App, AppContext as _, Task};
 
 impl SupervisorHandle {
-    /// Reads the copies the review lists; none once the person decided on them.
     pub fn read_numbered_copies(
         &self,
         library: &LibraryId,
@@ -33,8 +32,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Removes those copies (`remove`) or keeps them, and records the decision. Returns how
-    /// many were removed.
     pub fn resolve_numbered_copies(
         &self,
         library: &LibraryId,

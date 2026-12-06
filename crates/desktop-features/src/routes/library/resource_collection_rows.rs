@@ -47,7 +47,6 @@ use gpui_component::{
 };
 use std::{ops::Range, rc::Rc};
 
-/// Per-frame display choices shared by every visible row or card.
 #[derive(Clone, Copy)]
 struct RowDisplay {
     show_usage: bool,
@@ -55,29 +54,18 @@ struct RowDisplay {
     compact: bool,
 }
 
-/// One page entry with the labels projected for its row or card.
 #[derive(Clone, Copy)]
 struct ProjectedRow<'a>(&'a ResourceListEntry, &'a ResourceRowLabels);
 
-/// A card's description leading: two lines fit between its name row and its usage row.
 const GRID_DESCRIPTION_LINE_HEIGHT: f32 = 16.;
-/// The usage meter's slot: its count ("999+ uses" at most) and three 4 px bars with 2 px between
-/// them, right-aligned. A row without a meter keeps this slot empty, so rows stay aligned.
 const USAGE_METER_WIDTH: f32 = 76.;
-/// An empty usage bar's fill, as an opacity of the muted foreground.
 const EMPTY_BAR_OPACITY: f32 = 0.35;
-/// About 70 characters of `text_xs` description, beside the name in a compact row.
 const RESOURCE_COMPACT_DESCRIPTION_MAX_WIDTH: f32 = 420.;
-/// About 150 characters of `text_xs` description, under the name in a regular row: a wide
-/// window shows most of a description, and the line still ends before it gets hard to follow.
 const RESOURCE_DESCRIPTION_MAX_WIDTH: f32 = 960.;
 /// The description tooltip's widest line: about 55 characters of `text_sm`, a readable measure
 /// for a hover preview that never spans the window.
 const DESCRIPTION_TOOLTIP_MAX_WIDTH: f32 = 360.;
-/// The description tooltip's tallest: a preview of the description's lead, not the whole text. A
-/// longer description ends in an ellipsis; the Resource's page shows all of it.
 const DESCRIPTION_TOOLTIP_MAX_LINES: usize = 8;
-/// An Off row's kind icon, dimmed: only the icon dims, and "Off" in words carries the meaning.
 const OFF_KIND_ICON_OPACITY: f32 = 0.4;
 
 /// A row or card's element id, keyed by its Resource rather than its position, so element state
@@ -94,8 +82,6 @@ fn projected_row<'a>(
     Some(ProjectedRow(page.entries.get(index)?, rows.get(index)?))
 }
 
-/// How a row stands in the selection: selected (alone, or among several), whether it is the
-/// keyboard's row, and whether several are being selected (rows then carry a checkbox).
 #[derive(Clone, Copy)]
 struct RowSelection {
     selected: bool,
@@ -123,8 +109,6 @@ impl ResourceCollectionView {
         )
     }
 
-    /// A row's checkbox while several are being selected. It is not a tab stop: the list is one,
-    /// and Space toggles its row.
     fn render_row_checkbox(
         id: &'static str,
         row: &ResourceListEntry,
@@ -286,9 +270,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// "From plugin release-tools" when `row`'s Resource came from a marketplace plugin, then
-    /// "Updates paused" or "Update available" when its source's updates wait, or why its update
-    /// waits on its eval check and for how long ("Update waits: checking · about 4 min", E12).
     fn plugin_line(&self, row: &ResourceListEntry, cx: &App) -> Option<String> {
         let sources = self.library.read(cx).sources().read(cx);
         let update_check = sources.eval_runs().and_then(|runs| {
@@ -303,7 +284,6 @@ impl ResourceCollectionView {
         sources.row_line(&row.id, update_check)
     }
 
-    /// Whether `row`'s Resource waits for a yes on more tools: its "Wants more tools" marker.
     fn wants_more_tools(&self, row: &ResourceListEntry, cx: &App) -> bool {
         self.library
             .read(cx)
@@ -355,8 +335,6 @@ impl ResourceCollectionView {
         )
     }
 
-    /// A row's lead for an edit made in a harness folder, with a separator before the
-    /// description when one follows.
     fn render_edit_lead(
         lead: &SharedString,
         has_description: bool,
@@ -385,7 +363,6 @@ impl ResourceCollectionView {
         )
     }
 
-    /// A list row's accessible name and its copy, both naming its plugin.
     fn row_parts(
         &self,
         projected: ProjectedRow<'_>,
@@ -509,10 +486,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// The activity-level bars shared by list rows and grid cards, after a short count of uses
-    /// (none when nothing was used); the full count and period are in the tooltip and accessible
-    /// name. With nothing reporting the Resource's usage it draws nothing in the meter's place,
-    /// so the row keeps its layout.
     fn render_usage(
         labels: &ResourceRowLabels,
         insights: &ResourceInsightSummary,
@@ -568,7 +541,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// Every copy of the resource was removed outside Kitling; it stays in the Library.
     fn render_installed_nowhere_badge() -> gpui::AnyElement {
         status_badge(
             "resource-not-installed-anywhere",
@@ -699,7 +671,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// A card's first line: its checkbox while selecting, kind, name, and markers.
     fn render_card_title(
         row: &ResourceListEntry,
         labels: &ResourceRowLabels,
@@ -752,8 +723,6 @@ impl ResourceCollectionView {
             })
     }
 
-    /// The kind icon at a row's leading edge, tinted to match the row's selection, and dimmed
-    /// on an Off row, whose description says "Off" in words.
     fn render_row_kind_icon(
         kind: ResourceKind,
         labels: &ResourceRowLabels,
@@ -893,8 +862,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// Per-row right-click context menu for a Resource list row or grid card. Every item acts on
-    /// this specific Resource regardless of what is currently selected.
     #[allow(clippy::too_many_lines)] // One flat menu, read top to bottom.
     fn row_context_menu(
         &self,
@@ -1011,8 +978,6 @@ mod tests {
     use crate::test_harness::frame_harness;
     use desktop_app::navigation::Route;
 
-    /// A row without a description centres its name on the kind icon, as a row with one
-    /// centres its two lines.
     #[gpui::test]
     fn a_row_without_a_description_centres_its_name_on_its_icon(cx: &mut gpui::TestAppContext) {
         let (view, cx) = frame_harness(Route::Resources, cx);
@@ -1041,7 +1006,6 @@ mod tests {
         );
     }
 
-    /// The selected Resources' ids while several are selected, or `None` while not selecting.
     fn many_ids(
         view: &gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
         cx: &gpui::VisualTestContext,
@@ -1129,9 +1093,6 @@ mod tests {
         assert_eq!(details_open(&view, cx), None, "the next Escape closes them");
     }
 
-    /// Right-clicking a Resource row opens a row-scoped context menu (not the collection's
-    /// New resource / Import menu) whose actions operate on that specific row, even while
-    /// another row is selected; right-clicking empty canvas still opens New resource / Import.
     #[allow(clippy::too_many_lines)] // End-to-end context menu flow across row and empty canvas.
     #[gpui::test]
     fn right_clicking_a_row_opens_row_context_menu_and_acts_on_that_row(

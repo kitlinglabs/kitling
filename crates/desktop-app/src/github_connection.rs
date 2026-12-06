@@ -14,21 +14,16 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use thiserror::Error;
 
-/// A token this close to expiring is refreshed before it is used.
 const REFRESH_MARGIN_SECS: u64 = 5 * 60;
 
-/// The user token GitHub issued to Kitling. `Debug` redacts both tokens.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitHubTokens {
     pub access_token: SecretString,
-    /// Unix seconds; `None` when the app's tokens do not expire.
     pub access_expires_at: Option<u64>,
-    /// Spent on first use: each refresh returns a new pair.
     pub(crate) refresh_token: Option<SecretString>,
     pub refresh_expires_at: Option<u64>,
 }
 
-/// The Keychain form of [`GitHubTokens`].
 #[derive(Deserialize, Serialize)]
 struct StoredTokens {
     access_token: String,
@@ -41,7 +36,6 @@ struct StoredTokens {
 }
 
 impl GitHubTokens {
-    /// Tokens from a token answer that arrived at `now`, with lifetimes in seconds.
     #[must_use]
     pub fn issued(
         access_token: SecretString,
@@ -88,13 +82,11 @@ impl GitHubTokens {
         })
     }
 
-    /// Whether the access token still has a few minutes left at `now`.
     fn access_usable(&self, now: u64) -> bool {
         self.access_expires_at
             .is_none_or(|at| now.saturating_add(REFRESH_MARGIN_SECS) < at)
     }
 
-    /// The refresh token, while it has not expired.
     fn usable_refresh(&self, now: u64) -> Option<&SecretString> {
         self.refresh_token
             .as_ref()
@@ -102,25 +94,18 @@ impl GitHubTokens {
     }
 }
 
-/// The start of a device-flow sign-in: what to show, and what to poll with.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeviceAuthorization {
     pub device_code: SecretString,
-    /// The code the person types on GitHub, shown only in Kitling.
     pub user_code: String,
     pub verification_uri: String,
-    /// Seconds until the code expires.
     pub expires_in: u64,
-    /// Seconds to wait between polls.
     pub interval: u64,
 }
 
-/// One poll of the device flow.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TokenPoll {
-    /// The person has not entered the code yet.
     Pending,
-    /// Polling too fast: wait five seconds longer from now on.
     SlowDown,
     Expired,
     Denied,
@@ -129,12 +114,10 @@ pub enum TokenPoll {
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum GitHubError {
-    /// This build has no GitHub App, or GitHub refused it.
     #[error("GitHub isn't set up for this build of Kitling.")]
     NotConfigured,
     #[error("Couldn't reach GitHub.")]
     Offline,
-    /// The token was revoked or expired, and could not be refreshed.
     #[error("Kitling's access to GitHub ended.")]
     Unauthorized,
     #[error("GitHub is limiting requests. Try again in a few minutes.")]
@@ -157,13 +140,11 @@ pub enum PluginLayout {
     Skills,
 }
 
-/// A repository in an organization that holds plugins or skills.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OrganizationRepository {
     pub owner: String,
     pub name: String,
     pub layout: PluginLayout,
-    /// RFC 3339, so it sorts as text.
     pub pushed_at: String,
     pub archived: bool,
 }
@@ -174,66 +155,26 @@ impl OrganizationRepository {
         format!("https://github.com/{}/{}", self.owner, self.name)
     }
 
-    /// The identity Kitling compares sources by, in lower case.
     #[must_use]
     pub fn identity(&self) -> String {
         format!("github.com/{}/{}", self.owner, self.name).to_ascii_lowercase()
     }
 }
 
-/// What GitHub answers for a person. Every call is blocking; callers run them off the
-/// foreground.
 pub trait GitHubClient: Send + Sync {
-    /// Starts the device flow.
-    ///
-    /// # Errors
-    ///
-    /// Returns the [`GitHubError`] GitHub or the network reported.
     fn request_device_code(&self) -> Result<DeviceAuthorization, GitHubError>;
-    /// Asks whether the person finished the device flow for `device_code`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the [`GitHubError`] GitHub or the network reported.
     fn poll_device_token(&self, device_code: &SecretString) -> Result<TokenPoll, GitHubError>;
-    /// Exchanges a refresh token for a new pair. [`GitHubError::Unauthorized`] when GitHub
-    /// refuses it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitHubError::Unauthorized`] for a refused refresh token, or another [`GitHubError`]
-    /// the network reported.
     fn refresh(&self, refresh_token: &SecretString) -> Result<GitHubTokens, GitHubError>;
-    /// The login of the person `access` belongs to.
-    ///
-    /// # Errors
-    ///
-    /// Returns the [`GitHubError`] GitHub or the network reported.
     fn viewer_login(&self, access: &SecretString) -> Result<String, GitHubError>;
-    /// The accounts that installed the app where this person can see it: organizations and
-    /// the person's own account.
-    ///
-    /// # Errors
-    ///
-    /// Returns the [`GitHubError`] GitHub or the network reported.
     fn installed_organizations(&self, access: &SecretString) -> Result<Vec<String>, GitHubError>;
-    /// The organization's repositories that hold plugins or skills.
-    ///
-    /// # Errors
-    ///
-    /// Returns the [`GitHubError`] GitHub or the network reported.
     fn organization_repositories(
         &self,
         access: &SecretString,
         organization: &str,
     ) -> Result<Vec<OrganizationRepository>, GitHubError>;
-    /// GitHub's page where the person chooses which organizations Kitling can see.
     fn choose_organizations_url(&self) -> String;
 }
 
-/// A usable access token: the stored one, or a refreshed one saved before it is used, since
-/// the old refresh token stops working the moment GitHub answers. Tokens that can no longer be
-/// used are removed, and the answer is [`GitHubError::Unauthorized`].
 pub(crate) fn access_token(
     client: &dyn GitHubClient,
     store: &dyn CredentialStore,
@@ -266,8 +207,6 @@ pub(crate) fn access_token(
     }
 }
 
-/// What Kitling found: who is signed in, the accounts that allowed Kitling (organizations and
-/// the person's own), and their plugin repositories, best first.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Discovery {
     pub login: String,
@@ -275,7 +214,6 @@ pub struct Discovery {
     pub repositories: Vec<OrganizationRepository>,
 }
 
-/// Asks GitHub who is signed in and what their organizations hold. A refused token is removed.
 pub(crate) fn discover(
     client: &dyn GitHubClient,
     store: &dyn CredentialStore,
@@ -301,7 +239,6 @@ pub(crate) fn discover(
     found
 }
 
-/// Live repositories, marketplaces first, then the most recently pushed.
 pub(crate) fn ranked(mut repositories: Vec<OrganizationRepository>) -> Vec<OrganizationRepository> {
     repositories.retain(|repository| !repository.archived);
     repositories.sort_by(|left, right| {
@@ -314,7 +251,6 @@ pub(crate) fn ranked(mut repositories: Vec<OrganizationRepository>) -> Vec<Organ
     repositories
 }
 
-/// "acme", "acme or globex", "acme, globex or initech": the organizations a status names.
 #[must_use]
 pub fn organizations_label(organizations: &[String]) -> String {
     match organizations {

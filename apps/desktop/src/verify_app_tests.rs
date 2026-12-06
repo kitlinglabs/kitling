@@ -32,12 +32,10 @@ struct FixtureResource {
     description: String,
     tags: Vec<String>,
     content: PathBuf,
-    /// The skill's `evals/` folder, saved as its next version (as `cargo xtask fixtures` does).
     #[serde(default)]
     evals: Option<PathBuf>,
 }
 
-/// Every file under `folder`, as `prefix/<relative path>`, in name order.
 fn eval_files(
     folder: &Path,
     prefix: &str,
@@ -56,7 +54,6 @@ fn eval_files(
     Ok(())
 }
 
-/// Authors the fixture Library's Resources into `library` from the checked-in sources.
 fn author_fixture_library(library: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library-source");
     let manifest: FixtureManifest =
@@ -104,8 +101,6 @@ fn author_fixture_library(library: &Path) -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
-/// Mounts `scenario` on a pristine home and its own copy of the fixture Library and returns
-/// every failure, as the runner reports them.
 fn run_scenario(
     scenario: &Scenario,
     pristine: &Pristine,
@@ -114,8 +109,6 @@ fn run_scenario(
     gpui_verify::semantic::run_scenario::<KitlingVerify>(scenario, pristine, cx)
 }
 
-/// A temporary home the app is prepared with and the fixture Library authored beside it; each
-/// scenario starts from both as they were before the first, as the runner's sandbox does.
 struct Bench {
     _root: tempfile::TempDir,
     home: PathBuf,
@@ -148,8 +141,6 @@ fn bench(cx: &TestAppContext) -> Bench {
     }
 }
 
-/// Runs every registered scenario on `route` that runs at regular width (the width the semantic
-/// run lays out at) and fails listing each one's failures.
 fn route_scenarios_meet_their_expectations(route: ScenarioRoute, cx: &TestAppContext) {
     let bench = bench(cx);
     let scenarios: Vec<Scenario> = registry::scenarios()
@@ -183,7 +174,6 @@ fn route_scenarios_meet_their_expectations(route: ScenarioRoute, cx: &TestAppCon
     );
 }
 
-/// One test per route, so the test runner runs the routes' scenarios in parallel.
 macro_rules! route_scenario_tests {
     (without scenarios: $($bare:ident)|*; $($name:ident: $route:ident;)*) => {
         $(
@@ -193,9 +183,6 @@ macro_rules! route_scenario_tests {
             }
         )*
 
-        /// Every scenario's route has a test above: the match is exhaustive, so a new route does
-        /// not compile until it is listed, and a listed route without a test fails here once it
-        /// gets a scenario.
         #[test]
         fn every_route_has_a_scenario_test() {
             for scenario in registry::scenarios().unwrap_or_else(|error| panic!("{error}")) {
@@ -241,8 +228,6 @@ fn row(name: &str) -> Query {
     Query::role(RoleName::Listitem).named(name)
 }
 
-/// Clicks Code Review's row, then More actions, then Delete: "Delete Code Review everywhere?"
-/// opens.
 fn ask_to_delete_code_review(scenario: Scenario) -> Scenario {
     scenario
         .act(Act::Click(row("Code Review, Skill in the Library")))
@@ -275,8 +260,6 @@ fn assert_passes(scenario: &Scenario, pristine: &Pristine, cx: &TestAppContext) 
     );
 }
 
-/// The Delete sheet is answered by a scenario act: Cancel keeps the Resource, and Delete skill
-/// removes it from the Library.
 #[gpui::test]
 fn a_scenario_answers_the_delete_confirmation(cx: &TestAppContext) {
     let bench = bench(cx);
@@ -365,7 +348,6 @@ fn scenarios_never_see_each_others_home(cx: &TestAppContext) {
     assert_passes(&project, &bench.pristine, cx);
 }
 
-/// The registered scenario `id`.
 fn registered(id: &str) -> Scenario {
     registry::scenarios()
         .unwrap_or_else(|error| panic!("{error}"))

@@ -15,19 +15,14 @@ use gpui::{
 };
 use std::fmt;
 
-/// The most Tab presses an `activate` act makes looking for its target.
 const MAX_TABS: usize = 64;
 
-/// The most wheel steps a `scroll_to` act turns looking for its target.
 const MAX_SCROLL_STEPS: usize = 40;
 
-/// How far one wheel step scrolls, in pixels.
 const SCROLL_STEP: f32 = 120.;
 
-/// How many matches an ambiguity error lists.
 const LISTED_MATCHES: usize = 5;
 
-/// Why an act could not be carried out. The scenario fails with this as the act's `actual`.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ActError {
     #[error("{}", with_nearest("no painted control matches", nearest))]
@@ -42,7 +37,6 @@ pub enum ActError {
     Window(#[from] WindowGone),
 }
 
-/// Reads every observed accessibility node of the window's last drawn frame.
 pub fn frame_nodes(window: &Window) -> Vec<FrameNode> {
     let snapshots = gpui_base::test_support::snapshots(window);
     // A proxy (an input's frame) carries its editor's semantics and the bounds a person sees
@@ -58,7 +52,6 @@ pub fn frame_nodes(window: &Window) -> Vec<FrameNode> {
         .collect()
 }
 
-/// The single painted node `query` matches.
 fn one<'a>(query: &Query, nodes: &'a [FrameNode]) -> Result<&'a FrameNode, ActError> {
     let found = query.find(nodes);
     match found.as_slice() {
@@ -77,7 +70,6 @@ fn one<'a>(query: &Query, nodes: &'a [FrameNode]) -> Result<&'a FrameNode, ActEr
     }
 }
 
-/// A window input: entered with `&mut Window` and `&mut App` as the act's step closure gets them.
 pub type Input<'a> = dyn FnMut(&mut Window, &mut App) -> Result<(), ActError> + 'a;
 
 /// Carries out `act` as input events.
@@ -85,11 +77,6 @@ pub type Input<'a> = dyn FnMut(&mut Window, &mut App) -> Result<(), ActError> + 
 /// `step` runs one input inside the window, then runs every
 /// ready task and draws until settled, so each input sees the frame the previous one produced.
 /// The caller advances the clock by [`QUIET_PERIOD`] and settles again afterwards.
-///
-/// # Errors
-///
-/// Returns [`ActError`] when the act's target is missing, ambiguous, or unreachable, or when
-/// `step` cannot enter the window.
 pub fn apply(
     act: &Act,
     mut step: impl FnMut(&mut Input<'_>) -> Result<(), ActError>,
@@ -156,8 +143,6 @@ pub fn apply(
     }
 }
 
-/// Turns the wheel over the largest painted scroll area (the page, not a sidebar) until the one
-/// control `query` matches is painted wholly inside the viewport.
 fn scroll_to(
     query: &Query,
     step: &mut impl FnMut(&mut Input<'_>) -> Result<(), ActError>,
@@ -215,8 +200,6 @@ fn scroll_to(
     Err(ActError::NotFound { nearest })
 }
 
-/// Moves the mouse to the center of the one control `query` matches, then presses and releases
-/// the left button there.
 fn click(query: &Query, window: &mut Window, cx: &mut App) -> Result<(), ActError> {
     let position = one(query, &frame_nodes(window))?.center();
     let modifiers = Modifiers::default();
@@ -266,15 +249,10 @@ fn press_and_release(window: &mut Window, cx: &mut App, keystroke: &str) {
     }
 }
 
-/// When a frame was drawn while a scenario ran: before its first act, while an act's input
-/// settled, or after an act's quiet period.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Moment {
-    /// Mounting settled, before any act.
     BeforeActs,
-    /// One input of act `n` (counted from 0) settled.
     During(usize),
-    /// Act `n` (counted from 0) settled after the quiet period.
     After(usize),
 }
 
@@ -302,12 +280,10 @@ pub struct NeverWatch<'a> {
 struct Watched<'a> {
     expectation: &'a Expectation,
     query: &'a Query,
-    /// The first sighting, as the failure's `actual`.
     seen: Option<String>,
 }
 
 impl<'a> NeverWatch<'a> {
-    /// Watches every [`Expectation::Never`] among `expectations`.
     #[must_use]
     pub fn new(expectations: &'a [Expectation]) -> Self {
         let watched = expectations
@@ -324,14 +300,11 @@ impl<'a> NeverWatch<'a> {
         Self { watched }
     }
 
-    /// Whether there is nothing to watch, so frames need not be read.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.watched.is_empty()
     }
 
-    /// Checks one drawn frame, settle round `round` (counted from 1) at `moment`. Only the first
-    /// sighting of each query is kept.
     pub fn observe(&mut self, nodes: &[FrameNode], moment: Moment, round: usize) {
         for watched in self
             .watched
@@ -348,7 +321,6 @@ impl<'a> NeverWatch<'a> {
         }
     }
 
-    /// One failure per query seen on any observed frame.
     #[must_use]
     pub fn failures(self) -> Vec<Failure> {
         self.watched
@@ -542,7 +514,6 @@ mod tests {
         );
     }
 
-    /// A `Never` query fails on the first frame it matches, however briefly, and says when.
     #[test]
     fn a_never_expectation_reports_the_first_frame_it_matched() {
         let retry = Query::role(RoleName::Button).named("Try again");
@@ -570,7 +541,6 @@ mod tests {
         );
     }
 
-    /// The final frame is one of the observed frames: a node shown only there still fails, once.
     #[test]
     fn a_never_expectation_fails_once_for_a_node_on_the_final_frame_only() {
         let expectations = [Expectation::Never(Query::name("Error"))];
@@ -661,7 +631,6 @@ mod tests {
             });
         }
 
-        /// Activate presses and releases Return, so a button, which clicks on release, acts.
         #[gpui::test]
         fn activate_clicks_a_button_from_the_keyboard(cx: &mut TestAppContext) {
             use crate::query::{Query, RoleName};
@@ -708,8 +677,6 @@ mod tests {
             assert_eq!(clicks.get(), 1);
         }
 
-        /// Scroll to turns the wheel over the page's scroll area until a button below the fold
-        /// is painted inside the window.
         #[gpui::test]
         fn scroll_to_brings_a_control_below_the_fold_into_view(cx: &mut TestAppContext) {
             use crate::query::{Query, RoleName};

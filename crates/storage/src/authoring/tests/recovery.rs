@@ -101,7 +101,6 @@ fn recovers_every_bundle_in_an_interrupted_batch_before_authority_commit()
     Ok(())
 }
 
-/// Stages one upstream baseline capsule of `bundle` at `path`, as a transaction would.
 fn stage_baseline(
     path: &Path,
     resource_id: &str,
@@ -439,8 +438,6 @@ fn recovery_sweeps_a_rollback_left_by_a_crash_mid_rollback()
     Ok(())
 }
 
-/// Cleanup after a committed authority failing again in the error path's recovery still reports
-/// the committed write as done; the next lock's recovery finishes the cleanup.
 #[test]
 fn a_committed_write_whose_cleanup_keeps_failing_still_succeeds()
 -> Result<(), Box<dyn std::error::Error>> {

@@ -4,8 +4,6 @@
 //! exposes transport-neutral commands and optimistic mutations for process-owned Library
 //! coordination while storage remains responsible for `SQLite` and filesystem policy.
 
-#![allow(clippy::missing_errors_doc)]
-
 use std::error::Error;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -20,7 +18,6 @@ use domain::prompt_context::{
 };
 use domain::tokens::approximate_tokens;
 
-/// A bounded Context Collection list response.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextCollectionPage {
     pub offset: usize,
@@ -30,7 +27,6 @@ pub struct ContextCollectionPage {
     pub entries: Vec<ContextCollectionSummary>,
 }
 
-/// A bounded page request for Context Document summaries.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextDocumentPageRequest {
     pub collection_id: String,
@@ -40,7 +36,6 @@ pub struct ContextDocumentPageRequest {
 }
 
 impl ContextDocumentPageRequest {
-    /// Creates a bounded request, clamping the page size to the engine limit.
     #[must_use]
     pub fn new(
         collection_id: impl Into<String>,
@@ -57,7 +52,6 @@ impl ContextDocumentPageRequest {
     }
 }
 
-/// A bounded page of Context Document summaries for one collection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextDocumentPage {
     pub collection_id: String,
@@ -68,26 +62,20 @@ pub struct ContextDocumentPage {
     pub entries: Vec<ContextDocumentSummary>,
 }
 
-/// What an update does to a Context's Project.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum ProjectChange {
-    /// Keeps the current Project.
     #[default]
     Keep,
-    /// Leaves the Context without a Project.
     Clear,
-    /// Moves the Context to this Project, by id, name, or folder.
     Set(String),
 }
 
-/// Mutations understood by the Context application port.
 #[allow(clippy::large_enum_variant)] // One mutation at a time, moved once; boxing buys nothing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextMutation {
     CreateCollection {
         title: String,
         description: String,
-        /// The Project whose folder file references are relative to.
         project_id: Option<String>,
     },
     UpdateCollection {
@@ -97,7 +85,6 @@ pub enum ContextMutation {
         project_id: ProjectChange,
         expected_updated_at: String,
     },
-    /// Deletes a collection and its documents only while its `updated_at` still matches.
     DeleteCollection {
         id: String,
         expected_updated_at: String,
@@ -123,33 +110,24 @@ pub enum ContextMutation {
         body: String,
         expected: ContentPrecondition,
     },
-    /// Deletes a document only while its digest and `updated_at` still match.
     DeleteDocument {
         id: String,
         expected: ContentPrecondition,
     },
-    /// Adds a reference to a file in the Context's Project folder, recording its digest.
     AddFile {
         collection_id: String,
         path: String,
     },
-    /// Removes a file reference.
     RemoveFile {
         id: String,
     },
-    /// Records a referenced file's current digest, so it reads as current again.
     MarkFileCurrent {
         id: String,
     },
-    /// Applies one save atomically. An existing Context must still have `expected_updated_at`
-    /// when one is given.
     Save {
         save: ContextSave,
         expected_updated_at: Option<String>,
     },
-    /// Applies `save`, as `Save` would: agents change Contexts directly. `if_match` is the etag
-    /// the agent read; without one an existing Context is saved as it is now. `proposal_id` is
-    /// ignored; it is kept so earlier callers still parse.
     Propose {
         save: ContextSave,
         if_match: Option<String>,
@@ -160,9 +138,6 @@ pub enum ContextMutation {
     DismissProposal {
         id: String,
     },
-    /// Stores a trust grant asked for from the command line as a `trust` proposal for the user
-    /// to approve in the app. `request` is the serialized protocol request; `title` its plain
-    /// summary.
     ProposeTrust {
         title: String,
         request: String,
@@ -175,33 +150,17 @@ pub enum ContextMutation {
     },
 }
 
-/// Read operations understood by the Context application port.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextCommand {
     ReadCollections(ContentPageRequest),
     ReadDocuments(ContextDocumentPageRequest),
-    /// Reads a collection by its id or slug.
-    ReadCollection {
-        id: String,
-    },
-    ReadDocument {
-        id: String,
-    },
-    /// Renders a collection, by id or slug, into the text that loads it into a session.
-    Render {
-        id: String,
-    },
-    /// Lists Prompt and Context proposals, newest first.
-    ReadProposals {
-        limit: usize,
-    },
-    /// Reads one Prompt or Context proposal.
-    ReadProposal {
-        id: String,
-    },
+    ReadCollection { id: String },
+    ReadDocument { id: String },
+    Render { id: String },
+    ReadProposals { limit: usize },
+    ReadProposal { id: String },
 }
 
-/// Result of one Context command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextCommandResult {
     Collections(ContextCollectionPage),
@@ -213,7 +172,6 @@ pub enum ContextCommandResult {
     Proposal(ContentProposal),
 }
 
-/// Result of one Context mutation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextMutationOutcome {
     Collection(ContextCollection),
@@ -224,7 +182,6 @@ pub enum ContextMutationOutcome {
     Deleted,
 }
 
-/// Storage/application port for Context Collections and Documents.
 pub trait ContextApplication: Send {
     type Error: Error + Send + Sync + 'static;
 
@@ -242,14 +199,11 @@ pub trait ContextApplication: Send {
 
     fn read_context_document(&mut self, id: &str) -> Result<ContextDocument, Self::Error>;
 
-    /// Renders a collection, by id or slug, reading its file references from disk.
     fn render_context(&mut self, id: &str) -> Result<RenderedContext, Self::Error>;
 
-    /// Lists Prompt and Context proposals, newest first.
     fn read_content_proposals(&mut self, limit: usize)
     -> Result<Vec<ContentProposal>, Self::Error>;
 
-    /// Reads one Prompt or Context proposal.
     fn read_content_proposal(&mut self, id: &str) -> Result<ContentProposal, Self::Error>;
 
     /// Applies one mutation, recording it in the durable operation ledger as `actor`.
@@ -260,7 +214,6 @@ pub trait ContextApplication: Send {
     ) -> Result<ContextMutationOutcome, Self::Error>;
 }
 
-/// Executes a read-only Context command against a storage-backed application.
 pub fn execute_context_command<B: ContextApplication>(
     backend: &mut B,
     command: ContextCommand,
@@ -290,7 +243,6 @@ pub fn execute_context_command<B: ContextApplication>(
     }
 }
 
-/// What reading a referenced file found.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContextFileRead {
     Text { content: String, digest: String },
@@ -299,7 +251,6 @@ pub enum ContextFileRead {
 }
 
 impl ContextFileRead {
-    /// The digest a reference records for this read, if the file exists.
     #[must_use]
     pub fn digest(&self) -> Option<&str> {
         match self {
@@ -308,7 +259,6 @@ impl ContextFileRead {
         }
     }
 
-    /// Approximate tokens the file adds when loaded; a non-text or missing file adds none.
     #[must_use]
     pub fn token_count(&self) -> u64 {
         match self {
@@ -317,7 +267,6 @@ impl ContextFileRead {
         }
     }
 
-    /// How the file compares with the digest recorded for it.
     #[must_use]
     pub fn status(&self, recorded_digest: &str) -> ContextFileStatus {
         match self {
@@ -329,8 +278,6 @@ impl ContextFileRead {
     }
 }
 
-/// Reads the file at `path` inside `root`. A path that leaves `root`, including through a
-/// symbolic link, reads as missing, as does anything that is not a regular file.
 #[must_use]
 pub fn read_context_file(root: &Path, path: &str) -> ContextFileRead {
     let Ok(root) = root.canonicalize() else {
@@ -352,14 +299,12 @@ pub fn read_context_file(root: &Path, path: &str) -> ContextFileRead {
     }
 }
 
-/// One note as it was loaded.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RenderedNote {
     pub relative_path: String,
     pub token_count: u64,
 }
 
-/// One referenced file as it was loaded.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RenderedFile {
     pub path: String,
@@ -367,14 +312,12 @@ pub struct RenderedFile {
     pub token_count: u64,
 }
 
-/// A Context rendered into the one message that loads it, for MCP, Copy, and the CLI.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RenderedContext {
     pub id: String,
     pub slug: String,
     pub title: String,
     pub text: String,
-    /// Approximate tokens of `text`.
     pub token_count: u64,
     pub notes: Vec<RenderedNote>,
     pub files: Vec<RenderedFile>,

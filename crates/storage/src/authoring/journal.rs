@@ -14,10 +14,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Runs recovery without otherwise changing library state.
-///
-/// # Errors
-///
-/// Returns a lock, journal, persistence, or manual-recovery error.
 #[cfg(test)]
 pub(super) fn recover_authoring(data_root: &Path) -> Result<(), AuthoringError> {
     // Acquiring a session runs recovery.

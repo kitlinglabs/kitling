@@ -13,21 +13,13 @@ use engine::install_preview::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Where the install comes from.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InstallSourceDto {
-    Folder {
-        path: String,
-    },
-    /// One member folder of an upstream source, shown by its identity at a commit.
-    Upstream {
-        address: String,
-        commit: String,
-    },
+    Folder { path: String },
+    Upstream { address: String, commit: String },
 }
 
-/// One file the install brings, with its size and mode.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PreviewFileDto {
     pub path: String,
@@ -37,14 +29,12 @@ pub struct PreviewFileDto {
     pub digest: String,
 }
 
-/// One source entry that is not installed.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PreviewSkippedDto {
     pub path: String,
     pub reason: PreviewSkippedReason,
 }
 
-/// The mode a previewed file gets, written as its octal permission bits.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum PreviewFileMode {
     #[serde(rename = "0755")]
@@ -53,7 +43,6 @@ pub enum PreviewFileMode {
     Regular,
 }
 
-/// Why a source entry is not installed.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreviewSkippedReason {
@@ -62,7 +51,6 @@ pub enum PreviewSkippedReason {
     VersionControl,
 }
 
-/// One Target that receives the Resource unless skipped.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PreviewTargetDto {
     pub id: String,
@@ -82,14 +70,12 @@ pub struct TrustFlagDto {
     pub detail: Option<String>,
 }
 
-/// One capability field a file asks for, with its value.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PermissionDto {
     pub field: String,
     pub value: String,
 }
 
-/// What a file's permissions ask for.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PermissionsDto {
@@ -100,8 +86,6 @@ pub enum PermissionsDto {
     Unreadable,
 }
 
-/// One file that needs a decision: answer its `permissions` question in `import`'s `review`
-/// (`allow` or `deny`, with `kind` `permissions`).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct InstallDecisionDto {
     pub path: String,
@@ -131,21 +115,16 @@ impl From<&InstallDecision> for InstallDecisionDto {
     }
 }
 
-/// `data` for `install_preview`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct InstallPreviewDto {
     pub source: InstallSourceDto,
     pub kind: ResourceKind,
     pub name: String,
-    /// From the source, with hidden characters shown, cut at [`MAX_DESCRIPTION_CHARS`].
     pub description: String,
-    /// The description with invisible characters shown, cut like `description`.
     pub description_shown: String,
-    /// The description was longer than [`MAX_DESCRIPTION_CHARS`] and was cut.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub description_truncated: bool,
     pub name_taken: bool,
-    /// The digest `import` must carry in `review.digest`.
     pub digest: String,
     pub files: Vec<PreviewFileDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -153,9 +132,7 @@ pub struct InstallPreviewDto {
     pub targets: Vec<PreviewTargetDto>,
     pub flags: Vec<TrustFlagDto>,
     pub decisions: Vec<InstallDecisionDto>,
-    /// The licence the source names, or `No licence`.
     pub licence: String,
-    /// `No flags. Flags are hints. Read what you install.`, or the flag count.
     pub summary: String,
     pub notes: Vec<String>,
 }
@@ -164,7 +141,6 @@ pub struct InstallPreviewDto {
 /// loads, so a reviewer sees what matters, and a source cannot fill a response with it.
 pub const MAX_DESCRIPTION_CHARS: usize = 4_096;
 
-/// `text` with hidden characters shown, cut at [`MAX_DESCRIPTION_CHARS`], and whether it was cut.
 fn description_excerpt(text: &str) -> (String, bool) {
     let shown = domain::trust::visible_text(text);
     if shown.chars().count() > MAX_DESCRIPTION_CHARS {
@@ -320,8 +296,6 @@ mod tests {
         Ok(())
     }
 
-    /// A description longer than any harness loads is cut on the wire and says so; a short one
-    /// is carried whole with no flag.
     #[test]
     fn a_long_description_is_cut_and_flagged() -> Result<(), Box<dyn std::error::Error>> {
         let preview = |description: String| -> Result<InstallPreview, Box<dyn std::error::Error>> {

@@ -1,7 +1,6 @@
 use domain::resource::ResourceFile;
 use sha2::{Digest as _, Sha256};
 
-/// Shape of an entry found under a tracked artifact.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetEntryKind {
     File,
@@ -33,7 +32,6 @@ pub fn sha256(content: impl AsRef<[u8]>) -> String {
     domain::digest::sha256_hex(content)
 }
 
-/// The bundle digest of a discovered manifest, the same one a Resource with those files stores.
 #[must_use]
 pub fn bundle_fingerprint(files: &[ResourceFile]) -> String {
     domain::identifiers::BundleDigest::of_manifest(files).to_string()

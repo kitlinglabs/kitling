@@ -71,7 +71,6 @@ fn sentence(body: &SheetBody) -> &str {
     }
 }
 
-/// A Resource in no harness is removed from the Library alone, with no folders.
 #[test]
 fn installed_nowhere_removes_it_from_the_library_alone() {
     let members = [skill("Code Review", Vec::new())];
@@ -95,7 +94,6 @@ fn installed_nowhere_removes_it_from_the_library_alone() {
     );
 }
 
-/// One harness's copy is named in the sentence and shown inline as a `~` path.
 #[test]
 fn one_harness_names_it_and_its_folder() {
     let members = [skill(
@@ -125,8 +123,6 @@ fn one_harness_names_it_and_its_folder() {
     );
 }
 
-/// Harnesses come in spec order and Projects are counted; each folder names its Project, and a
-/// copy already missing removes nothing.
 #[test]
 fn harnesses_and_projects_are_named_and_counted() {
     let mut missing = copy(
@@ -232,7 +228,6 @@ fn a_changed_copy_goes_to_the_trash() {
     );
 }
 
-/// Several changed copies are counted in the sentence.
 #[test]
 fn several_changed_copies_go_to_the_trash() {
     let members = [skill(
@@ -272,7 +267,6 @@ fn a_changed_and_a_blocked_copy_still_block() {
     assert_eq!(sheet_action(&members), SheetAction::CheckAgain);
 }
 
-/// Each other reason reads as its own clause.
 #[test]
 fn every_block_reads_as_a_clause() {
     let cases = [
@@ -302,8 +296,6 @@ fn every_block_reads_as_a_clause() {
     }
 }
 
-/// In bulk a member with only changed copies goes too, saying so; a blocked member gets one
-/// line, and the button counts only the rest.
 #[test]
 fn bulk_counts_the_rest_and_names_a_blocked_member() {
     let members = [
@@ -366,7 +358,6 @@ fn bulk_counts_the_rest_and_names_a_blocked_member() {
     );
 }
 
-/// Mixed kinds are resources; a plan still on its way disables Delete and shows the spinner.
 #[test]
 fn mixed_kinds_are_resources_and_loading_waits() {
     let mut agent = skill("Planner", Vec::new());
@@ -385,7 +376,6 @@ fn mixed_kinds_are_resources_and_loading_waits() {
     );
 }
 
-/// Every copy in one Project: the harnesses are said to be in it, by name.
 #[test]
 fn copies_only_in_one_project_name_it() {
     let members = [skill(
@@ -403,7 +393,6 @@ fn copies_only_in_one_project_name_it() {
     );
 }
 
-/// Every copy in Projects, two of them: the harnesses are said to be in them, counted.
 #[test]
 fn copies_only_in_two_projects_count_them() {
     let members = [skill(
@@ -429,7 +418,6 @@ fn copies_only_in_two_projects_count_them() {
     );
 }
 
-/// Two blocking copies each keep their reason.
 #[test]
 fn several_blocking_rows_each_say_why() {
     let mut unreadable = copy("/Users/ada/.cursor/skills/x", &[HarnessId::Cursor], &[]);

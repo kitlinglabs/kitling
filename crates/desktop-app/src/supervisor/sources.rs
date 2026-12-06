@@ -31,7 +31,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-/// The app's one `git` for sources.
 #[derive(Clone)]
 pub struct GitService {
     sources: Arc<GitSources>,
@@ -40,7 +39,6 @@ pub struct GitService {
 impl Global for GitService {}
 
 impl GitService {
-    /// Installs the service. With an explicit `--data-dir`, the git cache lives under it.
     pub fn install(explicit_data_dir: Option<&Path>, cx: &mut App) {
         cx.set_global(Self {
             sources: Arc::new(GitSources::new(
@@ -49,15 +47,12 @@ impl GitService {
         });
     }
 
-    /// The installed `git`, if the app has one.
     pub fn get(cx: &App) -> Option<Arc<GitSources>> {
         cx.try_global::<Self>()
             .map(|service| Arc::clone(&service.sources))
     }
 }
 
-/// How sources are reached from the app: its `git`, and the Kitling catalog of the window's
-/// Library for picks. Either can be missing (views tested apart from the app have neither).
 #[derive(Clone)]
 pub struct SourceAccess {
     git: Option<Arc<GitSources>>,
@@ -66,7 +61,6 @@ pub struct SourceAccess {
 }
 
 impl SourceAccess {
-    /// The app's access for the Library at `data_root`.
     pub fn of_app(data_root: Option<PathBuf>, cx: &App) -> Self {
         Self {
             git: GitService::get(cx),
@@ -75,8 +69,6 @@ impl SourceAccess {
         }
     }
 
-    /// Runs `work` with the runtime's view of this access. Reads the catalog's small files, so
-    /// call it off the foreground.
     fn with<T>(&self, work: impl FnOnce(UpdateAccess<'_>) -> T) -> T {
         let catalog = self
             .catalog
@@ -92,12 +84,8 @@ impl SourceAccess {
 
 /// How long after a Library opens the first daily update check may run: never at open.
 pub(crate) const FIRST_CHECK_DELAY: Duration = Duration::from_mins(5);
-/// How often the daily check looks for sources due (each is checked at most daily).
 const CHECK_TICK: Duration = Duration::from_hours(1);
-/// How often the Kitling picks are refreshed by the daily check.
 const CATALOG_REFRESH_INTERVAL: Duration = Duration::from_hours(24);
-/// How long a Library's teardown waits for a cancelled fetch to stop: the watchdog kills the
-/// `git` process group within a poll, so this bounds a stuck read, not the usual case.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
 /// When the daily pass refreshes the Kitling picks: at most once per
@@ -109,13 +97,11 @@ struct CatalogRefresh {
 }
 
 impl CatalogRefresh {
-    /// Whether a pass starting at `now` refreshes the picks.
     fn begin(&self, now: std::time::Instant) -> bool {
         self.completed_at
             .is_none_or(|at| now.duration_since(at) >= CATALOG_REFRESH_INTERVAL)
     }
 
-    /// Settles a refresh begun at `at`; `completed` is whether it completed.
     const fn settle(&mut self, completed: bool, at: std::time::Instant) {
         if completed {
             self.completed_at = Some(at);
@@ -123,25 +109,18 @@ impl CatalogRefresh {
     }
 }
 
-/// Something a daily pass found that the person should hear about outside any window. The
-/// supervisor only states the fact; the [`SourceNotifier`] the shell installs words it.
 #[derive(Clone, Debug)]
 pub enum SourceNotice {
-    /// A source a daily pass left something waiting on (at most one per source per day).
     Update {
         status: Box<UpstreamSourceStatus>,
         notice: runtime::sources::UpdateNotice,
     },
-    /// New plugins in a followed marketplace.
     NewPlugins(runtime::marketplace_follows::NewPlugins),
 }
 
-/// Shows [`SourceNotice`]s, installed by the composition root. Without one (tests, the verify
-/// sandbox) notices are dropped.
 #[derive(Clone)]
 pub struct SourceNotifier(pub std::rc::Rc<NotifySource>);
 
-/// Shows one [`SourceNotice`].
 pub(crate) type NotifySource = dyn Fn(&SourceNotice, &mut App);
 
 impl Global for SourceNotifier {}
@@ -152,16 +131,12 @@ fn notify(notice: &SourceNotice, cx: &mut App) {
     }
 }
 
-/// A skill the daily pass updated on its own (Update automatically), with its source's kind,
-/// for "<name> updated from <source>" with Undo.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppliedUpdate {
-    /// The source the update came from; presentation names it.
     pub source: domain::upstream::UpstreamSourceKind,
     pub member: runtime::sources::UpdatedMember,
 }
 
-/// Each member `outcomes` changed, with its source's kind.
 fn applied_updates(
     runtime: &LibraryRuntime,
     outcomes: &[(UpstreamSourceId, runtime::sources::UpdateOutcome)],
@@ -195,22 +170,14 @@ fn applied_updates(
         .collect()
 }
 
-/// What one daily pass found to tell the user.
 #[derive(Default)]
 struct PassFindings {
-    /// Skills an update changed on its own, each with the version it had just before.
     applied: Vec<AppliedUpdate>,
-    /// Sources the pass left something waiting on, recorded as notified, with why.
     updates: Vec<(UpstreamSourceStatus, runtime::sources::UpdateNotice)>,
-    /// Followed marketplaces with new plugins, recorded as notified.
     new_plugins: Vec<runtime::marketplace_follows::NewPlugins>,
-    /// Whether the Kitling picks refresh completed.
     refreshed: bool,
 }
 
-/// Submits `mutation` through the write FIFO as the app and waits for its outcome: the
-/// automatic resolve of Update automatically, which only the app actor may submit, or a
-/// harness plugin brought in from its marketplace.
 fn submit_as_app(
     runtime: &LibraryRuntime,
     mutation: engine::mutations::LibraryMutation,
@@ -228,8 +195,6 @@ fn submit_as_app(
     }
 }
 
-/// Applies every offered update that waits on no edited member, as the app (Update
-/// automatically). Failures are logged and leave the update offered.
 fn apply_updates(
     runtime: &LibraryRuntime,
     access: &SourceAccess,
@@ -247,22 +212,13 @@ fn apply_updates(
         })
 }
 
-/// What one daily pass does.
 #[derive(Clone, Copy, Debug)]
 struct PassPlan {
-    /// Due sources are checked: automatic work is not paused.
     checks: bool,
-    /// Update automatically is on: every offered update that waits on no edited member applies.
     automatic: bool,
-    /// The Kitling picks are refreshed (at most daily).
     refresh_catalog: bool,
 }
 
-/// One pass of the daily check, off the foreground: the git cache is collected every pass;
-/// with `plan.checks`, the Kitling picks are refreshed when `plan.refresh_catalog`, due sources
-/// are checked, and with `plan.automatic` every offered update that waits on no edited member
-/// applies. The sources the pass left something waiting on are recorded as notified (a
-/// notification is shown only once recorded, at most daily per source).
 fn daily_pass(
     runtime: &LibraryRuntime,
     access: &SourceAccess,
@@ -437,8 +393,6 @@ pub(super) fn spawn_update_checks(
     })
 }
 
-/// Runs `work` off the foreground with a cancel flag the Library's teardown sets. On teardown
-/// it waits at most [`SHUTDOWN_WAIT`] for the work (and its `git` process group) to stop.
 fn until_shutdown<T: Send + Unpin + 'static>(
     runtime: &LibraryRuntime,
     cx: &App,
@@ -447,7 +401,6 @@ fn until_shutdown<T: Send + Unpin + 'static>(
     until_shutdown_or_cancel(runtime, cx, Arc::default(), work)
 }
 
-/// [`until_shutdown`], with `cancel` the caller can also set (Cancel in a sheet).
 fn until_shutdown_or_cancel<T: Send + Unpin + 'static>(
     runtime: &LibraryRuntime,
     cx: &App,
@@ -474,19 +427,13 @@ fn until_shutdown_or_cancel<T: Send + Unpin + 'static>(
     })
 }
 
-/// Whose authority an app fetch carries (sources plan, Decisions → Access).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FetchAuthority {
-    /// An address the user typed or a source they added: their git credentials.
     User,
-    /// A repository discovery found (a GitHub search result): none of the user's authority,
-    /// with the app's own wait and fetch limits.
     Anonymous,
 }
 
 impl FetchAuthority {
-    /// How a git source is read: anonymously when discovery found it (on every re-read too),
-    /// else with the user's credentials.
     #[must_use]
     pub const fn of_discovered(discovered: bool) -> Self {
         if discovered {
@@ -496,7 +443,6 @@ impl FetchAuthority {
         }
     }
 
-    /// The app's caller with this authority.
     pub const fn caller(self, cancel: &AtomicBool) -> Caller<'_> {
         match self {
             Self::User => Caller::app(cancel),
@@ -505,8 +451,6 @@ impl FetchAuthority {
     }
 }
 
-/// How an app fetch runs: whose authority it carries, the flag that stops it, and, when given,
-/// where it holds the bytes received so far.
 #[derive(Clone, Debug)]
 pub struct FetchControls {
     pub authority: FetchAuthority,
@@ -515,8 +459,6 @@ pub struct FetchControls {
 }
 
 impl FetchControls {
-    /// A fetch with `authority` that only the Library's teardown stops and that reports no
-    /// progress.
     #[must_use]
     pub fn new(authority: FetchAuthority) -> Self {
         Self {
@@ -526,13 +468,11 @@ impl FetchControls {
         }
     }
 
-    /// Stops the fetch once `cancel` is set.
     #[must_use]
     pub fn cancelled_by(self, cancel: Arc<AtomicBool>) -> Self {
         Self { cancel, ..self }
     }
 
-    /// Holds the bytes received so far in `progress`.
     #[must_use]
     pub fn reporting_to(self, progress: Arc<AtomicU64>) -> Self {
         Self {
@@ -541,7 +481,6 @@ impl FetchControls {
         }
     }
 
-    /// The app's caller for this fetch.
     fn caller(&self) -> Caller<'_> {
         let caller = self.authority.caller(&self.cancel);
         self.progress
@@ -590,7 +529,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Fetches one plugin of a marketplace under `controls` and previews it for install.
     #[expect(
         clippy::too_many_arguments,
         reason = "the Library, its git, the plugin with its marketplace, the scope, and the fetch's controls"
@@ -638,8 +576,6 @@ impl SupervisorHandle {
         );
     }
 
-    /// Reads every Skill of the Library by name, for Discover's "In your Library", as
-    /// [`Self::request_sources`] reads the sources ([`LibraryQueryKey::LibrarySkills`]).
     pub fn request_library_skills(&self, library: &LibraryId, cx: &App) {
         self.request_store_read(
             library,
@@ -688,10 +624,6 @@ impl SupervisorHandle {
         self.request_harness_plugins(library, cx);
     }
 
-    /// Reads `key` off the foreground with `read` into the Library's query store, unless the
-    /// store holds it current or a read of it runs, then tells every window. A read the store
-    /// stopped waiting for (the key went stale again, the Library closed) lands on nothing.
-    /// The read is timed as `milestone`.
     fn request_store_read(
         &self,
         library: &LibraryId,
@@ -744,31 +676,6 @@ impl SupervisorHandle {
         .detach();
     }
 
-    /// Shares a Skill's current files (text or not) into the marketplace clone the user chose
-    /// at `marketplace`, in the layout that repository has, and records the publication
-    /// (`runtime::marketplace_publish::share_to_folder`). Returns the paths written; the user
-    /// commits them.
-    pub fn share_to_marketplace(
-        &self,
-        library: &LibraryId,
-        resource_id: domain::identifiers::ResourceId,
-        marketplace: std::path::PathBuf,
-        cx: &App,
-    ) -> Task<Result<Vec<std::path::PathBuf>, SupervisorRequestError>> {
-        let Some(runtime) = self.registered_runtime(library) else {
-            return SupervisorRequestError::not_open();
-        };
-        cx.background_spawn(async move {
-            runtime::marketplace_publish::share_to_folder(&runtime, &resource_id, &marketplace)
-                .map_err(SupervisorRequestError::Failed)
-        })
-    }
-
-    /// Checks one source now, or every source but the paused ones for `None`, one at a time,
-    /// and reads them all again for every window on the Library. A failed check is recorded on
-    /// its source. With Update automatically on (`automatic`), every offered update that waits
-    /// on no edited member then applies, as the daily pass does: each applied update offers its
-    /// Undo.
     pub fn check_sources(
         &self,
         library: &LibraryId,
@@ -826,8 +733,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Reads the update `source_id` offers and makes it ready to apply for Update. Nothing is
-    /// submitted; the caller submits the resolve through the window's write path.
     pub fn prepare_source_update(
         &self,
         library: &LibraryId,
@@ -854,8 +759,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// See changes on a waiting update: what the update `source_id` holds or offers for
-    /// `resource_id` would change in its current version `head`. `None` when no update waits.
     pub fn read_waiting_update_changes(
         &self,
         library: &LibraryId,
@@ -892,8 +795,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Change source folder: reads `source_id`'s repository at `folder` and answers it as
-    /// Kitling applies an update, for the app to submit.
     pub fn prepare_folder_move(
         &self,
         library: &LibraryId,
@@ -925,7 +826,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// The folders a git source could move to (Change source folder).
     pub fn list_source_folders(
         &self,
         library: &LibraryId,
@@ -988,8 +888,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Records a skipped update, or a paused or resumed source, machine-locally; every window
-    /// reads the sources again once it is recorded.
     pub fn record_update_check(
         &self,
         library: &LibraryId,
@@ -1017,7 +915,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// The marketplaces the Library follows.
     pub fn followed_marketplaces(
         &self,
         library: &LibraryId,
@@ -1033,7 +930,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Follows or unfollows a marketplace, or records which of its plugins the user was shown.
     pub fn record_marketplace_follow(
         &self,
         library: &LibraryId,
@@ -1049,7 +945,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Collects the git cache now (after a preview that installed nothing). Starts no `git`.
     pub fn collect_git_cache(&self, library: &LibraryId, git: Arc<GitSources>, cx: &App) {
         let Some(runtime) = self.registered_runtime(library) else {
             return;

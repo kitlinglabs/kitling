@@ -17,16 +17,13 @@ use std::path::{Path, PathBuf};
 
 use crate::bundle_entries::{BundleLimits, BundleRefusal, EntryChecks, EntryDecision, EntryKind};
 
-/// Where entries are written before the skill folder is known.
 const UNPACKING: &str = ".unpacking";
 /// Finder's resource-fork folder, added to zips it makes; never part of a skill.
 const MAC_METADATA_FOLDER: &str = "__MACOSX";
 /// Finder's folder view settings; never part of a skill.
 const FINDER_FILE: &str = ".DS_Store";
-/// The skill folder's name when the zip has no usable file name.
 const FALLBACK_FOLDER: &str = "skill";
 
-/// Why a zip is refused, for the sheet to say in plain words. Nothing from it is used.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SkillArchiveRefusal {
     #[error("the file is not a zip")]
@@ -39,7 +36,6 @@ pub enum SkillArchiveRefusal {
     TooManyFiles { limit: usize },
     #[error("{path} is larger than {limit_bytes} bytes")]
     FileTooLarge { path: String, limit_bytes: u64 },
-    /// An absolute path or one with a `..` component: it would land outside the skill folder.
     #[error("{path} is outside the zip's folder")]
     OutsideFolder { path: String },
     #[error("{path} is a link")]
@@ -48,12 +44,10 @@ pub enum SkillArchiveRefusal {
     UnsafeName { path: String },
     #[error("{first} and {second} would be one file on this disk")]
     NamesCollide { first: String, second: String },
-    /// More than one top folder and no `SKILL.md` at the root.
     #[error("the zip holds {count} folders")]
     SeveralFolders { count: usize },
 }
 
-/// Why a zip could not be unpacked.
 #[derive(Debug, thiserror::Error)]
 pub enum SkillArchiveError {
     #[error(transparent)]
@@ -74,11 +68,6 @@ fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> SkillArchiveError + '
 /// Unpacks the zip at `archive` into `into`, an empty private folder, and returns the skill
 /// folder inside it: the zip's one top folder, or (for a `SKILL.md` at the root) a folder named
 /// after the zip.
-///
-/// # Errors
-///
-/// [`SkillArchiveError::Refused`] for a zip that breaks a rule (see the module docs), and
-/// [`SkillArchiveError::Harness`] when `archive` cannot be read or `into` cannot be written.
 pub fn unpack_skill_archive(
     archive: &Path,
     into: &Path,
@@ -183,7 +172,6 @@ pub fn unpack_skill_archive(
     }
 }
 
-/// The checked components of one entry name, or `None` for an entry Finder adds.
 fn components(raw: &[u8], shown: &str) -> Result<Option<Vec<String>>, SkillArchiveRefusal> {
     let outside = || SkillArchiveRefusal::OutsideFolder {
         path: shown.to_owned(),
@@ -220,7 +208,6 @@ fn components(raw: &[u8], shown: &str) -> Result<Option<Vec<String>>, SkillArchi
         .map(Some)
 }
 
-/// The refusal for a bundle rule `path` broke.
 fn refused(refusal: BundleRefusal, path: &str) -> SkillArchiveRefusal {
     match refusal {
         BundleRefusal::NonUtf8Name | BundleRefusal::UnsafeName(_) => {

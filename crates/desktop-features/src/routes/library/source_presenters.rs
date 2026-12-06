@@ -12,17 +12,11 @@ use domain::upstream::UpstreamSourceKind;
 use engine::marketplace::{LossyReason, lossy_reason_of};
 use engine::upstream::{FollowState, UpstreamSourceStatus};
 
-/// A source line while its update check runs.
 pub(crate) const CHECKING: &str = "Checking";
-/// The last check of every source failed as a whole.
 pub(crate) const COULDNT_CHECK: &str = "Couldn't check";
-/// A source line whose update waits for Update.
 pub(crate) const UPDATE_AVAILABLE: &str = "Update available";
-/// The button of a daily update's system notification, which shows the skill it is about.
 pub(crate) const SHOW: &str = "Show";
 
-/// What a daily update's system notification says: its title and body. "Update available"
-/// names the source; an update that applied and left a permission waiting says so.
 pub(crate) fn update_notice(
     source: &str,
     notice: &runtime::sources::UpdateNotice,
@@ -53,7 +47,6 @@ pub(crate) const OPENING_MARKETPLACE: &str = "Opening marketplace";
 pub(crate) const ADD_NEW_MEMBERS: &str = "Add";
 pub(crate) const SKIP_NEW_MEMBERS: &str = "Skip";
 
-/// Where a source's new skills are: a plugin's marketplace, else the repository.
 fn new_members_place(kind: &UpstreamSourceKind) -> String {
     match kind {
         UpstreamSourceKind::Marketplace { catalog, .. } => visible_text(&catalog.url.short_name()),
@@ -61,7 +54,6 @@ fn new_members_place(kind: &UpstreamSourceKind) -> String {
     }
 }
 
-/// "2 new skills in acme/team-plugins": skills the source holds that it does not follow yet.
 pub(crate) fn new_members_status(count: usize, kind: &UpstreamSourceKind) -> String {
     let place = new_members_place(kind);
     match count {
@@ -76,8 +68,6 @@ pub(crate) fn new_members_action_label(action: SourceAction, status: &str) -> St
     format!("{} {status}", action.label())
 }
 
-/// "Checked 2h ago" for an offline source a check last reached at `checked_at_ms`, or "Offline"
-/// when none ever did (design States, Offline).
 pub(crate) fn checked_ago(checked_at_ms: i64, now_ms: i64) -> String {
     if checked_at_ms <= 0 {
         OFFLINE.to_owned()
@@ -86,16 +76,12 @@ pub(crate) fn checked_ago(checked_at_ms: i64, now_ms: i64) -> String {
     }
 }
 
-/// What a source line's action does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SourceAction {
-    /// Applies the offered update.
     Update,
     TryAgain,
     ChangeSourceFolder,
-    /// A moved plugin: opens Discover on its marketplace, to install it again through S2.
     OpenMarketplace,
-    /// Installs the source's new skills.
     AddNewMembers,
     /// Never offers the source's new skills again on this machine.
     SkipNewMembers,
@@ -114,39 +100,24 @@ impl SourceAction {
     }
 }
 
-/// One status line: its words ("✓ acme/skills · Up to date"), its mark and status alone, a
-/// list row's title and muted line (Settings → Sources), whether it is a flag (⚑), and its
-/// action.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SourceLine {
     pub(crate) text: String,
     pub(crate) mark: &'static str,
     pub(crate) status: String,
-    /// A list row's title: the mark and the source's list name (a plugin's own name).
     pub(crate) title: String,
-    /// A list row's accessible name: the list name alone. The mark is decoration; the status
-    /// it stands for is already in `detail`.
     pub(crate) name: String,
-    /// A list row's muted line: the status, and for a plugin its marketplace, so plugins of one
-    /// repository can be told apart.
     pub(crate) detail: String,
     pub(crate) flagged: bool,
     pub(crate) busy: bool,
     pub(crate) action: Option<SourceAction>,
-    /// A second action beside `action`: Skip beside Add.
     pub(crate) secondary: Option<SourceAction>,
-    /// The action pressed from this line that changed nothing ("Couldn't open the
-    /// marketplace"), shown under it.
     pub(crate) failure: Option<&'static str>,
-    /// A plugin member that only partly works on its own ("Partly works · …"), shown under it.
     pub(crate) note: Option<&'static str>,
 }
 
-/// See changes' tooltip and accessible name (the follow banner's waiting update).
 pub(crate) const SEE_CHANGES: &str = "See changes";
 
-/// The source's name on a status line: owner/repository, "Kitling pick" for a catalog entry,
-/// or "From plugin release-tools" (S4a).
 pub(crate) fn source_name(kind: &UpstreamSourceKind) -> String {
     match kind {
         UpstreamSourceKind::KitlingCatalog { .. } => "Kitling pick".to_owned(),
@@ -157,8 +128,6 @@ pub(crate) fn source_name(kind: &UpstreamSourceKind) -> String {
     }
 }
 
-/// The source's name in a list and its Remove confirmation: a plugin's own name
-/// (`release-tools`), else owner/repository.
 pub(crate) fn list_name(kind: &UpstreamSourceKind) -> String {
     match kind {
         UpstreamSourceKind::Marketplace { plugin, .. } => visible_text(plugin.as_str()),
@@ -166,11 +135,8 @@ pub(crate) fn list_name(kind: &UpstreamSourceKind) -> String {
     }
 }
 
-/// A plugin its catalog moved (S4a's "Folder moved" for a plugin): Open marketplace shows
-/// where it went.
 pub(crate) const PLUGIN_MOVED: &str = "Plugin moved";
 
-/// The line for a source in `condition` (S4a).
 pub(crate) fn source_line(
     kind: &UpstreamSourceKind,
     condition: &SourceCondition,
@@ -267,8 +233,6 @@ pub(crate) fn source_line(
     }
 }
 
-/// A details page's Source line while its banner offers the update (Use update): only the
-/// source's name, so "Update available" and an Update button are not said twice.
 pub(crate) fn source_name_line(kind: &UpstreamSourceKind) -> SourceLine {
     SourceLine {
         text: source_name(kind),
@@ -286,9 +250,6 @@ pub(crate) fn source_name_line(kind: &UpstreamSourceKind) -> SourceLine {
     }
 }
 
-/// The note under a plugin member's line when it only partly works outside its plugin: the
-/// plugin installs it as a Resource of its own, so `${CLAUDE_PLUGIN_ROOT}` and `../` reach
-/// nothing.
 pub(crate) const fn partly_works(reason: LossyReason) -> &'static str {
     match reason {
         LossyReason::UsesPluginFolder => "Partly works · Uses files from its plugin.",
@@ -296,8 +257,6 @@ pub(crate) const fn partly_works(reason: LossyReason) -> &'static str {
     }
 }
 
-/// Whether the plugin member `resource` only partly works on its own, read from its main file
-/// (the other files' text is not in its detail).
 pub(crate) fn member_lossy_reason(resource: &domain::resource::Resource) -> Option<LossyReason> {
     lossy_reason_of([(
         resource.entrypoint_path.as_str(),
@@ -305,8 +264,6 @@ pub(crate) fn member_lossy_reason(resource: &domain::resource::Resource) -> Opti
     )])
 }
 
-/// The source line on the details of `resource`, a member of `status`'s source: its condition,
-/// what is in flight for it, and an action from it that changed nothing.
 pub(crate) fn detail_source_line(
     status: &UpstreamSourceStatus,
     sources: &SourcesState,
@@ -350,8 +307,6 @@ pub(crate) fn detail_source_line(
     line
 }
 
-/// The line of a Resource that stopped following its source, named as its last update
-/// recorded it (owner/repository): "acme/skills · Updates stopped".
 pub(crate) fn stopped_line(source: &str) -> SourceLine {
     SourceLine {
         text: format!("{} · {UPDATES_STOPPED}", visible_text(source)),
@@ -374,8 +329,6 @@ mod tests {
     use super::*;
     use domain::upstream::{ProposedSource, UpstreamName};
 
-    /// New skills name where they are, once, with Add and Skip; the buttons' names say what
-    /// they act on.
     #[test]
     fn new_skills_say_how_many_and_where() {
         let git = ProposedSource::parse("https://github.com/acme/team-plugins", None, None)
@@ -478,9 +431,6 @@ mod tests {
         }
     }
 
-    /// A plugin's row is titled by the plugin, with its marketplace in the muted line and no
-    /// pill; its Resource page says "From plugin"; a moved plugin says where,
-    /// with Open marketplace as its one recovery.
     #[test]
     fn a_plugin_is_named_by_the_plugin_and_says_where_it_moved() {
         let source = |url: &str| {
@@ -555,7 +505,6 @@ mod tests {
         assert_eq!(stopped_line("acme/skills").name, "acme/skills");
     }
 
-    /// A plugin member naming its plugin's folder says it partly works, in one short line.
     #[test]
     fn a_member_using_its_plugin_folder_partly_works() {
         let detail = |content: &str| {

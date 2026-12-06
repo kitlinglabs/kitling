@@ -35,7 +35,6 @@ fn present(cx: &mut VisualTestContext, id: &str) -> bool {
     })
 }
 
-/// A skill alone in its repository, a marketplace, and a repository with two skills.
 fn directory() -> Vec<Arc<runtime::discovery::DirectoryEntry>> {
     let skill = |name: &str, repository: &str, installs: u32| {
         format!(
@@ -58,9 +57,6 @@ fn directory() -> Vec<Arc<runtime::discovery::DirectoryEntry>> {
     )
 }
 
-/// Every card ends the same way: its number on the left and one thing on the right. One skill
-/// has Install; a repository of skills, a bundle, and a marketplace stand for several, so they
-/// show a chevron and open their own page, where Install all lives.
 #[gpui::test]
 fn every_card_ends_with_one_action(cx: &mut TestAppContext) {
     let (view, _, _, _, cx) = view(cx, |picks, cx| {
@@ -96,7 +92,6 @@ fn every_card_ends_with_one_action(cx: &mut TestAppContext) {
     );
 }
 
-/// One page: its title, the picks when there are any, then Popular, with no tabs between.
 #[gpui::test]
 fn picks_and_popular_share_one_page(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
@@ -142,7 +137,6 @@ fn picks_and_popular_share_one_page(cx: &mut TestAppContext) {
     );
 }
 
-/// A pick opens its detail from the shared page, and Back returns to it.
 #[gpui::test]
 fn a_pick_above_popular_opens_and_stays_open(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
@@ -158,7 +152,6 @@ fn a_pick_above_popular_opens_and_stays_open(cx: &mut TestAppContext) {
     assert!(present(cx, "discover-detail-install"));
 }
 
-/// Show more reveals twenty, focus on the first new row, and a new sort starts again.
 #[gpui::test]
 fn popular_pages_by_twenty_and_a_new_sort_starts_over(cx: &mut TestAppContext) {
     let picks = state(cx, 50);
@@ -171,8 +164,6 @@ fn popular_pages_by_twenty_and_a_new_sort_starts_over(cx: &mut TestAppContext) {
     });
 }
 
-/// Install on a card goes straight to the sheet for that skill's folder, and no detail opens
-/// behind it. A marketplace's card opens its plugins: it fetches the marketplace, with no detail.
 #[gpui::test]
 fn a_rows_install_goes_straight_to_the_sheet(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(crate::keymap::app_key_bindings()));
@@ -213,8 +204,6 @@ fn a_rows_install_goes_straight_to_the_sheet(cx: &mut TestAppContext) {
     assert!(!picks.read_with(cx, |picks, _| picks.detail_shown()));
 }
 
-/// With the pointer too, a card's control does only its own thing: Install fetches and opens
-/// no detail behind the sheet. A click anywhere else on the card opens its detail.
 #[gpui::test]
 fn clicking_install_does_not_also_open_the_card(cx: &mut TestAppContext) {
     let (view, picks, _, events, cx) = view(cx, |picks, cx| {
@@ -272,7 +261,6 @@ fn a_pointer_open_draws_no_focus_ring(cx: &mut TestAppContext) {
     assert!(picks.read_with(cx, |picks, _| !picks.detail_shown()));
 }
 
-/// A pick has the same source link as any other detail, or its source could not be reached.
 #[gpui::test]
 fn a_picks_detail_links_to_its_source(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
@@ -286,8 +274,6 @@ fn a_picks_detail_links_to_its_source(cx: &mut TestAppContext) {
     );
 }
 
-/// Opening a skill says who made it, and asks for its instructions once: they show when read,
-/// as Markdown, and a failed read offers Retry, which asks again.
 #[gpui::test]
 fn a_skills_detail_reads_its_instructions_once(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(crate::keymap::app_key_bindings()));
@@ -367,8 +353,6 @@ fn a_marketplace_detail_has_no_instructions(cx: &mut TestAppContext) {
     assert!(!present(cx, "discover-instructions"));
 }
 
-/// A failed fetch says why on the row itself, since no detail opened to say it, and its one
-/// recovery takes Install's place.
 #[gpui::test]
 fn a_failed_fetch_shows_under_its_row(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
@@ -399,8 +383,6 @@ fn a_failed_fetch_shows_under_its_row(cx: &mut TestAppContext) {
     assert!(!present(cx, &format!("{ROW}-install")), "one action");
 }
 
-/// A repository with several skills is one row that opens them, best first: Install all takes
-/// the whole repository, and each skill can install alone.
 #[gpui::test]
 fn a_bundle_opens_its_skills(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(crate::keymap::app_key_bindings()));
@@ -450,8 +432,6 @@ fn a_bundle_opens_its_skills(cx: &mut TestAppContext) {
     assert!(picks.read_with(cx, |picks, _| picks.bundle().is_some()));
 }
 
-/// Going back (the title bar's Back) from a skill's detail to its bundle draws the bundle with
-/// focus on one item. It used to panic: two nodes claimed focus in one frame.
 #[gpui::test]
 fn back_from_a_bundle_skill_returns_to_the_bundle(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(crate::keymap::app_key_bindings()));
@@ -504,7 +484,6 @@ fn back_from_a_bundle_skill_returns_to_the_bundle(cx: &mut TestAppContext) {
     );
 }
 
-/// Opening the bundle moves focus to its best skill, after the frame that shows it.
 #[gpui::test]
 fn back_to_a_bundle_focuses_its_first_skill(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(crate::keymap::app_key_bindings()));
@@ -536,7 +515,6 @@ fn back_to_a_bundle_focuses_its_first_skill(cx: &mut TestAppContext) {
     );
 }
 
-/// Leaving a search returns to Popular.
 #[gpui::test]
 fn a_search_returns_to_popular(cx: &mut TestAppContext) {
     let picks = state(cx, 1);
@@ -548,7 +526,6 @@ fn a_search_returns_to_popular(cx: &mut TestAppContext) {
     });
 }
 
-/// A row's detail stays through a refresh of the picks; a pick the refresh dropped closes.
 #[gpui::test]
 fn a_picks_refresh_only_closes_a_pick_it_dropped(cx: &mut TestAppContext) {
     let picks = state(cx, 1);

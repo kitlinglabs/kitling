@@ -13,21 +13,16 @@ use protocol::{
 };
 use serde_json::{Value, json};
 
-/// Resources per `resources/list` page. Each Resource on a page is read for its media type and
-/// size, so a page stays small.
 pub const PAGE_SIZE: usize = 50;
 
-/// The kinds listed, in order: the Resource kinds, then Contexts.
 const LISTED: [&str; 5] = ["skill", "agent", "command", "instruction", "context"];
 
-/// Why a resources request failed: the caller's mistake (`-32602`) or the server's.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Refusal {
     InvalidParams(String),
     Internal(String),
 }
 
-/// `resources/templates/list`: one template per listed kind.
 pub fn templates() -> Value {
     let templates = LISTED
         .iter()
@@ -62,12 +57,6 @@ fn capitalised(word: &str) -> String {
     })
 }
 
-/// `resources/list`: one page of the Library's Resources, kind by kind, then its Contexts. The
-/// cursor is the next offset into that sequence.
-///
-/// # Errors
-///
-/// Refuses a cursor that is not one this server gave, and fails when a list request does.
 pub fn list(library: &mut impl Library, cursor: Option<&Value>) -> Result<Value, Refusal> {
     let offset = match cursor {
         None | Some(Value::Null) => 0,
@@ -156,8 +145,6 @@ fn list_page(
     Ok(result)
 }
 
-/// A Context's description in `prompts/list` and `resources/list`: its own, then its
-/// approximate size.
 pub fn context_description(context: &ContextSummaryDto) -> String {
     let size = format!("about {} tokens", context.tokens);
     if context.description.trim().is_empty() {
@@ -167,12 +154,6 @@ pub fn context_description(context: &ContextSummaryDto) -> String {
     }
 }
 
-/// `resources/read`: a Resource's published content with where it came from in `_meta`, or a
-/// Context rendered for loading.
-///
-/// # Errors
-///
-/// Refuses a URI that names no item, saying how to find one, and fails when a read does.
 pub fn read(library: &mut impl Library, uri: Option<&str>) -> Result<Value, Refusal> {
     let uri =
         uri.ok_or_else(|| Refusal::InvalidParams("resources/read needs a uri.".to_owned()))?;
@@ -234,8 +215,6 @@ pub fn read(library: &mut impl Library, uri: Option<&str>) -> Result<Value, Refu
     }
 }
 
-/// The refusal for `kitling://<slug>`, which names no kind: the URIs of the items that have the
-/// slug, so the caller can read the one it means.
 fn kindless(library: &mut impl Library, uri: &str, slug: &str) -> Refusal {
     let mut kinds = Vec::new();
     for kind in LISTED {
@@ -281,7 +260,6 @@ fn kindless(library: &mut impl Library, uri: &str, slug: &str) -> Refusal {
     })
 }
 
-/// The `data` of a read of the `kind` item `slug`; a missing item is the caller's mistake.
 fn found(
     library: &mut impl Library,
     kind: &str,
@@ -319,7 +297,6 @@ fn decode<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, Refusal> {
     serde_json::from_value(data).map_err(|error| Refusal::Internal(error.to_string()))
 }
 
-/// The Resource kind `kind` names; only called with one of [`RESOURCE_KINDS`].
 fn resource_kind(kind: &str) -> domain::resource::ResourceKind {
     serde_json::from_value(Value::from(kind)).unwrap_or(domain::resource::ResourceKind::Skill)
 }
@@ -334,8 +311,6 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    /// A Library of skills `a`, `b`, `c`, no agents, commands or instructions, and Contexts `x`
-    /// and `y`.
     struct Fake;
 
     const SKILLS: [&str; 3] = ["a", "b", "c"];
@@ -406,7 +381,6 @@ mod tests {
             .collect()
     }
 
-    /// Pages run across kinds in order and each names where the next starts, until the last.
     #[test]
     fn pages_continue_across_kinds_until_the_last() -> Result<(), Refusal> {
         let mut library = Fake;
@@ -440,7 +414,6 @@ mod tests {
         Ok(())
     }
 
-    /// A read of a missing item or an unknown kind is the caller's mistake.
     #[test]
     fn a_uri_that_names_nothing_is_invalid_params() {
         let mut library = Fake;

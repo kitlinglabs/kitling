@@ -9,12 +9,10 @@ use gpui_verify::app::HookError;
 use std::path::Path;
 use storage::authoring::AdoptedResourceFile;
 
-/// Release notes' SKILL.md as the catalog first delivered it.
 const FIRST: &str = "---\nname: release-notes\ndescription: Writes release notes from merged \
                      changes.\n---\n\n# Release notes\n\nList what was merged since the last \
                      release.\nName who merged it.\nLink each pull request.\n";
 
-/// A PNG's signature and a byte that is no UTF-8: a file with no lines.
 const IMAGE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x01];
 
 fn file(path: &str, content: &[u8], executable: bool, media_type: &str) -> AdoptedResourceFile {
@@ -30,7 +28,6 @@ fn markdown(path: &str, content: &str) -> AdoptedResourceFile {
     file(path, content.as_bytes(), false, "text/markdown")
 }
 
-/// Takes the update's side of `path`.
 fn take(path: &str) -> FileDecision {
     FileDecision {
         relative_path: path.to_owned(),
@@ -39,13 +36,10 @@ fn take(path: &str) -> FileDecision {
     }
 }
 
-/// Sets up `seed` in the Library at `library`.
 pub(super) fn seed(seed: SourceUpdateSeed, library: &Path) -> Result<(), HookError> {
     seed_with(seed, library, || Ok(()))
 }
 
-/// [`seed`], running `before_update` once Release notes is installed and before its update
-/// resolves (a copy delivered and edited in between, say).
 #[allow(clippy::too_many_lines)] // One seed per variant, read top to bottom.
 pub(super) fn seed_with(
     seed: SourceUpdateSeed,

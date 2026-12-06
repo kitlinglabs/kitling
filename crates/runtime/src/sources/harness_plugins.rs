@@ -33,10 +33,6 @@ use crate::preferences::adoption_settings;
 ///
 /// It says how many each harness's Library follows, the ones it can't follow and why, and the
 /// ones the next update check brings in. Reads no harness file. Only the app asks.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn harness_plugins(runtime: &LibraryRuntime) -> Result<HarnessPluginsReport, CommandFailure> {
     let settings = adoption_settings(runtime.harness_environment().home_dir());
     match read_upstream(
@@ -58,10 +54,6 @@ pub fn harness_plugins(runtime: &LibraryRuntime) -> Result<HarnessPluginsReport,
 /// marketplace not followed, as the adoption run installs one, and counts as checked now.
 /// Nothing happens unless bringing in plugins and Harness checks are both on. A plugin that
 /// fails is logged and tried again on the next pass; a cancelled pass stops between plugins.
-///
-/// # Errors
-///
-/// Returns the Library's failure to read the plugins.
 pub fn adopt_awaiting_plugins(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -108,7 +100,6 @@ pub fn adopt_awaiting_plugins(
     Ok(adopted)
 }
 
-/// Brings in `awaiting` from its marketplace. Returns whether a source was installed.
 fn adopt(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -165,16 +156,12 @@ fn adopt(
     Ok(true)
 }
 
-/// What a plugin Kitling brought in from a harness left out, as its source's row in Settings ›
-/// Sources says it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HarnessPluginSource {
     pub source_id: UpstreamSourceId,
     /// The plugin's members whose name a Resource of the user's already has with other content,
     /// by name: the user's was kept and the member left out. Untrusted text.
     pub kept: Vec<String>,
-    /// The parts of the plugin Kitling does not bring (hooks, MCP servers, …), which stay with
-    /// the harness.
     pub not_imported: Vec<NotImported>,
 }
 
@@ -183,10 +170,6 @@ pub struct HarnessPluginSource {
 /// Each is read from the harness's own installed copy while it is the version the source
 /// holds; a source that left nothing out is not listed. Reads only those local copies, never
 /// the network.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn harness_plugin_sources(
     runtime: &LibraryRuntime,
 ) -> Result<Vec<HarnessPluginSource>, CommandFailure> {

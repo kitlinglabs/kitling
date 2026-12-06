@@ -18,7 +18,6 @@ use std::{
     sync::Arc,
 };
 
-/// Where and as whom requests run.
 #[derive(Clone, Debug)]
 pub struct Target {
     pub library: PathBuf,
@@ -29,23 +28,14 @@ pub struct Target {
     pub explicit_library: bool,
 }
 
-/// An open route to the Library.
 pub enum Transport {
-    /// A session with the running app, which executes through its own write FIFO.
     App(IpcClient),
-    /// This process owns the Library for the lifetime of the transport: the host's runtime
-    /// holds the ownership lock.
     InProcess { host: Box<Host> },
 }
 
 impl Transport {
     /// Connects to the app when it serves `target.library`; otherwise, unless the app is
     /// required, takes ownership of the Library and runs requests in this process.
-    ///
-    /// # Errors
-    ///
-    /// Returns `app_unavailable` when the app is required but unreachable, `busy` when another
-    /// process owns the Library without serving it, and `internal` when it cannot be opened.
     pub fn open(target: &Target) -> Result<Self, ErrorBody> {
         let hello = Hello {
             library: Some(target.library.display().to_string()),
@@ -110,7 +100,6 @@ impl Transport {
         })
     }
 
-    /// Sends one request on behalf of `actor`.
     pub fn send(&mut self, mut envelope: RequestEnvelope, actor: &Actor) -> Response {
         envelope.actor = Some(actor.as_str().to_owned());
         match self {

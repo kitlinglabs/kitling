@@ -1,4 +1,4 @@
-//! Logging stand-ins for the CLIs a skill runs (docs/evals-plan.md, Stand-in tools).
+//! Logging stand-ins for the CLIs a skill runs.
 //!
 //! A case lists the tools it stands in for; each becomes a small shell script first on the
 //! trial's `PATH`. Every call appends one record to the trial's log and prints the case's reply,
@@ -16,17 +16,11 @@ use std::path::Path;
 use domain::eval_suite::StandIn;
 use engine::eval_trial::StandInCall;
 
-/// The log file's name in the trial folder.
 pub const LOG_FILE: &str = "stand-ins.log";
 
 const UNIT: char = '\u{1f}';
 const RECORD: char = '\u{1e}';
 
-/// Writes each stand-in into `bin`, logging to `log` and replying from `replies`.
-///
-/// # Errors
-///
-/// Returns an I/O error when a script or reply can't be written.
 pub fn install(stand_ins: &[StandIn], bin: &Path, replies: &Path, log: &Path) -> io::Result<()> {
     fs::create_dir_all(bin)?;
     fs::create_dir_all(replies)?;
@@ -48,7 +42,6 @@ pub fn install(stand_ins: &[StandIn], bin: &Path, replies: &Path, log: &Path) ->
     Ok(())
 }
 
-/// The calls in a stand-in log; a missing log means no calls.
 #[must_use]
 pub fn read_calls(log: &Path) -> Vec<StandInCall> {
     let Ok(text) = fs::read_to_string(log) else {

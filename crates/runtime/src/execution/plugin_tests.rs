@@ -7,8 +7,6 @@ use domain::harness::HarnessId;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const SKILL: &str = "---\nname: release-notes\ndescription: Write release notes\n---\n\n# Notes\n";
-/// The user's edit of [`SKILL`] in a harness: it asks for a permission (`allowed-tools`), which
-/// arrives not allowed when an edit is taken in.
 const EDITED_SKILL: &str = "---\nname: release-notes\ndescription: Write release notes\nallowed-tools: Bash\n---\n\n# My edit\n";
 
 struct PluginFixture {
@@ -39,7 +37,6 @@ impl PluginFixture {
         })
     }
 
-    /// Opens the Library again as a fresh process would, before any plugin observation.
     fn reopen_unobserved(&mut self, configuration: &HarnessConfiguration) {
         self.harness.runtime.close();
         let location =
@@ -55,7 +52,6 @@ impl PluginFixture {
         };
     }
 
-    /// Trusts the Project `name`, as the app's trust sheet does.
     fn trust_project(&self, name: &str) -> TestResult {
         let project = storage::library_store::LibraryStore::open(self.root.path().join("library"))?
             .authoritative_snapshot()?
@@ -91,7 +87,6 @@ impl PluginFixture {
         Ok(())
     }
 
-    /// Installs `acme-tools@acme` for the user, holding the skill `text`.
     fn install_plugin(&self, text: &str) -> TestResult {
         let folder = self
             .home
@@ -114,7 +109,6 @@ impl PluginFixture {
         )
     }
 
-    /// Native observation as the app schedules it, with every follow-up it implies.
     fn observe(&self) {
         assert!(
             self.harness
@@ -124,7 +118,6 @@ impl PluginFixture {
         self.harness.runtime.run_until_idle();
     }
 
-    /// Imports the skill folder `text`, as Install from a folder does.
     fn import(
         &self,
         text: &str,
@@ -155,8 +148,6 @@ impl PluginFixture {
         }
     }
 
-    /// The Resource as the app's detail view reads it, reviewing Kitling's copies at provided
-    /// Targets.
     fn detail(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -167,7 +158,6 @@ impl PluginFixture {
         })
     }
 
-    /// The Resource as reconciliation and protocol reads see it: nothing on disk inspected.
     fn plain_detail(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -213,8 +203,6 @@ impl PluginFixture {
             .find(|receipt| receipt.harness == HarnessId::ClaudeCode)
     }
 
-    /// Any later pass over every Resource, such as adding a Project, a mutation whose
-    /// reconciliation covers them all.
     fn add_project(&self, name: &str) -> TestResult {
         let project = self.root.path().join(name);
         std::fs::create_dir_all(&project)?;
@@ -360,9 +348,6 @@ const DESIGN_COMMAND: (&str, &str) = (
 );
 
 impl PluginFixture {
-    /// Claude Code installs and enables `frontend-design@claude-plugins-official` for the user,
-    /// as `claude plugin install` does: records, the marketplace's repository, and the cache
-    /// holding `files`.
     fn install_official_plugin(&self, files: &[(&str, &str)]) -> TestResult {
         let plugins = self.home.join(".claude/plugins");
         let folder = plugins.join("cache/claude-plugins-official/frontend-design/1.0.0");
@@ -387,8 +372,6 @@ impl PluginFixture {
         )
     }
 
-    /// `claude plugin uninstall frontend-design@claude-plugins-official --scope user`: the
-    /// records forget the plugin, but its cache folder stays.
     fn uninstall_official_plugin(&self) -> TestResult {
         Self::write(
             &self.home.join(".claude/plugins/installed_plugins.json"),
@@ -400,8 +383,6 @@ impl PluginFixture {
         )
     }
 
-    /// Installs every member of `frontend-design`, holding `files`, from the official
-    /// marketplace as a Kitling upstream source; the Resource of each kind installed.
     fn install_official_from_marketplace(
         &self,
         files: &[(&str, &str)],
@@ -513,9 +494,6 @@ impl PluginFixture {
     }
 }
 
-/// A Resource installed from the marketplace whose plugin Claude Code had installed is
-/// delivered to Claude Code once `claude plugin uninstall` removes the plugin's records, though
-/// the plugin's cache folder stays behind.
 #[test]
 fn an_uninstalled_marketplace_plugin_restores_delivery_of_its_member() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -551,7 +529,6 @@ fn an_uninstalled_marketplace_plugin_restores_delivery_of_its_member() -> TestRe
     Ok(())
 }
 
-/// The Resource of `kind` among those an install from upstream added.
 fn installed_of(
     installed: &[(
         domain::resource::ResourceKind,
@@ -566,9 +543,6 @@ fn installed_of(
         .ok_or_else(|| format!("no {kind:?} installed").into())
 }
 
-/// An agent and a command an enabled Claude Code plugin provides are not delivered to Claude
-/// Code again (it would load `plugin:x` and `kitling:x`), while Codex, whose plugins carry no
-/// agents or commands, still gets them. Uninstalling the plugin restores delivery.
 #[test]
 fn an_enabled_plugins_agent_and_command_are_not_delivered_to_claude_code_again() -> TestResult {
     use domain::resource::ResourceKind;
@@ -709,9 +683,6 @@ fn kitlings_copy_for_a_provided_target_is_removed_only_by_a_reviewed_removal() -
     Ok(())
 }
 
-/// Installing at a provided Target is allowed only to update a copy that is still there: once
-/// Kitling's copy is gone (its receipt reads Missing), installing would recreate a second copy
-/// beside the plugin, so it is refused.
 #[test]
 fn an_install_does_not_recreate_a_missing_copy_at_a_provided_target() -> TestResult {
     let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
@@ -764,8 +735,6 @@ fn an_install_does_not_recreate_a_missing_copy_at_a_provided_target() -> TestRes
     Ok(())
 }
 
-/// Before the first plugin observation completes, nothing is delivered to a harness that can
-/// load plugins; once it completes, every Target it does not provide is delivered.
 #[test]
 fn before_the_first_observation_nothing_is_delivered_to_plugin_harnesses() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -808,8 +777,6 @@ fn before_the_first_observation_nothing_is_delivered_to_plugin_harnesses() -> Te
     Ok(())
 }
 
-/// With automatic source checks off nothing observes sources, yet the startup pass over every
-/// Resource does not deliver to a Target an enabled plugin provides.
 #[test]
 fn with_automatic_checks_off_startup_does_not_deliver_to_a_provided_target() -> TestResult {
     let mut fixture =
@@ -877,8 +844,6 @@ fn a_changed_plugin_record_is_watched_observed_and_reconciled() -> TestResult {
     Ok(())
 }
 
-/// An observation that committed a change and whose result was then superseded still
-/// reconciles: the change waits for the next maintenance work to settle.
 #[test]
 fn a_superseded_observations_change_is_reconciled_by_the_retry() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -935,8 +900,6 @@ fn only_a_trusted_projects_settings_decide() -> TestResult {
     Ok(())
 }
 
-/// A copy the user changed is not removable, and still asks for review: the plugin does not
-/// hide native drift.
 #[test]
 fn a_modified_copy_at_a_provided_target_is_not_removable_and_stays_visible() -> TestResult {
     let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
@@ -1044,9 +1007,6 @@ fn a_failing_observation_is_retried_and_then_stops_deferring_delivery() -> TestR
     Ok(())
 }
 
-/// After the fallback a slow retry keeps observing until a real observation commits; that
-/// observation reconciles. The copy delivered during the fallback stays (a Remove copy offer),
-/// and once the plugins are observed no further slow retry is scheduled.
 #[test]
 fn a_slow_retry_after_the_fallback_commits_the_real_inventory_and_reconciles() -> TestResult {
     use crate::execution::maintenance::{plugin_fallback_retry, requeue_plugin_fallback_retry};
@@ -1108,8 +1068,6 @@ fn a_slow_retry_after_the_fallback_commits_the_real_inventory_and_reconciles() -
     Ok(())
 }
 
-/// A list read before the first plugin observation is shown again once that observation finds
-/// plugins, though no delivery decision waited for it and nothing reconciles.
 #[test]
 fn a_list_read_before_the_first_observation_is_refreshed_by_it() -> TestResult {
     let mut fixture = PluginFixture::new()?;
@@ -1139,7 +1097,6 @@ fn a_list_read_before_the_first_observation_is_refreshed_by_it() -> TestResult {
     Ok(())
 }
 
-/// Names of the spans opened on this thread while `run` runs.
 fn spans_opened(run: impl FnOnce()) -> Vec<String> {
     use tracing_subscriber::{layer::SubscriberExt, registry::LookupSpan};
     #[derive(Clone, Default)]
@@ -1211,9 +1168,6 @@ fn reconciliation_and_plain_reads_build_no_deletion_plan() -> TestResult {
     Ok(())
 }
 
-/// The detail view sets a provided copy's status from what it finds each time, both ways: an
-/// edit reads `Modified` and is not removable; once the user puts the copy back it reads
-/// `InSync` and can be removed again.
 #[test]
 fn a_reverted_copy_at_a_provided_target_reads_in_sync_and_removable() -> TestResult {
     let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
@@ -1306,10 +1260,6 @@ fn a_create_is_provided_by_plugin_only_when_every_active_target_is() -> TestResu
     Ok(())
 }
 
-/// A copy the user edited at a Target no plugin provides (Codex's) is taken in as the new
-/// version "Edited in Codex", and a later pass over every Resource keeps the edit: the copy
-/// reads in sync and holds the edited body, while the permission it added (`allowed-tools`)
-/// stays out of delivery until it is allowed.
 #[test]
 fn a_later_reconciliation_keeps_an_edit_taken_in_from_a_harness() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -1341,13 +1291,9 @@ fn a_later_reconciliation_keeps_an_edit_taken_in_from_a_harness() -> TestResult 
     Ok(())
 }
 
-/// The commit Claude Code records for a plugin it installed from a git marketplace.
 const COMMIT: &str = "f8c5e7a1dcb71b10cb74586224b5401f3de5db28";
 
 impl PluginFixture {
-    /// Claude Code installs and enables `acme-tools@acme` (holding the skill `text`) from the
-    /// `acme` marketplace at `github.com/acme/tools`, as `claude plugin install` records it: the
-    /// commit it installed, and its clone of the marketplace, whose catalog lists the plugin.
     fn install_git_plugin(&self, text: &str) -> TestResult {
         let plugins = self.home.join(".claude/plugins");
         let folder = plugins.join("cache/acme/acme-tools/1.0.0");
@@ -1398,10 +1344,6 @@ impl PluginFixture {
     }
 }
 
-/// A plugin Claude Code installed from a git marketplace is brought into the Library when the
-/// plugins are observed, from Claude Code's own files with no `git` at all: every other harness
-/// gets its skill from Kitling, Claude Code keeps loading the plugin's own, and the new source
-/// waits for its daily check like any other.
 #[test]
 fn an_installed_plugin_is_brought_in_locally_and_delivered_elsewhere() -> TestResult {
     let fixture = PluginFixture::new()?;

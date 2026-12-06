@@ -9,20 +9,16 @@ const SKILL: &str = "---\nname: pr-review\ndescription: Review a diff\n---\n\n# 
 struct MoveFixture {
     library: tempfile::TempDir,
     home: tempfile::TempDir,
-    /// The adopted copy's folder, relative to the home folder.
     own: &'static str,
     environment: HarnessEnvironment,
     coordinator: LibraryCoordinator<SqliteLibraryBackend>,
 }
 
 impl MoveFixture {
-    /// A Library that adopted `~/.claude/skills/pr-review`.
     fn adopted() -> Result<Self, Box<dyn Error>> {
         Self::adopted_at(".claude/skills/pr-review", |_| Ok(()))
     }
 
-    /// A Library that adopted the skill at `own` (relative to the home folder), after
-    /// `prepare` set up the home folder.
     fn adopted_at(
         own: &'static str,
         prepare: impl FnOnce(&Path) -> std::io::Result<()>,
@@ -72,7 +68,6 @@ impl MoveFixture {
             .join(".claude/skills/kitling/skills/pr-review/SKILL.md")
     }
 
-    /// Installs every Resource the Library holds into Kitling's plugin.
     fn install_into_plugin(&self) -> Result<(), Box<dyn Error>> {
         let mut snapshot = load_test_snapshot(self.library.path())?;
         apply_harness_inventory(&mut snapshot, &self.environment);
@@ -164,8 +159,6 @@ fn a_copy_edited_after_adoption_stays_where_it_is() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// A copy with content the Library does not hold is the user's: Kitling lists the Target as
-/// theirs and delivers nothing there.
 #[test]
 fn an_edited_copy_wins_over_the_plugin_copy() -> Result<(), Box<dyn Error>> {
     let fixture = MoveFixture::adopted()?;
@@ -177,8 +170,6 @@ fn an_edited_copy_wins_over_the_plugin_copy() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A copy that holds an older revision of the Resource is still the user's own beside the
-/// plugin: it does not move on its own.
 #[test]
 fn a_copy_of_an_older_revision_stays_the_users_own() -> Result<(), Box<dyn Error>> {
     let fixture = MoveFixture::adopted()?;
@@ -289,7 +280,6 @@ fn a_linked_copy_and_an_ordinary_copy_both_stay() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
-/// The names of the entries directly in `folder`, sorted.
 #[cfg(unix)]
 fn tree_names(folder: &Path) -> std::io::Result<Vec<String>> {
     let mut names = fs::read_dir(folder)?
@@ -299,7 +289,6 @@ fn tree_names(folder: &Path) -> std::io::Result<Vec<String>> {
     Ok(names)
 }
 
-/// The manifest Kitling writes into its plugin folder named `name`.
 fn kitling_manifest(name: &str) -> String {
     format!(
         "{{\n  \"name\": \"{name}\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Your Kitling library. Kitling writes this folder; edit its skills in Kitling.\"\n}}\n"
@@ -340,8 +329,6 @@ fn a_former_kitling_plugin_folder_merges_into_the_active_one() -> Result<(), Box
     Ok(())
 }
 
-/// The state a test run left: the active plugin and a former one both hold the same skill
-/// before a fresh Library opens. The Library holds it once and the former folder goes.
 #[test]
 fn a_former_plugin_folder_beside_an_identical_active_copy_merges() -> Result<(), Box<dyn Error>> {
     let fixture = MoveFixture::adopted_at(".claude/skills/moonpay/skills/pr-review", |home| {
@@ -403,11 +390,8 @@ impl MoveFixture {
     }
 }
 
-/// The skills Claude syncs from claude.ai, in the folder it manages.
 const SYNCED: &str = ".claude/skills/synced/org_user";
 
-/// Writes Claude's synced folder: `names` as skills, with the manifest and round marker
-/// Claude keeps beside them.
 fn write_synced(home: &Path, names: &[&str]) -> std::io::Result<()> {
     let synced = home.join(SYNCED);
     for name in names {
@@ -421,7 +405,6 @@ fn write_synced(home: &Path, names: &[&str]) -> std::io::Result<()> {
     fs::write(synced.join(".last-complete-round"), "7")
 }
 
-/// Every file below `folder` with its bytes, by path relative to it.
 fn tree_bytes(folder: &Path) -> std::io::Result<std::collections::BTreeMap<PathBuf, Vec<u8>>> {
     let mut files = std::collections::BTreeMap::new();
     let mut pending = vec![folder.to_path_buf()];
@@ -440,9 +423,6 @@ fn tree_bytes(folder: &Path) -> std::io::Result<std::collections::BTreeMap<PathB
 }
 
 impl MoveFixture {
-    /// Adopts the synced skill `name` as a Library from before the fix did: discovery no longer
-    /// reads Claude's synced folder, so its copy is read from a scratch folder and its sources
-    /// are pointed at the synced one, for Claude Code and for Cursor (which reads `~/.claude`).
     fn adopt_synced_as_before(&self, name: &str) -> Result<(), Box<dyn Error>> {
         let home = self.home.path();
         let scratch = format!(".claude/skills/{name}-scratch");
@@ -484,7 +464,6 @@ impl MoveFixture {
         Ok(())
     }
 
-    /// Observes every harness's folders, as the desktop does after a change on disk.
     fn observe(&self) -> Result<(), Box<dyn Error>> {
         self.coordinator.execute(LibraryCommand::ObserveSources {
             generation: self.coordinator.current_generation()?,

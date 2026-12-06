@@ -114,7 +114,6 @@ fn canonical_entrypoint(root: &Path, resource_id: &ResourceId) -> Result<String,
         .clone())
 }
 
-/// A Resource with two saved versions: "# First" and then "# Second".
 fn restore_fixture() -> Result<RestoreFixture, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
@@ -525,8 +524,6 @@ fn revision_files_return_each_revision_content_for_diffing() -> Result<(), Box<d
     Ok(())
 }
 
-/// A version's changes compare it with the version before it, line by line; the first version
-/// compares with nothing, so its files are all new.
 #[test]
 fn revision_changes_compare_a_version_with_the_one_before_it() -> Result<(), Box<dyn Error>> {
     use engine::revision_changes::{ChangedLine, ContentChanges, FilePresence};
@@ -601,9 +598,6 @@ fn revision_files_reject_a_revision_of_another_resource() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// Linking a same-name native copy to an existing Resource keeps the Library's bytes (variants
-/// keep their own baseline) and only changes machine-local sources, so it appends no revision:
-/// nothing in history may claim a change adopted from that Harness.
 #[test]
 fn linking_a_differing_native_copy_records_no_harness_change() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -672,8 +666,6 @@ fn linking_a_differing_native_copy_records_no_harness_change() -> Result<(), Box
     Ok(())
 }
 
-/// Full Version history reads (`include_unpublished: true`) include saved harness copies, while
-/// published-only and `limit: 1` head reads exclude them.
 #[test]
 fn history_reads_include_saved_copies_while_published_reads_exclude_them()
 -> Result<(), Box<dyn Error>> {

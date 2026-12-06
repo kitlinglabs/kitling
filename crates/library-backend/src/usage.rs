@@ -74,8 +74,6 @@ pub(super) fn activity_coverage_status(
     }
 }
 
-/// Encodes every field of the engine `TargetIdentity` in a bounded, deterministic storage key.
-/// Length-prefixing keeps the key unambiguous even when labels or paths contain delimiters.
 fn target_identity_key(
     target: &HarnessTarget,
     resource_kind: domain::resource::ResourceKind,
@@ -95,8 +93,6 @@ fn target_identity_key(
     .join("|")
 }
 
-/// The idle cost of one rendered artifact, read from its rendered primary file: the harness
-/// reads the listing values, the engine counts them.
 fn rendered_listing(
     kind: domain::resource::ResourceKind,
     draft: &engine::target_application::TargetArtifactDraft,
@@ -393,8 +389,6 @@ impl SqliteLibraryBackend {
         Ok(footprints)
     }
 
-    /// Computes again the token footprints of the Resources a commit with `effects` wrote or
-    /// delivered.
     pub(super) fn refresh_mutation_token_footprints(
         &self,
         effects: &MutationEffects,

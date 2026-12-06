@@ -4,29 +4,20 @@ use std::collections::HashSet;
 
 use domain::identifiers::CanonicalRelativePath;
 
-/// One file in a verified canonical Resource bundle.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CanonicalBundleFile {
-    /// Canonical relative path.
     pub relative_path: String,
-    /// Verified file bytes.
     pub content: Vec<u8>,
-    /// Whether the file is executable.
     pub executable: bool,
-    /// MIME-like content type used by rendering adapters.
     pub media_type: String,
 }
 
-/// A structurally invalid canonical bundle supplied by an adapter.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CanonicalBundleError {
-    /// A canonical bundle must contain at least one file.
     #[error("canonical bundle must contain at least one file")]
     Empty,
-    /// A file path was absolute, empty, or contained a non-normal path component.
     #[error("canonical bundle path is unsafe: {0}")]
     UnsafePath(String),
-    /// Two files used the same canonical relative path.
     #[error("canonical bundle repeats path: {0}")]
     DuplicatePath(String),
 }
@@ -42,12 +33,6 @@ pub struct CanonicalBundle {
 }
 
 impl CanonicalBundle {
-    /// Creates a bundle from bytes already verified against a Resource manifest.
-    ///
-    /// # Errors
-    ///
-    /// Returns a structural error when the bundle is empty or contains an unsafe or duplicate
-    /// relative path.
     pub fn from_verified_files(
         files: Vec<CanonicalBundleFile>,
     ) -> Result<Self, CanonicalBundleError> {
@@ -68,7 +53,6 @@ impl CanonicalBundle {
         Ok(Self { files })
     }
 
-    /// Returns verified files in canonical manifest order.
     #[must_use]
     pub fn files(&self) -> &[CanonicalBundleFile] {
         &self.files

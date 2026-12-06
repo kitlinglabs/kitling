@@ -8,8 +8,6 @@ use desktop_ui::tokens::WINDOW_TOOLBAR_HEIGHT;
 /// content's own toolbar.
 pub struct DesktopShellOptions {
     pub sidebar: AnyElement,
-    /// Whether the sidebar takes width; a collapsed sidebar hands the traffic lights to the
-    /// content titlebar.
     pub sidebar_visible: bool,
     pub sidebar_background: Hsla,
     pub content: AnyElement,
@@ -17,11 +15,7 @@ pub struct DesktopShellOptions {
     /// The titlebar controls, placed after the traffic lights: in the sidebar's strip while the
     /// sidebar is visible, in the content titlebar otherwise.
     pub titlebar_controls: AnyElement,
-    /// A hairline under the content titlebar, for routes whose content has no toolbar of its
-    /// own to continue the titlebar.
     pub titlebar_divider: bool,
-    /// The content's own toolbars meet the window's top edge and drag the window, so the content
-    /// column has no titlebar while the sidebar holds the window controls.
     pub content_draws_titlebar: bool,
 }
 
@@ -80,9 +74,6 @@ pub fn desktop_shell(options: DesktopShellOptions, cx: &gpui::App) -> gpui::Stat
         )
 }
 
-/// The sidebar runs the full window height, so its surface reaches the traffic lights and its
-/// divider meets the window's top edge, as in Finder and Notes. The strip above the sidebar is a
-/// `TitleBar`, so it drags and zooms the window like the rest of the titlebar.
 fn sidebar_column(
     sidebar: AnyElement,
     visible: bool,
@@ -122,9 +113,6 @@ fn sidebar_column(
         .child(div().flex_1().min_h_0().child(sidebar))
 }
 
-/// The content column's titlebar is the content's toolbar, painted with the content surface so
-/// the two read as one. With the sidebar hidden it keeps `TitleBar`'s traffic-light inset;
-/// beside the sidebar the traffic lights sit over the sidebar, so it starts at the content edge.
 fn content_titlebar(
     accessory: Option<AnyElement>,
     background: Hsla,
@@ -149,8 +137,6 @@ fn content_titlebar(
 /// The height of a macOS traffic-light button.
 const TRAFFIC_LIGHT_HEIGHT: gpui::Pixels = px(14.);
 
-/// The window's titlebar options: the component's, with the traffic lights centred on Kitling's
-/// top row.
 pub fn window_titlebar_options() -> gpui::TitlebarOptions {
     gpui::TitlebarOptions {
         traffic_light_position: Some(gpui::point(
@@ -163,8 +149,6 @@ pub fn window_titlebar_options() -> gpui::TitlebarOptions {
 
 #[cfg(test)]
 mod titlebar_geometry_tests {
-    /// The traffic lights are centred on Kitling's top row, which is taller than the
-    /// component's titlebar.
     #[test]
     fn traffic_lights_are_centred_on_the_top_row() {
         let options = super::window_titlebar_options();

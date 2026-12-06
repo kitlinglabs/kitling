@@ -33,9 +33,7 @@ const RECOVERY_CRASHES: [&str; 3] = ["discard-renamed", "removed-a-file", "put-b
 
 #[derive(Clone, Copy, Debug)]
 enum Recovery {
-    /// The apply path: `recover_interrupted_apply`, which knows no fingerprints.
     Apply,
-    /// The ledger path: `inspect_transaction`, then `resolve_transaction` with its plan.
     Ledger,
 }
 
@@ -106,7 +104,6 @@ fn sidecars(root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     Ok(names)
 }
 
-/// Every tree that exists at the artifact or a sidecar, so a test can see whether bytes survive.
 fn surviving_trees(root: &Path) -> Result<Vec<Tree>, Box<dyn std::error::Error>> {
     let mut trees = Vec::new();
     for entry in fs::read_dir(root)? {
@@ -146,7 +143,6 @@ fn rendered(directory: bool) -> crate::catalog::TargetArtifact {
     }
 }
 
-/// Creates `case`'s starting artifact under `root`, returning its path.
 fn seed(case: Case, root: &Path) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     fs::create_dir_all(root)?;
     let artifact = root.join(if case.directory { "skill" } else { "AGENTS.md" });
@@ -183,7 +179,6 @@ fn reached_steps(case: Case) -> Result<Vec<&'static str>, Box<dyn std::error::Er
 
 /// What one crash and recovery found.
 struct Outcome {
-    /// Every problem, joined; empty when the run ended in one whole tree.
     problems: String,
     /// The crash points the (first) recovery passed.
     recovery_points: Vec<&'static str>,
@@ -329,7 +324,6 @@ fn sweep(recovery: Recovery, case: Case) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-/// One test per recovery path and case, so the test runner sweeps them in parallel.
 macro_rules! crash_sweeps {
     ($($name:ident: $recovery:ident, $case:literal;)*) => {$(
         #[cfg(unix)]
@@ -353,7 +347,6 @@ crash_sweeps! {
     ledger_recovery_of_a_new_file: Ledger, 4;
 }
 
-/// Guards the sweep's pruning: every step is on some case's path, so none is skipped everywhere.
 #[cfg(unix)]
 #[test]
 fn every_crash_step_is_reached_by_some_case() -> Result<(), Box<dyn std::error::Error>> {

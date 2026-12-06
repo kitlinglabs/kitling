@@ -9,7 +9,6 @@ use desktop_app::preferences::{AppearancePreferences, ThemePreference};
 
 const FILE_NAME: &str = "appearance-preferences";
 
-/// The stored name of `theme`.
 const fn theme_name(theme: ThemePreference) -> &'static str {
     match theme {
         ThemePreference::System => "system",
@@ -18,7 +17,6 @@ const fn theme_name(theme: ThemePreference) -> &'static str {
     }
 }
 
-/// The theme a stored name names.
 fn parse_theme(value: &str) -> Option<ThemePreference> {
     match value.trim() {
         "system" => Some(ThemePreference::System),
@@ -28,8 +26,6 @@ fn parse_theme(value: &str) -> Option<ThemePreference> {
     }
 }
 
-/// Loads the saved theme. A missing file is the defaults; an unreadable one is the
-/// defaults plus a message.
 pub fn load() -> (AppearancePreferences, Option<String>) {
     let Some(path) = file_path() else {
         return (AppearancePreferences::default(), None);

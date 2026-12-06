@@ -16,27 +16,19 @@
 //! - Case is folded with [`char::to_lowercase`], the same way for the query and the fields, so
 //!   `É` matches `é` and `ẞ` matches `ß`.
 
-/// Field weights, in field order: name, identifier (a slug or owner/repository), description,
-/// content. Prompt search orders by `bm25` with these weights.
 pub const FIELD_WEIGHTS: [f64; 4] = [10.0, 8.0, 4.0, 1.0];
 
-/// The shortest word a trigram index can match, and so the shortest word that ranks.
 pub const MIN_INDEXED_CHARS: usize = 3;
 
-/// One document's fields, in [`FIELD_WEIGHTS`] order.
 pub type Fields<'a> = [&'a str; 4];
 
-/// A parsed search query.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TextQuery {
-    /// Words that rank, folded.
     indexed: Vec<String>,
-    /// Words too short to rank, folded; they still must match.
     short: Vec<String>,
 }
 
 impl TextQuery {
-    /// Splits `query` into words, as Prompt search does.
     #[must_use]
     pub fn parse(query: &str) -> Self {
         let (indexed, short): (Vec<String>, Vec<String>) = query
@@ -46,13 +38,11 @@ impl TextQuery {
         Self { indexed, short }
     }
 
-    /// Whether the query has no words at all.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.indexed.is_empty() && self.short.is_empty()
     }
 
-    /// Whether `fields` holds every word of the query.
     fn matches(&self, fields: &[String; 4]) -> bool {
         self.indexed
             .iter()
@@ -60,7 +50,6 @@ impl TextQuery {
             .all(|word| fields.iter().any(|field| field.contains(word.as_str())))
     }
 
-    /// The weighted count of the ranking words in `fields`.
     fn score(&self, fields: &[String; 4]) -> f64 {
         self.indexed
             .iter()
@@ -78,33 +67,32 @@ impl TextQuery {
     }
 }
 
-/// `text` in lower case, one character at a time; the query and the fields fold alike.
 fn fold(text: &str) -> String {
     text.chars().flat_map(char::to_lowercase).collect()
 }
 
-/// The documents of `documents` that match `query`, best first, by index.
-///
-/// An empty query matches nothing; ranking needs a word.
 #[must_use]
 pub fn rank(query: &TextQuery, documents: &[Fields<'_>]) -> Vec<usize> {
     if query.is_empty() {
         return Vec::new();
     }
-    let folded: Vec<[String; 4]> = documents.iter().map(|fields| fields.map(fold)).collect();
-    let mut matched: Vec<(usize, f64)> = folded
-        .iter()
-        .enumerate()
-        .filter(|(_, fields)| query.matches(fields))
-        .map(|(index, fields)| (index, query.score(fields)))
-        .collect();
-    matched.sort_by(|(left, left_score), (right, right_score)| {
-        right_score
-            .total_cmp(left_score)
-            .then_with(|| folded[*left][0].cmp(&folded[*right][0]))
-            .then_with(|| left.cmp(right))
+    let mut matched: Vec<(usize, f64, String)> = Vec::new();
+    for (index, fields) in documents.iter().enumerate() {
+        let folded = fields.map(fold);
+        if query.matches(&folded) {
+            let score = query.score(&folded);
+            let [name, ..] = folded;
+            matched.push((index, score, name));
+        }
+    }
+    matched.sort_by(|left, right| {
+        right
+            .1
+            .total_cmp(&left.1)
+            .then_with(|| left.2.cmp(&right.2))
+            .then_with(|| left.0.cmp(&right.0))
     });
-    matched.into_iter().map(|(index, _)| index).collect()
+    matched.into_iter().map(|(index, _, _)| index).collect()
 }
 
 #[cfg(test)]
@@ -115,8 +103,6 @@ mod tests {
         rank(&TextQuery::parse(query), documents)
     }
 
-    /// A name match outranks an identifier match, which outranks a description match, which
-    /// outranks a content match; a document that misses a word does not match.
     #[test]
     fn fields_rank_by_weight() {
         let documents = [
@@ -153,8 +139,6 @@ mod tests {
         assert_eq!(ranked("   ", &documents), [] as [usize; 0]);
     }
 
-    /// One field's weight decides against the next field's, whatever the order given: each
-    /// document holds the word once, in one field.
     #[test]
     fn the_field_order_is_name_identifier_description_content() {
         let documents = [
@@ -166,8 +150,6 @@ mod tests {
         assert_eq!(ranked("notes", &documents), vec![3, 2, 1, 0]);
     }
 
-    /// A word that fills the name twice outranks one that appears once, and a short word filters
-    /// without ranking (ties fall back to the name).
     #[test]
     fn frequency_and_short_words() {
         let documents = [
@@ -181,8 +163,6 @@ mod tests {
         assert_eq!(ranked("ai gamma", &documents), vec![3]);
     }
 
-    /// Case folds beyond ASCII, the same way on both sides: accented capitals, the capital sharp
-    /// s, and ties ordered by the folded name.
     #[test]
     fn non_ascii_text_folds_alike_on_both_sides() {
         let documents = [

@@ -429,9 +429,6 @@ pub(crate) fn mutation_ledger_details(
         })
 }
 
-/// Splits the per-Resource `results` of an action on several Resources, in the order of
-/// `resource_ids`, into the Resources it changed and those it left, each with why. With none
-/// changed, the first refusal is the action's error, as a lone Resource's is.
 fn each_resource<'id>(
     resource_ids: impl Iterator<Item = &'id ResourceId>,
     results: Vec<Result<(), LibraryError>>,
@@ -457,7 +454,6 @@ fn each_resource<'id>(
     }
 }
 
-/// Digest of a create payload, so a reused idempotency key with other content is detectable.
 fn create_request_digest(
     input: &domain::inputs::CreateResourceInput,
     project_id: Option<&str>,
@@ -846,8 +842,6 @@ impl SqliteLibraryBackend {
         Ok(outcome)
     }
 
-    /// Follows the marketplace a just-installed plugin came from,
-    /// unless it is already followed. Best effort: the install stands either way.
     fn follow_marketplace_of(&self, kind: &domain::upstream::UpstreamSourceKind) {
         let domain::upstream::UpstreamSourceKind::Marketplace { catalog, .. } = kind else {
             return;
@@ -862,7 +856,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Answers a retried create from its recorded key without creating anything.
     fn replayed_create(
         &self,
         existing: CreateIdempotencyRecord,

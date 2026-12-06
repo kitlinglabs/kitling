@@ -5,17 +5,20 @@ use super::{
 };
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone, Debug)]
 pub(super) struct LibraryIndex {
     data_root: PathBuf,
-    /// This device's Harness home, recorded for every writer that makes native paths portable.
     harness_home: Option<PathBuf>,
     store: Arc<Mutex<Option<LibraryStore>>>,
     projection_store: Arc<Mutex<Option<LibraryStore>>>,
     initialized: Arc<Mutex<bool>>,
+    initialized_fast: Arc<AtomicBool>,
 }
 
 impl LibraryIndex {
@@ -26,6 +29,7 @@ impl LibraryIndex {
             store: Arc::new(Mutex::new(None)),
             projection_store: Arc::new(Mutex::new(None)),
             initialized: Arc::new(Mutex::new(false)),
+            initialized_fast: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -36,6 +40,7 @@ impl LibraryIndex {
             store: Arc::new(Mutex::new(None)),
             projection_store: Arc::new(Mutex::new(None)),
             initialized: Arc::clone(&self.initialized),
+            initialized_fast: Arc::clone(&self.initialized_fast),
         }
     }
 
@@ -51,9 +56,6 @@ impl LibraryIndex {
         // Backend clones share this admission boundary. Refreshes may overlap a live mutation,
         // so recovery only runs when it can prove no operation is in flight.
         self.recover_with_store(store)?;
-        store
-            .record_harness_home(self.harness_home.as_deref())
-            .map_err(SqliteLibraryBackendError::Index)?;
         let result = operation(store).map_err(SqliteLibraryBackendError::Index);
         drop(store_guard);
         result
@@ -83,9 +85,12 @@ impl LibraryIndex {
         if store.is_none() {
             // Lanes serialize their first open so a new database is initialized exactly once.
             let initialized = self.lock_initialized();
-            *store = Some(
-                LibraryStore::open(&self.data_root).map_err(SqliteLibraryBackendError::Index)?,
-            );
+            let opened =
+                LibraryStore::open(&self.data_root).map_err(SqliteLibraryBackendError::Index)?;
+            opened
+                .record_harness_home(self.harness_home.as_deref())
+                .map_err(SqliteLibraryBackendError::Index)?;
+            *store = Some(opened);
             drop(initialized);
         }
         store
@@ -93,9 +98,6 @@ impl LibraryIndex {
             .ok_or(SqliteLibraryBackendError::IndexPoisoned)
     }
 
-    /// Locks the startup boundary every lane shares. It only records whether recovery finished,
-    /// set after recovery succeeds, so a panic while holding it leaves nothing half-done: the
-    /// guard is recovered, and an unfinished recovery runs again at the next access.
     fn lock_initialized(&self) -> std::sync::MutexGuard<'_, bool> {
         self.initialized
             .lock()
@@ -106,8 +108,12 @@ impl LibraryIndex {
         &self,
         store: &mut LibraryStore,
     ) -> Result<(), SqliteLibraryBackendError> {
+        if self.initialized_fast.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let mut initialized = self.lock_initialized();
         if *initialized {
+            self.initialized_fast.store(true, Ordering::Release);
             return Ok(());
         }
         // Never queue here: this holds the startup boundary every lane shares, and a writer
@@ -125,6 +131,7 @@ impl LibraryIndex {
             .recover_operations()
             .map_err(SqliteLibraryBackendError::Index)?;
         *initialized = true;
+        self.initialized_fast.store(true, Ordering::Release);
         drop(initialized);
         drop(session);
         Ok(())
@@ -227,8 +234,6 @@ mod tests {
         Ok(())
     }
 
-    /// A panic during one lane's first open or recovery poisons the startup boundary every lane
-    /// shares; it guards only whether recovery finished, so the other lanes keep working.
     #[test]
     fn a_panic_holding_the_shared_startup_boundary_does_not_disable_other_lanes()
     -> Result<(), Box<dyn std::error::Error>> {

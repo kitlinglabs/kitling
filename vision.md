@@ -8,7 +8,7 @@ were removed are only in git history: never cite them as current.
 A one-page overview with diagrams: [How Kitling Works](https://claude.ai/artifact/7Aj8jSi999vVC8E55NfjCD).
 It summarises these docs; when they disagree, the docs win.
 
-Kitling is a local-first desktop app for people who use more than one AI coding harness. They keep their skills, agents, commands, and instructions in one Library, and Kitling delivers them to Claude Code, Codex, Cursor, OpenCode, DeepSeek, and Pi in each tool's native format, so switching tools does not mean rebuilding a setup.
+Kitling is a local-first desktop app for people who use more than one AI coding harness. They keep their skills, agents, commands, and instructions in one Library, and Kitling delivers them to Claude Code, Codex, Cursor, OpenCode, DeepSeek, and Pi in each tool's native format, and skills to Gemini CLI, GitHub Copilot, Cline, Kiro, and Amp, so switching tools does not mean rebuilding a setup.
 
 The user owns the resources. Kitling never silently overwrites user files, never claims an incompatible resource is identical, and does not require users to learn each harness's directory layout.
 

@@ -29,7 +29,6 @@ pub(super) mod crash {
             const { std::cell::Cell::new(None) };
         pub(in crate::filesystem) static NO_EXCHANGE: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
-        /// Every step this thread passed, in order, so a sweep crashes only at reachable ones.
         pub(in crate::filesystem) static REACHED: std::cell::RefCell<Vec<&'static str>> =
             const { std::cell::RefCell::new(Vec::new()) };
     }
@@ -260,7 +259,6 @@ pub(super) fn verify_staged(sidecars: &Sidecars, rendered: &TargetArtifact) -> R
     }
 }
 
-/// Names a new transaction, refusing if any of its sidecars already exists.
 fn fresh_sidecars(artifact_root: &Path) -> Result<Sidecars> {
     let transaction = sidecars(artifact_root, Uuid::new_v4())?;
     for path in [
@@ -276,8 +274,6 @@ fn fresh_sidecars(artifact_root: &Path) -> Result<Sidecars> {
     Ok(transaction)
 }
 
-/// Checks the target still matches the review, then returns the fingerprints the journal records:
-/// the previous tree's and the staged tree's, each as it would read at the artifact path.
 fn staged_fingerprints(
     root: &Path,
     artifact_root: &Path,
@@ -487,7 +483,6 @@ pub(super) fn discard_tree(root: &Path, transaction: &Sidecars, path: &Path) -> 
     finish_discard(root, transaction)
 }
 
-/// Finishes deleting whatever the transaction moved to its discard name.
 pub(super) fn finish_discard(root: &Path, transaction: &Sidecars) -> Result<()> {
     if metadata_if_present(&transaction.discard)?.is_none() {
         return Ok(());
@@ -516,7 +511,6 @@ pub(crate) fn quarantine_unflushed(root: &Path, artifact_root: &Path) -> Result<
     Ok(quarantine)
 }
 
-/// The hidden sibling `artifact_root` is moved to before its removal, in the same folder.
 fn quarantine_path(root: &Path, artifact_root: &Path) -> Result<PathBuf> {
     validate_existing_ancestors(root, artifact_root)?;
     let parent = artifact_root

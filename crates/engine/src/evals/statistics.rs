@@ -1,5 +1,4 @@
 //! Wilson intervals, per-case changes, the per-measure test and the one verdict of a comparison
-//! (docs/evals-plan.md, Statistics, and Next: Engine: results 5 and 7).
 //!
 //! A comparison is decided per measure, paired by case: every trigger case together
 //! ([`Measure::Triggers`]) and every task case together ([`Measure::Task`]), each with an exact
@@ -22,20 +21,14 @@ use domain::eval_result::CaseCounts;
 use domain::eval_suite::{EvalEffort, TrialKind};
 use domain::harness::HarnessId;
 
-/// Trials added to both arms of a case whose count changed, at most: confirm trials run only
-/// where the measure's decision can still flip ([`can_still_flip`]).
 pub const CONFIRM_TRIALS: u32 = 5;
 
-/// A measure's test decides at this two-sided significance level.
 pub const SIGNIFICANCE: f64 = 0.05;
 
-/// The z-score of a two-sided 95% interval.
 const Z_95: f64 = 1.959_963_984_540_054;
 
-/// A Tradeoff's score may drop at most this much.
 pub const TRADEOFF_MAX_SCORE_DROP: i32 = 5;
 
-/// A Tradeoff must save at least this share of tokens per task, or of idle cost.
 pub const TRADEOFF_MIN_SAVING_PCT: i32 = 20;
 
 /// A 95% Wilson score interval, in tenths of a percent so it stays exact and comparable.
@@ -46,26 +39,22 @@ pub struct Interval {
 }
 
 impl Interval {
-    /// Whether the two intervals share any point.
     #[must_use]
     pub const fn overlaps(self, other: Self) -> bool {
         self.low_permille <= other.high_permille && other.low_permille <= self.high_permille
     }
 
-    /// The low end in whole percent, rounded.
     #[must_use]
     pub fn low_pct(self) -> u32 {
         (u32::from(self.low_permille) + 5) / 10
     }
 
-    /// The high end in whole percent, rounded.
     #[must_use]
     pub fn high_pct(self) -> u32 {
         (u32::from(self.high_permille) + 5) / 10
     }
 }
 
-/// The 95% Wilson interval of `passes` in `tries`, or `None` with no tries.
 #[must_use]
 pub fn wilson(passes: u32, tries: u32) -> Option<Interval> {
     if tries == 0 {
@@ -93,28 +82,21 @@ pub fn wilson(passes: u32, tries: u32) -> Option<Interval> {
     })
 }
 
-/// How one case moved between a baseline and a new run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CaseChange {
-    /// No baseline ran this case, so there is nothing to compare.
     NoBaseline,
-    /// One side has no graded trials.
     NotEnoughData,
-    /// The pass rate is the same.
     Same,
     /// The intervals don't overlap and the new rate is lower.
     Regressed,
     /// The intervals don't overlap and the new rate is higher.
     Improved,
-    /// The rate moved but the intervals overlap ("Too close to call").
     ChangedNotCertain {
-        /// Whether a confirm run has already added trials to this case.
         confirmed: Confirmation,
     },
 }
 
 impl CaseChange {
-    /// The stable word for this change in machine-readable output.
     #[must_use]
     pub const fn wire_value(self) -> &'static str {
         match self {
@@ -128,16 +110,12 @@ impl CaseChange {
     }
 }
 
-/// Whether a changed case has had its confirm trials.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Confirmation {
-    /// Fewer trials than an initial run plus a confirm run: run more.
     Pending,
-    /// The confirm trials ran and the intervals still overlap.
     Done,
 }
 
-/// Classifies one case from its baseline and new counts.
 #[must_use]
 pub fn classify_case(old: CaseCounts, new: CaseCounts, initial_trials: u32) -> CaseChange {
     let (Some(old_interval), Some(new_interval)) = (
@@ -174,46 +152,31 @@ pub const fn is_regression_case(baseline: CaseCounts) -> bool {
     baseline.passed_every_time()
 }
 
-/// The one verdict of a comparison, after Braintrust's four outcomes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChangeVerdict {
     Better,
     Worse,
     Same,
-    /// Counts moved but the intervals still overlap ("Too close to call").
     TooClose,
-    /// Worse but much cheaper, or better but much dearer, by this much.
     Tradeoff(CostChange),
 }
 
-/// What a comparison's verdict is decided from, besides the per-case changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CostChange {
-    /// New score minus old score.
     pub score_delta: i32,
-    /// Whether the new score is in the same band as the old or the next one down.
     pub band_drop: BandDrop,
-    /// Percent change of tokens per task, new against old (negative is cheaper).
     pub tokens_per_task_change_pct: i32,
-    /// Percent change of idle cost (negative is cheaper).
     pub idle_change_pct: i32,
-    /// New idle tokens minus old.
     pub idle_tokens_delta: i32,
 }
 
-/// How far the score band fell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BandDrop {
-    /// Same band, or higher.
     None,
-    /// Exactly one band lower.
     OneBand,
-    /// Two or more bands lower.
     More,
 }
 
-/// What a comparison decides on its own (docs/evals-plan.md, Engine: results 5): every trigger
-/// case together, and every task case together.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Measure {
     Triggers,
@@ -221,10 +184,8 @@ pub enum Measure {
 }
 
 impl Measure {
-    /// Both measures, in the order the page shows them.
     pub const ALL: [Self; 2] = [Self::Triggers, Self::Task];
 
-    /// The measure a case of `kind` counts toward.
     #[must_use]
     pub const fn of(kind: TrialKind) -> Self {
         match kind {
@@ -234,14 +195,12 @@ impl Measure {
     }
 }
 
-/// One case on one harness in both versions: the unit a measure's test pairs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PairedCase {
     pub baseline: CaseCounts,
     pub head: CaseCounts,
 }
 
-/// Which way a paired case's pass rate went.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Direction {
     Down,
@@ -249,8 +208,6 @@ enum Direction {
     Up,
 }
 
-/// Compares `head_passes / head_tries` with `baseline_passes / baseline_tries` exactly, as
-/// cross products. Both tries are above zero.
 fn direction(baseline: (u32, u32), head: (u32, u32)) -> Direction {
     let before = u64::from(baseline.0) * u64::from(head.1);
     let now = u64::from(head.0) * u64::from(baseline.1);
@@ -262,7 +219,6 @@ fn direction(baseline: (u32, u32), head: (u32, u32)) -> Direction {
 }
 
 impl PairedCase {
-    /// Which way it moved; `None` when a version has no graded trial of it.
     fn direction(self) -> Option<Direction> {
         (self.baseline.tries() > 0 && self.head.tries() > 0).then(|| {
             direction(
@@ -272,14 +228,10 @@ impl PairedCase {
         })
     }
 
-    /// Confirm trials each version can still get: up to `initial_trials` plus
-    /// [`CONFIRM_TRIALS`].
     const fn room(counts: CaseCounts, initial_trials: u32) -> u32 {
         (initial_trials + CONFIRM_TRIALS).saturating_sub(counts.tries())
     }
 
-    /// Whether its rate moved and confirm trials could still be added to it: the cases confirm
-    /// trials go to.
     #[must_use]
     pub fn still_open(self, initial_trials: u32) -> bool {
         matches!(self.direction(), Some(Direction::Down | Direction::Up))
@@ -287,8 +239,6 @@ impl PairedCase {
                 || Self::room(self.head, initial_trials) > 0)
     }
 
-    /// The directions reachable once each version gets up to its room of confirm trials, each
-    /// passing or failing: `[down, tie, up]`.
     fn reachable(self, initial_trials: u32) -> [bool; 3] {
         let mut reachable = [false; 3];
         let sides = |counts: CaseCounts| {
@@ -311,8 +261,6 @@ impl PairedCase {
     }
 }
 
-/// The exact two-sided sign test: the chance of a split at least as uneven as `down` against
-/// `up` if each moved case were equally likely to go either way. 1 when nothing moved.
 #[must_use]
 pub fn sign_test(down: u32, up: u32) -> f64 {
     let moved = down + up;
@@ -328,10 +276,8 @@ pub fn sign_test(down: u32, up: u32) -> f64 {
     (2.0 * tail).min(1.0)
 }
 
-/// How one measure moved, by its test.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MeasureChange {
-    /// Nothing moved, or the test could have found a change and didn't.
     Same,
     Better,
     Worse,
@@ -341,7 +287,6 @@ pub enum MeasureChange {
 }
 
 impl MeasureChange {
-    /// The stable word for this change in machine-readable output.
     #[must_use]
     pub const fn wire_value(self) -> &'static str {
         match self {
@@ -353,7 +298,6 @@ impl MeasureChange {
     }
 }
 
-/// Cases that moved down and up.
 fn tally(pairs: &[PairedCase]) -> (u32, u32, u32) {
     let (mut down, mut up, mut compared) = (0, 0, 0);
     for direction in pairs.iter().filter_map(|pair| pair.direction()) {
@@ -403,7 +347,7 @@ pub fn decide_measure(pairs: &[PairedCase], initial_trials: u32) -> MeasureChang
 ///
 /// Each case that moved and has room gets up to [`CONFIRM_TRIALS`] more in each version, any
 /// of them passing or failing; cases that tied or are full stay as they are. A measure that
-/// can't flip gets no confirm trials (docs/evals-plan.md, Engine: results 7).
+/// can't flip gets no confirm trials.
 #[must_use]
 pub fn can_still_flip(pairs: &[PairedCase], initial_trials: u32) -> bool {
     let (down, up, _) = tally(pairs);
@@ -495,9 +439,7 @@ pub fn verdict(measures: &[MeasureChange], cost: Option<CostChange>) -> ChangeVe
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ComparisonKey {
     pub harness: HarnessId,
-    /// The model the trials ran on (reported by the harness, else the one asked for).
     pub model: String,
-    /// The effort the trials were asked to run at; `None` for the harness's or model's default.
     pub effort: Option<EvalEffort>,
     pub harness_version: String,
 }
@@ -511,11 +453,6 @@ pub enum NotComparable {
     OtherHarness,
 }
 
-/// Whether `old` and `new` can be compared.
-///
-/// # Errors
-///
-/// Returns the first difference that makes them incomparable.
 pub fn comparable(old: &ComparisonKey, new: &ComparisonKey) -> Result<(), NotComparable> {
     if old.harness != new.harness {
         Err(NotComparable::OtherHarness)
@@ -542,8 +479,6 @@ pub struct RunOn {
     pub effort: Option<EvalEffort>,
 }
 
-/// A result is stale when the harness version, the model or the effort asked for has changed
-/// since it ran (`ran`) to what a run runs on now (`now`).
 #[must_use]
 pub fn is_stale(ran: &RunOn, now: &RunOn) -> bool {
     ran != now
@@ -690,7 +625,6 @@ mod tests {
         assert!((sign_test(500, 500) - 1.0).abs() < 1e-9);
     }
 
-    /// `count` paired cases, each `baseline` against `head` as (passes, tries).
     fn pairs(count: usize, baseline: (u32, u32), head: (u32, u32)) -> Vec<PairedCase> {
         vec![
             PairedCase {

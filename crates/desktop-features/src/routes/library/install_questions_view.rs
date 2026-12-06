@@ -43,19 +43,13 @@ use gpui_component::{
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-/// What Add runs, with the person's answers.
 pub(crate) type AddAction = Rc<dyn Fn(&BatchAnswers, &mut Window, &mut App)>;
-/// What Cancel runs.
 pub(crate) type CancelAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The dialog's body: what is added, the questions and the answers so far. Its
-/// [`InstallQuestionsFooter`] holds Cancel and Add.
 pub(crate) struct BatchInstallQuestionsView {
     questions: BatchQuestions,
     answers: BatchAnswers,
-    /// The sections whose Show all lists every tool.
     all_tools: BTreeSet<usize>,
-    /// Whether the line for the plugins that ask nothing names them.
     quiet_open: bool,
     on_add: AddAction,
     on_cancel: CancelAction,
@@ -80,13 +74,10 @@ impl BatchInstallQuestionsView {
         }
     }
 
-    /// The person's answers so far.
     pub(crate) const fn answers(&self) -> &BatchAnswers {
         &self.answers
     }
 
-    /// The id of `base` in `section`: as it always was for one source, numbered by section in
-    /// a batch, where every section has one.
     fn id(&self, base: &'static str, section: usize) -> ElementId {
         if self.questions.single() {
             base.into()
@@ -95,7 +86,6 @@ impl BatchInstallQuestionsView {
         }
     }
 
-    /// A section's own headings: under the plugin's heading in a batch.
     const fn level(&self) -> usize {
         if self.questions.single() { 3 } else { 4 }
     }
@@ -203,8 +193,6 @@ impl BatchInstallQuestionsView {
         ))
     }
 
-    /// The taken names of the install at `index`, whose rows are numbered from `first` across
-    /// the dialog.
     fn names(
         &self,
         index: usize,
@@ -299,7 +287,6 @@ impl BatchInstallQuestionsView {
         .into_any_element()
     }
 
-    /// The names more than one plugin brings, each asked once.
     fn shared(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if self.questions.shared.is_empty() {
             return None;
@@ -368,9 +355,6 @@ impl BatchInstallQuestionsView {
         ))
     }
 
-    /// The section of the install at `index` in a batch: its name as a heading (with Keep all
-    /// mine and Replace all when it asks about several names), where it comes from, then its
-    /// questions.
     fn plugin_section(
         &self,
         index: usize,
@@ -438,7 +422,6 @@ impl BatchInstallQuestionsView {
             .into_any_element()
     }
 
-    /// The one line for the plugins that ask nothing, which opens to name them.
     fn quiet(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let quiet = self.questions.quiet();
         if quiet.is_empty() {
@@ -482,8 +465,6 @@ impl BatchInstallQuestionsView {
         )
     }
 
-    /// The sections of a batch: its line, the shared names, each plugin that asks, and the
-    /// ones that ask nothing.
     fn batch(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut children = vec![muted(
             "install-questions-subtitle",
@@ -507,7 +488,6 @@ impl BatchInstallQuestionsView {
         children
     }
 
-    /// One source's questions, as its dialog always asked them.
     fn single(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let Some(section) = self.questions.sections.first() else {
             return Vec::new();
@@ -523,8 +503,6 @@ impl BatchInstallQuestionsView {
     }
 }
 
-/// A section of the dialog: a group led by its heading at `level` (the heading names it, so the
-/// group carries no name of its own), then `body`.
 fn section_group(
     id: ElementId,
     heading_id: ElementId,
@@ -554,7 +532,6 @@ fn section_group(
         .into_any_element()
 }
 
-/// Rows in one bordered box.
 fn bordered(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     v_flex()
         .rounded(cx.theme().radius_lg)
@@ -564,7 +541,6 @@ fn bordered(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A row that starts with a name, for the answers after it.
 fn name_line(id: impl Into<ElementId>, name: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
     h_flex()
         .id(id)
@@ -583,7 +559,6 @@ fn name_line(id: impl Into<ElementId>, name: impl Into<SharedString>) -> gpui::S
         )
 }
 
-/// One answer of a radio group, labelled `text`.
 fn radio(
     id: impl Into<ElementId>,
     text: SharedString,
@@ -599,7 +574,6 @@ fn radio(
         .child(text)
 }
 
-/// A muted line, named by its text.
 fn muted(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> AnyElement {
     let text = text.into();
     div()
@@ -634,7 +608,6 @@ impl Render for BatchInstallQuestionsView {
     }
 }
 
-/// The dialog's footer, Cancel and Add, which stays in view while the questions scroll.
 pub(crate) struct InstallQuestionsFooter {
     questions: Entity<BatchInstallQuestionsView>,
 }
@@ -671,15 +644,10 @@ impl Render for InstallQuestionsFooter {
     }
 }
 
-/// The batch dialog opened before its plugins are read: the reading, then the questions in
-/// place, in the same dialog. Its [`ReviewSheetFooter`] holds Cancel and Add.
 pub(crate) struct ReviewSheet {
     title: SharedString,
-    /// What the reading says: "Reading 7 of 19 plugins…".
     reading: SharedString,
-    /// What Cancel runs while the plugins are read.
     on_cancel: CancelAction,
-    /// The questions and their footer, once every plugin is read.
     asking: Option<(
         Entity<BatchInstallQuestionsView>,
         Entity<InstallQuestionsFooter>,
@@ -707,7 +675,6 @@ impl ReviewSheet {
         self.title.clone()
     }
 
-    /// The reading moved on.
     pub(crate) fn set_reading(&mut self, reading: String, cx: &mut Context<Self>) {
         let reading = SharedString::from(reading);
         if self.reading != reading {
@@ -716,7 +683,6 @@ impl ReviewSheet {
         }
     }
 
-    /// Every plugin was read: the dialog asks `questions`, titled `title`, in place.
     pub(crate) fn ask(
         &mut self,
         title: String,
@@ -729,12 +695,10 @@ impl ReviewSheet {
         cx.notify();
     }
 
-    /// The questions shown, once every plugin is read.
     pub(crate) fn questions(&self) -> Option<&Entity<BatchInstallQuestionsView>> {
         self.asking.as_ref().map(|(questions, _)| questions)
     }
 
-    /// Return: adds with the answers shown, once the questions are; nothing while reading.
     pub(crate) fn add(sheet: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let Some(questions) = sheet.read(cx).questions().cloned() else {
             return;
@@ -783,8 +747,6 @@ impl Render for ReviewSheet {
     }
 }
 
-/// The footer of a [`ReviewSheet`]: while the plugins are read, Cancel stops it and Add is busy;
-/// then the questions' own footer.
 pub(crate) struct ReviewSheetFooter {
     sheet: Entity<ReviewSheet>,
     _sheet_changed: gpui::Subscription,
@@ -956,9 +918,6 @@ mod tests {
         assert!(!drawn(cx, "install-questions-all-tools"));
     }
 
-    /// A batch has a section per plugin that asks, headed by its name, with Keep all mine and
-    /// Replace all for a plugin asking about several names; the plugins that ask nothing are
-    /// one line that opens to name them.
     #[gpui::test]
     fn a_batch_heads_each_plugin_and_collapses_the_quiet_ones(cx: &mut gpui::TestAppContext) {
         let taken = |names: &[&str]| InstallQuestions {

@@ -1,4 +1,4 @@
-//! The eval loop on the protocol (docs/mcp-agent-ux-plan.md, Phase 5): plan, start, wait on,
+//! The eval loop on the protocol: plan, start, wait on,
 //! stop and read eval runs, and read or change a skill's suite, for agents and the CLI.
 //!
 //! # Where runs run
@@ -73,33 +73,25 @@ use crate::evals::{EvalError, EvalRunPlan, SkippedHarness};
 use crate::preferences::eval_setup::EvalSetup;
 use crate::scheduling::eval_lane::{EvalLaneRefusal, RunningRun};
 
-/// Bytes of transcript around a failure that a detailed result carries per failing trial.
 pub const EXCERPT_BYTES: usize = 4 * 1024;
 
-/// Bytes of transcript one `eval_trial` page carries.
 pub const TRIAL_PAGE_BYTES: usize = 16 * 1024;
 
-/// Failing trials a concise result lists per case; detailed lists them all.
 const CONCISE_FAILURES: usize = 2;
 
-/// The runs a result looks through for a run id or an agent's previous run.
 const RUNS_READ: usize = engine::eval_records::MAX_EVAL_RUNS_PER_READ;
 
-/// Why an agent reads a held-out case only as counts.
 const TUNING_ONLY: &str = "This suite has no held-out cases, so the verdict is on tuning cases \
     only, which you can see; the user can hold some cases out in Kitling → Evals.";
 
-/// The note every result with infrastructure failures carries (docs/evals-plan.md).
 const BROKEN_CASE: &str = "Trials that could not run are left out of every count. A case at \
     0% is most often a broken case or harness, not a bad skill: fix the case or the harness \
     before changing the skill.";
 
-/// Whether `actor` is an agent, whom held-out cases are sealed from.
 fn is_agent(actor: &Actor) -> bool {
     actor.kind() == ActorKind::Agent
 }
 
-/// Whether a recorded `added_by` actor is an agent.
 fn added_by_an_agent(by: &str) -> bool {
     Actor::parse(by).is_ok_and(|actor| is_agent(&actor))
 }
@@ -115,16 +107,13 @@ fn answered(code: ErrorCode, message: impl Into<String>, data: Value) -> HostErr
     )))
 }
 
-/// The plain name of a harness: "Claude Code".
 fn harness_name(harness: HarnessId) -> &'static str {
     harnesses::spec::display_name(harness)
 }
 
-/// What a draft or run before Set up evals is refused with.
 pub const NOT_SET_UP: &str = "Set up evals in Kitling first: the user chooses the AI harnesses \
     evals run in and a model for each, in Kitling → Evals";
 
-/// Refuses a run that asks for harnesses Set up evals didn't choose, naming them.
 fn refuse_not_set_up(requested: &[HarnessId], setup: &EvalSetup) -> Result<(), HostError> {
     let missing: Vec<&str> = requested
         .iter()
@@ -149,8 +138,6 @@ fn refuse_not_set_up(requested: &[HarnessId], setup: &EvalSetup) -> Result<(), H
     ))
 }
 
-/// The cases a run asks for, with every held-out case, so the verdict always covers them; none
-/// (every case) when it asks for none.
 fn run_cases(requested: &[CaseId], held_out: &[&EvalCase]) -> Vec<CaseId> {
     if requested.is_empty() {
         return Vec::new();
@@ -184,8 +171,6 @@ fn unknown_case<'a>(
     })
 }
 
-/// What each harness of a run's `arms` ran on, its version, asked model and asked effort: a
-/// reused trial was stored under the same.
 type RanOn = (
     String,
     Option<String>,
@@ -207,7 +192,6 @@ fn ran_on(arms: &[EvalArmRecord]) -> BTreeMap<HarnessId, RanOn> {
         .collect()
 }
 
-/// Passes out of tries: "2 of 3".
 fn counts_text(counts: CaseCounts) -> String {
     format!("{} of {}", counts.passes(), counts.tries())
 }
@@ -239,7 +223,6 @@ const fn measure_word(change: MeasureChange) -> &'static str {
     }
 }
 
-/// One measure of `summary` for `parts`: its pass rate in each version, and how it moved.
 fn measure_dto(summary: &EvalSummary, measure: Measure) -> EvalMeasureDto {
     let part = summary.measure(measure);
     EvalMeasureDto {
@@ -288,8 +271,6 @@ const fn kind_word(case: &EvalCase) -> &'static str {
     }
 }
 
-/// A trial's id as `eval_trial` takes it: `<harness>/<case>/<c|b|n><number>`, for the version
-/// under test, the published version it is compared with, or the run without the skill.
 fn trial_id(harness: HarnessId, case: &CaseId, role: Role, trial_no: u32) -> String {
     let letter = match role {
         Role::Candidate => 'c',
@@ -303,7 +284,6 @@ fn trial_id(harness: HarnessId, case: &CaseId, role: Role, trial_no: u32) -> Str
     )
 }
 
-/// Which version an arm of a run is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Role {
     Candidate,
@@ -321,7 +301,6 @@ impl Role {
     }
 }
 
-/// The tail of `bytes` past `start`, as text cut at a character boundary.
 fn text_from(bytes: &[u8], start: usize, len: usize) -> (String, usize) {
     let start = start.min(bytes.len());
     let end = (start + len).min(bytes.len());
@@ -329,10 +308,8 @@ fn text_from(bytes: &[u8], start: usize, len: usize) -> (String, usize) {
     (text, end)
 }
 
-/// A version's files: `(path, bytes)`.
 type SkillFiles = Vec<(String, Vec<u8>)>;
 
-/// A plan an agent's request made, with what its reply says.
 struct Planned {
     plan: EvalRunPlan,
     resolved: ResolvedResource,
@@ -340,14 +317,11 @@ struct Planned {
     baseline: Option<RevisionId>,
     tuning: usize,
     held_out: usize,
-    /// Every case was added by an agent and none is held out: the user has to hold some out
-    /// before an agent may run it.
     written_by_agents_alone: bool,
     estimate: SpendEstimate,
     notes: Vec<String>,
 }
 
-/// A run read back, with the suite it ran and which arm is which.
 struct RunView {
     record: EvalRunRecord,
     skill: String,
@@ -356,7 +330,6 @@ struct RunView {
     baseline: Option<RevisionId>,
     candidate_facts: Option<RevisionFacts>,
     baseline_facts: Option<RevisionFacts>,
-    /// The run each of `record`'s reused trials was recorded in: where its transcript is.
     reused_from: BTreeMap<EvalCell, EvalRunId>,
 }
 
@@ -369,8 +342,6 @@ impl RunView {
         }
     }
 
-    /// A case's split in the suite it ran; a case the suite no longer explains is held out,
-    /// so nothing unknown reaches an agent.
     fn split(&self, case: &CaseId) -> CaseSplit {
         self.suite
             .as_ref()
@@ -382,8 +353,6 @@ impl RunView {
         self.record.arms.first().map(|arm| &arm.suite_digest)
     }
 
-    /// Each case's measure: its kind in the suite it ran, else the kind its trials were
-    /// recorded as.
     fn measures(&self) -> CaseMeasures {
         let mut measures: CaseMeasures = self
             .record
@@ -398,8 +367,6 @@ impl RunView {
         measures
     }
 
-    /// The summary of the cases `keep` admits: per harness, the candidate against the
-    /// baseline, under each arm's own key.
     fn summary(&self, keep: &dyn Fn(&CaseId) -> bool, initial_trials: u32) -> EvalSummary {
         let arm_counts = |role: Role, harness: HarnessId| -> Option<(ComparisonKey, ArmCounts)> {
             let arm = self
@@ -462,7 +429,6 @@ impl RunView {
         })
     }
 
-    /// Trials per case in the first pass: the fewest any candidate case ran.
     fn initial_trials(&self) -> u32 {
         self.record
             .arms
@@ -474,8 +440,6 @@ impl RunView {
             .max(1)
     }
 
-    /// The run `arm`'s trial `trial_no` of `case_id` on `harness` was recorded in: this one,
-    /// or for a reused trial the earlier run it came from.
     fn trial_run(
         &self,
         arm: &Arm,
@@ -493,7 +457,6 @@ impl RunView {
             .unwrap_or(&self.record.run_id)
     }
 
-    /// Tokens the run spent itself: its reused trials were paid for by earlier runs.
     fn tokens(&self) -> u64 {
         self.record
             .arms
@@ -511,7 +474,6 @@ impl RunView {
 }
 
 impl Host {
-    /// Runs one eval request as `actor`.
     pub(super) fn eval(
         &self,
         request: EvalRequest,
@@ -544,7 +506,6 @@ impl Host {
         Ok((data, None))
     }
 
-    /// The environment runs start harnesses in, or why this host runs none.
     fn environment(&self) -> Handled<&crate::evals::EvalEnvironment> {
         self.eval_environment.as_ref().ok_or_else(|| {
             failed(
@@ -555,7 +516,6 @@ impl Host {
         })
     }
 
-    /// Set up evals, or the refusal every draft and run gets before it is saved.
     fn eval_setup(&self) -> Handled<EvalSetup> {
         (self.eval_setup)().ok_or_else(|| failed(ErrorCode::SetupRequired, NOT_SET_UP))
     }
@@ -586,7 +546,6 @@ impl Host {
         }
     }
 
-    /// The skill `selector` names.
     fn eval_skill(&self, selector: &str, actor: &Actor) -> Handled<ResolvedResource> {
         let resolution = self.command(
             LibraryCommand::ResolveResource {
@@ -606,7 +565,6 @@ impl Host {
         Ok(resolved(resolution, selector)?)
     }
 
-    /// One version of a skill with its files.
     fn eval_revision(
         &self,
         resource_id: &ResourceId,
@@ -628,7 +586,6 @@ impl Host {
         }
     }
 
-    /// The published version's suite, its files, and which of its cases agents added.
     fn published_suite(
         &self,
         resolved: &ResolvedResource,
@@ -859,13 +816,11 @@ impl Host {
         let runtime = Arc::clone(&self.runtime);
         let clock = Arc::clone(&self.clock);
         let spender = actor.clone();
-        let resource_id = planned.resolved.resource_id.clone();
-        let recorded_resource = resource_id.clone();
+        let recorded_resource = planned.resolved.resource_id.clone();
         let followed = self
             .agent_runs
             .follow(
                 handle,
-                resource_id,
                 planned.resolved.slug.clone(),
                 actor.clone(),
                 (planned.subject, planned.baseline),
@@ -908,7 +863,6 @@ impl Host {
         }))
     }
 
-    /// A recorded run, by id.
     fn find_run(&self, run_id: &EvalRunId) -> Handled<EvalRunRecord> {
         self.read_runs(None)?
             .into_iter()
@@ -973,7 +927,6 @@ impl Host {
         }))
     }
 
-    /// The run a results request names, read back with its suite and roles.
     fn run_view(&self, of: &ResultsOf, actor: &Actor) -> Handled<RunView> {
         let (record, followed) = match of {
             ResultsOf::Run(run_id) => {
@@ -1075,11 +1028,6 @@ impl Host {
         })
     }
 
-    /// `record` with the trials it reused from earlier runs ([`EvalRunRecord::reused`]) put
-    /// back in its arms, as the Evals page assembles results: each from the stored results of
-    /// what that arm delivered, on the harness version and model the run ran on. A run that
-    /// reused its whole baseline still compares with it. Returns, too, where each reused trial
-    /// was recorded. A reused cell a newer run has since replaced is left out.
     fn with_reused(
         &self,
         mut record: EvalRunRecord,
@@ -1192,7 +1140,7 @@ impl Host {
         let overall = view.summary(&|_| true, initial);
         let tuning = view.summary(&|case| view.split(case) == CaseSplit::Tuning, initial);
         let held_out = view.summary(&|case| view.split(case) == CaseSplit::HeldOut, initial);
-        let baseline_score = view.summary(&|_| true, initial).baseline_score;
+        let baseline_score = overall.baseline_score;
         let transcripts = admit(Access::ReadTranscript, actor, self.agent_policy()).is_ok();
         let mut notes: Vec<String> = Vec::new();
 
@@ -1434,8 +1382,6 @@ impl Host {
         })?)
     }
 
-    /// Whether `view`'s suite differs from the one `actor`'s previous run on the skill used,
-    /// and that run.
     fn suite_changed_since_previous(
         &self,
         view: &RunView,
@@ -1911,7 +1857,6 @@ impl Host {
     }
 }
 
-/// `files` as the suite reader takes them.
 fn suite_views(files: &[(String, Vec<u8>)]) -> Vec<SuiteFile<'_>> {
     files
         .iter()
@@ -1922,8 +1867,6 @@ fn suite_views(files: &[(String, Vec<u8>)]) -> Vec<SuiteFile<'_>> {
         .collect()
 }
 
-/// The fixtures of the new task at `cases[position]`, each path inside the workspace, once,
-/// within [`MAX_CASE_FIXTURES`] and [`MAX_FIXTURE_BYTES`].
 fn task_fixtures(position: usize, fixtures: &[EvalFixtureDto]) -> Handled<Vec<CaseFixture>> {
     let refused =
         |message: String| failed(ErrorCode::Usage, format!("cases[{position}].{message}"));
@@ -1957,8 +1900,6 @@ fn task_fixtures(position: usize, fixtures: &[EvalFixtureDto]) -> Handled<Vec<Ca
     Ok(checked)
 }
 
-/// The file checks of the new task at `cases[position]`: paths inside the workspace, valid
-/// patterns, at most [`MAX_CASE_CHECKS`].
 fn task_checks(position: usize, checks: &[EvalFileCheckDto]) -> Handled<Vec<FileCheck>> {
     let refused =
         |message: String| failed(ErrorCode::Usage, format!("cases[{position}].{message}"));
@@ -1982,7 +1923,6 @@ fn task_checks(position: usize, checks: &[EvalFileCheckDto]) -> Handled<Vec<File
         .collect()
 }
 
-/// A case's graders in plain words.
 fn graders(case: &EvalCase) -> Vec<String> {
     match &case.kind {
         CaseKind::Trigger { expect } => {
@@ -2006,7 +1946,6 @@ fn cannot_run(skipped: &[SkippedHarness]) -> Vec<CannotRunDto> {
         .collect()
 }
 
-/// The `waiting_for_you` entry of a suite no one but agents wrote.
 fn held_out_waiting(skill: &str) -> WaitingDto {
     WaitingDto::EvalHeldOut {
         skill: skill.to_owned(),
@@ -2017,7 +1956,6 @@ fn held_out_waiting(skill: &str) -> WaitingDto {
     }
 }
 
-/// The `busy` refusal while another run holds the lane: whose run, of what, and how far.
 fn busy(running: &RunningRun, actor: &Actor) -> HostError {
     let whose = match running.label.started_by.as_deref() {
         Some(by) if by == actor.as_str() => "your".to_owned(),
@@ -2056,7 +1994,6 @@ fn busy(running: &RunningRun, actor: &Actor) -> HostError {
     }
 }
 
-/// The refusal for results of a run still going.
 fn still_running(run: &AgentRun) -> HostError {
     let progress = run.progress();
     let how_far = progress.last.map_or_else(
@@ -2073,15 +2010,12 @@ fn still_running(run: &AgentRun) -> HostError {
     )
 }
 
-/// Unix milliseconds as RFC 3339 UTC text (`2026-11-23T10:00:00.000Z`), as `eval_status`
-/// reports a run's times.
 fn utc_text(millis: i64) -> String {
     chrono::DateTime::from_timestamp_millis(millis)
         .unwrap_or_default()
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// What `eval_status` says of an agent-started run.
 fn status_data(run: &AgentRun, progress: &RunProgress) -> Handled<Value> {
     let (state, finished) = match &progress.finished {
         None => ("running", None),
@@ -2159,7 +2093,6 @@ fn roles(
     }
 }
 
-/// Records what `actor`'s finished run `run_id` spent: the tokens its recorded trials report.
 fn record_run_spend(
     runtime: &crate::library::LibraryRuntime,
     actor: &Actor,

@@ -11,9 +11,6 @@ use gpui_component::{WindowExt as _, notification::Notification};
 use std::path::{Path, PathBuf};
 
 impl LibrarySessionController {
-    /// Asks for suggested Projects again when the Library's Projects differ from the last ask:
-    /// once the Library opens, and after a Project is added or removed. The read runs in the
-    /// background; a newer ask replaces an older one still running.
     pub(crate) fn refresh_project_suggestions(&mut self, cx: &mut Context<Self>) {
         let projects = self
             .library_route
@@ -70,8 +67,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Forgets which Projects suggestions were last asked for, so the next Library's status
-    /// asks again.
     pub(crate) fn reset_project_suggestions(&mut self, cx: &mut Context<Self>) {
         self.project_suggestions_for = None;
         self.project_suggestions_task = None;

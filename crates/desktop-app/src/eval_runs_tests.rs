@@ -25,13 +25,11 @@ use crate::preference_writer::set_eval_setup_with;
 use crate::supervisor::SupervisorRequestError;
 use crate::supervisor::evals::StartedEvalRun;
 
-/// What a played run took: 9 minutes and 130k tokens.
 const TOOK: RunTook = RunTook {
     duration_ms: 540_000,
     tokens: 130_000,
 };
 
-/// The test's ends of one started run.
 struct RunEnds {
     events: Sender<EvalRunEvent>,
     _done: Sender<()>,
@@ -41,19 +39,14 @@ struct RunEnds {
 struct FakeLibrary {
     overview: RefCell<Option<EvalOverview>>,
     started: RefCell<Vec<EvalRunStart>>,
-    /// What each start answers, in order.
     runs: RefCell<VecDeque<StartedEvalRun>>,
     cancelled: RefCell<Vec<EvalRunId>>,
     submitted: RefCell<Vec<LibraryMutation>>,
-    /// What the Library answers a submitted follow-up; none closes the answer at once.
     follow_up_answer: RefCell<Option<LibraryMutationUpdate>>,
     changes: RefCell<Option<Receiver<()>>>,
-    /// The run holding the eval lane, as the lane reports it.
     running: RefCell<Option<RunningRun>>,
     lane: RefCell<Option<Receiver<()>>>,
-    /// The setup each start ran on.
     setups: RefCell<Vec<EvalSetup>>,
-    /// The token budget each start was given.
     budgets: RefCell<Vec<RunBudget>>,
 }
 
@@ -114,7 +107,6 @@ impl EvalLibrary for Rc<FakeLibrary> {
 }
 
 impl FakeLibrary {
-    /// Queues a run for the next start and returns the test's ends of it.
     fn queue_run(&self, run_id: &str) -> RunEnds {
         let (events, receiver) = async_channel::unbounded();
         let (done, done_receiver) = async_channel::bounded(1);
@@ -145,7 +137,6 @@ fn revision(letter: char) -> RevisionId {
         .unwrap_or_else(|error| panic!("{error:?}"))
 }
 
-/// One skill in two versions with one test, nothing run yet, and `checks`.
 fn overview(checks: EvalChecks) -> EvalOverview {
     let skill = EvalSkill {
         resource_id: resource(),
@@ -185,7 +176,6 @@ fn overview(checks: EvalChecks) -> EvalOverview {
     overview
 }
 
-/// Evals set up in Claude Code on sonnet.
 fn setup() -> EvalSetup {
     EvalSetup::new(
         BTreeMap::from([(
@@ -214,7 +204,6 @@ fn update_check() -> EvalRunStart {
     }
 }
 
-/// The runs of `library`, with evals set up ([`setup`]).
 fn eval_runs(
     library: &Rc<FakeLibrary>,
     cx: &mut TestAppContext,
@@ -223,7 +212,6 @@ fn eval_runs(
     unset_eval_runs(library, cx)
 }
 
-/// The runs of `library`, before evals are set up.
 fn unset_eval_runs(
     library: &Rc<FakeLibrary>,
     cx: &mut TestAppContext,
@@ -242,8 +230,6 @@ fn unset_eval_runs(
     (runs, events)
 }
 
-/// Nothing runs before Set up evals is saved: no due check, no run; after it, the check
-/// runs on the setup's harnesses and models.
 #[gpui::test]
 fn nothing_runs_until_evals_are_set_up(cx: &mut TestAppContext) {
     let library = Rc::new(FakeLibrary::default());
@@ -591,7 +577,6 @@ fn stop_cancels_the_run_even_while_it_is_planned(cx: &mut TestAppContext) {
     assert!(runs.read_with(cx, |runs, _| runs.current().is_none()));
 }
 
-/// An agent's run holding the lane: `trial` reached in Codex on `writes-a-haiku`.
 fn agent_run(trial: Option<(usize, usize)>) -> RunningRun {
     RunningRun {
         run_id: run_id_of("agent-run"),
@@ -612,9 +597,6 @@ fn agent_run(trial: Option<(usize, usize)>) -> RunningRun {
     }
 }
 
-/// An agent's run shows as the run in flight, follows its trials, stops on Stop, and when it
-/// ends observers read its results; a run of the person's asked for meanwhile queues behind it
-/// and goes once it ends.
 #[gpui::test]
 fn an_agents_run_shows_as_the_run_in_flight_and_stop_cancels_it(cx: &mut TestAppContext) {
     let library = Rc::new(FakeLibrary::default());
@@ -722,7 +704,7 @@ fn finished_ok() -> EvalRunEvent {
     }))
 }
 
-/// A run asked for while another goes queues (docs/evals-plan.md, E5 "Another run is going")
+/// A run asked for while another goes queues
 /// and goes once the one before ends; one taken out of the queue never starts and ends quietly.
 #[gpui::test]
 fn a_run_asked_for_while_another_goes_queues_and_goes_after_it(cx: &mut TestAppContext) {
@@ -799,8 +781,6 @@ fn a_run_asked_for_while_another_goes_queues_and_goes_after_it(cx: &mut TestAppC
     assert_eq!(finished(&events), 2);
 }
 
-/// A pause the run's thread reports shows on the run until it goes on; raising Set up evals'
-/// token budget reaches the run going.
 #[gpui::test]
 fn a_paused_run_says_why_and_a_raised_budget_reaches_it(cx: &mut TestAppContext) {
     use engine::eval_run::RunPause;
@@ -856,9 +836,6 @@ fn a_paused_run_says_why_and_a_raised_budget_reaches_it(cx: &mut TestAppContext)
     );
 }
 
-/// Stopping an automatic before-update check leaves its update waiting on a check that isn't
-/// running: it reads as stopped (for "Check stopped" with Run check again and Use the update
-/// anyway), nothing starts it again on its own, and Run check again starts it.
 #[gpui::test]
 fn a_stopped_before_update_check_waits_for_the_person(cx: &mut TestAppContext) {
     use engine::upstream::PauseReason;

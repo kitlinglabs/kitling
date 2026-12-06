@@ -29,7 +29,6 @@ fn has_git(test: &str) -> bool {
     found
 }
 
-/// Runs `git` in `folder` with no user or system configuration and `home` as `HOME`.
 fn git(home: &Path, folder: &Path, args: &[&str]) -> TestResult {
     let output = Command::new("git")
         .env_clear()
@@ -53,12 +52,10 @@ fn git(home: &Path, folder: &Path, args: &[&str]) -> TestResult {
     Ok(())
 }
 
-/// A temp Library holding the Skill `ui-ux-review`, opened as a runtime.
 struct Fixture {
     temp: TempDir,
     runtime: LibraryRuntime,
     skill: ResourceId,
-    /// The Skill as created.
     created: domain::resource::Resource,
 }
 
@@ -89,7 +86,6 @@ impl Fixture {
         self.temp.path().join("home")
     }
 
-    /// A clone at `name` made with `git init`, its `origin` at `url` when given.
     fn clone(&self, name: &str, url: Option<&str>) -> Result<PathBuf, Box<dyn std::error::Error>> {
         let clone = self.temp.path().join(name);
         fs::create_dir_all(&clone)?;
@@ -117,7 +113,6 @@ impl Fixture {
             .collect())
     }
 
-    /// Saves a second version of the Skill through the Library.
     fn edit_skill(&self, content: &str) -> TestResult {
         let library = self.temp.path().join("library");
         let resource = &self.created;
@@ -144,9 +139,6 @@ impl Fixture {
     }
 }
 
-/// Make it a marketplace, then each state as the folder, the Skill and git change: waiting to
-/// commit, published, behind (Update it there), changed outside Kitling (refused unless the
-/// user replaces it), and missing. Forgetting the row leaves the clone alone.
 #[test]
 #[expect(clippy::too_many_lines, reason = "each state in turn, on one clone")]
 fn a_publication_follows_the_folder_the_skill_and_git() -> TestResult {
@@ -257,9 +249,6 @@ fn a_publication_follows_the_folder_the_skill_and_git() -> TestResult {
     Ok(())
 }
 
-/// The sheet offers clones with a publication first, then Projects with a catalog, then
-/// Projects whose `origin` is a followed marketplace, each folder once; a gone folder and a
-/// Project that is none of these are left out.
 #[test]
 fn candidates_come_from_publications_projects_and_follows() -> TestResult {
     if !has_git("candidates_come_from_publications_projects_and_follows") {
@@ -388,9 +377,6 @@ fn a_destination_is_a_candidate_or_chosen_and_never_other_code() -> TestResult {
     Ok(())
 }
 
-/// The sheet's "N files to add" and the changed-there dialog's "N files differ" come from the
-/// same plan the publish makes, before anything is written: a folder that isn't a marketplace
-/// yet lists the bundle and the Skill; a changed folder lists only what Replace changes.
 #[test]
 fn a_preview_lists_what_a_publish_would_write_and_writes_nothing() -> TestResult {
     if !has_git("a_preview_lists_what_a_publish_would_write_and_writes_nothing") {
@@ -465,8 +451,6 @@ fn a_preview_lists_what_a_publish_would_write_and_writes_nothing() -> TestResult
     Ok(())
 }
 
-/// Export a copy saves the Skill's folder as one zip named for the Skill's folder, with each
-/// file's bytes and executable bit, and leaves no partial file behind.
 #[test]
 fn export_a_copy_saves_the_skill_folder_as_one_zip() -> TestResult {
     use std::io::Read as _;
@@ -508,8 +492,6 @@ fn export_a_copy_saves_the_skill_folder_as_one_zip() -> TestResult {
     Ok(())
 }
 
-/// A copy Export a copy saved opens as the same skill: the zip unpacks (`opened_archives`) into a
-/// folder whose bundle, evals included, has the Skill's own digest.
 #[test]
 fn an_exported_copy_opens_with_the_same_bundle_digest() -> TestResult {
     let fixture = Fixture::new()?;

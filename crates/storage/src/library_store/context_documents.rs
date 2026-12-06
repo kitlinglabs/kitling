@@ -25,7 +25,6 @@ use rusqlite::{Connection, OptionalExtension as _, Row, Transaction, params};
 use std::path::PathBuf;
 use uuid::Uuid;
 
-/// The columns of a collection page entry, after `FROM context_collections AS collection`.
 const COLLECTION_SUMMARY_COLUMNS: &str = "collection.id, collection.title, collection.slug,
     collection.description, collection.project_id, collection.created_at_ms,
     collection.updated_at_ms,
@@ -41,10 +40,6 @@ impl LibraryStore {
     /// Lists local Context Collections without hydrating document bodies. A query matches each of
     /// its words against the collection's title, slug, and description and its notes' names,
     /// paths, descriptions, and bodies; collections whose own fields match rank first.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the collection index cannot be queried.
     pub fn context_collection_page(
         &self,
         request: &engine::content::ContentPageRequest,
@@ -89,7 +84,7 @@ impl LibraryStore {
         values.push(rusqlite::types::Value::Integer(offset));
         let mut statement = self
             .connection
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "SELECT {COLLECTION_SUMMARY_COLUMNS}
                  FROM context_collections AS collection {where_clause}
                  ORDER BY {order}
@@ -118,12 +113,6 @@ impl LibraryStore {
         })
     }
 
-    /// Lists bounded Context Document metadata for one collection, by its id or else its slug.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the collection does not exist or the document index cannot
-    /// be queried.
     pub fn context_document_page(
         &self,
         request: &engine::contexts::ContextDocumentPageRequest,
@@ -174,7 +163,7 @@ impl LibraryStore {
         })?;
         let mut statement = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT document.id, document.collection_id, document.relative_path,
                         document.name, document.description, document.content_format,
                         document.digest, document.token_count, document.updated_at_ms
@@ -205,12 +194,6 @@ impl LibraryStore {
         })
     }
 
-    /// Loads one complete Context Collection, by its id or else its slug, with its document
-    /// metadata and file references.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the collection cannot be found, loaded, or validated.
     pub fn read_context_collection(&self, key: &str) -> Result<ContextCollection, LibraryError> {
         let parts = self
             .connection
@@ -239,11 +222,6 @@ impl LibraryStore {
         self.context_collection_from_parts(parts)
     }
 
-    /// Loads one Context Document body.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the document cannot be loaded or validated.
     pub fn read_context_document(&self, id: &str) -> Result<ContextDocument, LibraryError> {
         ContextDocumentId::try_new(id.to_owned())
             .map_err(|error| LibraryError::Validation(Box::new(error)))?;
@@ -260,12 +238,6 @@ impl LibraryStore {
             .ok_or_else(|| LibraryError::NotFound(format!("context document {id} was not found")))
     }
 
-    /// Renders a collection, by id or slug, into the text that loads it into a session, reading
-    /// its file references from its Project folder now.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the collection or one of its notes cannot be read.
     pub fn render_context_collection(&self, key: &str) -> Result<RenderedContext, LibraryError> {
         let collection = self.read_context_collection(key)?;
         let notes = collection
@@ -277,12 +249,6 @@ impl LibraryStore {
         Ok(render_context(&collection, &notes, root.as_deref()))
     }
 
-    /// Creates a Context Collection with a free slug from its title, and returns it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the collection is invalid, its Project does not exist, or it
-    /// cannot be persisted.
     pub fn create_context_collection(
         &mut self,
         title: String,
@@ -332,12 +298,6 @@ impl LibraryStore {
         self.read_context_collection(&id)
     }
 
-    /// Updates a collection's title, description, and Project while its `updated_at` still
-    /// matches. The slug is the Context's address, so a rename keeps it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the collection cannot be read or written.
     pub fn update_context_collection_if(
         &mut self,
         id: &str,
@@ -398,12 +358,6 @@ impl LibraryStore {
             .map(OptimisticUpdate::Updated)
     }
 
-    /// Deletes a collection, its documents, and its file references while its `updated_at` still
-    /// matches.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the collection is missing or cannot be deleted.
     pub fn delete_context_collection_if(
         &mut self,
         id: &str,
@@ -430,12 +384,6 @@ impl LibraryStore {
         Ok(OptimisticDelete::Deleted)
     }
 
-    /// Creates a Context document in `collection_id` named `name`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the collection is missing or the document cannot be
-    /// written.
     pub fn create_context_document_from_name(
         &mut self,
         collection_id: &str,
@@ -475,11 +423,6 @@ impl LibraryStore {
         )
     }
 
-    /// Creates one validated Context Document.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the document is invalid or cannot be persisted atomically.
     pub fn create_context_document(
         &mut self,
         collection_id: &str,
@@ -529,15 +472,10 @@ impl LibraryStore {
         Ok(document)
     }
 
-    /// Updates one document, preserving its identity and creation timestamp, only while its
-    /// digest and update timestamp still match the caller's expectation.
     #[allow(
         clippy::too_many_arguments,
         reason = "optimistic update: new fields plus the expected digest/timestamp preconditions"
     )]
-    /// # Errors
-    ///
-    /// Returns a storage error when the document cannot be read or written.
     pub fn update_context_document_if(
         &mut self,
         id: &str,
@@ -605,11 +543,6 @@ impl LibraryStore {
             .map(OptimisticUpdate::Updated)
     }
 
-    /// Deletes one Context Document while its digest and `updated_at` still match.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the document is missing or cannot be deleted atomically.
     pub fn delete_context_document_if(
         &mut self,
         id: &str,
@@ -642,14 +575,6 @@ impl LibraryStore {
         Ok(OptimisticDelete::Deleted)
     }
 
-    /// Adds a reference to `path` in the collection's Project folder, recording the file's
-    /// digest and token count now, and returns the updated collection.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the collection has no Project, the path is not a canonical
-    /// relative path, the file does not exist inside the Project folder, or it is already
-    /// referenced.
     pub fn add_context_file(
         &mut self,
         collection_id: &str,
@@ -710,11 +635,6 @@ impl LibraryStore {
         self.read_context_collection(collection.id.as_str())
     }
 
-    /// Removes one file reference and returns the updated collection.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the reference does not exist or cannot be removed.
     pub fn remove_context_file(&mut self, id: &str) -> Result<ContextCollection, LibraryError> {
         let collection_id = self.context_file_collection(id)?;
         let transaction = self
@@ -731,12 +651,6 @@ impl LibraryStore {
         self.read_context_collection(&collection_id)
     }
 
-    /// Records a referenced file's current digest and token count, so it reads as current, and
-    /// returns the updated collection.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the reference does not exist or the file is missing.
     pub fn mark_context_file_current(
         &mut self,
         id: &str,
@@ -789,8 +703,6 @@ impl LibraryStore {
             .ok_or_else(|| LibraryError::NotFound(format!("context file {id} was not found")))
     }
 
-    /// The folder of the Project a Context belongs to, or `None` without one or when the Project
-    /// is no longer registered.
     pub(super) fn context_project_root(
         &self,
         project_id: Option<&ProjectId>,
@@ -803,7 +715,6 @@ impl LibraryStore {
             .map(|project| PathBuf::from(project.path)))
     }
 
-    /// Resolves the Project a Context is moving to, by its id, name, or folder path, to its id.
     pub(super) fn existing_project_id(
         &self,
         project: Option<String>,
@@ -834,7 +745,7 @@ impl LibraryStore {
     ) -> Result<ContextCollection, LibraryError> {
         let mut statement = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT id, collection_id, relative_path, name, description, content_format,
                         digest, token_count, updated_at_ms
                  FROM context_documents WHERE collection_id = ?1
@@ -850,7 +761,7 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("decode context document summaries", source))?;
         let mut statement = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT id, collection_id, path, recorded_digest, token_count, recorded_at_ms
                  FROM context_files WHERE collection_id = ?1
                  ORDER BY path, id",
@@ -968,8 +879,6 @@ impl LibraryStore {
     }
 }
 
-/// The slug a new Context takes from its title: the title's slug (`context` when it has none),
-/// or that slug with the first free numeric suffix when another Context uses it.
 pub(super) fn free_context_slug(
     connection: &Connection,
     title: &str,
@@ -995,7 +904,6 @@ pub(super) fn free_context_slug(
     })
 }
 
-/// One collection row read before its documents and files.
 struct CollectionParts {
     id: String,
     title: String,
@@ -1006,7 +914,6 @@ struct CollectionParts {
     updated_at: String,
 }
 
-/// One collection page row, before validation.
 struct CollectionSummaryParts {
     collection: CollectionParts,
     document_count: i64,
@@ -1064,9 +971,7 @@ pub(super) fn i64_tokens(count: u64) -> i64 {
 /// collection's fields or in one of its notes, through the trigram indexes; shorter words, which
 /// trigrams cannot index, must appear as substrings of the same fields.
 struct ContextFilter {
-    /// Every long word as a quoted FTS5 string, so query syntax is plain text.
     long_terms: Vec<String>,
-    /// All long words together, for ranking collections whose own fields match first.
     matched: Option<String>,
     short_terms: Vec<String>,
 }
@@ -1087,7 +992,6 @@ impl ContextFilter {
         }
     }
 
-    /// The `WHERE ...` clause, or nothing, and its numbered parameters.
     fn where_clause(&self) -> (String, Vec<rusqlite::types::Value>) {
         let mut conditions = Vec::new();
         let mut values = Vec::new();

@@ -2,10 +2,7 @@
 //! laid out like a native notes app, or one of the two with a back control when the content
 //! column is too narrow for both. Creating a prompt is the window toolbar's compose action.
 
-use super::{
-    PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT, PromptPane, PromptView, prompt_command,
-    prompt_words,
-};
+use super::{PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT, PromptPane, PromptView, prompt_words};
 use crate::actions::{CancelEditor, SaveResource};
 use crate::features::collection_route::{
     COLLECTION_HEADER_HEIGHT, PaneLayout, StackedPane, back_to_list_button, collection_row,
@@ -41,32 +38,21 @@ use gpui_component::{
 };
 use std::ops::Range;
 
-/// A one-line row, as in the Library's compact list; the virtual list needs one fixed height.
 const PROMPT_ROW_HEIGHT: f32 = RESOURCE_COMPACT_ROW_HEIGHT;
 const PROMPT_LIST_WIDTH: f32 = 280.;
 const PROMPT_LIST_MIN_WIDTH: f32 = 200.;
 const PROMPT_LIST_MAX_WIDTH: f32 = 440.;
-/// Why Save is disabled when the prompt has text but no name.
 const ADD_NAME_TO_SAVE: &str = "Add a name to save";
-/// Wide enough for the toolbar's Cancel, Save, Copy, and "⋯".
 const PROMPT_EDITOR_MIN_WIDTH: f32 = 360.;
-/// The editor keeps a readable line length however wide the window is.
 const PROMPT_READER_MAX_WIDTH: f32 = 760.;
-/// The page's error when the first read of the prompts failed.
 const PROMPTS_LOAD_FAILED: &str = "Couldn’t load prompts";
-/// The pane's error when the chosen prompt's read failed.
 const PROMPT_LOAD_FAILED: &str = "Couldn’t open this prompt";
 
 impl PromptView {
-    /// The list keeps keyboard focus on its container (one Tab stop) and marks the active row;
-    /// as in the Library, the ring shows only while the keyboard drives the list.
     pub(super) fn shows_list_focus_ring(&self, window: &Window) -> bool {
         window.last_input_was_keyboard() && self.list_focus_handle.is_focused(window)
     }
 
-    /// One list row: the prompt's name. Its copy button shows on hover,
-    /// and right-click offers the same action. The list keeps keyboard focus and marks the
-    /// active row, so rows are not Tab stops.
     fn render_prompt_row(
         &self,
         index: usize,
@@ -136,7 +122,6 @@ impl PromptView {
         )
     }
 
-    /// A row's Copy button, shown while the row is hovered.
     fn render_row_copy_button(
         key: String,
         name: &SharedString,
@@ -164,7 +149,6 @@ impl PromptView {
             )
     }
 
-    /// A row's right-click menu, which offers the same Copy.
     fn row_context_menu(
         id: PromptId,
         cx: &Context<Self>,
@@ -181,8 +165,6 @@ impl PromptView {
         }
     }
 
-    /// The new prompt being written, as the list's selected first row: its typed name, or
-    /// "New prompt" until it has one. It goes when the draft is saved or discarded.
     fn render_draft_row(&self, cx: &Context<Self>) -> Option<Div> {
         if !self.pane.is_editing() || self.authoring.baseline().is_some() {
             return None;
@@ -235,9 +217,6 @@ impl PromptView {
         )
     }
 
-    /// The prompt list column: a search field over the virtualized rows. The list keeps keyboard
-    /// focus as one Tab stop and moves the active row with the arrow keys, Home, and End; Enter
-    /// opens it.
     fn render_list_column(&self, window: &Window, cx: &Context<Self>) -> Div {
         let prompt_count = self.prompts.entries().len();
         let list_has_focus = self.list_focus_handle.is_focused(window);
@@ -328,7 +307,6 @@ impl PromptView {
             })
     }
 
-    /// The "⋯" menu of a saved prompt: Delete.
     fn render_more_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let busy = self.is_busy();
@@ -346,9 +324,6 @@ impl PromptView {
             })
     }
 
-    /// The editor's one toolbar row, right-aligned: Cancel and Save while there is something to
-    /// save (their appearing is the unsaved signal), then Copy and, for a saved prompt, the "⋯"
-    /// menu.
     fn render_editor_toolbar(&self, cx: &Context<Self>) -> Div {
         let dirty = self.authoring.is_dirty();
         let saving = self.authoring.is_saving();
@@ -426,7 +401,6 @@ impl PromptView {
         )
     }
 
-    /// The one-pane layout's way back to the list; the split layout shows both and needs none.
     fn render_back_to_list(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         (self.pane_layout == PaneLayout::Stacked).then(|| {
             back_to_list_button("back-to-prompts", "Back to prompts", cx)
@@ -499,9 +473,6 @@ impl PromptView {
             )
     }
 
-    /// The pane beside the list: the open prompt, its read running or failed, or nothing open.
-    /// A message with nothing open (a row's copy failing, say) takes the empty state's place,
-    /// since an alert beside "No prompt open" would contradict it.
     fn render_pane(&self, cx: &Context<Self>) -> AnyElement {
         let content = match &self.pane {
             PromptPane::Editing(_) => return self.render_editor(cx).into_any_element(),
@@ -556,7 +527,6 @@ impl PromptView {
         self.with_back_header(body, cx)
     }
 
-    /// The page when the first read of the prompts failed: what failed and a retry.
     fn render_load_failed(cx: &Context<Self>) -> ErrorState {
         ErrorState::new(
             "prompts-load-error",
@@ -570,7 +540,6 @@ impl PromptView {
         )
     }
 
-    /// `body` under the one-pane layout's back control, or alone beside the list.
     fn with_back_header(&self, body: impl IntoElement, cx: &Context<Self>) -> AnyElement {
         div()
             .size_full()
@@ -591,11 +560,9 @@ impl PromptView {
             .into_any_element()
     }
 
-    /// How to use the saved prompt open in the editor: Claude Code's command, plain words for
-    /// any other harness, and, while no harness is connected, the way to connect one.
     fn render_usage(&self, cx: &Context<Self>) -> Option<Div> {
         let prompt = self.authoring.baseline()?;
-        let line = |id: &'static str, text: String| {
+        let line = |id: SharedString, text: String| {
             let text = SharedString::from(text);
             div()
                 .id(id)
@@ -604,6 +571,13 @@ impl PromptView {
                 .aria_label(text.clone())
                 .child(text)
         };
+        let commands = self.prompt_clients.iter().filter_map(|client| {
+            let command = client.prompt_command(prompt.slug.as_str())?;
+            Some(line(
+                SharedString::from(format!("prompt-command-{}", client.harness().wire_value())),
+                format!("In {}: {command}", client.label()),
+            ))
+        });
         Some(
             div()
                 .flex()
@@ -613,12 +587,9 @@ impl PromptView {
                 .px(gpui_component::Size::Medium.input_px())
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
+                .children(commands)
                 .child(line(
-                    "prompt-claude-command",
-                    format!("In Claude Code: {}", prompt_command(prompt.slug.as_str())),
-                ))
-                .child(line(
-                    "prompt-plain-words",
+                    "prompt-plain-words".into(),
                     format!(
                         "In other AI harnesses: {}",
                         prompt_words(prompt.name.as_str())
@@ -643,7 +614,6 @@ impl PromptView {
         )
     }
 
-    /// The whole route's empty state: the first-prompt invitation.
     fn render_empty_library(cx: &Context<Self>) -> EmptyState {
         EmptyState::new(
             "prompts-empty-state",

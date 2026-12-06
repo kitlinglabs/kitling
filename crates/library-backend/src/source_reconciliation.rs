@@ -41,26 +41,16 @@ use harnesses::{
     inventory::HarnessEnvironment,
 };
 
-/// Rebuildable in-memory observations for the supported Harness Adapter Modules.
-///
-/// Native filesystem events are invalidation hints, not authoritative deltas. A localized request
-/// refreshes only the affected Harness scan and merges the last-good scans for every unaffected
-/// Harness before applying the same cross-Harness reconciliation policy.
 #[derive(Clone, Debug, Default)]
-pub struct SourceInventory {
+pub(crate) struct SourceInventory {
     scans: HashMap<HarnessId, DiscoveryScan>,
     projects: Vec<Project>,
     initialized: bool,
     cache_limit_exceeded: bool,
     environment: Option<HarnessEnvironment>,
     scan_counts: HashMap<HarnessId, usize>,
-    /// Delivered copies the last observation found changed against their receipts, persisted
-    /// with that observation's source statuses.
     reviewed_copies: Vec<ReviewedCopy>,
-    /// Tracked sources whose copy the last observation read with other bytes than recorded,
-    /// persisted with that observation's source statuses.
     observed_copies: Vec<ObservedSourceCopy>,
-    /// Each Harness's diagnostics as last reported, so a scan warns only about new ones.
     reported_diagnostics: HashMap<HarnessId, Vec<(DiscoveryDiagnosticKind, Option<PathBuf>)>>,
 }
 
@@ -187,8 +177,6 @@ impl SourceInventory {
         Ok(merged)
     }
 
-    /// Logs a Harness scan's diagnostics: each one this Harness did not report last time at warn,
-    /// with its path, and the rest at debug, so a lasting broken link is not repeated each scan.
     fn report_diagnostics(&mut self, harness: HarnessId, diagnostics: &[DiscoveryDiagnostic]) {
         let previous = self
             .reported_diagnostics
@@ -339,9 +327,6 @@ fn project_discovery_roots_changed(previous: &[Project], current: &[Project]) ->
             .any(|(previous, current)| previous.id != current.id || previous.path != current.path)
 }
 
-/// The harnesses whose scan a change at each of `dirty_roots` affects: those with a discovery
-/// root (a layout folder or instruction file) at or above it. `None` when any change lies under
-/// no harness's root, so the caller falls back to a full scan.
 fn dirty_harnesses(
     environment: &HarnessEnvironment,
     projects: &[Project],
@@ -407,8 +392,6 @@ pub(crate) fn logical_artifact_path(path: &str) -> String {
         )
 }
 
-/// The paths of a receipt's delivered copy: its logical path and, when it resolves, its full
-/// physical path, so a link that points at the copy is recognised too.
 fn receipt_paths(artifact_root: &str) -> [String; 2] {
     let logical = logical_artifact_path(artifact_root);
     let physical = fs::canonicalize(artifact_root).map_or_else(
@@ -418,8 +401,6 @@ fn receipt_paths(artifact_root: &str) -> [String; 2] {
     [logical, physical]
 }
 
-/// The Resources with an adopted source at each logical path, whatever the Harness: a receipt
-/// at a path its own Resource tracks is a shared delivery, which that source reports.
 fn source_owners(snapshot: &LibrarySnapshot) -> HashMap<String, HashSet<&str>> {
     let mut owners = HashMap::<String, HashSet<&str>>::new();
     for resource in &snapshot.resources {
@@ -433,7 +414,6 @@ fn source_owners(snapshot: &LibrarySnapshot) -> HashMap<String, HashSet<&str>> {
     owners
 }
 
-/// Whether `receipt` is a shared delivery into a source its own Resource tracks.
 fn receipt_is_own_source(
     owners: &HashMap<String, HashSet<&str>>,
     receipt: &InstallationReceipt,
@@ -443,13 +423,6 @@ fn receipt_is_own_source(
         .is_some_and(|owners| owners.contains(receipt.resource_id.as_str()))
 }
 
-/// Hides Kitling's delivered copies from discovery.
-///
-/// Receipts are written per Harness, but other Harnesses read the same folders (Cursor, Pi and
-/// `DeepSeek` read Codex's `~/.agents/skills`; Cursor reads Claude Code's plugin folder), so a
-/// copy is hidden by its path, logical or physical, whichever Harness found it. Only a source of
-/// the receipt's own Resource at that path keeps it visible; another Resource's source there
-/// (one adopted from Kitling's copy by mistake) does not.
 fn suppress_managed_installations(scan: &mut DiscoveryScan, snapshot: &LibrarySnapshot) {
     let owners = source_owners(snapshot);
     let managed = snapshot
@@ -480,24 +453,12 @@ fn suppress_managed_installations(scan: &mut DiscoveryScan, snapshot: &LibrarySn
     });
 }
 
-/// A delivered copy's receipt status as one observation found it on disk.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ReviewedCopy {
-    /// The receipt as reviewed; one written since is left to the next observation.
     pub(crate) receipt: InstallationReceipt,
     pub(crate) status: InstallationStatus,
 }
 
-/// Re-checks Kitling's delivered copies against their receipts.
-///
-/// Discovery leaves a copy at a receipt's location to that receipt
-/// ([`suppress_managed_installations`]), so this is how an edit made in the harness reaches it:
-/// a changed copy becomes `Modified`, and a `Modified` one that matches its receipt again, or is
-/// gone, becomes `InSync` or `Missing`. Nothing else changes here: observation then adopts an
-/// edit to a copy that held the head as the new head when it can (`adopt_edited_copies`), and
-/// any other edit waits for the user. A copy at an adopted source's location is that source's
-/// to report. A localized request reviews only the copies under its changed paths (a linked
-/// alias also under its owner's), so a watcher event re-hashes no more than the copies it names.
 fn review_delivered_copies(
     snapshot: &LibrarySnapshot,
     environment: &HarnessEnvironment,
@@ -697,12 +658,6 @@ fn source_location_keys<'a>(
     keys
 }
 
-/// Discovers the active harnesses' native artifacts and classifies them against authoritative
-/// library state.
-///
-/// # Errors
-///
-/// Returns the harness discovery error when a supported harness cannot be scanned.
 pub(crate) fn refresh_snapshot_resources(
     snapshot: &LibrarySnapshot,
     harness_environment: &HarnessEnvironment,
@@ -795,18 +750,12 @@ pub(crate) fn refresh_snapshot_resources(
     })
 }
 
-/// A tracked Source persisted as `Missing` whose native copy can be observed again; it is in
-/// sync again, whatever its bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RecoveredTrackedSource {
     pub(crate) resource_id: String,
     pub(crate) source_id: String,
 }
 
-/// Finds `Missing` sources that reappeared (a branch switch, a remount) in a refresh result.
-///
-/// Only a readable candidate at the source's own location is evidence of recovery; an invalid or
-/// blocked observation leaves the source `Missing`.
 pub(crate) fn recovered_tracked_sources(
     snapshot: &LibrarySnapshot,
     result: &SourceRefreshResult,
@@ -859,7 +808,6 @@ pub(crate) fn recovered_tracked_sources(
     recovered
 }
 
-/// A tracked Source in a folder a harness manages itself that the Library stops tracking.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ForgottenTrackedSource {
     pub(crate) resource_id: String,
@@ -893,8 +841,6 @@ pub(crate) fn forgotten_managed_sources(
         .collect()
 }
 
-/// A harness that loses at least this many of its only user copies in one observation, and at
-/// least half of those it had, was reinstalled or had its folder wiped, not pruned by hand.
 const MASS_LOSS_MIN: usize = 5;
 
 /// What an observation does about tracked copies that are gone, so that none of them waits on
@@ -902,8 +848,6 @@ const MASS_LOSS_MIN: usize = 5;
 /// unmounted disk or a branch switch brings it back ([`recovered_tracked_sources`]).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct VanishedCopies {
-    /// Copies gone beside another live copy their harness keeps of the Resource in the same
-    /// place: the harness still has the Resource, so the record goes.
     pub(crate) forgotten: Vec<ForgottenTrackedSource>,
     /// Harnesses whose only user copy of a Resource the person just deleted: Kitling stops
     /// sending the Resource there rather than putting it back.
@@ -917,9 +861,6 @@ pub(crate) struct DeselectedHarness {
     pub(crate) harness: HarnessId,
 }
 
-/// Settles the copies `missing_sources` (this observation's) and earlier `Missing` sources
-/// leave behind; `recovered` ones are back. A harness that lost most of its copies at once
-/// keeps being sent them all, so delivery puts them back.
 pub(crate) fn settle_vanished_copies(
     snapshot: &LibrarySnapshot,
     missing_sources: &[MissingTrackedSource],
@@ -1023,8 +964,6 @@ pub(crate) fn deselected_user_targets<'a>(
         .collect()
 }
 
-/// Whether Kitling delivered `resource_id` to one of `harness`'s user Targets, so the harness
-/// still has a copy of it.
 fn has_delivered_user_copy(
     snapshot: &LibrarySnapshot,
     resource_id: &str,
@@ -1041,8 +980,6 @@ fn has_delivered_user_copy(
     })
 }
 
-/// A source whose ownership a refresh found changed: a commit made the person's files the
-/// team's, or `git rm --cached` gave them back.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SourceOwnershipChange {
     pub(crate) resource_id: String,
@@ -1050,9 +987,6 @@ pub(crate) struct SourceOwnershipChange {
     pub(crate) ownership: SourceOwnership,
 }
 
-/// Finds the sources whose ownership differs from the one this refresh observed at their
-/// location, so Libraries adopted before a commit (or before ownership was recorded at all)
-/// learn which files are the team's. Only a readable candidate is evidence.
 pub(crate) fn source_ownership_changes(
     snapshot: &LibrarySnapshot,
     result: &SourceRefreshResult,
@@ -1091,19 +1025,11 @@ pub(crate) fn source_ownership_changes(
     changes
 }
 
-/// A tracked source whose copy one observation read with other bytes than Kitling last read
-/// there ([`NativeSourceRef::observed_digest`]), which that observation records.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ObservedSourceCopy {
     pub(crate) resource_id: String,
     pub(crate) source_id: String,
-    /// The copy's bundle digest as discovery read it.
     pub(crate) digest: String,
-    /// Whether the copy held its Resource's head when last read: then it is an edit to that
-    /// version, which observation adopts as the new head when it can
-    /// (`SqliteLibraryBackend::adopt_edited_copies`). A copy read for the first time, one that
-    /// already differed (joined by name with other bytes, or edited from an older version),
-    /// and one reappearing after it went missing are not fast-forward edits.
     pub(crate) edited: bool,
     /// Whether the copy already had a recorded `observed_digest` (not a first-read migration or
     /// reappearance from `Missing`) and now holds bytes different from the Resource's head.
@@ -1112,9 +1038,6 @@ pub(crate) struct ObservedSourceCopy {
     pub(crate) changed_from_recorded: bool,
 }
 
-/// Finds the tracked sources whose copy this refresh read with other bytes than recorded,
-/// among its classified `candidates`. Only a readable candidate whose locations its Resource all
-/// tracks (classified `Adopted`) is evidence.
 fn observed_source_copies(
     snapshot: &LibrarySnapshot,
     index: &ReconciliationIndex,

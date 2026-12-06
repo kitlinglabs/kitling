@@ -57,7 +57,6 @@ fn stored_rows(store: &LibraryStore) -> rusqlite::Result<Vec<SourceRow>> {
         .collect()
 }
 
-/// The rows the triggers should hold for `snapshot`: one per source of every Resource.
 fn expected_rows(snapshot: &LibrarySnapshot) -> Vec<SourceRow> {
     let mut rows = snapshot
         .resources
@@ -225,8 +224,6 @@ fn two_resources_cannot_claim_one_source() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
-/// Defect 5: with a Library-wide source key the triggers refused a move when the Resource that
-/// gains the source was written before the one that loses it.
 #[test]
 fn a_source_can_move_between_resources_in_one_publication() -> Result<(), Box<dyn std::error::Error>>
 {

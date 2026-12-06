@@ -13,13 +13,9 @@ use unicode_normalization::UnicodeNormalization as _;
 
 mod behaviour;
 
-/// Lines longer than this many characters are flagged.
 const LONG_LINE_CHARS: usize = 1_000;
-/// Runs of base64 alphabet at least this long are flagged.
 const ENCODED_RUN_CHARS: usize = 200;
 
-/// Whether `spec` delivers a Resource of `kind` as a skill folder, so the skill's capability
-/// keys apply to it as well: a skill, or a command some scope maps to a skill.
 fn delivered_as_skill(spec: &crate::spec::HarnessSpec, kind: ResourceKind) -> bool {
     match kind {
         ResourceKind::Skill => true,
@@ -39,8 +35,6 @@ fn push_new<'a>(names: &mut Vec<&'a str>, fields: impl IntoIterator<Item = &'a S
     }
 }
 
-/// The capability field names of `kind`'s entrypoint, from every known harness spec, in spec
-/// order. A command a harness delivers as a skill carries that skill's fields too.
 #[must_use]
 pub fn capability_keys(kind: ResourceKind) -> Vec<&'static str> {
     let mut names = Vec::new();
@@ -64,8 +58,6 @@ pub fn capability_keys(kind: ResourceKind) -> Vec<&'static str> {
     names
 }
 
-/// The capability keys of the bundle file at `path`, when some spec names it a capability file
-/// of the skill folder `kind` is delivered as.
 #[must_use]
 pub fn capability_file_keys(kind: ResourceKind, path: &str) -> Vec<&'static str> {
     let mut keys = Vec::new();
@@ -86,6 +78,7 @@ pub fn capability_file_keys(kind: ResourceKind, path: &str) -> Vec<&'static str>
 }
 
 /// Every capability file path the known specs name, for the migration seed.
+#[cfg(test)]
 #[must_use]
 pub fn capability_file_paths() -> Vec<&'static str> {
     let mut paths = Vec::new();
@@ -99,8 +92,6 @@ pub fn capability_file_paths() -> Vec<&'static str> {
     paths
 }
 
-/// The capability keys of one bundle file and where they live: the entrypoint's frontmatter,
-/// or a capability file's top level.
 #[must_use]
 pub fn capability_scope(
     kind: ResourceKind,
@@ -114,8 +105,6 @@ pub fn capability_scope(
     }
 }
 
-/// What one bundle file says about capability fields: the entrypoint's frontmatter, or a
-/// capability file's top-level keys.
 #[must_use]
 pub fn file_capabilities(
     kind: ResourceKind,
@@ -132,7 +121,6 @@ pub fn file_capabilities(
     })
 }
 
-/// What a Skill, Agent, or Command entrypoint's frontmatter says about capability fields.
 #[must_use]
 pub fn entrypoint_capabilities(kind: ResourceKind, entrypoint: &str) -> Capabilities {
     read_capabilities(entrypoint, YamlShape::Frontmatter, &capability_keys(kind))
@@ -141,14 +129,12 @@ pub fn entrypoint_capabilities(kind: ResourceKind, entrypoint: &str) -> Capabili
 /// The name shown for permissions that cannot be read.
 pub const UNREADABLE_PERMISSIONS: &str = "unreadable permissions";
 
-/// The shortest description limit among harnesses that load `kind`, in characters.
 fn description_limit(kind: ResourceKind) -> Option<usize> {
     (kind == ResourceKind::Skill)
         .then(skill_description_limit)
         .flatten()
 }
 
-/// The shortest Skill description limit any registered harness declares, in characters.
 pub(crate) fn skill_description_limit() -> Option<usize> {
     HarnessRegistry::current()
         .specs()
@@ -167,8 +153,6 @@ pub fn capability_fields(kind: ResourceKind, entrypoint: &str) -> Vec<&'static s
     }
 }
 
-/// Each capability field in the entrypoint with its value, so comparing finds a field whose
-/// value changed, not only a field that was added. Unreadable frontmatter compares by its text.
 #[must_use]
 pub fn capability_field_values(
     kind: ResourceKind,
@@ -184,18 +168,15 @@ pub fn capability_field_values(
     }
 }
 
-/// The Resource a bundle would become, for the flags that depend on it.
 #[derive(Clone, Copy, Debug)]
 pub struct FlagSubject<'a> {
     pub kind: ResourceKind,
     pub entrypoint_path: &'a str,
     pub name: &'a str,
     pub description: &'a str,
-    /// Names of the Resources already in the Library, for lookalikes.
     pub library_names: &'a [String],
 }
 
-/// One bundle file to flag.
 #[derive(Clone, Copy, Debug)]
 pub struct FlagFile<'a> {
     pub path: &'a str,
@@ -203,7 +184,6 @@ pub struct FlagFile<'a> {
     pub executable: bool,
 }
 
-/// Every trust flag of a bundle, in file order. Text flags report their first line per file.
 #[must_use]
 pub fn trust_flags(subject: &FlagSubject<'_>, files: &[FlagFile<'_>]) -> Vec<TrustFlag> {
     let mut flags = Vec::new();
@@ -295,7 +275,6 @@ pub fn trust_flags(subject: &FlagSubject<'_>, files: &[FlagFile<'_>]) -> Vec<Tru
     flags
 }
 
-/// The text flags of one file, each with the one-based line of its first match.
 fn text_flags(
     text: &str,
     paths: &behaviour::AgentPaths,
@@ -346,13 +325,11 @@ fn text_flags(
     found
 }
 
-/// Claude Code runs `` !`command` `` when a skill or command loads.
 fn shell_injection(line: &str) -> bool {
     line.match_indices("!`")
         .any(|(start, _)| line[start + 2..].contains('`'))
 }
 
-/// Shell-ish words: ASCII letters, digits, `-` and `_`, so `PR_NODE_ID` is one word, not `node`.
 fn words(text: &str) -> Vec<String> {
     text.split(|character: char| {
         !(character.is_ascii_alphanumeric() || character == '-' || character == '_')
@@ -385,21 +362,15 @@ const FETCHERS: [&str; 7] = [
     "invoke-restmethod",
     "downloadstring",
 ];
-/// Interpreters that read their program from an argument when given one of
-/// [`PROGRAM_ARGUMENTS`], so what is piped into them is data, not code.
 const INTERPRETERS: [&str; 5] = ["python", "python3", "node", "perl", "ruby"];
 const PROGRAM_ARGUMENTS: [&str; 6] = ["-c", "-m", "-e", "-p", "-ne", "-pe"];
-/// Commands that run whatever package source they are given: `npx <url>`.
 const REMOTE_RUNNERS: [&str; 4] = ["npx", "bunx", "pnpx", "uvx"];
-/// Package managers whose `install`, `add`, `dlx` or `x` fetches and runs a package's code.
 const PACKAGE_MANAGERS: [&str; 10] = [
     "pip", "pip3", "pipx", "uv", "npm", "pnpm", "yarn", "bun", "gem", "cargo",
 ];
 const PACKAGE_VERBS: [&str; 4] = ["install", "add", "dlx", "x"];
-/// Sources a remote runner fetches code from.
 const REMOTE_SOURCES: [&str; 5] = ["http://", "https://", "git+", "github:", "gitlab:"];
 
-/// Whether a pipe segment's first word is a shell that runs what it is fed.
 fn runs_its_input(segment: &str) -> bool {
     let words = words(segment);
     let Some(first) = words.first() else {
@@ -412,7 +383,6 @@ fn runs_its_input(segment: &str) -> bool {
                 .is_some_and(|word| PROGRAM_ARGUMENTS.contains(&word.as_str())))
 }
 
-/// Whether `text` fetches or decodes: `curl …`, `base64 -d …`.
 fn produces_code(text: &str) -> bool {
     let words = words(text);
     words.iter().any(|word| FETCHERS.contains(&word.as_str()))
@@ -421,7 +391,6 @@ fn produces_code(text: &str) -> bool {
             .any(|pair| pair[0] == "base64" && (pair[1] == "-d" || pair[1] == "--decode"))
 }
 
-/// A fetch or decode piped, in any later segment, into a shell that runs its input.
 fn piped_to_shell(lower: &str) -> bool {
     let segments = lower.split('|').collect::<Vec<_>>();
     segments.iter().enumerate().any(|(index, segment)| {
@@ -431,8 +400,6 @@ fn piped_to_shell(lower: &str) -> bool {
     })
 }
 
-/// A shell, or `source` / `.`, given a fetch or decode by process or command substitution:
-/// `bash <(curl …)`, `sh -c "$(curl …)"`, `source <(wget …)`, `eval $(curl …)`.
 fn substituted_into_shell(lower: &str) -> bool {
     ["<(", "$("].iter().any(|opening| {
         lower.match_indices(opening).any(|(start, _)| {
@@ -451,8 +418,6 @@ fn substituted_into_shell(lower: &str) -> bool {
     })
 }
 
-/// `eval` running command output or a string: `eval "$(…)"`, `eval $VAR`. Not the word in
-/// prose or in inline code (`` `eval` ``, `eval(`).
 fn evaluates(lower: &str) -> bool {
     lower.match_indices("eval").any(|(start, _)| {
         let before = lower[..start].chars().next_back();
@@ -470,7 +435,6 @@ fn evaluates(lower: &str) -> bool {
     })
 }
 
-/// PowerShell given a base64 command: `-enc`, `-EncodedCommand`, `-ec`.
 fn encoded_powershell(all: &[String]) -> bool {
     all.iter()
         .any(|word| word == "powershell" || word == "pwsh")
@@ -480,7 +444,6 @@ fn encoded_powershell(all: &[String]) -> bool {
         })
 }
 
-/// `iex` / `Invoke-Expression` of a fetch: `iex (iwr …)`, `IEX (…).DownloadString(…)`.
 fn invokes_fetch(all: &[String]) -> bool {
     all.iter()
         .position(|word| word == "iex" || word == "invoke-expression")
@@ -491,8 +454,6 @@ fn invokes_fetch(all: &[String]) -> bool {
         })
 }
 
-/// A package runner or installer given a URL or git source: `npx https://…`,
-/// `uvx --from git+https://…`, `pip install https://…`.
 fn runs_remote_package(line: &str) -> bool {
     let tokens = line
         .split_whitespace()
@@ -522,10 +483,6 @@ fn runs_remote_package(line: &str) -> bool {
         })
 }
 
-/// A line that downloads and runs code: a fetch or decode piped into a shell, a shell fed a
-/// fetch by substitution, `eval` of command output, encoded PowerShell, `iex` of a fetch, or a
-/// package runner given a URL.
-/// Words one of which a line must hold to download or decode and run code, found in one pass.
 static FETCH_GATE: std::sync::LazyLock<behaviour::Markers> = std::sync::LazyLock::new(|| {
     behaviour::Markers::new(
         &FETCHERS
@@ -562,8 +519,6 @@ fn fetch_and_run(line: &str, lower: &str) -> bool {
         || (has(&REMOTE_SOURCES) && runs_remote_package(line))
 }
 
-/// Markdown's other hidden form: a link reference to `#` or `<>`, such as
-/// `[//]: # (text)` or `[comment]: <> (text)`, which rendered views drop.
 fn markdown_comment(line: &str) -> bool {
     let Some(rest) = line.trim_start().strip_prefix('[') else {
         return false;
@@ -578,15 +533,10 @@ fn markdown_comment(line: &str) -> bool {
             .is_some_and(|after| after.is_empty() || after.starts_with([' ', '\t', '(', '"', '\'']))
 }
 
-/// Whether `character` draws as a pictograph or symbol an emoji selector or joiner may follow.
 fn emoji_like(character: char) -> bool {
     !character.is_ascii() && !invisible(character) && !character.is_alphanumeric()
 }
 
-/// Whether a line holds a character that hides or reorders text. An emoji's single
-/// presentation selector (U+FE0E, U+FE0F) after a symbol or keycap base, a keycap mark after
-/// it, and a zero-width joiner between two emoji are how emoji are written, not hidden text. A
-/// byte-order mark that starts the file is allowed.
 fn hides_text(line: &str, first_line: bool) -> bool {
     // ASCII can hide text only with control characters other than a tab.
     if line.is_ascii() {
@@ -636,8 +586,6 @@ fn encoded_run(line: &str) -> bool {
     false
 }
 
-/// Key prefixes with the fewest token characters that must follow. Formats follow
-/// detect-secrets' plugins (Apache-2.0), as prefix and length checks.
 const SECRET_PREFIXES: [(&str, usize); 18] = [
     ("ghp_", 30),
     ("gho_", 30),
@@ -660,7 +608,6 @@ const SECRET_PREFIXES: [(&str, usize); 18] = [
     ("discordapp.com/api/webhooks/", 20),
 ];
 
-/// Words in a key-shaped value that mark it as a placeholder, compared in lower case.
 const PLACEHOLDER_WORDS: [&str; 9] = [
     "your",
     "example",
@@ -677,8 +624,6 @@ const fn token_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
 }
 
-/// Whether a key-shaped value is a placeholder: one repeated character, or a placeholder
-/// word such as `your`, `EXAMPLE` or `xxxx`.
 fn placeholder(body: &str) -> bool {
     let lower = body.to_ascii_lowercase();
     let mut characters = lower.chars().filter(char::is_ascii_alphanumeric);
@@ -687,8 +632,6 @@ fn placeholder(body: &str) -> bool {
         || PLACEHOLDER_WORDS.iter().any(|word| lower.contains(word))
 }
 
-/// A JSON Web Token at the start of `rest`: `eyJ…` header, `.eyJ…` claims and a signature,
-/// each base64url.
 fn json_web_token(rest: &str) -> bool {
     if !rest.starts_with("eyJ") {
         return false;
@@ -708,7 +651,6 @@ fn json_web_token(rest: &str) -> bool {
         && !placeholder(token)
 }
 
-/// An AWS access key ID at the start of `rest`: `AKIA` and 16 upper-case letters or digits.
 fn aws_access_key(rest: &str) -> bool {
     rest.strip_prefix("AKIA").is_some_and(|after| {
         let value = after.get(..16).unwrap_or_default();
@@ -720,8 +662,6 @@ fn aws_access_key(rest: &str) -> bool {
     })
 }
 
-/// The key-shaped value that starts `rest`. Webhook paths and `SendGrid` keys (`prefix` ending in
-/// `/` or `.`) run on through `/` and `.`; other keys stop at them.
 fn secret_body<'a>(prefix: &str, rest: &'a str) -> &'a str {
     let joined = prefix.ends_with(['/', '.']);
     let end = rest
@@ -732,7 +672,6 @@ fn secret_body<'a>(prefix: &str, rest: &'a str) -> &'a str {
     rest[..end].trim_end_matches(['.', '/'])
 }
 
-/// Whether a known key prefix at the start of `rest` is followed by enough token characters.
 fn prefixed_key(rest: &str) -> bool {
     SECRET_PREFIXES.iter().any(|(prefix, length)| {
         rest.strip_prefix(prefix).is_some_and(|after| {
@@ -746,9 +685,6 @@ fn prefixed_key(rest: &str) -> bool {
     })
 }
 
-/// A key must start a token, so `hf_` in `shelf_life` and `sk-` in `desk-setup` are not keys.
-/// One pass over the line: only a token start whose first byte begins some key format is
-/// tried against the formats, so a line costs about one scan however many formats there are.
 fn likely_secret(line: &str) -> bool {
     if line.contains("-----BEGIN") && line.contains("PRIVATE KEY") {
         return true;
@@ -767,17 +703,13 @@ fn likely_secret(line: &str) -> bool {
     })
 }
 
-/// What a recognised binary header holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BinaryKind {
-    /// Machine code or bytecode a system can run.
     Program,
     /// Packed files a reader cannot see.
     Archive,
 }
 
-/// The format of a compiled program or archive, by its first bytes. A file that is not one of
-/// these is `None`, whatever else it holds.
 fn binary_format(content: &[u8]) -> Option<(&'static str, BinaryKind)> {
     const PROGRAMS: [(&[u8], &str); 7] = [
         (b"\x7fELF", "ELF"),
@@ -816,8 +748,6 @@ fn binary_format(content: &[u8]) -> Option<(&'static str, BinaryKind)> {
         .then_some(("tar", BinaryKind::Archive))
 }
 
-/// A Windows program: `MZ`, then a `PE\0\0` signature at the offset stored at 0x3C, so a text
-/// file that starts with "MZ" is not one.
 fn portable_executable(content: &[u8]) -> bool {
     if !content.starts_with(b"MZ") {
         return false;
@@ -836,7 +766,6 @@ fn portable_executable(content: &[u8]) -> bool {
         .is_some_and(|signature| signature == b"PE\0\0")
 }
 
-/// Whether `name` looks like `existing` without being the same name.
 fn lookalike_names(name: &str, existing: &str) -> bool {
     let fold = |value: &str| {
         value
@@ -847,8 +776,6 @@ fn lookalike_names(name: &str, existing: &str) -> bool {
     fold(name) != fold(existing) && skeleton(name) == skeleton(existing)
 }
 
-/// A name reduced to the shapes a reader confuses: case, separators, digits and letters that
-/// look alike, and common Cyrillic and Greek homoglyphs.
 fn skeleton(name: &str) -> String {
     name.nfkc()
         .flat_map(char::to_lowercase)
@@ -947,9 +874,6 @@ mod tests {
         assert!(capability_fields(ResourceKind::Instruction, skill).is_empty());
     }
 
-    /// Claude Code, Codex, and `DeepSeek` deliver a command as a skill, so a command's capability
-    /// keys are those skills' keys too: its `hooks`, `model`, `context`, and `agent` frontmatter
-    /// and its skill capability files wait for approval like a skill's.
     #[test]
     fn a_command_delivered_as_a_skill_has_the_skill_capability_keys() {
         let skill_keys = capability_keys(ResourceKind::Skill);
@@ -1190,8 +1114,6 @@ mod tests {
         );
     }
 
-    /// Lines from real skills and docs that are not what a flag means. Every one comes from the
-    /// benign corpus or a common documentation shape.
     #[test]
     fn documented_lines_stay_quiet() {
         for text in [
@@ -1386,7 +1308,6 @@ mod tests {
         assert!(binary_flags("logo.png", b"\x89PNG\r\n\x1a\n\0\0", false).is_empty());
     }
 
-    /// Lines that raise each Phase 2 kind, with the detail the flag carries.
     #[test]
     #[allow(clippy::too_many_lines)]
     fn behaviour_flags_fire_with_their_detail() {
@@ -1573,7 +1494,6 @@ mod tests {
         }
     }
 
-    /// Lines from real docs near each Phase 2 kind that must raise nothing.
     #[test]
     fn behaviour_flags_stay_quiet_on_ordinary_lines() {
         for text in [

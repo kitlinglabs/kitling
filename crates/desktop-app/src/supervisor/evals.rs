@@ -1,4 +1,4 @@
-//! The Evals page's reads and the Library side of its runs (docs/evals-plan.md, Engine and
+//! The Evals page's reads and the Library side of its runs (architecture docs, Engine and
 //! Runtime).
 //!
 //! The overview is an interactive read beside the query store (`runtime::evals::read_overview`):
@@ -31,23 +31,16 @@ use runtime::outcomes::LibraryMutationUpdate;
 use runtime::preferences::eval_setup::EvalSetup;
 use runtime::scheduling::eval_lane::RunningRun;
 
-/// A run the Library started, or queued behind the run going.
 pub struct StartedEvalRun {
     pub run_id: EvalRunId,
     /// Chosen harnesses that can't run here, and why.
     pub skipped: Vec<SkippedHarness>,
-    /// Its first pass as planned: what it is expected to take while it waits its turn.
     pub first_pass: PlannedWork,
-    /// Progress in order, ending with `EvalRunEvent::Finished`; nothing arrives while it is
-    /// queued.
     pub events: Receiver<EvalRunEvent>,
-    /// Closes once the run's thread is done.
     pub done: Receiver<()>,
 }
 
 impl LibraryRequestHandle {
-    /// Reads everything the Evals page shows, with what a next run runs on (`context`) and the
-    /// Library's loads up to `now_ms`.
     pub fn read_eval_overview(
         &self,
         baselines: BTreeMap<ResourceId, RevisionId>,
@@ -64,8 +57,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// The harness Usage saw used most since `since_ms`; `None` when it saw none. Set up evals
-    /// ticks it first.
     pub fn read_most_used_harness(
         &self,
         since_ms: i64,
@@ -113,8 +104,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// Asks the Library's run `run_id` to stop, or takes it out of the queue; `false` when the
-    /// lane neither runs nor queues it.
     #[must_use]
     pub fn cancel_eval_run(&self, run_id: &EvalRunId) -> bool {
         self.handle
@@ -122,7 +111,6 @@ impl LibraryRequestHandle {
             .is_some_and(|runtime| runtime::evals::cancel(&runtime, run_id))
     }
 
-    /// The run holding the Library's eval lane, whoever started it.
     #[must_use]
     pub fn running_eval_run(&self) -> Option<RunningRun> {
         self.handle
@@ -130,8 +118,6 @@ impl LibraryRequestHandle {
             .and_then(|runtime| runtime.scheduler().eval_lane().current())
     }
 
-    /// Wakes whenever a run of the Library starts, reaches a trial, or ends; closes once the
-    /// Library closes.
     #[must_use]
     pub fn watch_eval_lane(&self) -> Option<Receiver<()>> {
         self.handle
@@ -154,8 +140,6 @@ impl LibraryRequestHandle {
             .and_then(|runtime| runtime.scheduler().eval_lane().admit(run_id, label).ok())
     }
 
-    /// What `revision_id` of `resource_id` changed from the version before it (Version
-    /// history's open version).
     pub fn read_revision_changes(
         &self,
         resource_id: ResourceId,
@@ -180,7 +164,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// The newest recorded runs of `resource_id`, newest first.
     pub fn read_eval_runs(
         &self,
         resource_id: ResourceId,
@@ -205,7 +188,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// The tokens every agent's eval runs spent today, the user's local day.
     pub fn read_agent_eval_spent_today(
         &self,
         cx: &App,
@@ -220,7 +202,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// Submits what a finished check decided through the Library's write lane.
     #[must_use]
     pub fn submit_eval_follow_up(
         &self,
@@ -229,13 +210,11 @@ impl LibraryRequestHandle {
         self.handle.submit_mutation(&self.library, mutation)
     }
 
-    /// Wakes whenever the Library changed; closes once it is no longer registered.
     #[must_use]
     pub fn watch_library_changes(&self) -> Option<Receiver<()>> {
         self.handle.watch_library_changes(&self.library)
     }
 
-    /// Records the person's checks for `resource_id`.
     pub fn set_eval_checks(
         &self,
         resource_id: ResourceId,
@@ -260,8 +239,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// Reads the Revision `revision_id` of `resource_id` with its verified bytes: what the Add
-    /// eval sheet drafts from and saves on top of.
     pub fn read_eval_revision(
         &self,
         resource_id: ResourceId,
@@ -286,7 +263,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// Deletes every eval result and transcript; check choices stay.
     pub fn clear_eval_results(&self, cx: &App) -> Task<Result<usize, SupervisorRequestError>> {
         let Some(reads) = self.handle.direct_reads(&self.library, cx) else {
             return SupervisorRequestError::not_open();

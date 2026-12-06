@@ -1,4 +1,4 @@
-//! The Add a harness sheet (docs/library-control-plan.md, Phase 6; wireframe L8): a name, the
+//! The Add a harness sheet: a name, the
 //! app's skills folder (typed, or picked with Choose) and, optionally, the folder it reads
 //! inside each Project.
 //!
@@ -30,16 +30,12 @@ use super::harness_presenters::{
     NOWHERE_TO_SAVE, PROJECT_FOLDER_PROBLEM, PROJECT_HINT, SAVE, SHEET_BODY, SKILLS_FOLDER,
 };
 
-/// How long the skills folder waits after the last keystroke before Kitling reads it.
 pub(crate) const FOLDER_CHECK_PAUSE: Duration = Duration::from_millis(400);
 
-/// The sheet's width, as the other Settings sheets.
 pub(crate) const SHEET_WIDTH: f32 = 520.;
 
-/// Width of the field labels, so the fields line up.
 const LABEL_WIDTH: f32 = 112.;
 
-/// The sheet saved a harness.
 pub(crate) enum AddHarnessEvent {
     Saved {
         harness: CustomHarness,
@@ -48,25 +44,17 @@ pub(crate) enum AddHarnessEvent {
     },
 }
 
-/// The sheet's fields and what Kitling found.
 pub(crate) struct AddHarnessSheet {
     name: Entity<InputState>,
     folder: Entity<InputState>,
     project: Entity<InputState>,
-    /// The harness being changed; `None` while adding one.
     editing: Option<CustomHarness>,
-    /// The person's other saved harnesses, whose folders are theirs.
     others: Vec<CustomHarness>,
-    /// The home folder `~` names: the one the harnesses are read from.
     home: Option<PathBuf>,
-    /// Where specs are saved; `None`: nowhere on this Mac.
     directory: Option<PathBuf>,
-    /// The last folder check, with the text it read.
     check: Option<(String, FolderCheck)>,
     check_task: Option<Task<()>>,
-    /// Each field's problem after the last press of Add harness.
     problems: DraftProblems,
-    /// A save that failed for a reason no field names.
     failure: Option<String>,
     saving: bool,
     _subscriptions: Vec<Subscription>,
@@ -136,7 +124,6 @@ impl AddHarnessSheet {
         sheet
     }
 
-    /// The sheet's title.
     pub(crate) fn title(&self) -> String {
         copy::sheet_title(
             self.editing
@@ -149,7 +136,6 @@ impl AddHarnessSheet {
         self.folder.read(cx).value().to_string()
     }
 
-    /// Reads the folder once typing pauses; nothing is said while the field is empty.
     fn schedule_check(&mut self, cx: &mut Context<Self>) {
         let text = self.folder_text(cx);
         let Some(home) = self.home.clone().filter(|_| !text.trim().is_empty()) else {
@@ -176,7 +162,6 @@ impl AddHarnessSheet {
         cx.notify();
     }
 
-    /// Choose: the folder picker; the folder chosen is spelled from `~` and read at once.
     pub(crate) fn choose_folder(&self, window: &Window, cx: &Context<Self>) {
         let chosen = crate::features::library_file::choose_folder(CHOOSE_PROMPT, cx);
         let home = self.home.clone();
@@ -199,7 +184,6 @@ impl AddHarnessSheet {
         .detach();
     }
 
-    /// Add harness (Save when editing): saves, or names each field's problem under it.
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             return;
@@ -239,7 +223,6 @@ impl AddHarnessSheet {
         .detach();
     }
 
-    /// "Saved as harnesses/<slug>.toml", once the name makes a file name.
     fn saved_as(&self, cx: &App) -> Option<String> {
         self.editing.as_ref().map_or_else(
             || custom_harness::saved_as(&self.name.read(cx).value()),
@@ -247,7 +230,6 @@ impl AddHarnessSheet {
         )
     }
 
-    /// The sheet's footer: where it is saved, Cancel, and Add harness (Save when editing).
     pub(crate) fn footer(sheet: &Entity<Self>, cx: &App) -> AnyElement {
         let this = sheet.read(cx);
         let saved_as = this.saved_as(cx).map(|file| copy::saved_as(&file));
@@ -294,7 +276,6 @@ impl AddHarnessSheet {
             .into_any_element()
     }
 
-    /// A line under a field: a problem in the danger colour with its mark, or a quiet note.
     fn line(id: &'static str, text: String, problem: bool, found: bool, cx: &App) -> AnyElement {
         let color = if problem {
             cx.theme().danger
@@ -328,7 +309,6 @@ impl AddHarnessSheet {
             .into_any_element()
     }
 
-    /// One labelled field with the lines under it.
     fn field(
         label: &'static str,
         control: impl IntoElement,

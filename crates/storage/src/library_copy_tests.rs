@@ -2,9 +2,6 @@ use super::*;
 use crate::library_store::LibraryStore;
 use rusqlite::params;
 
-/// A small Library naming a person's home at `/Users/ada`: a Skill whose Native source and
-/// Installation receipt sit in `~/.claude/skills`, its Target, a usage key, the recorded
-/// harness home, and a verified file inside the Library's own folder.
 struct Synthetic {
     _root: tempfile::TempDir,
     library: PathBuf,

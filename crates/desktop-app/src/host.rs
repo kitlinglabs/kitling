@@ -16,42 +16,25 @@ use crate::library_watch::{LibraryWatcher, ManualWatcher};
 use crate::preferences::{InertPreferences, PreferenceStore};
 use crate::updater::{Releases, SandboxedSource};
 
-/// The process's ports.
 #[derive(Clone)]
 pub struct Host {
-    /// Starts each Library's filesystem watch.
     pub library_watcher: Arc<dyn LibraryWatcher>,
-    /// Opens a URL in the system browser.
     pub open_browser: OpenBrowser,
-    /// The hosted account service.
     pub account_client: Arc<dyn AccountClient>,
-    /// The browser sign-in; `None` signs in nowhere.
     pub browser_sign_in: Option<Arc<dyn BrowserSignIn>>,
-    /// Where the hosted account's credential is kept.
     pub account_credentials: Arc<dyn CredentialStore>,
-    /// GitHub; `None` is unavailable.
     pub github_client: Option<Arc<dyn GitHubClient>>,
-    /// Where the GitHub user token is kept.
     pub github_credentials: Arc<dyn CredentialStore>,
-    /// Where this build's releases come from.
     pub releases: Releases,
-    /// The `kitling` command, the AI tools' MCP settings, and the programs they run.
     pub agent_setup: Arc<dyn AgentSetup>,
-    /// Where preferences and the login item are kept.
     pub preferences: Arc<dyn PreferenceStore>,
-    /// The folder of the person's own harness specs (`harnesses/` in Kitling's support folder),
-    /// which Settings › Harnesses › Add a harness writes; `None`: nowhere to save one.
     pub harness_specs: Option<std::path::PathBuf>,
-    /// The logs, the Downloads folder Save logs writes to, and this Mac's version (Report a
-    /// problem, Save logs).
     pub help: Arc<dyn crate::help::HelpFiles>,
 }
 
 impl Global for Host {}
 
 impl Host {
-    /// Every port inert: no hosted service, browser, Keychain, other program, or native watch
-    /// is reached. Credentials live in this value's memory and start empty.
     #[must_use]
     pub fn inert() -> Self {
         Self {
@@ -73,18 +56,15 @@ impl Host {
         }
     }
 
-    /// Installs `self` as the process's ports. Install before anything reads them.
     pub fn install(self, cx: &mut App) {
         cx.set_global(self);
     }
 
-    /// The installed ports, or [`Host::inert`] when none are.
     pub fn get(cx: &App) -> Self {
         cx.try_global::<Self>().cloned().unwrap_or_else(Self::inert)
     }
 }
 
-/// A credential held only in this process's memory.
 #[derive(Debug, Default)]
 pub(crate) struct MemoryCredentialStore {
     value: Mutex<Option<String>>,

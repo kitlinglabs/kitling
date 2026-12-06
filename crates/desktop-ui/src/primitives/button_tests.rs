@@ -120,7 +120,6 @@ fn upstream_canary_dropdown_menu_keyboard_contract(cx: &mut gpui::TestAppContext
     assert_eq!(builds.get(), 3);
 }
 
-/// Enter on a focused dropdown trigger opens its menu.
 #[gpui::test]
 fn enter_on_a_dropdown_trigger_opens_its_menu(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);

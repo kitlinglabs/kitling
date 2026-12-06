@@ -96,9 +96,6 @@ fn shared_claude_codex_policy_has_one_stable_bundle() -> Result<(), Box<dyn std:
     Ok(())
 }
 
-/// A Skill both Codex and Pi discovered in `~/.agents/skills` is delivered there once, rendered
-/// for both: Pi's `disable-model-invocation` and Codex's `agents/openai.yaml` together, so
-/// delivering through either harness leaves the other in sync.
 #[test]
 fn a_skill_codex_and_pi_share_in_agents_has_one_bundle_for_both()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -404,9 +401,6 @@ fn shared_gateway_recovers_a_quarantined_source_with_broken_aliases()
     Ok(())
 }
 
-/// A Project's shared Skill folder is checked before anything is written: a plan made while
-/// it was inside the Project is refused once `.agents` links out, and the files it now leads
-/// to are left as they were.
 #[test]
 fn a_project_shared_folder_that_links_out_is_refused_before_writing()
 -> Result<(), Box<dyn std::error::Error>> {

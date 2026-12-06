@@ -15,7 +15,6 @@ use gpui_component::WindowExt as _;
 use runtime::outcomes::{LibraryMutationFailureKind, LibraryMutationUpdate};
 
 impl LibrarySessionController {
-    /// Opens the sheet for the Project whose page is shown, from its banner.
     pub(crate) fn review_project_trust(&self, window: &mut Window, cx: &mut Context<Self>) {
         let route = self.library_route.read(cx).model();
         let Some(project) = route
@@ -36,14 +35,12 @@ impl LibrarySessionController {
         self.open_project_trust_sheet(&project.name, window, cx);
     }
 
-    /// "Try again" after the summary could not be read.
     pub(crate) fn retry_project_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(project) = self.project_trust.read(cx).project() {
             self.reload_project_trust(project, window, cx);
         }
     }
 
-    /// Shows the sheet loading in place and reads `project`'s summary again.
     fn reload_project_trust(
         &self,
         project: TrustProjectRef,
@@ -56,7 +53,6 @@ impl LibrarySessionController {
         self.read_project_trust(project, window, cx);
     }
 
-    /// Reads `project`'s summary off the foreground and hands it to the sheet.
     fn read_project_trust(
         &self,
         project: TrustProjectRef,
@@ -148,8 +144,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Submits the trust grant for exactly the summary shown. The sheet stays busy until the
-    /// mutation answers.
     pub(crate) fn trust_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(grant) = self
             .project_trust

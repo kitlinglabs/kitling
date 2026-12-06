@@ -17,27 +17,16 @@ use crate::insights::activity::{
 };
 use crate::operation::OperationContext;
 
-/// Maximum bytes in an adapter-owned usage source identity.
 pub const MAX_USAGE_SOURCE_ID_BYTES: usize = 128;
-/// Maximum changed paths accepted for one usage source.
 pub const MAX_USAGE_CHANGED_PATHS: usize = 4_096;
-/// Maximum bytes in one changed path relative to its evidence root.
 pub const MAX_USAGE_CHANGED_PATH_BYTES: usize = 4_096;
-/// Maximum bytes in an opaque adapter checkpoint.
 pub const MAX_USAGE_CURSOR_BYTES: usize = 256 * 1_024;
-/// Maximum source-local file states retained by one usage snapshot or batch.
 pub const MAX_USAGE_FILE_SCAN_STATES: usize = 4_096;
 
-/// Stable identity of one native usage evidence source within a harness.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct UsageSourceId(String);
 
 impl UsageSourceId {
-    /// Creates a bounded source identity.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`UsageContractError::InvalidSourceId`] for an empty or oversized value.
     pub fn try_new(value: impl Into<String>) -> Result<Self, UsageContractError> {
         let value = value.into();
         if value.is_empty() || value.len() > MAX_USAGE_SOURCE_ID_BYTES || value.contains('\0') {
@@ -46,7 +35,6 @@ impl UsageSourceId {
         Ok(Self(value))
     }
 
-    /// Returns the adapter-owned source identity.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -59,12 +47,9 @@ impl fmt::Display for UsageSourceId {
     }
 }
 
-/// Globally unambiguous identity of one harness usage source.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct UsageSourceKey {
-    /// Harness that owns the evidence format.
     pub harness: HarnessId,
-    /// Stable source identity within that harness.
     pub source_id: UsageSourceId,
 }
 
@@ -83,60 +68,41 @@ impl PartialOrd for UsageSourceKey {
 }
 
 impl UsageSourceKey {
-    /// Creates a source key.
     #[must_use]
     pub const fn new(harness: HarnessId, source_id: UsageSourceId) -> Self {
         Self { harness, source_id }
     }
 }
 
-/// Whether Kitling has a trustworthy observer for a harness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UsageSupport {
-    /// At least one declared native evidence source is supported.
     Supported,
-    /// No trustworthy native evidence source is currently known.
     Unsupported,
 }
 
-/// One adapter-declared evidence source and the roots that can invalidate it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageSourceDescriptor {
-    /// Stable source identity.
     pub key: UsageSourceKey,
-    /// Native roots watched for changes, including roots that do not exist yet.
     pub watch_roots: Vec<PathBuf>,
 }
 
-/// Usage capability declared by one harness adapter.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HarnessUsageCatalog {
-    /// Harness whose capability is described.
     pub harness: HarnessId,
-    /// Explicit support state.
     pub support: UsageSupport,
-    /// Native evidence sources. Unsupported harnesses have no sources.
     pub sources: Vec<UsageSourceDescriptor>,
 }
 
-/// Complete usage capability catalog for the installed harness adapters.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UsageSourceCatalog {
-    /// One entry for every supported harness identity.
     pub harnesses: Vec<HarnessUsageCatalog>,
 }
 
 impl UsageSourceCatalog {
-    /// Returns every declared evidence source in deterministic catalog order.
     pub fn sources(&self) -> impl Iterator<Item = &UsageSourceDescriptor> {
         self.harnesses.iter().flat_map(|entry| entry.sources.iter())
     }
 
-    /// Validates support/source consistency and identity uniqueness.
-    ///
-    /// # Errors
-    ///
-    /// Returns a contract error for duplicate harnesses/sources or contradictory support state.
     pub fn validate(&self) -> Result<(), UsageContractError> {
         if self.harnesses.len() > MAX_CATALOG_HARNESSES {
             return Err(UsageContractError::InvalidCatalog);
@@ -168,12 +134,6 @@ impl UsageSourceCatalog {
 pub struct UsageChangedPath(PathBuf);
 
 impl UsageChangedPath {
-    /// Creates a safe bounded relative path.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`UsageContractError::InvalidChangedPath`] for an absolute, escaping, or oversized
-    /// path.
     pub fn try_new(path: impl Into<PathBuf>) -> Result<Self, UsageContractError> {
         let path = path.into();
         if path.as_os_str().is_empty()
@@ -200,21 +160,13 @@ impl UsageChangedPath {
     }
 }
 
-/// Changed paths localized to one evidence source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageSourceChange {
-    /// Evidence source invalidated by the change.
     pub source: UsageSourceKey,
-    /// Deduplicated paths relative to one of that source's roots; empty means the whole source.
     pub relative_paths: Vec<UsageChangedPath>,
 }
 
 impl UsageSourceChange {
-    /// Creates a normalized source change.
-    ///
-    /// # Errors
-    ///
-    /// Returns a contract error when the path count exceeds the bound.
     pub fn new(
         source: UsageSourceKey,
         paths: impl IntoIterator<Item = UsageChangedPath>,
@@ -232,18 +184,13 @@ impl UsageSourceChange {
     }
 }
 
-/// Typed selection for one usage observation request.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UsageScanSelection {
-    /// Scan every declared source.
     All,
-    /// Scan every declared source belonging to these harnesses.
     Harnesses(Vec<HarnessId>),
-    /// Scan only these invalidated sources and paths.
     Sources(Vec<UsageSourceChange>),
 }
 
-/// Bounded request for incremental cross-harness usage observation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityScanRequest {
     selection: UsageScanSelection,
@@ -256,7 +203,6 @@ impl Default for ActivityScanRequest {
 }
 
 impl ActivityScanRequest {
-    /// Requests every declared evidence source.
     #[must_use]
     pub const fn full_scan() -> Self {
         Self {
@@ -264,7 +210,6 @@ impl ActivityScanRequest {
         }
     }
 
-    /// Requests every source belonging to the supplied harnesses.
     #[must_use]
     pub fn dirty_harnesses(harnesses: impl IntoIterator<Item = HarnessId>) -> Self {
         let mut harnesses = harnesses.into_iter().collect::<Vec<_>>();
@@ -275,7 +220,6 @@ impl ActivityScanRequest {
         }
     }
 
-    /// Requests exact invalidated evidence sources.
     #[must_use]
     pub fn dirty_sources(changes: Vec<UsageSourceChange>) -> Self {
         Self {
@@ -283,19 +227,16 @@ impl ActivityScanRequest {
         }
     }
 
-    /// Returns the typed scan selection.
     #[must_use]
     pub const fn selection(&self) -> &UsageScanSelection {
         &self.selection
     }
 
-    /// Returns whether every declared source is selected.
     #[must_use]
     pub const fn is_full_scan(&self) -> bool {
         matches!(self.selection, UsageScanSelection::All)
     }
 
-    /// Returns whether a source is selected.
     #[must_use]
     pub fn selects(&self, source: &UsageSourceKey) -> bool {
         match &self.selection {
@@ -307,7 +248,6 @@ impl ActivityScanRequest {
         }
     }
 
-    /// Returns changed relative paths for a selected source; empty means the whole source.
     #[must_use]
     pub fn changed_paths(&self, source: &UsageSourceKey) -> &[UsageChangedPath] {
         match &self.selection {
@@ -335,11 +275,6 @@ impl ActivityScanRequest {
         }
     }
 
-    /// Validates path-count bounds after merged watcher input.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`UsageContractError::TooManyChangedPaths`] when a source exceeds the bound.
     pub fn validate(&self) -> Result<(), UsageContractError> {
         if let UsageScanSelection::Sources(changes) = &self.selection
             && changes
@@ -397,66 +332,42 @@ fn normalize_source_changes(mut changes: Vec<UsageSourceChange>) -> Vec<UsageSou
     merged
 }
 
-/// Metadata needed by harness observers to map native evidence to Resources.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageResourceBinding {
-    /// Resource identity.
     pub resource_id: ResourceId,
-    /// Stable resource name.
     pub name: String,
-    /// Native slug used by harness paths.
     pub slug: String,
-    /// Entrypoint path relative to a native resource root.
     pub entrypoint_path: String,
-    /// Resource kind.
     pub kind: ResourceKind,
-    /// Native sources associated with the Resource.
     pub native_sources: Vec<NativeSourceRef>,
-    /// Tracked installations associated with the Resource.
     pub installations: Vec<InstallationReceipt>,
 }
 
-/// Why native evidence does not provide complete coverage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UsageCoverageReason {
-    /// A configured scan bound left evidence unread.
     Bounded,
-    /// The declared native root is absent.
     SourceMissing,
-    /// Native evidence could not be read safely.
     SourceUnreadable,
 }
 
-/// Coverage established by one source checkpoint.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UsageSourceCoverage {
-    /// The source was covered from its available boundary through the completed scan.
     Complete {
-        /// Earliest timestamp represented by the observer.
         available_since_ms: Option<i64>,
-        /// Latest completed scan timestamp.
         covered_through_ms: i64,
     },
-    /// Usable evidence was recorded, but gaps remain.
     Partial {
-        /// Earliest known coverage boundary.
         available_since_ms: Option<i64>,
-        /// Last complete high-water mark, when available.
         covered_through_ms: Option<i64>,
-        /// Reason coverage remains partial.
         reason: UsageCoverageReason,
     },
-    /// No authoritative result is currently available.
     Unavailable {
-        /// Reason the source could not provide evidence.
         reason: UsageCoverageReason,
     },
-    /// This harness has no declared trustworthy evidence source.
     Unsupported,
 }
 
 impl UsageSourceCoverage {
-    /// Returns the stable storage status label.
     #[must_use]
     pub const fn status(&self) -> &'static str {
         match self {
@@ -468,59 +379,35 @@ impl UsageSourceCoverage {
     }
 }
 
-/// Opaque, per-source observer checkpoint.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageCheckpoint {
-    /// Source whose cursor is represented.
     pub source: UsageSourceKey,
-    /// Adapter cursor contract version.
     pub observer_version: u32,
-    /// Opaque bounded cursor data owned by the adapter.
     pub cursor: String,
-    /// First timestamp included by collection policy.
     pub observing_since_ms: i64,
-    /// Last completed scan timestamp.
     pub last_scan_at_ms: Option<i64>,
-    /// Honest source coverage.
     pub coverage: UsageSourceCoverage,
 }
 
-/// Bounded source-local state for one native evidence file.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct UsageFileScanState {
-    /// Evidence source owning the file.
     pub source: UsageSourceKey,
-    /// Path relative to one of the source's declared roots.
     pub relative_path: UsageChangedPath,
-    /// Byte offset through the file represented by this state.
     pub offset: u64,
-    /// Native device identity of the file.
     pub device: u64,
-    /// Native inode identity of the file.
     pub inode: u64,
-    /// Last time this file was scanned completely.
     pub last_scanned_at_ms: i64,
 }
 
-/// Repository snapshot needed by one usage run.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UsageRepositorySnapshot {
-    /// Resource/native-path bindings.
     pub resources: Vec<UsageResourceBinding>,
-    /// Existing per-source checkpoints.
     pub checkpoints: Vec<UsageCheckpoint>,
-    /// Existing source-local file scan state.
     pub file_states: Vec<UsageFileScanState>,
-    /// User-established history baseline.
     pub history_start_ms: Option<i64>,
 }
 
 impl UsageRepositorySnapshot {
-    /// Validates repository identity uniqueness and timestamp bounds.
-    ///
-    /// # Errors
-    ///
-    /// Returns a contract error when indexed usage inputs are inconsistent.
     pub fn validate(&self) -> Result<(), UsageContractError> {
         if self.history_start_ms.is_some_and(|value| value < 0) {
             return Err(UsageContractError::InvalidSnapshot);
@@ -549,66 +436,37 @@ impl UsageRepositorySnapshot {
     }
 }
 
-/// Adapter input for one declared evidence source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageSourceScan {
-    /// Selected source.
     pub source: UsageSourceDescriptor,
-    /// Resource/native-path bindings.
     pub resources: Vec<UsageResourceBinding>,
-    /// Prior checkpoint for this exact source.
     pub checkpoint: Option<UsageCheckpoint>,
-    /// Existing source-local file scan state.
     pub file_states: Vec<UsageFileScanState>,
-    /// User-established history baseline.
     pub history_start_ms: Option<i64>,
-    /// Wall-clock timestamp captured once for the run.
     pub observed_at_ms: i64,
-    /// Whether the caller requested a fresh complete cycle.
     pub full_scan: bool,
-    /// Changed paths localized to this source.
     pub changed_paths: Vec<UsageChangedPath>,
 }
 
 impl UsageSourceScan {
-    /// Validates source-local state passed to an adapter.
-    ///
-    /// # Errors
-    ///
-    /// Returns a contract error when file state is not bounded or belongs to another source.
     pub fn validate(&self) -> Result<(), UsageContractError> {
         validate_file_scan_states(&self.file_states, Some(&self.source.key))
             .map_err(|_| UsageContractError::InvalidBatch)
     }
 }
 
-/// Metadata-only observations and the checkpoint committed atomically with them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageObservationBatch {
-    /// Exact source that produced the batch.
     pub source: UsageSourceKey,
-    /// Deduplicated metadata-only observations.
     pub observations: Vec<ActivityObservation>,
-    /// Top-level sessions whose start this batch read, whether or not they loaded a Resource.
-    /// Storage keeps each session key once, so a rescanned transcript is not counted again.
     pub sessions: Vec<SessionObservation>,
-    /// Resources the batch's sessions offered, from the lists the harness recorded. Storage
-    /// keeps each pair once, so a rescanned transcript offers nothing twice.
     pub offers: Vec<SessionOffer>,
-    /// Next source checkpoint.
     pub checkpoint: UsageCheckpoint,
-    /// Updated source-local file scan state.
     pub file_states: Vec<UsageFileScanState>,
-    /// Whether this source has a deterministic checkpoint that can make progress immediately.
     pub resume_recommended: bool,
 }
 
 impl UsageObservationBatch {
-    /// Validates identities, bounds, and checkpoint consistency.
-    ///
-    /// # Errors
-    ///
-    /// Returns a contract error when adapter output is inconsistent or exceeds a bound.
     pub fn validate(&self) -> Result<(), UsageContractError> {
         if self.source != self.checkpoint.source
             || self.observations.len() > MAX_ACTIVITY_OBSERVATIONS_PER_SCAN
@@ -677,104 +535,64 @@ fn validate_file_scan_states(
     Ok(())
 }
 
-/// Persistence boundary for usage bindings, checkpoints, and observations.
 pub trait UsageRepository: Send {
-    /// Adapter-specific failure type.
     type Error: Error + Send + Sync + 'static;
 
-    /// Loads the bounded inputs for one observation run.
-    ///
-    /// # Errors
-    ///
-    /// Returns a repository error when indexed metadata cannot be loaded.
     fn load_usage_snapshot(&mut self) -> Result<UsageRepositorySnapshot, Self::Error>;
 
-    /// Atomically commits observations and their exact source checkpoint.
-    ///
-    /// # Errors
-    ///
-    /// Returns a repository error when the batch cannot be durably committed.
     fn commit_usage_batch(&mut self, batch: &UsageObservationBatch) -> Result<usize, Self::Error>;
 }
 
-/// Harness boundary for native usage evidence discovery and parsing.
 pub trait UsageEvidenceGateway: Send + Sync {
-    /// Adapter-specific failure type.
     type Error: Error + Send + Sync + 'static;
 
-    /// Returns explicit support, source identities, and watch roots for every harness.
     fn source_catalog(&self) -> UsageSourceCatalog;
 
-    /// Observes one declared source without returning raw native content.
-    ///
-    /// # Errors
-    ///
-    /// Returns an adapter error when native evidence cannot be read safely.
     fn observe(&self, scan: &UsageSourceScan) -> Result<UsageObservationBatch, Self::Error>;
 }
 
 /// One source failure that did not prevent other sources from completing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageSourceFailure {
-    /// Failed source identity.
     pub source: UsageSourceKey,
-    /// Bounded adapter error display.
     pub message: String,
 }
 
-/// Result of one cross-harness observation run.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UsageObservationRun {
-    /// Number of newly persisted semantic observations.
     pub observations_recorded: usize,
-    /// Number of selected sources attempted.
     pub sources_attempted: usize,
-    /// Source-local failures; other sources were still processed.
     pub failures: Vec<UsageSourceFailure>,
-    /// Exact source changes with bounded historical work left to resume.
     pub pending_sources: Vec<UsageSourceChange>,
-    /// Whether observations or checkpoint metadata changed.
     pub state_changed: bool,
 }
 
-/// Failure of cross-harness usage orchestration.
 #[derive(Debug, thiserror::Error)]
 pub enum UsageObservationApplicationError<R> {
-    /// Engine or adapter output violated a usage contract.
     #[error("usage contract failed: {0}")]
     Contract(#[source] UsageContractError),
-    /// Indexed state could not be loaded or committed safely.
     #[error("usage repository failed: {0}")]
     Repository(#[source] R),
 }
 
-/// Why a usage request or adapter result violates engine-owned bounds.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UsageContractError {
-    /// A source identity was empty or exceeded its bound.
     #[error("usage source identity is invalid")]
     InvalidSourceId,
-    /// A changed path was not safe and relative.
     #[error("usage changed path is invalid")]
     InvalidChangedPath,
-    /// One source exceeded the changed-path bound.
     #[error("too many usage changed paths")]
     TooManyChangedPaths,
-    /// Catalog support, harness, or source identities were inconsistent.
     #[error("usage source catalog is inconsistent")]
     InvalidCatalog,
-    /// Adapter output did not match its requested source or engine bounds.
     #[error("usage observation batch is inconsistent")]
     InvalidBatch,
-    /// Repository inputs contained duplicate identities or invalid bounds.
     #[error("usage repository snapshot is invalid")]
     InvalidSnapshot,
-    /// An observation violated the existing metadata-only activity contract.
     #[error("{0}")]
     Observation(#[from] ActivityContractError),
 }
 
-/// Engine application service coordinating repository and harness usage ports.
 pub struct UsageObservationApplication<R, G> {
     repository: R,
     gateway: G,
@@ -785,7 +603,6 @@ where
     R: UsageRepository,
     G: UsageEvidenceGateway,
 {
-    /// Creates a usage observation application over explicit ports.
     #[must_use]
     pub const fn new(repository: R, gateway: G) -> Self {
         Self {
@@ -799,11 +616,6 @@ where
     /// Cancellation is checked before every source: a cancelled run stops at the next source
     /// boundary, keeping the batches already committed (each is atomic) and returning
     /// [`OperationResult::Cancelled`].
-    ///
-    /// # Errors
-    ///
-    /// Returns a contract or repository error. Source-local gateway failures are returned in the
-    /// successful run result so one harness cannot block the others.
     #[allow(clippy::too_many_lines)]
     pub fn observe(
         &mut self,
@@ -960,7 +772,6 @@ fn bounded_error_message(message: &str) -> String {
     message.chars().take(1_024).collect()
 }
 
-/// Most Harness entries (every built-in plus custom Harnesses) one usage catalog may declare.
 const MAX_CATALOG_HARNESSES: usize = 64;
 
 #[cfg(test)]

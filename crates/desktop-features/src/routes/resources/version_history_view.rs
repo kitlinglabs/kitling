@@ -31,16 +31,12 @@ use gpui_component::{
 };
 use std::rc::Rc;
 
-/// Height laid out beyond the visible diff so scrolling does not pop rows in.
 const DIFF_OVERDRAW: f32 = 200.;
-/// The height of Show all, which scrolls on its own inside the list of versions.
 const ALL_CHANGES_HEIGHT: f32 = 360.;
 
 pub(crate) const SHOW_ALL: &str = "Show all";
 pub(crate) const SHOW_FEWER: &str = "Show fewer";
 
-/// One row of the diff: a file header, one line, or a note in words (a binary file, a file that
-/// only became a program, lines cut short).
 enum DiffRow {
     File {
         index: usize,
@@ -81,8 +77,6 @@ impl DiffLineKind {
     }
 }
 
-/// One changed file in the list above the diff: its path, what the version did to it in words,
-/// and whether Allow stands beside it (its permissions are not allowed yet).
 pub(crate) struct FileSummary {
     pub(crate) path: SharedString,
     pub(crate) summary: String,
@@ -96,13 +90,10 @@ pub(crate) struct DiffListing {
     files: Vec<FileSummary>,
     rows: Rc<[DiffRow]>,
     preview_rows: usize,
-    /// The version is a first version, compared with nothing: every file is new.
     first_version: bool,
     state: ListState,
 }
 
-/// A comparison's files and rows, built off the UI thread (it holds no UI state), then turned
-/// into a [`DiffListing`].
 pub(crate) struct DiffRows {
     files: Vec<FileSummary>,
     rows: Vec<DiffRow>,
@@ -111,8 +102,6 @@ pub(crate) struct DiffRows {
 }
 
 impl DiffRows {
-    /// The rows of `changes`, the description first. `not_allowed` are the paths whose
-    /// permissions are declined, which say so and offer Allow.
     pub(crate) fn build(changes: &RevisionChanges, not_allowed: &[String]) -> Self {
         let mut files = Vec::new();
         let mut rows = Vec::new();
@@ -172,8 +161,6 @@ fn push_file(
     });
 }
 
-/// What shows under a file's header: its lines, or a note for a binary file or a file whose
-/// bytes are the same and only became, or stopped being, a program.
 fn push_file_body(rows: &mut Vec<DiffRow>, file: &FileChanges) {
     match &file.content {
         ContentChanges::Text(text) => push_lines(rows, &file.path, text),
@@ -210,7 +197,6 @@ fn push_lines(rows: &mut Vec<DiffRow>, path: &str, text: &TextChanges) {
 }
 
 impl DiffListing {
-    /// The listing of `diff`; only its scroll state is made here, on the UI thread.
     pub(crate) fn new(diff: DiffRows) -> Self {
         let state = ListState::new(diff.rows.len(), ListAlignment::Top, px(DIFF_OVERDRAW));
         Self {
@@ -226,17 +212,14 @@ impl DiffListing {
         &self.files
     }
 
-    /// Whether nothing changed.
     pub(crate) const fn unchanged(&self) -> bool {
         self.files.is_empty()
     }
 
-    /// Whether the version is a first version, compared with nothing.
     pub(crate) const fn first_version(&self) -> bool {
         self.first_version
     }
 
-    /// Whether the first lines leave some out, so Show all has more to show.
     pub(crate) fn has_more(&self) -> bool {
         self.preview_rows < self.rows.len()
     }
@@ -276,10 +259,6 @@ impl Render for VersionHistory {
 }
 
 impl VersionHistory {
-    /// One scrolling list, newest first, with a single Tab stop: Up and Down move between the
-    /// versions and the attempt groups, and Enter, Space, or a click expands or collapses one.
-    /// An agent's unpublished attempts sit in one shut group under the version they were tried
-    /// against. Opened from See changes on a waiting update, its row leads the list.
     fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let items = self.shared_items();
         let rows = self.rows();
@@ -378,8 +357,6 @@ impl VersionHistory {
             )
     }
 
-    /// The waiting update's row, above the current version: it is not a version until it
-    /// applies, so it opens to what it would change and has nothing to use.
     fn render_waiting_row(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let open = self.waiting_update_open();
         v_flex()
@@ -410,8 +387,6 @@ impl VersionHistory {
             .into_any_element()
     }
 
-    /// One agent's attempts on the version above, as a row that opens and shuts them: "Claude
-    /// tried 4 versions · best: Better on evals".
     fn render_attempt_group(
         &self,
         position: usize,
@@ -471,8 +446,6 @@ impl VersionHistory {
             )
     }
 
-    /// Opening moves focus from the history region onto the expanded row; after Use this
-    /// version, focus goes to the used version's row, as its button is gone.
     fn move_focus(
         &mut self,
         items: &[VersionHistoryItem],
@@ -497,8 +470,6 @@ impl VersionHistory {
         }
     }
 
-    /// The expanded version: what using it would change, then Show all changes and Use this
-    /// version.
     fn render_expanded(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let listing = match self.diff() {
             VersionDiffState::Loaded => self.diff_listing.as_ref(),
@@ -593,7 +564,6 @@ impl VersionHistory {
             .into_any_element()
     }
 
-    /// Why the last Use this version failed, with Reload when the head moved.
     fn render_restore_notes(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         let RestoreState::Failed { message, stale } = self.restore_state() else {
             return None;
@@ -661,8 +631,6 @@ impl VersionHistory {
         }
     }
 
-    /// The changed files, each with what the version did to it in words, and Allow beside a
-    /// file whose permissions are not allowed yet.
     fn render_file_list(listing: &DiffListing, cx: &Context<Self>) -> gpui::AnyElement {
         v_flex()
             .id("version-history-files")
@@ -719,7 +687,6 @@ impl VersionHistory {
             .into_any_element()
     }
 
-    /// The expanded row's heading: what it is compared with.
     const fn expanded_heading(&self) -> &'static str {
         if self.waiting_update_open() {
             return CHANGED_FROM_CURRENT;
@@ -733,8 +700,6 @@ impl VersionHistory {
     }
 }
 
-/// A row's words and date, the Current badge on the current version (words, not colour), and
-/// the expand mark.
 fn render_row_text(
     label: &str,
     when: &str,
@@ -798,7 +763,6 @@ fn render_row_text(
         )
 }
 
-/// The box around an expanded row and what it shows.
 fn expanded_frame(row: gpui::Stateful<gpui::Div>, cx: &App) -> gpui::Stateful<gpui::Div> {
     row.my_1()
         .rounded_lg()
@@ -807,7 +771,6 @@ fn expanded_frame(row: gpui::Stateful<gpui::Div>, cx: &App) -> gpui::Stateful<gp
         .bg(cx.theme().secondary.opacity(0.5))
 }
 
-/// One muted line in words, announced as a status.
 fn muted_status(id: &'static str, text: &'static str, cx: &App) -> gpui::AnyElement {
     div()
         .id(id)
@@ -866,8 +829,6 @@ fn render_error(
         )
 }
 
-/// The diff's first lines (up to [`PREVIEW_DIFF_LINES`]), laid out in place; Show all lists the
-/// rest. The last line shown closes its file's box.
 fn render_preview(listing: &DiffListing, cx: &App) -> gpui::AnyElement {
     let shown = listing.preview_rows;
     v_flex()
@@ -885,7 +846,6 @@ fn render_preview(listing: &DiffListing, cx: &App) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// The path that heads a file's lines in the diff; the file list above says what changed.
 fn render_file_header(index: usize, path: &SharedString) -> impl IntoElement {
     div()
         .id(("version-history-diff-file", index))
@@ -902,7 +862,6 @@ fn render_file_header(index: usize, path: &SharedString) -> impl IntoElement {
         .child(path.clone())
 }
 
-/// Show all: every listed line of every changed file, in its own scrolling box.
 fn render_all_changes(listing: &DiffListing) -> gpui::AnyElement {
     let rows = Rc::clone(&listing.rows);
     v_flex()
@@ -925,8 +884,6 @@ fn render_all_changes(listing: &DiffListing) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// File headers keep their named group; the lines that follow sit inside the diff region.
-/// `close` ends a file's box early: the preview stops there.
 fn render_diff_row(index: usize, row: &DiffRow, close: bool, cx: &App) -> gpui::AnyElement {
     match row {
         DiffRow::File { index: file, path } => render_file_header(*file, path).into_any_element(),
@@ -953,8 +910,6 @@ fn render_diff_row(index: usize, row: &DiffRow, close: bool, cx: &App) -> gpui::
     }
 }
 
-/// A line's tint: what comes back reads as success, what goes as danger. The `+`/`−` mark and
-/// the accessible name say the same in words.
 fn tinted_line(line: gpui::Div, kind: DiffLineKind, cx: &App) -> gpui::Div {
     match kind {
         DiffLineKind::Added => line
@@ -985,7 +940,6 @@ fn diff_line_label(path: &str, kind: DiffLineKind, text: &str) -> String {
     format!("{change} in {path}: {line}")
 }
 
-/// One monospaced line of a diff.
 fn mono_line(cx: &App) -> gpui::Div {
     div()
         .w_full()
@@ -994,8 +948,6 @@ fn mono_line(cx: &App) -> gpui::Div {
         .text_xs()
 }
 
-/// One line of a file's bordered line box under Show all changes; the first and last rows close
-/// the box.
 fn diff_line_frame(first: bool, last: bool, cx: &App) -> gpui::Div {
     mono_line(cx)
         .border_x_1()
@@ -1059,9 +1011,6 @@ mod tests {
             .collect()
     }
 
-    /// The open version lists each changed file with its +/− counts in words, a new script
-    /// that runs code, Allow on a file whose permissions wait, and a binary file as changed;
-    /// the diff under it marks every line with + or −.
     #[test]
     fn the_open_version_lists_its_files_then_their_lines() {
         let mut script = file(
@@ -1130,8 +1079,6 @@ mod tests {
         );
     }
 
-    /// Past 200 lines the rest waits for Show all, and a file the comparison cut short says
-    /// so; a first version is compared with nothing.
     #[test]
     fn long_changes_show_their_first_200_lines_then_show_all() {
         let lines: Vec<ChangedLine> = (0..300)

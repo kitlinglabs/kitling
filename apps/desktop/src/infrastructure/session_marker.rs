@@ -16,7 +16,6 @@ pub(crate) struct SessionMarker {
 }
 
 impl SessionMarker {
-    /// The marker in Kitling's support folder; `None` when there is none (no `HOME`).
     pub(crate) fn in_support_folder() -> Option<Self> {
         runtime::preferences::support_directory().map(|folder| Self {
             path: folder.join("session"),
@@ -48,7 +47,6 @@ impl SessionMarker {
         previous
     }
 
-    /// The session quit cleanly: the next launch has nothing to report.
     pub(crate) fn end(&self) {
         match fs::remove_file(&self.path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
@@ -69,8 +67,6 @@ mod tests {
         }
     }
 
-    /// A session that ended cleanly leaves nothing; one that didn't is reported by the next
-    /// launch, and only by that one.
     #[test]
     fn an_unclean_exit_is_reported_once() -> io::Result<()> {
         let folder = tempfile::tempdir()?;

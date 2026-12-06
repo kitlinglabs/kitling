@@ -1,5 +1,4 @@
 //! Saving an agent's attempt at a Resource without publishing it, and publishing one
-//! (docs/mcp-agent-ux-plan.md, 5.1).
 
 use super::bundle_transaction::{commit_attempt_publication, read_bundle};
 use super::write_session::{current_resource_head, hydrate_for_write, load_for_write};
@@ -19,8 +18,6 @@ use domain::{
 use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
 use std::path::Path;
 
-/// A clock that reads one fixed instant: publishing keeps the attempt's own time, so the
-/// published Resource matches the attempt's revision exactly.
 struct At(String);
 
 impl Clock for At {
@@ -37,11 +34,6 @@ where
     /// Saves `input` as an attempt by `actor` (`agent:<name>`): a revision on the current head,
     /// recorded as unpublished, that the head does not move to. The canonical bundle and the
     /// Resource stay as they are, so nothing is delivered or adopted.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AuthoringError::Conflict`] when `precondition` is stale or the head moved while
-    /// the attempt was saved, or a typed validation, lock or persistence error.
     pub fn save_attempt(
         &self,
         data_root: &Path,
@@ -91,13 +83,6 @@ where
     /// The canonical bundle and the Resource take the attempt's content through the ordinary
     /// commit, so delivery runs as for any new head; the same actor's other attempts on that
     /// head are deleted. Publishing the head again changes nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AuthoringError::Conflict`] when the published version moved since the attempt
-    /// was saved, `precondition` is stale, or the revision is a published one;
-    /// [`AuthoringError::NotFound`] for an unknown revision or one of another Resource; or a
-    /// typed lock or persistence error.
     pub fn publish_attempt(
         &self,
         data_root: &Path,
@@ -182,10 +167,6 @@ where
     }
 }
 
-/// The planned bundle as the verified bytes an attempt pins.
-/// Refuses an attempt whose files change `evals/`: the cases are the exam, so an agent changes
-/// them only through `eval_suite_save` (docs/mcp-agent-ux-plan.md, 5.3). Today an attempt only
-/// replaces the entrypoint, so this holds the rule for any later way an attempt carries files.
 fn refuse_eval_changes(
     before: &[BundleContent],
     after: &[BundleContent],

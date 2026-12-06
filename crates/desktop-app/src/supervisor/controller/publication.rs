@@ -38,30 +38,21 @@ use std::{cell::RefCell, rc::Weak, sync::Arc, time::Duration};
 
 pub(super) enum Publication {
     Delivered,
-    /// The supervisor registry was dropped; the lane task must stop.
     RegistryGone,
-    /// A transient reconciliation read failed; re-admit `request` after `delay`.
     RetryAfter {
         request: HarnessReconciliationRequest,
         delay: Duration,
     },
-    /// Delivered, but a plugin observation failed; observe the plugins again after `delay`.
     PluginRetryAfter {
         delay: Duration,
     },
-    /// Delivered, but plugin observations kept failing and the Library fell back to no plugin;
-    /// observe the plugins again after `delay` without holding the lane.
     PluginFallbackRetryAfter {
         delay: Duration,
     },
-    /// A source observation was superseded; observe the sources again after `delay`, which
-    /// grows while observations keep being superseded.
     SourceRetryAfter {
         superseded: SupersededSources,
         delay: Duration,
     },
-    /// Delivered, but edits to Kitling's copies are still settling; observe those copies again
-    /// after `delay` without holding the lane, so each becomes one version once quiet.
     EditsSettleAfter {
         superseded: SupersededSources,
         delay: Duration,
@@ -78,12 +69,10 @@ impl Publication {
     }
 }
 
-/// Borrowed publication context for one job's outcome.
 pub(super) struct Publisher<'a> {
     state: &'a Weak<RefCell<LibraryRegistry>>,
     library: &'a LibraryId,
     scheduler: &'a LibraryScheduler,
-    /// The query admission the job's result settles, when it publishes through a query key.
     query: Option<&'a QueryReadAdmission>,
 }
 
@@ -114,7 +103,6 @@ impl Publisher<'_> {
         publication
     }
 
-    /// Runs `publish` against the live registry. Returns `false` once the registry is gone.
     fn with_registry(&self, publish: impl FnOnce(&mut LibraryRegistry, &LibraryId)) -> bool {
         let Some(state) = self.state.upgrade() else {
             return false;
@@ -222,8 +210,6 @@ impl Publisher<'_> {
         Publication::Delivered
     }
 
-    /// Settles the Resource journal, advances query fences, publishes the committed read model,
-    /// then answers the submitter and queues the Harness reconciliation a commit implies.
     fn publish_mutation(
         &self,
         result_sender: &Sender<LibraryMutationUpdate>,
@@ -363,8 +349,6 @@ impl Publisher<'_> {
         }
     }
 
-    /// Publishes a read model and source result. The first indexed read model also releases the
-    /// initial background observation. Returns `false` once the registry is gone.
     fn deliver_reconciled(
         &self,
         read_model: Option<LibraryStatusUpdate>,
@@ -470,9 +454,6 @@ mod tests {
     use runtime::scheduling::{LibraryExecutionClass, ScheduledLibraryWork};
     use std::{cell::RefCell, rc::Rc};
 
-    /// A status that left a copy out of attention while its delivery was queued is read again
-    /// once that delivery has ended, with the Resource list: a copy the delivery could
-    /// not update must reach the menu bar and the list, though no install published a status.
     #[test]
     fn a_status_that_waited_on_delivery_is_read_again_once_the_delivery_ends() {
         let library = test_library();
@@ -553,7 +534,6 @@ mod tests {
         );
     }
 
-    /// A status that left nothing out waits on no delivery: a pass ending reads nothing again.
     #[test]
     fn a_status_that_waited_on_nothing_is_not_read_again_when_delivery_ends() {
         let library = test_library();

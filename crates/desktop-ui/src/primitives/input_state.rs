@@ -3,15 +3,9 @@
 use gpui::{App, SharedString, Window};
 use gpui_component::input::AnyInputState;
 
-/// Sets the value and placeholder of whichever Kit input an [`AnyInputState`] holds.
 pub trait AnyInputStateExt {
-    /// Replaces the value of the input.
-    ///
-    /// Does nothing when the input already holds `value`, so syncing an input from a model keeps
-    /// the caret, selection, and undo history of an input whose text did not change.
     fn set_value(&self, value: &str, window: &mut Window, cx: &mut App);
 
-    /// Sets the placeholder shown while the input is empty. A one-time-code input has none.
     fn set_placeholder(
         &self,
         placeholder: impl Into<SharedString>,

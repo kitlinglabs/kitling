@@ -18,7 +18,6 @@ use harnesses::inventory::HarnessEnvironment;
 use crate::errors::SupervisorError;
 use crate::library::LibraryRuntime;
 
-/// The Harness environment and configuration of this process.
 #[derive(Clone, Debug)]
 pub struct HarnessHost {
     configuration: HarnessConfiguration,
@@ -26,7 +25,6 @@ pub struct HarnessHost {
 }
 
 impl HarnessHost {
-    /// The given configuration and environment.
     #[must_use]
     pub const fn new(configuration: HarnessConfiguration, environment: HarnessEnvironment) -> Self {
         Self {
@@ -35,12 +33,6 @@ impl HarnessHost {
         }
     }
 
-    /// This process's Harness folders (with the plugin name the user chose), with `configuration`.
-    ///
-    /// # Panics
-    ///
-    /// Panics in `runtime`'s unit tests, like
-    /// [`crate::preferences::process_harness_environment`].
     #[must_use]
     pub fn process(configuration: HarnessConfiguration) -> Self {
         Self::new(
@@ -49,18 +41,11 @@ impl HarnessHost {
         )
     }
 
-    /// This process's Harness folders, before any configuration was confirmed.
-    ///
-    /// # Panics
-    ///
-    /// As [`Self::process`].
     #[must_use]
     pub fn process_unconfigured() -> Self {
         Self::process(HarnessConfiguration::default())
     }
 
-    /// Harness folders under `home` only (the verify sandbox, tests), with `confirmed` and the
-    /// `enabled` built-in Harnesses.
     #[must_use]
     pub fn at_home(
         home: impl Into<PathBuf>,
@@ -73,60 +58,49 @@ impl HarnessHost {
         )
     }
 
-    /// The configuration, for an adapter that takes it.
     #[must_use]
     pub const fn configuration(&self) -> &HarnessConfiguration {
         &self.configuration
     }
 
-    /// The environment, for an adapter that takes it.
     #[must_use]
     pub const fn environment(&self) -> &HarnessEnvironment {
         &self.environment
     }
 
-    /// The confirmed choice and enabled Harnesses now.
     #[must_use]
     pub fn snapshot(&self) -> HarnessConfigurationSnapshot {
         self.configuration.snapshot()
     }
 
-    /// Whether the user confirmed which Harnesses are enabled.
     #[must_use]
     pub fn is_confirmed(&self) -> bool {
         self.configuration.is_confirmed()
     }
 
-    /// Replaces the confirmed choice and the enabled built-in Harnesses.
     pub fn replace(&self, confirmed: bool, enabled: impl IntoIterator<Item = HarnessId>) {
         self.configuration.replace(confirmed, enabled);
     }
 
-    /// Which Harnesses are detected, enabled, and active. Stats every Harness root, so run it
-    /// off the foreground.
     #[must_use]
     pub fn read_model(&self) -> HarnessConfigurationReadModel {
         self.configuration.read_model(&self.environment)
     }
 
-    /// The Harnesses that are detected and enabled. Stats Harness roots.
     #[must_use]
     pub fn active_harnesses(&self) -> Vec<HarnessId> {
         self.configuration.active_harnesses(&self.environment)
     }
 
-    /// The name of Kitling's own plugin, when the user chose one.
     #[must_use]
     pub fn plugin_name(&self) -> Option<String> {
         self.environment.plugin_name()
     }
 
-    /// Renames Kitling's own plugin for every Library opened from this host or a clone.
     pub fn rename_plugin(&self, name: Option<String>) {
         self.environment.rename_plugin(name);
     }
 
-    /// The home folder Harness folders are found under.
     #[must_use]
     pub fn home_dir(&self) -> Option<&Path> {
         self.environment.home_dir()
@@ -145,7 +119,6 @@ impl HarnessHost {
         crate::project_suggestions::project_suggestions(&self.environment, projects, dismissed, now)
     }
 
-    /// The discovery roots of `harnesses` for `projects`. Only computes paths.
     #[must_use]
     pub fn discovery_watch_roots(
         &self,
@@ -159,18 +132,11 @@ impl HarnessHost {
         )
     }
 
-    /// The plugin records and settings of the `active` Harnesses, with `projects`' settings
-    /// files. Only computes paths.
     #[must_use]
     pub fn plugin_watch_roots(&self, active: &[HarnessId], projects: &[Project]) -> Vec<PathBuf> {
         harnesses::plugins::plugin_watch_roots(&self.environment, active, projects)
     }
 
-    /// Opens the Library at `location` over these Harnesses.
-    ///
-    /// # Errors
-    ///
-    /// As [`LibraryRuntime::open`].
     pub fn open_library(
         &self,
         location: LibraryLocation,
@@ -202,7 +168,6 @@ impl HarnessHost {
         changes
     }
 
-    /// Lets automatic delivery reach `harness` again after its folder changed.
     pub fn release_delivery(&self, harness: HarnessId) {
         self.configuration.release_delivery(harness);
     }

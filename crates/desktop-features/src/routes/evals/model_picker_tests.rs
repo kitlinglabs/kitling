@@ -22,7 +22,6 @@ fn model(id: &str, name: &str, levels: Option<&[&str]>) -> CatalogModel {
     }
 }
 
-/// Claude Code listing Opus 5.5 (low to max), Opus 4.6 (no xhigh), and Haiku 4.5 (no effort).
 fn claude_code() -> ModelCatalog {
     ModelCatalog::of(
         &EvalHarness::of(ClaudeCode, Some("2.1.332".to_owned())).with_models(vec![
@@ -48,8 +47,6 @@ fn chosen(model: &str, level: Option<&str>) -> ModelValue {
     }
 }
 
-/// A new model keeps the effort when it takes it; one that doesn't (Opus 4.6 has no Extra high,
-/// Haiku takes none) goes back to Default, and its effort row has nothing to offer.
 #[test]
 fn a_model_without_the_chosen_effort_resets_it_to_default() {
     let catalog = claude_code();
@@ -80,7 +77,6 @@ fn a_model_without_the_chosen_effort_resets_it_to_default() {
     );
 }
 
-/// A harness that takes no effort offers none, whatever its models.
 #[test]
 fn a_harness_without_effort_offers_none() {
     let catalog = ModelCatalog::of(&EvalHarness::of(Cursor, Some("1.0".to_owned())));

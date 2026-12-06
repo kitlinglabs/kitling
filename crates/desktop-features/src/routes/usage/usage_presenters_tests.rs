@@ -48,7 +48,6 @@ pub(crate) fn row(name: &str, kind: ResourceKind, idle: u64, per_use: Option<u64
     }
 }
 
-/// A harness that recorded offering the Resource in every one of its sessions.
 const fn reported(harness: HarnessId, loads: u64, sessions: u64) -> HarnessUsageReport {
     HarnessUsageReport {
         harness,
@@ -64,7 +63,6 @@ const fn reported(harness: HarnessId, loads: u64, sessions: u64) -> HarnessUsage
     }
 }
 
-/// A harness that infers it offered the Resource in `offered` of its `sessions`.
 const fn inferred(
     harness: HarnessId,
     sessions: u64,
@@ -85,8 +83,6 @@ const fn inferred(
     }
 }
 
-/// Claude Code reporting 140 sessions, Cursor unreported, one Instruction, and two used Resources
-/// that are listed every session.
 pub(crate) fn overview() -> UsageOverview {
     let mut instruction = row("CLAUDE.md", ResourceKind::Instruction, 2_400, Some(2_400));
     instruction.evidence.harnesses = vec![reported(HarnessId::ClaudeCode, 140, 140)];
@@ -286,8 +282,6 @@ fn evidence_names_each_harness_and_its_coverage() {
     );
 }
 
-/// An unused row says how the sessions it was offered in are known: a list the harness
-/// recorded, or the time Kitling first saw it in the harness's folder.
 #[test]
 fn unused_evidence_says_how_the_offers_are_known() {
     let evidence = |report| {
@@ -421,7 +415,6 @@ pub(crate) fn candidate(name: &str, idle: u64, candidate: DeletionCandidate) -> 
     row
 }
 
-/// [`overview`] with three candidates, which are listed with the used rows by idle cost.
 pub(crate) fn overview_with_candidates() -> UsageOverview {
     let mut overview = overview();
     let mut copy = candidate(
@@ -522,8 +515,6 @@ fn a_run_of_deletes_reports_what_went_and_what_stayed() {
     );
 }
 
-/// A run that skipped Resources names them grouped by why, after what went and before what a
-/// stop left.
 #[test]
 fn a_run_of_deletes_groups_what_it_skipped_by_why() {
     use engine::mutations::DeletionSkip::{Changed, PlanExpired};
@@ -584,8 +575,6 @@ fn keep_says_what_it_kept_and_what_that_means() {
     );
 }
 
-/// The five harnesses of a real Library: Claude Code without agents, the rest with them, all
-/// with a skill list of about 15.5k tokens.
 fn five_harnesses() -> Vec<HarnessContext> {
     [
         (HarnessId::ClaudeCode, 1_764, 15_456, 0),
@@ -621,7 +610,6 @@ fn headline_numbers_are_short() {
     assert_eq!(range_label(2_025, 2_031), "2k", "the same once short");
 }
 
-/// `harnesses` with nothing suggested to delete.
 fn with_harnesses(harnesses: &[HarnessContext]) -> UsageOverview {
     UsageOverview {
         harnesses: harnesses.to_vec(),
@@ -629,7 +617,6 @@ fn with_harnesses(harnesses: &[HarnessContext]) -> UsageOverview {
     }
 }
 
-/// A suggested deletion of `idle` listing tokens that `harnesses` offer.
 fn offered(name: &str, kind: ResourceKind, idle: u64, harnesses: &[HarnessId]) -> UsageRow {
     let mut row = row(name, kind, idle, Some(900));
     row.verdict = UsageVerdict::Candidate(DeletionCandidate::NeverUsed);
@@ -641,7 +628,6 @@ fn offered(name: &str, kind: ResourceKind, idle: u64, harnesses: &[HarnessId]) -
     row
 }
 
-/// `harnesses` with `candidates` suggested, of `count` in all.
 fn with_candidates(
     harnesses: &[HarnessContext],
     candidates: Vec<UsageRow>,
@@ -654,8 +640,6 @@ fn with_candidates(
     }
 }
 
-/// Without suggestions, the headline names the part of the context that loads the most, in the
-/// harness that loads the most, and how big it is in every harness.
 #[test]
 fn the_headline_names_what_loads_the_most() {
     assert_eq!(
@@ -721,8 +705,6 @@ fn the_headline_names_what_loads_the_most() {
     assert_eq!(headline(&with_harnesses(&[])), None);
 }
 
-/// Suggestions lead the headline: how many went unused in the period, and the most deleting
-/// them frees in any one harness.
 #[test]
 fn the_headline_leads_with_what_deleting_frees() {
     let suggested = vec![
@@ -782,8 +764,6 @@ fn the_headline_leads_with_what_deleting_frees() {
     );
 }
 
-/// One bar per harness, the largest first, all on one scale; each stretch prints its tokens
-/// when it has room, and the skill list's tooltip says how full it is when known.
 #[test]
 fn every_harness_draws_a_bar_on_one_scale() {
     let summary = context_summary(&with_harnesses(&five_harnesses()))
@@ -956,8 +936,6 @@ fn a_harness_bar_says_its_change_only_with_a_baseline() {
     assert_eq!(context_summary(&with_harnesses(&[])), None, "no harness");
 }
 
-/// An Instruction is one table row: its name and the harnesses that load it, its length
-/// against the guidance, and what it adds to every session.
 #[test]
 fn instruction_rows_measure_their_length_against_the_guidance() {
     let rows = instruction_rows(&overview().instructions, NOW);
@@ -1024,7 +1002,6 @@ fn the_page_model_holds_every_section() {
     assert!(page.footnote.is_some());
 }
 
-/// Rows of one kind, in the order the trim list shows them.
 fn group_rows(section: &TrimSection, kind: TrimGroupKind) -> Vec<&TrimRow> {
     section
         .groups
@@ -1033,8 +1010,6 @@ fn group_rows(section: &TrimSection, kind: TrimGroupKind) -> Vec<&TrimRow> {
         .map_or_default(|group| group.rows.iter().collect())
 }
 
-/// The trim list leads with what can go, then what was used, each group titled with its count;
-/// groups with nothing in them are left out.
 #[test]
 fn the_trim_list_groups_rows_by_what_is_known() {
     let section = trim_section(&overview_with_candidates(), &UsageHistory::Read, NOW)
@@ -1145,8 +1120,6 @@ fn a_row_offers_turn_off_except_for_an_instruction() {
     assert_eq!(trim(&instruction).turn_off, None);
 }
 
-/// Used rows share the list's scale and lead with the most used, so the group doubles as a
-/// most-used list.
 #[test]
 fn the_used_group_lists_the_most_used_first() {
     let section = trim_section(&overview_with_candidates(), &UsageHistory::Read, NOW)
@@ -1173,8 +1146,6 @@ fn the_used_group_lists_the_most_used_first() {
     );
 }
 
-/// [`overview`] listing one likely unused row, three too early to tell (for each kind of
-/// reason) and one kept.
 fn overview_without_verdicts() -> UsageOverview {
     let held = |name: &str, held: HeldBack, reports: Vec<HarnessUsageReport>| {
         let mut row = row(name, ResourceKind::Skill, 200, Some(900));
@@ -1232,9 +1203,6 @@ fn overview_without_verdicts() -> UsageOverview {
     overview
 }
 
-/// No use in enough sessions of one harness with complete history is likely unused, named with
-/// its evidence; with less to go on it is too early to tell, the reasons counted once; and what
-/// the person kept stays apart. Each group's detail column says what it needs to.
 #[test]
 fn rows_without_a_verdict_say_how_much_evidence_they_have() {
     let overview = overview_without_verdicts();
@@ -1447,8 +1415,6 @@ fn a_capped_group_says_how_much_it_shows() {
     assert_eq!(section.groups[1].showing, None, "every used row is listed");
 }
 
-/// Show all names how many rows it shows: every row of a group the engine listed whole, the
-/// listed ones of the total when it capped the list.
 #[test]
 fn show_all_names_every_row_it_can_show() {
     assert_eq!(show_all_label(19, 19), "Show all 19");
@@ -1462,8 +1428,6 @@ fn show_all_names_every_row_it_can_show() {
     assert_eq!(section.groups[1].show_all, "Show all 2");
 }
 
-/// While the first read of session history runs, only uses can be trusted: a use found stays
-/// found, but "no use yet" may still change. So only Used shows, as "so far", under a status line.
 #[test]
 fn while_history_is_read_only_used_rows_show() {
     let reading = trim_section(&overview_with_candidates(), &UsageHistory::reading(), NOW)
@@ -1500,8 +1464,6 @@ fn while_history_is_read_only_used_rows_show() {
     );
 }
 
-/// "Fewer than 10 sessions so far" would be wrong while history is still being read, so the
-/// notice waits; no harness reporting usage is true either way and still shows.
 #[test]
 fn reading_history_holds_back_the_thin_history_notice() {
     let mut thin = overview();
@@ -1522,8 +1484,6 @@ fn reading_history_holds_back_the_thin_history_notice() {
     );
 }
 
-/// While history is read, the status names the harnesses still to read once a pass has said
-/// which; before that it says only that history is being read.
 #[test]
 fn the_reading_status_names_the_harnesses_still_to_read() {
     let still = |harnesses: Vec<HarnessId>| {
@@ -1545,9 +1505,6 @@ fn the_reading_status_names_the_harnesses_still_to_read() {
     );
 }
 
-/// With no harness reporting usage, every row would show an empty bar, "—", and "Usage not
-/// reported": those columns are left out, rows and accessible names alike, and the group says
-/// "not reported" once. A column with anything in it on any row stays.
 #[test]
 fn columns_with_nothing_known_on_any_row_are_left_out() {
     let unreported = |name: &str| {

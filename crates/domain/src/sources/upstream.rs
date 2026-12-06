@@ -21,13 +21,9 @@ use crate::identifiers::{BundleDigest, CanonicalRelativePath, ResourceId};
 use crate::resource::ResourceFile;
 use crate::three_way::{ThreeWayClassification, ThreeWayPlan};
 
-/// Most members one upstream source may hold.
 pub const MAX_UPSTREAM_MEMBERS: usize = 200;
-/// Longest source URL accepted, in bytes.
 const MAX_URL_BYTES: usize = 2_048;
-/// Longest branch or tag name accepted, in bytes.
 const MAX_REFERENCE_BYTES: usize = 255;
-/// Longest plugin name or catalog entry id accepted, in bytes.
 const MAX_NAME_BYTES: usize = 128;
 
 fn refused(message: impl Into<String>, field: &str) -> ValidationError {
@@ -65,14 +61,10 @@ macro_rules! string_value {
     };
 }
 
-/// How a URL reaches its host; validation rules differ by transport.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum UrlTransport {
-    /// `https://host/path`.
     Https,
-    /// `ssh://[user@]host[:port]/path`.
     Ssh,
-    /// scp-like `user@host:path`.
     Scp,
 }
 
@@ -86,12 +78,9 @@ enum UrlTransport {
 #[serde(try_from = "String", into = "String")]
 pub struct SourceUrl {
     value: String,
-    /// Where each part lies in `value`, split once when it was validated.
     spans: UrlSpans,
 }
 
-/// Byte ranges of a validated URL's parts in its text (a URL is at most [`MAX_URL_BYTES`], so
-/// `u16` holds every offset).
 #[derive(Clone, Copy, Debug)]
 struct UrlSpans {
     transport: Option<UrlTransport>,
@@ -102,7 +91,6 @@ struct UrlSpans {
 }
 
 impl UrlSpans {
-    /// The spans of `parts`, which were split from `value`.
     fn of(value: &str, parts: &UrlParts<'_>) -> Self {
         let span = |part: &str| {
             let start = (part.as_ptr() as usize).saturating_sub(value.as_ptr() as usize);
@@ -169,7 +157,6 @@ impl fmt::Display for SourceUrl {
     }
 }
 
-/// The parts of a validated URL.
 struct UrlParts<'a> {
     transport: Option<UrlTransport>,
     user: Option<&'a str>,
@@ -184,13 +171,6 @@ impl SourceUrl {
         &self.value
     }
 
-    /// Validates a repository URL.
-    ///
-    /// # Errors
-    ///
-    /// Refuses another transport (`file://`, `ext::`, `fd::`, `git://`, `http://`, …), a URL with
-    /// a password or token, a query or fragment, a host or path segment beginning with `-`, a
-    /// non-ASCII host, and any control character or space.
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         Self::try_from(value.to_owned())
     }
@@ -212,14 +192,11 @@ impl SourceUrl {
         format!("https://{}", self.identity())
     }
 
-    /// The host as written (hosts are case-insensitive: lower-case it to compare).
     #[must_use]
     pub fn host(&self) -> &str {
         self.parts().host
     }
 
-    /// Whether git reaches this URL over ssh (`ssh://` or scp-like `user@host:path`), where a
-    /// server's text is not marked as remote in git's output.
     #[must_use]
     pub fn uses_ssh(&self) -> bool {
         !self.value.starts_with("https://")
@@ -239,22 +216,17 @@ impl SourceUrl {
             })
     }
 
-    /// The owner: the first segment of the repository path (`acme` of `acme/tool`).
     #[must_use]
     pub fn owner(&self) -> &str {
         let path = self.parts().path.trim_matches('/');
         path.split('/').next().unwrap_or_default()
     }
 
-    /// The namespace: every segment of the repository path but the last (`acme` of
-    /// `acme/tool`, `group/sub` of `group/sub/repo`, `v3/org/project` of Azure DevOps'
-    /// `v3/org/project/repo`). Empty for a one-segment path.
     fn namespace(&self) -> &str {
         let path = self.parts().path.trim_matches('/');
         path.rsplit_once('/').map_or("", |(namespace, _)| namespace)
     }
 
-    /// The port as written, if any.
     fn port(&self) -> Option<&str> {
         self.parts().port
     }
@@ -295,7 +267,6 @@ impl SourceUrl {
             && mine.port == theirs.port
     }
 
-    /// The short form for status lines and lists: owner/repository, without the host.
     #[must_use]
     pub fn short_name(&self) -> String {
         let path = self.parts().path.trim_matches('/');
@@ -530,7 +501,6 @@ fn is_local_or_numeric_host(host: &str) -> bool {
     })
 }
 
-/// A full commit id: 40 (SHA-1) or 64 (SHA-256) lowercase hex characters.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CommitId(String);
@@ -538,11 +508,6 @@ pub struct CommitId(String);
 string_value!(CommitId);
 
 impl CommitId {
-    /// Validates a full commit id.
-    ///
-    /// # Errors
-    ///
-    /// Refuses anything but 40 or 64 lowercase hex characters.
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         if is_full_commit(value) {
             Ok(Self(value.to_owned()))
@@ -562,8 +527,6 @@ fn is_full_commit(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// What a source follows: a branch or tag that passes `git check-ref-format` rules, or a full
-/// commit. Short commit ids are refused: they are ambiguous and could name a branch.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct GitReference(String);
@@ -571,21 +534,11 @@ pub struct GitReference(String);
 string_value!(GitReference);
 
 impl GitReference {
-    /// Validates a branch, tag, or full commit.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a leading `-`, `:`, `+`, `*`, `^`, or `~`, any `..` or `@{`, a short commit id
-    /// (7 or more hex characters with a letter), and everything
-    /// `git check-ref-format --allow-onelevel` refuses. An all-digit name passes as a branch or
-    /// tag, so Phase 5 must fetch named references fully qualified (`refs/heads/…` or
-    /// `refs/tags/…`), never as a bare name git could read as an abbreviated commit.
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         check_reference(value).map_err(|message| refused(message, "reference"))?;
         Ok(Self(value.to_owned()))
     }
 
-    /// The full commit this reference names, when it is one.
     #[must_use]
     pub fn commit(&self) -> Option<CommitId> {
         is_full_commit(&self.0).then(|| CommitId(self.0.clone()))
@@ -639,8 +592,6 @@ fn check_reference(value: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A path inside an upstream repository: a canonical relative path that is not pathspec magic
-/// (it may not begin with `:`) and holds no control characters.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct UpstreamPath(String);
@@ -648,12 +599,6 @@ pub struct UpstreamPath(String);
 string_value!(UpstreamPath);
 
 impl UpstreamPath {
-    /// Validates a repository path.
-    ///
-    /// # Errors
-    ///
-    /// Refuses an empty, absolute, or traversing path, one beginning with `:`, and any control
-    /// character.
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         CanonicalRelativePath::try_new(value).map_err(|_| refused("A path is unsafe", "path"))?;
         if value.starts_with(':') {
@@ -665,7 +610,6 @@ impl UpstreamPath {
         Ok(Self(value.to_owned()))
     }
 
-    /// Whether `other` is this path or lies inside it.
     #[must_use]
     pub fn contains(&self, other: &Self) -> bool {
         other.0 == self.0
@@ -684,12 +628,6 @@ pub struct UpstreamName(String);
 string_value!(UpstreamName);
 
 impl UpstreamName {
-    /// Validates a plugin name or catalog entry id.
-    ///
-    /// # Errors
-    ///
-    /// Refuses an empty or long value, a leading `-`, and anything but ASCII letters, digits,
-    /// and `-_.:@/`.
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         if value.is_empty()
             || value.len() > MAX_NAME_BYTES
@@ -716,20 +654,11 @@ pub struct PluginDefinition(String);
 
 string_value!(PluginDefinition);
 
-/// Longest plugin definition accepted, in bytes.
 pub const MAX_DEFINITION_BYTES: usize = 4_096;
 
-/// The member fields a plugin definition may hold.
 pub const DEFINITION_FIELDS: [&str; 3] = ["skills", "agents", "commands"];
 
 impl PluginDefinition {
-    /// Validates a plugin definition.
-    ///
-    /// # Errors
-    ///
-    /// Refuses an empty or long value, anything but a JSON object, a field other than the
-    /// member fields, and a field that is not a path or a list of paths (or, for `commands`,
-    /// a map of commands to objects whose `source`, if any, is a path).
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         let invalid = || refused("A plugin definition is invalid", "definition");
         if value.is_empty() || value.len() > MAX_DEFINITION_BYTES {
@@ -766,7 +695,6 @@ impl PluginDefinition {
     }
 }
 
-/// What the user added. Portable: it may sync and export.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(
     tag = "kind",
@@ -775,8 +703,6 @@ impl PluginDefinition {
     deny_unknown_fields
 )]
 pub enum UpstreamSourceKind {
-    /// A path in a git repository, following a branch, tag, or commit (the default branch when
-    /// none is given).
     Git {
         url: SourceUrl,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -799,12 +725,12 @@ pub enum UpstreamSourceKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         definition: Option<PluginDefinition>,
     },
-    /// One entry of the signed Kitling catalog.
-    KitlingCatalog { entry: UpstreamName },
+    KitlingCatalog {
+        entry: UpstreamName,
+    },
 }
 
 impl UpstreamSourceKind {
-    /// The stored kind name: `git`, `marketplace`, or `kitling-catalog`.
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
@@ -945,7 +871,6 @@ impl UpstreamSourceKind {
         }
     }
 
-    /// This git source moved to `path` (Change source folder); `None` for another kind.
     #[must_use]
     pub fn with_path(&self, path: Option<UpstreamPath>) -> Option<Self> {
         match self {
@@ -958,7 +883,6 @@ impl UpstreamSourceKind {
         }
     }
 
-    /// What to fetch for a git source; `None` for another kind.
     #[must_use]
     pub fn proposed(&self) -> Option<ProposedSource> {
         match self {
@@ -975,7 +899,6 @@ impl UpstreamSourceKind {
         }
     }
 
-    /// The short form for status lines and lists: owner/repository for a URL.
     #[must_use]
     pub fn short_name(&self) -> String {
         match self {
@@ -986,8 +909,6 @@ impl UpstreamSourceKind {
     }
 }
 
-/// Where a source is pinned: the commit locates the bytes, and `upstream_digest` (the bundle
-/// digest of every upstream file under the source path) identifies them.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpstreamPin {
@@ -995,8 +916,6 @@ pub struct UpstreamPin {
     pub upstream_digest: BundleDigest,
 }
 
-/// One member Resource of a source and the folder it comes from, relative to the source path
-/// (`None` for the source path itself).
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpstreamMember {
@@ -1005,7 +924,6 @@ pub struct UpstreamMember {
     pub upstream_path: Option<UpstreamPath>,
 }
 
-/// An upstream source with its pin and members.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpstreamSource {
@@ -1016,12 +934,6 @@ pub struct UpstreamSource {
     pub members: Vec<UpstreamMember>,
 }
 
-/// Checks the members of a source: at least one, at most [`MAX_UPSTREAM_MEMBERS`], each
-/// Resource and folder at most once, and no member folder inside another.
-///
-/// # Errors
-///
-/// Returns the first violation.
 pub fn validate_members(members: &[UpstreamMember]) -> Result<(), ValidationError> {
     if members.is_empty() || members.len() > MAX_UPSTREAM_MEMBERS {
         return Err(refused(
@@ -1049,10 +961,8 @@ pub fn validate_members(members: &[UpstreamMember]) -> Result<(), ValidationErro
     Ok(())
 }
 
-/// One upstream file, bytes and mode verbatim.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamFile {
-    /// Path relative to the source path.
     pub path: String,
     pub content: Vec<u8>,
     pub executable: bool,
@@ -1070,7 +980,6 @@ impl UpstreamFile {
     }
 }
 
-/// The bundle digest of upstream files, after checking every path.
 fn files_digest(files: &[UpstreamFile]) -> Result<BundleDigest, ValidationError> {
     let mut seen = std::collections::HashSet::with_capacity(files.len());
     for file in files {
@@ -1087,12 +996,6 @@ fn files_digest(files: &[UpstreamFile]) -> Result<BundleDigest, ValidationError>
     ))
 }
 
-/// The bundle digest of upstream files (`upstream_digest`), after checking every path. What a
-/// pin records, and what a maintainer pins a catalog entry to.
-///
-/// # Errors
-///
-/// Refuses an unsafe or repeated path.
 pub fn upstream_digest(files: &[UpstreamFile]) -> Result<BundleDigest, ValidationError> {
     files_digest(files)
 }
@@ -1106,8 +1009,6 @@ pub struct SourceAlreadyAdded {
     pub identity: String,
 }
 
-/// The upstream files at one commit, as a fetch (or a test) read them. Engine commands take a
-/// snapshot as input, so the engine has no git port.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamSnapshot {
     pub commit: CommitId,
@@ -1116,11 +1017,6 @@ pub struct UpstreamSnapshot {
 }
 
 impl UpstreamSnapshot {
-    /// Builds a snapshot, computing its digest.
-    ///
-    /// # Errors
-    ///
-    /// Refuses an unsafe or repeated path.
     pub fn new(commit: CommitId, files: Vec<UpstreamFile>) -> Result<Self, ValidationError> {
         Ok(Self {
             commit,
@@ -1129,21 +1025,12 @@ impl UpstreamSnapshot {
         })
     }
 
-    /// Recomputes the digest of the files.
-    ///
-    /// # Errors
-    ///
-    /// Refuses an unsafe or repeated path.
     pub fn computed_digest(&self) -> Result<BundleDigest, ValidationError> {
         files_digest(&self.files)
     }
 
     /// Recomputes the digest and refuses a snapshot whose files do not match it: a cache read,
     /// a test, or a fetch never vouches for itself.
-    ///
-    /// # Errors
-    ///
-    /// Refuses an unsafe or repeated path or a digest mismatch.
     pub fn verify(&self) -> Result<(), ValidationError> {
         if self.computed_digest()? == self.upstream_digest {
             Ok(())
@@ -1155,7 +1042,6 @@ impl UpstreamSnapshot {
         }
     }
 
-    /// The pin this snapshot would set.
     #[must_use]
     pub fn pin(&self) -> UpstreamPin {
         UpstreamPin {
@@ -1164,8 +1050,6 @@ impl UpstreamSnapshot {
         }
     }
 
-    /// The member folders a skill source holds: the source path itself when it has a
-    /// `SKILL.md`, else every outermost folder that has one, in path order.
     #[must_use]
     pub fn member_folders(&self) -> Vec<Option<UpstreamPath>> {
         let is_entrypoint = |name: &str| name.eq_ignore_ascii_case("SKILL.md");
@@ -1184,28 +1068,25 @@ impl UpstreamSnapshot {
             .collect::<Vec<_>>();
         folders.sort();
         folders.dedup();
-        folders
-            .iter()
-            .filter(|folder| {
-                !folders
-                    .iter()
-                    .any(|other| other != *folder && other.contains(folder))
-            })
-            .cloned()
-            .map(Some)
-            .collect()
+        let mut top_level: Vec<UpstreamPath> = Vec::with_capacity(folders.len());
+        for folder in folders {
+            if top_level
+                .last()
+                .is_some_and(|ancestor| ancestor.contains(&folder))
+            {
+                continue;
+            }
+            top_level.push(folder);
+        }
+        top_level.into_iter().map(Some).collect()
     }
 
-    /// The files of the member folder `path` (every file for `None`), relative to that folder.
-    /// A member that is one file (a plugin's agent or command) is that file, by its name.
     #[must_use]
     pub fn member_files(&self, path: Option<&UpstreamPath>) -> Vec<UpstreamFile> {
         member_files_in(&self.files, path)
     }
 }
 
-/// The files of the member at `path` among `files`, relative to the member: a folder's files,
-/// a file by its name, or every file for `None` (the source path itself).
 #[must_use]
 pub fn member_files_in(files: &[UpstreamFile], path: Option<&UpstreamPath>) -> Vec<UpstreamFile> {
     files
@@ -1255,11 +1136,6 @@ pub struct ProposedSource {
 }
 
 impl ProposedSource {
-    /// Validates raw fields from a request.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first field that fails source validation.
     pub fn parse(
         url: &str,
         reference: Option<&str>,
@@ -1272,7 +1148,6 @@ impl ProposedSource {
         })
     }
 
-    /// The source kind installing this proposal would record.
     #[must_use]
     pub fn kind(&self) -> UpstreamSourceKind {
         UpstreamSourceKind::Git {
@@ -1283,16 +1158,8 @@ impl ProposedSource {
     }
 }
 
-/// Longest repository text quoted back in [`github_url`]'s refusal.
 const MAX_QUOTED_REPOSITORY_CHARS: usize = 128;
 
-/// `owner/repository` on GitHub, as a source URL (`https://github.com/<owner>/<repository>`).
-///
-/// # Errors
-///
-/// Refuses anything but two plain GitHub names (ASCII letters, digits, `-`, `_`, and `.`, not
-/// starting with `-` or `.`), with the reason as display text; the text it quotes is
-/// sanitised and bounded.
 pub fn github_url(repo: &str) -> Result<String, String> {
     let valid = |part: &str| {
         !part.is_empty()
@@ -1395,7 +1262,6 @@ mod tests {
         Ok(())
     }
 
-    /// The one place the credentials rule for a repository a catalog names is decided.
     #[test]
     fn a_catalog_shares_credentials_only_with_its_own_host_and_owner() -> Result<(), ValidationError>
     {
@@ -1431,9 +1297,6 @@ mod tests {
         Ok(())
     }
 
-    /// The scp form is relative to the user's home folder and `ssh://` is absolute, so the two
-    /// can name different directories under one namespace; another ssh user is another
-    /// account. Credentials follow only the same transport form and the same user.
     #[test]
     fn credentials_need_the_same_transport_form_and_ssh_user() -> Result<(), ValidationError> {
         let url = SourceUrl::parse;
@@ -1465,7 +1328,7 @@ mod tests {
         Ok(())
     }
 
-    /// Phase 7: a path segment is percent-decoded once and checked in its decoded form, so an
+    /// a path segment is percent-decoded once and checked in its decoded form, so an
     /// encoded backslash, a double-encoded dot, or a `;` cannot reach a server that decodes it.
     /// The URL handed to git stays as written.
     #[test]
@@ -1497,9 +1360,6 @@ mod tests {
         Ok(())
     }
 
-    /// The namespace is the whole path but the repository, and the port is part of the server:
-    /// Azure DevOps and Bitbucket Server put fixed segments before the owner, and GitLab nests
-    /// groups.
     #[test]
     fn credentials_follow_the_whole_namespace_and_the_port() -> Result<(), ValidationError> {
         let url = SourceUrl::parse;
@@ -1625,7 +1485,6 @@ mod tests {
         );
     }
 
-    /// One plugin repository and folder is one source, through whichever catalog it is reached.
     #[test]
     fn a_plugin_reached_through_two_catalogs_is_one_source() -> Result<(), ValidationError> {
         let plugin = |catalog: &str, reference: Option<&str>| -> Result<_, ValidationError> {
@@ -1707,8 +1566,6 @@ mod tests {
         Ok(())
     }
 
-    /// Show source opens an `https://` page built from the host and owner/repository only, for
-    /// every accepted spelling, ssh included.
     #[test]
     fn the_web_page_is_https_from_host_and_repository_only() -> Result<(), ValidationError> {
         for url in [
@@ -1773,8 +1630,6 @@ mod tests {
         }
     }
 
-    /// Phase 5: hosts that reach this computer or its link, and option-like segments hidden
-    /// behind percent-encoding, are refused before `git` could run.
     #[test]
     fn loopback_link_local_and_encoded_option_urls_are_refused() {
         for url in [
@@ -2140,8 +1995,6 @@ mod tests {
         assert!(ProposedSource::parse("https://github.com/a/b", None, Some(":(top)")).is_err());
     }
 
-    /// Two plain GitHub names make a URL; anything else is refused with bounded, sanitised
-    /// text.
     #[test]
     fn github_url_accepts_only_two_plain_names() {
         assert_eq!(

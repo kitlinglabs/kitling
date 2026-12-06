@@ -3,6 +3,7 @@ id = "codex"
 name = "Codex"
 install_url = "https://developers.openai.com/codex/cli"
 kinds = ["skill", "agent", "command", "instruction"]
+skill_command = "${slug}"
 
 [roots.config]
 env = "CODEX_HOME"

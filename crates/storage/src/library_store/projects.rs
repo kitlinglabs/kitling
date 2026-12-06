@@ -12,20 +12,10 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 use std::collections::HashMap;
 
 impl LibraryStore {
-    /// Every registered Project, in catalogue order.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Project rows cannot be read.
     pub fn projects(&self) -> Result<Vec<Project>, LibraryError> {
         read_projects(&self.connection)
     }
 
-    /// The registered Project `id`, if any.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Project row cannot be read.
     pub fn project(&self, id: &str) -> Result<Option<Project>, LibraryError> {
         let project = self
             .connection
@@ -81,42 +71,43 @@ pub(super) fn upsert_projects(
     transaction: &Transaction<'_>,
     projects: &[Project],
 ) -> Result<(), LibraryError> {
+    let mut upsert_project = transaction
+        .prepare_cached(
+            "INSERT INTO projects (id, name, path, position)
+             VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position) + 1, 0) FROM projects))
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, path = excluded.path
+             WHERE name IS NOT excluded.name OR path IS NOT excluded.path",
+        )
+        .map_err(|source| sqlite_error("prepare Project write", source))?;
+    let mut clear_memberships = transaction
+        .prepare_cached("DELETE FROM project_resources WHERE project_id = ?1")
+        .map_err(|source| sqlite_error("prepare Project memberships clear", source))?;
+    let mut insert_membership = transaction
+        .prepare_cached(
+            "INSERT INTO project_resources (project_id, resource_id, position)
+             VALUES (?1, ?2, ?3)",
+        )
+        .map_err(|source| sqlite_error("prepare Project membership write", source))?;
     for project in projects {
-        transaction
-            .prepare_cached(
-                "INSERT INTO projects (id, name, path, position)
-                 VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position) + 1, 0) FROM projects))
-                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, path = excluded.path
-                 WHERE name IS NOT excluded.name OR path IS NOT excluded.path",
-            )
-            .and_then(|mut statement| {
-                statement.execute(params![project.id, project.name, project.path])
-            })
+        upsert_project
+            .execute(params![project.id, project.name, project.path])
             .map_err(|source| sqlite_error("write Project", source))?;
         if memberships(transaction, &project.id)? == project.resource_ids {
             continue;
         }
-        transaction
-            .prepare_cached("DELETE FROM project_resources WHERE project_id = ?1")
-            .and_then(|mut statement| statement.execute(params![project.id]))
+        clear_memberships
+            .execute(params![project.id])
             .map_err(|source| sqlite_error("clear Project memberships", source))?;
         for (position, resource_id) in project.resource_ids.iter().enumerate() {
             let position = sqlite_integer(position, "Project membership position")?;
-            transaction
-                .prepare_cached(
-                    "INSERT INTO project_resources (project_id, resource_id, position)
-                     VALUES (?1, ?2, ?3)",
-                )
-                .and_then(|mut statement| {
-                    statement.execute(params![project.id, resource_id, position])
-                })
+            insert_membership
+                .execute(params![project.id, resource_id, position])
                 .map_err(|source| sqlite_error("write Project membership", source))?;
         }
     }
     Ok(())
 }
 
-/// Deletes every Project not in `projects`, with everything that cascades from it.
 pub(super) fn delete_projects_except(
     transaction: &Transaction<'_>,
     projects: &[Project],

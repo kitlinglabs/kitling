@@ -13,7 +13,6 @@ use std::path::PathBuf;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// A skill Kitling created and delivered to Claude Code and Codex, every copy in sync.
 struct DeliveredSkill {
     _root: tempfile::TempDir,
     home: PathBuf,
@@ -22,7 +21,6 @@ struct DeliveredSkill {
     resource_id: ResourceId,
 }
 
-/// What a status says needs attention: every record, the Resources, and their names.
 fn attention(model: &LibraryStatusReadModel) -> (usize, usize, Vec<String>) {
     (
         model.attention_count,
@@ -71,7 +69,6 @@ impl DeliveredSkill {
         Ok(skill)
     }
 
-    /// Saves an eval on the write lane, as the Add eval sheet's Save does. See [`Self::save`].
     fn save_eval(&self) -> Result<Arc<LibraryStatusReadModel>, Box<dyn std::error::Error>> {
         self.save(|resource_id, head| LibraryMutation::SaveEvalSuite {
             resource_id,
@@ -105,9 +102,6 @@ impl DeliveredSkill {
         })
     }
 
-    /// Runs the change `mutation` builds on the head on the write lane and settles it as a host
-    /// does: the delivery the commit implies is queued, not run. Returns the status the commit
-    /// published.
     fn save(
         &self,
         mutation: impl FnOnce(ResourceId, domain::identifiers::RevisionId) -> LibraryMutation,
@@ -150,7 +144,6 @@ impl DeliveredSkill {
         Ok(read_model)
     }
 
-    /// The status as a refresh reads it now, without driving any lane.
     fn status(&self) -> Result<LibraryStatusReadModel, Box<dyn std::error::Error>> {
         match self.harness.runtime.execute_direct(
             LibraryCommand::ReadStatus {
@@ -193,7 +186,6 @@ fn saving_an_eval_raises_no_attention_while_its_delivery_waits() -> TestResult {
     no_attention_while_delivery_waits(DeliveredSkill::save_eval)
 }
 
-/// The same for any save that does change the copies: an edit to the instructions.
 #[test]
 fn saving_an_edit_raises_no_attention_while_its_delivery_waits() -> TestResult {
     no_attention_while_delivery_waits(DeliveredSkill::save_edit)
@@ -232,7 +224,6 @@ fn no_attention_while_delivery_waits(
     Ok(())
 }
 
-/// The other half of the rule: a copy the finished delivery could not update needs attention.
 #[cfg(unix)]
 #[test]
 fn a_copy_still_outdated_after_its_delivery_needs_attention() -> TestResult {
@@ -260,7 +251,6 @@ fn a_copy_still_outdated_after_its_delivery_needs_attention() -> TestResult {
     Ok(())
 }
 
-/// With automatic work paused nothing will update the copies, so they need attention at once.
 #[test]
 fn a_save_while_automatic_work_is_paused_needs_attention() -> TestResult {
     let skill = DeliveredSkill::new()?;

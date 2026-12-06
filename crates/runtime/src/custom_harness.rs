@@ -1,5 +1,5 @@
 //! The harnesses a person adds in Settings › Harnesses › Add a harness
-//! (docs/library-control-plan.md, Phase 6): an app that reads skills from a folder of
+//!: an app that reads skills from a folder of
 //! `SKILL.md` folders.
 //!
 //! Each is a skills-only `custom:<slug>` spec saved as `harnesses/<slug>.toml` in Kitling's
@@ -19,43 +19,34 @@ use domain::harness::{CUSTOM_HARNESS_PREFIX, HarnessId};
 use harnesses::inventory::HarnessEnvironment;
 use harnesses::spec::HarnessSpec;
 
-/// The folder, in Kitling's support folder, that holds the person's own harness specs.
 pub const SPEC_DIRECTORY: &str = "harnesses";
 
-/// Longest slug a name becomes, so `custom:<slug>` stays a valid Harness id.
 const MAX_SLUG_CHARS: usize = 40;
 
 /// The first line of every spec this module writes; a spec without it was written by hand and
 /// is never rewritten here.
 const MARKER: &str = "# Added in Kitling: Settings › Harnesses › Add a harness. Skills only.";
 
-/// This Mac's folder of the person's own harness specs, the one the registry loads at launch.
 #[must_use]
 pub fn spec_directory() -> Option<PathBuf> {
     crate::preferences::support_directory().map(|directory| directory.join(SPEC_DIRECTORY))
 }
 
-/// What the person typed in the sheet, as typed.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HarnessDraft {
     pub name: String,
-    /// `~/…` or an absolute path.
     pub skills_folder: String,
-    /// Relative to a Project's folder; empty: the app reads no Project folder.
     pub project_folder: String,
 }
 
-/// One spec this module wrote, in the harnesses folder.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CustomHarness {
     pub harness: HarnessId,
     pub file: PathBuf,
-    /// As saved: what the sheet opens with to edit it.
     pub draft: HarnessDraft,
 }
 
 impl CustomHarness {
-    /// `harnesses/<slug>.toml`, as the sheet's footer says it.
     #[must_use]
     pub fn saved_as(&self) -> String {
         self.file.file_name().map_or_else(String::new, |name| {
@@ -64,23 +55,19 @@ impl CustomHarness {
     }
 }
 
-/// What the skills folder field holds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FolderCheck {
-    /// A folder holding this many skill folders (each with a `SKILL.md`).
     Found(usize),
-    /// Nothing there yet.
     Missing,
-    /// Another harness reads or writes it, so this app already gets those skills.
-    Taken { owner: String },
-    /// Empty, relative, or not inside the home folder (the home folder itself included).
+    Taken {
+        owner: String,
+    },
     OutsideHome,
     /// Something there Kitling can't list as a folder.
     Unreadable,
 }
 
 impl FolderCheck {
-    /// Whether saving with this folder is refused.
     #[must_use]
     pub const fn refuses(&self) -> bool {
         matches!(
@@ -90,7 +77,6 @@ impl FolderCheck {
     }
 }
 
-/// Why a field keeps the harness from being saved.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DraftProblems {
     pub name: Option<NameProblem>,
@@ -105,16 +91,12 @@ impl DraftProblems {
     }
 }
 
-/// What is wrong with the name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NameProblem {
-    /// Nothing typed, or nothing a file name can be made from.
     Missing,
-    /// Another of the person's harnesses has this file name already.
     Taken,
 }
 
-/// Why saving failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
     #[error("the harness can't be saved as typed")]
@@ -129,8 +111,6 @@ pub enum SaveError {
     },
 }
 
-/// The slug a name becomes: lowercase ASCII letters and digits, every other run of characters
-/// one `-`, at most 40 characters. `None` when the name has no letter or digit.
 #[must_use]
 pub fn slug(name: &str) -> Option<String> {
     let mut slug = String::new();
@@ -148,13 +128,11 @@ pub fn slug(name: &str) -> Option<String> {
     (!slug.is_empty()).then_some(slug)
 }
 
-/// `harnesses/<slug>.toml` for a name, as the sheet's footer says it before it is saved.
 #[must_use]
 pub fn saved_as(name: &str) -> Option<String> {
     slug(name).map(|slug| format!("{SPEC_DIRECTORY}/{slug}.toml"))
 }
 
-/// The folder `text` names: `~/…` below `home`, or an absolute path, without `.` or `..`.
 #[must_use]
 pub fn expand(home: &Path, text: &str) -> Option<PathBuf> {
     let text = text.trim();
@@ -172,7 +150,6 @@ pub fn expand(home: &Path, text: &str) -> Option<PathBuf> {
         .then_some(path)
 }
 
-/// `path` spelled from `~` when it is inside `home`.
 #[must_use]
 pub fn spelled(home: &Path, path: &Path) -> String {
     path.strip_prefix(home).map_or_else(
@@ -234,7 +211,6 @@ fn count_skill_folders(folder: &Path) -> FolderCheck {
     )
 }
 
-/// A Project folder as typed: empty, or a relative path of plain folder names.
 fn project_folder(text: &str) -> Result<Option<String>, ()> {
     let text = text.trim().trim_end_matches('/');
     if text.is_empty() {
@@ -254,12 +230,6 @@ fn project_folder(text: &str) -> Result<Option<String>, ()> {
 ///
 /// A new one goes in `directory` (`editing: None`); an edit goes over the spec of `editing`,
 /// whose file name and id stay. `others` are the person's other saved harnesses.
-///
-/// # Errors
-///
-/// [`SaveError::Draft`] names each field that keeps it from being saved;
-/// [`SaveError::Spec`] when the spec built from it doesn't validate; [`SaveError::Io`] when the
-/// file can't be written.
 pub fn save(
     directory: &Path,
     home: &Path,
@@ -322,11 +292,6 @@ fn write_atomically(file: &Path, text: &str) -> Result<(), SaveError> {
     std::fs::rename(&temporary, file).map_err(io)
 }
 
-/// Deletes the spec file of a harness this module wrote.
-///
-/// # Errors
-///
-/// When the file can't be removed; one already gone is not an error.
 pub fn remove(harness: &CustomHarness) -> std::io::Result<()> {
     match std::fs::remove_file(&harness.file) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -359,7 +324,6 @@ pub fn list(directory: &Path) -> Vec<CustomHarness> {
         .collect()
 }
 
-/// The harness a spec file this module wrote describes.
 fn read(file: &Path, text: &str) -> Option<CustomHarness> {
     if !text.starts_with(MARKER) {
         return None;
@@ -391,8 +355,6 @@ fn read(file: &Path, text: &str) -> Option<CustomHarness> {
     })
 }
 
-/// The spec text for a harness that reads `skills` (inside `home`) and, in each Project,
-/// `project`.
 fn spec_text(slug: &str, name: &str, home: &Path, skills: &Path, project: Option<&str>) -> String {
     let relative = skills.strip_prefix(home).unwrap_or(skills);
     let folder = relative
@@ -474,7 +436,6 @@ fn spec_text(slug: &str, name: &str, home: &Path, skills: &Path, project: Option
     text
 }
 
-/// A TOML basic string.
 fn quoted(value: &str) -> String {
     let mut quoted = String::from('"');
     for character in value.chars() {
@@ -563,8 +524,6 @@ mod tests {
         Ok(())
     }
 
-    /// A saved harness is a spec the registry's loader accepts, with the folders as typed, and
-    /// reads back as the same draft.
     #[test]
     fn a_saved_harness_loads_through_the_spec_loader() -> Result<(), Box<dyn std::error::Error>> {
         let home = temporary();

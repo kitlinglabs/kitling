@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use super::RootSpec;
 
-/// Layout token for the parent directory of the layout root.
 pub const PARENT: &str = "{parent}";
 
 const PLACEHOLDERS: [&str; 7] = [
@@ -28,7 +27,6 @@ pub enum TemplateError {
     UnknownPlaceholder(String),
 }
 
-/// Splits a template into literal text and placeholder names.
 fn segments(template: &str) -> Result<Vec<(bool, &str)>, TemplateError> {
     let mut segments = Vec::new();
     let mut rest = template;
@@ -51,11 +49,6 @@ fn segments(template: &str) -> Result<Vec<(bool, &str)>, TemplateError> {
     Ok(segments)
 }
 
-/// Accepts templates whose placeholders are all known.
-///
-/// # Errors
-///
-/// Returns a [`TemplateError`] for unbalanced braces or an unknown placeholder.
 pub fn validate_template(template: &str) -> Result<(), TemplateError> {
     for (placeholder, name) in segments(template)? {
         if placeholder && !PLACEHOLDERS.contains(&name) {
@@ -155,7 +148,6 @@ impl super::HeadlessSpec {
     }
 }
 
-/// `group` with every placeholder filled, or nothing when one has no value.
 fn filled_group<'v>(group: &[String], value: &dyn Fn(&str) -> Option<&'v str>) -> Vec<String> {
     group
         .iter()
@@ -164,14 +156,11 @@ fn filled_group<'v>(group: &[String], value: &dyn Fn(&str) -> Option<&'v str>) -
         .unwrap_or_default()
 }
 
-/// Reads one non-empty environment variable as a path.
 pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<PathBuf>;
 
-/// A resolved root and, when the process environment chose it, the variable that did.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolvedRoot {
     pub path: PathBuf,
-    /// The variable read (`CODEX_HOME`, `XDG_CONFIG_HOME`); `None` for a folder below home.
     pub from_env: Option<String>,
 }
 
@@ -215,7 +204,6 @@ pub fn resolve_root(
     })
 }
 
-/// Resolves a layout path relative to the layout root.
 pub fn layout_path(root: &Path, template: &str) -> PathBuf {
     if template == "." {
         root.to_path_buf()

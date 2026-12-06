@@ -20,23 +20,17 @@ pub enum MaintenanceOutcome {
     Reconciled {
         read_model: Option<LibraryStatusUpdate>,
         source: Option<LibrarySourceUpdate>,
-        /// A requested plugin observation failed; [`plugin_retry`] says when to try again.
         plugin_failed: bool,
     },
     Activity {
         read_model: Option<LibraryStatusUpdate>,
-        /// Sources whose usage evidence changed during the scan; observed in a follow-up pass.
         pending_sources: Vec<UsageSourceChange>,
     },
-    /// A stale reconcile that observed sources; its source request is re-admitted, with the
-    /// plugin observation it also carried.
     SourceObservationSuperseded(SupersededSources),
-    /// A stale plugin observation; it is re-admitted.
     PluginObservationSuperseded,
-    /// A plugin adoption run ended; `changed` when it may have added sources and Resources, so
-    /// what shows the Library must read it again. Its delivery and any further run are already
-    /// admitted.
-    PluginsAdopted { changed: bool },
+    PluginsAdopted {
+        changed: bool,
+    },
 }
 
 /// The source observation of a stale reconcile, and whether it also asked for the plugins.
@@ -72,7 +66,6 @@ pub fn plugin_retry(scheduler: &LibraryScheduler) -> Option<Duration> {
         .then(|| Duration::from_millis(250) * 2_u32.pow(failures - 1))
 }
 
-/// How long to wait between slow retries once the plugin cache fell back to no plugin.
 pub const PLUGIN_FALLBACK_RETRY: Duration = Duration::from_secs(45);
 
 /// When to observe the plugins again while their inventory is the fallback.
@@ -89,7 +82,6 @@ pub fn plugin_fallback_retry(scheduler: &LibraryScheduler) -> Option<Duration> {
         .then_some(PLUGIN_FALLBACK_RETRY)
 }
 
-/// Admits the slow retry [`plugin_fallback_retry`] scheduled.
 pub fn requeue_plugin_fallback_retry(scheduler: &LibraryScheduler) {
     scheduler.plugin_changes().release_fallback_retry();
     requeue_plugin_observation(scheduler);
@@ -114,19 +106,12 @@ pub(crate) fn execute_maintenance(
     }
 }
 
-/// Admits a plugin adoption run after a plugin observation committed plugins Kitling may bring
-/// in, so it runs after the observation that found them.
 fn admit_plugin_adoption(scheduler: &LibraryScheduler) {
     if scheduler.plugin_changes().take_adoption() {
         log_rejected_admission(scheduler.enqueue_plugin_adoption(), "plugin_adoption");
     }
 }
 
-/// Runs one plugin adoption run, when the user lets Kitling bring harness plugins in (Settings:
-/// on unless turned off; read where the harnesses' home keeps Kitling's settings). An update a
-/// harness installed applies only with Update automatically on. New sources and updated
-/// Resources are delivered to every harness, the Library's git references are rewritten, and
-/// another run is admitted while candidates wait.
 fn execute_adoption(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     scheduler: &LibraryScheduler,
@@ -375,7 +360,6 @@ pub fn plugin_display_changed(scheduler: &LibraryScheduler) -> bool {
     scheduler.plugin_changes().take_display()
 }
 
-/// Re-admits a plugin observation whose result was superseded.
 pub fn requeue_plugin_observation(scheduler: &LibraryScheduler) {
     log_rejected_admission(
         scheduler.enqueue_plugin_observation(),
@@ -383,7 +367,6 @@ pub fn requeue_plugin_observation(scheduler: &LibraryScheduler) {
     );
 }
 
-/// Re-admits a stale reconcile's source observation, and its plugin observation if it had one.
 pub fn requeue_source_observation(scheduler: &LibraryScheduler, superseded: SupersededSources) {
     let SupersededSources { request, plugins } = superseded;
     log_rejected_admission(
@@ -416,9 +399,7 @@ pub fn settling_edits_observation(
     ))
 }
 
-/// The first wait before a superseded source observation is admitted again.
 pub const SOURCE_OBSERVATION_RETRY_MIN: Duration = Duration::from_millis(250);
-/// The longest wait before a superseded source observation is admitted again.
 pub const SOURCE_OBSERVATION_RETRY_MAX: Duration = Duration::from_secs(2);
 
 /// How long to wait before re-admitting a superseded source observation.
@@ -434,12 +415,10 @@ pub fn source_observation_retry(scheduler: &LibraryScheduler) -> Duration {
         .min(SOURCE_OBSERVATION_RETRY_MAX)
 }
 
-/// A source observation completed: the next superseded one waits the shortest time again.
 pub fn source_observation_completed(scheduler: &LibraryScheduler) {
     scheduler.reset_superseded_source_observations();
 }
 
-/// Queues the follow-up usage pass over sources whose evidence changed during a scan.
 pub fn continue_activity(scheduler: &LibraryScheduler, pending_sources: Vec<UsageSourceChange>) {
     if pending_sources.is_empty() {
         return;

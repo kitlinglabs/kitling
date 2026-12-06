@@ -5,7 +5,6 @@
 //! word, and never names an adapter: `storage`, `harnesses`, and the desktop's infrastructure
 //! are the binary's.
 
-#![allow(clippy::derive_partial_eq_without_eq)] // Generated GPUI actions cannot derive `Eq`.
 #![allow(clippy::redundant_pub_crate)] // `pub(crate)` documents sibling APIs inside the crate.
 
 pub mod actions;
@@ -24,7 +23,6 @@ mod test_harness;
 #[cfg_attr(not(feature = "verify"), allow(dead_code))]
 pub mod verify;
 
-/// Whether the app bundle embeds `path` (its assets folder, which the binary embeds).
 #[cfg(test)]
 fn app_asset_exists(path: &str) -> bool {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

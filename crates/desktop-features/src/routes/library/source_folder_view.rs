@@ -22,11 +22,8 @@ use gpui_component::{
     v_flex,
 };
 
-/// One folder row's height, for the list's fixed height (a `List` measures equal rows).
 const ROW_HEIGHT: f32 = 32.;
 
-/// The folders as the `List` shows them; selecting one chooses it in the sheet, and Return (or
-/// a click's confirm) checks it.
 pub(crate) struct FolderList {
     folders: Vec<Option<UpstreamPath>>,
     selected: Option<usize>,
@@ -93,7 +90,6 @@ pub(crate) struct SourceFolderView {
     sheet: Entity<SourceFolderSheet>,
     controller: WeakEntity<LibrarySessionController>,
     focus: FocusHandle,
-    /// The folders once they arrive.
     list: Option<Entity<ListState<FolderList>>>,
     _observe: Subscription,
 }
@@ -120,8 +116,6 @@ impl SourceFolderView {
         }
     }
 
-    /// Makes (and focuses) the list the first time the folders show; a retry, which lists them
-    /// again, drops it.
     fn sync_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folders = match self.sheet.read(cx).phase() {
             FolderPhase::Ready(folders) if !folders.is_empty() => folders,
@@ -213,7 +207,6 @@ impl Render for SourceFolderView {
     }
 }
 
-/// The sheet's footer, Cancel and Use folder, which stays in view while the body scrolls.
 pub(crate) struct SourceFolderFooter {
     sheet: Entity<SourceFolderSheet>,
     controller: WeakEntity<LibrarySessionController>,

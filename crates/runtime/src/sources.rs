@@ -80,7 +80,6 @@ use crate::git::GitError;
 use crate::git::sources::{Caller, GitSources};
 use crate::library::LibraryRuntime;
 
-/// Why a source could not be previewed, checked, or read. Text is sanitised remote text.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SourceError {
     #[error(transparent)]
@@ -91,69 +90,47 @@ pub enum SourceError {
     /// plugin at a time, never added as a plain source.
     #[error("a marketplace: open it in Kitling to choose a plugin")]
     Marketplace,
-    /// The marketplace catalog was refused: over the size cap, not readable, or absent (a
-    /// plugin with no marketplace).
     #[error(transparent)]
     Catalog(#[from] CatalogError),
-    /// The catalog no longer lists the plugin, or names a source Kitling does not fetch (a
-    /// package manager, a download, a command) or refuses. The text is sanitised.
     #[error("the plugin is unavailable: {0}")]
     PluginUnavailable(String),
-    /// The catalog moved the plugin to another repository or host, named by its identity.
-    /// Nothing was fetched from there: the plugin is installed again from Discover, with its own
-    /// review.
     #[error("the plugin moved to {0}")]
     Moved(String),
-    /// No skill folder (`SKILL.md`) at the source path.
     #[error("nothing to add here")]
     NothingToAdd,
-    /// No skill of that name in the repository (`owner/repo@skill`). The name is remote text,
-    /// as the user typed it.
     #[error("no skill named {0} here")]
     SkillNotFound(String),
-    /// The pick left the catalog, or the catalog no longer names the reviewed pin.
     #[error("the Kitling catalog no longer offers this update")]
     NotInCatalog,
     /// The source kind cannot be fetched here (a marketplace plugin).
     #[error("this source cannot be checked yet")]
     Unsupported,
-    /// The Library failed.
     #[error("{0}")]
     Library(String),
 }
 
-/// What went wrong, for copy and error codes; the words belong to each caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceErrorKind {
-    /// The URL, reference, or path was refused before anything ran.
     Refused,
     MissingGit,
     OldGit,
     SignIn,
-    /// No connection, a busy cache, or a cancelled fetch: worth trying again.
     Offline,
-    /// `git` ran past the fetch time limit: worth trying again.
     Timeout,
     RepositoryNotFound,
     ReferenceNotFound,
     FolderNotFound,
     TooLarge,
     TooManyFiles,
-    /// The files break a bundle rule (a link, an unsafe or colliding name).
     BundleRefused,
     Marketplace,
-    /// The marketplace catalog was refused.
     CatalogRefused,
-    /// The plugin left the catalog, or its source is Not imported or refused.
     PluginUnavailable,
-    /// The catalog moved the plugin to another repository or host.
     Moved,
     NothingToAdd,
-    /// No skill of the name `owner/repo@skill` asked for.
     SkillNotFound,
     NotInCatalog,
     Unsupported,
-    /// The files read at a pinned commit do not reproduce the pin's digest.
     DigestMismatch,
     Other,
 }
@@ -191,7 +168,6 @@ impl SourceErrorKind {
 }
 
 impl SourceError {
-    /// What went wrong.
     #[must_use]
     pub const fn kind(&self) -> SourceErrorKind {
         use crate::git::Limit;
@@ -241,8 +217,6 @@ impl From<CommandFailure> for SourceError {
     }
 }
 
-/// How the update source of every kind is reached: `git` for git sources, the current catalog
-/// and its transport for Kitling picks.
 #[derive(Clone, Copy, Default)]
 pub struct UpdateAccess<'a> {
     pub git: Option<&'a GitSources>,
@@ -250,23 +224,16 @@ pub struct UpdateAccess<'a> {
     pub transport: Option<&'a dyn CatalogTransport>,
 }
 
-/// A git source fetched and previewed for install.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitPreview {
     pub kind: UpstreamSourceKind,
-    /// The files at the commit the reference resolved to; install binds to them.
     pub snapshot: Arc<UpstreamSnapshot>,
-    /// Links, gitlinks, and version-control folders left out. Paths are remote text.
     pub skipped: Vec<SkippedEntry>,
     pub preview: UpstreamInstallPreview,
-    /// The parts of a plugin Kitling does not import (hooks, MCP servers, …); empty for a git
-    /// source.
     pub not_imported: Vec<NotImported>,
-    /// Members of a plugin that would only partly work on their own, and why.
     pub lossy: Vec<(Option<UpstreamPath>, LossyReason)>,
 }
 
-/// Runs one upstream read as the app.
 pub(crate) fn read_upstream(
     runtime: &LibraryRuntime,
     query: UpstreamQuery,
@@ -288,8 +255,6 @@ pub(crate) fn unexpected(what: &str) -> CommandFailure {
     }
 }
 
-/// Whether the source path holds a marketplace catalog (`CATALOG_FILES`) or a harness's plugin
-/// manifest (`HARNESS_PLUGIN_MANIFESTS`).
 fn is_marketplace(snapshot: &UpstreamSnapshot) -> bool {
     snapshot.files.iter().any(|file| {
         HARNESS_PLUGIN_MANIFESTS.contains(&file.path.as_str())
@@ -302,13 +267,6 @@ fn is_marketplace(snapshot: &UpstreamSnapshot) -> bool {
     })
 }
 
-/// Fetches `source` as `caller` and reads what installing it into `project_id` (user scope
-/// when `None`) would do. Writes nothing.
-///
-/// # Errors
-///
-/// Returns why the source could not be fetched or holds nothing to add, or that the Project is
-/// not trusted.
 pub fn preview_git(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -354,11 +312,6 @@ pub fn preview_git(
 /// first by name, when several are), the root when the repository is one skill named like it,
 /// or else the member folder whose `SKILL.md` declares that name. Folder names come from the
 /// tree alone, so a repository over the bundle limits still resolves by folder name.
-///
-/// # Errors
-///
-/// Returns [`SourceError::SkillNotFound`] when no skill has that name, or why the repository
-/// could not be read.
 pub fn skill_source(
     git: &GitSources,
     source: &ProposedSource,
@@ -444,7 +397,6 @@ pub fn skill_source(
     narrowed(&folder)
 }
 
-/// The `name` a `SKILL.md`'s frontmatter declares, if any.
 fn declared_name(content: &str) -> Option<String> {
     let (header, _) = domain::skill_frontmatter::split_skill_frontmatter(content)?;
     let mut lines = header.iter().map(String::as_str).peekable();
@@ -464,7 +416,6 @@ pub struct Marketplace {
     pub source: ProposedSource,
     pub commit: CommitId,
     pub catalog: MarketplaceCatalog,
-    /// The harness whose catalog format this is.
     pub harness: HarnessId,
     /// Read with none of the user's authority (a repository discovery found): every plugin
     /// reached from it is fetched anonymously too, whoever previews it (sources plan,
@@ -472,9 +423,6 @@ pub struct Marketplace {
     pub anonymous: bool,
 }
 
-/// The catalog file at the marketplace root `source`, read from the first catalog folder that
-/// exists (Claude Code's, then Codex's, then Cursor's), the commit it was read at, and that format's harness;
-/// `None` when there is none.
 fn find_catalog(
     git: &GitSources,
     source: &ProposedSource,
@@ -507,7 +455,6 @@ fn find_catalog(
     Ok(None)
 }
 
-/// The catalog folder `folder` (one of [`CATALOG_FILES`]) under the marketplace root `source`.
 fn catalog_folder(source: &ProposedSource, folder: &str) -> Result<UpstreamPath, SourceError> {
     let path = source
         .path
@@ -521,13 +468,6 @@ fn catalog_folder(source: &ProposedSource, folder: &str) -> Result<UpstreamPath,
 /// `kind` is the plugin's source and `pin` its pin. Nothing is fetched, so it works offline
 /// (Discover seeds its local search from it after a restart), and nothing is written. A plugin in a folder of the catalog repository is pinned to the catalog's commit, so the
 /// catalog is read at `pin.commit`.
-///
-/// # Errors
-///
-/// Returns [`SourceError::Unsupported`] for another kind of source, or a plugin in another
-/// repository (the catalog's commit is not known offline); [`GitError::NotCached`] when the
-/// cache lacks the commit; a catalog over the size cap or unreadable; or
-/// [`CatalogError::Missing`] when the commit holds no catalog.
 pub fn read_followed_marketplace(
     git: &GitSources,
     kind: &UpstreamSourceKind,
@@ -573,12 +513,6 @@ pub fn read_followed_marketplace(
     Err(CatalogError::Missing.into())
 }
 
-/// Reads the marketplace catalog at the root `source` for Discover. Writes nothing.
-///
-/// # Errors
-///
-/// Returns why the repository could not be fetched, a catalog over the size cap or unreadable,
-/// or [`CatalogError::Missing`] when there is no catalog.
 pub fn read_marketplace(
     git: &GitSources,
     source: &ProposedSource,
@@ -595,8 +529,6 @@ pub fn read_marketplace(
     })
 }
 
-/// The catalog entry of the plugin `plugin` of `marketplace`, and where its files are read from
-/// now (a folder of the catalog repository at the commit the catalog was read at).
 fn locate_plugin<'a>(
     marketplace: &'a Marketplace,
     plugin: &UpstreamName,
@@ -633,7 +565,6 @@ fn plugin_caller<'a>(
     }
 }
 
-/// The catalog, location, and definition of a marketplace plugin `kind`.
 fn plugin_parts(
     kind: &UpstreamSourceKind,
 ) -> Result<(&ProposedSource, &ProposedSource, Option<&str>), SourceError> {
@@ -652,8 +583,6 @@ fn plugin_parts(
     }
 }
 
-/// Fetches the plugin `kind` from its location, as [`plugin_caller`] allows, and checks its
-/// files hold something to install.
 fn fetch_plugin(
     git: &GitSources,
     kind: &UpstreamSourceKind,
@@ -668,8 +597,6 @@ fn fetch_plugin(
     Ok((fetched, contents))
 }
 
-/// Reads the pin `incoming` of the plugin `kind` from its location (from the cache when it
-/// holds the commit), as [`plugin_caller`] allows.
 fn read_plugin_pin(
     git: &GitSources,
     kind: &UpstreamSourceKind,
@@ -694,11 +621,6 @@ fn read_plugin_pin(
 /// partly work on their own. It is fetched with the caller's credentials only when it shares
 /// the catalog's host and owner and the marketplace was not read anonymously
 /// ([`Marketplace::anonymous`]). Writes nothing.
-///
-/// # Errors
-///
-/// Returns why the plugin is unavailable (not listed, Not imported, or refused by the source
-/// rules, before anything is fetched), could not be fetched, or holds nothing to add.
 pub fn preview_plugin(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -731,9 +653,6 @@ pub fn preview_plugin(
     )
 }
 
-/// The install preview of the plugin `kind` whose files are `snapshot`, with the parts Not
-/// imported (its own and the `declares` of its catalog entry) and the members that only partly
-/// work on their own.
 fn plugin_preview(
     runtime: &LibraryRuntime,
     kind: UpstreamSourceKind,
@@ -773,12 +692,6 @@ fn plugin_preview(
 pub(crate) struct Catalogs(HashMap<(ProposedSource, bool), Result<Marketplace, SourceError>>);
 
 impl Catalogs {
-    /// The catalog at the marketplace root `source`, read for the first plugin of it this pass
-    /// asks about ([`read_marketplace`]).
-    ///
-    /// # Errors
-    ///
-    /// Returns why the catalog could not be read, as its first read failed.
     pub(crate) fn read(
         &mut self,
         git: &GitSources,
@@ -793,15 +706,6 @@ impl Catalogs {
     }
 }
 
-/// The plugin source `stored` as its catalog defines it now: the catalog read again (once a
-/// pass, through `catalogs`) and the plugin's entry resolved, within the plugin's own repository
-/// (fetched by the URL the source already uses, so its cache stays the one the Library
-/// references).
-///
-/// # Errors
-///
-/// Returns [`SourceError::Moved`], before anything is fetched from there, when the catalog
-/// moved the plugin to another repository or host; or why the catalog could not be read.
 fn current_plugin(
     git: &GitSources,
     stored: &UpstreamSourceKind,
@@ -838,11 +742,6 @@ fn current_plugin(
 /// It is the ordinary install preview of every member folder into `project_id` (user scope when
 /// `None`), listing that scope's Targets and the Project's name. Shared by git sources and
 /// Kitling picks.
-///
-/// # Errors
-///
-/// Returns the Library's failure, or that the Project is not registered or not trusted
-/// (`engine::install_preview::PROJECT_UNTRUSTED`).
 pub fn preview_install(
     runtime: &LibraryRuntime,
     kind: &UpstreamSourceKind,
@@ -892,23 +791,12 @@ pub fn install_from_upstream(
     }
 }
 
-/// Every source with its members and last update check, read page by page.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn source_statuses(
     runtime: &LibraryRuntime,
 ) -> Result<Vec<UpstreamSourceStatus>, CommandFailure> {
     statuses_in_pages(runtime, engine::upstream::MAX_UPSTREAM_SOURCE_PAGE)
 }
 
-/// Every Skill of the Library by name, whatever it came from: what Discover matches its entries
-/// against. Only the app asks.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn library_skills(
     runtime: &LibraryRuntime,
 ) -> Result<Vec<engine::upstream::LibrarySkill>, CommandFailure> {
@@ -942,11 +830,6 @@ pub(crate) fn statuses_in_pages(
     }
 }
 
-/// One source's status, by id.
-///
-/// # Errors
-///
-/// Returns the Library's failure (not found for an unknown id).
 pub fn source_status(
     runtime: &LibraryRuntime,
     source_id: &UpstreamSourceId,
@@ -962,12 +845,6 @@ pub fn source_status(
     }
 }
 
-/// Writes one machine-local update check row as the app: an ordinary serialized write that is
-/// not authority, so it publishes no revision and wakes no reconciliation.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn record_update_check(
     runtime: &LibraryRuntime,
     source_id: &UpstreamSourceId,
@@ -991,6 +868,7 @@ pub fn record_update_check(
 ///
 /// At most one per source per day, and it returns the ones recorded: a notification is shown
 /// only once it is recorded, so two passes in one day never notify twice.
+#[cfg(test)]
 #[must_use]
 pub fn record_notifications(
     runtime: &LibraryRuntime,
@@ -1014,9 +892,6 @@ pub fn record_notifications(
         .collect()
 }
 
-/// The kind and sanitised message of a failed check of a source of `source_kind`. Over ssh the
-/// server's text can steer git's own lines, so only the kind's summary is kept. A plugin moved
-/// to another repository keeps that repository's identity as its message.
 #[must_use]
 fn check_failure(error: &SourceError, source_kind: &UpstreamSourceKind) -> UpdateCheckFailure {
     let kind = match error.kind() {
@@ -1034,8 +909,6 @@ fn check_failure(error: &SourceError, source_kind: &UpstreamSourceKind) -> Updat
     }
 }
 
-/// The text of `error` for a source of `kind`: the typed, sanitised message, or over ssh (the
-/// source, or a plugin's catalog or location) only the kind's summary.
 #[must_use]
 pub fn failure_text(error: &SourceError, kind: &UpstreamSourceKind) -> String {
     let over_ssh = match kind {
@@ -1052,13 +925,6 @@ pub fn failure_text(error: &SourceError, kind: &UpstreamSourceKind) -> String {
     }
 }
 
-/// The newest pin a source offers, the members it changes and the new members it holds, without
-/// recording anything: a git fetch of its reference (for a plugin, from where its catalog says
-/// it is now), or the current catalog's pin for a pick. `None` when nothing is newer and no new
-/// member waits, and for git when no member's files would change and none is new (a README at
-/// the repository root or a folder outside every member moved the commit, not the skills). New
-/// members found at the source's own pin (an update applied without them) are offered at that
-/// pin.
 fn newest_pin(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,
@@ -1195,11 +1061,6 @@ fn planned_changes(
 
 /// Checks one source for an update and records the result machine-locally. Never applies
 /// anything: the app applies an offered update ([`apply_offered_updates`]).
-///
-/// # Errors
-///
-/// Returns the Library's failure to record; a failed check is recorded and returned as
-/// `Ok(Err(..))`.
 pub fn check_source(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,
@@ -1217,7 +1078,6 @@ pub fn check_source(
     )
 }
 
-/// [`check_source`] in a pass that reads each marketplace's catalog once, through `catalogs`.
 fn check_one(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,
@@ -1257,12 +1117,6 @@ fn check_one(
     Ok(outcome.map(|found| found.map(|found| found.pin)))
 }
 
-/// Runs every due check, one at a time, and returns the sources as they stand after. A
-/// cancelled pass stops between checks.
-///
-/// # Errors
-///
-/// Returns the Library's failure to read or record.
 pub fn check_due(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,
@@ -1279,10 +1133,6 @@ pub fn check_due(
 ///
 /// The pass reads each marketplace's catalog once, however many of its plugins it checks. A
 /// cancelled pass stops between checks.
-///
-/// # Errors
-///
-/// Returns the Library's failure to read or record.
 pub fn check_where(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,
@@ -1302,8 +1152,6 @@ pub fn check_where(
     source_statuses(runtime)
 }
 
-/// An update read for review: the kind it was read as (another folder for Change source
-/// folder), the incoming files, and the plan of every member against them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdateRead {
     pub kind: UpstreamSourceKind,
@@ -1339,10 +1187,6 @@ fn plan_update(
 ///
 /// A git update is read from the cache when it holds the commit (so it works offline), a pick's
 /// from its archive; either way the files must reproduce the offered digest.
-///
-/// # Errors
-///
-/// Returns why the update could not be read.
 pub fn read_update(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,
@@ -1386,13 +1230,6 @@ pub fn read_update(
     plan_update(runtime, status, kind, snapshot)
 }
 
-/// Change source folder: fetches the same repository and reference at `path` and plans it
-/// against every member, as an ordinary update.
-///
-/// # Errors
-///
-/// Returns why the folder could not be read, or [`SourceError::Unsupported`] for a source that
-/// is not a git source.
 pub fn read_new_folder(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -1418,10 +1255,6 @@ pub fn read_new_folder(
 /// Reads `path` and answers it as Kitling applies an update
 /// (`engine::source_review::folder_move_answers`), so nothing is approved and a member with the
 /// user's own edits keeps its copy. It is bound to the pin the plan was read against.
-///
-/// # Errors
-///
-/// Returns why the folder could not be read or a member's files cannot be installed.
 pub fn prepare_new_folder(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -1439,11 +1272,6 @@ pub fn prepare_new_folder(
 /// Every skill folder for a source of one skill, or every folder holding skill folders for a
 /// source of several; never the current folder. Lists tree names at the same reference and
 /// reads no file, so a large repository still lists.
-///
-/// # Errors
-///
-/// Returns why the repository could not be listed, or [`SourceError::Unsupported`] for a
-/// source that is not a git source.
 pub fn folder_candidates(
     git: &GitSources,
     status: &UpstreamSourceStatus,
@@ -1491,10 +1319,6 @@ pub fn folder_candidates(
 ///
 /// It is bound to the read files, the pin the plan was read against, and the kind it was read
 /// as. `members` carry the answers (`engine::source_review::update_answers`).
-///
-/// # Errors
-///
-/// Returns why a member's incoming files cannot be installed.
 pub fn resolve_update(
     read: &UpdateRead,
     members: Vec<UpstreamMemberResolution>,
@@ -1517,12 +1341,8 @@ pub fn resolve_update(
     })
 }
 
-/// An offered update made ready to apply for the user.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UpdateApply {
-    /// The `ResolveUpstream` to submit as the app, bound to the pin the update was read
-    /// against. `leaves_waiting` says a new or changed permission field on a path the user
-    /// approved arrives left out and waits in Approvals.
     Ready {
         mutation: Box<LibraryMutation>,
         leaves_waiting: bool,
@@ -1542,10 +1362,6 @@ pub enum UpdateApply {
 /// Building the resolve grants nothing: `ResolveUpstream` is accepted only from the app actor
 /// (`engine::commands`' `granted_by_user`), so the daily pass and Update submit it
 /// as the app acting on the user's setting or click, and no agent or command-line caller can.
-///
-/// # Errors
-///
-/// Returns why the update could not be read or a member's files cannot be installed.
 pub fn prepare_update(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,
@@ -1566,22 +1382,15 @@ pub fn prepare_update(
     }))
 }
 
-/// What applying one source's offered update did.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UpdateOutcome {
-    /// Applied; `leaves_waiting` says a permission field now waits on a Resource. A member the
-    /// user edited or paused kept its copy, and the update waits on it. `updated` lists the
-    /// members whose content changed, so the app can say so and offer Undo.
     Applied {
         leaves_waiting: bool,
         updated: Vec<UpdatedMember>,
     },
-    /// Nothing applied: the update could not be read or resolved. It stays offered.
     Failed(String),
 }
 
-/// A member an applied update changed: the version it had just before, read when the update
-/// applied, so Undo puts back exactly that one even if the skill changes again later.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdatedMember {
     pub resource_id: ResourceId,
@@ -1615,10 +1424,6 @@ fn head_revision(runtime: &LibraryRuntime, resource_id: &ResourceId) -> Option<R
 /// One source at a time, through `submit` (the app's write path, as the app). A member the
 /// user edited or paused keeps its copy and never holds up the rest of its source. A cancelled
 /// pass stops between sources.
-///
-/// # Errors
-///
-/// Returns the Library's failure to read the sources.
 pub fn apply_offered_updates(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,
@@ -1680,13 +1485,9 @@ pub fn apply_offered_updates(
     Ok(outcomes)
 }
 
-/// Why the user is told about a source after a pass.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UpdateNotice {
-    /// An update waits for Update (Update automatically is off, or it did not apply), or waits
-    /// on a member the user edited.
     Available,
-    /// An update applied and a changed permission field waits on the Resource.
     NeedsApproval,
 }
 
@@ -1694,10 +1495,6 @@ pub enum UpdateNotice {
 ///
 /// At most one per source per day; returns the ones recorded, with why. An update that applied
 /// with nothing waiting is not told about; nor is a paused source.
-///
-/// # Errors
-///
-/// Returns the Library's failure to read the sources.
 pub fn record_update_notifications(
     runtime: &LibraryRuntime,
     outcomes: &[(UpstreamSourceId, UpdateOutcome)],
@@ -1747,8 +1544,6 @@ pub fn record_update_notifications(
     Ok(notices)
 }
 
-/// The git URLs the sources of a Library fetch from (a plugin's catalog and its own
-/// repository), read page by page with `read`.
 fn git_urls(
     read: impl Fn(UpstreamQuery) -> Result<UpstreamAnswer, CommandFailure>,
 ) -> Result<Vec<String>, CommandFailure> {
@@ -1781,12 +1576,6 @@ fn git_urls(
     }
 }
 
-/// Records the git URLs the Library of `runtime` references and collects the git cache.
-/// Starts no `git`; runs whatever the daily switch says.
-///
-/// # Errors
-///
-/// Returns why the sources could not be read or the cache collected.
 pub fn collect_cache(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -1796,12 +1585,6 @@ pub fn collect_cache(
     Ok(git.collect(&runtime.location().root, &urls, caller)?)
 }
 
-/// Collects the git cache after a preview fetched `url`, unless this Library already references
-/// `url`: then the preview added nothing collectable, and the fetch slot is not taken again.
-///
-/// # Errors
-///
-/// Returns why the sources could not be read or the cache collected.
 pub fn collect_after_preview(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -1815,24 +1598,16 @@ pub fn collect_after_preview(
     Ok(git.collect(&runtime.location().root, &urls, caller)?)
 }
 
-/// Rewrites a Library's `referenced/` file after its sources change, so collection by any
-/// Library on this machine keeps what it just added. Every runtime has one; it does nothing
-/// until a [`GitSources`] is tracked.
 #[derive(Debug, Default)]
 pub(crate) struct SourceReferences {
     git: Mutex<Option<Arc<GitSources>>>,
 }
 
 impl SourceReferences {
-    /// Records references in `git`'s cache from now on.
     pub(crate) fn track(&self, git: Arc<GitSources>) {
         *self.git.lock().unwrap_or_else(PoisonError::into_inner) = Some(git);
     }
 
-    /// After `outcome` commits: one whose effects may change the git URLs the Library references
-    /// (`rewrite_source_references`: an install, resolve, Stop updates, a removed source, or a
-    /// deleted Resource, which leaves its source) rewrites the file. Failures are logged;
-    /// collection rewrites it again.
     pub(crate) fn after_commit(
         &self,
         coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
@@ -1846,8 +1621,6 @@ impl SourceReferences {
         self.rewrite(coordinator, library_root);
     }
 
-    /// Rewrites the file from the Library's sources now: after a commit that may change them
-    /// ([`Self::after_commit`]), or a run that brought in harness plugins. Failures are logged.
     pub(crate) fn rewrite(
         &self,
         coordinator: &LibraryCoordinator<SqliteLibraryBackend>,

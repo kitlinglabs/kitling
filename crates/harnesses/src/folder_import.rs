@@ -18,7 +18,6 @@ use domain::{
 };
 use std::path::Path;
 
-/// Licence files looked for at the folder's root, in order.
 const LICENCE_FILES: [&str; 6] = [
     "LICENSE",
     "LICENSE.md",
@@ -27,15 +26,12 @@ const LICENCE_FILES: [&str; 6] = [
     "LICENCE.md",
     "COPYING",
 ];
-/// Longest licence line kept.
 const MAX_LICENCE_CHARS: usize = 120;
 
-/// A skill folder as read for import.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FolderBundle {
     pub kind: ResourceKind,
     pub format: RepresentationFormat,
-    /// The folder's name, used when the frontmatter names nothing.
     pub folder_name: String,
     pub name: String,
     /// Verbatim from the frontmatter: untrusted text.
@@ -43,12 +39,8 @@ pub struct FolderBundle {
     pub invocation_policy: InvocationPolicy,
     pub entrypoint_path: String,
     pub files: Vec<DiscoveryFile>,
-    /// Entries left out: links, special files, and version-control folders.
     pub skipped: Vec<SkippedEntry>,
-    /// The bundle digest of `files`; an install binds to it.
     pub digest: BundleDigest,
-    /// The licence the folder names (frontmatter `license`, else the first line of a licence
-    /// file), or `None` for no licence.
     pub licence: Option<String>,
 }
 
@@ -69,11 +61,6 @@ pub enum FolderImportError {
     Harness(#[from] crate::error::HarnessError),
 }
 
-/// Reads the skill folder at `path` for import.
-///
-/// # Errors
-///
-/// Returns a typed error for anything but a readable skill folder within the bundle limits.
 pub fn read_folder(path: &Path) -> Result<FolderBundle, FolderImportError> {
     let (files, skipped) = read_checked_folder(path)?;
     let folder_name = path
@@ -90,10 +77,6 @@ pub fn read_folder(path: &Path) -> Result<FolderBundle, FolderImportError> {
 /// (version-control folders, links, and special files) are returned beside the files. The
 /// markers a harness keeps at the folder's root (`.in_use/`, `.orphaned_at`) are not the
 /// plugin's and are left out of both.
-///
-/// # Errors
-///
-/// Returns a typed error for anything but a readable folder within the bundle limits.
 pub fn read_plugin_folder(
     path: &Path,
 ) -> Result<(Vec<domain::upstream::UpstreamFile>, Vec<SkippedEntry>), FolderImportError> {
@@ -120,17 +103,13 @@ pub fn read_plugin_folder(
     Ok((files, skipped))
 }
 
-/// A harness's installed copy of a plugin ([`read_installed_plugin`]).
 #[derive(Debug)]
 pub struct InstalledPluginCopy {
     pub files: Vec<domain::upstream::UpstreamFile>,
-    /// The entries left out ([`read_plugin_folder`]).
     pub skipped: Vec<SkippedEntry>,
-    /// Its skills, agents, and commands, and the parts Not imported.
     pub contents: crate::marketplace::plugin::PluginContents,
 }
 
-/// Why a plugin's installed copy could not be read as a source.
 #[derive(Debug, thiserror::Error)]
 pub enum InstalledPluginError {
     #[error("its installed copy could not be read: {0}")]
@@ -146,11 +125,6 @@ pub enum InstalledPluginError {
 /// Its files are read as a marketplace plugin's ([`read_plugin_folder`]), and its members found
 /// by the marketplace plugin layout rule (`definition` is its catalog entry's, for a plugin the
 /// catalog defines). Reads nothing else.
-///
-/// # Errors
-///
-/// Returns why the copy could not be read, a manifest that could not be read, or a plugin with
-/// no member.
 pub fn read_installed_plugin(
     folder: &Path,
     definition: Option<&str>,
@@ -167,12 +141,6 @@ pub fn read_installed_plugin(
     })
 }
 
-/// Reads a harness copy to keep as a version: a skill folder, or one file (an agent, a command,
-/// or a Markdown skill), through the same entry checks as a skill folder.
-///
-/// # Errors
-///
-/// Returns a typed error for anything but a readable folder or file within the bundle limits.
 pub fn read_copy(path: &Path) -> Result<Vec<DiscoveryFile>, FolderImportError> {
     let (files, _) = read_checked_entries(path)?;
     if files.is_empty() {
@@ -181,8 +149,6 @@ pub fn read_copy(path: &Path) -> Result<Vec<DiscoveryFile>, FolderImportError> {
     Ok(files)
 }
 
-/// The files of the folder at `path` that pass the entry checks, and the entries left out; an
-/// oversized file refuses the whole folder.
 fn read_checked_folder(
     path: &Path,
 ) -> Result<(Vec<DiscoveryFile>, Vec<SkippedEntry>), FolderImportError> {
@@ -197,8 +163,6 @@ fn read_checked_folder(
     read_checked_entries(path)
 }
 
-/// The files at `path` (a folder or one file) that pass the entry checks, and the entries left
-/// out; an oversized file refuses the whole read.
 fn read_checked_entries(
     path: &Path,
 ) -> Result<(Vec<DiscoveryFile>, Vec<SkippedEntry>), FolderImportError> {
@@ -230,11 +194,6 @@ fn read_checked_entries(
 /// It goes through the same entry checks and frontmatter rules as a folder on disk: a skill
 /// folder (`folder_name` names it when its frontmatter names nothing), or a plugin's agent or
 /// command (one Markdown file, `files` holding just it) as a Claude Code agent or command.
-///
-/// # Errors
-///
-/// Returns a typed error for anything but a skill folder, or one readable Markdown file, within
-/// the bundle limits.
 pub fn read_upstream(
     kind: ResourceKind,
     folder_name: &str,
@@ -251,7 +210,6 @@ pub fn read_upstream(
     file_bundle(kind, format, read, skipped)
 }
 
-/// One agent or command file, read as `format`.
 fn file_bundle(
     kind: ResourceKind,
     format: RepresentationFormat,
@@ -299,8 +257,6 @@ fn file_bundle(
     })
 }
 
-/// Upstream files through the entry checks, as a tree walk would admit them: the files read and
-/// the entries left out.
 fn checked_upstream_files(
     files: &[domain::upstream::UpstreamFile],
 ) -> Result<(Vec<DiscoveryFile>, Vec<SkippedEntry>), FolderImportError> {
@@ -384,7 +340,6 @@ fn checked_upstream_files(
     Ok((read, checks.skipped().to_vec()))
 }
 
-/// The skill a set of checked files holds: its entrypoint, frontmatter, digest, and licence.
 pub(crate) fn skill_bundle(
     folder_name: String,
     files: Vec<DiscoveryFile>,

@@ -36,8 +36,6 @@ pub(super) fn mark_known<'a>(
     Ok(())
 }
 
-/// Adds `members` to `source_id`, which must still be at `expected`, inside the publication
-/// transaction: their rows, and their folders known.
 pub(super) fn join(
     transaction: &Transaction<'_>,
     source_id: &str,
@@ -72,8 +70,6 @@ pub(super) fn join(
     .map_err(|source| sqlite_error("record known members", source))
 }
 
-/// Replaces the new members a check found for `source_id` with `paths`, leaving out the known
-/// ones and those already members.
 pub(super) fn write_found(
     transaction: &Transaction<'_>,
     source_id: &str,
@@ -97,13 +93,12 @@ pub(super) fn write_found(
     Ok(())
 }
 
-/// The new members the last check of `source_id` found that are still unanswered, in path order.
 pub(super) fn offered(
     connection: &Connection,
     source_id: &str,
 ) -> Result<Vec<Option<UpstreamPath>>, LibraryError> {
     let mut statement = connection
-        .prepare(
+        .prepare_cached(
             "SELECT n.upstream_path FROM upstream_check_new_members n
              WHERE n.source_id = ?1
                AND NOT EXISTS (SELECT 1 FROM upstream_known_members k
@@ -125,10 +120,6 @@ pub(super) fn offered(
 impl LibraryStore {
     /// Marks the member folders `paths` of `source_id` known (an install's members, installed
     /// or skipped), so they are never offered as new. A source removed since is left alone.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn record_known_members(
         &self,
         source_id: &str,
@@ -154,18 +145,13 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("record known members", source))
     }
 
-    /// The member folders of `source_id` this machine has answered.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or decoding error.
     pub fn known_members(
         &self,
         source_id: &str,
     ) -> Result<BTreeSet<Option<UpstreamPath>>, LibraryError> {
         let mut statement = self
             .connection
-            .prepare("SELECT upstream_path FROM upstream_known_members WHERE source_id = ?1")
+            .prepare_cached("SELECT upstream_path FROM upstream_known_members WHERE source_id = ?1")
             .map_err(|source| sqlite_error("read known members", source))?;
         let paths = statement
             .query_map(params![source_id], |row| row.get::<_, String>(0))

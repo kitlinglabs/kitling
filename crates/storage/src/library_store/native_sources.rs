@@ -6,10 +6,6 @@ use super::sqlite_error;
 use crate::LibraryError;
 use rusqlite::{Connection, OptionalExtension as _};
 
-/// Refuses a publication in which two Resources track the same native source.
-///
-/// The table's key is per Resource so a source can move between Resources in one publication
-/// in either write order; Library-wide uniqueness is checked here, once every Resource is written.
 pub(super) fn refuse_shared_sources(connection: &Connection) -> Result<(), LibraryError> {
     let shared = connection
         .prepare_cached("SELECT id FROM native_sources GROUP BY id HAVING COUNT(*) > 1 LIMIT 1")

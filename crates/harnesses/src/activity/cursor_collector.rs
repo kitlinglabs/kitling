@@ -36,8 +36,6 @@ struct CursorMessage<'a> {
     content: CursorContent<'a>,
 }
 
-/// Message content: an array of blocks, or anything else (a plain string), which holds no tool
-/// call.
 #[derive(Debug, Default, Deserialize)]
 #[serde(untagged)]
 enum CursorContent<'a> {
@@ -58,8 +56,6 @@ struct CursorBlock<'a> {
     input: CursorToolInput<'a>,
 }
 
-/// A tool call's input: an object, or anything else (some tools take a bare string), which
-/// names no path.
 #[derive(Debug, Default, Deserialize)]
 #[serde(untagged)]
 enum CursorToolInput<'a> {
@@ -76,7 +72,6 @@ enum CursorToolInput<'a> {
 pub(super) struct CursorTranscriptCollector<'scan, 'resources> {
     pub(super) transcript_relative_path: &'scan str,
     pub(super) path_matcher: &'scan ActivityPathMatcher<'resources>,
-    /// The date every record of the transcript carries ([`transcript_date_ms`]).
     pub(super) dated_ms: i64,
     pub(super) sink: EventSink<'scan>,
     pub(super) session: SessionStart,
@@ -137,25 +132,18 @@ impl<'scan> RecordInterpreter<'scan> for CursorTranscriptCollector<'scan, '_> {
     }
 }
 
-/// The date a Cursor transcript's records carry: the file's creation time, else its last
-/// modification; `None` when neither is readable or both precede the epoch.
 pub(super) fn transcript_date_ms(metadata: &std::fs::Metadata) -> Option<i64> {
     let time = metadata.created().or_else(|_| metadata.modified()).ok()?;
     let since_epoch = time.duration_since(std::time::UNIX_EPOCH).ok()?;
     i64::try_from(since_epoch.as_millis()).ok()
 }
 
-/// Folder below a project that holds its agent transcripts.
 pub(super) const AGENT_TRANSCRIPTS: &str = "agent-transcripts";
 
-/// Whether `relative_path` is a Cursor agent transcript: a session
-/// (`<project>/agent-transcripts/<id>/<id>.jsonl`) or one of its subagents'
-/// (`<project>/agent-transcripts/<id>/subagents/<agent>.jsonl`).
 pub(super) fn is_cursor_transcript(relative_path: &str) -> bool {
     is_cursor_session(relative_path) || is_cursor_subagent(relative_path)
 }
 
-/// Whether `relative_path` is a top-level Cursor session transcript.
 pub(super) fn is_cursor_session(relative_path: &str) -> bool {
     let parts = components(relative_path);
     matches!(
@@ -175,8 +163,6 @@ fn is_cursor_subagent(relative_path: &str) -> bool {
     )
 }
 
-/// The path's parts; empty when any part is not a plain name (`..`, a root), so such a path
-/// matches no layout.
 fn components(relative_path: &str) -> Vec<&str> {
     Path::new(relative_path)
         .components()

@@ -17,13 +17,8 @@ pub fn install(cx: &mut App) {
     cx.on_system_notification_undeliverable(show_in_window);
 }
 
-/// Identifies a toast by its notification's tag, so a newer one replaces it as in Notification
-/// Center.
 struct NotificationToast;
 
-/// The toast for an undeliverable `notification`, with its title and body. A click on it, or on
-/// its one action button, is routed as Notification Center's would be. With no window open it
-/// is dropped.
 fn show_in_window(notification: SystemNotification, cx: &mut App) {
     let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
         tracing::info!(tag = %notification.tag, "notification dropped: no Kitling window open");

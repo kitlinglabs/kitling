@@ -1,6 +1,6 @@
 //! Open Harness identities.
 //!
-//! [`HarnessId`] names the five built-in Harnesses plus any other Harness by a validated
+//! [`HarnessId`] names each built-in Harness plus any other Harness by a validated
 //! [`HarnessKey`]. The wire form is always the plain lowercase string used since the first
 //! portable package (`"claude-code"`, `"codex"`, ...), so a package or sync payload written by a
 //! newer client that knows more Harnesses still decodes on an older client: the unknown id
@@ -18,14 +18,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::errors::ValidationError;
 
-/// Longest accepted Harness key, in bytes.
 pub const MAX_HARNESS_KEY_BYTES: usize = 64;
 /// Most distinct non-built-in Harness keys one process will intern.
 ///
 /// Keys are interned so [`HarnessId`] stays `Copy`; the bound keeps a hostile payload from
 /// growing the interner without limit.
 pub const MAX_INTERNED_HARNESS_KEYS: usize = 1024;
-/// Namespace reserved for user-defined Harness specs.
 pub const CUSTOM_HARNESS_PREFIX: &str = "custom:";
 
 /// A validated, interned identity for a Harness that is not built in.
@@ -36,17 +34,11 @@ pub const CUSTOM_HARNESS_PREFIX: &str = "custom:";
 pub struct HarnessKey(&'static str);
 
 impl HarnessKey {
-    /// Validates and interns a key.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for a malformed key or when the process interner is full.
     pub fn new(value: &str) -> Result<Self, ValidationError> {
         validate_key(value)?;
         intern(value).map(Self)
     }
 
-    /// Returns the key's wire form.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         self.0
@@ -59,7 +51,6 @@ impl fmt::Debug for HarnessKey {
     }
 }
 
-/// The identity of one native Harness.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum HarnessId {
     ClaudeCode,
@@ -68,23 +59,15 @@ pub enum HarnessId {
     OpenCode,
     DeepSeek,
     Pi,
-    /// Gemini CLI: skills only.
     Gemini,
-    /// GitHub Copilot (CLI and the VS Code agent): skills only.
     Copilot,
-    /// Cline: skills only.
     Cline,
-    /// Kiro: skills only.
     Kiro,
-    /// Amp: skills only.
     Amp,
-    /// A Harness this build does not ship: a user-defined spec or a newer client's built-in.
     Custom(HarnessKey),
 }
 
 impl HarnessId {
-    /// Every built-in Harness in stable presentation order: the full ones, then the
-    /// skills-only ones ([`Self::is_skills_only`]).
     pub const BUILT_IN: [Self; 11] = [
         Self::ClaudeCode,
         Self::Codex,
@@ -99,7 +82,6 @@ impl HarnessId {
         Self::Amp,
     ];
 
-    /// Returns the stable wire value.
     #[must_use]
     pub const fn wire_value(self) -> &'static str {
         match self {
@@ -118,7 +100,6 @@ impl HarnessId {
         }
     }
 
-    /// Returns the built-in Harness with a wire value, if any.
     #[must_use]
     pub fn built_in(value: &str) -> Option<Self> {
         Self::BUILT_IN
@@ -126,20 +107,10 @@ impl HarnessId {
             .find(|harness| harness.wire_value() == value)
     }
 
-    /// Parses any wire value: a built-in id, or a valid key for any other Harness.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the value is not a valid Harness key.
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         Self::built_in(value).map_or_else(|| HarnessKey::new(value).map(Self::Custom), Ok)
     }
 
-    /// Parses the id of a user-defined Harness spec, which must use the `custom:` namespace.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the id is malformed or outside the `custom:` namespace.
     pub fn user_defined(value: &str) -> Result<Self, ValidationError> {
         if !value.starts_with(CUSTOM_HARNESS_PREFIX) || value.len() == CUSTOM_HARNESS_PREFIX.len() {
             return Err(ValidationError::new(
@@ -150,7 +121,6 @@ impl HarnessId {
         HarnessKey::new(value).map(Self::Custom)
     }
 
-    /// Returns whether this build ships the Harness.
     #[must_use]
     pub const fn is_built_in(self) -> bool {
         !matches!(self, Self::Custom(_))
@@ -217,7 +187,6 @@ thread_local! {
     static LOOKUP_ONLY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Restores the previous lookup-only state, including when the decode panics.
 struct LookupOnlyScope(bool);
 
 impl Drop for LookupOnlyScope {
@@ -330,7 +299,6 @@ mod tests {
         Ok(())
     }
 
-    /// The skills-only built-ins come last, and only they wait for Turn on.
     #[test]
     fn skills_only_built_ins_follow_the_full_ones() -> Result<(), ValidationError> {
         assert_eq!(HarnessId::parse("pi")?, HarnessId::Pi);

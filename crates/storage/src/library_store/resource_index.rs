@@ -24,6 +24,7 @@ use engine::read_models::{ListedHead, ResourceListEntry};
 use rusqlite::{Connection, Row, ToSql, params};
 use serde_json::from_str;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 pub(super) fn read(
     store: &mut LibraryStore,
@@ -33,29 +34,20 @@ pub(super) fn read(
     query.execute(store)
 }
 
-/// Upper bound on distinct filter combinations remembered per read-model generation.
 const MAX_CACHED_FILTERS: usize = 64;
-/// The real path of a Resource's first native source, present ones first.
 const ORIGIN_PATH_SQL: &str = "(SELECT origin.real_path FROM native_sources AS origin
       WHERE origin.resource_id = resource.id
       ORDER BY origin.status = 'missing', origin.real_path
       LIMIT 1)";
-/// The harness whose edit to Kitling's copy the current version took in, if it did.
 const EDITED_IN_SQL: &str = "CASE WHEN json_extract(listed_revision.origin_json, '$.kind')
           = 'edited-in-harness'
       THEN json_extract(listed_revision.origin_json, '$.harness') END";
 
-/// In-process page state remembered for one read-model generation.
-///
-/// Totals and kind counts depend only on the filter, so repeated page requests with the same
-/// filter reuse them. The name-sorted page also remembers the last key it returned so the next
-/// contiguous offset seeks the name index instead of skipping `OFFSET` rows. Everything is
-/// discarded as soon as any connection commits a change (`data_version`) or this connection
-/// writes (`total_changes`).
 #[derive(Debug, Default)]
 pub(super) struct PageCache {
     generation: Option<(i64, i64)>,
-    counts: HashMap<FilterKey, FilterCounts>,
+    counts: HashMap<FilterKey, [usize; 4]>,
+    harness_counts: HashMap<HarnessCountsKey, Vec<(HarnessId, usize)>>,
     name_cursors: HashMap<FilterKey, NameCursor>,
 }
 
@@ -64,9 +56,17 @@ impl PageCache {
         if self.generation != Some(generation) {
             self.generation = Some(generation);
             self.counts.clear();
+            self.harness_counts.clear();
             self.name_cursors.clear();
         }
     }
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct HarnessCountsKey {
+    exclude_global_instructions: bool,
+    project_id: Option<String>,
+    project_lens: ProjectLens,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -84,8 +84,11 @@ struct FilterKey {
     project_lens: ProjectLens,
 }
 
-/// Counts that depend only on the filters, cached across pages of one query.
-type FilterCounts = (i64, [usize; 4], Vec<(HarnessId, usize)>);
+struct PageCounts {
+    total_count: usize,
+    kind_counts: [usize; 4],
+    harness_counts: Vec<(HarnessId, usize)>,
+}
 
 #[derive(Clone, Debug)]
 struct NameCursor {
@@ -102,10 +105,6 @@ fn read_generation(store: &LibraryStore) -> Result<(i64, i64), LibraryError> {
         .map_err(|source| sqlite_error("read library read-model generation", source))
 }
 
-/// Storage-specific values derived from the public engine request.
-///
-/// Keeping this as a value object prevents the SQL layer from growing another positional
-/// argument list as local-only lenses are added to [`ResourcePageRequest`].
 struct ResourcePageQuery<'a> {
     request: &'a ResourcePageRequest,
     search_query: Option<String>,
@@ -116,9 +115,7 @@ struct ResourcePageQuery<'a> {
     exclude_global_instructions: bool,
     activity_now_ms: i64,
     activity_cutoff: Option<i64>,
-    /// The tag the Tag filter binds, when it names one (not Untagged).
     tag_value: Option<String>,
-    /// The source the Source filter binds, after the tag.
     source_value: Option<String>,
 }
 
@@ -160,14 +157,10 @@ impl<'a> ResourcePageQuery<'a> {
         }
     }
 
-    /// The parameter binding the Tag filter's tag in a query that binds `bound` others before it,
-    /// when the filter names a tag.
     fn tag_parameter(&self, bound: usize) -> Option<String> {
         self.tag_value.as_ref().map(|_| format!("?{}", bound + 1))
     }
 
-    /// The parameter binding the Source filter's source in a query that binds `bound` others
-    /// before the Tag filter's, when the filter names a source: it follows the tag.
     fn source_parameter(&self, bound: usize) -> Option<String> {
         let after = bound + usize::from(self.tag_value.is_some());
         self.source_value
@@ -175,7 +168,6 @@ impl<'a> ResourcePageQuery<'a> {
             .map(|_| format!("?{}", after + 1))
     }
 
-    /// Binds the Tag and Source filters' values after `values`, in their parameters' order.
     fn push_filter_values<'v>(&'v self, values: &mut Vec<&'v dyn ToSql>) {
         if self.tag_value.is_some() {
             values.push(&self.tag_value);
@@ -185,7 +177,6 @@ impl<'a> ResourcePageQuery<'a> {
         }
     }
 
-    /// The Tag filter for a query whose tag parameter is `parameter`.
     fn tag_filter<'p>(&self, parameter: Option<&'p str>) -> Option<TagFilterSql<'p>> {
         match self.request.tag {
             Some(ResourceTagFilter::Untagged) => Some(TagFilterSql::Untagged),
@@ -215,21 +206,11 @@ impl<'a> ResourcePageQuery<'a> {
         let generation = read_generation(store)?;
         store.page_cache.observe(generation);
         let key = self.filter_key();
-        let (total_count, kind_counts, harness_counts) =
-            if let Some(counts) = store.page_cache.counts.get(&key) {
-                counts.clone()
-            } else {
-                let counts = (
-                    self.total_count(store)?,
-                    self.kind_counts(store)?,
-                    self.harness_counts(store)?,
-                );
-                if store.page_cache.counts.len() >= MAX_CACHED_FILTERS {
-                    store.page_cache.counts.clear();
-                }
-                store.page_cache.counts.insert(key.clone(), counts.clone());
-                counts
-            };
+        let PageCounts {
+            total_count,
+            kind_counts,
+            harness_counts,
+        } = self.cached_counts(store, &key)?;
         let name_sort = self.request.sort == ResourceSort::Name;
         let seek = if name_sort && !self.ranks_by_relevance() && self.request.offset > 0 {
             store
@@ -261,12 +242,13 @@ impl<'a> ResourcePageQuery<'a> {
                 },
             );
         }
-        let resource_ids = entries
-            .iter()
-            .map(|entry| entry.id.to_string())
-            .collect::<Vec<_>>();
-        let mut availability =
-            resource_harness_availability(&store.connection, &resource_ids, self.project_id)?;
+        let resource_ids_json = resource_id_list(&entries)?;
+        let mut availability = resource_harness_availability(
+            &store.connection,
+            entries.len(),
+            &resource_ids_json,
+            self.project_id,
+        )?;
         let mut entries = entries;
         for entry in &mut entries {
             entry.available_harnesses = availability.remove(entry.id.as_str()).unwrap_or_default();
@@ -276,7 +258,8 @@ impl<'a> ResourcePageQuery<'a> {
         {
             let statuses = harness_resource_statuses(
                 &store.connection,
-                &resource_ids,
+                entries.len(),
+                &resource_ids_json,
                 harness,
                 self.project_id,
             )?;
@@ -290,16 +273,13 @@ impl<'a> ResourcePageQuery<'a> {
         }
 
         Ok(LibraryResourcePage {
-            total_count: usize_from_i64(total_count, "indexed resource count")?,
+            total_count,
             kind_counts,
             harness_counts,
             entries,
         })
     }
 
-    /// How many resources each built-in harness has in the current workspace scope, ignoring
-    /// the search, kind, and harness filters: which tools are in use Library-wide, so the
-    /// sidebar keeps its tools while searching and rows can mark Resources missing from one.
     fn harness_counts(
         &self,
         store: &LibraryStore,
@@ -326,13 +306,7 @@ impl<'a> ResourcePageQuery<'a> {
                 source: None,
             })
         );
-        let harnesses = serde_json::to_string(
-            &HarnessId::BUILT_IN
-                .iter()
-                .map(|harness| harness.wire_value())
-                .collect::<Vec<_>>(),
-        )
-        .map_err(|source| LibraryError::Invalid(format!("could not encode harnesses: {source}")))?;
+        let harnesses = built_in_harnesses_json()?;
         let mut statement = store
             .connection
             .prepare_cached(&sql)
@@ -359,45 +333,59 @@ impl<'a> ResourcePageQuery<'a> {
         Ok(counts)
     }
 
-    fn total_count(&self, store: &LibraryStore) -> Result<i64, LibraryError> {
-        let tag_parameter = self.tag_parameter(6);
-        let source_parameter = self.source_parameter(6);
-        let sql = format!(
-            "SELECT COUNT(*) FROM resources AS resource WHERE {}",
-            resource_filters(ResourceFilterSql {
-                resource_alias: "resource",
-                kind_all_parameter: "?1 = 1",
-                kind_parameter: "?2",
-                kind_operator: self.request.kind_operator,
-                search_parameter: "?3",
-                harness_parameter: "?4",
-                harness_operator: self.request.harness_operator,
-                exclude_global_parameter: "?5",
-                project_parameter: "?6",
-                project_lens: self.project_lens,
-                global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
-                only_off: self.request.only_off,
-                tag: self.tag_filter(tag_parameter.as_deref()),
-                source: source_parameter.as_deref(),
-            })
-        );
-        let mut statement = store
-            .connection
-            .prepare_cached(&sql)
-            .map_err(|source| sqlite_error("prepare count indexed resource page", source))?;
-        let kind_all = self.kind_wire.is_none();
-        let mut values: Vec<&dyn ToSql> = vec![
-            &kind_all,
-            &self.kind_wire,
-            &self.search_query,
-            &self.harness_wire,
-            &self.exclude_global_instructions,
-            &self.project_id,
-        ];
-        self.push_filter_values(&mut values);
-        statement
-            .query_row(values.as_slice(), |row| row.get::<_, i64>(0))
-            .map_err(|source| sqlite_error("count indexed resource page", source))
+    fn cached_counts(
+        &self,
+        store: &mut LibraryStore,
+        key: &FilterKey,
+    ) -> Result<PageCounts, LibraryError> {
+        let kind_counts = if let Some(&counts) = store.page_cache.counts.get(key) {
+            counts
+        } else {
+            let counts = self.kind_counts(store)?;
+            if store.page_cache.counts.len() >= MAX_CACHED_FILTERS {
+                store.page_cache.counts.clear();
+            }
+            store.page_cache.counts.insert(key.clone(), counts);
+            counts
+        };
+        let total_count = self.total_count_from_kinds(kind_counts);
+        let harness_key = HarnessCountsKey {
+            exclude_global_instructions: self.exclude_global_instructions,
+            project_id: self.project_id.map(str::to_owned),
+            project_lens: self.project_lens,
+        };
+        let harness_counts = if let Some(counts) = store.page_cache.harness_counts.get(&harness_key)
+        {
+            counts.clone()
+        } else {
+            let counts = self.harness_counts(store)?;
+            if store.page_cache.harness_counts.len() >= MAX_CACHED_FILTERS {
+                store.page_cache.harness_counts.clear();
+            }
+            store
+                .page_cache
+                .harness_counts
+                .insert(harness_key, counts.clone());
+            counts
+        };
+        Ok(PageCounts {
+            total_count,
+            kind_counts,
+            harness_counts,
+        })
+    }
+
+    fn total_count_from_kinds(&self, kind_counts: [usize; 4]) -> usize {
+        let sum: usize = kind_counts.iter().sum();
+        let Some(index) = self.kind_wire.and_then(resource_kind_index_wire) else {
+            return sum;
+        };
+        match self.request.kind_operator {
+            engine::queries::ResourceFilterOperator::Is => kind_counts[index],
+            engine::queries::ResourceFilterOperator::IsNot => {
+                sum.saturating_sub(kind_counts[index])
+            }
+        }
     }
 
     fn kind_counts(&self, store: &LibraryStore) -> Result<[usize; 4], LibraryError> {
@@ -496,9 +484,6 @@ impl<'a> ResourcePageQuery<'a> {
             .collect()
     }
 
-    /// How many parameters the page query binds before the Tag filter's: the eleven every
-    /// page binds, the name cursor's two in Name order, and the search text when it ranks by
-    /// relevance (`?14`).
     fn entries_parameter_count(&self) -> usize {
         let name_cursor = if self.request.sort == ResourceSort::Name {
             2
@@ -603,8 +588,6 @@ impl<'a> ResourcePageQuery<'a> {
         )
     }
 
-    /// The `filtered` and `selected` common table expressions for `filter`, and the page's
-    /// order. A Name page selects its rows (after the name cursor) before activity is joined.
     fn page_ctes(&self, filter: &str) -> (String, String, String) {
         let order_by = resource_sort_order(self.request.sort);
         let relevance = self.ranks_by_relevance();
@@ -659,7 +642,6 @@ impl<'a> ResourcePageQuery<'a> {
         (filtered, selected, order_by)
     }
 
-    /// A search in Name order lists the closest matches first; the other orders keep theirs.
     fn ranks_by_relevance(&self) -> bool {
         self.search_query.is_some() && self.request.sort == ResourceSort::Name
     }
@@ -678,15 +660,11 @@ struct ResourceFilterSql<'a> {
     project_parameter: &'a str,
     project_lens: ProjectLens,
     global_instruction_sql: &'a str,
-    /// Only Resources that are off (Turn off).
     only_off: bool,
-    /// Only one tag's Resources, or the untagged ones.
     tag: Option<TagFilterSql<'a>>,
-    /// The parameter binding the one upstream source whose members alone match.
     source: Option<&'a str>,
 }
 
-/// The Tag filter as SQL: the parameter binding the tag, or Untagged.
 #[derive(Clone, Copy)]
 enum TagFilterSql<'a> {
     Tag(&'a str),
@@ -822,11 +800,6 @@ fn resource_kind_index_wire(kind: &str) -> Option<usize> {
     }
 }
 
-/// Maps one page row straight to the engine read model.
-///
-/// Availability and harness-lens statuses are attached afterwards for the page's ids. The
-/// activity coverage status is left at its default: only the backend, which knows the usage
-/// observers, can decide it.
 #[allow(clippy::too_many_lines)]
 fn resource_list_entry_from_row(
     row: &Row<'_>,
@@ -947,10 +920,11 @@ type HarnessResourceStatuses = HashMap<String, (Option<SourceStatus>, Option<Ins
 
 fn resource_harness_availability(
     connection: &Connection,
-    resource_ids: &[String],
+    entry_count: usize,
+    resource_ids_json: &str,
     project_id: Option<&str>,
 ) -> Result<HashMap<String, Vec<HarnessId>>, LibraryError> {
-    if resource_ids.is_empty() {
+    if entry_count == 0 {
         return Ok(HashMap::new());
     }
     // The page's ids arrive as one JSON array so the statement text is fixed and cached; each
@@ -979,15 +953,12 @@ fn resource_harness_availability(
         )
         .map_err(|source| sqlite_error("prepare resource harness availability", source))?;
     let rows = statement
-        .query_map(
-            params![resource_id_list(resource_ids)?, project_id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                ))
-            },
-        )
+        .query_map(params![resource_ids_json, project_id], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+            ))
+        })
         .map_err(|source| sqlite_error("query resource harness availability", source))?;
     let mut present = HashMap::<String, BTreeSet<HarnessId>>::new();
     for row in rows {
@@ -1007,24 +978,42 @@ fn resource_harness_availability(
         .collect())
 }
 
-fn resource_id_list(resource_ids: &[String]) -> Result<String, LibraryError> {
-    serde_json::to_string(resource_ids).map_err(|source| {
+fn built_in_harnesses_json() -> Result<&'static str, LibraryError> {
+    static JSON: OnceLock<Result<String, String>> = OnceLock::new();
+    let encoded = JSON.get_or_init(|| {
+        let wires: Vec<&str> = HarnessId::BUILT_IN
+            .iter()
+            .map(|harness| harness.wire_value())
+            .collect();
+        serde_json::to_string(&wires).map_err(|source| source.to_string())
+    });
+    match encoded {
+        Ok(json) => Ok(json.as_str()),
+        Err(error) => Err(LibraryError::Invalid(format!(
+            "could not encode harnesses: {error}"
+        ))),
+    }
+}
+
+fn resource_id_list(entries: &[ResourceListEntry]) -> Result<String, LibraryError> {
+    let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
+    serde_json::to_string(&ids).map_err(|source| {
         LibraryError::Invalid(format!("could not encode Resource page ids: {source}"))
     })
 }
 
 fn harness_resource_statuses(
     connection: &Connection,
-    resource_ids: &[String],
+    entry_count: usize,
+    page: &str,
     harness: HarnessId,
     project_id: Option<&str>,
 ) -> Result<HarnessResourceStatuses, LibraryError> {
-    if resource_ids.is_empty() {
+    if entry_count == 0 {
         return Ok(HashMap::new());
     }
-    let page = resource_id_list(resource_ids)?;
     let harness = harness.wire_value();
-    let mut statuses = HarnessResourceStatuses::with_capacity(resource_ids.len());
+    let mut statuses = HarnessResourceStatuses::with_capacity(entry_count);
 
     // Rows are ordered most-severe first per Resource; the first status seen for each wins.
     let mut source_statement = connection
@@ -1114,11 +1103,6 @@ fn harness_id_from_wire(harness: &str) -> Result<HarnessId, LibraryError> {
 }
 
 impl LibraryStore {
-    /// Scans only indexed identities in binary ID order, strictly after the cursor.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the Library metadata or query is invalid.
     pub fn resource_ids_after(
         &self,
         after: Option<&str>,
@@ -1237,7 +1221,6 @@ mod tests {
         Ok(())
     }
 
-    /// A listed row carries its head, so a Delete from the list needs no detail read.
     #[test]
     fn listed_rows_carry_their_head() -> Result<(), Box<dyn std::error::Error>> {
         let root = tempdir()?;

@@ -13,12 +13,9 @@ use serde::Deserialize;
 use crate::cargo_command;
 use crate::scope::Package;
 
-/// The workspace members and where they build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
     pub packages: Vec<Package>,
-    /// Cargo's `build-dir` for this workspace (intermediates); the target directory when cargo
-    /// reports none.
     pub build_dir: PathBuf,
 }
 
@@ -47,11 +44,6 @@ struct MetadataDependency {
     path: Option<PathBuf>,
 }
 
-/// Reads the workspace of `root`.
-///
-/// # Errors
-///
-/// Fails when cargo cannot run or prints metadata this does not understand.
 pub fn read(root: &Path) -> Result<Workspace> {
     let output = cargo_command()
         .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
@@ -68,12 +60,6 @@ pub fn read(root: &Path) -> Result<Workspace> {
     parse(&output.stdout)
 }
 
-/// Parses `cargo metadata --no-deps` output: members with their directories relative to the
-/// workspace root, and only the path dependencies that name another member.
-///
-/// # Errors
-///
-/// Fails on malformed metadata.
 pub fn parse(bytes: &[u8]) -> Result<Workspace> {
     let metadata: Metadata =
         serde_json::from_slice(bytes).context("could not read cargo metadata")?;

@@ -15,7 +15,6 @@ use runtime::custom_harness::CustomHarness;
 
 use super::{AddHarnessEvent, AddHarnessSheet, FOLDER_CHECK_PAUSE};
 
-/// The sheet and its footer, as the dialog shows them, and every harness it saved.
 struct Dialog {
     sheet: Entity<AddHarnessSheet>,
     saved: Rc<RefCell<Vec<(CustomHarness, bool)>>>,
@@ -51,7 +50,6 @@ impl gpui::Render for Dialog {
     }
 }
 
-/// A home with `~/.hermes/skills` holding two skill folders, and the folder specs save to.
 fn home() -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap_or_else(|error| panic!("temp home: {error}"));
     for skill in ["notes", "deploy"] {
@@ -84,7 +82,6 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// Types `text` into `field` of the sheet, as a person does.
 fn type_into(
     sheet: &Entity<Dialog>,
     field: fn(&AddHarnessSheet) -> &Entity<gpui_component::input::InputState>,
@@ -114,7 +111,6 @@ fn press_add(sheet: &Entity<Dialog>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// Nothing is said while typing; once it pauses, the sheet says what the folder holds.
 #[gpui::test]
 fn the_folder_is_read_once_typing_pauses(cx: &mut TestAppContext) {
     let home = home();
@@ -156,7 +152,6 @@ fn add_harness_names_each_problem_under_its_field(cx: &mut TestAppContext) {
     assert!(!home.path().join("support/harnesses").exists());
 }
 
-/// Another harness's folder is refused: that app already gets the skills through it.
 #[gpui::test]
 fn another_harnesss_folder_is_refused(cx: &mut TestAppContext) {
     let home = home();
@@ -173,8 +168,6 @@ fn another_harnesss_folder_is_refused(cx: &mut TestAppContext) {
     assert!(sheet.read_with(cx, |sheet, _| sheet.saved.borrow().is_empty()));
 }
 
-/// A name and a folder in the home folder save `harnesses/<slug>.toml`, which the footer named
-/// before it was saved and the spec loader reads as `custom:<slug>`.
 #[gpui::test]
 fn add_harness_saves_a_spec_the_registry_loads(cx: &mut TestAppContext) {
     let home = home();

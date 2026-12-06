@@ -41,7 +41,6 @@ pub(crate) fn is_delivery_echo(
         && echo_shape(resource, receipts, environment)
 }
 
-/// The checks of [`is_delivery_echo`] that need no revision history.
 fn echo_shape(
     resource: &Resource,
     receipts: &[InstallationReceipt],
@@ -75,7 +74,6 @@ fn in_kitling_plugin(environment: &HarnessEnvironment, path: &Path) -> bool {
 }
 
 impl SqliteLibraryBackend {
-    /// Whether `resource` is an echo now, read under the deletion's write session.
     pub(super) fn is_own_delivery_echo(
         &self,
         resource: &Resource,
@@ -99,8 +97,6 @@ impl SqliteLibraryBackend {
         ))
     }
 
-    /// Removes every echo whose own deliveries can leave as reviewed, each as its own Resource
-    /// deletion that leaves its sources' files alone. Returns whether any was removed.
     pub(super) fn remove_delivery_echoes(
         &mut self,
         library: &LibraryId,

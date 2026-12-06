@@ -91,12 +91,6 @@ macro_rules! validated_id {
         pub struct $name(String);
 
         impl $name {
-            /// Validates and constructs an identifier from an external value.
-            ///
-            /// # Errors
-            ///
-            /// Returns an error when the value is empty, too long, or contains a character
-            /// outside the identifier alphabet.
             pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
                 let value = value.into();
                 if value.is_empty()
@@ -123,7 +117,6 @@ macro_rules! validated_id {
                 Self::try_new(value).expect(concat!("invalid ", stringify!($name)))
             }
 
-            /// Wraps a value this crate has just constructed in the identifier alphabet.
             #[allow(dead_code)]
             pub(crate) const fn from_trusted(value: String) -> Self {
                 Self(value)
@@ -176,16 +169,9 @@ validated_id!(SourceId, "sourceId");
 validated_id!(TargetId, "targetId");
 validated_id!(ProjectId, "projectId");
 
-/// The separator in a Project Target's id, between its Harness and its Project.
 const PROJECT_TARGET_SEPARATOR: &str = ":project:";
 
 impl TargetId {
-    /// The id of a Harness's Target: `<harness wire id>:<scope>:<identity>`, where a Project
-    /// Target's identity is its Project's id.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the id is not a safe identifier.
     pub fn for_harness(
         harness_wire_id: &str,
         scope: crate::resource::Scope,
@@ -197,7 +183,6 @@ impl TargetId {
         ))
     }
 
-    /// The Project a Project Target belongs to, read from its id; `None` for a user Target.
     #[must_use]
     pub fn project_id(&self) -> Option<&str> {
         self.0
@@ -220,11 +205,6 @@ validated_id!(UpstreamSourceId, "upstreamSourceId");
 pub struct DraftGeneration(u64);
 
 impl DraftGeneration {
-    /// Validates and constructs a draft generation.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the value cannot be represented by `SQLite`'s signed `INTEGER` type.
     pub fn try_new(value: u64) -> Result<Self, ValidationError> {
         if value > i64::MAX as u64 {
             return Err(ValidationError::new(
@@ -235,17 +215,11 @@ impl DraftGeneration {
         Ok(Self(value))
     }
 
-    /// Returns the persisted numeric generation.
     #[must_use]
     pub const fn value(self) -> u64 {
         self.0
     }
 
-    /// Advances the generation without allowing the persistence representation to overflow.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when this generation is already at the supported maximum.
     pub fn checked_next(self) -> Result<Self, ValidationError> {
         self.0
             .checked_add(1)
@@ -283,12 +257,6 @@ impl<'de> Deserialize<'de> for DraftGeneration {
 pub struct CanonicalRelativePath(String);
 
 impl CanonicalRelativePath {
-    /// Validates and constructs a relative path from an external value.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the value is empty, absolute, contains traversal components, or
-    /// exceeds the maximum path length.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         if !Self::is_valid(&value) {
@@ -324,7 +292,6 @@ impl CanonicalRelativePath {
         &self.0
     }
 
-    /// The validated path, unwrapped.
     #[must_use]
     pub fn into_string(self) -> String {
         self.0
@@ -369,11 +336,6 @@ impl fmt::Display for CanonicalRelativePath {
 pub struct BundleDigest(String);
 
 impl BundleDigest {
-    /// Constructs a digest from a test literal.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the literal is invalid.
     #[cfg(test)]
     #[must_use]
     pub fn new(value: &str) -> Self {
@@ -389,7 +351,6 @@ impl BundleDigest {
         &self.0
     }
 
-    /// The validated digest, unwrapped.
     #[must_use]
     pub fn into_string(self) -> String {
         self.0
@@ -424,18 +385,11 @@ impl fmt::Display for BundleDigest {
     }
 }
 
-/// A validated user-facing resource name.
 #[derive(Clone, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String")]
 pub struct ResourceName(String);
 
 impl ResourceName {
-    /// Normalizes an authored Resource name while preserving the broader import contract.
-    ///
-    /// # Errors
-    ///
-    /// Rejects names with fewer than two characters after trimming, a line break or other control
-    /// character, or more than 512 bytes. Imported names may still use [`Self::try_new`].
     pub fn for_authoring(value: &str) -> Result<Self, ValidationError> {
         let value = value.trim();
         if value.chars().take(2).count() < 2 {
@@ -453,11 +407,6 @@ impl ResourceName {
         Self::try_new(value)
     }
 
-    /// Validates and constructs a resource name.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the name is empty, too long, or contains a NUL byte.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         if value.trim().is_empty() || value.len() > 512 || value.contains('\0') {
@@ -471,7 +420,6 @@ impl ResourceName {
         &self.0
     }
 
-    /// The validated name, unwrapped.
     #[must_use]
     pub fn into_string(self) -> String {
         self.0
@@ -498,33 +446,23 @@ impl fmt::Display for ResourceName {
     }
 }
 
-/// A validated stable slug used for resource identity in user-facing paths.
 #[derive(Clone, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String")]
 pub struct ResourceSlug(String);
 
 impl ResourceSlug {
-    /// Maximum UTF-8 bytes of a Resource slug.
     pub const MAX_BYTES: usize = 256;
 
-    /// Constructs a slug from a test literal.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the literal is invalid.
     #[cfg(test)]
     #[must_use]
     pub fn new(value: &str) -> Self {
         Self::try_new(value).unwrap_or_else(|error| panic!("invalid ResourceSlug: {error}"))
     }
 
-    /// Wraps a slug this crate has just constructed in the slug alphabet.
     pub(crate) const fn from_trusted(value: String) -> Self {
         Self(value)
     }
 
-    /// Longest slug Kitling derives for a Resource it creates or renames: the Agent Skills `name`
-    /// limit, which Claude Code and the other harnesses following that spec enforce.
     pub const MAX_INVOCATION_BYTES: usize = 64;
 
     /// Whether `name` has an ASCII letter or digit, so its slug spells the name rather than
@@ -563,15 +501,11 @@ impl ResourceSlug {
         Self(slug)
     }
 
-    /// Whether [`Self::for_invocation`] cut `name`'s slug to fit the limit, so another name may
-    /// derive the same slug while naming something else.
     #[must_use]
     pub fn invocation_is_cut(name: &str, kind: crate::resource::ResourceKind) -> bool {
         Self::uncut_invocation(name, kind).len() > Self::MAX_INVOCATION_BYTES
     }
 
-    /// This slug with `-<n>` appended, cut further (and any trailing `-` dropped) so the whole
-    /// stays within [`Self::MAX_INVOCATION_BYTES`].
     #[must_use]
     pub fn with_invocation_suffix(&self, n: u32) -> Self {
         let suffix = format!("-{n}");
@@ -603,12 +537,6 @@ impl ResourceSlug {
         Self::for_invocation(name, kind)
     }
 
-    /// Validates and constructs a resource slug.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the slug is empty, too long, or contains characters outside the
-    /// lowercase slug alphabet.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         if value.is_empty()
@@ -627,7 +555,6 @@ impl ResourceSlug {
         &self.0
     }
 
-    /// The validated slug, unwrapped.
     #[must_use]
     pub fn into_string(self) -> String {
         self.0
@@ -667,17 +594,10 @@ impl fmt::Display for ResourceSlug {
     }
 }
 
-/// A validated, bounded set of user-facing tags.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct TagSet(Vec<String>);
 
 impl TagSet {
-    /// Validates and constructs a tag set while preserving input order.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the set exceeds the tag or per-tag byte limits, or contains an
-    /// empty or NUL-containing tag.
     pub fn try_new(values: Vec<String>) -> Result<Self, ValidationError> {
         if values.len() > 64
             || values
@@ -689,12 +609,6 @@ impl TagSet {
         Ok(Self(values))
     }
 
-    /// Normalizes authored tags (trimming whitespace and dropping blank entries) and validates
-    /// the result.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error under the same rules as [`Self::try_new`].
     pub fn normalized(values: Vec<String>) -> Result<Self, ValidationError> {
         Self::try_new(
             values
@@ -752,8 +666,6 @@ pub fn typed_tag(value: &str) -> String {
     tag
 }
 
-/// The tag `value` names once typed ([`typed_tag`] without a trailing hyphen); `None` when it
-/// holds no letter or digit.
 #[must_use]
 pub fn tag_name(value: &str) -> Option<String> {
     let mut tag = typed_tag(value);
@@ -801,8 +713,6 @@ mod tests {
         Ok(())
     }
 
-    /// The 88-character name a tester typed is delivered under a 63-byte slug, cut where a word
-    /// ends; the display name keeps every character.
     #[test]
     fn invocation_slugs_are_cut_at_a_word_within_64_bytes() -> Result<(), ValidationError> {
         let name = "Review pull requests for security regressions and summarize the risky changes, thank you";
@@ -838,7 +748,6 @@ mod tests {
         Ok(())
     }
 
-    /// An identifier starts with a letter: a leading digit gets the kind as the first word.
     #[test]
     fn invocation_slugs_starting_with_a_digit_lead_with_the_kind() {
         assert_eq!(
@@ -856,8 +765,6 @@ mod tests {
         assert!(!slug.as_str().ends_with('-'));
     }
 
-    /// Two long names differing only past the cut derive the same slug; the suffix that tells
-    /// them apart cuts further so the identifier stays within 64 bytes.
     #[test]
     fn invocation_slugs_are_compared_after_the_cut() {
         let stem = "Review pull requests for security regressions and summarize the risky";
@@ -892,8 +799,6 @@ mod tests {
         );
     }
 
-    /// An edit keeps a slug its name still makes, so an adopted `1password` folder or an older
-    /// long slug stays put; a real rename derives the capped identifier.
     #[test]
     fn a_rename_derives_a_new_slug_only_when_the_name_makes_another() {
         let adopted = ResourceSlug::new("1password");

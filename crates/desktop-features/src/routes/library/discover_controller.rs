@@ -3,7 +3,7 @@
 //! refreshed from the Kitling host; both run off the foreground, and a failed refresh keeps the
 //! picks shown.
 //!
-//! Search (S7b) is local: the Library's own marketplace catalogs are read from the git cache for
+//! Search is local: the Library's own marketplace catalogs are read from the git cache for
 //! it, and Install on a repository result fetches the repository anonymously and installs it (or
 //! opens Discover scoped to it, for a marketplace).
 
@@ -23,10 +23,8 @@ use runtime::sources::SourceError;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// How long work runs before its spinner shows (design spec States).
 const SPINNER_DELAY: Duration = Duration::from_millis(300);
 
-/// Why Install on a Discover card failed while the Library has not opened yet.
 pub(crate) const NO_LIBRARY_TO_INSTALL: &str =
     "Your Library isn’t open yet. Try again in a moment.";
 
@@ -35,12 +33,10 @@ pub(crate) const NO_LIBRARY_TO_INSTALL: &str =
 pub(crate) const DISCOVERED_FETCH: FetchAuthority = FetchAuthority::Anonymous;
 
 impl LibrarySessionController {
-    /// The Discover page's state.
     pub(crate) const fn discover_picks(&self) -> &Entity<DiscoverPicks> {
         &self.discover_picks
     }
 
-    /// Shows `picks`'s spinner (through `show`) once its work has run for 300 ms.
     fn spinner_after_delay(
         picks: WeakEntity<DiscoverPicks>,
         show: fn(&mut DiscoverPicks, &mut Context<DiscoverPicks>),
@@ -105,8 +101,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Fetches newer picks from the Kitling host (Retry, and after the first offline read when
-    /// automatic checks are on). The spinner shows only after 300 ms.
     pub(crate) fn read_instructions(
         &self,
         key: String,
@@ -132,7 +126,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Before any catalog was read (the first read failed), Retry reads the picks again instead.
     pub(crate) fn refresh_picks(&self, cx: &mut Context<Self>) {
         if !self.discover_picks.read(cx).loaded() {
             self.show_discover(true, cx);
@@ -157,10 +150,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Reads the catalogs of the Library's own marketplace sources from the git cache, once a
-    /// search starts, so their other plugins are found offline and after a restart. Nothing is
-    /// fetched; a catalog the cache does not hold (a plugin from another repository, or a cache
-    /// collected since) is left out.
     pub(crate) fn read_followed_marketplaces(&self, cx: &mut Context<Self>) {
         if !self.discover_picks.read(cx).searching() {
             return;
@@ -226,10 +215,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Install (or Open, or Retry) on a repository result: its repository is fetched anonymously,
-    /// as `DISCOVERED_FETCH`, and installed in one click while Install shows busy; a marketplace
-    /// opens Discover scoped to it. No sheet opens. A failed fetch shows on the result's detail
-    /// with one recovery. A fetch that lands after the window switched Library is dropped.
     pub(crate) fn install_discovered_repository(
         &self,
         install: &RepositoryInstall,
@@ -314,7 +299,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// `fetch` landed: `preview` installs in one click, and Install stays busy until it ends.
     pub(crate) fn install_discovered_preview(
         &mut self,
         fetch: &ResultFetch,
@@ -339,9 +323,6 @@ impl LibrarySessionController {
         );
     }
 
-    /// Reads the marketplace a repository result turned out to be, anonymously, and opens Discover
-    /// scoped to it, the result's flags in its header. Its plugins are fetched anonymously too
-    /// ([`runtime::sources::Marketplace::anonymous`]).
     fn open_discovered_marketplace(
         &self,
         git: Arc<runtime::git::sources::GitSources>,
@@ -374,7 +355,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Shows why `fetch` failed, in plain words, with its one recovery.
     fn fail_discovered_install(
         &self,
         fetch: &ResultFetch,
@@ -390,8 +370,6 @@ impl LibrarySessionController {
         self.collect_git_cache(cx);
     }
 
-    /// Install on a pick: downloaded, checked against its reviewed digest, and installed in one
-    /// click while its Install shows busy.
     pub(crate) fn open_pick_install(
         &mut self,
         entry: CatalogEntry,
@@ -420,8 +398,6 @@ impl LibrarySessionController {
         );
     }
 
-    /// Install on a plugin of a marketplace browsed in Discover: fetched from where its catalog
-    /// entry says and installed in one click while its Install shows busy.
     pub(crate) fn open_plugin_install(
         &mut self,
         plugin: PluginRef,

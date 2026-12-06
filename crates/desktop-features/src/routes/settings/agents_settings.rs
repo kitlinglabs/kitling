@@ -8,39 +8,29 @@ use runtime::kitling_skill::KitlingSkillState;
 use runtime::preferences::{AgentEvalBudget, AgentWritePolicy};
 use std::path::Path;
 
-/// The agent access switch's label: on, agents change content directly.
 pub(crate) const AGENT_WRITES_LABEL: &str = "Agents can change skills";
 
-/// What the switch keeps asking about when it is on.
 pub(crate) const AGENT_WRITES_DESCRIPTION: &str =
     "Changes apply as versions you can undo. Adding tools or sources asks you first.";
 
-/// The policy the switch shows as on.
 pub(crate) fn agent_writes_on(policy: AgentWritePolicy) -> bool {
     policy == AgentWritePolicy::On
 }
 
-/// "Agents can run evals": off until the user turns it on (docs/mcp-agent-ux-plan.md, 5.4).
 pub(crate) const AGENT_EVALS_LABEL: &str = "Agents can run evals";
 
-/// Why running evals is its own switch: it spends.
 pub(crate) const AGENT_EVALS_DESCRIPTION: &str =
     "Runs use your own harness logins and count against your budget.";
 
-/// "Agents can read eval transcripts", shown while agents can run evals (5.5).
 pub(crate) const AGENT_TRANSCRIPTS_LABEL: &str = "Agents can read eval transcripts";
 
-/// What the transcript switch sends, and to whom.
 pub(crate) const AGENT_TRANSCRIPTS_DESCRIPTION: &str =
     "Send the transcripts of failed trials to the agent that ran them.";
 
-/// The Kitling skill switch (`runtime::kitling_skill`): off until the user turns it on.
 pub(crate) const KITLING_SKILL_LABEL: &str = "Kitling skill";
 
-/// What turning the Kitling skill on does.
 pub(crate) const KITLING_SKILL_DESCRIPTION: &str = "Tells your agents when and how to use Kitling.";
 
-/// Whether the Kitling skill switch shows as on: Kitling's copy is in the Library, edited or not.
 pub(crate) const fn kitling_skill_on(state: KitlingSkillState) -> bool {
     state.is_on()
 }
@@ -50,25 +40,20 @@ pub(crate) const BUDGET_PER_RUN_DESCRIPTION: &str = "Runs over this wait for you
 pub(crate) const BUDGET_PER_DAY_LABEL: &str = "Per day";
 pub(crate) const BUDGET_PER_DAY_DESCRIPTION: &str = "All agents together. Resets at midnight.";
 
-/// The budget fields' accessible names.
 pub(crate) const TOKENS_PER_RUN: &str = "Tokens per run";
 pub(crate) const DOLLARS_PER_RUN: &str = "Dollars per run";
 pub(crate) const TOKENS_PER_DAY: &str = "Tokens per day";
 pub(crate) const DOLLARS_PER_DAY: &str = "Dollars per day";
 
-/// An empty dollar field: tokens alone limit the runs.
 pub(crate) const NO_DOLLAR_LIMIT: &str = "No limit";
 
 pub(crate) const TOKENS_PROBLEM: &str = "Enter a whole number of tokens, like 2,000,000.";
 pub(crate) const DOLLARS_PROBLEM: &str = "Enter dollars, like 5 or 2.50, or leave it empty.";
 pub(crate) const DAY_UNDER_RUN: &str = "The daily budget can’t be less than one run’s.";
 
-/// The most a budget field accepts: far past any day's use, and well inside what the ledger
-/// stores.
 const MAX_BUDGET_TOKENS: u64 = 1_000_000_000_000;
 const MAX_BUDGET_CENTS: u64 = 100_000 * 100;
 
-/// A typed token budget: digits, with `,`, `_` or spaces between groups. At least 1.
 pub(crate) fn parse_tokens(typed: &str) -> Result<u64, &'static str> {
     let digits: String = typed
         .trim()
@@ -118,7 +103,6 @@ pub(crate) fn parse_dollars(typed: &str) -> Result<Option<u64>, &'static str> {
         .ok_or(DOLLARS_PROBLEM)
 }
 
-/// Whether a day can hold one run: the daily limits are at least the per-run ones.
 pub(crate) const fn check_budget_order(budget: &AgentEvalBudget) -> Result<(), &'static str> {
     let dollars_under = matches!(
         (budget.per_day.usd_cents, budget.per_run.usd_cents),
@@ -131,21 +115,10 @@ pub(crate) const fn check_budget_order(budget: &AgentEvalBudget) -> Result<(), &
     }
 }
 
-/// Tokens with thousands separators: `2,000,000`.
 pub(crate) fn format_tokens(tokens: u64) -> String {
-    let digits = tokens.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
+    crate::presenters::grouped_count(tokens)
 }
 
-/// What every agent's eval runs spent today against the daily budget: "Used today: 1.2M of
-/// 10M tokens".
 pub(crate) fn spent_today_line(spent: u64, per_day: u64) -> String {
     use crate::routes::usage::usage_presenters::short_count;
     format!(
@@ -155,15 +128,12 @@ pub(crate) fn spent_today_line(spent: u64, per_day: u64) -> String {
     )
 }
 
-/// A dollar field's text: empty for no limit, else dollars and cents (`2.50`).
 pub(crate) fn format_dollars(cents: Option<u64>) -> String {
     cents.map_or_else(String::new, |cents| {
         format!("{}.{:02}", cents / 100, cents % 100)
     })
 }
 
-/// The CLI socket's path: the one the `kitling` command reaches, or the verify sandbox's
-/// [`crate::verify::mount::ShownSocketPath`] in its place.
 pub(crate) fn socket_path(cx: &gpui::App) -> Option<std::path::PathBuf> {
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     if let Some(shown) = cx.try_global::<crate::verify::mount::ShownSocketPath>() {
@@ -174,13 +144,10 @@ pub(crate) fn socket_path(cx: &gpui::App) -> Option<std::path::PathBuf> {
     runtime::ipc::default_socket_path()
 }
 
-/// Where the CLI connects, for display, with the home folder as `~`; `None` when this user
-/// has no support directory.
 pub(crate) fn socket_path_label(socket: Option<&Path>) -> String {
     socket.map_or_else(|| "Unavailable".to_owned(), display_path)
 }
 
-/// The CLI socket's state in a few words, with its tone: whether it runs, and why not.
 pub(crate) fn socket_state_label(status: &CliSocketStatus) -> (String, Tone) {
     match status {
         CliSocketStatus::Running => ("Running".to_owned(), Tone::Success),
@@ -196,29 +163,31 @@ pub(crate) fn socket_state_label(status: &CliSocketStatus) -> (String, Tone) {
 
 // Every snippet launches `kitling mcp --agent <harness>`: the launch, not the client's
 // self-reported name, fixes who the server acts as for the whole process
-// (docs/mcp-agent-ux-plan.md, Phase 7).
 
-/// Claude Code command that registers Kitling's MCP server for every project. Without
-/// `--scope user`, Claude Code registers it only for the folder the command runs in.
 pub(crate) const CLAUDE_CODE_MCP_COMMAND: &str =
     "claude mcp add --scope user kitling -- kitling mcp --agent claude-code";
 
-/// Codex `~/.codex/config.toml` entry for Kitling's MCP server.
 pub(crate) const CODEX_MCP_CONFIG: &str =
     "[mcp_servers.kitling]\ncommand = \"kitling\"\nargs = [\"mcp\", \"--agent\", \"codex\"]";
 
-/// The `mcpServers` entry for Kitling's MCP server in Cursor's `~/.cursor/mcp.json`.
 pub(crate) const CURSOR_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"cursor\"]\n    }\n  }\n}";
 
-/// The `mcpServers` entry for Kitling's MCP server in Pi's `~/.pi/agent/mcp.json`.
 pub(crate) const PI_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"pi\"]\n    }\n  }\n}";
 
-/// The `opencode` command that registers Kitling's MCP server for every project. It writes the
-/// entry in whichever config shape the installed version reads.
 pub(crate) const OPENCODE_MCP_COMMAND: &str =
     "opencode mcp add kitling --global -- kitling mcp --agent opencode";
 
-/// What to copy to connect `client`.
+pub(crate) const GEMINI_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"gemini\"]\n    }\n  }\n}";
+
+/// Copilot CLI requires `tools` on every server.
+pub(crate) const COPILOT_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"type\": \"local\",\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"copilot\"],\n      \"tools\": [\"*\"]\n    }\n  }\n}";
+
+pub(crate) const CLINE_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"cline\"],\n      \"disabled\": false,\n      \"autoApprove\": []\n    }\n  }\n}";
+
+pub(crate) const KIRO_MCP_SERVERS_JSON: &str = "{\n  \"mcpServers\": {\n    \"kitling\": {\n      \"command\": \"kitling\",\n      \"args\": [\"mcp\", \"--agent\", \"kiro\"]\n    }\n  }\n}";
+
+pub(crate) const AMP_MCP_COMMAND: &str = "amp mcp add kitling -- kitling mcp --agent amp";
+
 pub(crate) const fn mcp_snippet(client: McpClient) -> &'static str {
     match client {
         McpClient::ClaudeCode => CLAUDE_CODE_MCP_COMMAND,
@@ -226,17 +195,26 @@ pub(crate) const fn mcp_snippet(client: McpClient) -> &'static str {
         McpClient::Cursor => CURSOR_MCP_SERVERS_JSON,
         McpClient::Pi => PI_MCP_SERVERS_JSON,
         McpClient::OpenCode => OPENCODE_MCP_COMMAND,
+        McpClient::Gemini => GEMINI_MCP_SERVERS_JSON,
+        McpClient::Copilot => COPILOT_MCP_SERVERS_JSON,
+        McpClient::Cline => CLINE_MCP_SERVERS_JSON,
+        McpClient::Kiro => KIRO_MCP_SERVERS_JSON,
+        McpClient::Amp => AMP_MCP_COMMAND,
     }
 }
 
-/// Where the snippet goes: a terminal for a tool connected by its own command, else the tool's
-/// settings file (at `settings_path`, when known).
 pub(crate) fn mcp_instruction(client: McpClient, settings_path: Option<&Path>) -> String {
     let default_path = match client {
-        McpClient::ClaudeCode | McpClient::OpenCode => return "Run this in Terminal:".to_owned(),
+        McpClient::ClaudeCode | McpClient::OpenCode | McpClient::Amp => {
+            return "Run this in Terminal:".to_owned();
+        }
         McpClient::Codex => "~/.codex/config.toml",
         McpClient::Cursor => "~/.cursor/mcp.json",
         McpClient::Pi => "~/.pi/agent/mcp.json",
+        McpClient::Gemini => "~/.gemini/settings.json",
+        McpClient::Copilot => "~/.copilot/mcp-config.json",
+        McpClient::Cline => "~/.cline/data/settings/cline_mcp_settings.json",
+        McpClient::Kiro => "~/.kiro/settings/mcp.json",
     };
     format!(
         "Add this to {}:",
@@ -244,7 +222,6 @@ pub(crate) fn mcp_instruction(client: McpClient, settings_path: Option<&Path>) -
     )
 }
 
-/// The status line for `client`'s connection, read from its settings.
 pub(crate) const fn mcp_connection_status(
     client: McpClient,
     connection: McpConnection,
@@ -263,11 +240,9 @@ pub(crate) const fn mcp_connection_status(
     }
 }
 
-/// Pi runs MCP servers only through the `pi-mcp-adapter` extension.
 pub(crate) const PI_NEEDS_ADAPTER: &str =
     "Needs the pi-mcp-adapter extension: run pi install npm:pi-mcp-adapter, then restart Pi.";
 
-/// The command-line tool row's status line.
 pub(crate) fn cli_install_status(install: &CliInstall) -> (String, Tone) {
     match install {
         CliInstall::Installed(path) => (
@@ -300,8 +275,6 @@ pub(crate) const fn cli_install_action(install: &CliInstall) -> Option<&'static 
     }
 }
 
-/// Whether the `kitling` a terminal finds runs Kitling's MCP server: this app's copy, or
-/// another copy of Kitling.
 pub(crate) const fn cli_runs_kitling(install: &CliInstall) -> bool {
     matches!(install, CliInstall::Installed(_) | CliInstall::OtherCopy(_))
 }
@@ -331,7 +304,6 @@ pub(crate) const fn shows_connection_steps(install: Option<&CliInstall>) -> bool
     !matches!(install, Some(CliInstall::Unavailable))
 }
 
-/// Shows `path` with the home folder as `~`.
 pub(crate) fn display_path(path: &Path) -> String {
     std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -358,7 +330,6 @@ mod tests {
         );
     }
 
-    /// Today's spend reads in short numbers against the daily budget.
     #[test]
     fn todays_spend_reads_against_the_daily_budget() {
         assert_eq!(
@@ -402,8 +373,6 @@ mod tests {
         );
     }
 
-    /// The switch is on while Kitling's copy is in the Library, even one the user edited, and
-    /// off for no skill or the user's own skill of the same name.
     #[test]
     fn the_kitling_skill_switch_shows_whether_kitlings_copy_is_in_the_library() {
         assert_eq!(KITLING_SKILL_LABEL, "Kitling skill");
@@ -565,9 +534,6 @@ mod tests {
         assert!(cli_missing_note(&foreign).is_some());
     }
 
-    /// A build without the command-line tool shows no command or config to copy: it could
-    /// only fail. A build that has or can install the tool shows them, and so does one still
-    /// checking.
     #[test]
     fn the_connection_steps_show_only_where_the_tool_can_exist() {
         let cases = [
@@ -588,8 +554,6 @@ mod tests {
         }
     }
 
-    /// Each snippet launches `kitling mcp --agent <harness>` for its own harness, so the
-    /// server acts as that agent whatever the client reports about itself.
     #[test]
     fn mcp_snippets_launch_kitling_mcp_as_their_agent() {
         let mcp_servers = |agent: &str| {
@@ -609,6 +573,30 @@ mod tests {
         );
         assert_eq!(parsed(McpClient::Cursor), mcp_servers("cursor"));
         assert_eq!(parsed(McpClient::Pi), mcp_servers("pi"));
+        assert_eq!(parsed(McpClient::Gemini), mcp_servers("gemini"));
+        assert_eq!(parsed(McpClient::Kiro), mcp_servers("kiro"));
+        assert_eq!(
+            parsed(McpClient::Copilot),
+            Some(serde_json::json!({ "mcpServers": { "kitling": {
+                "type": "local",
+                "command": "kitling",
+                "args": ["mcp", "--agent", "copilot"],
+                "tools": ["*"],
+            } } }))
+        );
+        assert_eq!(
+            parsed(McpClient::Cline),
+            Some(serde_json::json!({ "mcpServers": { "kitling": {
+                "command": "kitling",
+                "args": ["mcp", "--agent", "cline"],
+                "disabled": false,
+                "autoApprove": [],
+            } } }))
+        );
+        assert_eq!(
+            mcp_snippet(McpClient::Amp),
+            "amp mcp add kitling -- kitling mcp --agent amp"
+        );
         assert_eq!(
             mcp_snippet(McpClient::OpenCode),
             "opencode mcp add kitling --global -- kitling mcp --agent opencode",
@@ -616,7 +604,6 @@ mod tests {
         );
     }
 
-    /// Tools connected by their own command say to run it; the others name their settings file.
     #[test]
     fn each_snippet_says_where_it_goes() {
         assert_eq!(
@@ -638,6 +625,14 @@ mod tests {
         assert_eq!(
             mcp_instruction(McpClient::Pi, None),
             "Add this to ~/.pi/agent/mcp.json:"
+        );
+        assert_eq!(
+            mcp_instruction(McpClient::Gemini, None),
+            "Add this to ~/.gemini/settings.json:"
+        );
+        assert_eq!(
+            mcp_instruction(McpClient::Amp, None),
+            "Run this in Terminal:"
         );
         assert_eq!(
             mcp_connection_status(McpClient::Pi, McpConnection::NeedsExtension),

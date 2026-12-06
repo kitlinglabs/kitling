@@ -9,7 +9,6 @@ use runtime::evals::EvalHarness;
 
 use super::{EvalHarnesses, HarnessProbe, PROBE_FRESH_FOR, fixed_harnesses};
 
-/// Answers Claude Code installed, counting each probe and each forget.
 #[derive(Default)]
 struct Counting {
     probes: Cell<usize>,
@@ -34,7 +33,6 @@ fn install(cx: &TestAppContext) -> Rc<Counting> {
     counting
 }
 
-/// The harnesses installed in the kept answer.
 fn cached(cx: &TestAppContext) -> Option<Vec<HarnessId>> {
     cx.update(|cx| EvalHarnesses::cached(cx)).map(|harnesses| {
         harnesses
@@ -45,14 +43,11 @@ fn cached(cx: &TestAppContext) -> Option<Vec<HarnessId>> {
     })
 }
 
-/// Asks for the harnesses and lets the answer land.
 fn ask(cx: &TestAppContext) {
     cx.update(|cx| EvalHarnesses::probe(cx).detach());
     cx.run_until_parked();
 }
 
-/// The first probe runs; every ask while its answer is fresh gets that answer without probing,
-/// and the kept answer shows at once to a page opening later.
 #[gpui::test]
 fn a_fresh_answer_serves_every_ask_without_probing_again(cx: &TestAppContext) {
     let counting = install(cx);
@@ -72,8 +67,6 @@ fn a_fresh_answer_serves_every_ask_without_probing_again(cx: &TestAppContext) {
     assert_eq!(counting.probes.get(), 1, "fresh: never probed again");
 }
 
-/// A stale answer still shows at once, and the next ask probes again; Refresh forgets the
-/// answer (and the runtime's probes) and probes at once.
 #[gpui::test]
 fn a_stale_answer_is_probed_again_and_refresh_probes_at_once(cx: &TestAppContext) {
     let counting = install(cx);

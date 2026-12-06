@@ -24,19 +24,11 @@ use super::{
     u64_from_i64_sql,
 };
 
-/// The storage half of a Usage evidence set: per-Resource evidence and per-harness session
-/// counts. Usage support, coverage, and listing budgets come from the harness adapters.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StoredUsageEvidence {
-    /// One entry per Resource with a head revision, in id order.
     pub resources: Vec<ResourceEvidence>,
-    /// Sessions per harness in the window; harnesses without sessions are omitted.
     pub sessions: Vec<HarnessSessionCount>,
-    /// Per harness, the start of the earliest session ever recorded up to the window's end, in
-    /// harness order; harnesses without sessions are omitted.
     pub first_sessions: Vec<(HarnessId, i64)>,
-    /// Per harness, the earliest context snapshot from the window start's day on (the oldest
-    /// for the lifetime window). The engine decides whether it is near enough to be a baseline.
     pub baselines: Vec<ContextSnapshot>,
 }
 
@@ -51,11 +43,6 @@ impl LibraryStore {
     ///
     /// Reading records first-seen times ([`Self::record_usage_first_seen`]) before it reads
     /// them back, so the first read after a file appears is the one that dates it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when a query fails or a stored identity, kind, scope, or digest
-    /// is invalid.
     pub fn usage_evidence(
         &self,
         window: ActivityWindow,
@@ -81,10 +68,6 @@ impl LibraryStore {
     /// Records the day's idle context per harness, replacing an earlier scan's row for the same
     /// day and harness, then keeps only each harness's newest [`MAX_ACTIVITY_DAY_BUCKETS`] days.
     /// Machine-local history: never exported, and removed by Clear history.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when a value is out of range or the transaction cannot commit.
     pub fn record_context_snapshots(
         &mut self,
         snapshots: &[ContextSnapshot],
@@ -136,7 +119,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("commit context snapshots", source))
     }
 
-    /// Per harness, the start of the earliest session recorded up to `now_ms`, in harness order.
     fn usage_first_sessions(&self, now_ms: i64) -> Result<Vec<(HarnessId, i64)>, LibraryError> {
         let mut statement = self
             .connection
@@ -162,8 +144,6 @@ impl LibraryStore {
         Ok(first_sessions)
     }
 
-    /// Per harness, the earliest snapshot on or after `from_day_ms` (every snapshot when
-    /// `None`), in harness order.
     fn usage_context_baselines(
         &self,
         from_day_ms: Option<i64>,
@@ -215,10 +195,6 @@ impl LibraryStore {
     /// [`LibraryError::NotFound`] for an unknown Resource or [`LibraryError::Conflict`] when the
     /// digest is no longer its head's (the user decided on content that has changed), and the
     /// rest are kept.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, and then none is kept.
     pub fn keep_resources(
         &mut self,
         kept: &[engine::mutations::KeptResource],
@@ -278,12 +254,6 @@ impl LibraryStore {
         Ok(results)
     }
 
-    /// Takes back the Keeps of `resource_ids` in one transaction, so Usage judges them again.
-    /// One not kept is left as it is.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the rows cannot be removed, and then none is.
     pub fn unkeep_resources(&mut self, resource_ids: &[ResourceId]) -> Result<(), LibraryError> {
         let transaction = self
             .connection
@@ -302,11 +272,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("commit unkeep", source))
     }
 
-    /// The bundle digest `resource_id` was kept at, if it is kept.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the row cannot be read.
     pub fn kept_bundle_digest(
         &self,
         resource_id: &ResourceId,
@@ -321,9 +286,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("read keep", source))
     }
 
-    /// Every Resource with a head: name, kind, head precondition, upstream origin, creation
-    /// time (its payload's `createdAt`, else its first revision's timestamp), and the digest a
-    /// Keep was recorded at.
     fn usage_resources(&self) -> Result<BTreeMap<String, ResourceEvidence>, LibraryError> {
         let mut statement = self
             .connection
@@ -406,8 +368,6 @@ impl LibraryStore {
         Ok(resources)
     }
 
-    /// Loads per Resource and harness in the window, and the newest load ever recorded up to
-    /// `now_ms`, in one grouped pass over the activity index.
     fn attach_usage_loads(
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
@@ -457,9 +417,6 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Loads per Resource in each of [`LOAD_BUCKETS`] equal slices of the window, oldest first,
-    /// across every harness. Left empty for a Resource without loads and for a window with no
-    /// start.
     fn attach_usage_load_buckets(
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
@@ -505,8 +462,6 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Current rendered footprints at each Resource's head digest, one per harness and scope:
-    /// the largest listing and per-use estimates across that harness's Targets.
     fn attach_usage_footprints(
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
@@ -654,7 +609,6 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Every recorded first-seen time, by Resource id.
     fn all_usage_first_seen(&self) -> Result<FirstSeenTimes, LibraryError> {
         let mut statement = self
             .connection
@@ -686,7 +640,6 @@ impl LibraryStore {
     }
 }
 
-/// Recorded first-seen times by Resource id: harness, scope and time.
 type FirstSeenTimes = HashMap<String, Vec<(HarnessId, Scope, i64)>>;
 
 impl LibraryStore {
@@ -740,11 +693,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("commit first-seen times", source))
     }
 
-    /// When Kitling first saw `resource_id` in `harness` at `scope`, if it has.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the row cannot be read.
     pub fn usage_first_seen_ms(
         &self,
         resource_id: &ResourceId,
@@ -771,8 +719,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("read first-seen time", source))
     }
 
-    /// Per Resource and harness, the sessions in the window that offered it, and the sessions
-    /// in the window that started at or after Kitling first saw it there at user scope.
     fn attach_usage_availability(
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
@@ -836,7 +782,6 @@ impl LibraryStore {
     }
 }
 
-/// Epoch milliseconds `path` was created, when the file exists and the platform records it.
 fn file_birth_ms(path: &str) -> Option<i64> {
     let created = std::fs::metadata(path).ok()?.created().ok()?;
     let since_epoch = created.duration_since(std::time::UNIX_EPOCH).ok()?;

@@ -48,8 +48,6 @@ pub(super) fn metadata_summary_from_snapshot(snapshot: &LibrarySnapshot) -> Libr
     }
 }
 
-/// The portable revision state of `resource`. Provenance keeps each source's identity with its
-/// logical path made portable against `paths`, so no machine path enters revision identity.
 pub(super) fn revision_summary_from_resource(
     resource: &Resource,
     paths: &PortablePaths,
@@ -91,8 +89,6 @@ pub(super) fn revision_summary_from_resource(
     }
 }
 
-/// Every installation not marked `not-installed`, and every one not in sync: the counts the
-/// typed snapshot's metadata records, which a publication checks its rows against.
 pub(super) fn authority_status_counts(
     connection: &Connection,
 ) -> Result<(usize, usize), LibraryError> {
@@ -120,8 +116,6 @@ pub(super) fn installed_target_count(connection: &Connection) -> Result<usize, L
     usize_from_i64(installed, "authoritative installation count")
 }
 
-/// The value the parameter of [`needing_attention`] binds for `awaited`: the ids of the Resources
-/// it covers as a JSON array, or NULL when it covers every Resource.
 fn awaited_delivery_value(awaited: &AwaitedDelivery) -> Result<Option<String>, LibraryError> {
     match awaited {
         AwaitedDelivery::Nothing => Ok(Some("[]".to_owned())),
@@ -134,8 +128,6 @@ fn awaited_delivery_value(awaited: &AwaitedDelivery) -> Result<Option<String>, L
     }
 }
 
-/// Whether the installation row `installation` is an `Outdated` copy an awaited delivery is about
-/// to update; `awaited` names the parameter binding [`awaited_delivery_value`].
 fn awaits_delivery(installation: &str, awaited: &str) -> String {
     format!(
         "({installation}.status = 'outdated'
@@ -144,10 +136,6 @@ fn awaits_delivery(installation: &str, awaited: &str) -> String {
     )
 }
 
-/// The ids of Resources needing attention: one of their installations is not in sync, and is not
-/// an `Outdated` copy an automatic delivery that is queued or running will update. A native copy
-/// that is gone settles on its own, so it is not one. `awaited` names the parameter binding
-/// [`awaited_delivery_value`].
 fn needing_attention(awaited: &str) -> String {
     format!(
         "SELECT installation.resource_id FROM installations AS installation
@@ -156,9 +144,6 @@ fn needing_attention(awaited: &str) -> String {
     )
 }
 
-/// What needs attention among the installations, `awaited`'s `Outdated` copies left out: the
-/// records (interrupted changes are not counted here), the names of the first `limit` Resources
-/// by name, how many Resources there are, and how many copies `awaited` left out.
 pub(super) fn installation_attention(
     connection: &Connection,
     awaited: &AwaitedDelivery,
@@ -211,6 +196,28 @@ pub(super) fn installation_attention(
     })
 }
 
+fn encode_resource_payload(
+    resource_id: &str,
+    payloads: &HashMap<&str, &Resource>,
+) -> Result<String, LibraryError> {
+    let payload = payloads.get(resource_id).ok_or_else(|| {
+        LibraryError::Invalid(format!(
+            "verified resource payload {resource_id} is missing"
+        ))
+    })?;
+    let payload_json = serde_json::to_string(payload).map_err(|source| {
+        LibraryError::Invalid(format!(
+            "could not encode durable resource {resource_id}: {source}"
+        ))
+    })?;
+    if payload_json.len() > MAX_RESOURCE_PAYLOAD_BYTES {
+        return Err(LibraryError::Invalid(format!(
+            "resource {resource_id} detail exceeds the {MAX_RESOURCE_PAYLOAD_BYTES}-byte payload limit"
+        )));
+    }
+    Ok(payload_json)
+}
+
 pub(super) fn replace_resource_metadata(
     transaction: &Transaction<'_>,
     summaries: &[LibraryResourceSummary],
@@ -222,8 +229,31 @@ pub(super) fn replace_resource_metadata(
             .map(|payload| (payload.id.as_str(), payload))
             .collect::<HashMap<_, _>>()
     });
-    // Search and native-source rows follow `resources` through triggers, which skip unchanged
-    // values. The statement is cached: preparing it compiles every trigger on `resources`.
+    let mut upsert_resource = transaction
+        .prepare_cached(
+            "INSERT INTO resources
+             (id, name, description, kind, tags_json, file_count, source_count, payload_json,
+              display_order)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET
+                 name = excluded.name,
+                 description = excluded.description,
+                 kind = excluded.kind,
+                 tags_json = excluded.tags_json,
+                 file_count = excluded.file_count,
+                 source_count = excluded.source_count,
+                 payload_json = COALESCE(excluded.payload_json, resources.payload_json),
+                 display_order = excluded.display_order
+             WHERE name IS NOT excluded.name
+                OR description IS NOT excluded.description
+                OR kind IS NOT excluded.kind
+                OR tags_json IS NOT excluded.tags_json
+                OR file_count IS NOT excluded.file_count
+                OR source_count IS NOT excluded.source_count
+                OR COALESCE(excluded.payload_json, resources.payload_json) IS NOT resources.payload_json
+                OR display_order IS NOT excluded.display_order",
+        )
+        .map_err(|source| sqlite_error("prepare indexed resource write", source))?;
     for (display_order, resource) in summaries.iter().enumerate() {
         let tags_json = serde_json::to_string(&resource.tags).map_err(|source| {
             LibraryError::Invalid(format!(
@@ -233,60 +263,23 @@ pub(super) fn replace_resource_metadata(
         })?;
         let payload_json = payloads_by_id
             .as_ref()
-            .map(|payloads| {
-                let payload = payloads.get(resource.id.as_str()).ok_or_else(|| {
-                    LibraryError::Invalid(format!(
-                        "verified resource payload {} is missing",
-                        resource.id
-                    ))
-                })?;
-                let payload_json = serde_json::to_string(payload).map_err(|source| {
-                    LibraryError::Invalid(format!(
-                        "could not encode durable resource {}: {source}",
-                        resource.id
-                    ))
-                })?;
-                if payload_json.len() > MAX_RESOURCE_PAYLOAD_BYTES {
-                    return Err(LibraryError::Invalid(format!(
-                        "resource {} detail exceeds the {MAX_RESOURCE_PAYLOAD_BYTES}-byte payload limit",
-                        resource.id
-                    )));
-                }
-                Ok(payload_json)
-            })
+            .map(|payloads| encode_resource_payload(resource.id.as_str(), payloads))
             .transpose()?;
         let file_count = sqlite_integer(resource.file_count, "resource file count")?;
         let source_count = sqlite_integer(resource.source_count, "resource source count")?;
         let display_order = sqlite_integer(display_order, "resource display order")?;
-        transaction
-            .prepare_cached(
-                "INSERT INTO resources
-                 (id, name, description, kind, tags_json, file_count, source_count, payload_json,
-                  display_order)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                 ON CONFLICT(id) DO UPDATE SET
-                     name = excluded.name,
-                     description = excluded.description,
-                     kind = excluded.kind,
-                     tags_json = excluded.tags_json,
-                     file_count = excluded.file_count,
-                     source_count = excluded.source_count,
-                     payload_json = COALESCE(excluded.payload_json, resources.payload_json),
-                     display_order = excluded.display_order",
-            )
-            .and_then(|mut statement| {
-                statement.execute(params![
-                    resource.id,
-                    resource.name,
-                    resource.description,
-                    resource.kind.wire_value(),
-                    tags_json,
-                    file_count,
-                    source_count,
-                    payload_json,
-                    display_order,
-                ])
-            })
+        upsert_resource
+            .execute(params![
+                resource.id,
+                resource.name,
+                resource.description,
+                resource.kind.wire_value(),
+                tags_json,
+                file_count,
+                source_count,
+                payload_json,
+                display_order,
+            ])
             .map_err(|source| sqlite_error("insert indexed resource", source))?;
     }
     if summaries.is_empty() {

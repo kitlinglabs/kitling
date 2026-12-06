@@ -3,24 +3,17 @@
 //! It holds the saved baseline and latest local edit, the one admitted save in flight, and whether the last
 //! save failed or found a conflict. The editors show the failure's message themselves.
 
-/// Why no save can be admitted, whatever the edit is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SaveBlocked {
-    /// A save ended in conflict; the edit needs review before another save.
     Conflict,
-    /// A save is already in flight.
     Saving,
 }
 
-/// The save lane's phase. A conflict blocks every save until a reset, so it outranks the rest;
-/// a save in flight leaves no error behind, and an error belongs to the save that just ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Lane<R> {
     Idle,
     Saving(R),
-    /// The last save failed; a newer edit or an admitted save forgets it.
     Failed,
-    /// The head moved under the edit.
     Conflicted,
 }
 
@@ -38,17 +31,14 @@ pub(crate) struct SaveAdmission<S, R> {
 }
 
 impl<S, R> SaveAdmission<S, R> {
-    /// The last saved (or opened) snapshot.
     pub(crate) const fn base(&self) -> &S {
         &self.base
     }
 
-    /// The latest local edit.
     pub(crate) const fn current(&self) -> &S {
         &self.current
     }
 
-    /// The latest local edit, for in-place field edits. The caller records the edit.
     pub(crate) const fn current_mut(&mut self) -> &mut S {
         &mut self.current
     }
@@ -61,41 +51,33 @@ impl<S, R> SaveAdmission<S, R> {
         matches!(self.lane, Lane::Conflicted)
     }
 
-    /// Whether the last save failed and nothing has been edited or saved since.
     pub(crate) const fn has_failed(&self) -> bool {
         matches!(self.lane, Lane::Failed)
     }
 
-    /// Forgets the last save failure, as a newer local edit does. A conflict still blocks saves.
     pub(crate) fn clear_error(&mut self) {
         if self.has_failed() {
             self.lane = Lane::Idle;
         }
     }
 
-    /// Records a successful completion finished by [`Self::finish`]: `saved` becomes the base.
     pub(crate) fn commit(&mut self, saved: S) {
         self.base = saved;
         self.lane = Lane::Idle;
     }
 
-    /// Records a failed completion finished by [`Self::finish`].
     pub(crate) fn fail(&mut self) {
         self.lane = Lane::Failed;
     }
 
-    /// Records a completion finished by [`Self::finish`] that found the head moved.
     pub(crate) fn fail_with_conflict(&mut self) {
         self.lane = Lane::Conflicted;
     }
 
-    /// Flags a conflict found outside the save lane, dropping the save in flight.
     pub(crate) fn abandon_for_conflict(&mut self) {
         self.lane = Lane::Conflicted;
     }
 
-    /// Replaces the latest edit with a restored one, dropping the save in flight and its
-    /// failure. A conflict still blocks saves.
     pub(crate) fn restore(&mut self, current: S) {
         self.current = current;
         if !self.is_conflicted() {
@@ -114,18 +96,14 @@ impl<S: Clone + PartialEq, R: Clone + PartialEq> SaveAdmission<S, R> {
         }
     }
 
-    /// Whether the latest edit differs from the base.
     pub(crate) fn is_dirty(&self) -> bool {
         self.current != self.base
     }
 
-    /// Whether a completion for `request` would be admitted.
     pub(crate) fn accepts_completion(&self, request: &R) -> bool {
         matches!(&self.lane, Lane::Saving(in_flight) if in_flight == request)
     }
 
-    /// Admits one save of the latest edit unless the lane is blocked. `build` receives the edit
-    /// and the attempt generation; its error leaves the lane untouched.
     pub(crate) fn begin<E: From<SaveBlocked>>(
         &mut self,
         build: impl FnOnce(&S, u64) -> Result<R, E>,
@@ -142,9 +120,6 @@ impl<S: Clone + PartialEq, R: Clone + PartialEq> SaveAdmission<S, R> {
         Ok(request)
     }
 
-    /// Ends the save in flight when `request` is it. A `false` result is a stale completion the
-    /// caller drops; on `true` the caller records the outcome with [`Self::commit`],
-    /// [`Self::fail`], or [`Self::fail_with_conflict`].
     pub(crate) fn finish(&mut self, request: &R) -> bool {
         if !self.accepts_completion(request) {
             return false;
@@ -153,8 +128,6 @@ impl<S: Clone + PartialEq, R: Clone + PartialEq> SaveAdmission<S, R> {
         true
     }
 
-    /// Makes `snapshot` both the base and the latest edit, clearing every save state. The
-    /// attempt generation keeps counting, so a completion from before the reset stays stale.
     pub(crate) fn reset_to(&mut self, snapshot: S) {
         *self = Self {
             next_attempt_generation: self.next_attempt_generation,
@@ -167,7 +140,6 @@ impl<S: Clone + PartialEq, R: Clone + PartialEq> SaveAdmission<S, R> {
 mod tests {
     use super::{SaveAdmission, SaveBlocked};
 
-    /// A request is the submitted text and its attempt generation.
     type Request = (String, u64);
 
     fn new_admission() -> SaveAdmission<String, Request> {

@@ -1,4 +1,4 @@
-//! Set up evals (E1; docs/evals-plan.md, "What the person chooses"): the form's state and its
+//! Set up evals (E1; architecture docs, "What the person chooses"): the form's state and its
 //! copy. Nothing is drafted or run until it is saved: the AI harnesses evals run in, a model for
 //! each with no default (and the effort it runs at), and the model Claude Code drafts and judges
 //! on.
@@ -25,41 +25,42 @@ pub(crate) const CHANGE: &str = "Change";
 pub(crate) const SAVE: &str = "Save and continue";
 pub(crate) const CHOOSE_MODEL: &str = "Choose a model";
 pub(crate) const OTHER_MODEL: &str = "Other model ID…";
-pub(crate) const NO_HARNESS: &str =
-    "No AI harness that can run evals is installed. Evals run in Claude Code or Codex.";
+/// Names every harness evals can run in, from their specs, so a new one is named here too.
+pub(crate) fn no_harness() -> String {
+    let names: Vec<_> = runtime::evals::headless_harnesses()
+        .map(runtime::harness_catalog::display_name)
+        .collect();
+    format!(
+        "No AI harness that can run evals is installed. Evals run in {}.",
+        crate::routes::usage::usage_presenters::join_names(&names)
+    )
+}
 pub(crate) const CHECK_AGAIN: &str = "Check again";
 pub(crate) const NO_CLAUDE_CODE: &str =
     "Drafting and judging need Claude Code. You can still write cases yourself.";
 pub(crate) const CHOOSE_HARNESS: &str = "Choose an AI harness for evals to run in.";
 pub(crate) const CHECKING: &str = "Looking for AI harnesses…";
-/// The harness group's Refresh: looks for harnesses and their models again.
 pub(crate) const REFRESH: &str = "Refresh";
 pub(crate) const REFRESH_LABEL: &str = "Look for AI harnesses again";
 pub(crate) const OTHER_MODEL_PLACEHOLDER: &str = "Model ID";
-/// Settings › Evals' harness group: it says what it affects, new evals only.
 pub(crate) const NEW_EVALS_RUN_ON: &str = "New evals run on";
 
-/// Where the form shows: as Set up evals (E1, saved with Save and continue), or in
-/// Settings › Evals (E13, each change applies at once).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SetupMode {
     Gate,
     Settings,
 }
 
-/// "Choose a model for Claude Code."
 #[must_use]
 pub(crate) fn choose_model_for(name: &str) -> String {
     format!("Choose a model for {name}.")
 }
 
-/// "Claude Code · haiku": who drafts and judges, on which model.
 #[must_use]
 pub(crate) fn drafting_line(model: &str) -> String {
     format!("{} · {model}", display_name(HarnessId::ClaudeCode))
 }
 
-/// The model menu's accessible name: "Model for Claude Code".
 #[must_use]
 pub(crate) fn model_menu_label(slot: ModelSlot) -> String {
     match slot {
@@ -68,7 +69,6 @@ pub(crate) fn model_menu_label(slot: ModelSlot) -> String {
     }
 }
 
-/// The typed model ID's accessible name: "Model ID for Claude Code".
 #[must_use]
 pub(crate) fn other_model_label(slot: ModelSlot) -> String {
     match slot {
@@ -77,38 +77,28 @@ pub(crate) fn other_model_label(slot: ModelSlot) -> String {
     }
 }
 
-/// Which model a menu chooses: a harness's, or drafting and judging's.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ModelSlot {
     Harness(HarnessId),
     Drafting,
 }
 
-/// What a model menu holds.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ModelPick {
-    /// Nothing yet: a harness's model has no default.
     #[default]
     Unchosen,
-    /// One of the menu's models.
     Chosen(String),
-    /// Other model ID…: the person types it.
     Other,
 }
 
-/// Why Save and continue didn't save, shown where it can be fixed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SetupProblem {
-    /// No harness is ticked.
     NoHarness,
-    /// A ticked harness, or drafting and judging, has no model.
     NoModel(ModelSlot),
-    /// A typed model ID isn't one.
     BadModel(ModelSlot, EvalModelError),
 }
 
 impl SetupProblem {
-    /// What the problem says.
     #[must_use]
     pub(crate) fn message(&self) -> String {
         match self {
@@ -125,7 +115,6 @@ impl SetupProblem {
         }
     }
 
-    /// The menu it is shown under; `None` for the harness list as a whole.
     #[must_use]
     pub(crate) const fn slot(&self) -> Option<ModelSlot> {
         match self {
@@ -135,7 +124,6 @@ impl SetupProblem {
     }
 }
 
-/// One installed harness that can run evals.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct HarnessRow {
     pub(crate) harness: HarnessId,
@@ -143,13 +131,11 @@ pub(crate) struct HarnessRow {
     pub(crate) version: String,
     pub(crate) ticked: bool,
     pub(crate) model: ModelPick,
-    /// The effort it runs at; `None` is the harness's (or model's) own default.
     pub(crate) effort: Option<EvalEffort>,
     pub(crate) catalog: ModelCatalog,
 }
 
 impl HarnessRow {
-    /// What its picker holds.
     #[must_use]
     pub(crate) fn value(&self) -> ModelValue {
         ModelValue {
@@ -159,8 +145,6 @@ impl HarnessRow {
     }
 }
 
-/// The harness ticked when the form opens: the one Usage shows in use most when it can run
-/// evals here; else the only one installed; else none, so the person picks.
 #[must_use]
 pub(crate) fn ticked_by_default(
     installed: &[HarnessId],
@@ -174,18 +158,14 @@ pub(crate) fn ticked_by_default(
         })
 }
 
-/// What Set up evals shows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SetupPage {
-    /// The harnesses are being probed.
     Checking,
-    /// No harness that can run evals is installed.
     NoHarness,
     Form(SetupForm),
 }
 
 impl SetupPage {
-    /// The page for `harnesses` as probed, with the harness Usage saw used most.
     #[must_use]
     pub(crate) fn of(harnesses: &[EvalHarness], most_used: Option<HarnessId>) -> Self {
         let installed: Vec<&EvalHarness> = harnesses
@@ -225,9 +205,6 @@ impl SetupPage {
 }
 
 impl SetupPage {
-    /// The saved `setup` before any probe answered: its harnesses ticked on their models, each
-    /// without a version yet, and its drafting model. Settings › Evals shows it at once while
-    /// the harnesses are probed.
     #[must_use]
     pub(crate) fn saved(setup: &EvalSetup) -> Self {
         let harnesses: Vec<EvalHarness> = setup
@@ -244,27 +221,21 @@ impl SetupPage {
     }
 }
 
-/// The form: one row per installed harness, and drafting and judging.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SetupForm {
     pub(crate) rows: Vec<HarnessRow>,
     pub(crate) drafting: ModelPick,
-    /// Claude Code's models; `None` when Claude Code isn't installed, so nothing drafts or
-    /// judges.
     pub(crate) drafting_menu: Option<ModelCatalog>,
-    /// Save and continue was pressed: problems show from then on.
     pub(crate) attempted: bool,
 }
 
 impl SetupForm {
-    /// Ticks or unticks `harness`.
     pub(crate) fn toggle(&mut self, harness: HarnessId, ticked: bool) {
         if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
             row.ticked = ticked;
         }
     }
 
-    /// Sets what `slot`'s picker holds; drafting and judging takes no effort.
     pub(crate) fn pick(&mut self, slot: ModelSlot, value: ModelValue) {
         match slot {
             ModelSlot::Harness(harness) => {
@@ -277,8 +248,6 @@ impl SetupForm {
         }
     }
 
-    /// Shows `setup` as saved: its harnesses ticked on their models and efforts, and its
-    /// drafting model. A model no catalog lists joins that catalog, so the picker checks it.
     pub(crate) fn seed(&mut self, setup: &EvalSetup) {
         for row in &mut self.rows {
             if let Some(model) = setup.model_for(row.harness) {
@@ -299,8 +268,6 @@ impl SetupForm {
         }
     }
 
-    /// Keeps what the person chose on `before` (the form shown before a probe answered): each
-    /// harness both list keeps its tick, model and effort, and drafting keeps its model.
     pub(crate) fn carry_over(&mut self, before: &Self) {
         for row in &mut self.rows {
             let Some(old) = before.rows.iter().find(|old| old.harness == row.harness) else {
@@ -320,8 +287,6 @@ impl SetupForm {
         self.attempted = before.attempted;
     }
 
-    /// Drafting and judging's button label in Settings: the model's name, Other model ID…, or
-    /// Choose a model.
     #[must_use]
     pub(crate) fn drafting_label(&self) -> String {
         let value = ModelValue {
@@ -334,7 +299,6 @@ impl SetupForm {
         )
     }
 
-    /// The drafting and judging line: "Claude Code · haiku".
     #[must_use]
     pub(crate) fn drafting_line(&self, typed: &dyn Fn(ModelSlot) -> String) -> String {
         drafting_line(&match &self.drafting {
@@ -344,13 +308,6 @@ impl SetupForm {
         })
     }
 
-    /// The setup the form makes, or every reason it doesn't. `typed` is the model ID typed for
-    /// a slot whose menu holds Other model ID….
-    ///
-    /// # Errors
-    ///
-    /// Returns the problems in the order they show: the harness list first, then each ticked
-    /// harness's, then drafting and judging's.
     pub(crate) fn setup(
         &self,
         typed: &dyn Fn(ModelSlot) -> String,
@@ -392,7 +349,6 @@ impl SetupForm {
         }
     }
 
-    /// The problems to show: none until Save and continue was pressed.
     #[must_use]
     pub(crate) fn shown_problems(&self, typed: &dyn Fn(ModelSlot) -> String) -> Vec<SetupProblem> {
         if !self.attempted {

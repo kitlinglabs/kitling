@@ -15,11 +15,6 @@ use crate::git::sources::{Caller, GitSources};
 use crate::library::LibraryRuntime;
 use crate::sources::{read_marketplace, read_upstream, source_statuses, unexpected};
 
-/// The marketplaces the Library follows, oldest first.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn followed_marketplaces(
     runtime: &LibraryRuntime,
 ) -> Result<Vec<FollowedMarketplace>, CommandFailure> {
@@ -29,11 +24,6 @@ pub fn followed_marketplaces(
     }
 }
 
-/// Records one follow write as the app.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn record_marketplace_follow(
     runtime: &LibraryRuntime,
     write: MarketplaceFollowWrite,
@@ -48,7 +38,6 @@ pub fn record_marketplace_follow(
     }
 }
 
-/// New plugins a followed marketplace lists, to tell the user about.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewPlugins {
     pub catalog: ProposedSource,
@@ -61,10 +50,6 @@ pub struct NewPlugins {
 /// What each catalog lists is recorded, and so is each notification returned (at most one a
 /// day per marketplace). Nothing is installed. A catalog that cannot be read is skipped until
 /// the next pass; a cancelled pass stops between catalogs.
-///
-/// # Errors
-///
-/// Returns the Library's failure to read or record.
 pub fn check_followed(
     runtime: &LibraryRuntime,
     git: &GitSources,
@@ -138,7 +123,6 @@ pub fn check_followed(
     Ok(offers)
 }
 
-/// The team plugins the Project at `project` enables in its committed Claude Code settings.
 #[must_use]
 pub fn team_plugins(project: &std::path::Path) -> Vec<engine::marketplace::TeamPlugin> {
     harnesses::plugins::team_plugins(project)

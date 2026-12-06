@@ -52,20 +52,12 @@ pub(crate) enum ResourceEditorMode {
     EditSheet,
 }
 
-/// Where a [`ResourceEditorBodyView`] is shown, which decides what it draws around the body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceEditorHost {
-    /// The create dialog or the editor sheet, which own the footer. The host lays the cached
-    /// view out at its content size, so the view scrolls the body itself.
     Overlay,
-    /// The Settings harness instruction page, which shows the body and its footer inline.
     InlinePage,
 }
 
-/// The editor body, for the create dialog, the editor sheet, and the Settings instruction page.
-/// It re-renders from the editor state it observes and holds the editor only weakly, so host
-/// re-renders (a keystroke in another input, a caret blink) do not rebuild it and an open dialog
-/// does not keep the editor alive.
 pub(crate) struct ResourceEditorBodyView {
     view: WeakEntity<ResourceEditorController>,
     mode: ResourceEditorMode,
@@ -167,9 +159,6 @@ pub(crate) fn render_resource_editor_body(
         .into_any_element()
 }
 
-/// The editor for a harness's instructions, on the Settings page and in the sheet: one text
-/// area, no fields, and its length against the guidance as you type. Tab and Shift-Tab move
-/// focus on from it, as in the Prompt editor.
 fn render_instruction_editor(
     view: &Entity<ResourceEditorController>,
     editor: &state::ResourceEditorState,
@@ -335,7 +324,6 @@ pub(crate) fn instruction_history_button(
     )
 }
 
-/// "Used by Codex, Cursor, `OpenCode` and Pi": every harness that reads the instructions.
 pub(crate) fn instruction_used_by(context: &state::InstructionEditorContext) -> String {
     let names = context
         .used_by()
@@ -345,7 +333,6 @@ pub(crate) fn instruction_used_by(context: &state::InstructionEditorContext) -> 
     format!("Used by {}", join_names(&names))
 }
 
-/// The fixed height of the sheet's content surfaces; the create dialog lets them fill.
 const SHEET_CONTENT_HEIGHT: f32 = 440.;
 
 /// The Instructions section: its heading and surface tabs, then the Markdown editor or the

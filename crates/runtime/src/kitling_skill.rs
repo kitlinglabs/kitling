@@ -22,13 +22,10 @@ use engine::read_models::{ResourceDetail, ResourceResolution};
 
 use crate::library::LibraryRuntime;
 
-/// The skill as this release ships it: the whole `SKILL.md`.
 pub const SKILL_MD: &str = include_str!("../kitling-skill/SKILL.md");
 
-/// The skill's name, as its frontmatter gives it.
 pub const NAME: &str = "kitling";
 
-/// The frontmatter key, under `metadata`, that marks Kitling's own copy.
 pub const MARKER_KEY: &str = "kitling-skill";
 
 /// Earlier bundled texts, oldest first. A marked copy whose text is one of these was never
@@ -39,36 +36,27 @@ pub const PREVIOUS: &[&str] = &[];
 pub const NAME_TAKEN: &str =
     "You already have a skill named kitling. Rename it, then turn this on again.";
 
-/// What the Library holds under the Kitling skill's name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KitlingSkillState {
-    /// No skill has the name, so the Kitling skill is off.
     Off,
-    /// Kitling's copy, with this release's text.
     Current,
-    /// Kitling's copy, unedited, with an earlier release's text.
     Outdated,
-    /// Kitling's copy, changed since Kitling wrote it.
     Edited,
-    /// The person's own skill has the name.
     NameTaken,
 }
 
 impl KitlingSkillState {
-    /// Whether the Library holds Kitling's copy: the setting shows as on.
     #[must_use]
     pub const fn is_on(self) -> bool {
         matches!(self, Self::Current | Self::Outdated | Self::Edited)
     }
 }
 
-/// Classifies the text of the skill named [`NAME`], or `None` when there is none.
 #[must_use]
 pub fn classify(content: Option<&str>) -> KitlingSkillState {
     classify_against(content, SKILL_MD, PREVIOUS)
 }
 
-/// [`classify`] against `current` and `previous` bundled texts.
 fn classify_against(content: Option<&str>, current: &str, previous: &[&str]) -> KitlingSkillState {
     let Some(content) = content else {
         return KitlingSkillState::Off;
@@ -84,7 +72,6 @@ fn classify_against(content: Option<&str>, current: &str, previous: &[&str]) -> 
     }
 }
 
-/// The frontmatter's `metadata.kitling-skill` value, if the text has one.
 #[must_use]
 pub fn marker(content: &str) -> Option<&str> {
     let mut in_metadata = false;
@@ -104,7 +91,6 @@ pub fn marker(content: &str) -> Option<&str> {
     None
 }
 
-/// The skill's one-line `description` from its frontmatter.
 fn description(content: &str) -> String {
     frontmatter(content)
         .into_iter()
@@ -113,27 +99,19 @@ fn description(content: &str) -> String {
         .map_or_default(|value| value.trim().to_owned())
 }
 
-/// The lines between the opening `---` and the closing one.
 fn frontmatter(content: &str) -> Option<impl Iterator<Item = &str>> {
     let rest = content.strip_prefix("---\n")?;
     let end = rest.find("\n---")?;
     Some(rest[..end].lines())
 }
 
-/// The Kitling skill in one Library, as [`read`] found it.
 #[derive(Clone, Debug)]
 pub struct KitlingSkillStatus {
     pub state: KitlingSkillState,
-    /// The skill named [`NAME`], when exactly one has the name.
     detail: Option<Box<ResourceDetail>>,
 }
 
 impl KitlingSkillStatus {
-    /// The create that turns the skill on; `None` when the Library already holds Kitling's copy.
-    ///
-    /// # Errors
-    ///
-    /// [`NAME_TAKEN`] when the person's own skill has the name.
     pub fn enable(&self) -> Result<Option<LibraryMutation>, String> {
         match self.state {
             KitlingSkillState::NameTaken => Err(NAME_TAKEN.to_owned()),
@@ -155,8 +133,6 @@ impl KitlingSkillStatus {
         }
     }
 
-    /// The update that replaces an unedited copy of an earlier release's text with this
-    /// release's; `None` for any other state.
     #[must_use]
     pub fn bring_up_to_date(&self) -> Option<LibraryMutation> {
         let detail = self.detail.as_ref()?;
@@ -178,12 +154,6 @@ impl KitlingSkillStatus {
     }
 }
 
-/// Reads what `runtime`'s Library holds under the skill's name, as `app`. Blocks on the Library,
-/// so call it off the UI thread.
-///
-/// # Errors
-///
-/// The Library could not be read.
 pub fn read(runtime: &LibraryRuntime) -> Result<KitlingSkillStatus, String> {
     let resolution = run(runtime, |generation| LibraryCommand::ResolveResource {
         generation,
@@ -228,10 +198,6 @@ pub fn read(runtime: &LibraryRuntime) -> Result<KitlingSkillStatus, String> {
 ///
 /// Kitling's copy, edited or not, leaves the Library and every harness. `None` when the Library holds no copy of Kitling's; a skill without the marker
 /// is never planned for deletion. Blocks on the Library, so call it off the UI thread.
-///
-/// # Errors
-///
-/// The deletion could not be planned.
 pub fn plan_disable(
     runtime: &LibraryRuntime,
     status: &KitlingSkillStatus,
@@ -254,7 +220,6 @@ pub fn plan_disable(
     }))
 }
 
-/// Runs one read as `app`.
 fn run(
     runtime: &LibraryRuntime,
     command: impl FnOnce(Generation) -> LibraryCommand,

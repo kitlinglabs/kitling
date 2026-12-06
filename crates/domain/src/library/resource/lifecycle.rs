@@ -13,11 +13,6 @@ use std::collections::HashSet;
 
 impl Resource {
     /// Updates ambient instruction placement while preserving the Resource invariant.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when this is not an Instruction resource or the resulting
-    /// aggregate is invalid.
     pub fn update_instruction(
         &mut self,
         instruction: InstructionConfig,
@@ -31,28 +26,17 @@ impl Resource {
         self.mutate_validated(|fields| fields.instruction = Some(instruction))
     }
 
-    /// Builds a Resource from a complete wire-compatible field set after validating invariants.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the field set does not describe a complete, safe Resource.
     pub fn try_from_fields(fields: ResourceFields) -> Result<Self, ValidationError> {
         let resource = Self { fields };
         resource.validate()?;
         Ok(resource)
     }
 
-    /// Returns the owned wire-compatible field set.
     #[must_use]
     pub fn into_fields(self) -> ResourceFields {
         self.fields
     }
 
-    /// Updates display metadata and tags as one validated transition.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the resulting name, slug, tags, or aggregate is invalid.
     pub fn update_metadata(
         &mut self,
         name: String,
@@ -71,11 +55,6 @@ impl Resource {
         })
     }
 
-    /// Updates invocation behavior while keeping Instruction resources ambient-only.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when an Instruction is assigned invocation policy.
     pub fn update_invocation_policy(
         &mut self,
         policy: InvocationPolicy,
@@ -90,12 +69,6 @@ impl Resource {
         Ok(())
     }
 
-    /// Replaces canonical bundle metadata and returns the validated Resource transition.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the entrypoint, manifest, digest, or resulting aggregate
-    /// is invalid. The previous bundle remains intact on error.
     pub fn replace_bundle(
         &self,
         format: RepresentationFormat,
@@ -116,11 +89,6 @@ impl Resource {
         self.transition_to(next_resource)
     }
 
-    /// Builds one validated transition from a complete wire-compatible field replacement.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the replacement is invalid or changes Resource identity.
     pub fn transition_fields(
         &self,
         next_fields: ResourceFields,
@@ -136,10 +104,6 @@ impl Resource {
     ///
     /// The identity must remain stable. The returned transition is pure after validation and can
     /// be materialized by the Library storage Module together with related receipt effects.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the replacement changes Resource identity.
     pub fn transition_to(
         &self,
         next_resource: Self,
@@ -156,11 +120,6 @@ impl Resource {
         })
     }
 
-    /// Replaces native-source provenance after validating every source identity.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when any source identity or resulting aggregate is invalid.
     pub fn replace_sources(
         &mut self,
         sources: Vec<NativeSourceRef>,
@@ -168,12 +127,6 @@ impl Resource {
         self.mutate_validated(|fields| fields.sources = sources)
     }
 
-    /// Changes a set of source statuses and optional timestamp as one validated transition.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when any source does not exist or the resulting aggregate is
-    /// invalid.
     pub fn transition_source_statuses<'a>(
         &self,
         changes: impl IntoIterator<Item = (&'a str, SourceStatus)>,
@@ -204,10 +157,6 @@ impl Resource {
     /// Records who owns one source's files, as the latest observation found them: a commit or
     /// a `git rm --cached` changes it without the source moving. Ownership is not a Target
     /// artifact input, so this produces no effect.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the source does not exist.
     pub fn set_source_ownership(
         &mut self,
         source_id: &str,
@@ -231,10 +180,6 @@ impl Resource {
     /// Records the bundle digest the latest observation read at one source's location
     /// ([`super::NativeSourceRef::observed_digest`]). Not a Target artifact input, so this
     /// produces no effect.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the source does not exist.
     pub fn set_source_observed_digest(
         &mut self,
         source_id: &str,
@@ -268,12 +213,6 @@ impl Resource {
         }
     }
 
-    /// Removes one source provenance entry.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the source does not exist or the resulting aggregate is
-    /// invalid.
     pub fn remove_source(&mut self, source_id: &str) -> Result<(), ValidationError> {
         let mut sources = self.fields.sources.clone();
         let Some(index) = sources.iter().position(|source| source.id == source_id) else {
@@ -286,68 +225,28 @@ impl Resource {
         self.replace_sources(sources)
     }
 
-    /// Replaces one source provenance entry by index.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the index or resulting source set is invalid.
-    pub fn replace_source_at(
-        &mut self,
-        index: usize,
-        source: NativeSourceRef,
-    ) -> Result<(), ValidationError> {
-        let mut sources = self.fields.sources.clone();
-        let Some(slot) = sources.get_mut(index) else {
-            return Err(ValidationError::new(
-                "Native source was not found",
-                "sourceId",
-            ));
-        };
-        *slot = source;
-        self.replace_sources(sources)
-    }
-
-    /// Removes all native-source provenance when producing a portable snapshot.
     pub fn clear_sources(&mut self) {
         self.fields.sources.clear();
     }
 
-    /// Hydrates the verified entrypoint text without changing bundle identity.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the hydrated aggregate is invalid.
     pub fn hydrate_entrypoint_content(&mut self, content: String) -> Result<(), ValidationError> {
         self.mutate_validated(|fields| fields.entrypoint_content = content)
     }
 
-    /// Clears hydrated entrypoint text for a bounded metadata-only projection.
     pub fn clear_entrypoint_content(&mut self) {
         self.fields.entrypoint_content.clear();
     }
 
-    /// Updates the last-modified timestamp after an already-validated transition.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the timestamp is empty or the aggregate becomes invalid.
     pub fn touch(&mut self, updated_at: String) -> Result<(), ValidationError> {
         self.mutate_validated(|fields| fields.updated_at = updated_at)
     }
 
-    /// Adds one native source if it is not already present.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the source identity or resulting aggregate is invalid.
     pub fn add_source(&mut self, source: NativeSourceRef) -> Result<(), ValidationError> {
         let mut sources = self.fields.sources.clone();
         sources.push(source);
         self.replace_sources(sources)
     }
 
-    /// Applies one in-place field mutation, restoring the previous fields when the result is
-    /// invalid.
     fn mutate_validated(
         &mut self,
         mutate: impl FnOnce(&mut ResourceFields),
@@ -362,11 +261,6 @@ impl Resource {
     }
 
     /// Validates the invariant-bearing portion of a Resource at an adapter boundary.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when identity, naming, tags, paths, source identities, or the
-    /// entrypoint/bundle relationship is invalid.
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.kind == ResourceKind::Instruction
             && self.invocation_policy != InvocationPolicy::default()
@@ -414,7 +308,6 @@ impl Resource {
         Ok(())
     }
 
-    /// Describes a canonical digest transition without mutating the Resource.
     #[must_use]
     pub fn target_artifact_change(&self, next: &Self) -> Option<ResourceEffect> {
         self.target_artifact_inputs_differ(next)

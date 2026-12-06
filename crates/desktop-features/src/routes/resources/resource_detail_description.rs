@@ -14,9 +14,6 @@ use gpui_component::{
     v_flex,
 };
 
-/// Names what the description is for. Agents read a Skill's or an Agent's description to decide
-/// when to use it; a Command is run by name and an Instruction is always loaded, so theirs only
-/// describes them.
 const fn description_label(kind: ResourceKind) -> &'static str {
     match kind {
         ResourceKind::Skill | ResourceKind::Agent => "When agents use this",
@@ -24,7 +21,6 @@ const fn description_label(kind: ResourceKind) -> &'static str {
     }
 }
 
-/// What the description says while it is empty.
 const fn empty_description(kind: ResourceKind) -> &'static str {
     match kind {
         ResourceKind::Skill | ResourceKind::Agent => {
@@ -59,7 +55,6 @@ impl ResourceDescriptionSnapshot {
     }
 }
 
-/// A small muted label naming a section of the details, such as the description or the body.
 pub(super) fn section_label(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement {
     div()
         .id(id)
@@ -76,7 +71,6 @@ fn label(kind: ResourceKind, cx: &App) -> impl IntoElement {
     section_label("resource-description-label", description_label(kind), cx)
 }
 
-/// Reading: the label and the verbatim description.
 fn render_reading(value: SharedString, kind: ResourceKind, cx: &App) -> gpui::AnyElement {
     let empty = value.trim().is_empty();
     v_flex()
@@ -107,7 +101,6 @@ fn render_reading(value: SharedString, kind: ResourceKind, cx: &App) -> gpui::An
         .into_any_element()
 }
 
-/// Editing: the label above a bordered field.
 fn render_editing(input: &Entity<TextareaState>, kind: ResourceKind, cx: &App) -> gpui::AnyElement {
     v_flex()
         .w_full()

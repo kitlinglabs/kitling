@@ -10,7 +10,6 @@ use domain::harness::HarnessId;
 use protocol::response::{ErrorBody, ErrorCode};
 use serde_json::{Map, Value, json};
 
-/// Internal layers a message may be wrapped in, outermost first.
 const WRAPPING: [&str; 6] = [
     "content request rejected: ",
     "content store failed: ",
@@ -52,7 +51,6 @@ pub fn strip(message: &str) -> &str {
     }
 }
 
-/// `kind` after its indefinite article: "a skill", "an agent".
 pub fn with_article(kind: &str) -> String {
     let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
         "an"
@@ -62,14 +60,12 @@ pub fn with_article(kind: &str) -> String {
     format!("{article} {kind}")
 }
 
-/// [`with_article`] to start a sentence: "A skill", "An agent".
 pub fn starting_with_article(kind: &str) -> String {
     let mut text = with_article(kind);
     text.replace_range(..1, &text[..1].to_uppercase());
     text
 }
 
-/// The built-in harness ids, as a list an agent can pick from.
 fn harness_ids() -> String {
     HarnessId::BUILT_IN
         .iter()
@@ -82,13 +78,11 @@ fn argument<'a>(arguments: &'a Map<String, Value>, key: &str) -> Option<&'a str>
     arguments.get(key).and_then(Value::as_str)
 }
 
-/// The first `"quoted"` value in `text`.
 fn quoted(text: &str) -> Option<&str> {
     let (_, rest) = text.split_once('"')?;
     rest.split_once('"').map(|(value, _)| value)
 }
 
-/// `detail` as a sentence: capitalised and ending with a full stop.
 fn sentence(detail: &str) -> String {
     let mut text = detail.trim().to_owned();
     if let Some(first) = text.get(..1) {
@@ -252,7 +246,6 @@ fn not_found(arguments: &Map<String, Value>, detail: &str, other_kind: Option<&s
     }
 }
 
-/// Each candidate of an `ambiguous` failure, as `kind "slug"`.
 fn candidates(data: Option<&Value>) -> Vec<String> {
     data.and_then(|data| data["candidates"].as_array())
         .into_iter()
@@ -362,7 +355,6 @@ mod tests {
         }
     }
 
-    /// The plan's examples, each a sentence that names the next step.
     #[test]
     fn known_failures_say_what_to_do_next() {
         let cases = [

@@ -87,7 +87,6 @@ mod turn_off;
 mod upstream;
 mod usage_footprints;
 
-/// Every text file of a Library file, by its path inside the file.
 fn library_file_texts(file: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
     let entries = harnesses::upstream_archive::read_library_archive(fs::File::open(file)?)?;
     Ok(entries
@@ -250,8 +249,6 @@ fn resolve_recovery_with_mutation(
     Ok(())
 }
 
-/// Reads the Resource's current head and bundle through the coordinator, as the desktop does
-/// from its detail read model before planning byte-sensitive work.
 fn current_precondition(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resource_id: &ResourceId,

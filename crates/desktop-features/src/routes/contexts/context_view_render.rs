@@ -51,14 +51,10 @@ const CONTEXT_ROW_HEIGHT: f32 = RESOURCE_COMPACT_ROW_HEIGHT;
 const CONTEXT_LIST_WIDTH: f32 = 280.;
 const CONTEXT_LIST_MIN_WIDTH: f32 = 200.;
 const CONTEXT_LIST_MAX_WIDTH: f32 = 440.;
-/// Wide enough for the toolbar's Copy, Copy command, and "⋯", or Dismiss and Save all.
 const CONTEXT_DETAIL_MIN_WIDTH: f32 = 380.;
 const CONTEXT_READER_MAX_WIDTH: f32 = 820.;
-/// The notes and files lists stop growing here so the editor below keeps its room.
 const CONTEXT_PARTS_MAX_HEIGHT: f32 = 300.;
-/// The page's error when the first read of the Contexts failed.
 const CONTEXTS_LOAD_FAILED: &str = "Couldn’t load contexts";
-/// The pane's error when the chosen Context's read failed.
 const CONTEXT_LOAD_FAILED: &str = "Couldn’t open this context";
 
 impl ContextView {
@@ -66,7 +62,6 @@ impl ContextView {
         window.last_input_was_keyboard() && self.list_focus_handle.is_focused(window)
     }
 
-    /// One list row: the Context's title and its size. Right-click copies its load command.
     fn render_context_row(
         &self,
         index: usize,
@@ -120,8 +115,6 @@ impl ContextView {
         )
     }
 
-    /// A listed Context's size: for the open Context, the loaded total its header shows; for
-    /// the others, their notes and files as recorded, since the loaded total needs a render.
     fn listed_token_count(&self, item: &domain::prompt_context::ContextCollectionSummary) -> u64 {
         match &self.rendered {
             Some(rendered) if rendered.id == item.id.as_str() => rendered.token_count,
@@ -139,16 +132,16 @@ impl ContextView {
             let slug = slug.clone();
             menu.item(
                 PopupMenuItem::new("Copy load command").on_click(move |_, _, cx| {
-                    let _ =
-                        view.update(cx, |this, cx| this.copy_text(load_command(&slug), None, cx));
+                    let _ = view.update(cx, |this, cx| {
+                        if let Some(command) = load_command(this.load_client(), &slug) {
+                            this.copy_text(command, None, cx);
+                        }
+                    });
                 }),
             )
         }
     }
 
-    /// The Context list column: a search field over the virtualized rows. The list keeps keyboard
-    /// focus as one Tab stop and moves the active row with the arrow keys, Home, and End; Enter
-    /// opens it.
     fn render_list_column(&self, window: &Window, cx: &Context<Self>) -> Div {
         let count = self.visible.len();
         let list_has_focus = self.list_focus_handle.is_focused(window);
@@ -231,7 +224,6 @@ impl ContextView {
             })
     }
 
-    /// The "⋯" menu of the open Context: rename, describe, move between projects, delete.
     fn render_context_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let busy = self.is_loading();
@@ -302,7 +294,6 @@ impl ContextView {
             })
     }
 
-    /// The detail's toolbar: Copy, Copy command, and "⋯" for a saved Context.
     fn render_detail_toolbar(&self, cx: &Context<Self>) -> Div {
         let actions = h_flex().flex_none().gap_1();
         let actions = if self.detail.is_some() {
@@ -329,25 +320,23 @@ impl ContextView {
                         .label(if self.shows_copied(Copied::Command) {
                             gpui::SharedString::from("Copied")
                         } else {
-                            self.detail.as_ref().map_or_else(
-                                || gpui::SharedString::from("Copy command"),
-                                |detail| {
-                                    format!(
-                                        "In Claude Code: {}",
-                                        crate::routes::contexts::context_view::load_command(
-                                            &detail.slug,
-                                        )
-                                    )
-                                    .into()
-                                },
-                            )
+                            self.detail
+                                .as_ref()
+                                .and_then(|detail| load_command(self.load_client(), &detail.slug))
+                                .map_or_else(
+                                    || gpui::SharedString::from("Copy command"),
+                                    |command| {
+                                        format!("In {}: {command}", self.load_client().label())
+                                            .into()
+                                    },
+                                )
                         })
                         .accessibility_label(if self.shows_copied(Copied::Command) {
                             "Copied"
                         } else {
                             "Copy command"
                         })
-                        .tooltip("Copy the Claude Code command")
+                        .tooltip(format!("Copy the {} command", self.load_client().label()))
                         .on_click(cx.listener(|this, _, _, cx| this.copy_load_command(cx))),
                 )
                 .child(self.render_context_menu(cx))
@@ -368,7 +357,6 @@ impl ContextView {
         )
     }
 
-    /// The one-pane layout's way back to the list; the split layout shows both and needs none.
     fn render_back_to_list(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         (self.pane_layout == PaneLayout::Stacked).then(|| {
             back_to_list_button("back-to-contexts", "Back to contexts", cx)
@@ -376,7 +364,6 @@ impl ContextView {
         })
     }
 
-    /// The title, description, and size line of the open Context.
     fn render_heading(&self, notes: &[NoteRow], files: &[FileRow], cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let (title, description) = self.detail.as_ref().map_or_else(
@@ -415,8 +402,6 @@ impl ContextView {
             )
     }
 
-    /// Approximate tokens of the Context as it would load: the render when current, else the
-    /// notes and files as recorded.
     pub(super) fn loaded_token_count(&self, notes: &[NoteRow], files: &[FileRow]) -> u64 {
         if let Some(rendered) = &self.rendered {
             return rendered.token_count;
@@ -558,7 +543,6 @@ impl ContextView {
             )
     }
 
-    /// A file's "⋯": Mark current when it changed, Reveal in Finder, and Remove.
     fn render_file_menu(
         &self,
         id: String,
@@ -605,8 +589,6 @@ impl ContextView {
             })
     }
 
-    /// Files come from a project folder: this button chooses one, or opens a folder as a new
-    /// project when the Library has none to choose.
     fn render_choose_project(&self, cx: &Context<Self>) -> AnyElement {
         let view = cx.weak_entity();
         let projects = self
@@ -646,7 +628,6 @@ impl ContextView {
             .into_any_element()
     }
 
-    /// The notes and files of the open Context, with their sizes and status.
     fn render_parts(
         &self,
         notes: &[NoteRow],
@@ -837,9 +818,6 @@ impl ContextView {
         )
     }
 
-    /// The pane while no Context is shown: the chosen one's read running or failed, or nothing
-    /// chosen. A message with nothing chosen takes the empty state's place, since an alert
-    /// beside "No context open" would contradict it.
     fn render_detail_placeholder(&self, cx: &Context<Self>) -> AnyElement {
         if self.selected_collection_id.is_none() {
             return self.error.clone().map_or_else(
@@ -877,7 +855,6 @@ impl ContextView {
             .into_any_element()
     }
 
-    /// The open Context in a centred reading column.
     fn render_detail(&self, cx: &Context<Self>) -> AnyElement {
         if self.detail.is_none() {
             let body = div()
@@ -954,7 +931,6 @@ impl ContextView {
             .into_any_element()
     }
 
-    /// The whole route's empty state: how to make a first Context.
     fn render_empty_library(cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         v_flex()
@@ -1019,7 +995,6 @@ impl ContextView {
             )
     }
 
-    /// Moves the active row and keeps it scrolled into view.
     fn move_list_focus(&mut self, movement: ListMove, cx: &mut Context<Self>) {
         let count = self.visible.len();
         move_list_focus(
@@ -1142,7 +1117,6 @@ impl Render for ContextView {
     }
 }
 
-/// A size, "17 tokens", whose accessible name and tooltip say it is approximate: "~17 tokens".
 fn token_count_badge(id: impl Into<gpui::ElementId>, count: u64, cx: &App) -> impl IntoElement {
     let label: SharedString = format!("~{}", token_label(count)).into();
     div()

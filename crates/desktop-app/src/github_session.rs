@@ -14,7 +14,6 @@ use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Task};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// GitHub's own answer to polling too fast: wait this much longer from then on.
 const SLOW_DOWN: Duration = Duration::from_secs(5);
 
 struct ProcessGitHub(Entity<GitHubSession>);
@@ -23,21 +22,14 @@ impl Global for ProcessGitHub {}
 /// Opens a URL in the system browser. Tests replace it so they never launch one.
 pub(crate) type OpenUrl = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
-/// Why connecting or finding failed, in words the screens show.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GitHubFailure {
-    /// The code was not entered in time.
     CodeExpired,
-    /// The person declined on GitHub.
     Declined,
-    /// The grant was revoked, or the tokens expired.
     AccessEnded,
     Offline,
     RateLimited,
-    /// Keychain would not give Kitling its stored GitHub sign-in (denied, locked or
-    /// cancelled).
     Keychain,
-    /// GitHub answered something unusable.
     Unreadable,
 }
 
@@ -64,21 +56,12 @@ impl GitHubFailure {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GitHubState {
-    /// This build has no GitHub App: nothing about GitHub is shown.
     Unavailable,
-    /// Reading Keychain.
     Loading,
     Disconnected,
     RequestingCode,
-    /// The code is shown; `opened` once the person copied it and GitHub opened.
-    AwaitingApproval {
-        user_code: String,
-        opened: bool,
-    },
-    /// Looking through the organizations; `login` once known from an earlier search.
-    Searching {
-        login: Option<String>,
-    },
+    AwaitingApproval { user_code: String, opened: bool },
+    Searching { login: Option<String> },
     Connected(Arc<Discovery>),
     Failed(GitHubFailure),
 }
@@ -88,17 +71,12 @@ pub struct GitHubSession {
     store: Arc<dyn CredentialStore>,
     open_url: OpenUrl,
     state: GitHubState,
-    /// The device flow's code, while one runs.
     device: Option<DeviceAuthorization>,
-    /// Look again once the window is active: the person went to GitHub to choose
-    /// organizations.
     recheck_on_return: bool,
-    /// The running sign-in or search; replacing it cancels the old one.
     task: Option<Task<()>>,
 }
 
 impl GitHubSession {
-    /// The session every window shares, created (and its stored connection read) on first use.
     pub fn shared(cx: &mut App) -> Entity<Self> {
         if let Some(session) = cx.try_global::<ProcessGitHub>() {
             return session.0.clone();
@@ -150,7 +128,6 @@ impl GitHubSession {
         cx.notify();
     }
 
-    /// Reads the stored connection: connected people are searched for at once.
     pub(crate) fn load(&mut self, cx: &Context<Self>) {
         if self.client.is_none() {
             return;
@@ -170,7 +147,6 @@ impl GitHubSession {
         }));
     }
 
-    /// Starts the device flow: asks GitHub for a code to show.
     pub fn connect(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else {
             return;
@@ -198,7 +174,6 @@ impl GitHubSession {
         }));
     }
 
-    /// Copies the code and opens GitHub's page for it, in one step.
     pub fn copy_and_open(&mut self, cx: &mut Context<Self>) {
         let Some(device) = &self.device else {
             return;
@@ -211,7 +186,6 @@ impl GitHubSession {
         }
     }
 
-    /// Polls until the person approves, declines, or the code expires.
     fn poll(&mut self, cx: &Context<Self>) {
         let (Some(client), Some(device)) = (self.client.clone(), self.device.clone()) else {
             return;
@@ -262,14 +236,12 @@ impl GitHubSession {
         }));
     }
 
-    /// Stops a sign-in that is waiting for the code.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.task = None;
         self.device = None;
         self.set(GitHubState::Disconnected, cx);
     }
 
-    /// Looks through the organizations again, when connected.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let login = match &self.state {
             GitHubState::Connected(found) => Some(found.login.clone()),
@@ -303,8 +275,6 @@ impl GitHubSession {
         }));
     }
 
-    /// Opens GitHub's page for choosing which organizations Kitling can see, and looks again
-    /// once the person comes back.
     pub fn choose_organizations(&mut self, cx: &mut Context<Self>) {
         let Some(client) = &self.client else {
             return;
@@ -315,15 +285,12 @@ impl GitHubSession {
         cx.notify();
     }
 
-    /// The window became active: look again if the person was choosing organizations.
     pub fn window_activated(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.recheck_on_return) {
             self.refresh(cx);
         }
     }
 
-    /// Removes the tokens from Keychain. The grant itself is revoked on GitHub, since that
-    /// needs the client secret Kitling does not have.
     pub fn disconnect(&mut self, cx: &Context<Self>) {
         self.task = None;
         self.device = None;
@@ -342,13 +309,11 @@ impl GitHubSession {
         }));
     }
 
-    /// GitHub's page where the person revokes Kitling's access.
     pub fn open_authorized_apps(&self) {
         let _ = (self.open_url)(AUTHORIZED_APPS_URL);
     }
 }
 
-/// Where a person revokes a GitHub App's access to their account.
 pub(crate) const AUTHORIZED_APPS_URL: &str = "https://github.com/settings/apps/authorizations";
 
 #[cfg(test)]

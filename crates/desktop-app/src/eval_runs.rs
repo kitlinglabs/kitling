@@ -1,11 +1,11 @@
-//! Who runs evals, and when (docs/evals-plan.md, Runtime and Checks): one [`EvalRuns`] per open
+//! Who runs evals, and when: one [`EvalRuns`] per open
 //! Library, owned by the app rather than by any window or page.
 //!
 //! It holds the Library's one run in flight (its progress, the harnesses skipped, why it is
 //! paused, and its cancel) and the person's runs queued behind it, starts the person's runs,
 //! and starts the checks that fall due (`due_check`) whenever the Library changes, whichever page
 //! shows and whether or not any shows. A run asked for while another goes queues in the Library's
-//! eval lane and starts when its turn comes (docs/evals-plan.md, E5 "Another run is going");
+//! eval lane and starts when its turn comes;
 //! automatic runs queue the same way. When a run ends it submits what the check decided
 //! (`CheckResult::follow_up`) and tells its observers. Quitting stops the run and waits, bounded,
 //! for its thread to end, so no harness child outlives the app. The Evals page only subscribes and
@@ -13,7 +13,7 @@
 //! check starts without it. Each run carries Set up evals' token budget; raising it in Settings
 //! reaches the runs going and queued, so a run paused on it goes on.
 //!
-//! A run an agent started (docs/mcp-agent-ux-plan.md, 5.7) runs in this app's runtime too, but
+//! A run an agent started runs in this app's runtime too, but
 //! the protocol host starts it, not this object. It is followed from the Library's eval lane
 //! ([`EvalLibrary::running_run`], woken by [`EvalLibrary::watch_lane`]) and shown as the run in
 //! flight, with Stop, the way the person's own runs are.
@@ -49,8 +49,6 @@ use runtime::scheduling::eval_lane::RunningRun;
 use crate::supervisor::evals::StartedEvalRun;
 use crate::supervisor::{LibraryRequestHandle, SupervisorRequestError};
 
-/// How long quitting waits for a stopped run's thread: it notices the stop within a poll and
-/// kills its harness's process group.
 pub const EVAL_QUIT_WAIT: Duration = Duration::from_secs(2);
 
 /// How often a run going says time passed ([`EvalRunsEvent::Tick`]).
@@ -59,13 +57,8 @@ pub const EVAL_QUIT_WAIT: Duration = Duration::from_secs(2);
 /// its trial events, which can be minutes apart.
 pub const LIVE_TICK: Duration = Duration::from_secs(20);
 
-/// What [`EvalRuns`] needs from its Library. The supervisor's [`LibraryRequestHandle`] in the
-/// app; a fake in tests.
 pub trait EvalLibrary {
-    /// Reads the overview the checks are decided from.
     fn read_overview(&self, cx: &App) -> Task<Result<EvalOverview, SupervisorRequestError>>;
-    /// Plans and starts a run, or queues it behind the run going; `budget` is its token budget,
-    /// which may be raised while it goes.
     fn start_run(
         &self,
         start: EvalRunStart,
@@ -73,15 +66,10 @@ pub trait EvalLibrary {
         budget: RunBudget,
         cx: &App,
     ) -> Task<Result<StartedEvalRun, EvalRunFailure>>;
-    /// Asks the run going to stop, or takes a queued run out of the queue.
     fn cancel_run(&self, run_id: &EvalRunId) -> bool;
-    /// Submits a check's follow-up through the Library's write lane.
     fn submit(&self, mutation: LibraryMutation) -> Option<Receiver<LibraryMutationUpdate>>;
-    /// Wakes whenever the Library changed; closes once it is no longer open.
     fn watch_changes(&self) -> Option<Receiver<()>>;
-    /// The run holding the eval lane, whoever started it.
     fn running_run(&self) -> Option<RunningRun>;
-    /// Wakes whenever a run starts, reaches a trial, or ends; closes once the Library closes.
     fn watch_lane(&self) -> Option<Receiver<()>>;
 }
 
@@ -131,7 +119,6 @@ impl EvalLibrary for LibraryRequestHandle {
     }
 }
 
-/// "Trial 7 of 20 · Codex": the trial started last, counted once across the whole run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrialProgress {
     pub number: usize,
@@ -141,35 +128,23 @@ pub struct TrialProgress {
 }
 
 /// The person's own run as its trials land: what the run strip, the list row and the sidebar
-/// say while it goes (docs/evals-plan.md, E6 and E8). An agent's run, followed from the lane,
+/// say while it goes. An agent's run, followed from the lane,
 /// has none.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LiveRun {
-    /// How deep it runs: a quick check, standard, or exactly some trials (Finish run).
     pub depth: RunDepth,
-    /// How many trials go at once, for its time left.
     pub parallelism: Parallelism,
-    /// The measured trials its time left starts from: the overview's when it started.
     pub stats: TrialStats,
-    /// When it was recorded as started; `None` until then (while it is planned or queued).
     pub started_at_ms: Option<i64>,
-    /// Every pass planned so far: the run's one count.
     pub planned: PlannedWork,
-    /// The pass going now and how many cases it runs; `None` until the first is planned.
     pub pass: Option<(RunPass, usize)>,
-    /// Its finished trials, in the order they ended.
     pub finished: Vec<FinishedTrial>,
-    /// Its first pass as planned before it started: what a queued run is expected to take.
     pub first_pass: Option<PlannedWork>,
-    /// When the pause going now began; `None` while it goes.
     paused_since_ms: Option<i64>,
-    /// How long its ended pauses took, left out of its time left.
     paused_ms: i64,
 }
 
 impl LiveRun {
-    /// A run of `depth` with `parallelism` trials at once, estimated from `stats`, before
-    /// anything is planned.
     #[must_use]
     pub fn new(depth: RunDepth, parallelism: Parallelism, stats: TrialStats) -> Self {
         Self {
@@ -186,8 +161,6 @@ impl LiveRun {
         }
     }
 
-    /// About how long the whole run takes on `resource_id`, from its first pass as planned
-    /// (the middle of the estimate's range); `None` before it was planned.
     #[must_use]
     pub fn expected(&self, resource_id: &ResourceId) -> Option<Duration> {
         let work = self.first_pass.as_ref()?;
@@ -195,8 +168,6 @@ impl LiveRun {
         Some((duration.low + duration.high) / 2)
     }
 
-    /// What is left of the run on `resource_id` as of `now_ms`; `None` before it started and
-    /// planned its first pass.
     #[must_use]
     pub fn time_left(&self, resource_id: &ResourceId, now_ms: i64) -> Option<TimeLeft> {
         let started_at_ms = self.started_at_ms?;
@@ -231,8 +202,6 @@ impl LiveRun {
         ))
     }
 
-    /// The run paused at `at_ms` (`Some`), or went on at `at_ms` (`None`): its time left counts
-    /// only the time it went.
     pub fn pause(&mut self, pause: Option<&RunPause>, at_ms: i64) {
         match (pause, self.paused_since_ms) {
             (Some(_), None) => self.paused_since_ms = Some(at_ms),
@@ -244,7 +213,6 @@ impl LiveRun {
         }
     }
 
-    /// Takes in what the run's thread said: its start, a planned pass, or a stored trial.
     fn apply(&mut self, event: EvalRunEvent) {
         match event {
             EvalRunEvent::Begun { started_at_ms } => self.started_at_ms = Some(started_at_ms),
@@ -266,39 +234,24 @@ impl LiveRun {
     }
 }
 
-/// A run in flight or queued, the person's or an agent's.
 pub struct EvalRun {
     pub resource_id: ResourceId,
-    /// The trial started last; `None` while the run is planned.
     pub progress: Option<TrialProgress>,
-    /// The person's own run's trials as they land; `None` for an agent's run.
     pub live: Option<LiveRun>,
     /// Chosen harnesses that can't run here, and why.
     pub skipped: Vec<SkippedHarness>,
-    /// Whether the person asked it to stop.
     pub stopping: bool,
-    /// The agent that started it (`agent:<name>`); `None` for the person's own run.
     pub started_by: Option<String>,
-    /// What started it: the person, an automatic run (after a save, before an update), or an
-    /// agent. A list row says "Checking v4" while an automatic run goes.
     pub trigger: EvalTrigger,
-    /// Why the run waits now (a usage limit, a sign-out, its token budget); `None` while it
-    /// goes.
     pub paused: Option<RunPause>,
-    /// Which of [`EvalRuns`]' runs this is, so its thread's events reach it in the queue too.
     key: u64,
-    /// `None` until the run started.
     run_id: Option<EvalRunId>,
-    /// Its token budget, raised with Set up evals'; `None` for an agent's run.
     budget: Option<RunBudget>,
-    /// Closes once the run's thread is done.
     done: Option<Receiver<()>>,
     _task: Task<()>,
 }
 
 impl EvalRun {
-    /// What is left of the run as of `now_ms`; `None` for an agent's run, or before the run
-    /// started and planned its first pass.
     #[must_use]
     pub fn time_left(&self, now_ms: i64) -> Option<TimeLeft> {
         self.live.as_ref()?.time_left(&self.resource_id, now_ms)
@@ -317,32 +270,19 @@ impl EvalRun {
     }
 }
 
-/// A skill's update that waits on its before-update check, as the overview last read it: what
-/// the Library's row and details say about it while it waits (docs/evals-plan.md, E12).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WaitingUpdate {
-    /// Why it waits: its check is due or going, or what the check found.
     pub because: PauseReason,
-    /// The skill's version now; the update would be the next.
     pub head: u32,
-    /// How many cases the check runs: those the version now passed every time; 0 when none
-    /// did, so it runs every case.
     pub cases: usize,
-    /// Where the check runs: each harness on its model (the eval's, else Set up evals').
     pub runs_on: Vec<(HarnessId, String)>,
-    /// Of the cases the version now passed every time, how many fail with the update, once
-    /// its check ran.
     pub failing: Option<u32>,
     /// The update's trials that never finished, when its check couldn't finish.
     pub unfinished: Option<UnfinishedTrials>,
-    /// Its check was stopped, or couldn't start, and isn't running or queued: the update waits
-    /// for the person (Run check again, or Use the update anyway).
     pub check_stopped: bool,
 }
 
 impl WaitingUpdate {
-    /// `card`'s waiting update, run on `models` where its eval names none; `None` when no
-    /// update waits.
     fn of(card: &EvalSkillCard, models: &BTreeMap<HarnessId, EvalModel>) -> Option<Self> {
         let because = card.update_waiting?;
         let harnesses: Vec<HarnessId> = models.keys().copied().collect();
@@ -365,12 +305,9 @@ impl WaitingUpdate {
     }
 }
 
-/// What [`EvalRuns`] tells its observers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EvalRunsEvent {
-    /// A run started, moved on, or was asked to stop.
     Changed,
-    /// Time passed while a run goes ([`LIVE_TICK`]): what it says of its time left moves on.
     Tick,
     /// A run ended, or couldn't start, with what started it: an automatic check notifies
     /// only on a regression.
@@ -379,62 +316,45 @@ pub enum EvalRunsEvent {
         trigger: EvalTrigger,
         result: Result<EvalRunFinished, EvalRunFailure>,
     },
-    /// A check's follow-up (applying or holding an update) landed in the Library.
     FollowUpApplied,
-    /// A check's follow-up reached the Library, which refused or failed it.
     FollowUpFailed(LibraryMutationError),
-    /// A run an agent started ended; its results are in the Library.
-    AgentRunEnded { resource_id: ResourceId },
+    AgentRunEnded {
+        resource_id: ResourceId,
+    },
 }
 
 type OnClosed = Box<dyn FnOnce(&mut App)>;
 
-/// One Library's eval runs and checks.
 pub struct EvalRuns {
     library: Rc<dyn EvalLibrary>,
-    /// Whether any skill had a check on at the last read.
     checks_on: bool,
-    /// Whether the overview was read once.
     read_once: bool,
     /// The checks already started, by (skill, version tested), so a check that can't run never
     /// loops.
     checks_started: BTreeSet<(ResourceId, String)>,
-    /// Skills whose before-update check was stopped or couldn't start, while their update
-    /// still waits on it: nothing starts it again until the person asks.
     checks_stopped: BTreeSet<ResourceId>,
     run: Option<EvalRun>,
-    /// The person's runs and automatic runs waiting behind [`Self::run`], first to start first;
-    /// one taken out of the queue stays here, stopping, until its thread ends.
     queued: Vec<EvalRun>,
-    /// The key the next run gets.
     next_key: u64,
     read_task: Option<Task<()>>,
-    /// Each skill whose update waits on its check, as the last overview read it.
     waiting_updates: BTreeMap<ResourceId, WaitingUpdate>,
-    /// Runs once the Library closes: the app forgets this Library's runs.
     on_closed: Option<OnClosed>,
-    /// Ticks while the run in flight goes ([`LIVE_TICK`]); `None` while idle or paused.
     tick: Option<Task<()>>,
     _watch: Task<()>,
     _watch_lane: Task<()>,
     _quit: Subscription,
     _budget: Subscription,
-    /// Set up evals' token budget as last passed to the runs; the writer notifies for every
-    /// preference, so the runs hear only a change to this.
     last_budget: Option<std::num::NonZeroU64>,
 }
 
 impl EventEmitter<EvalRunsEvent> for EvalRuns {}
 
-/// The app's [`EvalRuns`], one per open Library.
 #[derive(Default)]
 struct EvalRunsByLibrary(HashMap<LibraryId, Entity<EvalRuns>>);
 
 impl Global for EvalRunsByLibrary {}
 
 impl EvalRuns {
-    /// The Library's runs, made the first time it is asked for. It lives until the Library
-    /// closes.
     pub fn for_library(handle: &LibraryRequestHandle, cx: &mut App) -> Entity<Self> {
         let library = handle.library_id().clone();
         if let Some(runs) = cx
@@ -460,8 +380,6 @@ impl EvalRuns {
         runs
     }
 
-    /// Runs for `library`: reads the overview once, then again whenever the Library changes
-    /// while a check is on, and starts the checks that fall due.
     pub fn new(library: Rc<dyn EvalLibrary>, cx: &mut Context<Self>) -> Self {
         let changes = library.watch_changes();
         let watch = cx.spawn(async move |this, cx| {
@@ -610,7 +528,6 @@ impl EvalRuns {
         }
     }
 
-    /// `closed` runs once the Library closes.
     fn on_closed(mut self, closed: impl FnOnce(&mut App) + 'static) -> Self {
         self.on_closed = Some(Box::new(closed));
         self
@@ -622,24 +539,20 @@ impl EvalRuns {
         }
     }
 
-    /// The run in flight.
     #[must_use]
     pub const fn current(&self) -> Option<&EvalRun> {
         self.run.as_ref()
     }
 
-    /// The runs waiting behind the one in flight, first to start first.
     pub fn queued(&self) -> impl Iterator<Item = &EvalRun> {
         self.queued.iter().filter(|run| !run.stopping)
     }
 
-    /// The run a run started now would start after: the last queued, else the one in flight.
     #[must_use]
     pub fn last_in_line(&self) -> Option<&EvalRun> {
         self.queued().last().or(self.run.as_ref())
     }
 
-    /// The run of `resource_id` in flight or queued.
     #[must_use]
     pub fn run_of(&self, resource_id: &ResourceId) -> Option<&EvalRun> {
         self.run
@@ -648,8 +561,6 @@ impl EvalRuns {
             .find(|run| &run.resource_id == resource_id)
     }
 
-    /// The update of `resource_id` waiting on its before-update check, as the overview last
-    /// read it; `None` when none waits.
     #[must_use]
     pub fn waiting_update(&self, resource_id: &ResourceId) -> Option<&WaitingUpdate> {
         self.waiting_updates.get(resource_id)
@@ -673,7 +584,6 @@ impl EvalRuns {
         self.wait_for(self.queued().count(), now_ms)
     }
 
-    /// The time left of the run in flight and of the first `queued` runs.
     fn wait_for(&self, queued: usize, now_ms: i64) -> Option<Duration> {
         self.run
             .iter()
@@ -682,7 +592,6 @@ impl EvalRuns {
             .sum()
     }
 
-    /// The harnesses a run uses, in order: the ones Set up evals chose; none before it is saved.
     #[must_use]
     pub fn harnesses(cx: &App) -> Vec<HarnessId> {
         crate::preference_writer::current_eval_setup(cx)
@@ -690,7 +599,6 @@ impl EvalRuns {
             .map_or_default(|setup| setup.harnesses().collect())
     }
 
-    /// Set up evals changed: its token budget reaches every run going or queued.
     fn budget_changed(&mut self, cx: &mut Context<Self>) {
         let budget = crate::preference_writer::current_eval_setup(cx)
             .0
@@ -713,8 +621,6 @@ impl EvalRuns {
         }
     }
 
-    /// Reads the overview again and starts the first check that is due. The Evals page calls it
-    /// after the person changes a check.
     pub fn refresh_checks(&mut self, cx: &mut Context<Self>) {
         let read = self.library.read_overview(cx);
         self.read_task = Some(cx.spawn(async move |this, cx| {
@@ -726,8 +632,6 @@ impl EvalRuns {
         }));
     }
 
-    /// Forgets the checks already started for `resource_id`, so its check starts again once it
-    /// is due (Run check again: the update is held for its check again).
     pub fn check_again(&mut self, resource_id: &ResourceId) {
         self.checks_started
             .retain(|(started, _)| started != resource_id);
@@ -738,8 +642,6 @@ impl EvalRuns {
         }
     }
 
-    /// Run check again on a check that was stopped: the update still waits for it, so it
-    /// starts as soon as the overview is read again.
     pub fn restart_stopped_check(&mut self, resource_id: &ResourceId, cx: &mut Context<Self>) {
         self.check_again(resource_id);
         cx.emit(EvalRunsEvent::Changed);
@@ -747,21 +649,16 @@ impl EvalRuns {
         self.refresh_checks(cx);
     }
 
-    /// Every skill whose before-update check was stopped, or couldn't start, while its update
-    /// waits on it.
     #[must_use]
     pub const fn stopped_checks(&self) -> &BTreeSet<ResourceId> {
         &self.checks_stopped
     }
 
-    /// Whether `resource_id`'s before-update check was stopped, or couldn't start, while its
-    /// update waits on it.
     #[must_use]
     pub fn check_stopped(&self, resource_id: &ResourceId) -> bool {
         self.checks_stopped.contains(resource_id)
     }
 
-    /// Starts the first check that is due; while a run goes, it queues behind it.
     fn receive_overview(&mut self, overview: &EvalOverview, cx: &mut Context<Self>) {
         self.read_once = true;
         self.checks_on = overview
@@ -819,8 +716,6 @@ impl EvalRuns {
         }
     }
 
-    /// Shows `event` of the run `key` as it happens; the run's task reads its end
-    /// ([`EvalRunEvent::Finished`]) itself.
     fn on_event(&mut self, key: u64, event: EvalRunEvent, cx: &mut Context<Self>) {
         match event {
             EvalRunEvent::TrialStarted {
@@ -941,7 +836,6 @@ impl EvalRuns {
         true
     }
 
-    /// The run `key`, in flight or queued.
     fn run_mut(&mut self, key: u64) -> Option<&mut EvalRun> {
         self.run
             .iter_mut()
@@ -1009,8 +903,6 @@ impl EvalRuns {
         cx.notify();
     }
 
-    /// Shows `resource_id`'s before-update check as stopped, without running anything: verify
-    /// scenarios show "Check stopped".
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     pub fn show_check_stopped(&mut self, resource_id: &ResourceId, cx: &mut Context<Self>) {
         self.stopped_check(resource_id);
@@ -1028,8 +920,6 @@ impl EvalRuns {
         }
     }
 
-    /// Shows `live` as the person's run queued on `resource_id` behind the run in flight,
-    /// without starting anything: verify scenarios show the queue.
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     pub fn show_queued(
         &mut self,
@@ -1058,8 +948,6 @@ impl EvalRuns {
         cx.notify();
     }
 
-    /// The run `key` ended, or couldn't start. The run in flight hands on to the first queued
-    /// run; a queued run taken out of the queue ends quietly.
     fn finish(
         &mut self,
         key: u64,
@@ -1125,7 +1013,6 @@ impl EvalRuns {
         }
     }
 
-    /// `resource_id`'s before-update check ended without deciding its update.
     fn stopped_check(&mut self, resource_id: &ResourceId) {
         self.checks_stopped.insert(resource_id.clone());
         if let Some(waiting) = self.waiting_updates.get_mut(resource_id) {
@@ -1161,8 +1048,6 @@ impl EvalRuns {
         }));
     }
 
-    /// The lane is free of the run in flight: the first queued run (one not taken out) is in
-    /// flight now. The lane hands on in the same order.
     fn promote(&mut self, cx: &mut Context<Self>) {
         if self.run.is_none()
             && let Some(index) = self.queued.iter().position(|run| !run.stopping)
@@ -1196,8 +1081,6 @@ impl EvalRuns {
         .detach();
     }
 
-    /// Asks the run in flight to stop; it ends after killing its current trial and records what
-    /// finished. The runs queued behind it start in turn.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         let Some(run) = &mut self.run else {
             return;

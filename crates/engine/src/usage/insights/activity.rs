@@ -6,44 +6,28 @@ use domain::{harness::HarnessId, identifiers::ResourceId, resource::Scope};
 
 use crate::usage::UsageSourceId;
 
-/// Maximum detailed daily buckets admitted from a backend result.
 pub const MAX_ACTIVITY_DAY_BUCKETS: usize = 366;
-/// Maximum activity events accepted from one bounded harness scan.
 pub const MAX_ACTIVITY_OBSERVATIONS_PER_SCAN: usize = 100_000;
-/// Maximum bytes in one adapter event key.
 pub const MAX_ACTIVITY_EVENT_KEY_BYTES: usize = 512;
-/// Maximum bytes in one adapter detection-method label.
 pub const MAX_ACTIVITY_DETECTION_METHOD_BYTES: usize = 128;
-/// Maximum bytes in one optional activity bundle digest.
 pub const MAX_ACTIVITY_BUNDLE_DIGEST_BYTES: usize = 512;
 
-/// Bytes in a session key: the lowercase hex SHA-256 digest adapters derive from the source
-/// identity and the transcript's relative path.
 pub const SESSION_KEY_BYTES: usize = 64;
-/// Maximum session observations accepted from one bounded harness scan. An adapter reports at
-/// most one per transcript file, and a scan keeps at most this many file states.
 pub const MAX_SESSION_OBSERVATIONS_PER_SCAN: usize = crate::usage::MAX_USAGE_FILE_SCAN_STATES;
 
 const MILLIS_PER_DAY: i64 = 24 * 60 * 60 * 1_000;
-/// Most distinct Harnesses one activity summary may report (built-in and custom).
 const MAX_OBSERVED_HARNESSES: usize = 64;
 
-/// The time range used when calculating an activity summary.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ActivityWindow {
-    /// The previous seven 24-hour periods.
     Days7,
-    /// The previous thirty 24-hour periods.
     Days30,
-    /// The previous ninety 24-hour periods.
     Days90,
-    /// All observations retained by the local library.
     #[default]
     Lifetime,
 }
 
 impl ActivityWindow {
-    /// Returns the inclusive lower timestamp bound for `now_ms`.
     #[must_use]
     pub const fn cutoff_ms(self, now_ms: i64) -> Option<i64> {
         let days = match self {
@@ -55,7 +39,6 @@ impl ActivityWindow {
         Some(now_ms.saturating_sub(days * 24 * 60 * 60 * 1_000))
     }
 
-    /// Returns whether an observation timestamp belongs to this window.
     #[must_use]
     pub fn contains(self, observed_at_ms: i64, now_ms: i64) -> bool {
         observed_at_ms <= now_ms
@@ -65,62 +48,39 @@ impl ActivityWindow {
     }
 }
 
-/// Whether a load was explicitly or indirectly identified by an adapter.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ActivityConfidence {
-    /// The adapter found direct evidence that this resource was loaded.
     Confirmed,
-    /// The adapter found stable local evidence that strongly maps to this resource.
     Inferred,
 }
 
-/// Bounded coverage metadata for an activity summary.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ActivityCoverageStatus {
-    /// The observer covered the requested period without hitting a configured bound.
     Complete,
-    /// The observer found usable evidence but a bound or retention boundary left gaps.
     Partial,
-    /// No authoritative observer result is currently available.
     #[default]
     Unavailable,
 }
 
-/// Bounded coverage metadata for an activity summary.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ActivityCoverage {
-    /// Whether a zero or count represents complete, partial, or unavailable evidence.
     pub status: ActivityCoverageStatus,
-    /// Harnesses that contributed at least one observation in the selected window.
     pub observed_harnesses: Vec<HarnessId>,
-    /// Number of observations with direct evidence.
     pub confirmed_loads: u64,
-    /// Number of observations with inferred evidence.
     pub inferred_loads: u64,
 }
 
-/// One metadata-only observation of a Resource activation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityObservation {
-    /// Idempotency key supplied by the adapter.
     pub event_key: String,
-    /// Resource identified by the observation.
     pub resource_id: ResourceId,
-    /// Harness that supplied the evidence.
     pub harness: HarnessId,
-    /// Exact adapter source that supplied the evidence.
     pub source_id: UsageSourceId,
-    /// Optional scope in which the resource was loaded.
     pub scope: Option<Scope>,
-    /// UTC epoch timestamp in milliseconds.
     pub observed_at_ms: i64,
-    /// Resource revision observed at load time, when available.
     pub bundle_digest: Option<String>,
-    /// Evidence quality.
     pub confidence: ActivityConfidence,
-    /// Bounded adapter-owned method label, such as `session-record`.
     pub detection_method: String,
-    /// Estimated rendered instruction tokens, when a matching footprint was available.
     pub instruction_tokens: Option<u64>,
 }
 
@@ -130,23 +90,13 @@ pub struct ActivityObservation {
 /// and the transcript's relative path, so rescanning the same transcript yields the same key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionObservation {
-    /// Idempotency key: lowercase hex SHA-256 of `source_id \0 relative_path`.
     pub session_key: String,
-    /// Harness that ran the session.
     pub harness: HarnessId,
-    /// Exact adapter source whose transcript recorded the session.
     pub source_id: UsageSourceId,
-    /// UTC epoch timestamp in milliseconds of the session's first record.
     pub started_at_ms: i64,
 }
 
 impl SessionObservation {
-    /// Validates one session observation before it crosses the engine/adapter seam.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActivityContractError`] when the key is not a hex digest or the timestamp is
-    /// negative.
     pub fn validate(&self) -> Result<(), ActivityContractError> {
         if !is_session_key(&self.session_key) {
             return Err(ActivityContractError::InvalidSessionKey);
@@ -158,10 +108,7 @@ impl SessionObservation {
     }
 }
 
-/// Most Resources one session may be recorded as offering. A harness lists every Skill it has,
-/// so this bounds a pathological transcript, not a real one.
 pub const MAX_OFFERED_PER_SESSION: usize = 4_096;
-/// Most session offers one bounded harness scan may report.
 pub const MAX_SESSION_OFFERS_PER_SCAN: usize =
     MAX_SESSION_OBSERVATIONS_PER_SCAN * MAX_OFFERED_PER_SESSION;
 
@@ -171,18 +118,11 @@ pub const MAX_SESSION_OFFERS_PER_SCAN: usize =
 /// keeps each pair once and counts it against that session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionOffer {
-    /// The offering session's key ([`SessionObservation::session_key`]).
     pub session_key: String,
-    /// The Resource the session offered.
     pub resource_id: ResourceId,
 }
 
 impl SessionOffer {
-    /// Validates one offer before it crosses the engine/adapter seam.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActivityContractError::InvalidSessionKey`] when the key is not a hex digest.
     pub fn validate(&self) -> Result<(), ActivityContractError> {
         if is_session_key(&self.session_key) {
             Ok(())
@@ -192,7 +132,6 @@ impl SessionOffer {
     }
 }
 
-/// Whether `key` is a lowercase hex SHA-256 digest.
 fn is_session_key(key: &str) -> bool {
     key.len() == SESSION_KEY_BYTES
         && key
@@ -200,59 +139,39 @@ fn is_session_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// How many top-level sessions one harness started in an activity window.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HarnessSessionCount {
-    /// Harness that ran the sessions.
     pub harness: HarnessId,
-    /// Sessions whose first record falls in the window.
     pub sessions: u64,
 }
 
-/// Why activity evidence or a detailed activity read model violates engine bounds.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ActivityContractError {
-    /// An event did not identify a Resource.
     #[error("activity Resource identity is empty")]
     EmptyResourceId,
-    /// An event key was empty or exceeded its byte bound.
     #[error("activity event key is invalid")]
     InvalidEventKey,
-    /// An adapter method label was empty or exceeded its byte bound.
     #[error("activity detection method is invalid")]
     InvalidDetectionMethod,
-    /// An optional bundle digest was empty or exceeded its byte bound.
     #[error("activity bundle digest is invalid")]
     InvalidBundleDigest,
-    /// A session key was not a lowercase hex SHA-256 digest.
     #[error("session key is invalid")]
     InvalidSessionKey,
-    /// An event or request used an invalid epoch timestamp.
     #[error("activity timestamp is invalid")]
     InvalidTimestamp,
-    /// A detailed result represented another Resource.
     #[error("activity result represents another Resource")]
     ResourceMismatch,
-    /// A result or summary represented another activity window.
     #[error("activity result represents another window")]
     WindowMismatch,
-    /// A detailed result exceeded the day-bucket bound.
     #[error("activity result has {actual} days; limit is {limit}")]
     TooManyDays { actual: usize, limit: usize },
-    /// A daily bucket was duplicated, outside the request range, or not a UTC-day boundary.
     #[error("activity day bucket {index} is invalid")]
     InvalidDayBucket { index: usize },
-    /// Summary timestamps or counters contradicted each other.
     #[error("activity summary is inconsistent")]
     InvalidSummary,
 }
 
 impl ActivityObservation {
-    /// Validates one metadata-only event before it crosses the engine/adapter seam.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActivityContractError`] when an identity or bounded string is invalid.
     pub fn validate(&self) -> Result<(), ActivityContractError> {
         if self.resource_id.as_str().is_empty() {
             return Err(ActivityContractError::EmptyResourceId);
@@ -277,21 +196,15 @@ impl ActivityObservation {
     }
 }
 
-/// A detailed activity query for one Resource.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceActivityRequest {
-    /// Resource identity under inspection.
     pub resource_id: ResourceId,
-    /// Time range represented by the query.
     pub window: ActivityWindow,
-    /// Optional harness lens.
     pub harness: Option<HarnessId>,
-    /// Epoch timestamp used for deterministic window cutoffs.
     pub now_ms: i64,
 }
 
 impl ResourceActivityRequest {
-    /// Creates a cross-harness activity request.
     #[must_use]
     pub const fn new(resource_id: ResourceId, window: ActivityWindow, now_ms: i64) -> Self {
         Self {
@@ -302,18 +215,12 @@ impl ResourceActivityRequest {
         }
     }
 
-    /// Restricts the query to one harness.
     #[must_use]
     pub const fn for_harness(mut self, harness: HarnessId) -> Self {
         self.harness = Some(harness);
         self
     }
 
-    /// Validates the query before a backend receives it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActivityContractError`] when the Resource or epoch timestamp is invalid.
     pub fn validate(&self) -> Result<(), ActivityContractError> {
         if self.resource_id.as_str().is_empty() {
             return Err(ActivityContractError::EmptyResourceId);
@@ -325,62 +232,36 @@ impl ResourceActivityRequest {
     }
 }
 
-/// Aggregated activity and context metrics for one Resource and one time window.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceInsightSummary {
-    /// Window represented by the summary.
     pub window: ActivityWindow,
-    /// Most recent observed activation in the window.
     pub last_observed_at_ms: Option<i64>,
-    /// First observed activation in the window.
     pub first_observed_at_ms: Option<i64>,
-    /// Number of observed loads, including loads without a token sample.
     pub load_count: u64,
-    /// Number of loads with an instruction-token sample.
     pub token_sample_count: u64,
-    /// Sum of sampled instruction tokens across observed loads.
     pub total_context_tokens: u64,
-    /// Average sampled instruction tokens per load with a valid sample.
     pub average_tokens_per_load: Option<u64>,
-    /// Current rendered instruction footprint, if computed by the caller.
     pub current_instruction_tokens: Option<u64>,
-    /// Harness and confidence coverage for the selected window.
     pub coverage: ActivityCoverage,
 }
 
-/// One bounded UTC-day bucket in a detailed activity view.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityDaySummary {
-    /// Start of the UTC day in epoch milliseconds.
     pub day_start_ms: i64,
-    /// Observed loads in this day.
     pub load_count: u64,
-    /// Sampled instruction tokens in this day.
     pub context_tokens: u64,
 }
 
-/// Detailed activity read model for the selected Resource.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceActivityReadModel {
-    /// Resource identity represented by the model.
     pub resource_id: ResourceId,
-    /// Window represented by the summary and timeline.
     pub window: ActivityWindow,
-    /// Aggregated cross-harness or harness-lensed metrics.
     pub summary: ResourceInsightSummary,
-    /// Bounded daily trend, newest day first or repository-defined stable order.
     pub days: Vec<ActivityDaySummary>,
-    /// Whether older daily buckets were omitted while the all-time summary remained complete.
     pub days_truncated: bool,
 }
 
 impl ResourceActivityReadModel {
-    /// Validates a backend result against the exact activity request that produced it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActivityContractError`] when identity/window correlation, bounded day buckets,
-    /// or summary invariants are invalid.
     pub fn validate_for(
         &self,
         request: &ResourceActivityRequest,
@@ -436,7 +317,6 @@ impl ResourceActivityReadModel {
 }
 
 impl ResourceInsightSummary {
-    /// Creates an empty summary for a selected window.
     #[must_use]
     pub fn empty(window: ActivityWindow) -> Self {
         Self {

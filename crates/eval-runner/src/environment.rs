@@ -1,5 +1,4 @@
 //! The child environment of a trial: an allowlist, never the app's whole environment
-//! (docs/evals-plan.md, Runner).
 //!
 //! The child gets `PATH` (with the stand-ins first), `LANG`, `LC_ALL`, `TERM`, `TMPDIR`, `USER`
 //! and `LOGNAME`, every `isolate_env` variable pointing into the trial home, and the harness's
@@ -13,22 +12,15 @@ use std::path::Path;
 use harnesses::spec::{HeadlessAuth, HeadlessSpec};
 use harnesses::trial::Env;
 
-/// Variables passed through from the app's environment unchanged.
 pub const PASSED_THROUGH: [&str; 6] = ["LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "LOGNAME"];
 
-/// Where each isolated variable points.
 #[derive(Clone, Copy, Debug)]
 pub struct TrialPaths<'a> {
-    /// The trial's temporary home.
     pub home: &'a Path,
-    /// The harness's configuration root in the trial home.
     pub configuration: &'a Path,
-    /// The stand-ins folder, first on `PATH`.
     pub stand_ins: &'a Path,
 }
 
-/// The child's whole environment, built from `env` (the app's environment). A later setting
-/// of a name replaces an earlier one.
 #[must_use]
 pub fn child_environment(
     spec: &HeadlessSpec,

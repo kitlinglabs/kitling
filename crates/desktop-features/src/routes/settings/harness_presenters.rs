@@ -1,48 +1,35 @@
 //! What Settings › Harnesses says about each group of harnesses, and the Add a harness sheet's
-//! copy (docs/library-control-plan.md, Phase 6; wireframes L7 and L8).
+//! copy.
 
 use domain::harness::HarnessId;
 use engine::harness_catalog::{HarnessCatalog, HarnessConfigurationReadModel};
 use engine::plugin_provision::{HarnessPluginSummary, UnfollowablePlugin, UnfollowableReason};
 use runtime::custom_harness::{FolderCheck, NameProblem};
 
-/// The group of every built-in harness found on this Mac, full and skills-only alike.
 pub(crate) const ON_THIS_MAC: &str = "On this Mac";
 /// Said once under "On this Mac", instead of on every row.
 pub(crate) const ON_THIS_MAC_DETAIL: &str =
     "Toggle a harness on to sync your Library to its config folder.";
-/// The group of every built-in harness not found on this Mac, each with its maker's page.
 pub(crate) const NOT_INSTALLED: &str = "Not installed";
-/// The group of harnesses the person added.
 pub(crate) const YOUR_OWN: &str = "Your own";
 
-/// Marks a built-in that gets only Skills, on its row's status line.
 pub(crate) const SKILLS_ONLY: &str = "Skills only";
-/// A harness on this Mac that is turned off.
 pub(crate) const OFF: &str = "Off";
-/// A harness turned on whose folder isn't known yet.
 pub(crate) const ON: &str = "On";
-/// A harness not on this Mac that is still turned on: its switch can turn it off.
 pub(crate) const STILL_ON: &str = "Still on";
 
-/// The row that opens the Add a harness sheet.
 pub(crate) const ADD_A_HARNESS: &str = "Add a harness";
 pub(crate) const ADD_A_HARNESS_DETAIL: &str = "For another app that reads skill folders.";
 pub(crate) const ADD_HARNESS: &str = "Add harness";
 
-/// A harness added, changed or removed in this session: the registry reads specs at launch.
 pub(crate) const TAKES_EFFECT_ON_RESTART: &str = "Takes effect when Kitling restarts";
 pub(crate) const RESTART_NOW: &str = "Restart now";
-/// The ⋯ menu of a harness the person added.
 pub(crate) const EDIT: &str = "Edit";
 pub(crate) const REMOVE: &str = "Remove";
-/// A harness removed in this session, still read until Kitling restarts.
 pub(crate) const REMOVED_WAITS: &str = "Removed · Takes effect when Kitling restarts";
-/// The removal question's detail: the spec goes; what Kitling sent there stays.
 pub(crate) const REMOVE_DETAIL: &str = "Kitling stops sending skills there once it restarts. \
                                         The skills it already sent there stay.";
 
-/// The sheet.
 pub(crate) const SHEET_TITLE: &str = "Add a harness";
 pub(crate) const SHEET_BODY: &str =
     "For an app that reads skills from a folder of SKILL.md folders.";
@@ -58,22 +45,18 @@ pub(crate) const PROJECT_FOLDER_PROBLEM: &str =
     "Use a folder inside the project, like .hermes/skills.";
 pub(crate) const NOWHERE_TO_SAVE: &str = "Kitling can’t save harnesses on this Mac.";
 
-/// The accessible name of the ⋯ on a harness the person added.
 pub(crate) fn more_actions_label(harness: &str) -> String {
     format!("More actions for {harness}")
 }
 
-/// The removal question.
 pub(crate) fn remove_prompt(harness: &str) -> String {
     format!("Remove {harness}?")
 }
 
-/// The sheet's title: Add a harness, or Edit <name> for one the person added.
 pub(crate) fn sheet_title(editing: Option<&str>) -> String {
     editing.map_or_else(|| SHEET_TITLE.to_owned(), |name| format!("Edit {name}"))
 }
 
-/// "Saved as harnesses/hermes.toml" in the sheet's footer, once the name makes a file name.
 pub(crate) fn saved_as(file: &str) -> String {
     format!("Saved as {file}")
 }
@@ -96,8 +79,6 @@ pub(crate) fn installation_groups(
         })
 }
 
-/// The status line of a harness on this Mac: its folder while it is on (or On, before the
-/// folder is known), Off while it is off, then Skills only for one that gets only Skills.
 pub(crate) fn installed_status(enabled: bool, folder: Option<&str>, skills_only: bool) -> String {
     let state = match (enabled, folder) {
         (true, Some(folder)) => folder,
@@ -111,7 +92,17 @@ pub(crate) fn installed_status(enabled: bool, folder: Option<&str>, skills_only:
     }
 }
 
-/// A row the person added: where it reads skills, and that a change waits for a restart.
+/// A built-in not on this Mac: "Still on" while it stays enabled, and "Skills only" when that is
+/// all it gets, so the row says what it supports before it is installed.
+pub(crate) fn not_installed_status(enabled: bool, skills_only: bool) -> Option<String> {
+    match (enabled, skills_only) {
+        (true, true) => Some(format!("{STILL_ON} · {SKILLS_ONLY}")),
+        (true, false) => Some(STILL_ON.to_owned()),
+        (false, true) => Some(SKILLS_ONLY.to_owned()),
+        (false, false) => None,
+    }
+}
+
 pub(crate) fn your_own_description(folder: &str, waits_for_restart: bool) -> String {
     if waits_for_restart {
         format!("Yours · {folder} · {TAKES_EFFECT_ON_RESTART}")
@@ -120,8 +111,6 @@ pub(crate) fn your_own_description(folder: &str, waits_for_restart: bool) -> Str
     }
 }
 
-/// What the sheet says under the skills folder, and whether it keeps the harness from being
-/// saved. `folder` is the folder as typed.
 pub(crate) fn folder_status(check: &FolderCheck, folder: &str) -> (String, bool) {
     match check {
         FolderCheck::Found(0) => (
@@ -167,7 +156,6 @@ pub(crate) fn name_problem(problem: NameProblem, saved_as: Option<&str>) -> Stri
     }
 }
 
-/// The notice after the sheet saves.
 pub(crate) fn saved_notice(name: &str, added: bool) -> String {
     if added {
         format!("{name} added. It gets your skills once Kitling restarts.")
@@ -176,20 +164,16 @@ pub(crate) fn saved_notice(name: &str, added: bool) -> String {
     }
 }
 
-/// The notice after Remove: the spec is gone, and what Kitling sent there stays.
 pub(crate) fn removed_notice(name: &str) -> String {
     format!("{name} removed. It stops getting skills once Kitling restarts; those it has stay.")
 }
 
-/// The kill switch for bringing harness plugins into the Library, and what it does.
 pub(crate) const BRING_IN_PLUGINS: &str = "Bring in plugins from Claude Code and Codex";
 pub(crate) const BRING_IN_PLUGINS_DETAIL: &str =
     "Their skills, agents and commands join your Library. Hooks and MCP servers stay with them.";
 
-/// The Collapsible at the bottom of Settings › Harnesses that holds the plugin name.
 pub(crate) const ADVANCED: &str = "Advanced";
 
-/// The toggle beside the plugins line, and the list it opens.
 pub(crate) const SHOW_DETAILS: &str = "Show details";
 pub(crate) const HIDE_DETAILS: &str = "Hide details";
 pub(crate) const CANT_BE_FOLLOWED: &str = "Plugins Kitling can't follow";
@@ -387,9 +371,6 @@ mod tests {
         assert_eq!(installed_status(false, None, true), "Off · Skills only");
     }
 
-    /// Every harness on this Mac is in one group whether it is on or off, full or skills-only,
-    /// in catalog order (the full harnesses, then the skills-only ones); the rest are in the
-    /// other, in the same order.
     #[test]
     fn harnesses_group_by_whether_they_are_on_this_mac_in_catalog_order() {
         let catalog = runtime::harness_catalog::current();

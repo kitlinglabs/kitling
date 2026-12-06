@@ -18,27 +18,19 @@ use super::environment::PASSED_THROUGH;
 use super::probe::HarnessSetup;
 use super::process::{self, Ending, Stdin};
 
-/// How long a harness may take to list its models.
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// One model a harness offers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CatalogModel {
-    /// What the harness takes as its model (Claude Code's `value`, Codex's `slug`), such as
-    /// `opus` or `gpt-5.6-terra`.
     pub id: String,
-    /// Its display name, such as "Opus 5.5".
     pub name: String,
-    /// The harness's one-line description; empty when it gives none.
     pub description: String,
     /// The efforts it takes, lowest first; empty when it takes none. `None`: the catalog doesn't
     /// say, so the spec's `effort_levels` apply.
     pub efforts: Option<Vec<EvalEffort>>,
-    /// The effort it runs at when none is passed, when the catalog says.
     pub default_effort: Option<EvalEffort>,
 }
 
-/// Why a harness's model catalog couldn't be read.
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
     #[error("the model list command couldn't run: {0}")]
@@ -52,10 +44,6 @@ pub enum CatalogError {
 /// The models `setup`'s harness offers, in its own order; none when its spec declares no
 /// catalog. Runs the catalog command with the app's environment (`env`), so it runs off the UI
 /// thread.
-///
-/// # Errors
-///
-/// Returns why the command couldn't run or its output couldn't be read.
 pub fn model_catalog(
     setup: &HarnessSetup,
     env: Env<'_>,
@@ -102,8 +90,6 @@ pub fn model_catalog(
     models
 }
 
-/// The variables a catalog command gets: `PATH`, `HOME`, the trial allowlist (Claude Code reads
-/// its login from the Keychain by `USER`) and the harness's auth variables.
 fn catalog_variables(auth: &HeadlessAuth) -> impl Iterator<Item = &str> {
     let auth_vars = match auth {
         HeadlessAuth::EnvKey { vars } => vars.as_slice(),
@@ -115,11 +101,6 @@ fn catalog_variables(auth: &HeadlessAuth) -> impl Iterator<Item = &str> {
         .chain(auth_vars.iter().map(String::as_str))
 }
 
-/// The models in a catalog command's `stdout`, read as `kind`.
-///
-/// # Errors
-///
-/// Returns why the output isn't a catalog of that kind.
 pub fn parse_catalog(
     kind: ModelCatalogKind,
     stdout: &str,
@@ -130,15 +111,11 @@ pub fn parse_catalog(
     }
 }
 
-/// The `initialize` control response on `line`, when it is one.
 fn control_response(line: &str) -> Option<Value> {
     let value: Value = serde_json::from_str(line).ok()?;
     (value.get("type")?.as_str()? == "control_response").then_some(value)
 }
 
-/// Claude Code's models: every entry of the `initialize` answer's `models` but `default` (which
-/// stands for one of the others), in its order. A model without `supportedEffortLevels` takes no
-/// effort.
 fn parse_claude_initialize(stdout: &str) -> Result<Vec<CatalogModel>, CatalogError> {
     let response = stdout
         .lines()
@@ -177,7 +154,6 @@ fn parse_claude_initialize(stdout: &str) -> Result<Vec<CatalogModel>, CatalogErr
         .collect())
 }
 
-/// Codex's models: those it lists (`visibility` `list`), by `priority`.
 fn parse_codex_debug_models(stdout: &str) -> Result<Vec<CatalogModel>, CatalogError> {
     let catalog: Value = serde_json::from_str(stdout)
         .map_err(|error| CatalogError::Unreadable(format!("codex debug models: {error}")))?;
@@ -213,7 +189,6 @@ fn parse_codex_debug_models(stdout: &str) -> Result<Vec<CatalogModel>, CatalogEr
     Ok(listed.into_iter().map(|(_, model)| model).collect())
 }
 
-/// A display name, or the id when there is none.
 fn name(value: &Value, id: &str) -> String {
     value
         .as_str()
@@ -222,7 +197,6 @@ fn name(value: &Value, id: &str) -> String {
         .to_owned()
 }
 
-/// The effort words that are effort levels; any other word is dropped.
 fn efforts<'a>(words: impl Iterator<Item = &'a str>) -> Vec<EvalEffort> {
     words
         .filter_map(|word| EvalEffort::new(word).ok())
@@ -242,7 +216,6 @@ mod tests {
             .collect()
     }
 
-    /// Claude Code 2.1.332's answer (2026-11-29), trimmed to five of its fourteen models.
     #[test]
     fn claude_code_lists_its_models_but_default_in_order() -> Result<(), CatalogError> {
         let models = parse_catalog(
@@ -317,8 +290,6 @@ mod tests {
         );
     }
 
-    /// codex-cli 0.144.5's `codex debug models` (2026-11-29), trimmed to four of its eight
-    /// models and their main fields, in reverse order.
     #[test]
     fn codex_lists_its_listed_models_by_priority() -> Result<(), CatalogError> {
         let models = parse_catalog(
@@ -361,7 +332,6 @@ mod tests {
         Ok(())
     }
 
-    /// A stand-in `name` on its own `PATH` that runs `body`, as `harness`'s probed command.
     fn stand_in(
         folder: &std::path::Path,
         harness: domain::harness::HarnessId,

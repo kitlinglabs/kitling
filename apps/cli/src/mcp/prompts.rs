@@ -7,13 +7,10 @@ use runtime::preferences::AgentWritePolicy;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
-/// The MCP prompt that saves what made this session work as a Context.
 pub const SAVE_CONTEXT: &str = "save-context";
 
-/// The MCP prompt that saves the user's best request in this session as a Prompt.
 pub const SAVE_PROMPT: &str = "save-prompt";
 
-/// The built-in prompts as `prompts/list` entries.
 pub fn listed() -> [Value; 2] {
     [
         json!({
@@ -34,17 +31,14 @@ pub fn listed() -> [Value; 2] {
     ]
 }
 
-/// A Context `save-context` updates: its address, etag, notes, and files.
 pub struct CurrentContext {
     pub slug: String,
     pub title: String,
     pub etag: String,
-    /// `(path, body)` of each note.
     pub notes: Vec<(String, String)>,
     pub files: Vec<String>,
 }
 
-/// The message refusing a save while agents may only read.
 fn read_only() -> String {
     "Tell the user: Kitling can't save this because agents may only read their Library. They \
      can turn on Agents can change skills in Kitling under Settings > Agent access, then run this \
@@ -72,7 +66,6 @@ Files need a Kitling project: pass `project` with the folder this work happened 
 has no project there, save notes only and mention that registering the folder as a project \
 lets the Context include files.";
 
-/// The `save-context` instructions under `policy`, updating `current` when given.
 pub fn save_context(policy: AgentWritePolicy, current: Option<&CurrentContext>) -> String {
     let after = match policy {
         AgentWritePolicy::Off => return read_only(),
@@ -117,7 +110,6 @@ pub fn save_context(policy: AgentWritePolicy, current: Option<&CurrentContext>) 
     message
 }
 
-/// The `save-prompt` instructions under `policy`.
 pub fn save_prompt(policy: AgentWritePolicy) -> String {
     let (save, after) = match policy {
         AgentWritePolicy::Off => return read_only(),

@@ -28,15 +28,14 @@ use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::window_drag::WindowDrag;
 use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, WINDOW_TOOLBAR_HEIGHT};
 
-/// A borderless search field on a muted well, with a clear button once it holds text. It
-/// filters a list in place, so it sits in that list's header; callers set its width and
-/// register it for tests.
 pub fn search_field(
     id: impl Into<ElementId>,
     search: &Entity<InputState>,
     label: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
+    let id = id.into();
+    let clear_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "clear".into());
     div()
         .id(id)
         .flex()
@@ -49,10 +48,10 @@ pub fn search_field(
                 .aria_label(label)
                 .appearance(false)
                 .when(!search.read(cx).value().is_empty(), |field| {
-                    let input = search.clone();
-                    let clear = icon_button("clear-search", "Clear search", IconName::Close, cx)
+                    let input = search.downgrade();
+                    let clear = icon_button(clear_id, "Clear search", IconName::Close, cx)
                         .on_click(move |_, window, cx| {
-                            input.update(cx, |state, cx| {
+                            let _ = input.update(cx, |state, cx| {
                                 state.set_value("", window, cx);
                                 cx.emit(InputEvent::Change);
                             });
@@ -65,10 +64,8 @@ pub fn search_field(
         )
 }
 
-/// The list's search row and the detail's toolbar share one height, so their controls line up.
-pub const COLLECTION_HEADER_HEIGHT: f32 = 44.;
+pub const COLLECTION_HEADER_HEIGHT: f32 = WINDOW_TOOLBAR_HEIGHT;
 
-/// The list column's header: the search field.
 pub fn search_header(
     id: impl Into<ElementId>,
     search: &Entity<InputState>,
@@ -168,17 +165,12 @@ pub fn collection_row(
         })
 }
 
-/// The narrowest content column that holds a list beside its open item: the list's 200 px
-/// minimum and the item's toolbar (Cancel, Save, Copy, "⋯"; or Copy, Copy command, "⋯").
 pub const SPLIT_PANES_MIN_WIDTH: f32 = 600.;
 
-/// How a list-and-detail route places its two panes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum PaneLayout {
-    /// The list beside the open item.
     #[default]
     Split,
-    /// One pane at a time, for a content column too narrow for both.
     Stacked,
 }
 
@@ -196,8 +188,6 @@ impl PaneLayout {
     }
 }
 
-/// The pane a [`PaneLayout::Stacked`] route shows. Opening an item shows its detail; the back
-/// control, and closing the item, return to the list.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum StackedPane {
     #[default]
@@ -205,7 +195,6 @@ pub enum StackedPane {
     Detail,
 }
 
-/// The stacked detail's control back to its list, such as "Back to prompts".
 pub fn back_to_list_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -214,8 +203,6 @@ pub fn back_to_list_button(
     icon_button(id, label, IconName::ArrowLeft, cx)
 }
 
-/// Loads the next page of a paged collection. `label` is the idle label; while `loading` the
-/// button reads "Loading more" and is disabled. The tooltip reports how many `noun` are loaded.
 pub fn load_more_button(
     id: impl Into<ElementId>,
     label: &'static str,
@@ -232,7 +219,6 @@ pub fn load_more_button(
         .on_click(on_click)
 }
 
-/// A keyboard move of a list's active row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ListMove {
     Previous,
@@ -242,8 +228,6 @@ pub enum ListMove {
 }
 
 impl ListMove {
-    /// The row this move lands on from `current` in a list of `count` rows; `None` when the
-    /// list is empty or `current` is no longer in it.
     #[must_use]
     pub fn target(self, current: usize, count: usize) -> Option<usize> {
         let last = count.checked_sub(1)?;
@@ -259,8 +243,6 @@ impl ListMove {
     }
 }
 
-/// Moves a list's active row `focus` in a list of `count` rows and keeps it scrolled into view.
-/// With no active row the key goes on to the parent.
 pub fn move_list_focus<V: 'static>(
     focus: &mut Option<usize>,
     scroll: &UniformListScrollHandle,
@@ -281,7 +263,6 @@ pub fn move_list_focus<V: 'static>(
     }
 }
 
-/// The list column's frame: a full-height column on the list background, its `header` on top.
 pub fn list_column(header: impl IntoElement, cx: &App) -> Div {
     div()
         .flex()
@@ -293,8 +274,6 @@ pub fn list_column(header: impl IntoElement, cx: &App) -> Div {
         .child(header)
 }
 
-/// The list itself as one Tab stop: a list box labelled `label` whose active row moves with the
-/// arrow keys, Home, and End (`move_by`); Enter opens it (`open`).
 pub fn list_box<V: 'static>(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -332,7 +311,6 @@ pub fn list_box<V: 'static>(
         }))
 }
 
-/// Over a list whose re-read failed: the list stays, with this line and Try again above it.
 pub fn refresh_failed_row(
     id: &'static str,
     retry_id: &'static str,
@@ -345,7 +323,6 @@ pub fn refresh_failed_row(
     ))
 }
 
-/// A quiet status line in place of an empty list ("No matching prompts").
 pub fn list_status(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     div()
         .id(id)
@@ -357,7 +334,6 @@ pub fn list_status(id: &'static str, text: impl Into<SharedString>, cx: &App) ->
         .child(text.into())
 }
 
-/// The list's footer while more are stored than loaded: its Load more button.
 pub fn load_more_footer(button: Button, cx: &App) -> AnyElement {
     div()
         .flex()
@@ -369,12 +345,9 @@ pub fn load_more_footer(button: Button, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The words a route's save messages use for what it edits.
 #[derive(Clone, Copy, Debug)]
 pub struct AuthoredNoun {
-    /// The edited item, lowercase: "prompt" or "note".
     pub item: &'static str,
-    /// The content the route's Library access serves, capitalized: "Prompt" or "Context".
     pub access: &'static str,
 }
 
@@ -506,7 +479,6 @@ mod tests {
         );
     }
 
-    /// A list row is a named, selectable option, as the Library's rows are.
     #[gpui::test]
     fn scaffold_names_rows_and_load_more(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);

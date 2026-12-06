@@ -12,12 +12,9 @@ use crate::ids::{Generation, LibraryId, OperationId};
 use crate::operation::{Actor, CancellationToken, OperationContext, OperationStatus};
 use crate::read_models::LibraryStatusReadModel;
 
-/// Which budget an operation was admitted from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Admission {
-    /// A lane's own job, refused at once when the lane budget is full.
     Lane,
-    /// A caller outside the lanes. It waits for a slot until the configured deadline.
     Direct,
 }
 
@@ -42,25 +39,19 @@ struct CoordinatorState {
     direct_jobs: usize,
     operations: BTreeMap<OperationId, OperationEntry>,
     read_model: LibraryStatusReadModel,
-    /// Set once by [`LibraryCoordinator::close`]; no operation is admitted afterwards.
     closed: bool,
 }
 
 impl CoordinatorState {
-    /// Admitted jobs from both budgets.
     const fn active_jobs(&self) -> usize {
         self.lane_jobs.saturating_add(self.direct_jobs)
     }
 }
 
-/// Builds a fresh Adapter for a lane whose Adapter panicked.
 type LaneReopen<B> = Box<dyn Fn() -> B + Send + Sync>;
 
-/// One lane's Adapter, behind the mutex a panic poisons.
 struct LaneAdapter<B> {
     adapter: B,
-    /// Whether this lane already replaced a panicked Adapter. It does so once; a second panic
-    /// leaves the lane unusable until the Library reopens.
     reopened: bool,
 }
 
@@ -73,16 +64,14 @@ impl<B> LaneAdapter<B> {
     }
 }
 
-/// Coordinates one library across future GPUI, watcher, and command callers.
+/// Coordinates one library across GPUI, watcher, and command callers.
 pub struct LibraryCoordinator<B> {
     library_id: LibraryId,
     backend: Mutex<LaneAdapter<B>>,
     interactive_backend: Option<Mutex<LaneAdapter<B>>>,
     maintenance_backend: Option<Mutex<LaneAdapter<B>>>,
-    /// Builds the Adapter that replaces a panicked one; `None` leaves a panicked lane unusable.
     reopen: Option<LaneReopen<B>>,
     state: Mutex<CoordinatorState>,
-    /// Signalled, beside `state`, when a direct job finishes or the coordinator closes.
     direct_slot_freed: Condvar,
     mutation_lane: Mutex<()>,
     config: CoordinatorConfig,
@@ -92,7 +81,6 @@ impl<B> LibraryCoordinator<B>
 where
     B: commands::LibraryCommandExecutor,
 {
-    /// Creates a coordinator without opening or mutating storage.
     #[must_use]
     pub fn new(library_id: LibraryId, backend: B, config: CoordinatorConfig) -> Self {
         let read_model = LibraryStatusReadModel::empty(library_id.clone());
@@ -147,18 +135,11 @@ where
         self
     }
 
-    /// Returns the coordinator's library identity.
     #[must_use]
     pub const fn library_id(&self) -> &LibraryId {
         &self.library_id
     }
 
-    /// Starts a new refresh generation without admitting work yet.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CoordinatorStateError::Poisoned`] if another thread panicked while holding
-    /// coordinator state.
     pub fn request_refresh(&self) -> Result<Generation, CoordinatorStateError> {
         let mut state = self
             .lock_state()
@@ -167,12 +148,6 @@ where
         Ok(state.generation)
     }
 
-    /// Returns the latest refresh generation.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CoordinatorStateError::Poisoned`] if another thread panicked while holding
-    /// coordinator state.
     pub fn current_generation(&self) -> Result<Generation, CoordinatorStateError> {
         let state = self
             .lock_state()
@@ -199,12 +174,6 @@ where
         state.operations.len()
     }
 
-    /// Reads the compact model without touching the backend.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CoordinatorStateError::Poisoned`] if another thread panicked while holding
-    /// coordinator state.
     pub fn read_model(&self) -> Result<LibraryStatusReadModel, CoordinatorStateError> {
         let state = self
             .lock_state()
@@ -214,11 +183,6 @@ where
 
     /// Reads the compact model in place, without cloning it, while holding the coordinator state
     /// lock. `read` must be brief and must not call back into the coordinator.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CoordinatorStateError::Poisoned`] if another thread panicked while holding
-    /// coordinator state.
     pub fn with_read_model<R>(
         &self,
         read: impl FnOnce(&LibraryStatusReadModel) -> R,
@@ -229,16 +193,9 @@ where
         Ok(read(&state.read_model))
     }
 
-    /// Executes a typed command synchronously.
-    ///
-    /// The method is intentionally synchronous so a future GPUI caller can place it behind its
-    /// own `background_spawn` boundary without coupling the engine to GPUI or an async runtime.
-    /// It is admitted from the lanes' budget; callers outside the lanes use
-    /// [`Self::execute_direct_as`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an admission, coordinator, or backend error when the command cannot complete.
+    /// Intentionally synchronous so callers can place it behind their own `background_spawn`
+    /// boundary without coupling the engine to GPUI or an async runtime. Admitted from the lanes'
+    /// budget; callers outside the lanes use [`Self::execute_direct_as`].
     pub fn execute(
         &self,
         command: LibraryCommand,
@@ -248,10 +205,6 @@ where
 
     /// Executes a typed command on behalf of `actor`, which the durable ledger records for every
     /// mutation the command writes.
-    ///
-    /// # Errors
-    ///
-    /// Returns an admission, coordinator, or backend error when the command cannot complete.
     pub fn execute_as(
         &self,
         command: LibraryCommand,
@@ -265,11 +218,6 @@ where
     /// Direct jobs have their own budget, so they never take a lane's slot. When that budget
     /// is full, the call blocks until a direct job finishes or the configured
     /// [`CoordinatorConfig::direct_admission_wait`] passes, so it must not run on a UI thread.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AdmissionError::AtCapacity`] when no direct slot freed in time, and otherwise
-    /// the same errors as [`Self::execute_as`].
     pub fn execute_direct_as(
         &self,
         command: LibraryCommand,
@@ -282,10 +230,6 @@ where
     ///
     /// Serialized commands still use the ordered write Adapter. This override is for composite
     /// maintenance workflows that reuse read commands without occupying the interactive Adapter.
-    ///
-    /// # Errors
-    ///
-    /// Returns an admission, coordinator, or backend error when the command cannot complete.
     pub fn execute_maintenance(
         &self,
         command: LibraryCommand,
@@ -346,9 +290,10 @@ where
         tracing::debug!("operation admitted");
         // Settles the operation as failed on any exit that did not settle it, above all a backend
         // panic unwinding through here, so the job slot and write epoch are always released.
-        let _slot = AdmittedSlot {
+        let mut slot = AdmittedSlot {
             coordinator: self,
             id: active.id,
+            settled: false,
         };
         // The lane guards no data, only ordering, so a panic in an earlier write leaves nothing
         // inconsistent behind it. Recovering the guard keeps one failed write from disabling
@@ -362,6 +307,7 @@ where
 
         if active.context.is_cancelled() {
             drop(mutation_guard);
+            slot.disarm();
             return self.finish_cancelled(active.id);
         }
 
@@ -381,6 +327,7 @@ where
         let Some(mut backend_guard) = self.lock_lane(backend) else {
             drop(mutation_guard);
             tracing::error!("library backend is unusable after an earlier panic");
+            slot.disarm();
             self.finish_failed(active.id);
             return Err(CoordinatorError::BackendPoisoned {
                 operation_id: active.id,
@@ -394,10 +341,12 @@ where
 
         let result = match backend_result {
             Ok(execution) if execution.satisfies(expected_execution_result_kind) => {
+                slot.disarm();
                 self.finish_execution(active.id, execution)
             }
             Err(commands::ExecutionError::Backend(source)) => {
                 tracing::warn!(error = %source, "library operation failed");
+                slot.disarm();
                 self.finish_failed(active.id);
                 Err(CoordinatorError::Backend {
                     operation_id: active.id,
@@ -406,6 +355,7 @@ where
             }
             Err(commands::ExecutionError::Invalid(reason)) => {
                 tracing::warn!(%reason, "library operation refused its input");
+                slot.disarm();
                 self.finish_failed(active.id);
                 Err(CoordinatorError::InvalidCommand {
                     operation_id: active.id,
@@ -414,6 +364,7 @@ where
             }
             Ok(_) | Err(commands::ExecutionError::Unexpected) => {
                 tracing::error!("library operation returned an unexpected result");
+                slot.disarm();
                 self.finish_failed(active.id);
                 Err(CoordinatorError::UnexpectedBackendResult {
                     operation_id: active.id,
@@ -425,8 +376,6 @@ where
         result
     }
 
-    /// Locks one lane's Adapter, replacing it with a fresh one when an earlier panic poisoned
-    /// it and the lane has not been reopened yet. `None` when the lane is unusable.
     fn lock_lane<'lane>(
         &self,
         lane: &'lane Mutex<LaneAdapter<B>>,
@@ -572,7 +521,6 @@ where
         self.finish_execution(operation_id, commands::ExecutionResult::Cancelled)
     }
 
-    /// Settles `operation_id` as failed. A no-op once the operation has settled.
     fn finish_failed(&self, operation_id: OperationId) {
         if let Ok(mut state) = self.state.lock() {
             let write_epoch = state.operations.get(&operation_id).and_then(|entry| {
@@ -613,8 +561,6 @@ where
         Ok(())
     }
 
-    /// Waits, releasing `state` meanwhile, until a direct slot is free, the coordinator closes,
-    /// or the direct admission deadline passes. The caller then checks which one happened.
     fn wait_for_direct_slot<'state>(
         &self,
         state: MutexGuard<'state, CoordinatorState>,
@@ -644,13 +590,22 @@ struct ActiveOperation {
     context: OperationContext,
 }
 
-/// Settles an admitted operation as failed when it drops without having settled.
 struct AdmittedSlot<'a, B>
 where
     B: commands::LibraryCommandExecutor,
 {
     coordinator: &'a LibraryCoordinator<B>,
     id: OperationId,
+    settled: bool,
+}
+
+impl<B> AdmittedSlot<'_, B>
+where
+    B: commands::LibraryCommandExecutor,
+{
+    const fn disarm(&mut self) {
+        self.settled = true;
+    }
 }
 
 impl<B> Drop for AdmittedSlot<'_, B>
@@ -658,7 +613,9 @@ where
     B: commands::LibraryCommandExecutor,
 {
     fn drop(&mut self) {
-        self.coordinator.finish_failed(self.id);
+        if !self.settled {
+            self.coordinator.finish_failed(self.id);
+        }
     }
 }
 
@@ -881,7 +838,6 @@ mod tests {
         );
     }
 
-    /// Panics inside every command, as a storage or Harness bug would.
     struct PanickingBackend;
 
     impl commands::LibraryCommandExecutor for PanickingBackend {
@@ -929,7 +885,6 @@ mod tests {
         );
     }
 
-    /// Panics inside its command until the lane replaces it with a working Adapter.
     enum ReopenedBackend {
         Panicking,
         Working(Box<DraftBackend>),
@@ -1034,7 +989,6 @@ mod tests {
         );
     }
 
-    /// Refuses every command's input, as a bounds check in the command table does.
     struct RefusingInput;
 
     impl commands::LibraryCommandExecutor for RefusingInput {
@@ -1689,8 +1643,6 @@ mod tests {
         assert!(matches!(result, Ok(CommandResult::Cancelled)));
     }
 
-    /// Holds the first command it runs until the test releases it, then answers page reads and
-    /// mutations at once.
     struct HoldFirstBackend {
         hold: Option<Hold>,
     }
@@ -1705,8 +1657,6 @@ mod tests {
             Self { hold: None }
         }
 
-        /// A backend that holds its first command, the sender that releases it, and the receiver
-        /// that hears it start.
         fn holding() -> (Self, SyncSender<()>, std::sync::mpsc::Receiver<()>) {
             let (started, started_receiver) = sync_channel(1);
             let (release_sender, release) = sync_channel(1);
@@ -1749,7 +1699,6 @@ mod tests {
         }
     }
 
-    /// Signals each time an event with `message` is emitted on the thread it is installed on.
     struct SignalOn {
         message: &'static str,
         signal: SyncSender<()>,
@@ -1812,7 +1761,6 @@ mod tests {
         }
     }
 
-    /// Starts a direct page read on its own thread and returns once its backend holds it.
     fn hold_direct_read<B>(
         coordinator: &Arc<LibraryCoordinator<B>>,
         started: &std::sync::mpsc::Receiver<()>,
@@ -1831,7 +1779,6 @@ mod tests {
         held
     }
 
-    /// Starts a direct page read on its own thread and returns once it waits for a slot.
     fn wait_direct_read(
         coordinator: &Arc<LibraryCoordinator<HoldFirstBackend>>,
     ) -> thread::JoinHandle<Result<CommandResult, CoordinatorError<TestError>>> {

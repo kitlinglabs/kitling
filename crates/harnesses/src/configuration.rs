@@ -18,8 +18,6 @@ pub struct HarnessConfiguration {
 struct HarnessConfigurationState {
     confirmed: AtomicBool,
     enabled_mask: AtomicU16,
-    /// Harnesses whose folder changed since the last launch: no automatic delivery reaches
-    /// them until the person chooses the folder (docs/native-release-test-plan.md, E1).
     held_mask: AtomicU16,
 }
 
@@ -95,6 +93,7 @@ impl HarnessConfiguration {
         self.state.confirmed.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn is_enabled(&self, harness: HarnessId, environment: &HarnessEnvironment) -> bool {
         let detected = environment.user_configuration_exists(harness);
@@ -115,7 +114,6 @@ impl HarnessConfiguration {
             .collect()
     }
 
-    /// The active harnesses automatic delivery reaches: every active one not held.
     #[must_use]
     pub fn delivery_harnesses(&self, environment: &HarnessEnvironment) -> Vec<HarnessId> {
         let held = self.state.held_mask.load(Ordering::Acquire);
@@ -125,14 +123,12 @@ impl HarnessConfiguration {
             .collect()
     }
 
-    /// Holds automatic delivery to `harness` until [`Self::release_delivery`].
     pub fn hold_delivery(&self, harness: HarnessId) {
         if let Some(index) = harness_index(harness) {
             self.state.held_mask.fetch_or(1 << index, Ordering::AcqRel);
         }
     }
 
-    /// Lets automatic delivery reach `harness` again.
     pub fn release_delivery(&self, harness: HarnessId) {
         if let Some(index) = harness_index(harness) {
             self.state

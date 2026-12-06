@@ -19,11 +19,6 @@ use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use uuid::Uuid;
 
 impl LibraryStore {
-    /// Lists native Prompts without treating them as Library Resources.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the bounded Prompt index cannot be queried or decoded.
     pub fn prompt_page(
         &self,
         request: &engine::content::ContentPageRequest,
@@ -114,11 +109,6 @@ impl LibraryStore {
         })
     }
 
-    /// Reads one native Prompt by its id, or else by its slug, the address the CLI and MCP use.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when no Prompt has that id or slug, or it cannot be read.
     pub fn read_prompt_by_id_or_slug(&self, key: &PromptId) -> Result<Prompt, LibraryError> {
         let id = self
             .connection
@@ -135,11 +125,6 @@ impl LibraryStore {
         )
     }
 
-    /// Reads one native Prompt.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Prompt identifier is invalid, missing, or malformed.
     pub(crate) fn read_prompt(&self, id: &PromptId) -> Result<Prompt, LibraryError> {
         let parts = self
             .connection
@@ -180,12 +165,6 @@ impl LibraryStore {
         .map_err(|error| LibraryError::Validation(Box::new(error)))
     }
 
-    /// Creates one native Prompt.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the input is invalid or `SQLite` cannot persist the Prompt and
-    /// its search row atomically.
     pub fn create_prompt(&mut self, input: CreatePromptInput) -> Result<Prompt, LibraryError> {
         let id = PromptId::try_new(format!("prompt-{}", Uuid::new_v4()))
             .map_err(|error| LibraryError::Validation(Box::new(error)))?;
@@ -234,11 +213,6 @@ impl LibraryStore {
         self.read_prompt(&id)
     }
 
-    /// Updates a Prompt while its digest still matches `expected_digest`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Prompt cannot be read or written.
     pub fn update_prompt_if(
         &mut self,
         input: UpdatePromptInput,
@@ -297,12 +271,6 @@ impl LibraryStore {
         self.read_prompt(&input.id).map(OptimisticUpdate::Updated)
     }
 
-    /// Deletes one native Prompt, by id or slug, and its explicit Resource links while it still
-    /// matches the caller's observed digest and timestamp.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Prompt is missing or cannot be deleted atomically.
     pub fn delete_prompt_if(
         &mut self,
         key: &PromptId,
@@ -401,7 +369,6 @@ fn validate_timestamp_for_storage(value: &str, field: &'static str) -> Result<()
     Ok(())
 }
 
-/// Decodes a validated identifier column.
 pub(super) fn row_identifier<T>(row: &Row<'_>, index: usize) -> rusqlite::Result<T>
 where
     T: TryFrom<String, Error = domain::errors::ValidationError>,
@@ -415,8 +382,6 @@ where
     })
 }
 
-/// The slug a new Prompt takes from its name: the name's slug, made free by
-/// [`free_prompt_slug`].
 fn unique_prompt_slug(connection: &Connection, name: &str) -> Result<String, LibraryError> {
     let base = domain::resource::slugify(name);
     if base.is_empty() {
@@ -427,9 +392,6 @@ fn unique_prompt_slug(connection: &Connection, name: &str) -> Result<String, Lib
     free_prompt_slug(connection, base.as_str())
 }
 
-/// `base`, or `base` with the first free numeric suffix (`review-2`, `review-3`, ...) when another
-/// Prompt uses it or Kitling reserves it. A base in the Context prompt namespace (`ctx-...`)
-/// first moves out of it to `prompt-ctx-...`, since no suffix would.
 pub(super) fn free_prompt_slug(
     connection: &Connection,
     base: &str,
@@ -455,7 +417,6 @@ pub(super) fn free_prompt_slug(
 /// somewhere in the Prompt, through the trigram index, which also ranks the matches; shorter
 /// words, which trigrams cannot index, must appear as substrings.
 struct PromptFilter {
-    /// The FTS5 query: every long word as a quoted string, so query syntax is plain text.
     matched: Option<String>,
     short_terms: Vec<String>,
 }
@@ -476,7 +437,6 @@ impl PromptFilter {
         }
     }
 
-    /// The `FROM ... WHERE ...` clause and its numbered parameters.
     fn query_clause(&self) -> (String, Vec<rusqlite::types::Value>) {
         let mut clause = String::from("FROM prompts AS prompt");
         let mut conditions = Vec::new();

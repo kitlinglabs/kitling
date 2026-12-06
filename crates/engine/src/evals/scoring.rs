@@ -1,4 +1,4 @@
-//! A skill's score out of 100, built from parts the user can open (docs/evals-plan.md, Scoring).
+//! A skill's score out of 100, built from parts the user can open.
 //!
 //! Score = half Triggers + half Task, each the share of graded trials of that kind that passed
 //! ("27 of 30 right", "8 of 9 trials"). An eval with only one kind scores on that kind and says
@@ -8,25 +8,19 @@
 
 use domain::trust::TrustFlagKind;
 
-/// Triggers' share of the score, in percent: loading when it should and only then.
 pub const TRIGGERS_WEIGHT: u64 = 50;
 /// Task's share of the score, in percent: doing the job once loaded. Half each, because a
 /// skill that never loads helps no one and one that loads and fails helps no one either.
 pub const TASK_WEIGHT: u64 = 50;
 
-/// The lowest score of each band.
 pub const SCORE_BAND_GREAT: u32 = 90;
 pub const SCORE_BAND_GOOD: u32 = 75;
 pub const SCORE_BAND_NEEDS_WORK: u32 = 50;
 
-/// `SKILL.md` longer than this fails the length check.
 pub const MAX_SKILL_LINES: usize = 500;
-/// `SKILL.md` longer than this should move detail into linked files.
 pub const LONG_SKILL_LINES: usize = 200;
-/// Idle cost above this fails the idle-cost check (the Usage footprint).
 pub const MAX_IDLE_TOKENS: u64 = 150;
 
-/// What a score means.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ScoreBand {
     Poor,
@@ -36,7 +30,6 @@ pub enum ScoreBand {
 }
 
 impl ScoreBand {
-    /// The band a score falls in.
     #[must_use]
     pub const fn of(score: u32) -> Self {
         if score >= SCORE_BAND_GREAT {
@@ -51,7 +44,6 @@ impl ScoreBand {
     }
 }
 
-/// Risk from the skill's trust flags.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum SecurityLevel {
     None,
@@ -61,7 +53,6 @@ pub enum SecurityLevel {
 }
 
 impl SecurityLevel {
-    /// The level one flag carries.
     #[must_use]
     pub const fn of_flag(flag: TrustFlagKind) -> Self {
         match flag {
@@ -86,7 +77,6 @@ impl SecurityLevel {
         }
     }
 
-    /// The highest level among `flags`.
     #[must_use]
     pub fn of_flags(flags: impl IntoIterator<Item = TrustFlagKind>) -> Self {
         flags
@@ -97,7 +87,6 @@ impl SecurityLevel {
     }
 }
 
-/// The ten Quality checks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QualityCheck {
     NameFormat,
@@ -113,7 +102,6 @@ pub enum QualityCheck {
 }
 
 impl QualityCheck {
-    /// Every check, in the order they're shown.
     pub const ALL: [Self; 10] = [
         Self::NameFormat,
         Self::SaysWhat,
@@ -128,30 +116,22 @@ impl QualityCheck {
     ];
 }
 
-/// The facts the Quality checks read from a Revision.
 #[derive(Clone, Copy, Debug)]
 pub struct SkillFacts<'a> {
     pub slug: &'a str,
     pub description: &'a str,
-    /// `SKILL.md`'s text.
     pub entrypoint: &'a str,
-    /// Every file path in the Revision, `/`-separated.
     pub files: &'a [&'a str],
-    /// Whether a harness cuts off the description (`TrustFlagKind::LongDescription`).
     pub long_description: bool,
-    /// Estimated tokens loaded every session.
     pub idle_tokens: Option<u64>,
 }
 
-/// One check's result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QualityResult {
     pub check: QualityCheck,
     pub passed: bool,
 }
 
-/// Runs the ten Quality checks: a pure function over the Revision. The eval runner calls it for
-/// each arm (`eval-runner/src/arm.rs`); nothing runs it on save.
 #[must_use]
 pub fn quality_checks(facts: &SkillFacts<'_>) -> Vec<QualityResult> {
     let description = facts.description.trim();
@@ -209,7 +189,6 @@ pub fn quality_checks(facts: &SkillFacts<'_>) -> Vec<QualityResult> {
         .collect()
 }
 
-/// Quality as a percentage: the share of checks passed.
 #[must_use]
 pub fn quality_pct(results: &[QualityResult]) -> u32 {
     let total = u32::try_from(results.len()).unwrap_or(u32::MAX).max(1);
@@ -227,7 +206,6 @@ fn kebab_case(name: &str) -> bool {
         })
 }
 
-/// Relative file links in Markdown (`[text](path)`), without anchors, URLs or `./`.
 fn markdown_links(markdown: &str) -> Vec<String> {
     let mut links = Vec::new();
     let mut rest = markdown;
@@ -250,7 +228,6 @@ fn markdown_links(markdown: &str) -> Vec<String> {
     links
 }
 
-/// The graded trials of one kind that passed, pooled over cases and harnesses: "27 of 30".
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PassRate {
     passes: u32,
@@ -259,7 +236,6 @@ pub struct PassRate {
 }
 
 impl PassRate {
-    /// `passes` of `tries`; `None` without a graded trial.
     #[must_use]
     pub fn of(passes: u32, tries: u32) -> Option<Self> {
         (tries > 0).then(|| Self {
@@ -268,7 +244,6 @@ impl PassRate {
         })
     }
 
-    /// Every graded trial of `counts`, pooled; `None` when none was graded.
     #[must_use]
     pub fn pooled(
         counts: impl IntoIterator<Item = domain::eval_result::CaseCounts>,
@@ -294,7 +269,6 @@ impl PassRate {
         self.tries
     }
 
-    /// The share in whole percent, rounded half up.
     #[must_use]
     pub const fn pct(self) -> u32 {
         let (passes, tries) = (self.passes as u64, self.tries as u64);
@@ -305,13 +279,10 @@ impl PassRate {
     }
 }
 
-/// Which kinds of case a score is built from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScoreFrom {
     Both,
-    /// The eval has no task case with a graded trial: "Score from triggers only."
     TriggersOnly,
-    /// The eval has no trigger case with a graded trial: "Score from tasks only."
     TaskOnly,
 }
 
@@ -336,17 +307,13 @@ pub fn score(triggers: Option<PassRate>, task: Option<PassRate>) -> Option<(u32,
     Some((u32::try_from(rounded).unwrap_or(100).min(100), from))
 }
 
-/// Impact with the skill against the same tests with nothing delivered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Uplift {
-    /// Nothing passed without the skill.
     NewAbility,
-    /// With ÷ without, in hundredths (240 is 2.4×).
     Ratio { hundredths: u32 },
 }
 
 impl Uplift {
-    /// Uplift from the two impacts: a ratio, or a new ability when nothing passed without.
     #[must_use]
     pub const fn of(with_pct: u32, without_pct: u32) -> Self {
         match (with_pct * 100 + without_pct / 2).checked_div(without_pct) {
@@ -355,13 +322,11 @@ impl Uplift {
         }
     }
 
-    /// Whether the skill makes results worse (below 1×), which overrides the band.
     #[must_use]
     pub const fn makes_worse(self) -> bool {
         matches!(self, Self::Ratio { hundredths } if hundredths < 100)
     }
 
-    /// The ratio in tenths, rounded (24 is 2.4×), or `None` for a new ability.
     #[must_use]
     pub const fn ratio_tenths(self) -> Option<u32> {
         match self {
@@ -371,7 +336,7 @@ impl Uplift {
     }
 }
 
-/// Normalized gain `(with − without) / (1 − without)`, in percent, as `SkillsBench` reports it.
+#[cfg(test)]
 #[must_use]
 pub fn normalized_gain_pct(with_pct: u32, without_pct: u32) -> Option<i32> {
     if without_pct >= 100 {
@@ -382,12 +347,10 @@ pub fn normalized_gain_pct(with_pct: u32, without_pct: u32) -> Option<i32> {
     Some((with - without) * 100 / (100 - without))
 }
 
-/// What the score reads from a Revision besides its runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RevisionFacts {
     pub quality: Vec<QualityResult>,
     pub security: SecurityLevel,
-    /// Estimated tokens the skill costs every session.
     pub idle_tokens: Option<u64>,
 }
 

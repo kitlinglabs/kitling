@@ -21,24 +21,17 @@ use domain::trust::remote_text;
 use domain::upstream::UpstreamPath;
 use serde_json::Value;
 
-/// Largest catalog or plugin manifest read, in bytes (sources plan, Performance: catalogs 1 MiB).
 pub const MAX_CATALOG_BYTES: usize = 1024 * 1024;
 
-/// Longest name, version, or category kept, in characters.
 const MAX_NAME_CHARS: usize = 128;
-/// Longest description kept, in characters.
 const MAX_DESCRIPTION_CHARS: usize = 1_024;
 
-/// Why a catalog or plugin manifest was not read.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CatalogError {
-    /// Over [`MAX_CATALOG_BYTES`]; refused before parsing.
     #[error("the catalog is larger than {} MiB", MAX_CATALOG_BYTES / (1024 * 1024))]
     TooLarge,
-    /// Not the expected JSON shape. The text is sanitised.
     #[error("the catalog could not be read: {0}")]
     Invalid(String),
-    /// No catalog where one was looked for (a plugin with no marketplace).
     #[error("no marketplace catalog here")]
     Missing,
 }

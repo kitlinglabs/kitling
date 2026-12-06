@@ -69,7 +69,6 @@ impl LibraryRoute {
         self.page_request.fail(request)
     }
 
-    /// Fails the pending request when the failed query `key` is the collection it reads.
     pub(crate) fn fail_resource_page_query(&mut self, key: &LibraryQueryKey) -> bool {
         self.page_request.fail_key(key)
     }
@@ -78,12 +77,10 @@ impl LibraryRoute {
         self.page_request.is_pending()
     }
 
-    /// Whether `request` is the one in flight.
     pub(crate) fn resource_page_request_pending(&self, request: &ResourcePageRequest) -> bool {
         self.page_request.is_pending() && self.page_request.request() == Some(request)
     }
 
-    /// The request in flight when `key` is the collection it reads.
     pub(crate) fn pending_resource_page_for(
         &self,
         key: &LibraryQueryKey,
@@ -113,16 +110,11 @@ impl LibraryRoute {
         self.page_request = PageRequest::None;
     }
 
-    /// The accepted page with the changes in flight overlaid. It is memoized until the page or
-    /// the pending changes change; with nothing to overlay it is the accepted page itself.
     #[cfg(test)]
     pub(crate) fn projected_resource_page(&self) -> Option<Arc<ResourcePage>> {
         self.projected_resource_rows().map(|(page, _)| page)
     }
 
-    /// The shown page with each row's display labels, memoized with the page. The labels are
-    /// re-derived when the harness lens changes or the minute their relative recency reads from
-    /// passes, reusing the shown page.
     pub(crate) fn projected_resource_rows(
         &self,
     ) -> Option<(Arc<ResourcePage>, Rc<[ResourceRowLabels]>)> {
@@ -158,15 +150,12 @@ impl LibraryRoute {
         Some((projected, rows))
     }
 
-    /// The harness whose per-harness status the rows describe: only an "is" harness filter.
     fn row_harness_lens(&self) -> Option<HarnessId> {
         self.model
             .harness_filter
             .filter(|_| self.model.harness_operator == ResourceFilterOperator::Is)
     }
 
-    /// Drops the memo when the pending changes change, and before in-place page edits so
-    /// `Arc::make_mut` does not copy a page only the memo shares.
     pub(super) fn release_projected_page(&mut self) {
         self.projected_page.get_mut().take();
     }

@@ -30,7 +30,6 @@ use desktop_app::library_watch::{
 };
 use watch_invalidation::ActivityWatchRoot;
 
-/// Why native filesystem watching could not be started or rearmed.
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryWatchError {
     #[error("could not resolve {}: {source}", path.display())]
@@ -57,8 +56,6 @@ fn drain_pending(mailbox: &WatchMailbox) -> Vec<WatchMessage> {
     lock_unpoisoned(mailbox).take_messages()
 }
 
-/// The native watches for one Library runtime, derived from its roots and current filesystem
-/// presence.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WatchPlan {
     pub watches: Vec<(PathBuf, RecursiveMode)>,
@@ -130,29 +127,22 @@ pub fn plan_watches(
     plan
 }
 
-/// Whether a runtime registers its watches with the platform.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Watching {
     /// Watches are registered with the platform's native watcher (`FSEvents` on macOS).
     Native,
-    /// Nothing is registered: roots are still planned and polled for presence, but no native
-    /// event ever arrives. Every `FSEvents` registration is a round trip to the one system
-    /// daemon, which a parallel test run queues on for seconds.
     #[cfg(test)]
     Inert,
 }
 
-/// The watcher a runtime drives: the platform's, or notify's inert one.
 type NativeWatcher = Box<dyn notify::Watcher + Send>;
 
-/// The [`LibraryWatcher`] adapter: starts a [`LibraryWatchRuntime`] per Library.
 #[derive(Clone, Copy, Debug)]
 pub struct NativeLibraryWatcher {
     watching: Watching,
 }
 
 impl NativeLibraryWatcher {
-    /// Registers every watch with the platform.
     pub const fn native() -> Self {
         Self {
             watching: Watching::Native,
@@ -210,8 +200,6 @@ pub struct LibraryWatchRuntime {
     root: PathBuf,
     home: Option<PathBuf>,
     source_roots: Vec<PathBuf>,
-    /// Harness plugin records and settings: watched like source roots, but their changes only
-    /// ask for a plugin observation.
     plugin_roots: Vec<PathBuf>,
     activity_roots: Vec<ActivityWatchRoot>,
     detection_roots: Vec<PathBuf>,
@@ -228,7 +216,6 @@ impl LibraryWatchRuntime {
         drain_pending(&self.mailbox)
     }
 
-    /// Whether this runtime registered its watches with the platform.
     #[cfg(test)]
     pub const fn watching(&self) -> Watching {
         self.watching
@@ -257,7 +244,6 @@ impl LibraryWatchRuntime {
         result
     }
 
-    /// Full observation work that covers events lost while native watches were replaced.
     pub fn catch_up_invalidation(&self) -> WatchInvalidation {
         WatchInvalidation {
             library: Some(LibraryWatchChange {
@@ -274,8 +260,6 @@ impl LibraryWatchRuntime {
         }
     }
 
-    /// Compares the presence of every tracked root with the previous check and reports the
-    /// roots that appeared or disappeared since then.
     pub fn poll_presence(&mut self) -> Option<WatchInvalidation> {
         let presence = self.current_presence();
         let previous = std::mem::replace(&mut self.presence, presence);
@@ -379,7 +363,6 @@ pub fn start_with_configuration(
     )
 }
 
-/// The native source roots and harness plugin roots one watcher observes.
 #[derive(Clone, Copy, Default)]
 struct WatchedRoots<'a> {
     sources: &'a [PathBuf],

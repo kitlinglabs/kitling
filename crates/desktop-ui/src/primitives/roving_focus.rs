@@ -30,13 +30,17 @@ impl RovingFocus {
     ) -> Self {
         let len = disabled.len();
         let state = window.use_keyed_state(id, cx, |_, _| Vec::<FocusHandle>::new());
-        let handles = state.update(cx, |handles, cx| {
-            while handles.len() < len {
-                handles.push(cx.focus_handle());
-            }
-            handles.truncate(len);
-            handles.clone()
-        });
+        let handles = if state.read(cx).len() == len {
+            state.read(cx).clone()
+        } else {
+            state.update(cx, |handles, cx| {
+                while handles.len() < len {
+                    handles.push(cx.focus_handle());
+                }
+                handles.truncate(len);
+                handles.clone()
+            })
+        };
 
         Self {
             handles,
@@ -45,13 +49,11 @@ impl RovingFocus {
         }
     }
 
-    /// The focus handle of the item at `ix`.
     #[must_use]
     pub fn focus_handle(&self, ix: usize) -> &FocusHandle {
         &self.handles[ix]
     }
 
-    /// Returns the index of the item that is in the Tab order.
     #[must_use]
     pub fn tab_stop(&self, selected: Option<usize>) -> Option<usize> {
         selected
@@ -59,8 +61,6 @@ impl RovingFocus {
             .or_else(|| self.disabled.iter().position(|disabled| !disabled))
     }
 
-    /// Returns the item a key press moves focus to, if an item of this group
-    /// has focus and the key is one of its navigation keys.
     #[must_use]
     pub fn target(&self, keystroke: &Keystroke, window: &Window) -> Option<usize> {
         if keystroke.modifiers.modified() {
@@ -74,7 +74,6 @@ impl RovingFocus {
     }
 }
 
-/// The enabled item that `key` moves to from `current`.
 fn next_index(key: &str, axis: Option<Axis>, current: usize, disabled: &[bool]) -> Option<usize> {
     let horizontal = axis != Some(Axis::Vertical);
     let vertical = axis != Some(Axis::Horizontal);

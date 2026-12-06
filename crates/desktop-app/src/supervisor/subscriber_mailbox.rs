@@ -30,21 +30,14 @@ struct PendingDelivery {
     pending_changes: Option<Arc<PendingResources>>,
 }
 
-/// Everything delivered to a subscriber since its previous drain.
 #[derive(Debug, Default)]
 pub struct SubscriberDelivery {
-    /// At most one continuity error followed by one coalesced invalidation.
     pub watch: Vec<WatchMessage>,
-    /// Shared with every other subscriber of the same publication.
     pub status: Option<Arc<LibraryStatusUpdate>>,
     pub source: Option<LibrarySourceUpdate>,
     pub queries: HashSet<LibraryQueryKey>,
-    /// While usage history is first read: the harnesses a pass still has to read, newest list.
     pub usage_history_reading: Option<Vec<domain::harness::HarnessId>>,
-    /// The first read of usage history finished: verdicts that rest on "no use found" hold.
     pub usage_history_read: bool,
-    /// The changes to Resources in flight, newest; drained with the reads they wait for, so a
-    /// change that settled and the page read after it arrive together.
     pub pending_changes: Option<Arc<PendingResources>>,
 }
 
@@ -60,20 +53,14 @@ impl SubscriberDelivery {
     }
 }
 
-/// The supervisor's side of one subscription.
 pub(super) struct SubscriberMailbox {
     pending: Rc<RefCell<PendingDelivery>>,
     wake: Sender<()>,
     interest: LibrarySubscriptionInterest,
-    /// The Resource detail the subscriber's window shows. A stale detail is re-read only while a
-    /// window shows it.
     pub(super) shown_resource: Option<domain::identifiers::ResourceId>,
-    /// The Resource page the subscriber's window shows. A change settles only once it has been
-    /// read again after the change committed.
     pub(super) shown_page: Option<LibraryQueryKey>,
 }
 
-/// The subscriber's side: one wake channel and the mailbox it drains.
 #[derive(Clone)]
 pub struct SubscriberMailboxReceiver {
     pending: Rc<RefCell<PendingDelivery>>,
@@ -104,7 +91,6 @@ impl SubscriberMailbox {
         self.post_window(|pending| pending.watch.merge(message))
     }
 
-    /// Status is the one kind every interest receives.
     pub(super) fn post_status(&self, update: Arc<LibraryStatusUpdate>) -> bool {
         self.post(|pending| pending.status = Some(update))
     }
@@ -119,7 +105,6 @@ impl SubscriberMailbox {
         })
     }
 
-    /// The harnesses usage history is still being read from; only windows show usage.
     pub(super) fn post_usage_history_reading(
         &self,
         harnesses: Vec<domain::harness::HarnessId>,
@@ -127,24 +112,18 @@ impl SubscriberMailbox {
         self.post_window(|pending| pending.usage_history_reading = Some(harnesses))
     }
 
-    /// Usage history has been read once through; only windows show usage.
     pub(super) fn post_usage_history_read(&self) -> Option<bool> {
         self.post_window(|pending| pending.usage_history_read = true)
     }
 
-    /// The changes to Resources in flight; only windows show them.
     pub(super) fn post_pending_changes(&self, pending: Arc<PendingResources>) -> Option<bool> {
         self.post_window(|delivery| delivery.pending_changes = Some(pending))
     }
 
-    /// Posts a kind only Library windows receive. `None` when the subscription is not
-    /// interested; `Some(false)` once the subscriber dropped its receiver.
     fn post_window(&self, merge: impl FnOnce(&mut PendingDelivery)) -> Option<bool> {
         (self.interest == LibrarySubscriptionInterest::WINDOW).then(|| self.post(merge))
     }
 
-    /// Merges into the mailbox, then wakes the receiver. A full wake channel already guarantees
-    /// a drain that will see this merge. `false` once the subscriber dropped its receiver.
     fn post(&self, merge: impl FnOnce(&mut PendingDelivery)) -> bool {
         if self.wake.is_closed() {
             return false;
@@ -155,8 +134,6 @@ impl SubscriberMailbox {
 }
 
 impl SubscriberMailboxReceiver {
-    /// Waits for the next non-empty delivery; `None` once the supervisor dropped the
-    /// subscription and nothing remains pending.
     // The mailbox is foreground-only (`Rc<RefCell>`); the receive task runs on the GPUI
     // foreground executor, so the future need not be `Send`.
     #[allow(clippy::future_not_send)]
@@ -170,7 +147,6 @@ impl SubscriberMailboxReceiver {
         }
     }
 
-    /// Takes whatever is pending without waiting.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn try_recv(&self) -> Option<SubscriberDelivery> {
@@ -179,7 +155,6 @@ impl SubscriberMailboxReceiver {
         (!delivery.is_empty()).then_some(delivery)
     }
 
-    /// Wake-ups queued for the receive loop.
     #[cfg(test)]
     pub(crate) fn pending_wakes(&self) -> usize {
         self.wake.len()
@@ -220,7 +195,6 @@ mod tests {
         assert!(receiver.try_recv().is_none());
     }
 
-    /// The harnesses still to read are latest-wins: a window only needs the newest list.
     #[test]
     fn usage_history_reading_is_latest_wins_for_windows() {
         use domain::harness::HarnessId;

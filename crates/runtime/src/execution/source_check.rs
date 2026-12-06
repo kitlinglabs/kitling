@@ -7,7 +7,6 @@ use domain::discovery::DiscoveryDiagnostic;
 use engine::library_runtime::BackgroundLibraryMaintenance;
 use engine::read_models::SourceRefreshResult;
 
-/// One running source check, begun when a source-observing reconcile is taken from the queue.
 pub struct SourceCheck(u64);
 
 impl SourceCheck {
@@ -25,7 +24,6 @@ impl SourceCheck {
         span.record("source_check_id", self.0);
     }
 
-    /// Logs how the check ended and publishes its progress outcome.
     pub fn finish(
         self,
         scheduler: &LibraryScheduler,
@@ -47,8 +45,6 @@ const fn observed_source(outcome: &ExecutionOutcome) -> Option<&LibrarySourceUpd
     }
 }
 
-/// Whether every Harness was scanned. Skipped entries (an untracked broken link, a special
-/// file) still leave a completed check; only a Harness that could not be scanned is partial.
 fn observed_everything(result: &SourceRefreshResult) -> bool {
     !result
         .report

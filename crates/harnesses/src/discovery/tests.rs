@@ -91,8 +91,6 @@ fn single_harness_discovery_filters_candidates_to_its_harness()
     Ok(())
 }
 
-/// Codex bundles and updates its own `.system` skills and Claude manages the skills it syncs
-/// from claude.ai under `skills/synced`; no harness that reads those folders adopts them.
 #[test]
 fn harness_managed_skill_folders_are_never_discovered()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -197,8 +195,6 @@ fn test_limits(files: usize, file_bytes: u64, total_bytes: u64) -> BundleLimits 
     }
 }
 
-/// Diagnostics may carry the affected path for in-process reconciliation, but neither their
-/// displayed message nor their serialized form may reveal a path or file content.
 fn assert_private_diagnostics(diagnostics: &[DiscoveryDiagnostic], root: &Path, secret: &str) {
     let root = root.to_string_lossy().into_owned();
     for diagnostic in diagnostics {
@@ -693,8 +689,6 @@ fn pi_candidate_names(
         .collect()
 }
 
-/// Pi finds skill folders at any depth and top-level `*.md` Skills in its own folder, but not in
-/// `~/.agents/skills`; prompt templates are top-level only; extensions and secrets are not read.
 #[test]
 fn discovers_pi_user_skill_command_and_instruction_surfaces()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -758,8 +752,6 @@ fn discovers_pi_user_skill_command_and_instruction_surfaces()
     Ok(())
 }
 
-/// Pi loads the first of `AGENTS.md` and `CLAUDE.md` present in its folder, so discovery finds
-/// exactly that file: `CLAUDE.md` alone is Pi's Instruction, and beside `AGENTS.md` it is not.
 #[test]
 fn pi_instruction_is_the_first_context_file_pi_loads()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -792,7 +784,6 @@ fn pi_instruction_is_the_first_context_file_pi_loads()
     Ok(())
 }
 
-/// A Project's `.pi/skills` reads top-level `*.md` Skills; its `.agents/skills` does not.
 #[test]
 fn discovers_pi_project_skill_and_prompt_surfaces()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -1440,8 +1431,6 @@ fn nameless_opencode_agents_use_the_file_stem_as_the_resource_name()
     Ok(())
 }
 
-/// Skill frontmatter is read after a leading HTML comment, and a description folded with `>-`
-/// or indented under `description:` without a block marker reads as one line.
 #[test]
 fn skill_frontmatter_names_and_descriptions_parse() {
     for (harness, content, name, description) in [
@@ -1603,8 +1592,6 @@ fn a_project_harness_folder_linked_outside_the_project_is_not_discovered()
     Ok(())
 }
 
-/// A Project's harness folder reached through a link that stays inside the Project is read
-/// where it leads; one whose second hop leaves the Project is not read at all.
 #[cfg(unix)]
 #[test]
 fn a_project_harness_folder_linked_inside_the_project_is_discovered()
@@ -1719,7 +1706,6 @@ fn body_descriptions_skip_comments_and_cut_long_prose_on_a_word_boundary() {
     assert_eq!(body_description("---\nname: x\n---\n"), "");
 }
 
-/// Writes each relative path below `root` with distinct content, so no two files merge.
 fn write_instruction_files(root: &Path, paths: &[&str]) -> std::io::Result<()> {
     for path in paths {
         let path = root.join(path);

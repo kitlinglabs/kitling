@@ -63,35 +63,26 @@ use std::time::Duration;
 /// The Library database schema this build creates and opens, as a problem report states it.
 pub const LIBRARY_SCHEMA_VERSION: u32 = storage::library_store::DATABASE_SCHEMA_VERSION;
 
-/// Direct jobs ([`LibraryRuntime::execute_direct`]) the coordinator admits concurrently, beside
-/// the lanes' own slots.
 const MAX_DIRECT_LIBRARY_JOBS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(3);
 
-/// How long a direct job waits for a free slot before it fails as busy.
 const DIRECT_ADMISSION_WAIT: Duration = Duration::from_secs(2);
 
-/// Every lane, in the order a synchronous host drains them.
 const LANES: [LibraryExecutionClass; 3] = [
     LibraryExecutionClass::SerializedWrite,
     LibraryExecutionClass::InteractiveRead,
     LibraryExecutionClass::Maintenance,
 ];
 
-/// One open Library: coordinator, scheduler, and per-lane execution contexts.
 pub struct LibraryRuntime {
     location: LibraryLocation,
     coordinator: Arc<BackendCoordinator>,
     scheduler: LibraryScheduler,
-    /// Wake receivers in `interactive`, `write`, `maintenance` order.
     wake: [Receiver<()>; 3],
-    /// Lane execution contexts in `interactive`, `write`, `maintenance` order.
     lanes: [LaneRuntime; 3],
-    /// Serializes jobs that take the storage write session across lanes.
     writer_gate: Arc<Mutex<()>>,
     harness_configuration: HarnessConfiguration,
     harness_environment: HarnessEnvironment,
     source_references: Arc<crate::sources::SourceReferences>,
-    /// The harness plugin inventory every lane shares (sources plan, Phase 8).
     plugins: library_backend::plugin_cache::PluginCache,
     /// The Evals overview's loaded heads, so a refresh doesn't read an unchanged head again.
     eval_heads: crate::evals::HeadCache,
@@ -128,11 +119,6 @@ impl LibraryRuntime {
     /// Opening does no Library I/O; the first refresh reads and, when needed, migrates the index.
     /// It reads no plugin record either: the host that drives delivery asks for the plugin
     /// observation ([`Self::request_plugin_observation`]) when it needs it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SupervisorError::CoordinatorUnavailable`] when the coordinator cannot be
-    /// configured.
     pub fn open(
         location: LibraryLocation,
         harness_configuration: HarnessConfiguration,
@@ -195,21 +181,16 @@ impl LibraryRuntime {
         })
     }
 
-    /// Records this Library's git references in `git`'s cache whenever an install, resolve,
-    /// Stop updates, or removal commits (see `crate::sources::SourceReferences`).
     pub fn track_source_references(&self, git: Arc<crate::git::sources::GitSources>) {
         self.source_references.track(git);
     }
 
-    /// Ties the Library's ownership to this runtime: `owner` is released when the last
-    /// reference to the runtime drops, not when whoever opened it lets go.
     #[must_use]
     pub fn with_owner(mut self, owner: OwnerGuard) -> Self {
         self.owner = Some(owner);
         self
     }
 
-    /// Whether this runtime holds the Library's ownership lock.
     #[cfg(test)]
     #[must_use]
     pub(crate) const fn is_owner(&self) -> bool {
@@ -246,7 +227,6 @@ impl LibraryRuntime {
         );
     }
 
-    /// Whether a plugin observation has committed. Reads no file.
     #[must_use]
     pub fn plugins_observed(&self) -> bool {
         self.plugins.is_observed()
@@ -262,8 +242,6 @@ impl LibraryRuntime {
         &self.harness_environment
     }
 
-    /// The channel that signals `class` has admitted work. A lane driver waits on it, then takes
-    /// work until the class is empty.
     #[must_use]
     pub fn wake(&self, class: LibraryExecutionClass) -> Receiver<()> {
         self.wake[class as usize].clone()
@@ -305,20 +283,10 @@ impl LibraryRuntime {
     /// Harness, and the Harness reconciliation the commit implies runs before this returns. Any
     /// other command runs on the write backend under the writer gate. The caller's thread drives
     /// every lane; nothing else may drive this runtime's lanes concurrently.
-    ///
-    /// # Errors
-    ///
-    /// Returns the request's failure, [`RequestError::Busy`] when the write queue is full, or
-    /// [`RequestError::Cancelled`] when the runtime closed before answering.
     pub fn execute(&self, command: LibraryCommand) -> Result<CommandResult, CommandFailure> {
         self.execute_as(command, Actor::app())
     }
 
-    /// [`Self::execute`] on behalf of `actor`, which the ledger records for every mutation.
-    ///
-    /// # Errors
-    ///
-    /// See [`Self::execute`].
     pub fn execute_as(
         &self,
         command: LibraryCommand,
@@ -347,10 +315,6 @@ impl LibraryRuntime {
     /// Direct commands have their own admission budget, apart from the lanes' slots. When it is
     /// full the call blocks for up to [`DIRECT_ADMISSION_WAIT`] for a slot, so it must run on a
     /// background thread, never a UI thread.
-    ///
-    /// # Errors
-    ///
-    /// Returns the command's classified failure, `busy` when no direct slot freed in time.
     pub fn execute_direct(
         &self,
         command: LibraryCommand,
@@ -369,12 +333,6 @@ impl LibraryRuntime {
             .map_err(|error| CommandFailure::from_coordinator(&error))
     }
 
-    /// Admits a Library, Prompt or Context mutation to the serialized write FIFO on behalf of
-    /// `actor` and returns the pending answer. Whoever drives the write lane answers it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a `busy` failure when the write queue is full or closed.
     pub fn submit_mutation<T: SubmittedMutation>(
         &self,
         mutation: T,
@@ -391,11 +349,6 @@ impl LibraryRuntime {
         }
     }
 
-    /// Runs a Prompt read on the calling thread against the interactive lane's content backend.
-    ///
-    /// # Errors
-    ///
-    /// Returns the classified content failure.
     pub fn read_prompts(
         &self,
         command: PromptCommand,
@@ -408,11 +361,6 @@ impl LibraryRuntime {
             .map_err(|error| SupervisorError::content(&error))
     }
 
-    /// Runs a Context read on the calling thread against the interactive lane's content backend.
-    ///
-    /// # Errors
-    ///
-    /// Returns the classified content failure.
     pub fn read_contexts(
         &self,
         command: ContextCommand,
@@ -425,8 +373,6 @@ impl LibraryRuntime {
             .map_err(|error| SupervisorError::content(&error))
     }
 
-    /// Drives every lane on the calling thread until no admitted work remains, settling each
-    /// outcome's scheduler follow-ups. Outcomes that only feed UI observers are dropped.
     pub fn run_until_idle(&self) {
         let mut activity_initialized = false;
         loop {
@@ -455,7 +401,6 @@ impl LibraryRuntime {
         }
     }
 
-    /// Settles an outcome without UI observers: answers responders and queues continuations.
     fn settle_headless(&self, outcome: ExecutionOutcome) {
         match outcome {
             ExecutionOutcome::Read(ReadOutcome::Response(response))
@@ -565,7 +510,6 @@ impl LibraryRuntime {
         self.scheduler.settle_harness_reconciliation(lane);
     }
 
-    /// Holds the writer gate, as a long write or scan does.
     #[cfg(test)]
     pub(crate) fn hold_writer_gate(&self) -> std::sync::MutexGuard<'_, ()> {
         self.writer_gate
@@ -573,16 +517,12 @@ impl LibraryRuntime {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Closes the scheduler so lane drivers and pending waits stop, and closes the coordinator:
-    /// active operations are asked to cancel and no new one is admitted.
     pub fn close(&self) {
         self.coordinator.close();
         self.scheduler.close();
     }
 }
 
-/// Whether `command` only reads through the interactive adapter. The list is explicit so a
-/// command added later takes the writer gate until it is known to be a read.
 const fn is_interactive_read(command: &LibraryCommand) -> bool {
     matches!(
         command,
@@ -621,12 +561,10 @@ const fn is_interactive_read(command: &LibraryCommand) -> bool {
     )
 }
 
-/// A mutation [`LibraryRuntime::submit_mutation`] admits, and the answer it resolves to.
 pub trait SubmittedMutation {
     type Answer;
     type Error: From<RequestError>;
 
-    /// Wraps the mutation as the write-lane request that answers `responder`.
     fn into_request(
         self,
         actor: Actor,
@@ -691,7 +629,6 @@ fn write_queue_full() -> RequestError {
     }
 }
 
-/// Answers content mutations; content reads only feed UI query observers.
 fn settle_content(outcome: ContentOutcome) {
     match outcome {
         ContentOutcome::PromptMutation {

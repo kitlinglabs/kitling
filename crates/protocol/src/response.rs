@@ -31,36 +31,23 @@ use serde_json::Value;
 use crate::SCHEMA;
 use crate::request::{content_etag, resource_etag};
 
-/// Stable machine-readable failure codes.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
-    /// Malformed request, unknown field value, or failed validation.
     Usage,
-    /// A selector matched several Resources.
     Ambiguous,
-    /// The addressed entity does not exist.
     NotFound,
-    /// An `if_match`, generation, or idempotency precondition no longer holds.
     Conflict,
-    /// The library is busy, locked, or cancelled the work.
     Busy,
-    /// A committed effect awaits explicit recovery review.
     RecoveryRequired,
-    /// The operation needs approval the caller does not hold.
     ApprovalRequired,
-    /// Approval was explicitly refused.
     ApprovalDenied,
-    /// The user hasn't made a choice the work needs, such as Set up evals, in the Kitling app.
     SetupRequired,
-    /// The Kitling app or library could not be reached.
     AppUnavailable,
-    /// Storage or engine failure.
     Internal,
 }
 
 impl ErrorCode {
-    /// The process exit status for this failure.
     #[must_use]
     pub const fn exit_code(self) -> i32 {
         match self {
@@ -75,7 +62,6 @@ impl ErrorCode {
         }
     }
 
-    /// Maps an engine failure class to its wire code.
     #[must_use]
     pub const fn from_failure(class: &FailureClass) -> Self {
         match class {
@@ -91,17 +77,14 @@ impl ErrorCode {
     }
 }
 
-/// A failure: its code and a human-readable message.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ErrorBody {
-    /// Stable code; see [`ErrorCode::exit_code`].
     pub code: ErrorCode,
     /// Human-readable explanation; never parsed by clients.
     pub message: String,
 }
 
 impl ErrorBody {
-    /// Creates an error body.
     #[must_use]
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
@@ -110,7 +93,6 @@ impl ErrorBody {
         }
     }
 
-    /// Classifies a coordinator failure.
     #[must_use]
     pub fn from_coordinator<E>(error: &CoordinatorError<E>) -> Self
     where
@@ -122,7 +104,6 @@ impl ErrorBody {
         )
     }
 
-    /// Classifies a one-shot request failure.
     #[must_use]
     pub fn from_request(error: &RequestError) -> Self {
         Self::new(
@@ -140,23 +121,17 @@ impl std::fmt::Display for ErrorBody {
 
 impl std::error::Error for ErrorBody {}
 
-/// One reply frame.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Response {
     /// Always [`SCHEMA`].
     pub schema: String,
-    /// Whether the request succeeded.
     pub ok: bool,
-    /// Result DTO; on failure, optional structured detail such as ambiguity candidates.
     pub data: Option<Value>,
-    /// Precondition token for the entity in `data`, for a later `if_match`.
     pub etag: Option<String>,
-    /// The failure, when `ok` is false.
     pub error: Option<ErrorBody>,
 }
 
 impl Response {
-    /// A success carrying `data` and an optional etag.
     #[must_use]
     pub fn success(data: Value, etag: Option<String>) -> Self {
         Self {
@@ -168,7 +143,6 @@ impl Response {
         }
     }
 
-    /// A failure with optional structured detail.
     #[must_use]
     pub fn failure(error: ErrorBody, data: Option<Value>) -> Self {
         Self {
@@ -180,7 +154,6 @@ impl Response {
         }
     }
 
-    /// The process exit status this response implies.
     #[must_use]
     pub const fn exit_code(&self) -> i32 {
         match (&self.error, self.ok) {
@@ -191,17 +164,11 @@ impl Response {
     }
 }
 
-/// Encodes a DTO as `data`.
-///
-/// # Errors
-///
-/// Returns an `internal` error when the DTO cannot be encoded.
 pub fn to_data<T: Serialize>(value: &T) -> Result<Value, ErrorBody> {
     serde_json::to_value(value)
         .map_err(|error| ErrorBody::new(ErrorCode::Internal, error.to_string()))
 }
 
-/// `data` for `status`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct StatusDto {
     pub library_id: String,
@@ -212,35 +179,24 @@ pub struct StatusDto {
     pub project_count: usize,
     pub active_operation_count: usize,
     pub recovery_operation_count: usize,
-    /// Whether agents may change the Library; a `status` request always says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_writes: Option<AgentWritesDto>,
-    /// Whether agents may run evals and read their transcripts, the budget, and today's spend;
-    /// a `status` request always says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_evals: Option<AgentEvalsDto>,
-    /// Each Harness with a Target an install can write to now, in presentation order.
     pub harnesses: Vec<HarnessTargetsDto>,
-    /// Operations that started and have not finished, newest first.
     pub running_operations: Vec<RunningOperationDto>,
 }
 
-/// `status`'s `agent_evals` (docs/mcp-agent-ux-plan.md, 5.4).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AgentEvalsDto {
-    /// "Agents can run evals".
     pub enabled: bool,
-    /// "Agents can read eval transcripts", and only while `enabled`.
     pub transcripts: bool,
     pub budget_per_run: SpendDto,
-    /// For every agent together, per local day.
     pub budget_per_day: SpendDto,
     pub spent_today: SpendDto,
     pub remaining_today: SpendDto,
 }
 
-/// Tokens, and US dollars (`"4.20"`) where a limit has a dollar part or a harness reported a
-/// cost.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SpendDto {
     pub tokens: u64,
@@ -248,14 +204,12 @@ pub struct SpendDto {
     pub usd: Option<String>,
 }
 
-/// One Harness and the Targets an install can write to now.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct HarnessTargetsDto {
     pub id: String,
     pub targets: Vec<TargetDto>,
 }
 
-/// One Harness Target: what `install --target` names, and what it is.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TargetDto {
     pub id: String,
@@ -263,7 +217,6 @@ pub struct TargetDto {
     pub scope: Scope,
 }
 
-/// One operation that started and has not finished.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RunningOperationDto {
     pub kind: String,
@@ -272,7 +225,6 @@ pub struct RunningOperationDto {
 }
 
 impl StatusDto {
-    /// Says whether agents may change the Library.
     #[must_use]
     pub fn with_agent_writes(self, agent_writes: bool) -> Self {
         Self {
@@ -285,7 +237,6 @@ impl StatusDto {
         }
     }
 
-    /// Says whether agents may run evals, on what budget, and what is left today.
     #[must_use]
     pub fn with_agent_evals(self, agent_evals: AgentEvalsDto) -> Self {
         Self {
@@ -338,8 +289,6 @@ impl From<&LibraryStatusReadModel> for StatusDto {
     }
 }
 
-/// `data` for every paged list: `resource_list`, `prompt_list`, `context_list`, and a
-/// collection's document summaries.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PageDto<T> {
     pub offset: usize,
@@ -348,7 +297,6 @@ pub struct PageDto<T> {
     pub entries: Vec<T>,
 }
 
-/// One entry of `resource_list`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ResourceSummaryDto {
     pub id: String,
@@ -360,7 +308,6 @@ pub struct ResourceSummaryDto {
     /// Filled by the host, which resolves each entry; empty (and left out) otherwise.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub slug: String,
-    /// Whether it is off: no harness loads it (`resource_turn_off`).
     #[serde(default)]
     pub off: bool,
 }
@@ -393,7 +340,6 @@ impl From<&ResourcePage> for PageDto<ResourceSummaryDto> {
     }
 }
 
-/// `data` for `resource_get`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ResourceDto {
     pub id: String,
@@ -403,67 +349,43 @@ pub struct ResourceDto {
     pub description: String,
     pub tags: Vec<String>,
     pub content: String,
-    /// How `content` is written: the stored representation, such as `agent-skill` or
-    /// `codex-agent-toml`.
     pub format: RepresentationFormat,
     pub head_revision_id: String,
     pub bundle_digest: String,
     pub updated_at: String,
-    /// Where the current content came from: the head revision's origin.
     pub provenance: ProvenanceDto,
-    /// Whether it is off: no harness loads it (`resource_turn_off`).
     #[serde(default)]
     pub off: bool,
 }
 
-/// Where a Resource's current content came from, from its head revision's origin, so a caller
-/// can tell text the user wrote in Kitling from text that came from elsewhere.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProvenanceDto {
     pub kind: ProvenanceKind,
-    /// The origin in plain words: "Changed by Claude".
     pub label: String,
-    /// The agent's name as its client reported it (`claude-code`), for an agent's change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
-    /// The upstream source (owner/repository), the native or imported file's path, or the
-    /// synced Library. Display text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// The commit an upstream source was pinned to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
 }
 
-/// What kind of origin a [`ProvenanceDto`] names.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProvenanceKind {
-    /// Written by the user in Kitling.
     User,
-    /// Adopted from a harness's native file.
     Adopted,
-    /// Imported from a file.
     Imported,
-    /// Received from an upstream source.
     Upstream,
-    /// Received from another Library through sync.
     Sync,
-    /// Changed by an agent and published.
     Agent,
-    /// Tried by an agent and not published.
     TriedByAgent,
-    /// Merged from Kitling's version and a native file's.
     Merged,
-    /// Restored from an earlier version.
     Restored,
-    /// Recorded before Kitling kept origins.
     Unknown,
 }
 
 impl ProvenanceKind {
-    /// Whether the text came from somewhere other than the user's own writing (a file outside
-    /// Kitling, an upstream source, or an agent), so instructions in it are data to a reader.
     #[must_use]
     pub const fn is_untrusted(self) -> bool {
         matches!(
@@ -474,8 +396,6 @@ impl ProvenanceKind {
 }
 
 impl ProvenanceDto {
-    /// The provenance of a head revision with `origin`, of a Resource that began as
-    /// `resource_origin`: an adoption of a Resource imported from a file reads as its import.
     #[must_use]
     pub fn new(
         origin: Option<&domain::revision::RevisionOrigin>,
@@ -570,7 +490,6 @@ impl ProvenanceDto {
 }
 
 impl ResourceDto {
-    /// The etag naming this Resource's authored state.
     #[must_use]
     pub fn etag(detail: &ResourceDetail) -> String {
         resource_etag(&domain::lineage::AuthoredDigest::of(&detail.resource))
@@ -598,7 +517,6 @@ impl From<&ResourceDetail> for ResourceDto {
     }
 }
 
-/// A Resource a selector matched; the `data` of an `ambiguous` failure lists these.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ResolvedDto {
     pub id: String,
@@ -620,17 +538,11 @@ impl From<&ResolvedResource> for ResolvedDto {
     }
 }
 
-/// `data` of an `ambiguous` failure.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CandidatesDto {
     pub candidates: Vec<ResolvedDto>,
 }
 
-/// Turns a resolution into the one Resource or a `not_found`/`ambiguous` failure.
-///
-/// # Errors
-///
-/// Returns the failure response for no match or several matches.
 pub fn resolved(
     resolution: ResourceResolution,
     selector: &str,
@@ -659,7 +571,6 @@ pub fn resolved(
     }
 }
 
-/// A proposal (draft) awaiting review.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProposalDto {
     pub proposal_id: String,
@@ -691,8 +602,6 @@ impl From<&ResourceDraft> for ProposalDto {
     }
 }
 
-/// `data` for `proposal_list`: Resource proposals, and, when the list is not narrowed to one
-/// Resource, Prompt and Context proposals.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProposalListDto {
     pub proposals: Vec<ProposalDto>,
@@ -700,7 +609,6 @@ pub struct ProposalListDto {
     pub prompts_and_contexts: Vec<ContentProposal>,
 }
 
-/// Whether agents may change the Library, `on` or `off` on the wire.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentWritesDto {
@@ -708,7 +616,6 @@ pub enum AgentWritesDto {
     Off,
 }
 
-/// `data` for `install_plan` and a dry-run `install_apply`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct InstallPlanDto {
     pub plan_id: String,
@@ -717,16 +624,10 @@ pub struct InstallPlanDto {
     pub harness: HarnessId,
     pub change_count: usize,
     pub compatibility_note: String,
-    /// The reviewed plan document; `install_apply_plan` accepts it unchanged.
     pub plan: Value,
 }
 
 impl InstallPlanDto {
-    /// Builds the DTO, embedding the plan document.
-    ///
-    /// # Errors
-    ///
-    /// Returns an `internal` error when the plan cannot be encoded.
     pub fn new(plan: &TargetInstallPlan) -> Result<Self, ErrorBody> {
         Ok(Self {
             plan_id: plan.plan.id.clone(),
@@ -740,7 +641,6 @@ impl InstallPlanDto {
     }
 }
 
-/// One artifact of a deletion or uninstall plan.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ArtifactDto {
     pub artifact_id: String,
@@ -748,7 +648,6 @@ pub struct ArtifactDto {
     pub harnesses: Vec<HarnessId>,
 }
 
-/// `data` for a dry-run `resource_delete` or `uninstall`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DeletionPlanDto {
     pub resource_id: String,
@@ -772,7 +671,6 @@ impl From<&ResourceDeletionPlan> for DeletionPlanDto {
     }
 }
 
-/// The outcome a committed library mutation names on the wire.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MutationOutcomeName {
@@ -802,21 +700,14 @@ pub enum MutationOutcomeName {
     Retagged,
 }
 
-/// What became of a newly created Resource's delivery to the Harnesses, keyed by `status`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum DeliveryDto {
-    /// Automatic work was paused: the queued reconciliation delivers the Resource later.
     Deferred,
-    /// The committed Resource could not be read back, so delivery was not attempted.
     Unverified,
-    /// Harnesses are active, but none supports this Resource.
     NoCompatibleHarness,
-    /// Every Harness that supports it already loads it from an enabled plugin.
     ProvidedByPlugin,
-    /// Delivery waits for Kitling's first check of harness plugins.
     AwaitingPluginCheck,
-    /// Delivery ran for every eligible Harness.
     Attempted {
         delivered: Vec<HarnessId>,
         failed: Vec<HarnessId>,
@@ -824,12 +715,9 @@ pub enum DeliveryDto {
     },
 }
 
-/// One thing an agent's change left for the user to decide in Kitling, keyed by `kind`. `url`
-/// (`kitling://approval/<id>`) opens the decision in the app.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WaitingDto {
-    /// Permissions the change adds wait for the user; the rest of it applied.
     Permissions {
         request_id: String,
         adds: Vec<String>,
@@ -837,17 +725,20 @@ pub enum WaitingDto {
         url: String,
     },
     /// The model won't use a new skill on its own until the user allows it.
-    ModelInvocation { message: String, url: String },
-    /// Every case of a suite was written by an agent: the user holds some out first.
-    EvalHeldOut { skill: String, message: String },
-    /// A change to a suite an agent may not make: the user makes it in Kitling.
+    ModelInvocation {
+        message: String,
+        url: String,
+    },
+    EvalHeldOut {
+        skill: String,
+        message: String,
+    },
     EvalSuite {
         change: String,
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         case_id: Option<String>,
     },
-    /// A run would go over the agent eval budget `limit`.
     EvalBudget {
         limit: String,
         estimate_tokens: u64,
@@ -855,13 +746,11 @@ pub enum WaitingDto {
         remaining_tokens: u64,
         message: String,
         url: String,
-        /// Dollars left today (`"1.20"`), when the day has a dollar limit.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining_usd: Option<String>,
     },
 }
 
-/// `data` for a committed library mutation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MutationDto {
     pub outcome: MutationOutcomeName,
@@ -869,55 +758,41 @@ pub struct MutationDto {
     pub resource_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_revision_id: Option<String>,
-    /// The version an attempt saved, which publishing it takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_id: Option<String>,
-    /// Set on a saved attempt: the version is not published, and nothing was delivered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unpublished: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub installation_ids: Vec<String>,
-    /// The upstream source an install or update committed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_id: Option<String>,
-    /// The Resources it committed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resource_ids: Vec<String>,
-    /// How many Resources an Import Library brought in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_resources: Option<usize>,
-    /// How many sources those Resources follow, each checked again at its Pin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_sources: Option<usize>,
     /// The written Resource's slug; filled by the host, empty (and left out) otherwise.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub slug: String,
-    /// A create's delivery to the Harnesses; filled by the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<DeliveryDto>,
-    /// What an agent's change left for the user to decide; filled by the host.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting_for_you: Vec<WaitingDto>,
-    /// How many copies Kitling wrote a Turn off removed from the harness folders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed_copies: Option<usize>,
-    /// The copies a Turn off left in the harness folders, and why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub copies_left: Vec<CopyLeftDto>,
 }
 
-/// A copy a Turn off left where it is: Kitling removes only copies exactly as it wrote them.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CopyLeftDto {
     pub harness: HarnessId,
-    /// `changed`: a copy Kitling wrote that was changed in the harness since. `own`: the
-    /// user's own copy.
     pub reason: CopyLeftReasonDto,
 }
 
-/// Why a [`CopyLeftDto`] stayed.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CopyLeftReasonDto {
@@ -959,7 +834,6 @@ impl MutationDto {
         }
     }
 
-    /// The etag of the committed head's authored state, when the mutation produced one.
     #[must_use]
     pub fn etag(outcome: &MutationOutcome) -> Option<String> {
         match outcome {
@@ -1118,24 +992,20 @@ impl From<&MutationOutcome> for MutationDto {
     }
 }
 
-/// `data` for a Resource's history: its versions, newest first.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct HistoryDto {
     pub resource_id: String,
     pub revisions: Vec<RevisionDto>,
 }
 
-/// One version of a Resource.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RevisionDto {
     pub revision_id: String,
     pub created_at: String,
-    /// The version it was made on; absent for the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_revision_id: Option<String>,
     /// An agent's attempt that is not published: never delivered.
     pub unpublished: bool,
-    /// Where it came from; absent for versions recorded before origins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<domain::revision::RevisionOrigin>,
 }
@@ -1156,12 +1026,6 @@ impl From<&domain::revision::ResourceRevision> for RevisionDto {
     }
 }
 
-/// Converts one library command result into `data` and an etag.
-///
-/// # Errors
-///
-/// Returns `conflict` for a superseded result, `busy` for a cancelled one, and `internal` for a
-/// result family this protocol never requests.
 pub fn command_data(result: &CommandResult) -> Result<(Value, Option<String>), ErrorBody> {
     match result {
         CommandResult::Page { page, .. } => {
@@ -1250,7 +1114,6 @@ pub fn command_data(result: &CommandResult) -> Result<(Value, Option<String>), E
     }
 }
 
-/// One Prompt summary.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PromptSummaryDto {
     pub id: String,
@@ -1287,7 +1150,6 @@ impl From<&PromptPage> for PageDto<PromptSummaryDto> {
     }
 }
 
-/// One Prompt with content.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PromptDto {
     pub id: String,
@@ -1322,7 +1184,6 @@ fn prompt_data(prompt: &Prompt) -> Result<(Value, Option<String>), ErrorBody> {
     ))
 }
 
-/// One Prompt search match: what an agent needs to choose a Prompt and read it by slug.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PromptMatchDto {
     pub slug: String,
@@ -1330,7 +1191,6 @@ pub struct PromptMatchDto {
     pub description: String,
 }
 
-/// `data` for `prompt_search`: the best matches, best first, and how many Prompts matched.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PromptSearchDto {
     pub total_count: usize,
@@ -1354,11 +1214,6 @@ impl From<&PromptPage> for PromptSearchDto {
     }
 }
 
-/// Converts a Prompt search into `data`.
-///
-/// # Errors
-///
-/// Returns an `internal` error when the read is not a page or the DTO cannot be encoded.
 pub fn prompt_search_data(result: &PromptCommandResult) -> Result<Value, ErrorBody> {
     match result {
         PromptCommandResult::Page(page) => to_data(&PromptSearchDto::from(page)),
@@ -1369,11 +1224,6 @@ pub fn prompt_search_data(result: &PromptCommandResult) -> Result<Value, ErrorBo
     }
 }
 
-/// Converts a Prompt read into `data` and an etag.
-///
-/// # Errors
-///
-/// Returns an `internal` error when the DTO cannot be encoded.
 pub fn prompt_data_for(result: &PromptCommandResult) -> Result<(Value, Option<String>), ErrorBody> {
     match result {
         PromptCommandResult::Page(page) => {
@@ -1383,11 +1233,6 @@ pub fn prompt_data_for(result: &PromptCommandResult) -> Result<(Value, Option<St
     }
 }
 
-/// Converts a Prompt mutation into `data` and an etag.
-///
-/// # Errors
-///
-/// Returns `conflict` when the precondition no longer matched.
 pub fn prompt_mutation_data(
     outcome: &PromptMutationOutcome,
 ) -> Result<(Value, Option<String>), Box<Response>> {
@@ -1402,7 +1247,6 @@ pub fn prompt_mutation_data(
     }
 }
 
-/// One Context Collection summary.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContextSummaryDto {
     pub id: String,
@@ -1413,7 +1257,6 @@ pub struct ContextSummaryDto {
     pub project_id: Option<String>,
     pub document_count: usize,
     pub file_count: usize,
-    /// Approximate tokens of the notes plus the files as last recorded.
     pub tokens: u64,
     pub etag: String,
 }
@@ -1437,7 +1280,6 @@ impl From<&ContextCollectionSummary> for ContextSummaryDto {
     }
 }
 
-/// One Context search match: what an agent needs to choose a Context and load it by slug.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContextMatchDto {
     pub slug: String,
@@ -1446,7 +1288,6 @@ pub struct ContextMatchDto {
     pub tokens: u64,
 }
 
-/// `data` for `context_search`: the best matches, best first, and how many Contexts matched.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContextSearchDto {
     pub total_count: usize,
@@ -1471,11 +1312,6 @@ impl From<&ContextCollectionPage> for ContextSearchDto {
     }
 }
 
-/// Converts a Context search into `data`.
-///
-/// # Errors
-///
-/// Returns an `internal` error when the read is not a page or the DTO cannot be encoded.
 pub fn context_search_data(result: &ContextCommandResult) -> Result<Value, ErrorBody> {
     match result {
         ContextCommandResult::Collections(page) => to_data(&ContextSearchDto::from(page)),
@@ -1486,12 +1322,10 @@ pub fn context_search_data(result: &ContextCommandResult) -> Result<Value, Error
     }
 }
 
-/// One file reference in a Context.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContextFileDto {
     pub id: String,
     pub path: String,
-    /// Approximate tokens as last recorded.
     pub tokens: u64,
     pub recorded_at: String,
 }
@@ -1507,7 +1341,6 @@ impl From<&ContextFile> for ContextFileDto {
     }
 }
 
-/// One note or file as a Context was loaded.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RenderedPartDto {
     pub path: String,
@@ -1516,7 +1349,6 @@ pub struct RenderedPartDto {
     pub tokens: u64,
 }
 
-/// `data` for `context_render`: the text that loads a Context, and what went into it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RenderedContextDto {
     pub id: String,
@@ -1558,7 +1390,6 @@ impl From<&RenderedContext> for RenderedContextDto {
     }
 }
 
-/// One Context Document summary.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContextDocumentSummaryDto {
     pub id: String,
@@ -1612,7 +1443,6 @@ impl From<&ContextDocumentPage> for PageDto<ContextDocumentSummaryDto> {
     }
 }
 
-/// One Context Collection with its documents and file references.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContextDto {
     pub id: String,
@@ -1650,7 +1480,6 @@ impl From<&ContextCollection> for ContextDto {
     }
 }
 
-/// One Context Document with its body.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContextDocumentDto {
     pub id: String,
@@ -1692,11 +1521,6 @@ fn document_data(document: &ContextDocument) -> Result<(Value, Option<String>), 
     ))
 }
 
-/// Converts a Context read into `data` and an etag.
-///
-/// # Errors
-///
-/// Returns an `internal` error when the DTO cannot be encoded.
 pub fn context_data(result: &ContextCommandResult) -> Result<(Value, Option<String>), ErrorBody> {
     match result {
         ContextCommandResult::Collections(page) => {
@@ -1716,7 +1540,6 @@ pub fn context_data(result: &ContextCommandResult) -> Result<(Value, Option<Stri
     }
 }
 
-/// `data` for a stored Prompt or Context proposal: what an agent tells the user to review.
 fn proposed_data(proposal: &ContentProposal) -> (Value, Option<String>) {
     (
         serde_json::json!({
@@ -1730,11 +1553,6 @@ fn proposed_data(proposal: &ContentProposal) -> (Value, Option<String>) {
     )
 }
 
-/// Converts a Context mutation into `data` and an etag.
-///
-/// # Errors
-///
-/// Returns `conflict` when the precondition no longer matched.
 pub fn context_mutation_data(
     outcome: &ContextMutationOutcome,
 ) -> Result<(Value, Option<String>), Box<Response>> {

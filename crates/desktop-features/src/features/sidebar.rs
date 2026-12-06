@@ -3,42 +3,19 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     sidebar::{SidebarGroup, SidebarMenu, SidebarMenuItem},
 };
-
-use desktop_ui::primitives::button::toolbar_button;
 
 /// The Prompts navigation icon, a Kitling-owned SVG asset outside the gpui-component icon
 /// catalog; render it with `Icon::empty().path(PROMPTS_ICON_PATH)`.
 pub const PROMPTS_ICON_PATH: &str = "ui/message-square-text.svg";
 /// The Usage navigation icon, a Kitling-owned chart SVG; gpui-component's catalog has no chart.
 pub const USAGE_ICON_PATH: &str = "ui/chart-column.svg";
-/// The Evals route's icon: a flask, as in the Usage wireframe's sidebar.
 pub const EVALS_ICON_PATH: &str = "ui/flask-conical.svg";
 /// A paused eval run's glyph (E7, E8): gpui-component's catalog has no pause.
 pub const PAUSE_ICON_PATH: &str = "ui/pause.svg";
-/// A queued eval run's glyph: it waits its turn, so neither a spinner nor a pause; the
-/// catalog has no clock.
 pub const QUEUED_ICON_PATH: &str = "ui/clock.svg";
 
-/// A borderless sidebar row that opens a menu, such as the workspace switcher.
-///
-/// It is transparent at rest and filled like a sidebar item on hover, so it reads as part of the
-/// sidebar rather than as a form control.
-pub fn sidebar_menu_button(id: impl Into<ElementId>, cx: &App) -> Button {
-    let theme = cx.theme();
-    toolbar_button(id, cx).custom(
-        ButtonCustomVariant::new(cx)
-            .color(theme.transparent)
-            .foreground(theme.sidebar_foreground)
-            .hover(theme.sidebar_accent)
-            .active(theme.sidebar_accent),
-    )
-}
-
-/// A sidebar section without a visible heading; `name` still names the group for
-/// accessibility clients. Kitling's items sit 6px apart.
 pub fn sidebar_section(
     name: impl Into<SharedString>,
     items: impl IntoIterator<Item = SidebarMenuItem>,
@@ -48,8 +25,6 @@ pub fn sidebar_section(
         .child(SidebarMenu::new().gap_1p5().children(items))
 }
 
-/// A sidebar section without a visible heading, set apart from the section above it by a
-/// hairline, for destinations of another kind than the Library's.
 pub fn sidebar_divided_section(
     name: impl Into<SharedString>,
     items: impl IntoIterator<Item = SidebarMenuItem>,
@@ -66,8 +41,6 @@ pub fn sidebar_divided_section(
     )
 }
 
-/// A sidebar section with a visible heading, for a group that needs naming (such as the AI harnesses
-/// list); items sit 6px apart like `sidebar_section`.
 pub fn sidebar_labeled_section(
     name: impl Into<SharedString>,
     items: impl IntoIterator<Item = SidebarMenuItem>,

@@ -31,8 +31,6 @@ fn printing(lines: &[&str]) -> String {
         .join("\n")
 }
 
-/// A suite with a Codex TOML agent kept off Claude Code, an agent everywhere, and a skill with a
-/// duplicated heading; two answer cases and two state cases, one of each passing.
 fn write_suite(folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     let library = json!({"steps": [
@@ -60,8 +58,6 @@ fn write_suite(folder: &Path) -> std::io::Result<()> {
     std::fs::write(folder.join("cases.json"), cases.to_string())
 }
 
-/// The fake `claude`: answers `--version`, keeps each MCP config it is given in `record`, and
-/// acts on the case its prompt names.
 fn write_fake_claude(bin: &Path, record: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(bin)?;
     std::fs::create_dir_all(record)?;

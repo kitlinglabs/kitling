@@ -3,7 +3,6 @@
 use super::timestamps::timestamp_ms;
 use super::*;
 
-/// The stored milliseconds of `column` in the `table` row whose `key` is `id`.
 fn stored_ms(store: &LibraryStore, table: &str, column: &str, key: &str, id: &str) -> i64 {
     store
         .connection
@@ -27,7 +26,6 @@ fn assert_stored(store: &LibraryStore, table: &str, column: &str, key: &str, id:
     assert!(text.ends_with('Z'), "{text:?}");
 }
 
-/// [`assert_stored`] for a row's `created_at_ms` and `updated_at_ms`.
 fn assert_created_and_updated(
     store: &LibraryStore,
     (table, key, id): (&str, &str, &str),

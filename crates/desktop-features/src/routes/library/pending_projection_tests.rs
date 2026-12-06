@@ -35,7 +35,6 @@ fn entry(name: &str, kind: domain::resource::ResourceKind) -> ResourceListEntry 
     }
 }
 
-/// A page of Skills `names`, read at the first generation.
 fn page(names: &[&str]) -> ResourcePage {
     let request = ResourcePageRequest::new(0, 10, "", None);
     let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
@@ -48,7 +47,6 @@ fn page(names: &[&str]) -> ResourcePage {
     page
 }
 
-/// The pending changes after one change of `names` to `expected` was submitted.
 fn pending(
     names: &[&str],
     expected: Expected,
@@ -63,7 +61,6 @@ fn pending(
     (changes, change)
 }
 
-/// The click hides the rows a Delete takes, with the counts, before anything is written.
 #[test]
 fn the_list_hides_a_deletion_from_the_click() {
     let (changes, _) = pending(&["a"], Expected::Deleted);
@@ -75,7 +72,6 @@ fn the_list_hides_a_deletion_from_the_click() {
     assert_eq!(projected.kind_counts, [1, 0, 0, 0]);
 }
 
-/// A Turn off marks its rows Off at once; only that field changes.
 #[test]
 fn the_list_marks_a_turn_off_from_the_click() {
     let (changes, _) = pending(&["a"], Expected::Off(true));
@@ -87,7 +83,6 @@ fn the_list_marks_a_turn_off_from_the_click() {
     assert_eq!(projected.total_count, 2);
 }
 
-/// A failed write shows the Library as published again: the rows come back as they were.
 #[test]
 fn a_failed_change_restores_its_rows() {
     let (mut changes, change) = pending(&["a"], Expected::Deleted);
@@ -99,7 +94,6 @@ fn a_failed_change_restores_its_rows() {
     ));
 }
 
-/// A Delete run that stopped part-way keeps what went hidden and shows the rest again.
 #[test]
 fn a_partly_applied_run_shows_what_stayed() {
     let (mut changes, change) = pending(&["a", "b", "c"], Expected::Deleted);
@@ -138,8 +132,6 @@ fn nothing_pending_shares_the_published_page() {
     ));
 }
 
-/// Usage: a Delete takes its rows from every list; a Keep takes its rows out of the
-/// suggestions and its listed row says it is kept.
 #[test]
 fn usage_hides_a_deletion_and_drops_kept_rows_from_the_suggestions() {
     use crate::routes::usage::usage_presenters::tests::overview_with_candidates;
@@ -172,7 +164,6 @@ fn usage_hides_a_deletion_and_drops_kept_rows_from_the_suggestions() {
     assert_eq!(kept, Some(UsageVerdict::HeldBack(HeldBack::Kept)));
 }
 
-/// The details of a Resource being turned off say Off from the click.
 #[test]
 fn the_details_say_off_from_the_click() {
     let detail = Arc::new(desktop_app::resource_test_support::test_resource_detail(
@@ -190,8 +181,6 @@ fn the_details_say_off_from_the_click() {
     ));
 }
 
-/// Settings › Sources: a member being deleted leaves its source's count; a source whose last
-/// member is being deleted goes with it.
 #[test]
 fn sources_lose_their_members_being_deleted() {
     let mut source = crate::routes::library::sources_state::tests::status(None);
@@ -210,8 +199,6 @@ fn sources_lose_their_members_being_deleted() {
     assert!(project_sources(&sources, &changes.snapshot()).is_empty());
 }
 
-/// The sidebar's tag counts lose a Resource being deleted (a tag left with none goes), and a
-/// Tag page's members show a Turn off at once.
 #[test]
 fn tag_counts_lose_deletions_and_members_show_a_turn_off() {
     let member = |name: &str| TagMember {

@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 const AUTO_ADOPTION_BATCH_SIZE: usize = 512;
 const AUTO_ADOPTION_BATCH_BYTES: u64 = 32 * 1024 * 1024;
 
-/// What Setup shows: a view of [`SetupPhase`] without its data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SetupState {
     Scanning,
@@ -73,7 +72,6 @@ impl DiscoveryDisposition {
 }
 
 impl SetupScanSummary {
-    /// Builds the setup summary used by the onboarding route from the engine discovery report.
     pub fn from_discovery_report(report: &DiscoveryReport) -> Self {
         let mut by_harness = HashMap::<HarnessId, SetupHarnessSummary>::new();
         for item in &report.items {
@@ -135,13 +133,9 @@ fn count_disposition(report: &DiscoveryReport, expected: DiscoveryDisposition) -
         .unwrap_or(u64::MAX)
 }
 
-/// Why automatic adoption set a discovered copy aside. The detail is logged where the failure
-/// is observed; setup only needs to know the copy was not added.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SetupAdoptionFailureReason {
-    /// The Library refused this copy while adopting its batch.
     Rejected,
-    /// The adoption batch as a whole did not complete, so none of its copies were added.
     BatchFailed,
 }
 
@@ -166,29 +160,21 @@ impl From<&ReconciliationSummary> for SetupAdoptionOutcome {
     }
 }
 
-/// Why a setup scan or adoption did not complete. Presentation decides the copy.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SetupError {
-    /// The Library could not be opened for the scan.
     #[error("library could not be opened: {0}")]
     LibraryUnavailable(String),
-    /// The Library did not admit the source check.
     #[error("source reconciliation could not be queued")]
     ScanNotQueued,
-    /// The source check itself failed.
     #[error("source reconciliation failed: {0}")]
     ScanFailed(String),
-    /// A Harness could not be scanned at all, so the check did not observe everything: one
-    /// entry per folder it could not read.
     #[error("{}", unreadable_message(.0))]
     HarnessUnavailable(Vec<UnreadableHarnessFolder>),
 }
 
-/// A Harness folder a source check could not read. What was tracked there is left as it was.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnreadableHarnessFolder {
     pub harness_name: String,
-    /// The folder, when the check knows it.
     pub path: Option<std::path::PathBuf>,
 }
 
@@ -211,15 +197,6 @@ pub struct SetupAdoptionProgress {
     pub total: u64,
 }
 
-/// Setup's phase. Only [`SetupSession`]'s transitions move it.
-///
-/// - `Scanning` waits for the Library's first scan; `Error` is a scan or adoption that failed.
-/// - `Ready` has a scan; with anything safe to add, its next scan starts `Adopting`.
-/// - `Adopting` owns the adoption's progress and the batch in flight, so leaving it forgets both
-///   and a batch answering afterwards moves nothing.
-/// - `Skipped` is the person's answer: a scan keeps it, and only a retry the person asks for
-///   leaves it. `Complete` is not held: a scan with anything safe to add returns to `Ready`, and
-///   adoption starts again.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SetupPhase {
     Scanning,
@@ -233,9 +210,7 @@ enum SetupPhase {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Adoption {
     progress: SetupAdoptionProgress,
-    /// The batch in flight; its answer carries this identity.
     batch_id: AdoptionBatch,
-    /// Candidate id to the source fingerprint of the batch in flight; empty between batches.
     batch: HashMap<String, String>,
 }
 
@@ -252,15 +227,9 @@ pub struct SetupSession {
     source_scan_requested: bool,
     source_scan_last_checked: Option<String>,
     source_scan_error: Option<SetupError>,
-    /// Candidate id to the source fingerprint whose automatic adoption failed, and why.
     auto_adoption_failures: HashMap<String, (String, SetupAdoptionFailureReason)>,
-    /// The last batch identity handed out.
     last_batch: u64,
-    /// A first run waits for the person to choose the harnesses and the plugin name: adding a
-    /// copy to the Library delivers it to every enabled harness, so nothing is added before.
     awaiting_choices: bool,
-    /// Setup has completed once: the person no longer waits on adoption, so what later scans
-    /// find is added in the background.
     settled: bool,
 }
 
@@ -288,7 +257,6 @@ impl SetupSession {
         }
     }
 
-    /// A first run: it scans at once but adds nothing until [`Self::confirm_choices`].
     #[must_use]
     pub fn first_run() -> Self {
         Self {
@@ -297,20 +265,16 @@ impl SetupSession {
         }
     }
 
-    /// Whether adding waits for the person's choices.
     #[must_use]
     pub const fn awaiting_choices(&self) -> bool {
         self.awaiting_choices
     }
 
-    /// Whether Setup has completed once, so adoption runs in the background and may wait for
-    /// scans to pause; before that, the person is waiting on it.
     #[must_use]
     pub const fn is_settled(&self) -> bool {
         self.settled
     }
 
-    /// The person chose the harnesses and the plugin name, so found copies may be added.
     pub const fn confirm_choices(&mut self) {
         self.awaiting_choices = false;
     }
@@ -354,8 +318,8 @@ impl SetupSession {
     }
 
     #[must_use]
-    pub const fn source_scan_last_checked(&self) -> Option<&String> {
-        self.source_scan_last_checked.as_ref()
+    pub fn source_scan_last_checked(&self) -> Option<&str> {
+        self.source_scan_last_checked.as_deref()
     }
 
     #[must_use]
@@ -363,15 +327,12 @@ impl SetupSession {
         self.source_scan_error.as_ref()
     }
 
-    /// The latest source scan, which holds every observed native copy.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub const fn scan(&self) -> Option<&DiscoveryScan> {
         self.scan.as_ref()
     }
 
-    /// The folders where the last scan skipped broken links, each with how many, by folder. A
-    /// broken link at a tracked source's place is not here: that source is Missing.
     #[must_use]
     pub fn broken_link_folders(&self) -> Vec<(std::path::PathBuf, usize)> {
         let mut folders = std::collections::BTreeMap::<std::path::PathBuf, usize>::new();
@@ -529,7 +490,6 @@ impl SetupSession {
         }
     }
 
-    /// Whether an automatic adoption batch is in flight.
     #[must_use]
     pub fn is_auto_adopting(&self) -> bool {
         matches!(&self.phase, SetupPhase::Adopting(adoption) if !adoption.batch.is_empty())
@@ -610,7 +570,6 @@ impl SetupSession {
         Some(candidates)
     }
 
-    /// The batch in flight, which its answer to [`Self::finish_auto_adoption_batch`] names.
     #[must_use]
     pub fn adoption_batch(&self) -> Option<AdoptionBatch> {
         match &self.phase {
@@ -619,7 +578,6 @@ impl SetupSession {
         }
     }
 
-    /// The batch in flight, or an identity no batch has, for tests that answer directly.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn current_adoption_batch(&self) -> AdoptionBatch {
@@ -787,7 +745,6 @@ impl SetupSession {
         suppressed
     }
 
-    /// Why the automatic addition of this candidate's current source revision failed.
     #[cfg(test)]
     pub(crate) fn adoption_failure(
         &self,
@@ -798,7 +755,6 @@ impl SetupSession {
             .map(|(_, reason)| *reason)
     }
 
-    /// Skip holds: a batch in flight is forgotten, and later scans keep `Skipped`.
     pub fn skip(&mut self) {
         self.phase = SetupPhase::Skipped;
     }
@@ -817,9 +773,6 @@ impl SetupSession {
     }
 }
 
-/// Drops the file bytes of every candidate that is not safe to add. Setup counts and shows
-/// candidates from their metadata; only a safe-to-add candidate is ever submitted for adoption,
-/// and a candidate leaves that state only for good within a scan.
 fn release_unaddable_bytes(scan: &mut DiscoveryScan) {
     for candidate in &mut scan.candidates {
         if !candidate.files.is_empty()
@@ -831,14 +784,12 @@ fn release_unaddable_bytes(scan: &mut DiscoveryScan) {
     }
 }
 
-/// Discovery scans for tests here and in other crates.
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures {
     use super::{DiscoveryCandidate, DiscoveryScan};
     use domain::discovery::{DiscoveredResource, DiscoveryReport, DiscoveryStatus};
     use domain::resource::ResourceKind;
 
-    /// A scan holding one agent `id`.
     #[must_use]
     pub fn agent_scan(id: &str) -> DiscoveryScan {
         let item = DiscoveredResource {

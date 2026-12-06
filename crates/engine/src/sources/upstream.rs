@@ -23,7 +23,6 @@ use crate::install_preview::{
 use crate::operation::Actor;
 use crate::source_review::ReviewSides;
 
-/// Most sources one listing returns.
 pub const MAX_UPSTREAM_SOURCE_PAGE: usize = 100;
 
 /// What one member's review answered.
@@ -44,17 +43,10 @@ pub struct ReviewedMember {
 /// Resource, or be skipped: nothing installs under another name.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum MemberChoice {
-    /// A new Resource.
     #[default]
     Install,
-    /// The existing Resource follows the source: its files stay, and the upstream files become
-    /// its baseline, so the next update shows what differs.
     Link(ResourceId),
-    /// The existing Resource follows the source and takes the upstream files as its newest
-    /// version; its earlier versions stay in its history. One that followed another source
-    /// switches to this one.
     Replace(ResourceId),
-    /// Not installed, and not a member.
     Skip,
 }
 
@@ -81,10 +73,8 @@ impl MemberChoice {
     }
 }
 
-/// Who decided a new source's install.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum InstallOrigin {
-    /// The user reviewed it (Add source, Discover, a one-click install), or it is an update.
     #[default]
     Reviewed,
     /// Kitling brought in a plugin a harness has installed, on its own (auto-adoption) and with
@@ -99,30 +89,19 @@ pub enum InstallOrigin {
 /// and one review per member.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReviewedUpstream {
-    /// The source the preview was read for.
     pub kind: UpstreamSourceKind,
-    /// The pin an update was reviewed against; `None` for a new source.
     pub base_pin: Option<UpstreamPin>,
     pub commit: CommitId,
     pub upstream_digest: BundleDigest,
     pub members: Vec<ReviewedMember>,
-    /// The `source` proposal an install answers; it must propose this source and is consumed
-    /// with the grant. An update answers none.
     pub request_id: Option<String>,
     /// The Project a new source installs into: its new Resources belong to that Project only,
     /// never to user scope. `None` installs for every project (an update keeps membership).
     pub project_id: Option<String>,
-    /// Who decided the install.
     pub origin: InstallOrigin,
 }
 
 impl ReviewedUpstream {
-    /// Whether `snapshot` is what was reviewed: its digest recomputes, and its commit and digest
-    /// are the reviewed ones.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InstallReviewError::SourceChanged`] for any mismatch.
     pub fn check_snapshot(&self, snapshot: &UpstreamSnapshot) -> Result<(), InstallReviewError> {
         if snapshot.verify().is_err()
             || snapshot.commit != self.commit
@@ -133,11 +112,6 @@ impl ReviewedUpstream {
         Ok(())
     }
 
-    /// Whether this review was read for `kind` at `base_pin` (`None` for a new source).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InstallReviewError::SourceChanged`] for another source or pin.
     pub fn check_source(
         &self,
         kind: &UpstreamSourceKind,
@@ -149,11 +123,6 @@ impl ReviewedUpstream {
         Ok(())
     }
 
-    /// Whether these member reviews answer exactly `previews`, each against its own preview.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first mismatch: a member missing, added, or answered against other files.
     pub fn check_members(
         &self,
         previews: &[UpstreamMemberPreview],
@@ -199,7 +168,6 @@ impl ReviewedUpstream {
         Ok(())
     }
 
-    /// The review of the member at `path`.
     #[must_use]
     pub fn member(&self, path: Option<&UpstreamPath>) -> Option<&ReviewedMember> {
         self.members
@@ -208,14 +176,12 @@ impl ReviewedUpstream {
     }
 }
 
-/// The install preview of one member folder of a snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamMemberPreview {
     pub upstream_path: Option<UpstreamPath>,
     pub preview: Result<InstallPreview, InstallRefusal>,
 }
 
-/// What installing a snapshot would do: one preview per member folder.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamInstallPreview {
     pub kind: UpstreamSourceKind,
@@ -231,7 +197,6 @@ pub struct UpstreamInstallPreview {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct YourMember {
     pub upstream_path: Option<UpstreamPath>,
-    /// The Resource that published it.
     pub resource_id: ResourceId,
 }
 
@@ -244,12 +209,10 @@ pub struct YourMember {
 pub struct UpstreamMemberUpdate {
     pub resource_id: ResourceId,
     pub upstream_path: Option<UpstreamPath>,
-    /// `HeadAndBundle` of the Library copy the plan was read against.
     pub precondition: Precondition,
     pub plan: ThreeWayPlan,
     /// The Library copy differs from the baseline (derived from `plan`, never stored).
     pub locally_modified: bool,
-    /// What the Library copy is to the source, which decides whether the update replaces it.
     pub copy: MemberCopy,
     pub incoming: Result<InstallPreview, InstallRefusal>,
     /// What the Library copy and the incoming files hold that a reviewer must look at, read from
@@ -275,17 +238,11 @@ impl UpstreamMemberUpdate {
     }
 }
 
-/// Why updates are paused for one Resource that follows a source.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PauseReason {
-    /// The user went back to an earlier version (Use this version, or Undo of an update), so
-    /// the source's updates would undo their choice.
     WentBack,
-    /// The user paused it themselves.
     Chosen,
-    /// The user's before-update eval check holds updates until the incoming version is tested.
     Checking,
-    /// The incoming version tested worse than the one in use; it waits for the user.
     Regressed,
     /// The incoming version's check couldn't finish (its trials timed out or stopped); a trial
     /// that never finishes counts as failed, so it waits for the user.
@@ -296,7 +253,6 @@ pub enum PauseReason {
 }
 
 impl PauseReason {
-    /// The stored spelling.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -309,7 +265,6 @@ impl PauseReason {
         }
     }
 
-    /// Parses [`Self::as_str`]'s spelling.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
@@ -324,38 +279,21 @@ impl PauseReason {
     }
 }
 
-/// What the user asks of one Resource that follows a source: take its updates again, or pause
-/// them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FollowUpdates {
-    /// Updates replace it again. An earlier version the user went back to is not their own
-    /// edit, so the next update replaces it.
     Following,
-    /// Updates leave it alone until resumed.
     Paused,
-    /// The before-update eval check holds updates (`PauseReason::Checking`); a pause the user
-    /// chose stays theirs.
     HeldForCheck,
-    /// The incoming version tested worse: it waits (`PauseReason::Regressed`).
     Regressed,
-    /// The incoming version's check couldn't finish: it waits (`PauseReason::Unfinished`).
     Unfinished,
-    /// The incoming version's check moved down, too close to call: it waits
-    /// (`PauseReason::TooClose`).
     TooClose,
 }
 
-/// What a member's Library copy is to its source, which decides what an update does to it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemberCopy {
-    /// The copy is the source's own files: the update replaces it.
     Source,
-    /// The user changed the copy: the update keeps it and waits to be used.
     Edited,
-    /// The copy differs from the source, but the user resumed updates on it as it is: the update
-    /// replaces it.
     Resumed,
-    /// Updates are paused: the update keeps the copy and waits to be used.
     Paused(PauseReason),
 }
 
@@ -367,29 +305,20 @@ impl MemberCopy {
     }
 }
 
-/// Why an update a member did not take is waiting for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WaitingBecause {
-    /// Its updates are paused.
     Paused(PauseReason),
-    /// The user edited it.
     Edited,
 }
 
-/// How one Resource that follows a source takes its updates, as the app shows it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FollowState {
-    /// Updates apply as they arrive.
     Following,
-    /// Updates are paused, and none has arrived since.
     Paused(PauseReason),
-    /// An update arrived and was not applied, so the Library copy stays as it was. Using it
-    /// takes the update (`LibraryMutation::UseSourceVersion`).
     UpdateWaiting(WaitingBecause),
 }
 
 impl FollowState {
-    /// Why its updates are paused, when they are.
     #[must_use]
     pub const fn paused(self) -> Option<PauseReason> {
         match self {
@@ -401,7 +330,6 @@ impl FollowState {
     }
 }
 
-/// What resolving a snapshot of one source would do, member by member.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamUpdatePlan {
     pub source_id: UpstreamSourceId,
@@ -431,28 +359,17 @@ pub struct UpstreamMemberResolution {
     pub answers: Vec<FileDecision>,
 }
 
-/// How long an update check, or a notification about one source, holds: at most one of each
-/// per source per day.
 pub const UPDATE_CHECK_INTERVAL_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// Why the last update check of a source failed, for its status line.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateCheckErrorKind {
-    /// The source folder is gone upstream (renamed or removed): "Folder moved".
     FolderMissing,
-    /// The source could not be reached: "Checked 2h ago".
     Offline,
-    /// Anything else (repository gone or private, sign-in failed, a limit): "Unavailable".
     Unavailable,
-    /// The marketplace catalog moved the plugin to another repository or host. Nothing was
-    /// fetched from there; the check's message is the new location's identity (host and
-    /// owner/repository), and the plugin is Unavailable, "Moved to <identity>", until the user
-    /// installs it again from Discover, with its own review.
     Moved,
 }
 
 impl UpdateCheckErrorKind {
-    /// The stored spelling.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -463,7 +380,6 @@ impl UpdateCheckErrorKind {
         }
     }
 
-    /// Parses [`Self::as_str`]'s spelling.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
@@ -480,7 +396,6 @@ impl UpdateCheckErrorKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdateCheckFailure {
     pub kind: UpdateCheckErrorKind,
-    /// Sanitised (`domain::trust::remote_text`) and bounded.
     pub message: String,
 }
 
@@ -491,20 +406,14 @@ pub struct UpstreamCheck {
     /// offline). An offline check keeps the time of the last check that reached the source,
     /// so "Checked 2h ago" names the age of what is shown; `0` when none ever did.
     pub checked_at_ms: i64,
-    /// A typed, sanitised error from the last check.
     pub last_error: Option<String>,
     pub error_kind: Option<UpdateCheckErrorKind>,
-    /// The newer pin the last successful check found (a different `upstream_digest`). Its files stay in the git cache, so the review works
-    /// offline.
     pub available: Option<UpstreamPin>,
     /// The members whose files `available` changes, among those still following the source. A
     /// member that stops following leaves this list; when it empties, only new members are
     /// offered.
     pub changed_members: Vec<ResourceId>,
-    /// Member folders `available` holds that the source does not follow and the user has not
-    /// answered yet, offered with Add and Skip. One the user skips or adds leaves this list.
     pub new_members: Vec<Option<UpstreamPath>>,
-    /// When the user was last notified about this source.
     pub notified_at_ms: Option<i64>,
     /// The user paused updates from this source on this machine: it is never checked
     /// automatically, and a check of every source skips it.
@@ -512,8 +421,6 @@ pub struct UpstreamCheck {
 }
 
 impl UpstreamCheck {
-    /// The update this check offers against `pin`: a found pin with another digest that changes
-    /// a member still following the source, or a found pin with new members to add.
     #[must_use]
     pub fn offered_update(&self, pin: &UpstreamPin) -> Option<&UpstreamPin> {
         self.offered_changes(pin).or_else(|| {
@@ -533,8 +440,6 @@ impl UpstreamCheck {
         })
     }
 
-    /// Whether the last check found the source unavailable (its folder gone, moved to another
-    /// repository, or unreachable for a reason other than being offline).
     #[must_use]
     pub const fn unavailable(&self) -> bool {
         matches!(
@@ -547,8 +452,6 @@ impl UpstreamCheck {
         )
     }
 
-    /// Where the catalog moved the plugin, when the last check found it moved to another
-    /// repository or host: that location's identity, for "Moved to <identity>".
     #[must_use]
     pub fn moved_to(&self) -> Option<&str> {
         matches!(self.error_kind, Some(UpdateCheckErrorKind::Moved))
@@ -565,7 +468,6 @@ impl UpstreamCheck {
             || now_ms.saturating_sub(self.checked_at_ms) >= UPDATE_CHECK_INTERVAL_MS
     }
 
-    /// Whether the user may be notified about this source at `now_ms`: at most once a day.
     #[must_use]
     pub fn may_notify(&self, now_ms: i64) -> bool {
         self.notified_at_ms
@@ -573,11 +475,8 @@ impl UpstreamCheck {
     }
 }
 
-/// A newer pin an update check found, with the members whose files it changes and the new
-/// members it holds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FoundUpdate {
-    /// The pin read; the source's own pin when only new members were found.
     pub pin: UpstreamPin,
     pub changed_members: Vec<ResourceId>,
     /// Member folders the snapshot holds that the source does not follow and this machine has
@@ -585,30 +484,31 @@ pub struct FoundUpdate {
     pub new_members: Vec<Option<UpstreamPath>>,
 }
 
-/// One machine-local write about a source's updates.
 #[allow(clippy::large_enum_variant)] // One write at a time, moved once; boxing buys nothing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UpdateCheckWrite {
-    /// An update check ran at `checked_at_ms` against the source as it stood (`kind`, with its
-    /// folder, at `base_pin`): it found `Ok(Some(update))` (a newer pin and the members it
-    /// changes), `Ok(None)` (nothing new), or failed. A failure keeps the pin found before. A
-    /// check of a source that has since moved its pin, folder, or kind is dropped.
     Checked {
         checked_at_ms: i64,
         base_pin: UpstreamPin,
         kind: UpstreamSourceKind,
         outcome: Result<Option<FoundUpdate>, UpdateCheckFailure>,
     },
-    /// The user was notified about the source at `at_ms`.
-    Notified { at_ms: i64 },
-    /// The user paused (`true`) or resumed (`false`) updates from the source on this machine.
-    Paused { paused: bool },
+    Notified {
+        at_ms: i64,
+    },
+    Paused {
+        paused: bool,
+    },
     /// The user skipped the new members at `paths`: they are never offered again on this
     /// machine.
-    SkipNewMembers { paths: Vec<Option<UpstreamPath>> },
+    SkipNewMembers {
+        paths: Vec<Option<UpstreamPath>>,
+    },
     /// The member folders at `paths` were already at the pin of a source that arrived with no
     /// answered folder (imported from a Library file): they are never offered as new.
-    FoldersAtPin { paths: Vec<Option<UpstreamPath>> },
+    FoldersAtPin {
+        paths: Vec<Option<UpstreamPath>>,
+    },
 }
 
 impl UpdateCheckWrite {
@@ -621,7 +521,6 @@ impl UpdateCheckWrite {
     }
 }
 
-/// One member as a source's status shows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamMemberStatus {
     pub resource_id: ResourceId,
@@ -635,11 +534,9 @@ pub struct UpstreamMemberStatus {
     /// Whether the Library copy differs from the baseline at the pin; `None` when the baseline
     /// cannot be read (fails closed: nothing resolves until it is rebuilt).
     pub locally_modified: Option<bool>,
-    /// How it takes the source's updates: following, paused, or with an update it did not take.
     pub updates: FollowState,
 }
 
-/// A source with its members' state and its last update check.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamSourceStatus {
     pub source: UpstreamSource,
@@ -650,7 +547,6 @@ pub struct UpstreamSourceStatus {
 }
 
 impl UpstreamSourceStatus {
-    /// The update the source offers now, if any: changed files, new members, or both.
     #[must_use]
     pub fn offered_update(&self) -> Option<&UpstreamPin> {
         self.last_check
@@ -658,8 +554,6 @@ impl UpstreamSourceStatus {
             .and_then(|check| check.offered_update(&self.source.pin))
     }
 
-    /// The update the source offers that changes its members' files, if any: what Update
-    /// automatically applies.
     #[must_use]
     pub fn offered_changes(&self) -> Option<&UpstreamPin> {
         self.last_check
@@ -667,7 +561,6 @@ impl UpstreamSourceStatus {
             .and_then(|check| check.offered_changes(&self.source.pin))
     }
 
-    /// The new members the source offers to add ("1 new skill in team-plugins").
     #[must_use]
     pub fn new_members(&self) -> &[Option<UpstreamPath>] {
         self.last_check
@@ -676,13 +569,11 @@ impl UpstreamSourceStatus {
             .map_or(&[], |check| check.new_members.as_slice())
     }
 
-    /// Whether the user paused updates from this source on this machine.
     #[must_use]
     pub fn paused(&self) -> bool {
         self.last_check.as_ref().is_some_and(|check| check.paused)
     }
 
-    /// Whether the offered update changes `resource_id`'s files.
     #[must_use]
     pub fn offers_update_to(&self, resource_id: &ResourceId) -> bool {
         self.offered_update().is_some()
@@ -692,7 +583,6 @@ impl UpstreamSourceStatus {
                 .is_some_and(|check| check.changed_members.contains(resource_id))
     }
 
-    /// How the member `resource_id` takes this source's updates; `None` when it is not a member.
     #[must_use]
     pub fn updates_of(&self, resource_id: &ResourceId) -> Option<FollowState> {
         self.members
@@ -711,37 +601,29 @@ pub struct LibrarySkill {
     pub resource_id: ResourceId,
     /// Display name. Untrusted text.
     pub name: String,
-    /// The Resource's slug: the name an install of the same name clashes with.
     pub slug: String,
 }
 
-/// A read about upstream sources.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UpstreamQuery {
-    /// The sources, oldest first: at most `limit`, after skipping `offset`.
-    Sources { limit: usize, offset: usize },
-    /// One source.
-    Source { source_id: UpstreamSourceId },
-    /// What installing `snapshot` as a new source of `kind` into `project_id` (user scope when
-    /// `None`) would do.
+    Sources {
+        limit: usize,
+        offset: usize,
+    },
+    Source {
+        source_id: UpstreamSourceId,
+    },
     PreviewInstall {
         kind: UpstreamSourceKind,
         snapshot: Box<UpstreamSnapshot>,
         project_id: Option<String>,
     },
-    /// What resolving `snapshot`, read as `kind`, into the source would do. `kind` is the
-    /// stored kind, or what it relocated to (another folder of a git source, a plugin its
-    /// catalog moved or redefined within its repository), exactly as the resolve will name it.
     PlanUpdate {
         source_id: UpstreamSourceId,
         kind: UpstreamSourceKind,
         snapshot: Box<UpstreamSnapshot>,
     },
-    /// The registered Projects with the Resources each holds: which Project a source's members
-    /// reach.
     Projects,
-    /// The Targets of the trusted Project `project_id` that would receive `resource_ids`, as an
-    /// install into it lists them: what "Add to this project" names and lets the user deselect.
     ProjectTargets {
         project_id: String,
         resource_ids: Vec<ResourceId>,
@@ -750,24 +632,18 @@ pub enum UpstreamQuery {
     /// how many each harness's Library follows, which it can't follow and why, and which only
     /// an update check brings in. `automatic_checks` says whether Harness checks are on (so
     /// such a check runs on its own). Reads no harness file. Only the app asks.
-    HarnessPlugins { automatic_checks: bool },
-    /// The harness's installed copy of each plugin Kitling brought in, while the harness still
-    /// loads it at user scope at the commit its source is pinned to, by source: where Settings ›
-    /// Sources reads what the source kept out. Reads no harness file. Only the app asks.
+    HarnessPlugins {
+        automatic_checks: bool,
+    },
     HarnessPluginCopies,
-    /// The marketplaces this Library follows, oldest first. Only the app asks.
     FollowedMarketplaces,
-    /// The Skills this Library published into marketplace clones, newest first. Only the app
-    /// asks.
     Publications,
-    /// The member folders of `source_id` this machine has answered: installed, skipped, added,
-    /// or already at the pin it was imported at.
-    KnownMembers { source_id: UpstreamSourceId },
-    /// Every Skill of the Library by name, in name order. Only the app asks.
+    KnownMembers {
+        source_id: UpstreamSourceId,
+    },
     LibrarySkills,
 }
 
-/// The answer to an [`UpstreamQuery`], one variant per query.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[allow(clippy::large_enum_variant)] // One answer at a time, moved once; boxing buys nothing.
 pub enum UpstreamAnswer {
@@ -786,7 +662,6 @@ pub enum UpstreamAnswer {
 }
 
 impl UpstreamAnswer {
-    /// Whether this answer belongs to `query`.
     #[must_use]
     pub fn answers(&self, query: &UpstreamQuery) -> bool {
         match (self, query) {
@@ -813,7 +688,6 @@ impl UpstreamAnswer {
     }
 }
 
-/// The resolution of every member of `plan` carrying `answers` (each tagged with its member).
 #[must_use]
 pub fn resolutions(
     plan: &UpstreamUpdatePlan,
@@ -838,10 +712,6 @@ pub fn resolutions(
 ///
 /// Storage records a decline only on a path the person never approved: a changed permission on
 /// a path they approved is left unanswered, so it waits in Approvals.
-///
-/// # Errors
-///
-/// Returns why a member's incoming files cannot be installed.
 pub fn declined_reviews(plan: &UpstreamUpdatePlan) -> Result<Vec<ReviewedMember>, InstallRefusal> {
     plan.members
         .iter()
@@ -871,11 +741,6 @@ pub fn declined_reviews(plan: &UpstreamUpdatePlan) -> Result<Vec<ReviewedMember>
 ///
 /// They are answered as Kitling installs for the user: every permission "Don't allow", so
 /// adding never grants trust (approvals are given in the approval review).
-///
-/// # Errors
-///
-/// Returns [`InstallRefusal::NothingToInstall`] when a path is not a new member of the plan,
-/// and why a member's files cannot be installed.
 pub fn added_member_reviews(
     plan: &UpstreamUpdatePlan,
     paths: &[Option<UpstreamPath>],
@@ -925,8 +790,6 @@ pub fn due_sources(statuses: &[UpstreamSourceStatus], now_ms: i64) -> Vec<&Upstr
         .collect()
 }
 
-/// The sources a check the user asked for covers: `only` that one (Check now, Try again, even
-/// when paused), or for `None` every source but the paused ones (Check Sources for Updates).
 #[must_use]
 pub fn sources_to_check<'a>(
     statuses: &'a [UpstreamSourceStatus],
@@ -964,27 +827,18 @@ pub struct UpstreamPreviewRequest {
     pub kind: UpstreamSourceKind,
     /// The proposal, consumed only when an install carrying it commits.
     pub request_id: String,
-    /// Who proposed it.
     pub proposed_by: String,
 }
 
 /// Why a `source` proposal cannot be accepted.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AcceptSourceError {
-    /// Only the user, in the app, accepts a source (a trust grant).
     #[error("only the user can accept a source, in Kitling")]
     NotTheUser,
-    /// The proposal is not a `source` proposal.
     #[error("the proposal is not a source")]
     NotASource,
 }
 
-/// Accepts a `source` proposal: the preview request the app fetches and shows. Accepting is a
-/// trust grant, so only the app may; it fetches nothing here and installs nothing ever.
-///
-/// # Errors
-///
-/// Refuses any actor but the app, and a proposal of another kind.
 pub fn accept_source_proposal(
     proposal: &ContentProposal,
     actor: &Actor,
@@ -1033,8 +887,6 @@ mod tests {
         }
     }
 
-    /// New members alone offer an update, even at the source's own pin, but only changed files
-    /// are applied for the user.
     #[test]
     fn new_members_offer_an_update_that_is_never_applied_for_the_user()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1164,8 +1016,6 @@ mod tests {
         Ok(())
     }
 
-    /// A check that could not reach the source is retried on the next automatic pass; any
-    /// other check holds for a day.
     #[test]
     fn an_offline_check_does_not_push_the_next_check_back_a_day() {
         let hour = 60 * 60 * 1000;
@@ -1184,7 +1034,6 @@ mod tests {
         }
     }
 
-    /// A plugin its catalog moved to another repository is Unavailable and says where to.
     #[test]
     fn a_moved_plugin_is_unavailable_and_names_where_it_went() {
         let mut moved = check(Some(UpdateCheckErrorKind::Moved));

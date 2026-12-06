@@ -22,29 +22,21 @@ use domain::harness::HarnessId;
 
 use crate::filesystem::inspection::{is_executable, read_at_most, same_file_observation};
 
-/// Default maximum number of metadata candidates examined by one probe.
 pub const DEFAULT_RUNTIME_PROBE_MAX_FILES: usize = 8;
-/// Default maximum number of bytes read from one metadata candidate.
 pub const DEFAULT_RUNTIME_PROBE_MAX_BYTES_PER_FILE: u64 = 64 * 1024;
-/// Default maximum number of bytes read by one probe.
 pub const DEFAULT_RUNTIME_PROBE_MAX_TOTAL_BYTES: u64 = 256 * 1024;
 const DEFAULT_RUNTIME_PROBE_MAX_VERSION_CHARS: usize = 128;
 const DEFAULT_RUNTIME_PROBE_MAX_CAPABILITIES: usize = 32;
 const DEFAULT_RUNTIME_PROBE_MAX_CAPABILITY_CHARS: usize = 64;
 
-/// The format of one explicitly supplied runtime metadata file.
 #[derive(Clone, Copy, Debug, serde::Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeProbeFormat {
-    /// A JSON object with optional `version` and `capabilities` fields.
     Json,
-    /// A TOML table with optional `version` and `capabilities` fields.
     Toml,
-    /// A plain-text file whose first non-empty value is the runtime version.
     Text,
 }
 
-/// A caller-approved, root-relative metadata candidate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeProbeSpec {
     relative_path: PathBuf,
@@ -56,11 +48,6 @@ impl RuntimeProbeSpec {
     ///
     /// The path is retained as a relative path in returned evidence; machine-local absolute
     /// paths are never included in the report.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RuntimeEvidenceReason::InvalidRelativePath`] when the candidate is absolute,
-    /// traverses a parent, contains a current-directory component, or is otherwise unsafe.
     pub fn new(
         relative_path: impl Into<PathBuf>,
         format: RuntimeProbeFormat,
@@ -75,13 +62,11 @@ impl RuntimeProbeSpec {
         })
     }
 
-    /// Returns the root-relative path to the metadata candidate.
     #[must_use]
     pub fn relative_path(&self) -> &Path {
         &self.relative_path
     }
 
-    /// Returns the parser used for this metadata candidate.
     #[must_use]
     pub const fn format(&self) -> RuntimeProbeFormat {
         self.format
@@ -98,20 +83,13 @@ impl RuntimeProbeSpec {
     }
 }
 
-/// Limits for one runtime metadata observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RuntimeProbeLimits {
-    /// Maximum number of candidate files to inspect.
     pub max_files: usize,
-    /// Maximum bytes read from one candidate file.
     pub max_bytes_per_file: u64,
-    /// Maximum bytes read across all candidate files.
     pub max_total_bytes: u64,
-    /// Maximum characters in one reported version.
     pub max_version_chars: usize,
-    /// Maximum reported capability names across all candidates.
     pub max_capabilities: usize,
-    /// Maximum characters in one reported capability name.
     pub max_capability_chars: usize,
 }
 
@@ -128,51 +106,32 @@ impl Default for RuntimeProbeLimits {
     }
 }
 
-/// Structured reason for an unknown or unavailable runtime observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RuntimeEvidenceReason {
-    /// The caller did not request a probe.
     ProbeNotRequested,
-    /// No configuration root was resolved.
     RootMissing,
-    /// The resolved root could not be safely inspected.
     RootUnavailable,
-    /// No metadata candidate existed at the requested path.
     MetadataNotFound,
     /// Metadata could not be read after the safety checks.
     MetadataUnreadable,
-    /// The descriptor path changed while it was being opened or read.
     MetadataChanged,
     /// The candidate or one of its ancestors was a symlink.
     MetadataSymlink,
-    /// The candidate was not a regular file.
     MetadataNotRegularFile,
-    /// The candidate had executable permissions and was refused as metadata.
     MetadataExecutable,
-    /// The candidate exceeded a byte limit.
     MetadataTooLarge,
-    /// The probe could not inspect another candidate without exceeding its budget.
     ProbeBudgetExceeded,
-    /// The file could not be decoded as the requested metadata format.
     InvalidMetadata,
-    /// A version field was present but was not a bounded string.
     InvalidVersion,
-    /// A capability field was present but was not a bounded string list.
     InvalidCapability,
-    /// Metadata was readable but did not declare a version.
     VersionNotDeclared,
-    /// Metadata was readable but did not declare capabilities.
     CapabilitiesNotDeclared,
-    /// Different readable metadata candidates declared different versions.
     ConflictingVersions,
-    /// The supplied root-relative path was unsafe.
     InvalidRelativePath,
-    /// The adapter has no authoritative inert descriptor contract for normal refresh.
     NoSafeDescriptorCatalog,
 }
 
 impl RuntimeEvidenceReason {
-    /// Returns a stable, non-path-bearing reason code for compact projections.
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
@@ -205,119 +164,74 @@ impl fmt::Display for RuntimeEvidenceReason {
     }
 }
 
-/// Source of an accepted runtime observation, restricted to a root-relative metadata path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeEvidenceSource {
-    /// Path relative to the adapter's configuration root.
     pub relative_path: PathBuf,
 }
 
-/// A version value or a structured explanation for its absence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RuntimeVersionEvidence {
-    /// A bounded version string read from an inert metadata file.
     Observed {
-        /// The version value as declared by the metadata.
         version: String,
-        /// The metadata source that declared the value.
         source: RuntimeEvidenceSource,
     },
-    /// The probe completed without enough evidence to determine a version.
     Unknown {
         /// Why the result is unknown rather than observed.
         reason: RuntimeEvidenceReason,
     },
-    /// The probe was attempted but safe observation failed.
     Unavailable {
-        /// Why the result could not be obtained safely.
         reason: RuntimeEvidenceReason,
     },
 }
 
-/// The state of runtime capability metadata.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RuntimeCapabilitiesEvidence {
-    /// Capability names read from inert metadata files.
     Observed(Vec<RuntimeCapabilityEvidence>),
-    /// The probe completed without capability declarations.
-    Unknown {
-        /// Why capability evidence is unknown.
-        reason: RuntimeEvidenceReason,
-    },
-    /// The probe was attempted but capability metadata could not be read safely.
-    Unavailable {
-        /// Why capability evidence could not be obtained safely.
-        reason: RuntimeEvidenceReason,
-    },
+    Unknown { reason: RuntimeEvidenceReason },
+    Unavailable { reason: RuntimeEvidenceReason },
 }
 
-/// One observed runtime capability name and its source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeCapabilityEvidence {
-    /// Bounded, non-empty capability name supplied by the metadata.
     pub name: String,
-    /// The metadata source that declared the capability.
     pub source: RuntimeEvidenceSource,
 }
 
-/// The result of one candidate-file observation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RuntimeProbeOutcome {
-    /// The file was read and parsed without executing it.
     Observed {
-        /// Optional version field from the metadata.
         version: Option<String>,
-        /// Optional capability list from the metadata.
         capabilities: Option<Vec<String>>,
     },
-    /// The candidate was absent or did not contain the requested value.
     Unknown {
-        /// Why the candidate did not provide evidence.
         reason: RuntimeEvidenceReason,
     },
-    /// The candidate was present but could not be safely consumed.
     Unavailable {
-        /// Why the candidate was rejected.
         reason: RuntimeEvidenceReason,
     },
 }
 
-/// Evidence for one attempted metadata path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeProbeObservation {
-    /// The root-relative candidate path.
     pub source: RuntimeEvidenceSource,
-    /// The bounded outcome of the candidate read.
     pub outcome: RuntimeProbeOutcome,
-    /// Bytes actually read from the candidate.
     pub bytes_read: u64,
 }
 
-/// Complete bounded runtime evidence for one native harness.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeProbeReport {
-    /// Harness represented by the report.
     pub harness: HarnessId,
-    /// Version evidence, including a typed unknown/unavailable reason.
     pub version: RuntimeVersionEvidence,
-    /// Capability evidence, including a typed unknown/unavailable reason.
     pub capabilities: RuntimeCapabilitiesEvidence,
-    /// Per-candidate observations in caller-supplied order.
     pub probes: Vec<RuntimeProbeObservation>,
-    /// Number of existing candidate files inspected.
     pub files_inspected: usize,
-    /// Total bytes read across candidate files.
     pub bytes_inspected: u64,
-    /// Whether the candidate list or byte budget prevented further inspection.
     pub truncated: bool,
 }
 
-/// Runtime evidence attached to the harness observation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HarnessRuntimeEvidence {
-    /// No runtime probe was requested.
     NotProbed,
-    /// A bounded, read-only probe was completed or attempted.
     Probed(RuntimeProbeReport),
 }
 
@@ -327,7 +241,6 @@ struct ParsedMetadata {
     capabilities: Option<Vec<String>>,
 }
 
-/// Probes explicit inert metadata candidates below one harness configuration root.
 #[must_use]
 pub fn probe_runtime_evidence(
     harness: HarnessId,
@@ -525,7 +438,6 @@ struct CandidateProbe {
 }
 
 impl CandidateProbe {
-    /// A candidate refused before any of it was read.
     const fn rejected(outcome: RuntimeProbeOutcome) -> Self {
         Self {
             outcome,

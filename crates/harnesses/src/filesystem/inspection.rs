@@ -24,32 +24,26 @@ use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// Returns whether any execute bit is set; always false where Unix permissions do not exist.
 #[cfg(unix)]
 pub(crate) fn is_executable(metadata: &fs::Metadata) -> bool {
     metadata.permissions().mode() & 0o111 != 0
 }
 
-/// Returns whether any execute bit is set; always false where Unix permissions do not exist.
 #[cfg(not(unix))]
 pub(crate) fn is_executable(_metadata: &fs::Metadata) -> bool {
     false
 }
 
-/// Returns the device and inode that identify a file, where the platform exposes them.
 #[cfg(unix)]
 pub(crate) fn file_identity(metadata: &fs::Metadata) -> (Option<u64>, Option<u64>) {
     (Some(metadata.dev()), Some(metadata.ino()))
 }
 
-/// Returns the device and inode that identify a file, where the platform exposes them.
 #[cfg(not(unix))]
 pub(crate) fn file_identity(_metadata: &fs::Metadata) -> (Option<u64>, Option<u64>) {
     (None, None)
 }
 
-/// Returns whether two observations describe the same, unchanged file: identity, size, mode,
-/// and modification and status-change times all agree.
 pub(crate) fn same_file_observation(before: &fs::Metadata, after: &fs::Metadata) -> bool {
     if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
         return false;
@@ -76,8 +70,6 @@ pub(crate) fn same_file_observation(before: &fs::Metadata, after: &fs::Metadata)
     }
 }
 
-/// Reads at most `max_bytes + 1` bytes, so a caller detects an oversized file by its length
-/// without reading the rest. `capacity_hint` pre-sizes the buffer (clamped to the read bound).
 pub(crate) fn read_at_most(
     reader: impl Read,
     max_bytes: u64,
@@ -90,10 +82,6 @@ pub(crate) fn read_at_most(
     Ok(content)
 }
 
-/// Returns whether `path` lies strictly below `root`, textually or after canonicalizing both.
-///
-/// The path's final component is not resolved, so a link placed under the root belongs to it
-/// wherever it points.
 pub(crate) fn path_belongs_to_root(path: &Path, root: &Path) -> bool {
     if path != root && path.starts_with(root) {
         return true;
@@ -123,7 +111,6 @@ pub(crate) fn path_string(path: &Path) -> Result<String> {
         .ok_or_else(|| HarnessError::UnsafeRelativePath(path.to_string_lossy().into_owned()))
 }
 
-/// Running totals that bound one inspection walk.
 #[derive(Default)]
 pub(super) struct InspectBudget {
     entries: usize,
@@ -213,8 +200,6 @@ pub(super) fn open_confined_file(
     Ok(file)
 }
 
-/// Streams at most `max_bytes` from an opened regular file into `sink`, rejecting files that grow,
-/// shrink, or change identity while they are read.
 pub(super) fn stream_file(
     mut file: fs::File,
     path: &Path,

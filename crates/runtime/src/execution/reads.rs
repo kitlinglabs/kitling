@@ -18,16 +18,11 @@ use engine::{
 use library_backend::SqliteLibraryBackend;
 
 pub enum ReadOutcome {
-    /// Publishes through the page query admission. Boxed: a page is much larger than the
-    /// other outcomes.
     Page(Box<LibraryPageUpdate>),
-    /// Publishes through the Resource-detail query admission and the Resource lane.
     Resource(LibraryResourceUpdate),
-    /// Answers the request's own one-shot channel.
     Response(OneShotResponse),
 }
 
-/// Answers every caller of the read with `response`.
 fn respond<T: Clone + Send + 'static>(
     responders: Responders<T>,
     response: Result<T, RequestError>,
@@ -37,7 +32,6 @@ fn respond<T: Clone + Send + 'static>(
     )))
 }
 
-/// Runs one command at the coordinator's current generation and extracts its typed value.
 pub(crate) fn execute_current<T>(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     command: impl FnOnce(engine::ids::Generation) -> LibraryCommand,
@@ -108,7 +102,6 @@ fn execute_page(
     ExecutionOutcome::Read(ReadOutcome::Page(Box::new(update)))
 }
 
-/// A stale or cancelled page/detail read is replaced by the newer read that superseded it.
 const fn superseded(error: &RequestError) -> bool {
     matches!(
         error,

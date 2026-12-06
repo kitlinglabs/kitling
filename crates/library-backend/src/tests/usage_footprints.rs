@@ -107,7 +107,7 @@ fn clear_activity_history_uses_metadata_only_mutation_ledger() -> Result<(), Box
     });
     assert!(matches!(
         invalid,
-        Err(CoordinatorError::UnexpectedBackendResult { .. })
+        Err(CoordinatorError::InvalidCommand { .. })
     ));
     assert_eq!(LibraryStore::open(root.path())?.operations(None)?.len(), 1);
     Ok(())
@@ -933,8 +933,6 @@ fn usage_overview_command_classifies_library_evidence() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// A Skill Claude Code loads through a plugin (its own copy in the plugin cache, called by
-/// `plugin:name`) is used, not an unused trim candidate.
 #[test]
 fn a_skill_loaded_through_a_claude_plugin_is_used() -> Result<(), Box<dyn Error>> {
     use engine::insights::usage_overview::{UsageOverviewRequest, UsageVerdict};
@@ -1011,9 +1009,6 @@ fn a_skill_loaded_through_a_claude_plugin_is_used() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// Keep is tied to the content the user saw: it holds a Resource back while its bundle digest
-/// stays, a content change makes it a candidate again, Undo restores the candidate, Clear
-/// history leaves it (a decision, not history), and deleting the Resource takes the row with it.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn Error>> {
@@ -1142,9 +1137,6 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Context snapshots keep one row per UTC day and harness (the day's latest scan wins), keep
-/// only each harness's newest days, feed the overview's window-start baseline, and go with
-/// Clear history.
 #[test]
 fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Box<dyn Error>> {
     // Harness, day start, idle tokens.
@@ -1294,8 +1286,6 @@ fn activity_observation_records_todays_context_snapshot() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// An activity scan is the idle point storage maintenance runs at: a finished operation past
-/// its retention goes, and a recent one stays.
 #[test]
 fn activity_observation_prunes_history_past_retention() -> Result<(), Box<dyn Error>> {
     let root = tempdir()?;

@@ -415,7 +415,6 @@ fn install_each(
     Ok(())
 }
 
-/// Each observed candidate's status and where each Harness found it.
 fn candidate_locations(
     result: &engine::read_models::SourceRefreshResult,
 ) -> Vec<(DiscoveryStatus, Vec<(HarnessId, PathBuf)>)> {
@@ -431,11 +430,6 @@ fn candidate_locations(
         .collect()
 }
 
-/// With Codex and `DeepSeek` both set up, a Skill denying model invocation is delivered to
-/// Codex's user Target (`~/.agents/skills`, which `DeepSeek` also reads) and `DeepSeek`'s own.
-/// Observing the folders finds nothing to add: `DeepSeek`'s view of Codex's copy is Kitling's own
-/// delivery, so it is neither a new Resource nor a source. Both receipts read `InSync`, planning
-/// again changes nothing, and a second observation finds nothing either.
 #[test]
 fn codex_folder_delivery_converges_beside_deepseek() -> Result<(), Box<dyn Error>> {
     use engine::ports::HarnessTargetGateway as _;

@@ -7,29 +7,22 @@ use domain::identifiers::{ResourceId, UpstreamSourceId};
 use domain::upstream::UpstreamPath;
 use gpui::Context;
 
-/// A folder of the source's repository to move it to; `None` is the repository root.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NewFolder(pub(crate) Option<UpstreamPath>);
 
-/// The source a Resource follows, as its page acts on it: Stop updates, Check for updates,
-/// Change source folder.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SourceTarget {
     pub(crate) resource_id: ResourceId,
     pub(crate) source_id: UpstreamSourceId,
-    /// The folder Change source folder chose.
     pub(crate) folder: Option<NewFolder>,
-    /// The Resource's name.
     pub(crate) name: String,
 }
 
 pub(crate) const USE_FOLDER: &str = "Use folder";
 pub(crate) const NO_OTHER_FOLDERS: &str = "No other folders";
 pub(crate) const COULDNT_LIST: &str = "Couldn't list folders";
-/// At most this many folders are shown.
 pub(crate) const MAX_FOLDERS: usize = 5;
 
-/// What the sheet shows.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum FolderPhase {
     #[default]
@@ -44,7 +37,6 @@ pub(crate) enum FolderPhase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct FolderRequest(u64);
 
-/// The sheet's state. Every open state carries the source the chosen folder moves.
 #[derive(Default)]
 enum FolderState {
     #[default]
@@ -63,15 +55,12 @@ enum FolderState {
     },
 }
 
-/// The Change source folder sheet's state.
 #[derive(Default)]
 pub(crate) struct SourceFolderSheet {
     state: FolderState,
-    /// The last request issued; it outlives the sheet, so a reopened sheet's read is new.
     last_request: u64,
 }
 
-/// A folder as the list shows it; the repository root reads "Whole repository".
 pub(crate) fn folder_label(folder: Option<&UpstreamPath>) -> String {
     folder.map_or_else(
         || "Whole repository".to_owned(),
@@ -101,7 +90,6 @@ impl SourceFolderSheet {
         }
     }
 
-    /// The read the sheet waits for, and the source it lists the folders of.
     pub(crate) const fn loading(&self) -> Option<(FolderRequest, &SourceTarget)> {
         match &self.state {
             FolderState::Loading { target, request } => Some((*request, target)),
@@ -114,15 +102,12 @@ impl SourceFolderSheet {
         FolderRequest(self.last_request)
     }
 
-    /// Opens loading the folders for `target`.
     pub(crate) fn open(&mut self, target: SourceTarget, cx: &mut Context<Self>) {
         let request = self.next_request();
         self.state = FolderState::Loading { target, request };
         cx.notify();
     }
 
-    /// Takes the folders `request` read; at most [`MAX_FOLDERS`] are kept. Any other read's
-    /// answer changes nothing.
     pub(crate) fn receive(
         &mut self,
         request: FolderRequest,
@@ -168,7 +153,6 @@ impl SourceFolderSheet {
         }
     }
 
-    /// The chosen folder, for Use folder.
     pub(crate) fn chosen(&self) -> Option<NewFolder> {
         match &self.state {
             FolderState::Ready {
@@ -180,7 +164,6 @@ impl SourceFolderSheet {
         }
     }
 
-    /// What Use folder moves: the source at the chosen folder.
     pub(crate) fn chosen_target(&self) -> Option<SourceTarget> {
         let folder = self.chosen()?;
         let FolderState::Ready { target, .. } = &self.state else {
@@ -191,7 +174,6 @@ impl SourceFolderSheet {
         Some(target)
     }
 
-    /// Try again after the folders could not be listed: loads them with a new read.
     pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
         if let FolderState::Failed { target } = std::mem::take(&mut self.state) {
             self.open(target, cx);
@@ -241,8 +223,6 @@ mod tests {
         assert_eq!(folder_label(None), "Whole repository");
     }
 
-    /// Only the read the sheet waits for fills it: not one for a sheet that closed and opened
-    /// again, nor the read a Try again replaced.
     #[gpui::test]
     fn only_the_current_read_fills_the_sheet(cx: &mut TestAppContext) {
         let target = SourceTarget {

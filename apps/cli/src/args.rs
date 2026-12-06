@@ -188,7 +188,6 @@ pub struct EvalArgs {
 }
 
 impl EvalArgs {
-    /// The skill folder; clap requires it whenever no suite subcommand is given.
     #[must_use]
     pub fn folder(&self) -> &Path {
         self.folder.as_deref().unwrap_or_else(|| Path::new("."))
@@ -452,10 +451,8 @@ impl From<TargetScope> for Scope {
     }
 }
 
-/// One `--model`: a model for a named harness, or for the only harness that runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelChoice {
-    /// `None` for a bare model.
     pub harness: Option<HarnessId>,
     pub model: runtime::preferences::eval_setup::EvalModel,
 }
@@ -475,10 +472,8 @@ fn parse_model(value: &str) -> Result<ModelChoice, String> {
     Ok(ModelChoice { harness, model })
 }
 
-/// One `--effort`: an effort for a named harness, or for the only harness that runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EffortChoice {
-    /// `None` for a bare level.
     pub harness: Option<HarnessId>,
     pub effort: domain::eval_suite::EvalEffort,
 }
@@ -511,7 +506,6 @@ fn parse_case(value: &str) -> Result<domain::eval_suite::CaseId, String> {
     domain::eval_suite::CaseId::try_new(value).map_err(|error| error.to_string())
 }
 
-/// A non-negative decimal amount, such as `2` or `0.50`, passed to the harness as written.
 fn parse_usd(value: &str) -> Result<String, String> {
     let (whole, fraction) = value.split_once('.').unwrap_or((value, "0"));
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
@@ -787,7 +781,6 @@ mod tests {
     use super::Cli;
     use clap::Parser as _;
 
-    /// Each Prompt and Context change names what it does, not a flattened field group's doc.
     #[test]
     fn prompt_and_context_changes_have_their_own_help() {
         for (args, about) in [

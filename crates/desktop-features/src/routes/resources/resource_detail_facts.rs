@@ -1,13 +1,12 @@
 //! The detail pane's facts: its Source, Versions, Tags and Permissions, then the exceptions the
 //! name and body do not show (where it is missing, a plugin copy to remove, decisions waiting,
-//! the user's own copies). The files behind them are listed only when More actions → Show files
-//! asks for them. The follow banner above the facts lives here too.
+//! the user's own copies, any other copy that needs attention). The follow banner above the
+//! facts lives here too.
 
 use super::{
     Banner, ResourceDetailEvent, ResourceDetailView, VERSION_HISTORY_LABEL, banner_action,
     emit_on_click,
 };
-use crate::features::harness_icons::icon as harness_icon;
 use crate::features::resource_components::power_icon;
 use crate::routes::library::harness_line::SET_UP_HARNESSES;
 use crate::routes::library::library_collection_view::tag_popover::{
@@ -19,10 +18,10 @@ use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     COPIED, COPY_COMMAND, COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner,
     InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, PermissionsFact, PluginLine,
-    PluginLineState, REMOVE_COPY, REMOVING_COPY, REVIEW_PROJECT, ResourceLocation,
-    SHOW_COPY_IN_FINDER, SavedCopyNoteLine, TURN_ON, TakenCopyKind, TakenFileChoice, USE_UPDATE,
-    VIEW_SAVED_COPY, delivery_exception_copy, resource_locations, resource_locations_label,
-    unnamed_attention,
+    PluginLineState, REMOVE_COPY, REMOVING_COPY, REVIEW_PROJECT, SHOW_COPY_IN_FINDER,
+    SavedCopyNoteLine, TURN_ON, TakenCopyKind, TakenFileChoice, USE_UPDATE, VIEW_SAVED_COPY,
+    attention_locations, attention_text, built_in_locations, built_in_text,
+    delivery_exception_copy,
 };
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, tag_button,
@@ -52,7 +51,7 @@ pub(super) struct DetailTagPicker {
     pub(super) input: Option<Entity<InputState>>,
 }
 
-/// One row of harness marks, then the files when Show files is on.
+/// The Resource's facts, then the lines for its exceptions.
 #[derive(IntoElement)]
 pub(super) struct FactsStrip {
     /// How Claude Code invokes this Resource (`/kitling:<slug>` or `kitling:<slug>`). `None` for
@@ -96,7 +95,7 @@ pub(super) struct FactsStrip {
     pub(super) view: WeakEntity<ResourceDetailView>,
     /// The Library's line beside the details already says no AI harness gets anything.
     pub(super) library_says_no_harness: bool,
-    /// Owns whether the files are shown.
+    /// Owns whether the invocation was just copied.
     pub(super) inspector: Entity<ResourceInspectorView>,
 }
 
@@ -125,21 +124,14 @@ impl RenderOnce for FactsStrip {
             library_says_no_harness,
             inspector,
         } = self;
-        let is_dark = cx.theme().mode.is_dark();
-        let (expanded, invocation_copied) = {
-            let inspector = inspector.read(cx);
-            (
-                inspector.locations_expanded(),
-                inspector.invocation_copied(),
-            )
-        };
-        let locations = resource_locations(&facts);
+        let invocation_copied = inspector.read(cx).invocation_copied();
         // Off, no harness gets the Resource on purpose: its line says where a copy stays, and
         // nothing about delivery waits for the user.
         let on = off_line.is_none();
         // An edited copy is named on its taken copy line, and the exception line names its own
-        // copies: the count is for the rest.
-        let attention = unnamed_attention(&facts, &taken_copies.targets, exception.as_ref());
+        // copies: these lines are for the rest.
+        let attention = attention_locations(&facts, &taken_copies.targets, exception.as_ref());
+        let built_in = built_in_locations(&facts);
         // A harness that loads the Resource from a plugin has it (S4b). While no harness gets
         // the Library at all, the Library's own line says so once, not every Resource. When
         // delivery is held by unreadable permissions, the Permissions row or request banner
@@ -169,12 +161,11 @@ impl RenderOnce for FactsStrip {
                 this.child(off_line_row(line, view.clone(), cx))
             })
             // Every enabled harness has every Resource, so the row speaks only of exceptions.
-            .when(on && (installed_nowhere || attention > 0), |this| {
+            .when(on && installed_nowhere, |this| {
                 // A Target the user deselected offers its own Send below; otherwise no harness
                 // is enabled, and enabling one is the way on.
-                let set_up =
-                    (installed_nowhere && excluded_targets.is_empty()).then(|| view.clone());
-                this.child(identity_row(attention, installed_nowhere, set_up, cx))
+                let set_up = excluded_targets.is_empty().then(|| view.clone());
+                this.child(identity_row(set_up))
             })
             .when_some(invocation, |this, command| {
                 this.child(invocation_row(
@@ -243,11 +234,36 @@ impl RenderOnce for FactsStrip {
                 .when_some(exception, |this, exception| {
                     this.child(exception_line(&exception, view, cx))
                 })
+                .when(!attention.is_empty(), |this| {
+                    this.child(
+                        v_flex()
+                            .id("resource-attention")
+                            .test_support()
+                            .role(Role::Group)
+                            .aria_label("Needs attention")
+                            .gap_1p5()
+                            .children(attention.iter().enumerate().map(|(index, location)| {
+                                status_line(
+                                    ("resource-attention-copy", index),
+                                    attention_text(location),
+                                    Tone::Warning,
+                                    IconName::TriangleAlert,
+                                    cx,
+                                )
+                            })),
+                    )
+                })
             })
-            .when(expanded && !locations.is_empty(), |this| {
-                this.child(div().child(resource_locations_label(&locations)))
-                    .child(Locations { locations, is_dark })
-            })
+            .children(built_in.iter().enumerate().map(|(index, location)| {
+                let text: SharedString = built_in_text(location).into();
+                div()
+                    .id(("resource-built-in", index))
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(text.clone())
+                    .min_w_0()
+                    .child(text)
+            }))
     }
 }
 
@@ -941,14 +957,9 @@ pub(super) fn render_request_banner(
 /// The identity row's line for a Resource no AI harness has.
 const INSTALLED_NOWHERE: &str = "Not installed in any AI harness";
 
-/// The first row, shown only for an exception: that the Resource is installed nowhere (with
-/// Set up harnesses when `set_up` is given), and how many copies need attention.
-fn identity_row(
-    attention: usize,
-    installed_nowhere: bool,
-    set_up: Option<WeakEntity<ResourceDetailView>>,
-    cx: &App,
-) -> impl IntoElement {
+/// The first row, shown only when the Resource is installed nowhere, with Set up harnesses
+/// when `set_up` is given.
+fn identity_row(set_up: Option<WeakEntity<ResourceDetailView>>) -> impl IntoElement {
     h_flex()
         .id("resource-identity-row")
         .test_support()
@@ -958,16 +969,14 @@ fn identity_row(
         .items_center()
         .gap_x_3()
         .gap_y_1()
-        .when(installed_nowhere, |this| {
-            this.child(
-                div()
-                    .id("resource-installed-in-none")
-                    .test_support()
-                    .role(Role::Label)
-                    .aria_label(INSTALLED_NOWHERE)
-                    .child(INSTALLED_NOWHERE),
-            )
-        })
+        .child(
+            div()
+                .id("resource-installed-in-none")
+                .test_support()
+                .role(Role::Label)
+                .aria_label(INSTALLED_NOWHERE)
+                .child(INSTALLED_NOWHERE),
+        )
         .when_some(set_up, |this, view| {
             this.child(
                 // It leads to Settings' Harnesses page.
@@ -975,23 +984,6 @@ fn identity_row(
                     .label(SET_UP_HARNESSES)
                     .xsmall()
                     .on_click(emit_on_click(view, ResourceDetailEvent::SetUpHarnesses)),
-            )
-        })
-        .when(attention > 0, |this| {
-            let attention: SharedString = if attention == 1 {
-                "1 needs attention".into()
-            } else {
-                format!("{attention} need attention").into()
-            };
-            this.child(
-                div()
-                    .id("resource-attention")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(attention.clone())
-                    .font_medium()
-                    .text_color(cx.theme().warning)
-                    .child(attention),
             )
         })
 }
@@ -1565,176 +1557,4 @@ fn exception_line(
                     }),
             )
         })
-}
-
-/// The harness mark size in the facts strip, and the gap between marks.
-const LOCATION_TOOL_ICON_SIZE: f32 = 16.;
-const LOCATION_TOOL_ICON_GAP: f32 = 4.;
-
-/// The expanded list of files the Resource is installed at.
-#[derive(IntoElement)]
-struct Locations {
-    locations: Vec<ResourceLocation>,
-    is_dark: bool,
-}
-
-impl RenderOnce for Locations {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        // The place is in the list caption when every copy shares it.
-        let show_place = self
-            .locations
-            .split_first()
-            .is_some_and(|(first, rest)| rest.iter().any(|location| location.place != first.place));
-        let tool_column_width = location_tool_column_width(&self.locations);
-        v_flex()
-            .id("resource-locations")
-            .test_support()
-            .role(Role::List)
-            .aria_label("Locations")
-            .gap_1()
-            .children(self.locations.iter().enumerate().map(|(index, location)| {
-                render_resource_location(
-                    index,
-                    location,
-                    LocationColumns {
-                        show_place,
-                        tool_column_width,
-                        is_dark: self.is_dark,
-                    },
-                    cx,
-                )
-            }))
-    }
-}
-
-/// The width of the leading tool column: room for the most marks any one location has, so
-/// every path starts at the same x.
-fn location_tool_column_width(locations: &[ResourceLocation]) -> Pixels {
-    let marks = locations
-        .iter()
-        .map(|location| location.harnesses.len())
-        .max()
-        .unwrap_or(1)
-        .max(1);
-    #[allow(clippy::cast_precision_loss)] // A handful of harnesses.
-    let marks = marks as f32;
-    px(marks.mul_add(
-        LOCATION_TOOL_ICON_SIZE + LOCATION_TOOL_ICON_GAP,
-        -LOCATION_TOOL_ICON_GAP,
-    ))
-}
-
-/// What every location row shares, so the rows line up.
-#[derive(Clone, Copy)]
-struct LocationColumns {
-    /// Copies differ in place, so each row names its own.
-    show_place: bool,
-    tool_column_width: Pixels,
-    is_dark: bool,
-}
-
-/// One file the Resource is installed at: the marks of the tools that read it in a leading
-/// column, then the path at its own width with its place (when copies differ in place), any
-/// status, and a built-in mark beside it.
-fn render_resource_location(
-    index: usize,
-    location: &ResourceLocation,
-    columns: LocationColumns,
-    cx: &App,
-) -> gpui::AnyElement {
-    let path: SharedString = location.path.clone().into();
-    let tools = location
-        .harnesses
-        .iter()
-        .map(|harness| runtime::harness_catalog::display_name(*harness))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let built_in_owner = location
-        .harnesses
-        .first()
-        .map_or("its AI harness", |harness| {
-            runtime::harness_catalog::display_name(*harness)
-        });
-    h_flex()
-        .id(("resource-location", index))
-        .role(Role::ListItem)
-        .aria_label(format!(
-            "{}, {}{}{}, read by {tools}",
-            location.path,
-            location.place,
-            location
-                .status
-                .map_or_default(|status| format!(", {status}")),
-            if location.built_in { ", built-in" } else { "" },
-        ))
-        .w_full()
-        .min_w_0()
-        .gap_2()
-        .child(
-            h_flex()
-                .flex_none()
-                .w(columns.tool_column_width)
-                .gap(px(LOCATION_TOOL_ICON_GAP))
-                .children(
-                    location
-                        .harnesses
-                        .iter()
-                        .enumerate()
-                        .map(|(tool_index, harness)| {
-                            let name: SharedString =
-                                runtime::harness_catalog::display_name(*harness).into();
-                            div()
-                                .id(SharedString::from(format!(
-                                    "resource-location-{index}-tool-{tool_index}"
-                                )))
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(name.clone()).build(window, cx)
-                                })
-                                .child(harness_icon(*harness, columns.is_dark))
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .id(("resource-location-path", index))
-                .min_w_0()
-                .truncate()
-                .font_family(cx.theme().mono_font_family.clone())
-                .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
-                .child(location.path.clone()),
-        )
-        // A long place ("… · reads Codex's folder") shrinks with the path rather than
-        // squeezing the path out of the row.
-        .when(columns.show_place, |this| {
-            let place: SharedString = location.place.clone().into();
-            this.child(
-                div()
-                    .id(("resource-location-place", index))
-                    .min_w_0()
-                    .truncate()
-                    .tooltip(move |window, cx| Tooltip::new(place.clone()).build(window, cx))
-                    .child(location.place.clone()),
-            )
-        })
-        .when_some(location.status, |this, status| {
-            this.child(
-                div()
-                    .flex_none()
-                    .font_medium()
-                    .text_color(cx.theme().warning)
-                    .child(status),
-            )
-        })
-        .when(location.built_in, |this| {
-            let tooltip: SharedString =
-                format!("Shipped and managed by {built_in_owner}; edits may be replaced").into();
-            this.child(
-                div()
-                    .id(("resource-location-built-in", index))
-                    .flex_none()
-                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                    .child("Built-in"),
-            )
-        })
-        .into_any_element()
 }

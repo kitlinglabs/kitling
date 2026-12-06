@@ -1,4 +1,4 @@
-//! How a run waits out a pause (docs/evals-plan.md, Engine: time 5, E7).
+//! How a run waits out a pause.
 //!
 //! Until a usage limit resets, until a signed-out harness is signed in again (checked at a slow
 //! interval), or until the run's token budget is raised past what it used. The clock, the sleep
@@ -15,19 +15,13 @@ use eval_runner::probe::{HarnessSetup, SignIn};
 use eval_runner::runner::RunWaits;
 use harnesses::trial::Env;
 
-/// How often a waiting run looks again: a cancel, a raised budget, or a reset time passing is
-/// noticed within this.
 pub const WAIT_POLL: Duration = Duration::from_secs(1);
-/// How often a run paused on a sign-out asks the harness whether it is signed in again.
 pub const SIGN_IN_CHECK_EVERY: Duration = Duration::from_mins(2);
 
-/// A run's token budget, shared with whoever may raise it while the run waits (Settings ›
-/// Evals). Clones share the value.
 #[derive(Clone, Debug, Default)]
 pub struct RunBudget(Arc<AtomicU64>);
 
 impl RunBudget {
-    /// A budget of `tokens`; `None` is no budget.
     #[must_use]
     pub fn new(tokens: Option<NonZeroU64>) -> Self {
         let budget = Self::default();
@@ -35,26 +29,20 @@ impl RunBudget {
         budget
     }
 
-    /// The budget now; `None` is no budget.
     #[must_use]
     pub fn get(&self) -> Option<NonZeroU64> {
         NonZeroU64::new(self.0.load(Ordering::Relaxed))
     }
 
-    /// Changes the budget; a run paused on it goes on once it is past what the run used.
     pub fn set(&self, tokens: Option<NonZeroU64>) {
         self.0
             .store(tokens.map_or(0, NonZeroU64::get), Ordering::Relaxed);
     }
 }
 
-/// What a run does when a harness signs out mid-run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SignedOutRuns {
-    /// Pause until it is signed in again: the app's runs, whose Stop run is a click away.
     Pause,
-    /// Keep the trial as "not logged in" and go on: runs nobody watches (`kitling eval`, an
-    /// agent's), which shouldn't wait without end.
     KeepTrial,
 }
 
@@ -62,7 +50,6 @@ type Now = dyn Fn() -> i64 + Send + Sync;
 type Sleep = dyn Fn(Duration) + Send + Sync;
 type SignedIn = dyn Fn(&HarnessSetup, Env<'_>) -> SignIn + Send + Sync;
 
-/// The clock, sleep and sign-in check a waiting run uses: the system's, or a test's.
 #[derive(Clone)]
 pub struct WaitSeams {
     now: Arc<Now>,
@@ -71,7 +58,6 @@ pub struct WaitSeams {
 }
 
 impl WaitSeams {
-    /// The system clock, a real sleep, and the harness's own sign-in check.
     #[must_use]
     pub fn of_process() -> Self {
         Self {
@@ -87,8 +73,6 @@ impl WaitSeams {
         }
     }
 
-    /// Seams for tests: `now` in Unix milliseconds, a `sleep` that may move that clock on, and
-    /// a sign-in check by harness.
     #[must_use]
     pub fn new(
         now: impl Fn() -> i64 + Send + Sync + 'static,
@@ -102,14 +86,12 @@ impl WaitSeams {
         }
     }
 
-    /// Now on this clock, in Unix milliseconds.
     #[must_use]
     pub(crate) fn now_ms(&self) -> i64 {
         (self.now)()
     }
 }
 
-/// A run's [`RunWaits`]: its harnesses, its budget, and what it does on a sign-out.
 pub struct RunWaiter<'a> {
     pub(crate) seams: &'a WaitSeams,
     pub(crate) env: Env<'a>,
@@ -119,7 +101,6 @@ pub struct RunWaiter<'a> {
 }
 
 impl RunWaiter<'_> {
-    /// Sleeps until `ready` or `cancel`, looking again every [`WAIT_POLL`] at most.
     fn sleep_until(&self, cancel: &AtomicBool, mut ready: impl FnMut() -> Option<Duration>) {
         while !cancel.load(Ordering::Relaxed) {
             match ready() {
@@ -186,7 +167,6 @@ fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// The time from `now_ms` until `at_ms`; `None` once it passed.
 fn left_until(at_ms: i64, now_ms: i64) -> Option<Duration> {
     u64::try_from(at_ms.saturating_sub(now_ms))
         .ok()
@@ -223,8 +203,6 @@ mod tests {
         }
     }
 
-    /// Seams on a test clock starting at [`START_MS`]; `on_sleep` runs after each sleep with
-    /// the clock's new time.
     fn seams(
         signed_in: impl Fn(i64) -> SignIn + Send + Sync + 'static,
         on_sleep: impl Fn(i64) + Send + Sync + 'static,

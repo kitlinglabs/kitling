@@ -28,7 +28,6 @@ fn git_kind() -> Result<UpstreamSourceKind, Box<dyn Error>> {
     })
 }
 
-/// A git snapshot at `commit` holding one skill folder per name.
 fn skills(commit: char, names: &[&str]) -> Result<UpstreamSnapshot, Box<dyn Error>> {
     let files = names
         .iter()
@@ -77,7 +76,6 @@ fn preview(
     }
 }
 
-/// Installs `snapshot` as a source of `kind`: every previewed member installed, but `skip`.
 fn install(
     fixture: &Fixture,
     kind: &UpstreamSourceKind,
@@ -190,7 +188,6 @@ fn record_check(
     )
 }
 
-/// Resolves `incoming` with every row's default, as Kitling applies an update.
 fn resolve(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -226,7 +223,6 @@ fn plan_kind(
     Ok(status(fixture, source_id)?.source.kind)
 }
 
-/// Add as the user reviews it: `paths` of the plan of `at`, answered as Kitling installs.
 fn add(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -267,7 +263,6 @@ fn submit(
     )
 }
 
-/// The message of a refused command.
 fn refusal(result: Result<CommandResult, CoordinatorError<SqliteLibraryBackendError>>) -> String {
     match result {
         Ok(result) => format!("not refused: {result:?}"),
@@ -390,8 +385,6 @@ fn new_members_alone_offer_an_update_until_skipped() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// Add installs a new member into the existing source at its pin, as a new Resource that
-/// follows it; it is then a member, so neither new nor addable again.
 #[test]
 fn add_installs_a_new_member_into_the_source() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

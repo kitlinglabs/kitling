@@ -25,7 +25,6 @@ fn change(agent: &str, name: &str, previous: Option<u8>, after: u8) -> AgentChan
     }
 }
 
-/// A Git source whose list name is `name` (`owner/repository`, or a bare name).
 pub(crate) fn source_named(name: &str) -> domain::upstream::UpstreamSourceKind {
     let url = domain::upstream::SourceUrl::parse(&format!("https://github.com/{name}"))
         .unwrap_or_else(|error| panic!("source url {name}: {error}"));
@@ -48,8 +47,6 @@ fn applied(source: &str, name: &str, previous: u8, after: u8) -> AppliedUpdate {
     }
 }
 
-/// One agent change says who changed what, opens the version before, and Undo puts that one
-/// back; several changes to the same skill read as one, from its first version to its last.
 #[test]
 fn one_agent_change_offers_undo_to_the_version_before() {
     let notice = agent_notice(&[change("claude-code", "backend", Some(1), 2)])
@@ -90,7 +87,6 @@ fn an_added_skill_offers_no_undo() {
     assert_eq!(notice.undo, None);
 }
 
-/// Changes to several skills read as a count, with no Undo; What changed opens the first.
 #[test]
 fn several_agent_changes_read_as_a_count() {
     let notice = agent_notice(&[
@@ -113,8 +109,6 @@ fn several_agent_changes_read_as_a_count() {
     assert_eq!(agent_notice(&[]), None);
 }
 
-/// One skill updated on its own says from where and offers Undo to the version captured when
-/// the update applied; several read as a count with What changed only.
 #[test]
 fn automatic_updates_say_what_updated_from_where() {
     let one = update_notice(&[applied("cloudflare", "agents-sdk", 1, 2)])
@@ -147,9 +141,6 @@ fn automatic_updates_say_what_updated_from_where() {
     assert_eq!(update_notice(&[]), None);
 }
 
-/// Changes to one skill are told as one only while each starts from the version the one before
-/// made; a change in between (the user's, or another agent's) splits them, and each part's Undo
-/// goes back only over its own changes.
 #[test]
 fn changes_to_one_skill_with_another_in_between_are_told_apart() {
     let chained = agent_notices(&[

@@ -23,8 +23,6 @@ use super::*;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// The `git` on this process's `PATH`, or `None` with a skip message when there is none or it
-/// is older than [`MIN_GIT_VERSION`].
 fn real_git(test: &str) -> Option<PathBuf> {
     let found = std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
@@ -53,7 +51,6 @@ fn search_path() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
 }
 
-/// One entry of a fixture tree: a path, a mode, and the blob bytes (a commit id for a gitlink).
 struct Entry {
     path: Vec<u8>,
     mode: &'static str,
@@ -76,8 +73,6 @@ fn entry(path: &[u8], mode: &'static str, content: &[u8]) -> Entry {
     }
 }
 
-/// A temp directory holding a fixture bare repository, a `HOME` with no git configuration, a
-/// cache, and room for scripts and markers.
 struct Fixture {
     temp: TempDir,
     git: PathBuf,
@@ -121,7 +116,6 @@ impl Fixture {
         GitCache::open(cache_directory(&self.path("support")))
     }
 
-    /// The parent environment the fetcher inherits: this `PATH` and the empty `HOME`.
     fn parent(&self) -> Vec<(OsString, OsString)> {
         vec![
             ("PATH".into(), search_path()),
@@ -133,7 +127,6 @@ impl Fixture {
         Git::for_tests(self.parent(), None, true, limits)
     }
 
-    /// Runs real git for fixture building, with no user or system configuration.
     fn plumbing(
         &self,
         args: &[&str],
@@ -222,7 +215,6 @@ impl Fixture {
         )
     }
 
-    /// Commits `entries` as the tip of `branch` and returns the commit.
     fn commit(
         &self,
         branch: &str,
@@ -242,7 +234,6 @@ impl Fixture {
         Ok(commit)
     }
 
-    /// The cache repository of this fixture's URL.
     fn cached(&self, cache: &GitCache) -> PathBuf {
         cache
             .root()
@@ -282,8 +273,6 @@ fn script(path: &Path, body: &str) -> Result<PathBuf, Box<dyn std::error::Error>
     Ok(path.to_path_buf())
 }
 
-/// A fake `git` in its own directory that answers `--version` with `version` and runs `body`
-/// for anything else.
 fn fake_git(
     directory: &Path,
     version: &str,
@@ -309,7 +298,6 @@ fn fake_fetcher(bin: &Path, home: &Path, limits: GitLimits) -> Result<Git, GitEr
     )
 }
 
-/// Validates a source the way a caller does before fetching.
 fn source(
     url: &str,
     reference: Option<&str>,
@@ -319,7 +307,6 @@ fn source(
 }
 
 impl Git {
-    /// Fetches a validated source as a caller does.
     fn fetch_source(
         &self,
         cache: &GitCache,
@@ -345,12 +332,8 @@ fn paths(snapshot: &GitSnapshot) -> Vec<(&str, bool)> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------
 // Fetching and reading
-// ---------------------------------------------------------------------------------------------
 
-/// A folder is read with its modes; the default branch, a branch, a tag, an all-digit branch,
-/// a qualified ref, and a full commit all resolve; the digest is recomputed.
 #[test]
 fn a_folder_is_fetched_by_every_kind_of_reference() -> TestResult {
     let Some(fixture) = Fixture::new("a_folder_is_fetched_by_every_kind_of_reference")? else {
@@ -442,7 +425,6 @@ fn a_folder_is_fetched_by_every_kind_of_reference() -> TestResult {
     Ok(())
 }
 
-/// Symlinks and gitlinks are skipped and reported; version-control folders too.
 #[test]
 fn symlinks_and_gitlinks_are_skipped_and_reported() -> TestResult {
     let Some(fixture) = Fixture::new("symlinks_and_gitlinks_are_skipped_and_reported")? else {
@@ -492,8 +474,6 @@ fn symlinks_and_gitlinks_are_skipped_and_reported() -> TestResult {
     Ok(())
 }
 
-/// Names one case- and normalisation-insensitive disk would merge, and names that are not
-/// UTF-8 or hold control characters, refuse the source.
 #[test]
 fn colliding_and_unsafe_names_are_refused() -> TestResult {
     let Some(fixture) = Fixture::new("colliding_and_unsafe_names_are_refused")? else {
@@ -519,7 +499,6 @@ fn colliding_and_unsafe_names_are_refused() -> TestResult {
     Ok(())
 }
 
-/// Each bundle limit refuses the source with its typed limit.
 #[test]
 fn each_bundle_limit_is_enforced() -> TestResult {
     let Some(fixture) = Fixture::new("each_bundle_limit_is_enforced")? else {
@@ -602,7 +581,6 @@ fn each_bundle_limit_is_enforced() -> TestResult {
     Ok(())
 }
 
-/// Pseudo-random, incompressible bytes.
 fn noise(length: usize) -> Vec<u8> {
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
     (0..length)
@@ -640,7 +618,6 @@ fn pack_files(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// A fetch over the byte cap is killed and leaves no pack, partial or whole.
 #[test]
 fn a_fetch_over_the_byte_cap_is_killed_with_no_partial_pack() -> TestResult {
     let Some(fixture) = Fixture::new("a_fetch_over_the_byte_cap_is_killed_with_no_partial_pack")?
@@ -711,9 +688,6 @@ fn pathspec_magic_is_matched_literally() -> TestResult {
     Ok(())
 }
 
-/// A cached blob with a flipped byte, or a damaged object, fails the digest or read under the
-/// lock; the repository is removed and fetched once more, which heals it against a good remote.
-/// A pin the remote itself does not match still fails.
 #[test]
 fn a_damaged_cache_heals_once_and_a_bad_pin_still_fails() -> TestResult {
     let Some(fixture) = Fixture::new("a_damaged_cache_heals_once_and_a_bad_pin_still_fails")?
@@ -779,9 +753,7 @@ fn a_damaged_cache_heals_once_and_a_bad_pin_still_fails() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Hostile configuration, environment, and repository content
-// ---------------------------------------------------------------------------------------------
 
 /// A `.gitattributes` smudge filter and a `reference-transaction` hook, both configured in the
 /// user's own git configuration, never run during a fetch and read.
@@ -846,8 +818,6 @@ fn smudge_filters_and_reference_transaction_hooks_never_run() -> TestResult {
     Ok(())
 }
 
-/// An inherited `GIT_CONFIG_COUNT` (and `GIT_SSH_COMMAND`) setting the ssh command has no
-/// effect: Kitling's own ssh command runs, with agent forwarding off and no prompts.
 #[test]
 fn inherited_git_config_cannot_set_the_ssh_command() -> TestResult {
     let Some(fixture) = Fixture::new("inherited_git_config_cannot_set_the_ssh_command")? else {
@@ -908,8 +878,6 @@ fn inherited_git_config_cannot_set_the_ssh_command() -> TestResult {
     Ok(())
 }
 
-/// The environment starts empty: only the allowlist passes, every `GIT_*` is dropped, and the
-/// fixed no-prompt variables are set. The command has the plan's exact shape.
 #[test]
 #[allow(clippy::too_many_lines)] // One fake git run checked against the plan's whole command.
 fn the_environment_and_command_line_are_fixed() -> TestResult {
@@ -1029,7 +997,6 @@ fn the_environment_and_command_line_are_fixed() -> TestResult {
     Ok(())
 }
 
-/// A hostile URL, reference, or path is refused before git runs; a valid one reaches git.
 #[test]
 fn hostile_sources_are_refused_before_git_runs() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1078,8 +1045,6 @@ fn hostile_sources_are_refused_before_git_runs() -> TestResult {
     Ok(())
 }
 
-/// Stderr carrying ANSI escapes, a bidirectional override, and an `https://user:token@` URL
-/// becomes a typed error with none of them, in the error and in the logs.
 #[test]
 fn hostile_stderr_is_sanitised_in_errors_and_logs() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1122,12 +1087,8 @@ fn hostile_stderr_is_sanitised_in_errors_and_logs() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // The git program
-// ---------------------------------------------------------------------------------------------
 
-/// No git on the path, or one that is not executable, is `Missing`; an old one is `TooOld`; a
-/// current one is found by its absolute path.
 #[test]
 fn a_missing_or_too_old_git_is_a_typed_error() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1186,7 +1147,6 @@ fn a_missing_or_too_old_git_is_a_typed_error() -> TestResult {
     Ok(())
 }
 
-/// A fetch past its timeout is killed with its whole process group; a cancelled one stops too.
 #[test]
 fn a_slow_fetch_times_out_and_a_cancelled_one_stops() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1237,11 +1197,8 @@ fn a_slow_fetch_times_out_and_a_cancelled_one_stops() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // The cache
-// ---------------------------------------------------------------------------------------------
 
-/// Two concurrent fetches of one URL serialise on the cache lock; fetches of two URLs do not.
 #[test]
 fn concurrent_fetches_of_one_url_serialise() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1290,8 +1247,6 @@ fn concurrent_fetches_of_one_url_serialise() -> TestResult {
     Ok(())
 }
 
-/// The cache directory is created 0700 and refused when another user could reach it, and its
-/// root is always the caller's (a scratch support directory here).
 #[test]
 fn the_cache_directory_is_private() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1320,9 +1275,6 @@ fn the_cache_directory_is_private() -> TestResult {
     Ok(())
 }
 
-/// Collects until `expected` repositories go or five seconds pass. A git child that another
-/// test thread forks holds a copy of a lock file until it execs, so a lock can look held for an
-/// instant; collection then rightly leaves that URL for later.
 fn collect_expecting(
     cache: &GitCache,
     referenced: &[String],
@@ -1404,8 +1356,6 @@ fn collection_removes_unreferenced_then_least_recently_used() -> TestResult {
     Ok(())
 }
 
-/// Production commands refuse the `file` protocol (only `Git::for_tests` can allow it) and run
-/// the `ssh` found once, by absolute path, with fixed options; with no `ssh`, nothing runs.
 #[test]
 fn production_commands_pin_the_file_protocol_and_ssh() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1460,9 +1410,6 @@ fn production_commands_pin_the_file_protocol_and_ssh() -> TestResult {
     Ok(())
 }
 
-/// An anonymous command (a preview from anything but the app) resets every credential helper
-/// and extra header, reads none of the user's or system git configuration, and gives ssh no
-/// configuration file, agent, or key, while keeping every hardening setting.
 #[test]
 fn an_anonymous_command_drops_the_users_authority() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1779,12 +1726,10 @@ fn a_lingering_child_cannot_hang_a_fetch() -> TestResult {
     Ok(())
 }
 
-/// The fake-git body that finds `--git-dir` and creates its pack directory as `$pack`.
 const FIND_PACK: &str = "for argument in \"$@\"; do case \"$argument\" in --git-dir=*) \
                          repository=\"${argument#--git-dir=}\";; esac; done; \
                          pack=\"$repository/objects/pack\"; /bin/mkdir -p \"$pack\"";
 
-/// A fetch that fails leaves no temporary pack behind.
 #[test]
 fn a_failed_fetch_leaves_no_temporary_pack() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1813,7 +1758,6 @@ fn a_failed_fetch_leaves_no_temporary_pack() -> TestResult {
     Ok(())
 }
 
-/// A slow download is killed as soon as it passes the cap, long before it would finish.
 #[test]
 fn a_slow_download_over_the_cap_is_killed_mid_fetch() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1852,7 +1796,6 @@ fn a_slow_download_over_the_cap_is_killed_mid_fetch() -> TestResult {
     Ok(())
 }
 
-/// A lock held past the wait gives up as `Busy`; a lock file that is a link is refused.
 #[test]
 fn a_held_lock_is_busy_and_a_linked_lock_is_refused() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1883,7 +1826,6 @@ fn a_held_lock_is_busy_and_a_linked_lock_is_refused() -> TestResult {
     Ok(())
 }
 
-/// A full commit the remote answers with another commit is refused.
 #[test]
 fn a_full_commit_answered_with_another_commit_is_refused() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -1968,9 +1910,6 @@ fn an_offline_fetch_keeps_the_cache_and_its_pins() -> TestResult {
     Ok(())
 }
 
-/// A full commit the cache already holds reads without a fetch: with the remote gone, the commit
-/// a moment ago fetched at `HEAD` still reads, while a commit the cache lacks still fetches (and
-/// fails offline).
 #[test]
 fn a_cached_commit_reads_without_a_fetch() -> TestResult {
     let Some(fixture) = Fixture::new("a_cached_commit_reads_without_a_fetch")? else {
@@ -1992,8 +1931,6 @@ fn a_cached_commit_reads_without_a_fetch() -> TestResult {
     Ok(())
 }
 
-/// A fetch reports the bytes it received as it goes, read from the pack directory the byte cap
-/// watches; a second fetch of what the cache holds reports only what it added.
 #[test]
 fn a_fetch_reports_the_bytes_it_received() -> TestResult {
     let Some(fixture) = Fixture::new("a_fetch_reports_the_bytes_it_received")? else {
@@ -2015,16 +1952,12 @@ fn a_fetch_reports_the_bytes_it_received() -> TestResult {
     Ok(())
 }
 
-/// A running local server: its port, the `Authorization` header of each request it answered,
-/// and its thread.
 type ChallengingServer = (
     u16,
     std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     std::thread::JoinHandle<()>,
 );
 
-/// A local HTTP server that answers every request `401` with a Basic challenge and records each
-/// request's `Authorization` header (empty when none). It stops when `stop` is set.
 fn challenging_server(
     stop: std::sync::Arc<AtomicBool>,
 ) -> Result<ChallengingServer, Box<dyn std::error::Error>> {
@@ -2071,8 +2004,6 @@ fn challenging_server(
     Ok((port, seen, server))
 }
 
-/// An anonymous preview sends none of the user's `~/.netrc` credentials after a `401` (its
-/// `HOME` is an empty private folder), while the app's own fetch from the same `HOME` does.
 #[test]
 fn an_anonymous_preview_sends_no_netrc_credentials() -> TestResult {
     let Some(fixture) = Fixture::new("an_anonymous_preview_sends_no_netrc_credentials")? else {

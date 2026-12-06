@@ -24,17 +24,13 @@ use gpui::{Context, WeakEntity, Window};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationFailureKind, LibraryMutationUpdate};
 
-/// What a restore's notification offers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AfterRestore {
-    /// The skill follows a source, and the restore paused its updates.
     ResumeUpdates,
-    /// The skill follows no source: put back the version that was current.
     Undo,
 }
 
 impl AfterRestore {
-    /// The notification's button.
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::ResumeUpdates => crate::routes::library::source_presenters::RESUME_UPDATES,
@@ -43,8 +39,6 @@ impl AfterRestore {
     }
 }
 
-/// "Restored study · updates paused", or "Restored study" for a skill that follows no source.
-/// A version `attempt_by` an agent tried says so: "Using Claude's version of study".
 pub(crate) fn restore_notice(name: &str, after: AfterRestore, attempt_by: Option<&str>) -> String {
     let name = domain::trust::visible_text(name);
     let done = attempt_by.map_or_else(
@@ -57,16 +51,13 @@ pub(crate) fn restore_notice(name: &str, after: AfterRestore, attempt_by: Option
     }
 }
 
-/// Failure copy for the changes this file submits besides Use this version.
 const RESUME_FAILED: &str = "Couldn't resume updates. Try again.";
 const USE_UPDATE_FAILED: &str = "Couldn't use the update. Try again.";
 const RUN_CHECK_AGAIN_FAILED: &str = "Couldn't run the check again. Try again.";
 const UNDO_FAILED: &str = "Couldn't undo. Try again.";
 
-/// What a change this file submits says when it changes nothing.
 #[derive(Clone, Debug)]
 enum FollowFailure {
-    /// This line, whatever the reason.
     Says(&'static str),
     /// An Undo of a change to this skill: when the skill changed since, [`CHANGED_SINCE`] and
     /// its Version history; otherwise [`UNDO_FAILED`].
@@ -94,7 +85,6 @@ fn say_follow_failure(
     }
 }
 
-/// Keys a restore's notification by its Resource, so a second restore replaces the first.
 struct RestoreNoticeId;
 
 /// The restore a notification describes: which Resource, under what name, and the versions it
@@ -103,15 +93,11 @@ struct RestoreDone {
     resource_id: ResourceId,
     name: String,
     after: AfterRestore,
-    /// The version that was current before the restore.
     previous_head: RevisionId,
-    /// The version the restore made current.
     new_head: RevisionId,
-    /// The agent that tried the version, when an attempt was published.
     attempt_by: Option<String>,
 }
 
-/// The edit the person was asked to discard for Use this version.
 struct ChosenDiscard {
     resource_id: ResourceId,
     session_id: uuid::Uuid,
@@ -120,8 +106,6 @@ struct ChosenDiscard {
 }
 
 impl ResourceRoute {
-    /// Shows the selected Resource's version history in place of its details, with `select`
-    /// expanded once it loads (the current version when `None`).
     pub(crate) fn open_version_history(
         &self,
         select: Option<RevisionId>,
@@ -133,16 +117,12 @@ impl ResourceRoute {
         });
     }
 
-    /// See changes on a waiting update: the selected Resource's version history with the
-    /// update that waits for it above the current version, expanded to what it would change.
     pub(crate) fn open_waiting_update(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_history(window, cx, |history, resource_id, sources, window, cx| {
             history.open_waiting_update(resource_id, sources, window, cx);
         });
     }
 
-    /// Opens the history as `open` does, for the selected Resource, its native sources, and
-    /// the paths whose permissions it was delivered without (they say "not allowed yet").
     fn open_history(
         &self,
         window: &mut Window,
@@ -175,9 +155,6 @@ impl ResourceRoute {
         });
     }
 
-    /// Allow beside a file in the history whose permissions are not allowed yet: allows the
-    /// selected Resource's declined permissions, as the details' Allow does, and shows the
-    /// open version again without "not allowed yet".
     pub(crate) fn allow_permissions_from_history(
         &self,
         window: &mut Window,
@@ -197,17 +174,14 @@ impl ResourceRoute {
         });
     }
 
-    /// Returns the inspector to the details.
     pub(crate) fn close_version_history(&self, cx: &mut Context<Self>) {
         self.version_history.update(cx, VersionHistory::close);
     }
 
-    /// Leaves whatever the detail pane shows in place of the details: the version history.
     pub(crate) fn close_sub_views(&self, cx: &mut Context<Self>) {
         self.close_version_history(cx);
     }
 
-    /// Follows a navigation history location: opens or closes the version history.
     pub(crate) fn restore_version_history(
         &self,
         open: bool,
@@ -232,8 +206,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Use this version on the selected version. Unsaved edits are not dropped silently: the
-    /// person is asked to discard them first, and nothing commits the edit while they decide.
     pub(crate) fn use_selected_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(resource_id) = self.version_history.read(cx).resource_id().cloned() else {
             return;
@@ -363,8 +335,6 @@ impl ResourceRoute {
         .detach();
     }
 
-    /// Ends the discard of `discard`'s session; `deleted` says whether its draft is gone. An
-    /// edit whose draft stays resumes its draft write. Returns whether the session is current.
     fn end_discard(
         &mut self,
         discard: &ChosenDiscard,
@@ -380,7 +350,6 @@ impl ResourceRoute {
         true
     }
 
-    /// Restores the selected version as a new head; the history then lists it as current.
     fn restore_selected_version(&self, window: &Window, cx: &mut Context<Self>) {
         let request = self.version_history.update(cx, |history, cx| {
             cx.notify();
@@ -418,15 +387,14 @@ impl ResourceRoute {
                 }
             };
         let ticket = self.mutation_state.update(cx, MutationState::begin);
+        let mutation_state = self.mutation_state.downgrade();
         cx.spawn_in(window, async move |route, cx| {
             let result = receiver
                 .recv()
                 .await
                 .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = route.update_in(cx, |route, window, cx| {
-                route
-                    .mutation_state
-                    .update(cx, |state, cx| state.finish(ticket, cx));
                 if route.library.read(cx).session().same_library(admission) {
                     route.settle_restore(&request, (name, after), result, window, cx);
                 }
@@ -435,8 +403,6 @@ impl ResourceRoute {
         .detach();
     }
 
-    /// Settles a restore: a commit refreshes the Library, the details, and the history; anything
-    /// else records customer copy on the history.
     fn settle_restore(
         &mut self,
         request: &VersionRestoreRequest,
@@ -486,7 +452,6 @@ impl ResourceRoute {
 }
 
 impl ResourceRoute {
-    /// "Restored study · updates paused" with Resume updates, or "Restored study" with Undo.
     fn notify_restored(
         route: WeakEntity<Self>,
         done: RestoreDone,
@@ -527,7 +492,6 @@ impl ResourceRoute {
         window.push_notification(notification.id1::<RestoreNoticeId>(key), cx);
     }
 
-    /// Resume updates: `resource_id` takes its source's updates again.
     pub(crate) fn resume_updates(
         &self,
         resource_id: ResourceId,
@@ -546,8 +510,6 @@ impl ResourceRoute {
         );
     }
 
-    /// Use update: `resource_id` takes the source's version it kept out; its current content
-    /// stays in its history.
     pub(crate) fn use_source_update(
         &self,
         resource_id: ResourceId,
@@ -563,8 +525,6 @@ impl ResourceRoute {
         );
     }
 
-    /// The update-check card's Run check again: `resource_id`'s update waits for its check
-    /// again, and the check starts as any due check does once that lands.
     pub(crate) fn run_eval_check_again(
         &self,
         resource_id: ResourceId,
@@ -598,10 +558,6 @@ impl ResourceRoute {
         );
     }
 
-    /// Undo on a change nobody made in this window (an agent's, or an update a source applied
-    /// on its own): `resource_id` goes back to the version before it, as long as its head is
-    /// still the version the change made. Its notification then says it was restored, with
-    /// Resume updates when going back paused its source's updates.
     pub(crate) fn undo_change(
         &self,
         resource_id: ResourceId,
@@ -652,9 +608,6 @@ impl ResourceRoute {
         );
     }
 
-    /// Submits a change to how one Resource follows its source, or an Undo. Once it lands, the
-    /// list, the details, an open history, and the sources are read again, so the banner and
-    /// row marker follow, and `then` hears what it did; a failure says `failed`.
     fn submit_follow_change(
         &self,
         mutation: LibraryMutation,
@@ -672,12 +625,11 @@ impl ResourceRoute {
             }
         };
         let ticket = self.mutation_state.update(cx, MutationState::begin);
+        let mutation_state = self.mutation_state.downgrade();
         cx.spawn_in(window, async move |route, cx| {
             let result = receiver.recv().await;
+            let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = route.update_in(cx, |route, window, cx| {
-                route
-                    .mutation_state
-                    .update(cx, |state, cx| state.finish(ticket, cx));
                 if !route.library.read(cx).session().same_library(admission) {
                     return;
                 }
@@ -723,8 +675,6 @@ impl ResourceRoute {
 mod tests {
     use super::{AfterRestore, restore_notice};
 
-    /// A skill that follows a source is paused by the restore, so its notice says so and offers
-    /// Resume updates; any other skill offers Undo.
     #[test]
     fn the_restore_notice_says_whether_updates_paused() {
         assert_eq!(

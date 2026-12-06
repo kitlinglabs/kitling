@@ -13,7 +13,6 @@ use domain::discovery::DiscoveryCandidate;
 use domain::resource::Resource;
 use std::os::unix::fs::symlink;
 
-/// A home where Codex, Cursor, Pi, `DeepSeek` and Claude Code are all set up.
 fn home_with_every_reader() -> Result<tempfile::TempDir, Box<dyn Error>> {
     let home = tempdir()?;
     for root in [
@@ -61,7 +60,6 @@ fn resource_named(fixture: &Fixture, slug: &str) -> Result<Resource, Box<dyn Err
         .ok_or_else(|| format!("no Resource {slug}").into())
 }
 
-/// Delivers `resource` to `harness`'s user Target.
 fn deliver(
     fixture: &Fixture,
     resource: &Resource,
@@ -143,10 +141,8 @@ fn adopt(fixture: &Fixture, candidates: Vec<DiscoveryCandidate>) -> Result<(), B
     Ok(())
 }
 
-/// Files with their bytes, by path.
 type Files<P> = Vec<(P, Vec<u8>)>;
 
-/// Every file under `root`, by its path, with its bytes.
 fn tree(root: &Path) -> Result<Files<PathBuf>, Box<dyn Error>> {
     let mut files = Vec::new();
     let mut folders = vec![root.to_path_buf()];
@@ -164,9 +160,6 @@ fn tree(root: &Path) -> Result<Files<PathBuf>, Box<dyn Error>> {
     Ok(files)
 }
 
-/// Delivers `slug` to Codex and Claude Code, then observes and adopts everything found, as
-/// Setup's automatic adoption does, twice: no candidate is Kitling's copy, and the Library
-/// gains no Resource and no source.
 fn assert_own_deliveries_stay_unadopted(
     fixture: &Fixture,
     slug: &str,
@@ -225,8 +218,6 @@ fn assert_own_deliveries_stay_unadopted(
     Ok(())
 }
 
-/// A Resource that follows an upstream source could not take a native copy, so each reader's
-/// view of its delivery became `release-notes-2`, `release-notes-3`, ….
 #[test]
 fn an_upstream_members_own_delivery_is_never_adopted_back() -> Result<(), Box<dyn Error>> {
     let fixture = fixture_in(home_with_every_reader()?)?;
@@ -238,8 +229,6 @@ fn an_upstream_members_own_delivery_is_never_adopted_back() -> Result<(), Box<dy
     assert_own_deliveries_stay_unadopted(&fixture, "release-notes")
 }
 
-/// A Resource of the person's own took the readers' views of its delivery as sources at
-/// Kitling's folders.
 #[test]
 fn a_resources_own_delivery_never_becomes_its_source() -> Result<(), Box<dyn Error>> {
     let fixture = fixture_in(home_with_every_reader()?)?;
@@ -299,7 +288,6 @@ fn a_copy_of_a_delivered_copy_elsewhere_is_superseded() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// The bytes Codex renders for a skill made from `input`, read from a scratch Library.
 fn codex_render(name: &str, content: &str) -> Result<Files<String>, Box<dyn Error>> {
     let scratch = fixture_in(home_with_every_reader()?)?;
     let resource = ResourceAuthoring::default()
@@ -323,9 +311,6 @@ fn codex_render(name: &str, content: &str) -> Result<Files<String>, Box<dyn Erro
         .collect()
 }
 
-/// A Resource adopted earlier from another Resource's delivered copy (an echo) leaves at the
-/// next observation: its own delivery is removed, while the copy it was adopted from and the
-/// person's link to it stay exactly as they were.
 #[test]
 fn an_echo_of_a_delivery_leaves_and_keeps_the_copy_it_came_from() -> Result<(), Box<dyn Error>> {
     let fixture = fixture_in(home_with_every_reader()?)?;
@@ -400,7 +385,6 @@ fn an_echo_of_a_delivery_leaves_and_keeps_the_copy_it_came_from() -> Result<(), 
     Ok(())
 }
 
-/// `~/.agents/skills/socratic-reasoning`, the person's link into a marketplace plugin.
 fn linked_into_marketplace(home: &Path) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
     let target = home.join(".claude/plugins/marketplaces/m/plugins/p/skills/socratic-reasoning");
     fs::create_dir_all(&target)?;
@@ -414,8 +398,6 @@ fn linked_into_marketplace(home: &Path) -> Result<(PathBuf, PathBuf), Box<dyn Er
     Ok((link, target))
 }
 
-/// Deleting a Resource adopted through the person's link into a marketplace plugin removes the
-/// link only: the plugin's files stay byte for byte.
 #[test]
 fn deleting_through_a_link_outside_kitlings_folders_removes_only_the_link()
 -> Result<(), Box<dyn Error>> {

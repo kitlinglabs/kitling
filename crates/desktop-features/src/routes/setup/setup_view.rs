@@ -12,15 +12,17 @@ use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
 use crate::features::library_file::{LibraryFileView, Placement as LibraryFilePlacement};
 use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::routes::settings::harness_presenters::SKILLS_ONLY;
 use crate::routes::settings::plugin_name_settings::{DEFAULT_PLUGIN_NAME, current_name};
 use crate::routes::setup::setup_agents_view::SetupAgentsView;
 use crate::routes::setup::setup_presenters::{
-    adoption_progress_label, adoption_progress_percent, library_size_label, ready_summary_label,
-    setup_action_label, try_it_command,
+    TryIt, adoption_progress_label, adoption_progress_percent, library_size_label,
+    ready_summary_label, setup_action_label, try_it,
 };
 use crate::routes::setup::setup_route::{SetupRoute, SetupStep, StepPlan, ToolChoices};
 use crate::routes::setup::setup_sources_view::SetupSourcesView;
 use crate::shell::shell_state::ShellState;
+use desktop_app::agent_setup::McpClient;
 use desktop_app::navigation::Route;
 use desktop_app::setup::{SetupAction, SetupAdoptionProgress, SetupState};
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
@@ -41,49 +43,36 @@ use gpui_component::{
     progress::Progress, v_flex,
 };
 
-/// The key context Setup's ⌘Return binds in.
 pub(crate) const SETUP_CONTEXT: &str = "Setup";
 
 const LOGO_PATH: &str = "brand/kitling-avatar.png";
 /// The logo at 128 px, for About (64 pt) and What's new (44 pt): a 2x screen samples it at its
 /// own size instead of shrinking the 512 px one each frame.
 pub(crate) const SMALL_LOGO_PATH: &str = "brand/kitling-avatar-128.png";
-/// Edge of the square the fox art is drawn in, beside the last step's heading.
 const FOX_SIZE: f32 = 88.;
-/// The widest the steps' content grows in a large window.
 pub(crate) const CONTENT_MAX_WIDTH: f32 = 960.;
-/// The widest the no-harness install list grows, so each link stays near its harness's name.
-const INSTALL_LIST_MAX_WIDTH: f32 = 560.;
+const INSTALL_LIST_MAX_WIDTH: f32 = 720.;
 const HARNESSES_PLACE: &str = "Settings → Harnesses";
-/// The tools step's heading when no AI harness is on this Mac: it says what was found.
 pub(crate) const NONE_FOUND_HEADING: &str = "No AI harness on this Mac yet";
-/// The line under it: installing later works too, and what Kitling does then.
 const NONE_FOUND_DETAIL: &str =
     "Install one now or later and open it once. Kitling finds it and adds your skills.";
-/// Continue on the tools step with no harness: Setup goes on without one.
 pub(crate) const CONTINUE_WITHOUT_ONE: &str = "Continue without one";
-/// The last step's note when no harness gets the Library.
 pub(crate) const NO_HARNESS_YET: &str =
     "No AI harness gets your skills yet. Kitling adds them when you install one.";
 
-/// Setup decisions the shell carries out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SetupEvent {
-    /// Reopen the Library session and scan again.
     Retry,
     ReturnToLibrary,
-    /// The harnesses and plugin name are saved: add what the scan found.
     ChoicesConfirmed,
-    /// Setup opened again is left: back to where it was opened.
     Leave,
 }
 
-/// Copy for each question step: the heading and the line under it.
 const fn step_copy(step: SetupStep) -> (&'static str, &'static str) {
     match step {
         SetupStep::Tools => (
             "Which AI harnesses should share your Library?",
-            "Each one gets the same skills, agents, and commands.",
+            "Each one gets your skills, and the agents and commands it supports.",
         ),
         SetupStep::Sources => (
             "Where do you get your plugins?",
@@ -97,33 +86,22 @@ const fn step_copy(step: SetupStep) -> (&'static str, &'static str) {
     }
 }
 
-/// Renders Setup from the observed [`SetupRoute`]. It observes the Library session and the
-/// harness detection for the tools step.
 pub(crate) struct SetupView {
     route: Entity<SetupRoute>,
     library: Entity<LibrarySessionController>,
     agents: Entity<SetupAgentsView>,
     sources: Entity<SetupSourcesView>,
-    /// "Import a Library file", for starting from another Mac's Library on a first run.
     library_file: Entity<LibraryFileView>,
-    /// Why the last Continue could not save the choices.
     save_error: Option<SharedString>,
     saving: Option<Task<()>>,
-    /// The step whose first control last took focus, so a step focuses it only on arrival.
     focused_step: Option<SetupStep>,
-    /// The first harness of the harnesses step, focused when the step is shown.
     first_tool_focus: FocusHandle,
     /// The plugin name in use, read from the preferences in the background each time Setup is
     /// shown (Settings may have changed it), so rendering never reads the disk.
     plugin_name: String,
     plugin_name_read: Option<Task<()>>,
-    /// The harnesses Kitling works with, from the harness catalog, each with its install page,
-    /// as the tools step lists them when none is found. The shell reads the catalog once.
     installable: Vec<(HarnessId, Option<&'static str>)>,
-    /// Whether the tools step last found no harness; `None` until detection has landed.
     found_none: Option<bool>,
-    /// "Claude Code found", once a harness appears while the step showed none: announced, not
-    /// drawn, as the harness's card takes the list's place.
     found_announcement: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
@@ -151,9 +129,24 @@ impl SetupView {
                 cx.notify();
             }));
         }
-        // The ready line counts the Library from its status.
         let library_route = library.read(cx).library_route().clone();
-        subscriptions.push(cx.observe(&library_route, |_, _, cx| cx.notify()));
+        let mut shown_status = library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .clone();
+        subscriptions.push(cx.observe(&library_route, move |_, route, cx| {
+            let status = &route.read(cx).model().library_status_read_model;
+            let same = match (status, &shown_status) {
+                (Some(status), Some(shown)) => std::sync::Arc::ptr_eq(status, shown),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                shown_status.clone_from(status);
+                cx.notify();
+            }
+        }));
         let mut shown = shell_state.read(cx).route() == Route::Setup;
         subscriptions.push(cx.observe(shell_state, move |view, shell_state, cx| {
             let now_shown = shell_state.read(cx).route() == Route::Setup;
@@ -186,12 +179,11 @@ impl SetupView {
             first_tool_focus: cx.focus_handle(),
             plugin_name: DEFAULT_PLUGIN_NAME.to_owned(),
             plugin_name_read: None,
-            // The skills-only harnesses wait in Settings › Harnesses: Setup offers the ones
-            // Kitling knows in full.
+            // Every built-in harness, the skills-only ones marked as such.
             installable: catalog
                 .harnesses
                 .iter()
-                .filter(|entry| !entry.harness.is_skills_only())
+                .filter(|entry| entry.harness.is_built_in())
                 .map(|entry| (entry.harness, entry.install_url))
                 .collect(),
             found_none: None,
@@ -206,7 +198,6 @@ impl SetupView {
         view
     }
 
-    /// Reads the plugin name in use off the main thread.
     fn read_plugin_name(&mut self, cx: &Context<Self>) {
         let read = cx.background_spawn(async { current_name() });
         self.plugin_name_read = Some(cx.spawn(async move |view, cx| {
@@ -225,19 +216,21 @@ impl SetupView {
     }
 
     /// The steps this run shows: Sources only when at least one harness is detected, and Agents
-    /// only when a harness is chosen and the bundled CLI binary is available.
+    /// only when a chosen harness can be connected to Kitling's MCP server and the bundled CLI
+    /// binary is available.
     fn plan(&self, cx: &mut App) -> StepPlan {
         let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
         let choices = ToolChoices::current(chosen.as_deref(), cx);
         StepPlan {
             sources: !choices.detected.is_empty(),
-            agents: !choices.chosen.is_empty() && self.agents.read(cx).cli_available(),
+            agents: choices
+                .chosen
+                .iter()
+                .any(|harness| McpClient::for_harness(*harness).is_some())
+                && self.agents.read(cx).cli_available(),
         }
     }
 
-    /// Whether detection has found no AI harness on this Mac. Before its first pass lands it has
-    /// found nothing yet, which is not the same; with no supervisor (a test) there is none to
-    /// wait for.
     fn finds_none(cx: &mut App) -> bool {
         let landed = cx
             .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
@@ -250,8 +243,6 @@ impl SetupView {
         landed && ToolChoices::current(None, cx).detected.is_empty()
     }
 
-    /// Follows detection: a harness that appears while the tools step found none is announced,
-    /// as its card takes the list's place.
     fn notice_found_harnesses(&mut self, cx: &mut Context<Self>) {
         let detected = ToolChoices::current(None, cx).detected;
         let found_none = Self::finds_none(cx);
@@ -276,26 +267,21 @@ impl SetupView {
         }
     }
 
-    /// Whether the sources step's field shows its error.
     #[cfg(test)]
     pub(crate) fn source_field_error(&self, cx: &App) -> bool {
         self.sources.read(cx).field_error()
     }
 
-    /// The sources step's rows, by name.
     #[cfg(test)]
     pub(crate) fn source_names(&self, cx: &App) -> Vec<String> {
         self.sources.read(cx).names()
     }
 
-    /// Whether the harnesses step's first harness holds focus.
     #[cfg(test)]
     pub(crate) fn first_tool_focused(&self, window: &Window) -> bool {
         self.first_tool_focus.is_focused(window)
     }
 
-    /// Continue: the next step, saving the choices on leaving Tools, or the Library
-    /// from the last step once it is ready.
     fn advance(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.saving.is_some() {
             return;
@@ -317,7 +303,6 @@ impl SetupView {
         }
     }
 
-    /// Leaves Setup opened again.
     fn leave(&mut self, cx: &mut Context<Self>) {
         self.save_error = None;
         cx.emit(SetupEvent::Leave);
@@ -329,8 +314,6 @@ impl SetupView {
         }
     }
 
-    /// Saves the chosen harnesses as a confirmed configuration off the main thread; once saved,
-    /// adding may start.
     fn save_choices(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.save_error = None;
         cx.notify();
@@ -363,9 +346,6 @@ impl SetupView {
         }));
     }
 
-    /// Writes the chosen harnesses as a confirmed configuration. With no harness on this Mac
-    /// there is nothing to choose, so the configuration is saved unconfirmed: a harness
-    /// installed later is turned on as soon as it is detected, as the step promises.
     fn save_harnesses(
         &self,
         cx: &mut Context<Self>,
@@ -449,8 +429,6 @@ impl SetupView {
             .into_any_element()
     }
 
-    /// The detected harnesses as cards, the chosen ones checked; the first takes focus on
-    /// arrival.
     fn render_tool_cards(
         &self,
         choices: &ToolChoices,
@@ -470,13 +448,18 @@ impl SetupView {
                 let harness = *harness;
                 let checked = choices.chosen.contains(&harness);
                 let name = runtime::harness_catalog::display_name(harness);
+                let skills_only = harness.is_skills_only();
                 let route = self.route.clone();
                 let preselected = preselected.clone();
                 Checkbox::new(SharedString::from(format!(
                     "setup-tool-{}",
                     harness.wire_value()
                 )))
-                .accessibility_label(name)
+                .accessibility_label(if skills_only {
+                    format!("{name}, {SKILLS_ONLY}")
+                } else {
+                    name.to_owned()
+                })
                 .when(index == 0, |this| this.track_focus(&first_tool_focus))
                 .checked(checked)
                 // The check, not a tint or a bright border, says the card is chosen; the chosen
@@ -495,59 +478,68 @@ impl SetupView {
                 })
                 .child(mark_tile(harness_icon(harness, is_dark), cx))
                 .child(
-                    div()
+                    v_flex()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(name),
+                        .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
+                        .when(skills_only, |this| this.child(skills_only_label(cx))),
                 )
                 .child(check_mark(checked, cx))
             }))
             .into_any_element()
     }
 
-    /// The harnesses Kitling works with, each with a link to its install page, while none is on
-    /// this Mac.
     fn render_install_list(&self, is_dark: bool, cx: &App) -> AnyElement {
-        v_flex()
+        // Two columns, so every built-in fits above the footer without scrolling.
+        div()
             .id("setup-install-list")
             .test_support()
             .role(Role::List)
             .aria_label("AI harnesses Kitling works with")
             .w_full()
             .max_w(px(INSTALL_LIST_MAX_WIDTH))
-            .rounded(cx.theme().radius_lg)
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().colors.list)
-            .overflow_hidden()
+            .grid()
+            .grid_cols(2)
+            .gap_1p5()
             .children(
                 self.installable
                     .iter()
                     .enumerate()
                     .map(|(index, (harness, url))| {
                         let name = runtime::harness_catalog::display_name(*harness);
+                        let skills_only = harness.is_skills_only();
                         h_flex()
                             .id(("setup-install-row", index))
                             .test_support()
                             .role(Role::ListItem)
-                            .aria_label(name)
-                            .min_h(px(52.))
-                            .px_4()
+                            .aria_label(if skills_only {
+                                format!("{name}, {SKILLS_ONLY}")
+                            } else {
+                                name.to_owned()
+                            })
+                            .min_h(px(44.))
+                            .px_3()
                             .gap_3()
                             .items_center()
-                            .when(index > 0, |row| {
-                                row.border_t_1().border_color(cx.theme().border)
-                            })
+                            .rounded(cx.theme().radius_lg)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().colors.list)
                             .child(mark_tile(harness_icon(*harness, is_dark), cx))
                             .child(
-                                div()
+                                v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(name),
+                                    // Small enough that a skills-only row keeps the height of
+                                    // the others.
+                                    .text_sm()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(name),
+                                    )
+                                    .when(skills_only, |this| this.child(skills_only_label(cx))),
                             )
                             .children(url.map(|url| install_link("setup", *harness, url)))
                     }),
@@ -555,7 +547,6 @@ impl SetupView {
             .into_any_element()
     }
 
-    /// The sources step; its field takes focus when the step is shown.
     fn render_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.focused_step != Some(SetupStep::Sources) {
             self.focused_step = Some(SetupStep::Sources);
@@ -634,10 +625,10 @@ impl SetupView {
         let complete = state == SetupState::Complete;
         let try_it = setup
             .sample_skill()
-            .filter(|_| complete && shared.contains(&HarnessId::ClaudeCode))
-            .map(|skill| try_it_command(&self.plugin_name, skill));
+            .filter(|_| complete)
+            .and_then(|skill| try_it(&shared, skill, &self.plugin_name));
         let is_dark = cx.theme().mode.is_dark();
-        let try_it = try_it.map(|command| try_it_card(&command, is_dark, cx));
+        let try_it = try_it.map(|(harness, step)| try_it_card(harness, &step, is_dark, cx));
         // Done with no harness sharing the Library: say when it will.
         let no_harness =
             matches!(state, SetupState::Complete | SetupState::Skipped) && shared.is_empty();
@@ -797,7 +788,6 @@ impl SetupView {
     }
 }
 
-/// The footer's primary button, label and whether it is on: Ready waits on the session's action.
 fn footer_primary(
     step: SetupStep,
     primary: Option<SetupAction>,
@@ -866,19 +856,13 @@ impl Render for SetupView {
     }
 }
 
-/// How the footer lets a person leave Setup before its last step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FooterExit {
-    /// A first run, while its choices are open: skip Setup for now.
     SetUpLater,
-    /// Setup opened again, before its choices are saved: leave with nothing changed.
     Cancel,
-    /// Setup opened again, past its saved choices: leave the optional steps.
     Done,
 }
 
-/// The footer's way out on `step`, if any. A first run keeps only Set up later; Setup opened
-/// again can always be left, saying whether anything was saved yet.
 const fn footer_exit(step: SetupStep, awaiting: bool, rerun: bool) -> Option<FooterExit> {
     match step {
         SetupStep::Tools if awaiting => Some(FooterExit::SetUpLater),
@@ -888,11 +872,8 @@ const fn footer_exit(step: SetupStep, awaiting: bool, rerun: bool) -> Option<Foo
     }
 }
 
-/// What the steps after the saved choices say beside the footer's way out.
 pub(crate) const CHOICES_SAVED: &str = "Your harnesses are saved.";
 
-/// The line on `step` saying the choices are saved: the optional steps come after the step
-/// that saves them, so leaving there keeps them (and the way out reads Done, not Cancel).
 const fn saved_note(step: SetupStep) -> Option<&'static str> {
     match step {
         SetupStep::Sources | SetupStep::Agents => Some(CHOICES_SAVED),
@@ -900,7 +881,6 @@ const fn saved_note(step: SetupStep) -> Option<&'static str> {
     }
 }
 
-/// The Kitling logo and name at the top of every step.
 pub(crate) fn brand_row(cx: &App) -> impl IntoElement {
     h_flex()
         .gap_2p5()
@@ -916,7 +896,6 @@ pub(crate) fn brand_row(cx: &App) -> impl IntoElement {
         .child("Kitling")
 }
 
-/// The step segments and "2 of 4", announced as one line.
 fn step_indicator(step: SetupStep, plan: StepPlan, cx: &App) -> impl IntoElement {
     let current = plan.number(step);
     let count = plan.count();
@@ -961,7 +940,6 @@ fn heading_element(heading: &'static str, cx: &App) -> impl IntoElement {
         .child(heading)
 }
 
-/// A harness mark in its rounded tile.
 fn mark_tile(mark: AnyElement, cx: &App) -> impl IntoElement {
     div()
         .size(px(36.))
@@ -974,6 +952,14 @@ fn mark_tile(mark: AnyElement, cx: &App) -> impl IntoElement {
         .items_center()
         .justify_center()
         .child(mark)
+}
+
+/// Under the name of a harness that gets only Skills, as Settings › Harnesses says it.
+fn skills_only_label(cx: &App) -> impl IntoElement {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(SKILLS_ONLY)
 }
 
 /// A tool card's check: filled when chosen, an empty ring otherwise. The card's checkbox role
@@ -1005,7 +991,6 @@ fn check_mark(checked: bool, cx: &App) -> AnyElement {
     }
 }
 
-/// The quiet line under a step: `lead`, then where to change it later.
 pub(crate) fn setup_note(
     id: &'static str,
     icon: IconName,
@@ -1041,13 +1026,9 @@ const fn ready_heading(state: SetupState) -> &'static str {
     }
 }
 
-/// What the status line says, and the AI harnesses it names once the Library is ready.
 struct SetupStatus {
-    /// The whole line, which is also its accessible name.
     text: String,
-    /// The words before the harnesses, shown when `shared` is not empty.
     lead: String,
-    /// The AI harnesses sharing the Library, shown by mark and name after `lead`.
     shared: Vec<HarnessId>,
 }
 
@@ -1094,52 +1075,43 @@ fn setup_status(
     }
 }
 
-/// The last step's "Try it" card: the command that runs a Library skill in Claude Code, with
-/// the plugin name in the accent.
-fn try_it_card(command: &str, is_dark: bool, cx: &App) -> AnyElement {
-    let (name, rest) = command.split_once(':').unwrap_or((command, ""));
-    ready_card(
-        "setup-try-it",
-        Some(harness_icon(HarnessId::ClaudeCode, is_dark)),
-        cx,
-    )
-    .test_support()
-    .role(Role::Group)
-    .aria_label(SharedString::from(format!(
-        "Try it in Claude Code: type {command}"
-    )))
-    .child(
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_0p5()
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Try it in Claude Code"),
-            )
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Type")
-                    .child(
-                        h_flex()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .child(div().text_color(cx.theme().primary).child(name.to_owned()))
-                            .child(
-                                div()
-                                    .text_color(cx.theme().foreground)
-                                    .child(format!(":{rest}")),
-                            ),
-                    ),
-            ),
-    )
-    .into_any_element()
+fn try_it_card(harness: HarnessId, step: &TryIt, is_dark: bool, cx: &App) -> AnyElement {
+    let name = runtime::harness_catalog::display_name(harness);
+    let (verb, words) = match step {
+        TryIt::Type(command) => ("Type", command),
+        TryIt::Ask(skill) => ("Ask it to use", skill),
+    };
+    ready_card("setup-try-it", Some(harness_icon(harness, is_dark)), cx)
+        .test_support()
+        .role(Role::Group)
+        .aria_label(SharedString::from(step.label(harness)))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(format!("Try it in {name}")),
+                )
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(verb)
+                        .child(
+                            div()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_color(cx.theme().primary)
+                                .child(words.clone()),
+                        ),
+                ),
+        )
+        .into_any_element()
 }
 
-/// A card on the last step: a harness mark in its tile, then the caller's content.
 fn ready_card(id: &'static str, mark: Option<AnyElement>, cx: &App) -> gpui::Stateful<gpui::Div> {
     h_flex()
         .id(id)
@@ -1155,8 +1127,6 @@ fn ready_card(id: &'static str, mark: Option<AnyElement>, cx: &App) -> gpui::Sta
         .children(mark.map(|mark| mark_tile(mark, cx)))
 }
 
-/// The bar while Setup scans or adds, as wide as the step: indeterminate until the first copies
-/// are added, then filling in place.
 fn progress_bar(
     state: SetupState,
     adoption_progress: Option<SetupAdoptionProgress>,
@@ -1184,7 +1154,6 @@ fn progress_bar(
     )
 }
 
-/// The last step's heading and the status line that says what Setup is doing.
 #[derive(IntoElement)]
 struct SetupHeader {
     heading: &'static str,
@@ -1236,7 +1205,6 @@ impl RenderOnce for SetupHeader {
     }
 }
 
-/// Makes the running app use the plugin name just saved, with no restart.
 pub(crate) fn apply_plugin_name(name: Option<String>, cx: &mut App) {
     if let Some(supervisor) = cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>() {
         supervisor.handle().set_plugin_name(cx, name);
@@ -1267,7 +1235,6 @@ mod tests {
         );
     }
 
-    /// Past the saved choices the step says they are kept, which is why its way out reads Done.
     #[test]
     fn the_steps_after_saving_say_the_choices_are_saved() {
         use SetupStep::{Agents, Ready, Sources, Tools};
@@ -1279,8 +1246,6 @@ mod tests {
         assert_eq!(CHOICES_SAVED, "Your harnesses are saved.");
     }
 
-    /// A first run offers only Set up later, while its choices are open; Setup opened again
-    /// offers Cancel before the choices are saved and Done after.
     #[test]
     fn the_footer_exit_follows_the_run_and_the_step() {
         use SetupStep::{Agents, Ready, Sources, Tools};
@@ -1307,7 +1272,6 @@ mod tests {
         }
     }
 
-    /// The last step's header, as Setup shows it once the Library is ready.
     struct ReadyHeader;
 
     impl Render for ReadyHeader {

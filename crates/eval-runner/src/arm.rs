@@ -18,7 +18,6 @@ use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
 
 use super::trial::ArmInput;
 
-/// A skill's identity fields, as a Revision or a folder's frontmatter gives them.
 #[derive(Clone, Debug)]
 pub(crate) struct SkillIdentity {
     pub resource_id: ResourceId,
@@ -31,11 +30,9 @@ pub(crate) struct SkillIdentity {
     pub bundle_digest: BundleDigest,
 }
 
-/// A skill ready to evaluate: its arm and its suite.
 #[derive(Clone, Debug)]
 pub struct SkillUnderEval {
     pub arm: ArmInput,
-    /// `None` when the skill has no `evals/` cases.
     pub suite: Option<EvalSuite>,
 }
 
@@ -60,12 +57,6 @@ pub enum SkillLoadError {
     Suite(#[from] SuiteReadError),
 }
 
-/// The skill's arm and suite from its verified files.
-///
-/// # Errors
-///
-/// Returns an error when the files don't make a valid Resource and bundle, or the suite can't
-/// be read.
 pub(crate) fn from_files(
     identity: SkillIdentity,
     files: Vec<(ResourceFile, Vec<u8>)>,
@@ -76,10 +67,6 @@ pub(crate) fn from_files(
 
 /// The skill's arm from its verified files, and its suite read on its own: a skill whose
 /// `evals/` can't be read is still a skill.
-///
-/// # Errors
-///
-/// Returns an error when the files don't make a valid Resource and bundle.
 fn arm_and_suite(
     identity: SkillIdentity,
     files: Vec<(ResourceFile, Vec<u8>)>,
@@ -144,10 +131,6 @@ fn arm_and_suite(
 /// The skill folder at `path`, read with the same checks as a folder import.
 ///
 /// Its revision id is derived from its bundle digest, so the same files give the same id.
-///
-/// # Errors
-///
-/// Returns an error when the folder can't be read as a skill or its suite can't be read.
 pub fn from_folder(path: &Path) -> Result<SkillUnderEval, SkillLoadError> {
     let folder = harnesses::folder_import::read_folder(path)?;
     let resource_id = ResourceId::try_new(format!("folder-{}", slugify(&folder.name).as_str()))?;
@@ -155,12 +138,10 @@ pub fn from_folder(path: &Path) -> Result<SkillUnderEval, SkillLoadError> {
     from_folder_bundle(folder, resource_id, revision_id)
 }
 
-/// A revision id derived from `digest`, for files with no Revision of their own.
 fn revision_id_of(digest: &str) -> Result<RevisionId, domain::errors::ValidationError> {
     RevisionId::try_new(format!("sha256:{}", sha256_hex(digest)))
 }
 
-/// The skill in `folder`, read as a folder import, under the given ids.
 fn from_folder_bundle(
     folder: harnesses::folder_import::FolderBundle,
     resource_id: ResourceId,
@@ -251,12 +232,6 @@ pub fn revision_facts(arm: &ArmInput) -> Option<engine::eval_scoring::RevisionFa
     })
 }
 
-/// A Library Revision as a skill under eval.
-///
-/// # Errors
-///
-/// Returns an error when the Revision's files don't make a valid skill or its suite can't be
-/// read.
 pub fn from_revision(
     revision: engine::eval_records::EvalRevision,
 ) -> Result<SkillUnderEval, SkillLoadError> {
@@ -265,10 +240,6 @@ pub fn from_revision(
 }
 
 /// A Library Revision's arm, and its suite or why that can't be read.
-///
-/// # Errors
-///
-/// Returns an error when the Revision's files don't make a valid skill.
 pub fn revision_arm_and_suite(
     revision: engine::eval_records::EvalRevision,
 ) -> Result<(ArmInput, Result<Option<EvalSuite>, SuiteReadError>), SkillLoadError> {
@@ -295,12 +266,6 @@ fn revision_identity(
     )
 }
 
-/// A followed skill's waiting update, read with the same checks as an install, under a revision
-/// id derived from its bundle digest: it has no Revision until it applies.
-///
-/// # Errors
-///
-/// Returns an error when the files don't make a valid skill or its suite can't be read.
 pub fn from_upstream(
     resource_id: &ResourceId,
     folder_name: &str,

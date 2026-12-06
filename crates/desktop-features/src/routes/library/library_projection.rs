@@ -13,8 +13,6 @@ pub enum KindFilter {
     Skill,
     Agent,
     Command,
-    /// Instructions the Library lists: Project and other non-global ones. User-wide instructions
-    /// stay in each harness's own section.
     Instruction,
 }
 
@@ -34,10 +32,7 @@ impl KindFilter {
 pub struct ResourceListView {
     pub total_count: usize,
     pub page: Option<Arc<ResourcePage>>,
-    /// Display strings per page entry, computed when the page is projected.
     pub rows: Rc<[ResourceRowLabels]>,
-    /// A read is pending and the page does not answer the current query yet. Refreshing a page
-    /// that does answer it is not loading, so a list or empty state stays while it refreshes.
     pub loading: bool,
 }
 
@@ -88,8 +83,6 @@ pub fn global_instruction_summaries_from_read_model(
     })
 }
 
-/// The summary of `entry`, or `None` when its id is not a valid Resource id and so could not
-/// be opened.
 fn global_instruction_summary(entry: &GlobalInstructionEntry) -> Option<GlobalInstructionSummary> {
     Some(GlobalInstructionSummary {
         bundle_digest: entry.bundle_digest.clone(),

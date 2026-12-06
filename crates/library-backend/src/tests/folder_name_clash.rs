@@ -6,10 +6,8 @@ use super::upstream::{Fixture, fixture, own_skill_id, resource};
 use super::*;
 use engine::install_preview::{InstallPreview, InstallSource, ReviewedInstall};
 
-/// "Own skill" with files other than the fixture's.
 const THEIRS: &str = "---\nname: Own skill\ndescription: Theirs.\n---\n# Theirs\n";
 
-/// A folder `name` in the fixture's home holding `skill` as its `SKILL.md`.
 fn folder(fixture: &Fixture, name: &str, skill: &str) -> Result<String, Box<dyn Error>> {
     let folder = fixture.home.path().join("folders").join(name);
     fs::create_dir_all(&folder)?;
@@ -63,7 +61,6 @@ fn slugs(fixture: &Fixture) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(slugs)
 }
 
-/// The preview of a taken name with other files offers Replace on the Library's Resource.
 #[test]
 fn a_taken_name_with_other_files_can_be_replaced() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -75,7 +72,6 @@ fn a_taken_name_with_other_files_can_be_replaced() -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
-/// Keep both installs a new Resource under the next free name; the Library's keeps its own.
 #[test]
 fn keep_both_installs_under_the_next_free_name() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -101,8 +97,6 @@ fn keep_both_installs_under_the_next_free_name() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Replace yours makes the folder the Library Resource's newest version: no new Resource, its
-/// files are the folder's, and putting back the version before (Undo) restores its own.
 #[test]
 fn replace_yours_is_a_new_version_that_undo_takes_back() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -142,8 +136,6 @@ fn replace_yours_is_a_new_version_that_undo_takes_back() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// Replace yours on a Resource the preview did not offer is refused as a changed source, and
-/// nothing is written.
 #[test]
 fn replace_yours_of_another_resource_is_refused() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -167,8 +159,6 @@ fn replace_yours_of_another_resource_is_refused() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
-/// A folder holding exactly the files of the Library's Resource of its name reads as the same
-/// files, so the sheet says the Library already has it.
 #[test]
 fn the_same_files_read_as_the_same_skill() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

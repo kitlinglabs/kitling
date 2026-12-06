@@ -62,7 +62,6 @@ pub fn install_menus(cx: &mut App) {
 /// A native menu can't hold a spinner, so the item names the work and is disabled.
 pub(crate) const CHECKING_SOURCES: &str = "Checking Sources";
 
-/// How many windows' checks of every source run, so the File menu says so.
 #[derive(Default)]
 struct SourceChecks {
     running: usize,
@@ -70,7 +69,6 @@ struct SourceChecks {
 
 impl Global for SourceChecks {}
 
-/// A window's check of every source began showing (after 300 ms).
 pub(crate) fn source_check_started(cx: &mut App) {
     let running = {
         let checks = cx.default_global::<SourceChecks>();
@@ -82,13 +80,11 @@ pub(crate) fn source_check_started(cx: &mut App) {
     }
 }
 
-/// How many windows' checks of every source the File menu counts as running.
 #[cfg(test)]
 pub(crate) fn source_checks_running(cx: &mut App) -> usize {
     cx.default_global::<SourceChecks>().running
 }
 
-/// A window's check of every source that showed in the File menu ended.
 pub(crate) fn source_check_finished(cx: &mut App) {
     let running = {
         let checks = cx.default_global::<SourceChecks>();
@@ -214,7 +210,6 @@ fn view_menu_items() -> Vec<MenuItem> {
 mod tests {
     use super::*;
 
-    /// Every `(menu, item, action)` triple of the native menu bar.
     fn menu_actions() -> Vec<(String, String, String)> {
         app_menus(false)
             .into_iter()

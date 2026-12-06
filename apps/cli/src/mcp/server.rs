@@ -45,52 +45,36 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 
-/// Prompts per `prompts/list` page.
 const PROMPT_PAGE_SIZE: usize = 100;
 
-/// MCP revisions with the `initialize` lifecycle this server implements, newest first.
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
-/// Stateless MCP revisions this server implements, newest first: each request carries its
-/// revision in `_meta`.
 const STATELESS_PROTOCOL_VERSIONS: [&str; 1] = ["2026-07-28"];
 
-/// MCP 2026-07-28 error codes.
 const MISSING_REQUIRED_CLIENT_CAPABILITY: i64 = -32021;
 const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 
-/// The per-request and per-result `_meta` keys of MCP 2026-07-28.
 const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
 
-/// The tasks extension: a long `tools/call` answers with a task the client polls.
 const TASKS_EXTENSION: &str = "io.modelcontextprotocol/tasks";
 
 /// How long a client may keep what never changes while this binary runs (the tools, the
 /// resource templates), in milliseconds.
 const STATIC_TTL_MS: u64 = 300_000;
 
-/// How long a client may keep `server/discover`'s answer: its instructions name the write
-/// policy, which the user can change.
 const DISCOVER_TTL_MS: u64 = 60_000;
 
-/// How often a tasks client should poll an eval run, in milliseconds.
 const TASK_POLL_INTERVAL_MS: u64 = 5_000;
 
-/// The agent name a client without a usable `clientInfo.name` runs as.
 const DEFAULT_CLIENT_NAME: &str = "mcp";
 
-/// How long a session keeps its transport (and so the Library) without a message.
 const IDLE_RELEASE: Duration = Duration::from_secs(30);
 
 /// Serves MCP until stdin closes, as `agent` for the whole process when the launch names one
 /// (`--agent`); otherwise as a 2025 session's client or `agent:mcp`. `target.actor` is never
 /// used.
-///
-/// # Errors
-///
-/// Returns an error when stdin or stdout fails.
 pub fn serve(target: Target, agent: Option<Actor>) -> std::io::Result<()> {
     let (sender, lines) = mpsc::channel();
     std::thread::Builder::new()
@@ -147,7 +131,6 @@ fn read_lines(mut input: impl BufRead, mut each: impl FnMut(std::io::Result<Vec<
     }
 }
 
-/// One input line as text, or the JSON-RPC parse error that answers it when it isn't UTF-8.
 fn decode_line(bytes: Vec<u8>) -> Result<String, Value> {
     String::from_utf8(bytes).map_err(|_| {
         failure(
@@ -159,19 +142,13 @@ fn decode_line(bytes: Vec<u8>) -> Result<String, Value> {
 }
 
 struct Server {
-    /// The route to the Library, reused across calls until released.
     session: Session,
-    /// Who the session's requests run as now.
     acting_as: Actor,
-    /// The agent the launch named (`--agent`): every request runs as it.
     pinned: Option<Actor>,
-    /// Who a 2025 session runs as, once `initialize` has fixed it.
     initialized: Option<Actor>,
-    /// Sends a notification (progress) to the client.
     notify: fn(&Value),
 }
 
-/// What a result's cache hints say: how long it stays fresh and who may share it.
 #[derive(Clone, Copy)]
 struct Cache {
     ttl_ms: u64,
@@ -184,14 +161,12 @@ impl Cache {
         ttl_ms: STATIC_TTL_MS,
         scope: "public",
     };
-    /// The user's Library, which changes at any time.
     const LIBRARY: Self = Self {
         ttl_ms: 0,
         scope: "private",
     };
 }
 
-/// Writes one notification to stdout, ahead of the reply it belongs to.
 fn write_notification(message: &Value) {
     let mut out = std::io::stdout().lock();
     if writeln!(out, "{message}")
@@ -218,8 +193,6 @@ fn failure_with(id: &Value, code: i64, message: &str, data: &Value) -> Value {
     })
 }
 
-/// Every revision this server implements, newest first: the stateless ones, then those that
-/// start with `initialize`.
 fn supported_versions() -> Vec<&'static str> {
     STATELESS_PROTOCOL_VERSIONS
         .iter()
@@ -232,7 +205,6 @@ fn server_info() -> Value {
     json!({ "name": "kitling", "version": env!("CARGO_PKG_VERSION") })
 }
 
-/// What the server offers, as `initialize` and `server/discover` declare it.
 fn capabilities() -> Value {
     json!({
         "tools": { "listChanged": false },
@@ -241,9 +213,6 @@ fn capabilities() -> Value {
     })
 }
 
-/// A stateless request's reply as MCP 2026-07-28 shapes it: a result says what type it is
-/// (`complete` unless it already says, as a task does), names the server in `_meta`, and a
-/// complete result of a cacheable request carries `cache`'s hints. An error is left as it is.
 fn stateless_reply(mut reply: Value, cache: Option<Cache>) -> Value {
     let Some(result) = reply.get_mut("result").and_then(Value::as_object_mut) else {
         return reply;
@@ -265,10 +234,6 @@ fn stateless_reply(mut reply: Value, cache: Option<Cache>) -> Value {
     reply
 }
 
-/// An eval run's `eval_status` reply as a tasks-extension `Task`: the task is the run, so its
-/// id is the run's. A run that ended, even one that failed to run any trial, is `completed`
-/// with the status as its tool result (`failed` is only for a JSON-RPC error); a stopped run is
-/// `cancelled`.
 fn task(status: &Value) -> Value {
     let state = status["state"].as_str().unwrap_or("running");
     let mut task = json!({
@@ -299,9 +264,6 @@ fn task(status: &Value) -> Value {
     task
 }
 
-/// The version to answer a client's `protocolVersion` with: the same one when this server
-/// implements it, this server's newest when the client is newer (MCP clients accept an older
-/// server revision), and `None` for an older, unknown, or missing version.
 fn negotiate(requested: Option<&str>) -> Option<&'static str> {
     let requested = requested?;
     if let Some(version) = SUPPORTED_PROTOCOL_VERSIONS
@@ -319,8 +281,6 @@ fn negotiate(requested: Option<&str>) -> Option<&'static str> {
     (is_revision && requested > newest).then_some(newest)
 }
 
-/// The server instructions: what Kitling holds, how to work with it, and which write policy
-/// applies to this session.
 fn instructions(policy: AgentWritePolicy) -> String {
     let policy = match policy {
         AgentWritePolicy::On => {
@@ -384,7 +344,6 @@ impl Server {
         })
     }
 
-    /// Closes the transport so an idle session does not hold the Library.
     fn release(&mut self) {
         self.session.release();
     }
@@ -413,8 +372,6 @@ impl Server {
         )
     }
 
-    /// A request of the 2025 lifecycle: `initialize` first, then the session's requests as the
-    /// caller it fixed.
     fn legacy(&mut self, id: &Value, method: &str, params: &Value) -> Value {
         match method {
             "initialize" => return self.initialize(id, params),
@@ -454,8 +411,6 @@ impl Server {
         }
     }
 
-    /// A stateless (2026-07-28) request: its revision and client capabilities come with it, it
-    /// runs as [`Self::stateless_actor`], and its result is shaped by [`stateless_reply`].
     fn stateless(&mut self, id: &Value, method: &str, params: &Value) -> Value {
         let meta = &params["_meta"];
         let requested = &meta[PROTOCOL_VERSION_KEY];
@@ -530,8 +485,6 @@ impl Server {
         stateless_reply(reply, cache)
     }
 
-    /// `tasks/get`, `tasks/update` and `tasks/cancel` on an eval run's task: the run's status
-    /// as a [`task`], an acknowledgement (no run ever waits for input), or the run stopped.
     fn tasks(&mut self, id: &Value, method: &str, params: &Value) -> Value {
         let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
             return failure(id, INVALID_PARAMS, &format!("{method} needs a taskId"));
@@ -550,7 +503,6 @@ impl Server {
         }
     }
 
-    /// An eval run's status now, without waiting.
     fn run_status(&mut self, run_id: &str) -> Result<Value, calls::Failure> {
         let arguments = Map::from_iter([
             ("run_id".to_owned(), Value::from(run_id)),
@@ -596,7 +548,6 @@ impl Server {
         )
     }
 
-    /// Sends one Library request and returns its `data`, or the JSON-RPC error to answer with.
     fn library_data(&mut self, id: &Value, request: Request) -> Result<Value, Value> {
         let response = self.session.request(request);
         if response.ok {
@@ -606,8 +557,6 @@ impl Server {
         }
     }
 
-    /// `prompts/list`: one page of the built-in prompts, then the Library's Prompts by slug,
-    /// then its Contexts as `ctx-<slug>`. The cursor is the next offset into that sequence.
     fn list_prompts(&mut self, id: &Value, params: &Value) -> Value {
         let offset = match params.get("cursor") {
             None | Some(Value::Null) => 0,
@@ -665,8 +614,6 @@ impl Server {
         success(id, &result)
     }
 
-    /// `resources/list`, `resources/read` and `resources/templates/list`: reads, so they work
-    /// while agent changes are off.
     fn resources(&mut self, id: &Value, method: &str, params: &Value) -> Value {
         let result = match method {
             "resources/list" => resources::list(&mut self.session, params.get("cursor")),
@@ -684,7 +631,6 @@ impl Server {
         }
     }
 
-    /// Sends a list request and decodes its page.
     fn page<T: serde::de::DeserializeOwned>(
         &mut self,
         id: &Value,
@@ -694,8 +640,6 @@ impl Server {
             .and_then(|data| decode(id, data))
     }
 
-    /// `prompts/get`: a built-in prompt's instructions, a Context rendered for loading, or one
-    /// Prompt's content, as a user message.
     fn get_prompt(&mut self, id: &Value, params: &Value) -> Value {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return failure(id, INVALID_PARAMS, "prompts/get needs a prompt name");
@@ -765,7 +709,6 @@ impl Server {
         }
     }
 
-    /// The Context `save-context` updates, with each note's body.
     fn current_context(
         &mut self,
         id: &Value,
@@ -802,9 +745,6 @@ impl Server {
         })
     }
 
-    /// `tools/call`: an unknown tool or non-object arguments are protocol errors; everything
-    /// else, failures included, is a tool result the model can act on. For a client with the
-    /// tasks extension (`tasks`), a started eval run answers as its task.
     fn call(&mut self, id: &Value, params: &Value, tasks: bool) -> Value {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return failure(id, INVALID_PARAMS, "tools/call needs a tool name");
@@ -857,8 +797,6 @@ impl Server {
         success(id, &result)
     }
 
-    /// The tool result for a failed call: what to do next, with the failure's data. The full
-    /// message goes to stderr.
     fn failed(tool: &str, arguments: &Map<String, Value>, failed: &calls::Failure) -> Value {
         let response = &failed.response;
         let error = response
@@ -896,13 +834,10 @@ impl calls::Library for Session {
     }
 }
 
-/// Decodes a Library response's `data`, or answers with an internal error.
 fn decode<T: serde::de::DeserializeOwned>(id: &Value, data: Value) -> Result<T, Value> {
     serde_json::from_value(data).map_err(|error| failure(id, INTERNAL_ERROR, &error.to_string()))
 }
 
-/// The JSON-RPC error for a failed Library request: an unknown or malformed prompt name is the
-/// caller's mistake, anything else the server's.
 fn library_failure(id: &Value, response: &Response) -> Value {
     let Some(error) = &response.error else {
         return failure(id, INTERNAL_ERROR, "the Library request failed");

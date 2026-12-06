@@ -22,8 +22,6 @@ fn changing_selection_invalidates_the_active_inspector_edit() {
     assert!(route.edit.draft_id.is_none());
 }
 
-/// A newer edit that is not valid yet, made while a save is in flight, does not hide that
-/// save: closing and quitting read this status and wait for it.
 #[test]
 fn an_invalid_edit_during_a_save_still_reports_saving() {
     let mut route = InspectorWorkflow::new(Route::Resources);

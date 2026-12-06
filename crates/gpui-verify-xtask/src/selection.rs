@@ -3,19 +3,14 @@
 use crate::config::SelectionRules;
 use std::collections::BTreeSet;
 
-/// Which scenarios a set of changes needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
-    /// No change to the app or its shared directories: the runner is skipped.
     None,
-    /// Every registered scenario.
     All,
-    /// Scenario globs such as `resources/*`.
     Globs(BTreeSet<String>),
 }
 
 impl Selection {
-    /// Adds explicitly requested globs, which widen any selection except `All`.
     #[must_use]
     pub fn with_globs(self, globs: &[String]) -> Self {
         if globs.is_empty() {
@@ -32,7 +27,6 @@ impl Selection {
     }
 }
 
-/// Explicit `--scenario` globs that match no registered scenario.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnmatchedGlobs {
     pub globs: Vec<String>,
@@ -45,10 +39,6 @@ pub struct UnmatchedGlobs {
 /// A route prefix derived from the diff that matches no registered scenario (a route without
 /// scenarios yet, such as `setup`) widens to every scenario, so a change is never verified by
 /// running nothing. An explicit glob that matches nothing is the caller's mistake.
-///
-/// # Errors
-///
-/// Returns [`UnmatchedGlobs`] when an explicit glob matches no registered scenario.
 pub fn resolve(
     derived: Selection,
     explicit: &[String],
@@ -99,7 +89,6 @@ pub fn glob_matches(glob: &str, id: &str) -> bool {
     rest.len() >= last.len() && rest.ends_with(last)
 }
 
-/// What one changed path asks for.
 enum PathImpact {
     Unrelated,
     All,

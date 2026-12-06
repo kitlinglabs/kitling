@@ -102,8 +102,6 @@ fn global_instructions_are_excluded_from_filtered_pages() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// Setup's ready line says how many Resources the Library holds; it counts what the Library
-/// lists, so global instructions (shown above the list, not in it) are left out.
 #[test]
 fn the_ready_line_counts_what_the_library_lists() -> TestResult {
     let root = tempdir()?;
@@ -199,7 +197,6 @@ fn unchanged_publication_reuses_verification_records_until_a_file_changes()
     Ok(())
 }
 
-/// Counts of one Resource's approvals, declines, and delivery exclusions.
 fn machine_rows(store: &LibraryStore, resource_id: &str) -> rusqlite::Result<[i64; 3]> {
     store.connection.query_row(
         "SELECT (SELECT COUNT(*) FROM file_approvals WHERE resource_id = ?1),
@@ -210,7 +207,6 @@ fn machine_rows(store: &LibraryStore, resource_id: &str) -> rusqlite::Result<[i6
     )
 }
 
-/// Records one approval, one decline, and one delivery exclusion for `resource_id`.
 fn record_machine_rows(store: &mut LibraryStore, resource_id: &str) -> TestResult {
     let answer = |path: &str| domain::trust::FileApproval {
         path: path.into(),

@@ -1,4 +1,4 @@
-//! The Delete sheet's words (docs/library-clarity-plan.md, Phase 2): its title, the one
+//! The Delete sheet's words: its title, the one
 //! sentence that names where a delete removes from, the folders behind it, why a copy stops it,
 //! and its button. Pure functions of the members and their deletion plans.
 
@@ -22,16 +22,13 @@ pub(crate) const CHANGED_SINCE_OPENED: &str = "This changed since you opened it.
 pub(crate) const COULDNT_CHECK: &str = "Couldn’t check where it’s installed.";
 const CANT_BE_UNDONE: &str = "This can’t be undone.";
 
-/// Where one member of a delete stands: its plan is on its way, failed, or answered.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum MemberReview {
     Loading,
-    /// The plan could not be read; the person's words for why.
     Failed(String),
     Planned(ResourceDeletionPlan),
 }
 
-/// One Resource a Delete acts on, as the sheet shows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SheetMember {
     pub(crate) name: String,
@@ -40,7 +37,6 @@ pub(crate) struct SheetMember {
 }
 
 impl SheetMember {
-    /// The member's plan, when it can be deleted now.
     pub(crate) fn deletable_plan(&self) -> Option<&ResourceDeletionPlan> {
         match &self.review {
             MemberReview::Planned(plan) if blocking(plan).next().is_none() => Some(plan),
@@ -49,49 +45,34 @@ impl SheetMember {
     }
 }
 
-/// One folder the sheet lists: where it is, who reads it, and why it stops the delete.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct FolderRow {
-    /// The path as shown, with the home folder as `~`.
     pub(crate) path: String,
-    /// The path Show in Finder reveals.
     pub(crate) full_path: String,
-    /// "Claude Code, Codex · comfy-app".
     pub(crate) detail: String,
-    /// Why the row stops the delete; `None` on a clean row, and on the only blocking row,
-    /// whose reason the sentence says.
     pub(crate) reason: Option<String>,
 }
 
-/// What the sheet's body says once every plan has answered.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SheetBody {
-    /// A plan is on its way: a spinner in place of the sentence.
     Loading,
-    /// The only member's plan failed: why, with Try again.
     Failed(String),
     Ready {
         sentence: String,
         /// One line per bulk member that can't go yet.
         member_lines: Vec<String>,
-        /// Folders that stop the delete: always shown with Show in Finder, each with its reason
-        /// when there are several.
         blocking: Vec<FolderRow>,
         /// The other folders: inline when there is one, otherwise behind a disclosure.
         folders: Vec<FolderRow>,
     },
 }
 
-/// The sheet's action beside Cancel.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SheetAction {
-    /// Delete, with its label, enabled once there is something to delete.
     Delete { label: String, enabled: bool },
-    /// Nothing can go yet: check the copies again.
     CheckAgain,
 }
 
-/// "skill", "skills", or "resources" when the kinds differ.
 fn noun(kinds: &[ResourceKind], count: usize) -> &'static str {
     match kinds.split_first() {
         Some((first, rest)) if rest.iter().all(|kind| kind == first) => {
@@ -103,7 +84,6 @@ fn noun(kinds: &[ResourceKind], count: usize) -> &'static str {
     }
 }
 
-/// "Delete Code Review everywhere?", "Delete 3 skills everywhere?".
 pub(crate) fn delete_title(members: &[SheetMember]) -> String {
     if let [only] = members {
         return format!("Delete {} everywhere?", only.name);
@@ -116,7 +96,6 @@ pub(crate) fn delete_title(members: &[SheetMember]) -> String {
     )
 }
 
-/// "Delete skill" ("Delete everywhere" when a changed copy goes to the Trash), or in bulk "Delete 2 skills" over the members that can go.
 pub(crate) fn delete_label(members: &[SheetMember]) -> String {
     let kinds = members
         .iter()
@@ -132,18 +111,15 @@ pub(crate) fn delete_label(members: &[SheetMember]) -> String {
     }
 }
 
-/// "Delete 3 skills", "Delete 3 resources" when the kinds differ, "Delete 1 skill".
 pub(crate) fn delete_count_label(kinds: &[ResourceKind]) -> String {
     format!("Delete {} {}", kinds.len(), noun(kinds, kinds.len()))
 }
 
-/// A copy changed in its harness: the delete can still go, sending it to the Trash.
 fn is_changed(artifact: &DeletionArtifactPlan) -> bool {
     artifact.state == DeletionArtifactState::Modified
         && artifact.reason == Some(DeletionBlock::ChangedInHarness)
 }
 
-/// A copy that isn't plain to remove: changed, or blocking.
 const fn is_problem(artifact: &DeletionArtifactPlan) -> bool {
     matches!(
         artifact.state,
@@ -151,21 +127,18 @@ const fn is_problem(artifact: &DeletionArtifactPlan) -> bool {
     )
 }
 
-/// The copies of `plan` that stop its delete.
 fn blocking(plan: &ResourceDeletionPlan) -> impl Iterator<Item = &DeletionArtifactPlan> {
     plan.artifacts
         .iter()
         .filter(|artifact| is_problem(artifact) && !is_changed(artifact))
 }
 
-/// The copies of `plan` changed in their harness, which a delete sends to the Trash.
 fn changed(plan: &ResourceDeletionPlan) -> impl Iterator<Item = &DeletionArtifactPlan> {
     plan.artifacts
         .iter()
         .filter(|artifact| is_changed(artifact))
 }
 
-/// "the copy changed in `OpenCode` goes", "the 2 copies changed in Cursor and `OpenCode` go".
 fn changed_copies(plans: &[&ResourceDeletionPlan]) -> Option<String> {
     let changed = plans
         .iter()
@@ -186,7 +159,6 @@ fn changed_copies(plans: &[&ResourceDeletionPlan]) -> Option<String> {
     ))
 }
 
-/// `harnesses` in the order the harness specs load.
 fn in_spec_order(harnesses: impl IntoIterator<Item = HarnessId>) -> Vec<HarnessId> {
     let order = runtime::harness_catalog::harnesses();
     let mut harnesses = harnesses.into_iter().collect::<Vec<_>>();
@@ -207,7 +179,6 @@ fn harness_names(harnesses: impl IntoIterator<Item = HarnessId>) -> Vec<&'static
         .collect()
 }
 
-/// Why a copy stops a delete, starting a row ("Changed in Codex").
 fn row_reason(artifact: &DeletionArtifactPlan) -> String {
     match artifact.reason {
         Some(DeletionBlock::ChangedInHarness) => format!(
@@ -225,7 +196,6 @@ fn row_reason(artifact: &DeletionArtifactPlan) -> String {
     }
 }
 
-/// The same reason inside a sentence ("changed in Codex").
 fn lower_first(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -233,7 +203,6 @@ fn lower_first(text: &str) -> String {
     })
 }
 
-/// "the copy" → "The copy".
 fn upper_first(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -285,8 +254,6 @@ fn blocked_clause(plan: &ResourceDeletionPlan) -> String {
     }
 }
 
-/// One folder of a plan as a row: its `~` path, its harnesses and Projects, and its reason
-/// when it stops the delete.
 fn folder_row(
     artifact: &DeletionArtifactPlan,
     projects: &[Project],
@@ -479,7 +446,6 @@ fn single_body(plan: &ResourceDeletionPlan, projects: &[Project], home: Option<&
     }
 }
 
-/// Delete while something can go, or Check again when nothing can.
 pub(crate) fn sheet_action(members: &[SheetMember]) -> SheetAction {
     let answered = members
         .iter()
@@ -501,7 +467,6 @@ pub(crate) fn sheet_action(members: &[SheetMember]) -> SheetAction {
     }
 }
 
-/// "Show 4 folders".
 pub(crate) fn show_folders(count: usize) -> String {
     format!("Show {count} folders")
 }

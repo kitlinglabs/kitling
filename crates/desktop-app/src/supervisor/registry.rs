@@ -52,11 +52,8 @@ use std::{
     sync::Arc,
 };
 
-/// One in-flight Library open, settled once the Library is registered or failed to open.
 pub(super) type OpeningLibrary = Shared<Task<Result<(), SupervisorError>>>;
 
-/// One Harness detection pass. It stats every Harness root, so it only ever runs on the
-/// background executor; tests substitute a probe.
 pub(super) type HarnessDetector =
     Arc<dyn Fn(&HarnessHost) -> HarnessConfigurationReadModel + Send + Sync>;
 
@@ -65,76 +62,49 @@ pub(super) struct LibraryRegistry {
     pub(super) shutting_down: bool,
     pub(super) energy_constrained: bool,
     pub(super) libraries: HashMap<LibraryId, LibraryRegistration>,
-    /// Where Harness folders live for detection, observation, and automatic delivery.
     pub(super) harness_host: HarnessHost,
-    /// Last Harness detection result. Detection stats every Harness root, so the foreground reads
-    /// this cache; it is refreshed on configuration changes and detection events, and published
-    /// to windows through `harness_availability`.
     pub(super) harness_detection: HarnessDetectionCache,
-    /// Runs one detection pass; only ever called on the background executor.
     pub(super) harness_detector: HarnessDetector,
-    /// The detection pass in flight; replacing it cancels the older pass before it applies.
     pub(super) harness_detection_pass: Option<DetectionPass>,
     /// Orders detections by when they started: each pass and each Library open takes the next
     /// one, and an older detection never replaces a newer one in the cache.
     pub(super) detection_tickets: u64,
     pub(super) automatic_source_checks: bool,
-    /// Starts each Library's filesystem watch.
     pub(super) library_watcher: Arc<dyn LibraryWatcher>,
-    /// Hosts serving `kitling.cli/1` sessions, one per registered Library.
     pub(super) agent_hosts: Arc<HostDirectory>,
-    /// Where the process's CLI socket listens; `None` disables it (unit tests).
     pub(super) agent_socket_path: Option<PathBuf>,
-    /// The CLI socket server, started off the foreground with the first registration.
     pub(super) agent_server: AgentServer,
     /// Library folders being opened off the foreground, by canonical root: a Library's identity
     /// is only known once its owner has created or read it. Each open is one shared task the
     /// registry owns, so concurrent registrations of one folder await it instead of racing for
     /// its owner lock, and a caller dropping its registration never abandons a half-open Library.
     pub(super) opening: HashMap<PathBuf, OpeningLibrary>,
-    /// The Harness read model windows observe; the supervisor publishes into it.
     pub(super) harness_availability: Option<Entity<HarnessAvailability>>,
-    /// Harness folders that changed since the last launch and wait for the person's choice;
-    /// automatic delivery to each harness here is held.
     pub(super) root_changes: Vec<engine::harness_catalog::TargetRootChange>,
-    /// Test hook: holds background opens until the sender side is used or dropped.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) open_gate: Option<Receiver<()>>,
-    /// Test hook: counts replacement watcher starts.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) watch_starts: Arc<std::sync::atomic::AtomicUsize>,
-    /// Test hook: the next registration fails with this error before it opens anything.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) refuse_next_registration: Option<SupervisorError>,
 }
 
-/// A Library whose identity, ownership, runtime, Harness detection, and native watches were
-/// resolved off the foreground. The runtime holds the ownership lock until its last reference (a
-/// CLI session's included) drops.
 pub(super) struct OpenedLibrary {
     location: LibraryLocation,
     runtime: Arc<LibraryRuntime>,
     roots: WatchRoots,
     watch: Option<Box<dyn LibraryWatch>>,
     harness_read_model: HarnessConfigurationReadModel,
-    /// The Harness configuration the watches and detection were derived from.
     configured: HarnessConfigurationSnapshot,
-    /// When its detection started, against the registry's other detections.
     detection_ticket: u64,
-    /// Harness folders that changed since the last launch, held until the person chooses.
     root_changes: Vec<engine::harness_catalog::TargetRootChange>,
 }
 
-/// An opened Library the registry would not install, and why. Stopping its native watcher
-/// blocks, so its holder releases it off the foreground.
 pub(super) struct RefusedOpen {
     pub(super) error: SupervisorError,
     pub(super) opened: Box<OpenedLibrary>,
 }
 
-/// Creates the Library folder and returns its canonical root, the one key every alias of the
-/// folder shares. The folder has to exist first: only an existing path canonicalizes. A folder a
-/// sync service mirrors is refused before anything is written there. Blocking.
 pub(super) fn prepare_root(data_root: &Path) -> Result<PathBuf, SupervisorError> {
     if runtime::preferences::is_synced_folder(data_root) {
         return Err(SupervisorError::SyncedFolder(data_root.to_path_buf()));
@@ -144,13 +114,6 @@ pub(super) fn prepare_root(data_root: &Path) -> Result<PathBuf, SupervisorError>
     Ok(canonical_root(data_root))
 }
 
-/// Takes exclusive ownership of the Library at a prepared `root`, creates or migrates it, opens
-/// its runtime, detects Harnesses, and starts its native watches. Blocking; run it on the
-/// background executor.
-///
-/// The source roots are derived here, from the detected Harnesses alone: a freshly opened
-/// coordinator has not indexed its Projects yet, so their roots join once the first indexed
-/// publication lands (see [`LibraryRegistry::sync_project_source_roots`]).
 pub(super) fn open_library(
     root: &Path,
     harness_host: &HarnessHost,
@@ -196,8 +159,6 @@ pub(super) fn open_library(
     })
 }
 
-/// The Harnesses of this process, before a configuration is confirmed. Unit tests get a home
-/// that does not exist, so no test can read or write the real user's Harness folders.
 fn process_harness_host() -> HarnessHost {
     #[cfg(any(test, feature = "test-support"))]
     {
@@ -209,7 +170,6 @@ fn process_harness_host() -> HarnessHost {
     }
 }
 
-/// How long an open waits for this process's previous runtime of the same Library to finish.
 const OWNER_RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Takes the Library's ownership lock and opens it. A runtime this process just unregistered keeps
@@ -238,34 +198,24 @@ fn acquire_owner(root: &Path) -> Result<OwnedLibrary, SupervisorError> {
     }
 }
 
-/// How long quit waits for in-flight CLI requests before closing their sessions.
 const AGENT_SERVER_DRAIN: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// What quit must still await after [`LibraryRegistry::take_shutdown_tasks`].
 #[derive(Default)]
 pub(super) struct ShutdownWork {
-    /// Library opens in flight; each settles once its Library is released.
     pub(super) opening: Vec<OpeningLibrary>,
     pub(super) tasks: Vec<Task<()>>,
-    /// Closes when the CLI socket server finished draining its sessions.
     pub(super) agent_server_drained: Option<Receiver<()>>,
 }
 
-/// The process's CLI socket server. Binding it creates and probes its private directory and
-/// socket, so it starts on the background executor.
 #[derive(Default)]
 pub(super) enum AgentServer {
-    /// Not started yet: the next registration starts it.
     #[default]
     Stopped,
-    /// Binding on the background executor.
     Starting,
     Running(IpcServer),
-    /// Its start failed with this reason: the next registration tries again.
     Failed(String),
 }
 
-/// Drains `server` on a thread of its own; the returned receiver closes when it is done.
 fn drain_off_thread(server: IpcServer) -> Receiver<()> {
     let (done, drained) = async_channel::bounded::<()>(1);
     let spawned = std::thread::Builder::new()
@@ -327,7 +277,6 @@ impl LibraryRegistry {
         self.next_subscriber
     }
 
-    /// Subscribes to the Library registered at the canonical `root`; `None` when there is none.
     pub(super) fn subscribe_if_registered(
         &mut self,
         handle: SupervisorHandle,
@@ -400,10 +349,6 @@ impl LibraryRegistry {
         Ok(subscription)
     }
 
-    /// Installs a Library opened off the foreground by [`open_library`]. Registrations are
-    /// process-owned, so it starts without subscribers; each caller then subscribes to it. A
-    /// folder whose identity is already registered holds a copy of that Library: subscribing would
-    /// show the original's data under this folder's path, so it is refused and closed.
     pub(super) fn register_opened(
         &mut self,
         handle: &SupervisorHandle,
@@ -518,8 +463,6 @@ impl LibraryRegistry {
         Ok(())
     }
 
-    /// The roots `registration` should watch: its registered Projects' and the active Harnesses'
-    /// discovery roots (none when automatic source checks are off) and plugin records.
     fn registration_watch_roots(
         &self,
         registration: &LibraryRegistration,
@@ -698,9 +641,6 @@ impl LibraryRegistry {
         }
     }
 
-    /// Re-derives every registration's source roots from `active_harnesses`. A watcher restarts
-    /// when its roots changed, or always with `force_rearm` (the active Harnesses changed, or a
-    /// setting their watching depends on did).
     pub(super) fn refresh_harness_source_roots(
         &mut self,
         handle: &SupervisorHandle,
@@ -733,8 +673,6 @@ impl LibraryRegistry {
         self.current_harness_read_model()
     }
 
-    /// The cached detection, or the undetected placeholder before the first pass lands, without
-    /// recording that a caller derived anything from the placeholder.
     pub(super) fn current_harness_read_model(&self) -> HarnessConfigurationReadModel {
         if let HarnessDetectionCache::Detected(read_model, _) = &self.harness_detection {
             return read_model.clone();
@@ -757,10 +695,6 @@ impl LibraryRegistry {
         placeholder
     }
 
-    /// Detects Harnesses on the background executor and applies the result on the foreground.
-    /// `reconfigured_from` carries the active Harnesses before a configuration change, whose
-    /// follow-up work (reconciliation and re-armed watchers) waits for this detection so it
-    /// always sees the new configuration.
     pub(super) fn detect_harnesses(
         &mut self,
         handle: &SupervisorHandle,
@@ -806,14 +740,11 @@ impl LibraryRegistry {
         });
     }
 
-    /// The next detection's place in start order.
     pub(super) const fn next_detection_ticket(&mut self) -> u64 {
         self.detection_tickets = self.detection_tickets.wrapping_add(1);
         self.detection_tickets
     }
 
-    /// Installs a detection pass, re-deriving watched source roots and reconciling what a
-    /// configuration change newly activated.
     fn apply_harness_detection(
         &mut self,
         handle: &SupervisorHandle,
@@ -864,8 +795,6 @@ impl LibraryRegistry {
         self.refresh_harness_source_roots(handle, cx, &current_active, active_changed);
     }
 
-    /// Starts the process's CLI socket server once, off the foreground; a failure only disables
-    /// CLI hosting until the next registration tries again.
     fn ensure_agent_server(&mut self, state: std::rc::Weak<RefCell<Self>>, cx: &App) {
         if !matches!(
             self.agent_server,
@@ -903,9 +832,6 @@ impl LibraryRegistry {
         .detach();
     }
 
-    /// A window lets go of `library`, dropping its own `subscriber`. The registration retires
-    /// now when nobody else subscribes, or else once its last subscriber leaves: re-picking the
-    /// open folder, or another window or the menu bar on the same Library, keeps it serving.
     pub(super) fn unregister_library(&mut self, library: &LibraryId, subscriber: SubscriberId) {
         let Some(registration) = self.libraries.get_mut(library) else {
             return;
@@ -986,7 +912,6 @@ impl LibraryRegistry {
         }
     }
 
-    /// Replaces every watcher after system wake, then catches up on events lost meanwhile.
     pub(super) fn rearm_all(&mut self, handle: &SupervisorHandle, cx: &App) {
         if self.shutting_down {
             return;
@@ -1087,7 +1012,6 @@ impl LibraryRegistry {
     }
 }
 
-/// Re-applies `configuration` to a detection result without detecting again.
 pub(super) fn reconfigure(
     read_model: &mut HarnessConfigurationReadModel,
     configuration: &HarnessConfigurationSnapshot,
@@ -1099,22 +1023,15 @@ pub(super) fn reconfigure(
     }
 }
 
-/// The process's last Harness detection.
 #[derive(Default)]
 pub(super) enum HarnessDetectionCache {
-    /// Nothing detected yet.
     #[default]
     Empty,
-    /// Nothing detected yet, and a caller read the undetected placeholder: the first detection
-    /// must re-derive the source roots that used it.
     PlaceholderServed,
-    /// The newest detection to land, with the ticket it started with.
     Detected(HarnessConfigurationReadModel, u64),
 }
 
 impl HarnessDetectionCache {
-    /// Installs a detection that started with `ticket`, unless a detection that started later
-    /// already landed; `true` when it replaces a served placeholder.
     pub(super) fn install(
         &mut self,
         read_model: HarnessConfigurationReadModel,
@@ -1130,17 +1047,12 @@ impl HarnessDetectionCache {
     }
 }
 
-/// A Harness detection pass in flight.
 pub(super) struct DetectionPass {
-    /// Dropping it cancels the pass before it applies.
     _task: Task<()>,
-    /// The Harnesses active before the configuration change this pass follows, if any.
     reconfigured_from: Option<Vec<HarnessId>>,
 }
 
-/// Harness selections read from a detection result.
 pub(super) trait HarnessStates {
-    /// Detected Harnesses that are also enabled.
     fn active(&self) -> Vec<HarnessId>;
 }
 
@@ -1154,7 +1066,6 @@ impl HarnessStates for HarnessConfigurationReadModel {
     }
 }
 
-/// Spawns one controller task per execution class over the registration's runtime.
 fn spawn_lane_tasks(
     cx: &App,
     state: &std::rc::Weak<RefCell<LibraryRegistry>>,
@@ -1181,7 +1092,6 @@ fn spawn_lane_tasks(
     .collect()
 }
 
-/// The registered Projects, each with whether the user trusts it.
 pub(super) fn registered_projects(
     registration: &LibraryRegistration,
 ) -> Vec<(domain::library::Project, bool)> {
@@ -1208,59 +1118,39 @@ pub(super) fn registered_projects(
 }
 
 pub(super) struct LibraryRegistration {
-    /// Where this library lives on disk; the registration is keyed by its stable identity.
     pub(super) root: PathBuf,
-    /// The Library's runtime: its coordinator, scheduler and every one-off read go through it.
     pub(super) runtime: Arc<LibraryRuntime>,
     pub(super) queries: LibraryQueryStore,
-    /// The changes to Resources windows asked for, from the click until every read shows them;
-    /// shared by every window on the Library.
     pub(super) changes: PendingChanges,
     pub(super) subscribers: HashMap<SubscriberId, SubscriberMailbox>,
     pub(super) source_checks_enabled: bool,
-    /// The normalized native source roots the watcher observes.
     pub(super) roots: WatchRoots,
     pub(super) last_source_update: Option<LibrarySourceUpdate>,
-    /// Whether an activity pass has finished with nothing left to read, so a window that
-    /// subscribes later is told at once.
     pub(super) usage_history_read: bool,
-    /// The harnesses the latest pass still had to read, until the history is read.
     pub(super) usage_history_reading: Vec<domain::harness::HarnessId>,
     pub(super) scheduler: LibraryScheduler,
-    /// Agent proposal reads and watchers; unit-test registrations built without the CLI host
-    /// hold none.
     pub(super) proposals: Option<ProposalSource>,
     pub(super) watch_task: WatchTask,
     pub(super) watch_restart: WatchRestart,
-    /// One controller task per execution class.
     pub(super) lane_tasks: Vec<Task<()>>,
     pub(super) use_state: RegistrationUse,
 }
 
-/// Whether a registration still serves its Library after a window let go of it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum RegistrationUse {
     #[default]
     Serving,
-    /// A window unregistered it while others still subscribed. It retires when the last one
-    /// leaves; a new subscriber keeps it serving.
     Retiring,
 }
 
-/// Replacing a registration's native watcher with one for its current roots.
 #[derive(Default)]
 pub(super) enum WatchRestart {
-    /// The running watcher observes the registration's roots.
     #[default]
     Installed,
-    /// A replacement is starting off the foreground; the running watcher stays until it exists.
     Starting {
-        /// Dropping the task cancels the install.
         _task: Task<()>,
         work: ReplacementWork,
     },
-    /// The last replacement failed to start, so the running watcher still observes older
-    /// roots; the next sync starts it again even though the roots did not change.
     Failed,
 }
 
@@ -1269,7 +1159,6 @@ impl WatchRestart {
         matches!(self, Self::Failed)
     }
 
-    /// Adds work for the replacement starting now to do once it is installed.
     fn owe(&mut self, rescan_roots: Vec<PathBuf>, observe_plugins: bool) {
         if let Self::Starting { work, .. } = self {
             work.rescan_roots.extend(rescan_roots);
@@ -1277,7 +1166,6 @@ impl WatchRestart {
         }
     }
 
-    /// The follow-up work a replacement still owes.
     fn into_work(self) -> ReplacementWork {
         match self {
             Self::Starting { work, .. } => work,
@@ -1286,15 +1174,10 @@ impl WatchRestart {
     }
 }
 
-/// Work that waits for a replacement watcher, so nothing changed meanwhile goes unobserved.
 #[derive(Default)]
 pub(super) struct ReplacementWork {
-    /// The automatic catch-up to request once the replacement is installed.
     catch_up: Option<&'static str>,
-    /// Source roots the replacement newly watches; rescanned once it is installed.
     rescan_roots: Vec<PathBuf>,
-    /// Whether the replacement newly watches a plugin record, so the plugin observation runs
-    /// once it is installed.
     observe_plugins: bool,
 }
 
@@ -1307,12 +1190,10 @@ impl LibraryRegistration {
 }
 
 impl LibraryRegistration {
-    /// The registered Library's coordinator.
     pub(super) fn coordinator(&self) -> &Arc<BackendCoordinator> {
         self.runtime.coordinator()
     }
 
-    /// Whether a subscribed window currently shows the detail of `resource_id`.
     pub(super) fn shows_resource(&self, resource_id: &domain::identifiers::ResourceId) -> bool {
         self.subscribers
             .values()
@@ -1359,14 +1240,9 @@ pub(super) fn library_subscription(
     )
 }
 
-/// What one Library watches besides itself: native source roots and harness plugin records.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct WatchRoots {
-    /// Native discovery roots; a change scans sources. None when automatic checks are off.
     pub(super) sources: Vec<PathBuf>,
-    /// Plugin records, settings files, and plugin caches; a change asks only for a plugin
-    /// observation. Watched whether or not automatic checks are on, since delivery to a harness
-    /// that loads plugins depends on them.
     pub(super) plugins: Vec<PathBuf>,
 }
 
@@ -1407,7 +1283,6 @@ pub(super) fn normalized_roots(source_roots: &[PathBuf]) -> Vec<PathBuf> {
     roots
 }
 
-/// Absolute, canonical form of a library directory, used only to open it.
 pub(super) fn canonical_root(data_root: &Path) -> PathBuf {
     let absolute = if data_root.is_absolute() {
         data_root.to_path_buf()

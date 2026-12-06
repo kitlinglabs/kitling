@@ -13,8 +13,6 @@ use gpui::{App, AppContext as _, Task};
 use runtime::errors::CommandFailure;
 
 impl LibraryRequestHandle {
-    /// Reads everything the Usage page shows for `request`'s window. A failure keeps its
-    /// class: [`FailureClass::Busy`] is worth asking again.
     pub fn read_usage_overview(
         &self,
         request: UsageOverviewRequest,

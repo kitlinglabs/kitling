@@ -7,7 +7,6 @@ pub struct PagedCollectionRequest {
     pub query: String,
 }
 
-/// A plain collection page, for exercising [`PagedCollection`] without a Library read model.
 #[cfg(any(test, feature = "test-support"))]
 pub struct PagedCollectionPage<T> {
     pub offset: usize,
@@ -16,7 +15,6 @@ pub struct PagedCollectionPage<T> {
     pub entries: Vec<T>,
 }
 
-/// A retained collection page a [`PagedCollection`] can browse without copying its entries.
 pub trait CollectionPageContents {
     type Entry;
 
@@ -56,7 +54,6 @@ macro_rules! collection_page_contents {
 collection_page_contents! {
     engine::prompts::PromptPage => domain::prompt_context::PromptSummary,
     engine::contexts::ContextCollectionPage => domain::prompt_context::ContextCollectionSummary,
-    engine::contexts::ContextDocumentPage => domain::prompt_context::ContextDocumentSummary,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -127,9 +124,6 @@ pub struct PagedCollection<P> {
 }
 
 impl<P: CollectionPageContents> PagedCollection<P> {
-    /// # Panics
-    ///
-    /// Panics when `page_size` is zero.
     #[must_use]
     pub fn new(page_size: usize) -> Self {
         assert!(
@@ -222,7 +216,6 @@ impl<P: CollectionPageContents> PagedCollection<P> {
         self.total_count
     }
 
-    /// The query of the first page last requested or accepted.
     #[must_use]
     pub fn query(&self) -> &str {
         &self.query

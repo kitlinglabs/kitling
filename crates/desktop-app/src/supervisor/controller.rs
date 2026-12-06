@@ -26,7 +26,6 @@ use std::{cell::RefCell, rc::Weak, sync::Arc, time::Instant};
 mod publication;
 mod query_admission;
 
-/// Everything one controller task needs for its execution class.
 pub(super) struct ControllerLane {
     pub(super) state: Weak<RefCell<LibraryRegistry>>,
     pub(super) library: LibraryId,
@@ -190,8 +189,6 @@ impl ControllerLane {
         }
     }
 
-    /// Writes and maintenance can change the Project catalog; after publishing one, the
-    /// registration re-derives its watched source roots from the Library's Projects.
     fn sync_project_source_roots(&self, cx: &AsyncApp) {
         if matches!(self.execution_class, LibraryExecutionClass::InteractiveRead) {
             return;
@@ -303,7 +300,6 @@ impl ControllerLane {
         None
     }
 
-    /// Runs `work` through the runtime on the background executor.
     fn execute(
         &self,
         executor: &BackgroundExecutor,
@@ -328,7 +324,6 @@ impl ControllerLane {
     }
 }
 
-/// The local performance milestone a job's execution measures.
 const fn work_milestone(work: &ScheduledLibraryWork) -> Milestone {
     match work {
         ScheduledLibraryWork::InteractiveRead(read) => match read {
@@ -363,8 +358,6 @@ const fn work_milestone(work: &ScheduledLibraryWork) -> Milestone {
     }
 }
 
-/// Answers a faulted read through its callers' own replies: with `error`, or, for a held fault
-/// (`None`), never, so its readers wait without ever being woken.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 fn answer_faulted<T: Clone + Send + 'static>(
     responders: engine::responder::Responders<T>,

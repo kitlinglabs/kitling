@@ -16,8 +16,6 @@ use runtime::outcomes::{
 use runtime::scheduling::ResourceMutationId;
 use std::sync::Arc;
 
-/// Fans a watcher batch out to subscribers and invalidates the queries its coalesced
-/// `invalidation` covers.
 pub(super) fn deliver_messages(
     state: &mut LibraryRegistry,
     library: &LibraryId,
@@ -108,7 +106,6 @@ pub(super) fn deliver_page(
     }
 }
 
-/// Settles a Resource detail read; subscribers learn of it through its query key.
 pub(super) fn deliver_resource(
     state: &mut LibraryRegistry,
     library: &LibraryId,
@@ -153,7 +150,6 @@ pub(super) fn deliver_query_update(
     settle_caught_up_changes(state, library);
 }
 
-/// Tells every window the changes to Resources in flight, after they moved.
 pub(super) fn post_pending_changes(registration: &LibraryRegistration) {
     let pending = registration.changes.snapshot();
     for mailbox in registration.subscribers.values() {
@@ -161,9 +157,6 @@ pub(super) fn post_pending_changes(registration: &LibraryRegistration) {
     }
 }
 
-/// Settles every committed change whose reads have caught up with it, and tells every window
-/// when one did. A change that settled leaves its rows to the page read after it, which the
-/// window takes in with the same delivery.
 pub(super) fn settle_caught_up_changes(state: &mut LibraryRegistry, library: &LibraryId) {
     let Some(registration) = state.libraries.get_mut(library) else {
         return;
@@ -207,9 +200,6 @@ fn reads_caught_up<'a>(
         })
 }
 
-/// Moves `change` on with its write's answer (committed, in part or whole, or failed), tells
-/// every window, then advances the query fences the answer makes stale: every Resource of the
-/// change is read again, done or not (a run that stopped names only the one it stopped at).
 pub(super) fn settle_resource_change(
     state: &mut LibraryRegistry,
     library: &LibraryId,
@@ -261,9 +251,6 @@ pub(super) fn settle_resource_change(
     });
 }
 
-/// The Resources of a change its committed `outcome` did: a Delete run did the ones it deleted
-/// (those it skipped, and those after a stop, are restored); Turn off, Turn on and Keep leave
-/// only the ones they refused. Every other outcome did all of them.
 fn done_resources(
     outcome: &engine::mutations::MutationOutcome,
     resources: &[domain::identifiers::ResourceId],
@@ -292,9 +279,6 @@ fn done_resources(
         .collect()
 }
 
-/// Advances the query fences `invalidate` selects, publishes the committed read model when one
-/// is given, then wakes subscribers for every invalidated key. The read model is shared by the
-/// status cache and every subscriber.
 pub(super) fn invalidate_and_deliver(
     state: &mut LibraryRegistry,
     library: &LibraryId,
@@ -357,9 +341,6 @@ pub(super) fn invalidate_resource_ids(
     keys
 }
 
-/// Advances the query fences a committed `outcome` makes stale, as its effects say: the status,
-/// the Resources it changed, and the sources when it changed them or one of those Resources is a
-/// member of a source the store holds (a rename, a new version, a delete).
 pub(super) fn invalidate_mutation_queries(
     registration: &mut LibraryRegistration,
     outcome: &engine::mutations::MutationOutcome,
@@ -398,16 +379,12 @@ pub(super) fn invalidate_mutation_queries(
     keys
 }
 
-/// Reads the Library's sources again in every window that holds them, after a change no commit
-/// reports: a check, a pause, a plugin observation.
 pub(super) fn invalidate_sources(state: &mut LibraryRegistry, library: &LibraryId) {
     invalidate_and_deliver(state, library, None, |registration| {
         invalidate_query_families(registration, QueryFamily::SOURCES)
     });
 }
 
-/// Publishes `statuses`, the sources as a check left them, to every window: the read the check
-/// made stale would bring nothing newer.
 pub(super) fn publish_sources(
     state: &mut LibraryRegistry,
     library: &LibraryId,
@@ -441,8 +418,6 @@ fn invalidate_resource_details(
     keys
 }
 
-/// Invalidates every key of `families`. The Library's Skills go with the Resource lists: a list
-/// read again is a Skill added, adopted, renamed or deleted.
 fn invalidate_query_families(
     registration: &mut LibraryRegistration,
     families: impl IntoIterator<Item = QueryFamily>,
@@ -487,7 +462,6 @@ fn stale_list_after<T>(
     }
 }
 
-/// Reads `family`, a list [`stale_list_after`] found stale, again in every window.
 fn invalidate_stale_list(state: &mut LibraryRegistry, library: &LibraryId, family: QueryFamily) {
     invalidate_and_deliver(state, library, None, |registration| {
         invalidate_query_families(registration, [family])
@@ -534,9 +508,6 @@ pub(super) fn publish_context_command(
         engine::contexts::ContextCommandResult::Collections(page) => {
             Ok(CachedQueryValue::ContextCollections(Arc::new(page)))
         }
-        engine::contexts::ContextCommandResult::Documents(page) => {
-            Ok(CachedQueryValue::ContextDocuments(Arc::new(page)))
-        }
         engine::contexts::ContextCommandResult::Collection(collection) => {
             Ok(CachedQueryValue::ContextCollection(Arc::new(collection)))
         }
@@ -546,8 +517,8 @@ pub(super) fn publish_context_command(
         engine::contexts::ContextCommandResult::Rendered(rendered) => {
             Ok(CachedQueryValue::ContextRendered(Arc::new(rendered)))
         }
-        // Proposals are read for the proposal inbox directly, never as a query.
-        engine::contexts::ContextCommandResult::Proposals(_)
+        engine::contexts::ContextCommandResult::Documents(_)
+        | engine::contexts::ContextCommandResult::Proposals(_)
         | engine::contexts::ContextCommandResult::Proposal(_) => {
             Err(SupervisorError::MismatchedQuery)
         }
@@ -576,7 +547,6 @@ pub(super) fn invalidate_context_queries(state: &mut LibraryRegistry, library: &
             [
                 QueryFamily::ContextCollection,
                 QueryFamily::ContextCollectionDetail,
-                QueryFamily::ContextDocumentCollection,
                 QueryFamily::ContextDocument,
                 QueryFamily::ContextRendered,
             ],
@@ -641,8 +611,6 @@ pub(super) fn deliver_source(
     });
 }
 
-/// A pass that left history to read: tells every window which harnesses are still to go (sorted,
-/// each once), and keeps the list for windows that subscribe later. Nothing once history is read.
 pub(super) fn deliver_usage_history_reading(
     state: &mut LibraryRegistry,
     library: &LibraryId,
@@ -662,8 +630,6 @@ pub(super) fn deliver_usage_history_reading(
     });
 }
 
-/// The first activity pass with nothing left to read: tells every window once, and remembers it
-/// for windows that subscribe later. Later passes say nothing new.
 pub(super) fn deliver_usage_history_read(state: &mut LibraryRegistry, library: &LibraryId) {
     let Some(registration) = state.libraries.get_mut(library) else {
         return;
@@ -674,8 +640,6 @@ pub(super) fn deliver_usage_history_read(state: &mut LibraryRegistry, library: &
     deliver_to_subscribers(state, library, SubscriberMailbox::post_usage_history_read);
 }
 
-/// Posts to every subscriber of `library`; `send` returns `None` for a subscriber outside the
-/// kind's interest and `Some(false)` for one whose receiver is gone, which is then removed.
 fn deliver_to_subscribers(
     state: &mut LibraryRegistry,
     library: &LibraryId,

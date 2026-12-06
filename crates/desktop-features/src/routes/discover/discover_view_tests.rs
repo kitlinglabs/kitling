@@ -4,7 +4,6 @@ use desktop_app::catalog::RefreshFailure;
 use gpui::{TestAppContext, VisualTestContext};
 use std::{cell::RefCell, rc::Rc};
 
-/// The view, its state, the events it emitted, and the window's context.
 pub(crate) type Fixture<'a> = (
     Entity<DiscoverView>,
     Entity<DiscoverPicks>,
@@ -39,7 +38,6 @@ pub(crate) fn view(
     (view, picks, sources, events, cx)
 }
 
-/// A source installed from the pick `id`.
 pub(crate) fn pick_status(id: &str) -> engine::upstream::UpstreamSourceStatus {
     let mut status = crate::routes::library::sources_state::tests::status(None);
     status.source.kind = domain::upstream::UpstreamSourceKind::KitlingCatalog { entry: name(id) };
@@ -51,7 +49,6 @@ pub(crate) fn redraw(view: &Entity<DiscoverView>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// Moves keyboard focus with Tab until the control `id` has it.
 pub(crate) fn focus(view: &Entity<DiscoverView>, cx: &mut VisualTestContext, id: &'static str) {
     for _ in 0..48 {
         cx.update(Window::focus_next);
@@ -87,8 +84,6 @@ pub(crate) fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     })
 }
 
-/// Skeleton cards until the catalog is read; then cards whose Install is a named button
-/// that Enter activates, opening the Install sheet for that pick.
 #[gpui::test]
 fn a_card_installs_from_the_keyboard(cx: &mut TestAppContext) {
     let (view, picks, _, events, cx) = view(cx, |_, _| {});
@@ -284,8 +279,6 @@ fn a_detail_takes_focus_and_escape_returns_it_to_its_card(cx: &mut TestAppContex
     );
 }
 
-/// With no pick anywhere, categories have nothing to filter: one line, no tabs. A single
-/// empty category keeps them.
 #[gpui::test]
 fn an_empty_catalog_shows_no_categories(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
@@ -323,7 +316,6 @@ fn an_empty_catalog_shows_no_categories(cx: &mut TestAppContext) {
     assert!(categories(cx), "an empty category keeps its tabs");
 }
 
-/// Show more under the picks works from the keyboard and focus lands on the first new card.
 #[gpui::test]
 fn show_more_picks_moves_focus_to_the_first_new_card(cx: &mut TestAppContext) {
     let ids: Vec<String> = (0..=MAX_CARDS)
@@ -347,8 +339,6 @@ fn show_more_picks_moves_focus_to_the_first_new_card(cx: &mut TestAppContext) {
     );
 }
 
-/// A plugin only a harness's installer can take offers its commands to copy when this user
-/// has that harness, and no button when they do not. The button keeps focus and says so.
 #[gpui::test]
 fn copy_command_appears_only_for_a_harness_the_user_has(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
@@ -383,7 +373,6 @@ fn copy_command_appears_only_for_a_harness_the_user_has(cx: &mut TestAppContext)
     );
 }
 
-/// A refused second install (already added) marks the pick added.
 #[gpui::test]
 fn an_already_added_pick_shows_added(cx: &mut TestAppContext) {
     let (view, _, sources, _, cx) = view(cx, |picks, cx| {
@@ -402,7 +391,6 @@ fn an_already_added_pick_shows_added(cx: &mut TestAppContext) {
     );
 }
 
-/// ⟳ is a Tab stop whenever the picks are shown (offline too), and fetches.
 #[gpui::test]
 fn the_refresh_control_is_keyboard_reachable(cx: &mut TestAppContext) {
     let (view, _, _, events, cx) = view(cx, |picks, cx| {
@@ -420,8 +408,6 @@ fn the_refresh_control_is_keyboard_reachable(cx: &mut TestAppContext) {
     assert_eq!(events.borrow().as_slice(), [DiscoverViewEvent::Refresh]);
 }
 
-/// A refresh that removes the open pick closes its detail without leaving focus on the
-/// Back button, and forgets the removed card.
 #[gpui::test]
 fn a_refresh_removing_the_open_pick_releases_its_focus(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
@@ -455,7 +441,6 @@ fn a_refresh_removing_the_open_pick_releases_its_focus(cx: &mut TestAppContext) 
     });
 }
 
-/// A marketplace from Add from Git, as Discover shows it.
 pub(crate) fn marketplace(name: &str) -> Arc<Marketplace> {
     let catalog = format!(
         r#"{{"name": "{name}", "plugins": [
@@ -482,9 +467,6 @@ pub(crate) fn marketplace(name: &str) -> Arc<Marketplace> {
     })
 }
 
-/// Scoped to a marketplace, the page is headed by its repository and lists its plugins as
-/// cards: an npm plugin says what it needs, Install opens the sheet for that plugin, a
-/// lookalike name is flagged, and Back returns to the picks.
 #[gpui::test]
 fn a_marketplace_scope_lists_its_plugins(cx: &mut TestAppContext) {
     let (view, picks, _, events, cx) = view(cx, |picks, cx| {
@@ -550,9 +532,6 @@ fn a_marketplace_scope_lists_its_plugins(cx: &mut TestAppContext) {
     );
 }
 
-/// A marketplace opened from a flagged result keeps the result's flags: one "⚑ Lookalike"
-/// in its header, each reason once (its catalog's and the result's), and Install on its
-/// plugins carries them to the Install sheet.
 #[gpui::test]
 fn a_marketplace_from_a_flagged_result_keeps_its_flags(cx: &mut TestAppContext) {
     let owner = CatalogFlag::LookalikeOwner {
@@ -631,8 +610,6 @@ fn focus_follows_the_marketplace_scope(cx: &mut TestAppContext) {
     assert_eq!(focused(cx, "discover-pick-notes-open"), Some(true));
 }
 
-/// A marketplace shows at most `MAX_CARDS` plugin cards; Show more reveals the next ones and
-/// moves focus to the first of them.
 #[gpui::test]
 fn plugin_cards_show_a_page_at_a_time(cx: &mut TestAppContext) {
     let (view, picks, _, _, cx) = view(cx, |picks, cx| {
@@ -665,9 +642,6 @@ fn plugin_cards_show_a_page_at_a_time(cx: &mut TestAppContext) {
     );
 }
 
-/// A plugin the Library already has through another catalog shows "Added"; a plugin
-/// from another repository shows that address on its detail, and its Show details carry
-/// the honesty line.
 #[gpui::test]
 fn a_plugin_added_through_another_catalog_shows_added(cx: &mut TestAppContext) {
     let shown = marketplace("acme-tools");
@@ -716,8 +690,6 @@ fn a_plugin_added_through_another_catalog_shows_added(cx: &mut TestAppContext) {
     );
 }
 
-/// A plugin whose source was found moved to another repository is not "Added": it shows
-/// Install, which replaces the moved source.
 #[gpui::test]
 fn a_moved_plugin_shows_install_not_added(cx: &mut TestAppContext) {
     let shown = marketplace("acme-tools");
@@ -762,7 +734,6 @@ fn a_moved_plugin_shows_install_not_added(cx: &mut TestAppContext) {
     );
 }
 
-/// A marketplace whose one plugin lives in another repository.
 fn remote_plugin_marketplace() -> Arc<Marketplace> {
     let catalog = r#"{"name": "acme", "plugins": [
             {"name": "remote-tool", "description": "Tools",
@@ -810,8 +781,6 @@ fn picks_that_could_not_load_offer_retry_instead_of_a_skeleton(cx: &mut TestAppC
     assert_eq!(events.borrow().as_slice(), [DiscoverViewEvent::Refresh]);
 }
 
-/// A search's detail restored (from history) before its ranking lands stays open: the last
-/// results are not yet the ones it belongs to.
 #[gpui::test]
 fn a_search_detail_restored_before_ranking_stays_open(cx: &mut TestAppContext) {
     use crate::routes::discover::discover_search::tests::repository;
@@ -844,10 +813,6 @@ fn a_search_detail_restored_before_ranking_stays_open(cx: &mut TestAppContext) {
     );
 }
 
-/// A pick whose name a Skill of the Library has, though no source of the Library holds it (one
-/// adopted from an AI tool's folder): its card says "In your Library" in Install's place; its
-/// page leads with Open in Library and still offers Install, whose install asks Keep yours or
-/// Replace before anything is added.
 #[gpui::test]
 fn a_pick_named_like_a_library_skill_is_in_your_library(cx: &mut TestAppContext) {
     use crate::routes::discover::discover_search::tests::library_skills;

@@ -21,9 +21,6 @@ use domain::resource::{Resource, Scope, SourceOwnership};
 
 use crate::error::{HarnessError, Result};
 
-/// Configuration on the command line, ahead of anything a cloned repository's own config sets:
-/// no filesystem monitor (a configured one is a program git would start), no hooks, and no
-/// background maintenance. `GIT_OPTIONAL_LOCKS=0` keeps git from refreshing the index.
 const READ_ONLY_CONFIGURATION: [&str; 5] = [
     "core.fsmonitor=false",
     "core.hooksPath=/dev/null",
@@ -133,18 +130,13 @@ pub fn ownership_of(project_root: &Path, paths: &[PathBuf]) -> Vec<SourceOwnersh
         .collect()
 }
 
-/// Ownership answers per Project, valid while its git index is unchanged: `git ls-files` reads
-/// only the index, so a refresh that finds the same index asks git nothing.
 static KNOWN: LazyLock<Mutex<HashMap<PathBuf, Known>>> = LazyLock::new(Mutex::default);
 
-/// What one Project's index said about each path asked so far.
 struct Known {
     index: IndexStamp,
     owners: HashMap<PathBuf, SourceOwnership>,
 }
 
-/// Which version of a git index file is on disk. Git replaces the index through a rename, so a
-/// new index is a new file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct IndexStamp {
     path: PathBuf,
@@ -153,8 +145,6 @@ struct IndexStamp {
     modified: Option<std::time::SystemTime>,
 }
 
-/// The stamp of the index of the checkout holding `project_root` (a linked worktree's own index
-/// included), or `None` when there is none to read.
 fn index_stamp(project_root: &Path) -> Option<IndexStamp> {
     let checkout = project_root
         .ancestors()
@@ -184,8 +174,6 @@ fn index_stamp(project_root: &Path) -> Option<IndexStamp> {
     })
 }
 
-/// Whether `tracked` holds `path` or a file below it. Paths order component by component, so
-/// the files below `path` sort directly after it.
 fn tracks_at_or_below(tracked: &BTreeSet<PathBuf>, path: &Path) -> bool {
     tracked
         .range::<Path, _>((Bound::Included(path), Bound::Unbounded))
@@ -200,11 +188,6 @@ fn tracks_at_or_below(tracked: &BTreeSet<PathBuf>, path: &Path) -> bool {
 /// location, lies inside it, or holds it. This is the one check every delivery path (install,
 /// update, restore, shared and linked delivery) runs before it plans or writes, so a receipt is
 /// never recorded there either.
-///
-/// # Errors
-///
-/// Returns [`HarnessError::CommittedFile`] naming `artifact` when it overlaps a committed
-/// source that does not accept this version.
 pub fn refuse_committed_files(resource: &Resource, artifact: &Path) -> Result<()> {
     let artifact_spellings = spellings(artifact);
     let overlaps = |source: &Path| {
@@ -228,8 +211,6 @@ pub fn refuse_committed_files(resource: &Resource, artifact: &Path) -> Result<()
     Ok(())
 }
 
-/// `path` as written and, when its folder exists, with that folder's links followed: a
-/// Target's artifact is physical while a source's logical path may not be.
 fn spellings(path: &Path) -> Vec<PathBuf> {
     let mut spellings = vec![path.to_path_buf()];
     if let Ok(physical) =
@@ -241,8 +222,6 @@ fn spellings(path: &Path) -> Vec<PathBuf> {
     spellings
 }
 
-/// `path` relative to `project_root`, as written or once links in the root are followed
-/// (discovery names a source's physical path, which may resolve the root's own links).
 fn relative_to(project_root: &Path, path: &Path) -> Option<PathBuf> {
     if let Ok(relative) = path.strip_prefix(project_root) {
         return Some(relative.to_path_buf());
@@ -251,7 +230,6 @@ fn relative_to(project_root: &Path, path: &Path) -> Option<PathBuf> {
     path.strip_prefix(canonical).ok().map(Path::to_path_buf)
 }
 
-/// Why `git ls-files` gave no answer.
 #[derive(Debug, thiserror::Error)]
 enum ListError {
     #[error("git could not run: {0}")]
@@ -260,7 +238,6 @@ enum ListError {
     Failed(std::process::ExitStatus),
 }
 
-/// The files git tracks among `pathspecs`, relative to `project_root`.
 fn tracked_files(
     project_root: &Path,
     pathspecs: &[&PathBuf],
@@ -304,11 +281,6 @@ pub(crate) fn git_config(repository: &Path, key: &str) -> Option<String> {
 /// huge one, must not hold up the refresh that asked.
 const GIT_DEADLINE: Duration = Duration::from_secs(10);
 
-/// Runs `command` for its exit status and stdout, killing it once `deadline` passes.
-///
-/// # Errors
-///
-/// Returns why it couldn't be started or waited for, or [`std::io::ErrorKind::TimedOut`].
 fn output_within(mut command: Command, deadline: Duration) -> std::io::Result<Output> {
     let mut child = command.stdout(Stdio::piped()).spawn()?;
     let mut stdout = child
@@ -352,8 +324,6 @@ fn output_within(mut command: Command, deadline: Duration) -> std::io::Result<Ou
     })
 }
 
-/// `git` in `project_root`, configured so it only reads: a cleared environment, no lock, no
-/// prompt, no hooks or filesystem monitor, and pathspecs matched as written.
 fn read_only_git(project_root: &Path) -> Command {
     let mut command = Command::new("git");
     command
@@ -377,7 +347,6 @@ fn read_only_git(project_root: &Path) -> Command {
     command
 }
 
-/// Most changes one Project reports; a page lists a few and counts the rest.
 const MAX_CHANGES: usize = 50;
 
 /// The committed files under `folders` that differ from git: the changes left to commit.
@@ -390,15 +359,12 @@ pub fn changes_to_commit(project_root: &Path, folders: &[PathBuf]) -> Vec<Projec
     git_status(project_root, folders, Untracked::Ignored)
 }
 
-/// Whether `git status` lists files git does not track yet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Untracked {
     Ignored,
-    /// Every untracked file, one by one (`--untracked-files=all`).
     Listed,
 }
 
-/// [`changes_to_commit`], with untracked files listed or not.
 pub(crate) fn git_status(
     project_root: &Path,
     folders: &[PathBuf],
@@ -448,8 +414,6 @@ pub(crate) fn git_status(
     parse_status(&output.stdout)
 }
 
-/// `git status --porcelain=v1 -z` entries: `XY path`, a rename or copy followed by its old path
-/// (a bare path, however short).
 fn parse_status(stdout: &[u8]) -> Vec<ProjectChange> {
     let mut changes = Vec::new();
     let mut entries = stdout.split(|byte| *byte == 0);
@@ -485,7 +449,6 @@ mod tests {
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
-    /// Runs `git` in `repository` with a fixed identity, failing when it does not succeed.
     fn git(repository: &Path, args: &[&str]) -> TestResult {
         let status = Command::new("git")
             .args([
@@ -600,8 +563,6 @@ mod tests {
         Ok(())
     }
 
-    /// Changed and deleted committed files under the agent folders are reported; untracked
-    /// files, files elsewhere in the repository, and a folder outside any repository are not.
     #[test]
     fn changes_to_commit_lists_committed_files_that_differ() -> TestResult {
         let root = tempfile::tempdir()?;

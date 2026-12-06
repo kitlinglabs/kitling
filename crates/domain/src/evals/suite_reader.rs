@@ -1,5 +1,4 @@
 //! Reads an [`EvalSuite`] from a skill's files: one native layout and three importers
-//! (docs/evals-plan.md, Decisions).
 //!
 //! - **Native** (`claude plugin eval`'s layout): `evals/<case>/prompt.md` (frontmatter and
 //!   prompt), `evals/<case>/graders/*.md` (one grader each) and an optional
@@ -26,11 +25,9 @@ use crate::eval_suite::{
 };
 use crate::harness::HarnessId;
 
-/// Why a suite could not be read.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{}{message}", case.as_ref().map_or_default(|case| format!("case {case}: ")))]
 pub struct SuiteReadError {
-    /// The case at fault, when one is.
     pub case: Option<String>,
     pub message: String,
 }
@@ -57,20 +54,12 @@ impl From<ValidationError> for SuiteReadError {
     }
 }
 
-/// One file of a skill, as a Revision or a folder holds it.
 #[derive(Clone, Copy, Debug)]
 pub struct SuiteFile<'a> {
-    /// `/`-separated path relative to the skill root.
     pub relative_path: &'a str,
     pub content: &'a [u8],
 }
 
-/// Reads the suite in `files`, or `None` when the skill has no `evals/` folder with cases.
-///
-/// # Errors
-///
-/// Returns the first case that can't be read, or a suite-level problem (no cases, duplicate ids,
-/// an unreadable `config.toml`).
 pub fn read_suite(files: &[SuiteFile<'_>]) -> Result<Option<EvalSuite>, SuiteReadError> {
     let evals: BTreeMap<&str, &[u8]> = files
         .iter()
@@ -99,8 +88,6 @@ pub fn read_suite(files: &[SuiteFile<'_>]) -> Result<Option<EvalSuite>, SuiteRea
     EvalSuite::new(cases, pins).map(Some).map_err(Into::into)
 }
 
-/// The cases read from other eval formats: skill-creator's `evals.json`, `trigger-evals.json`,
-/// and top-level `*.csv` files. They have no case folder of their own.
 fn imported_cases(evals: &BTreeMap<&str, &[u8]>) -> Result<Vec<EvalCase>, SuiteReadError> {
     let mut cases = Vec::new();
     if let Some(bytes) = evals.get("evals.json") {
@@ -120,7 +107,6 @@ fn imported_cases(evals: &BTreeMap<&str, &[u8]>) -> Result<Vec<EvalCase>, SuiteR
     Ok(cases)
 }
 
-/// The case folders: every top-level folder holding a `prompt.md` or a `case.yaml`.
 fn case_folders<'a>(evals: &BTreeMap<&'a str, &[u8]>) -> Vec<&'a str> {
     let mut folders: Vec<&str> = evals
         .keys()
@@ -190,7 +176,6 @@ fn read_pins(bytes: &[u8]) -> Result<ModelPins, SuiteReadError> {
     Ok(pins)
 }
 
-/// Splits `---` frontmatter from a Markdown body.
 fn frontmatter(source: &str) -> (Option<&str>, &str) {
     let Some(rest) = source
         .strip_prefix("---\n")
@@ -242,7 +227,6 @@ fn string(hash: &yaml_rust2::yaml::Hash, key: &str) -> Option<String> {
     get(hash, key).and_then(scalar)
 }
 
-/// The keys `claude plugin eval` accepts in `prompt.md`, plus Kitling's `split` and `added_by`.
 const PROMPT_KEYS: &[&str] = &[
     "schema_version",
     "name",
@@ -262,7 +246,7 @@ const PROMPT_KEYS: &[&str] = &[
 ];
 
 /// The `prompt.md` key naming the agent that added a case (`agent:<name>`), so that agent may
-/// later edit or remove it while every other case stays the user's (docs/mcp-agent-ux-plan.md,
+/// later edit or remove it while every other case stays the user's (architecture docs,
 /// 5.3). It is not part of the case, so it never changes the suite digest.
 const ADDED_BY_KEY: &str = "added_by";
 
@@ -277,8 +261,6 @@ pub fn case_added_by(files: &[SuiteFile<'_>], case: &CaseId) -> Option<String> {
     string(&hash, ADDED_BY_KEY)
 }
 
-/// `prompt` (a case's `prompt.md`) with `added_by: <actor>` in its frontmatter, replacing any
-/// `added_by` it had.
 #[must_use]
 pub fn with_added_by(prompt: &str, actor: &str) -> String {
     let line = format!("{ADDED_BY_KEY}: {}\n", yaml_quote(actor));
@@ -457,7 +439,6 @@ fn read_stand_in(
     Ok(StandIn { tool, reply })
 }
 
-/// A command name Kitling will write a stand-in for: letters, digits, `.`, `_` and `-`.
 fn plain_tool_name(tool: &str) -> bool {
     !tool.is_empty()
         && tool.len() <= 64
@@ -576,10 +557,6 @@ fn json(path: &str, bytes: &[u8]) -> Result<serde_json::Value, SuiteReadError> {
         .map_err(|error| SuiteReadError::suite(format!("evals/{path}: {error}")))
 }
 
-/// skill-creator's `evals.json`: each eval becomes a task case that checks the skill loads.
-///
-/// Its `expectations` are natural-language criteria for a model judge, so they are not graded;
-/// its `files` become fixtures.
 fn import_skill_creator(
     bytes: &[u8],
     evals: &BTreeMap<&str, &[u8]>,
@@ -628,11 +605,13 @@ fn import_skill_creator(
         .collect()
 }
 
-/// The grader for a task without a criterion: the last message says something.
 fn says_something() -> Result<Grader, SuiteReadError> {
+    static NON_WHITESPACE: std::sync::LazyLock<Result<RegexPattern, ValidationError>> =
+        std::sync::LazyLock::new(|| RegexPattern::try_new(r"\S"));
+    let pattern = NON_WHITESPACE.as_ref().map_err(Clone::clone)?.clone();
     Ok(Grader::Regex {
         target: RegexTarget::LastMessage,
-        pattern: RegexPattern::try_new(r"\S")?,
+        pattern,
         expect: MatchExpectation::Matches,
     })
 }
@@ -653,7 +632,6 @@ fn trigger_case(raw_id: &str, prompt: &str, should: bool) -> Result<EvalCase, Su
     )
 }
 
-/// skill-creator's trigger queries: `[{"query", "should_trigger"}]`.
 fn import_trigger_queries(bytes: &[u8]) -> Result<Vec<EvalCase>, SuiteReadError> {
     let document = json("trigger-evals.json", bytes)?;
     let items = document
@@ -678,7 +656,6 @@ fn import_trigger_queries(bytes: &[u8]) -> Result<Vec<EvalCase>, SuiteReadError>
         .collect()
 }
 
-/// `OpenAI`'s `id,should_trigger,prompt` CSV.
 fn import_csv(bytes: &[u8]) -> Result<Vec<EvalCase>, SuiteReadError> {
     let text =
         std::str::from_utf8(bytes).map_err(|_| SuiteReadError::suite("a CSV isn't UTF-8"))?;
@@ -711,7 +688,6 @@ fn import_csv(bytes: &[u8]) -> Result<Vec<EvalCase>, SuiteReadError> {
         .collect()
 }
 
-/// RFC 4180 CSV: commas, double-quoted fields with `""` escapes, CRLF or LF rows.
 fn parse_csv(text: &str) -> Result<Vec<Vec<String>>, String> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
@@ -745,8 +721,6 @@ fn parse_csv(text: &str) -> Result<Vec<Vec<String>>, String> {
     Ok(rows)
 }
 
-/// Writes `case` in the native layout, as files relative to the skill root: what an import
-/// saves as a new Revision.
 #[must_use]
 pub fn native_files(case: &EvalCase) -> Vec<(String, Vec<u8>)> {
     let folder = format!("{EVALS_FOLDER}/{}", case.id);
@@ -840,23 +814,17 @@ fn grader_yaml(grader: &Grader) -> String {
     }
 }
 
-/// One test as the Add tests sheet edits it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DraftCase {
-    /// The case it edits, or `None` for a new one.
     pub id: Option<CaseId>,
     pub prompt: String,
     pub kind: DraftKind,
 }
 
-/// What a drafted test checks.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DraftKind {
     ShouldLoad,
     ShouldNotLoad,
-    /// A task: the reply should meet `passes_when` (model-judged) or, without one, say
-    /// something, and the files it leaves should pass every one of `checks`. It starts from
-    /// `fixtures`, copied into the trial workspace.
     Task {
         passes_when: Option<String>,
         fixtures: Vec<CaseFixture>,
@@ -865,7 +833,6 @@ pub enum DraftKind {
 }
 
 impl DraftKind {
-    /// A task judged on `passes_when` alone, with no files.
     #[must_use]
     pub const fn judged(passes_when: Option<String>) -> Self {
         Self::Task {
@@ -876,17 +843,13 @@ impl DraftKind {
     }
 }
 
-/// A check a drafted task's result passes on the files the trial leaves.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FileCheck {
-    /// The file exists.
     Exists(WorkspacePath),
-    /// Some file's text matches the pattern.
     Matches(RegexPattern),
 }
 
 impl FileCheck {
-    /// The grader it is saved as.
     #[must_use]
     pub fn grader(&self) -> Grader {
         match self {
@@ -901,8 +864,6 @@ impl FileCheck {
 }
 
 impl DraftCase {
-    /// A draft that keeps `case` exactly as it is: what a writer that does not change a case
-    /// (an imported one in particular) passes to [`suite_files`] for it.
     #[must_use]
     pub fn keeping(case: &EvalCase) -> Self {
         Self {
@@ -919,8 +880,6 @@ impl DraftCase {
     }
 }
 
-/// Whether `draft` leaves the imported `case` as it is: the same prompt and kind, and for a
-/// task, either no sentence or one of its judged criteria.
 fn imported_case_unchanged(case: &EvalCase, draft: &DraftCase) -> bool {
     if case.prompt.trim() != draft.prompt.trim() {
         return false;
@@ -953,12 +912,6 @@ fn imported_case_unchanged(case: &EvalCase, draft: &DraftCase) -> bool {
 /// precedence), new cases are written in the native layout, and the suite's other files
 /// (`config.toml`, committed results, imported formats) are kept. A native case the sheet left
 /// out is dropped.
-///
-/// # Errors
-///
-/// Returns an error for a new test whose prompt has no letter or digit to name its folder by,
-/// rather than dropping it, and for an edit or removal of a case imported from another format
-/// (`evals.json`, `trigger-evals.json`, a `.csv`), which is changed in its own file.
 pub fn suite_files(
     original: &[SuiteFile<'_>],
     drafts: &[DraftCase],
@@ -1064,15 +1017,10 @@ pub fn suite_files(
 /// `files` (as [`suite_files`] wrote them) with `evals/config.toml` naming exactly `models`:
 /// one model per harness, so every eval names its models. Its `[efforts]` are kept.
 ///
-/// See docs/evals-plan.md, "What the person chooses". A model the eval already names the same
+/// A model the eval already names the same
 /// is kept, and so is the rest of `config.toml`, byte for byte: a changed or dropped model's
 /// line goes, and new lines go into its `[models]` table, or before its first table when it
 /// names models at the top level. Without `config.toml` and without models, none is written.
-///
-/// # Errors
-///
-/// Returns an error when `config.toml` can't be read as TOML, its models aren't a table, or
-/// what was written wouldn't read back as exactly `models`.
 pub fn set_models(
     files: Vec<(String, Vec<u8>)>,
     models: &BTreeMap<HarnessId, String>,
@@ -1084,11 +1032,6 @@ pub fn set_models(
 ///
 /// Written the way [`set_models`] writes `[models]`: unchanged lines are kept byte for byte, and
 /// the table is added at the end when missing. Its models are kept.
-///
-/// # Errors
-///
-/// Returns an error when `config.toml` can't be read, or what was written wouldn't read back as
-/// exactly `efforts`.
 pub fn set_efforts(
     files: Vec<(String, Vec<u8>)>,
     efforts: &BTreeMap<HarnessId, EvalEffort>,
@@ -1100,12 +1043,9 @@ pub fn set_efforts(
     set_config_table(files, ConfigTable::Efforts, &words)
 }
 
-/// A per-harness table of `evals/config.toml`.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ConfigTable {
-    /// `[models]`, or top-level keys when there is no such table.
     Models,
-    /// `[efforts]`.
     Efforts,
 }
 
@@ -1117,7 +1057,6 @@ impl ConfigTable {
         }
     }
 
-    /// The table's harness and value pairs in `pins`.
     fn values(self, pins: &ModelPins) -> BTreeMap<HarnessId, String> {
         match self {
             Self::Models => pins
@@ -1221,9 +1160,6 @@ fn table_kept(text: &str, table: ConfigTable, wanted: &BTreeMap<HarnessId, Strin
     kept
 }
 
-/// `text` with `lines` added to `table`: after its header, else for models, when it has no
-/// `[models]` table, as top-level keys before everything if it names models at the top level,
-/// else in a new table at its end.
 fn table_written(text: &str, table: ConfigTable, lines: &str) -> String {
     let is_header = |line: &str| {
         line.split('#')
@@ -1264,7 +1200,6 @@ fn table_written(text: &str, table: ConfigTable, lines: &str) -> String {
     format!("{text}{separator}{}\n{lines}", table.header())
 }
 
-/// `key` as a TOML key: bare when it can be, else quoted.
 fn toml_key(key: &str) -> String {
     if !key.is_empty()
         && key
@@ -1297,9 +1232,6 @@ fn refuse_imported_changes(
     Ok(())
 }
 
-/// The files of the native case `id` with its prompt set to `prompt`: every file copied byte for
-/// byte but `prompt.md`, whose body alone is replaced. A case whose prompt lived only in
-/// `case.yaml` gains a `prompt.md` (which the reader prefers) when the prompt changed.
 fn edited_case_files(
     evals: &BTreeMap<&str, &[u8]>,
     id: &CaseId,
@@ -1697,7 +1629,6 @@ mod tests {
         );
     }
 
-    /// A drafted task that starts from a file and checks the files it leaves.
     fn drafted_task_with_files() -> DraftCase {
         DraftCase {
             id: None,
@@ -1850,7 +1781,6 @@ mod tests {
         ),
     ];
 
-    /// An imported case kept as it is stays in its own file, once.
     #[test]
     fn an_unchanged_imported_case_stays_in_its_file() {
         let original = inputs(IMPORTED);
@@ -1898,7 +1828,6 @@ mod tests {
         assert_eq!(error.case.as_deref(), Some("trigger-1"));
     }
 
-    /// A prompt that lived only in `case.yaml` keeps its edit, in a new `prompt.md`.
     #[test]
     fn an_edited_case_yaml_prompt_is_written_to_prompt_md() {
         let original = inputs(&[(
@@ -1956,11 +1885,8 @@ mod model_tests {
             .map(|(_, content)| String::from_utf8_lossy(content).into_owned())
     }
 
-    /// A `config.toml` before saving, the eval's models, and the `config.toml` saved.
     type ModelsCase<'a> = (Option<&'a str>, &'a [(HarnessId, &'a str)], Option<&'a str>);
 
-    /// Saving an eval writes exactly its models: a new one goes into `[models]`, a changed or
-    /// dropped one's line goes, and the rest of `config.toml` stays as it was.
     #[test]
     fn saving_names_exactly_the_eval_s_models() {
         use HarnessId::{ClaudeCode, Codex};
@@ -2016,8 +1942,6 @@ mod model_tests {
         assert_eq!(pins.model_for(ClaudeCode), Some("a\"b"));
     }
 
-    /// Efforts round-trip through `[efforts]` beside the models, each writer keeping the other's
-    /// table.
     #[test]
     fn efforts_round_trip_beside_the_models() {
         use HarnessId::{ClaudeCode, Codex};

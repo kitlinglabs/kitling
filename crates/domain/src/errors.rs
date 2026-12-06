@@ -67,10 +67,8 @@ impl NotFoundError {
 /// What a [`ConflictError`] is about, so callers branch on it instead of its wording.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ConflictKind {
-    /// Any other conflict.
     #[default]
     Other,
-    /// The Resource's head or authored state moved past what the caller reviewed.
     StaleResource,
 }
 
@@ -81,7 +79,6 @@ pub struct ConflictError {
     tag: ConflictErrorTag,
     pub message: String,
     pub path: String,
-    /// Not on the wire: it only routes the failure inside the process.
     #[serde(skip)]
     pub kind: ConflictKind,
 }

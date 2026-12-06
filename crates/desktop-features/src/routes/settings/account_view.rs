@@ -15,10 +15,6 @@ use gpui::{
 use gpui_base::TestSupportExt as _;
 use gpui_component::{ActiveTheme as _, IconName, alert::Alert, h_flex, v_flex};
 
-/// Copy for the signed-out account row. Signing in is optional for now, so it is a quiet
-/// neutral button; only an expired session, which the user had chosen, asks for it as the
-/// primary action. Either way the local Library is unaffected. The browser sign-in offers
-/// account creation, so the row has no separate Create account button.
 #[derive(Debug, Eq, PartialEq)]
 struct GuestAccountCopy {
     title: &'static str,
@@ -45,7 +41,6 @@ const fn guest_account_copy(session_expired: bool) -> GuestAccountCopy {
     }
 }
 
-/// Customer copy for a sign-in or session restore that did not succeed.
 fn account_auth_error_message(error: &AccountAuthError) -> SharedString {
     match error {
         AccountAuthError::Hosted(error) => match error {
@@ -81,11 +76,8 @@ fn account_auth_error_message(error: &AccountAuthError) -> SharedString {
     .into()
 }
 
-/// The account status while a browser sign-in is in flight, in place of "Checking account".
 const SIGNING_IN: &str = "Signing in";
-/// The one line shown while a browser sign-in is in flight.
 const FINISH_IN_BROWSER: &str = "Finish signing in in your browser.";
-/// The title shown while the launch restore waits on a Keychain dialog.
 const WAITING_FOR_KEYCHAIN: &str = "Waiting for Keychain…";
 const KEYCHAIN_DETAIL: &str =
     "Answer the macOS dialog, or continue without your account. Your Library is unaffected.";
@@ -112,8 +104,6 @@ fn account_profile_identity(state: &AccountSessionState) -> Option<AccountProfil
     }
 }
 
-/// The signed-in row's description, naming who is signed in: the email, which is unique, else
-/// the display name, else no one when the service sent neither.
 fn signed_in_detail(identity: Option<AccountProfileIdentity>) -> String {
     let who = identity.and_then(|identity| {
         identity
@@ -127,8 +117,6 @@ fn signed_in_detail(identity: Option<AccountProfileIdentity>) -> String {
     )
 }
 
-/// Account page: the Kitling account and its sign-in state. It observes the account runtime and
-/// Settings preferences directly, so account changes re-render only this page.
 pub(crate) struct AccountView {
     settings_route: Entity<SettingsRoute>,
     account_runtime: Entity<AccountRuntime>,
@@ -186,7 +174,6 @@ impl AccountView {
         cx.notify();
     }
 
-    /// Abandons the in-progress browser sign-in and returns the page to its previous state.
     fn cancel_browser_auth(&self, cx: &mut Context<Self>) {
         self.account_runtime
             .update(cx, AccountRuntime::cancel_browser_auth);
@@ -212,7 +199,6 @@ impl AccountView {
             )
     }
 
-    /// The expired-session notice only applies while signed out; a later sign-in clears it.
     fn guest_copy(&self, cx: &gpui::App) -> GuestAccountCopy {
         let runtime = self.account_runtime.read(cx);
         guest_account_copy(
@@ -278,7 +264,6 @@ impl AccountView {
             )
     }
 
-    /// Opens the sign-in page again, for when the browser did not open the first time.
     fn open_browser_again(&self, cx: &mut Context<Self>) {
         self.account_runtime
             .update(cx, AccountRuntime::open_browser_again);
@@ -370,9 +355,6 @@ impl AccountView {
     }
 }
 
-/// Whether the sidebar's Settings item carries a dot, so these surface before Settings is
-/// opened: an expired session, a sign-out that did not commit, or an account request that
-/// failed (its notice not yet dismissed).
 pub(crate) const fn account_needs_attention(
     state: &AccountSessionState,
     session_expired: bool,

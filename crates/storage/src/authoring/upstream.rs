@@ -53,10 +53,8 @@ use std::path::Path;
 
 pub mod added_members;
 
-/// Manifest version of an upstream baseline capsule (version 1 was the retired native capsule).
 const UPSTREAM_BASELINE_VERSION: u8 = 2;
 
-/// Who an upstream baseline capsule belongs to.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UpstreamBaselineOwner {
@@ -72,7 +70,6 @@ struct UpstreamBaselineManifest {
     files: Vec<ResourceFile>,
 }
 
-/// One baseline capsule an authoring transaction writes.
 pub(super) struct UpstreamCapsuleWrite<'a> {
     pub(super) capsule_id: String,
     pub(super) owner: UpstreamBaselineOwner,
@@ -80,7 +77,6 @@ pub(super) struct UpstreamCapsuleWrite<'a> {
     pub(super) manifest: &'a [ResourceFile],
 }
 
-/// The capsule directory of one member's baseline at `baseline_digest`.
 #[must_use]
 pub(crate) fn upstream_baseline_capsule_id(
     source_id: &str,
@@ -90,7 +86,6 @@ pub(crate) fn upstream_baseline_capsule_id(
     digest(format!("upstream\0{source_id}\0{resource_id}\0{baseline_digest}").as_bytes())
 }
 
-/// Stages one baseline capsule: its files, modes included, and a manifest naming its owner.
 pub(super) fn write_upstream_capsule_stage(
     stage: &Path,
     capsule: &UpstreamCapsuleWrite<'_>,
@@ -123,10 +118,6 @@ pub(super) fn write_upstream_capsule_stage(
 
 /// Loads and verifies one member's baseline: its owner must be this member and its files must
 /// reproduce `baseline_digest`. A missing or invalid baseline fails closed.
-///
-/// # Errors
-///
-/// Returns a recovery error when the baseline is missing, malformed, or does not match.
 pub(super) fn load_upstream_baseline(
     data_root: &Path,
     source_id: &str,
@@ -203,9 +194,6 @@ pub(super) fn upstream_capsule_matches(
     })
 }
 
-/// Removes every capsule directory no upstream member's baseline refers to, so a baseline that
-/// belongs to no member now, and a native capsule older builds kept, are swept. Staging
-/// directories (dot-prefixed) belong to a transaction and are left to its recovery.
 pub(super) fn prune_capsules(session: &mut LibraryWriteSession) -> Result<(), AuthoringError> {
     let capsules_root = session.data_root().join(NATIVE_CAPSULES_DIR);
     let Ok(entries) = fs::read_dir(&capsules_root) else {
@@ -234,8 +222,6 @@ pub(super) fn prune_capsules(session: &mut LibraryWriteSession) -> Result<(), Au
     Ok(())
 }
 
-/// The bundle a resolve writes: each selected manifest entry's verified bytes, from whichever
-/// side holds them.
 fn materialize_selected_manifest(
     canonical: &[BundleContent],
     incoming: &[BundleContent],
@@ -267,11 +253,6 @@ fn materialize_selected_manifest(
         .collect()
 }
 
-/// The bundle and manifest of a baseline, for a three-way plan.
-///
-/// # Errors
-///
-/// Returns a typed authoring failure when the baseline cannot be read or verified.
 pub fn upstream_baseline_manifest(
     data_root: &Path,
     source_id: &str,
@@ -286,37 +267,26 @@ pub fn upstream_baseline_manifest(
     )?)
 }
 
-/// One member folder to install: what the folder reader found, bound to its reviewed digest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamInstallMember {
     pub upstream_path: Option<UpstreamPath>,
     pub folder: ImportedFolder,
-    /// The member's reviewed bundle digest.
     pub expected_digest: BundleDigest,
-    /// Decision rows the user allowed.
     pub allowed: Vec<FileApproval>,
-    /// Decision rows the user declined, remembered so they do not wait.
     pub declined: Vec<FileApproval>,
     pub excluded_targets: Vec<String>,
-    /// Which Resource the member becomes.
     pub becomes: MemberResource,
 }
 
-/// Which Resource one member of an install becomes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MemberResource {
-    /// A new Resource under the folder's name.
     New,
     /// An existing Resource of the same kind follows the source instead of a new one: its files
     /// stay, and the member's upstream files become its baseline.
     Link(ResourceId),
-    /// An existing Resource of the same kind follows the source with the member's files as its
-    /// newest revision; its earlier revisions stay. One that followed another source leaves
-    /// it. It must have no harness copy left: one baseline is in charge.
     Replace(ResourceId),
 }
 
-/// A reviewed install of a new source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamInstallInput {
     pub source_id: UpstreamSourceId,
@@ -329,15 +299,12 @@ pub struct UpstreamInstallInput {
     pub project_id: Option<String>,
 }
 
-/// One member of a reviewed resolve.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamResolveMember {
     pub resource_id: ResourceId,
     pub precondition: Precondition,
     pub decisions: Vec<FileDecision>,
-    /// The member's incoming files at the new pin, as the folder reader found them.
     pub incoming: Vec<AdoptedResourceFile>,
-    /// Decision rows of the incoming files the user allowed.
     pub allowed: Vec<FileApproval>,
     /// Decision rows of the incoming files answered Don't allow. One is recorded only on a path
     /// the user never approved for the Resource (at any digest), so a changed permission they
@@ -345,16 +312,13 @@ pub struct UpstreamResolveMember {
     pub declined: Vec<FileApproval>,
 }
 
-/// A reviewed resolve of a whole source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpstreamResolveInput {
     pub source_id: UpstreamSourceId,
-    /// The pin the update was reviewed against; the resolve refuses a source that moved.
     pub base_pin: UpstreamPin,
     pub pin: UpstreamPin,
     pub members: Vec<UpstreamResolveMember>,
     pub approved_at_ms: i64,
-    /// The source's new kind when Change source folder moves it to another folder.
     pub repoint: Option<UpstreamSourceKind>,
 }
 
@@ -370,10 +334,6 @@ fn bundle_of(files: Vec<AdoptedResourceFile>) -> Vec<BundleContent> {
         .collect()
 }
 
-/// The answers of `allowed` (approvals, or declines) whose file the final
-/// `manifest` holds as reviewed: an answer never carries over to other bytes, or to a script
-/// the resolve did not keep executable.
-#[allow(clippy::suspicious_operation_groupings)] // `path` and `relative_path` name the same thing.
 fn kept_approvals(
     resource_id: &ResourceId,
     allowed: &[FileApproval],
@@ -383,8 +343,7 @@ fn kept_approvals(
         .iter()
         .filter(|approval| {
             manifest.iter().any(|file| {
-                file.relative_path == approval.path
-                    && file.digest == approval.digest
+                file.matches_approval(approval)
                     && (approval.kind == ApprovalKind::Permissions || file.executable)
             })
         })
@@ -403,11 +362,6 @@ where
     /// replacing member joins its existing Resource with the member's files as its newest
     /// revision (either joins the Project the source installs into). Returns the new and the
     /// replaced Resources, whose files changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns a conflict when a member's files no longer match the review, and a validation,
-    /// lock, recovery, or persistence error otherwise.
     #[allow(clippy::too_many_lines)]
     pub fn install_from_upstream(
         &self,
@@ -691,12 +645,6 @@ where
     /// Resolves a reviewed update of a whole source: each member's bytes from its decisions,
     /// its new baseline, and the new pin, in one authoring transaction. Every member must carry
     /// a `HeadAndBundle` precondition that still holds and a decision for every plan row.
-    ///
-    /// # Errors
-    ///
-    /// Returns a conflict when a member or the pin moved since the review, a validation error
-    /// for a missing decision or precondition, and a lock, recovery, or persistence error
-    /// otherwise.
     #[allow(clippy::too_many_lines)]
     pub fn resolve_upstream(
         &self,
@@ -960,11 +908,6 @@ where
     /// update it did not take. The old content stays in its history, its updates resume, and a
     /// permission of the new files is declined on a path the user never approved, as an
     /// update's is. Returns the source and, when the content changed, the Resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns a not-found error when the Resource follows no source, and a validation, lock,
-    /// recovery, or persistence error otherwise.
     pub fn use_source_version(
         &self,
         rules: &dyn engine::ports::DeliveryRules,
@@ -1104,8 +1047,6 @@ fn declined_on_new_paths(
         .collect()
 }
 
-/// One member's manifests in a resolve: its baseline at the old pin, its Library copy before,
-/// the incoming files, and what the resolve gave it.
 #[derive(Clone, Copy)]
 struct ResolvedFiles<'a> {
     baseline: &'a [ResourceFile],
@@ -1134,9 +1075,6 @@ fn keeps_an_update_back(files: ResolvedFiles<'_>) -> bool {
         })
 }
 
-/// How a member takes its source's updates after a resolve: its pause stays; an update it kept
-/// its copy over waits at the new baseline (`incoming_digest`), and one it took waits no more;
-/// "resumed as it is" holds only while the resolve left its copy alone.
 fn resolved_follow(
     row: &UpstreamMemberRow,
     files: ResolvedFiles<'_>,
@@ -1160,8 +1098,6 @@ fn resolved_follow(
     }
 }
 
-/// The source rows that change only how `member` of `source` takes its updates: the source
-/// stays at its pin and the member at its baseline.
 pub(super) fn follow_rows(
     source: &StoredUpstreamSource,
     member: UpstreamMemberRow,
@@ -1182,11 +1118,6 @@ pub(super) fn follow_rows(
     }
 }
 
-/// The source `resource_id` follows and its member row.
-///
-/// # Errors
-///
-/// Returns a not-found error when it follows none, and a storage error otherwise.
 pub(super) fn followed_source(
     store: &LibraryStore,
     resource_id: &ResourceId,
@@ -1210,13 +1141,6 @@ fn follows_no_source(resource_id: &ResourceId) -> AuthoringError {
     .into()
 }
 
-/// Pauses or resumes the updates of `resource_id`. Resuming forgets an update it did not take
-/// and marks its copy as it is now as not the user's edit, so the next update replaces it.
-///
-/// # Errors
-///
-/// Returns a not-found error when the Resource follows no source, and a lock or persistence
-/// error otherwise.
 pub fn set_upstream_updates(
     data_root: &Path,
     resource_id: &ResourceId,
@@ -1278,12 +1202,6 @@ pub fn set_upstream_updates(
     Ok(())
 }
 
-/// Removes an upstream source: every member stops following it and its baseline capsules are
-/// pruned. The Resources and their revisions stay. Returns the former members.
-///
-/// # Errors
-///
-/// Returns a typed authoring failure when the Library lock or a write fails.
 pub fn remove_upstream_source(
     data_root: &Path,
     source_id: &UpstreamSourceId,
@@ -1304,13 +1222,6 @@ pub fn remove_upstream_source(
     Ok(members)
 }
 
-/// Stops `resource_id` following its source. The Resource and its revisions stay; the member row
-/// goes (and the source with its last member), and its baseline is pruned.
-///
-/// # Errors
-///
-/// Returns a not-found error when the Resource follows no source, and a lock or persistence error
-/// otherwise.
 pub fn stop_upstream_updates(
     data_root: &Path,
     resource_id: &ResourceId,
@@ -1330,12 +1241,6 @@ pub fn stop_upstream_updates(
     prune_capsules(&mut session)
 }
 
-/// The update waiting for `resource_id`: its source's files at the pin, when the Resource follows
-/// a source whose newer version it hasn't taken. Nothing is applied.
-///
-/// # Errors
-///
-/// Returns a typed authoring failure when the source or its baseline capsule can't be read.
 pub fn eval_incoming(
     data_root: &Path,
     resource_id: &ResourceId,

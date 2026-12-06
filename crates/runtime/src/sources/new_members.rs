@@ -24,10 +24,6 @@ use crate::git::sources::Caller;
 use crate::library::LibraryRuntime;
 
 /// Skip: the new members `paths` of `source_id` are never offered again on this machine.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn skip_new_members(
     runtime: &LibraryRuntime,
     source_id: &UpstreamSourceId,
@@ -48,12 +44,6 @@ pub fn skip_new_members(
 /// (`engine::source_review::update_answers`), so adding never skips past an update. Every
 /// permission of an added member is answered "Don't allow", as an update's is. Each write goes
 /// through `submit` (the app's write path, as the app).
-///
-/// # Errors
-///
-/// Returns [`SourceError::NothingToAdd`] when `status` offers none of `paths`, why the update
-/// or a member could not be read, and the Library's refusal (a source that moved since
-/// `status` was read is refused, never added to).
 pub fn add_new_members(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,

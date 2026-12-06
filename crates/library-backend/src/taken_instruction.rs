@@ -38,9 +38,6 @@ use storage::LibraryError;
 use storage::authoring::CopyOrigin;
 
 impl SqliteLibraryBackend {
-    /// The Targets of `detail` whose instruction file is taken: each user Target automatic
-    /// delivery would reach, without this Instruction's receipt, whose plan names a taken file.
-    /// Inspects the files on disk, so only the app's detail read asks.
     pub(super) fn taken_instruction_files(
         &self,
         detail: &ResourceDetail,
@@ -78,9 +75,6 @@ impl SqliteLibraryBackend {
             .collect()
     }
 
-    /// Keep: automatic delivery skips `target_id` for this Resource from now on. A copy there
-    /// Kitling delivered and the user edited since (its receipt `Modified`) is theirs from now
-    /// on: the receipt is forgotten and the files stay as they are.
     pub(super) fn exclude_target(
         &self,
         resource_id: &ResourceId,
@@ -181,12 +175,6 @@ impl SqliteLibraryBackend {
         Ok(installed)
     }
 
-    /// Replace: the plan that writes this Instruction over the taken file at `target_id` (a
-    /// link to the owner's copy when automatic delivery would link there), and the other
-    /// Resources whose copy it replaces. Refused when the file is not taken, or when
-    /// the Library does not keep what is in it now: a Resource adopted from the file whose
-    /// content, now or in a recoverable revision, holds exactly these bytes, another
-    /// Resource's delivered copy of them, or a recoverable revision of this Instruction.
     #[cfg(test)]
     pub(super) fn replace_instruction_plan(
         &self,
@@ -202,15 +190,16 @@ impl SqliteLibraryBackend {
         self.finalize_replace_instruction_plan(taken)
     }
 
-    /// Plans the plain replacement of a taken instruction file and inspects whether the Library
-    /// already holds its bytes.
     fn inspect_taken_instruction(
         &self,
         resource_id: &ResourceId,
         target_id: &str,
     ) -> Result<TakenInstructionReplacement, SqliteLibraryBackendError> {
-        let mut snapshot = self.with_authoritative_index_store(|store| {
-            storage::library_store::LibraryStore::authoritative_snapshot(store)
+        let (mut snapshot, head) = self.with_projection_index_store(|store| {
+            Ok((
+                store.authoritative_metadata_snapshot()?,
+                store.resource_head(resource_id)?,
+            ))
         })?;
         self.apply_inventory(&mut snapshot);
         let resource = snapshot
@@ -226,9 +215,7 @@ impl SqliteLibraryBackend {
             .filter(|target| target.scope == Scope::User)
             .cloned()
             .ok_or_else(|| refused("the AI harness is no longer available"))?;
-        let head = self
-            .with_index_store(|store| store.resource_head(resource_id))?
-            .ok_or_else(|| refused("the Instruction has no current version"))?;
+        let head = head.ok_or_else(|| refused("the Instruction has no current version"))?;
         let plan = self.plain_install_plan(
             resource_id,
             ResourceKind::Instruction,
@@ -291,8 +278,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Converts an inspected taken instruction replacement into a linked replacement plan (where
-    /// automatic delivery would link to the owner's copy) or the plain install plan.
     fn finalize_replace_instruction_plan(
         &self,
         taken: TakenInstructionReplacement,
@@ -350,7 +335,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// Whether two paths name one file or folder, textually or once resolved.
 pub(super) fn same_path(left: &Path, right: &Path) -> bool {
     left == right
         || matches!(
@@ -359,8 +343,6 @@ pub(super) fn same_path(left: &Path, right: &Path) -> bool {
         )
 }
 
-/// The user Targets this Instruction is delivered to whose Harness reads its override file
-/// instead.
 pub(super) fn instruction_overrides(detail: &ResourceDetail) -> Vec<InstructionOverride> {
     if detail.resource.kind != ResourceKind::Instruction {
         return Vec::new();
@@ -415,8 +397,6 @@ impl SqliteLibraryBackend {
         copies
     }
 
-    /// All differing copies of `detail`'s Resource (including those automatic sync handles) for
-    /// internal settlement via [`Self::sync_copies`].
     fn settleable_copies(&self, detail: &ResourceDetail) -> Vec<SyncableCopy> {
         if detail.resource.kind == ResourceKind::Instruction {
             return Vec::new();
@@ -434,9 +414,6 @@ impl SqliteLibraryBackend {
         copies
     }
 
-    /// Residual Not-synced reason for `target`, or `None` when automatic sync handles it (or
-    /// nothing would be delivered). Only returns `CouldntUpdate`, `NameInUse`, `Unreadable`, or
-    /// `UntrustedProject`.
     fn residual_taken_copy(
         &self,
         detail: &ResourceDetail,
@@ -536,7 +513,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// What the edits to `detail`'s copies that wait for the user ask (receipts `Modified`).
     fn waiting_edits(&self, detail: &ResourceDetail) -> crate::edit_review::EditReview {
         let receipts = detail
             .installation_receipts
@@ -566,8 +542,6 @@ impl SqliteLibraryBackend {
         )
     }
 
-    /// Internal inspection of `target` for [`Self::sync_copies`], returning differing copies
-    /// including beside-plugin, unmanaged, `SourceChanged`, and `Modified` receipts.
     fn inspect_copy_for_settle(
         &self,
         detail: &ResourceDetail,
@@ -655,8 +629,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Whether another Resource's receipt or live native source holds any path in `changes` at
-    /// `target_id` (`NameInUse`, or another Instruction's copy under D8).
     pub(super) fn has_other_holder(
         &self,
         resource_id: &ResourceId,
@@ -708,9 +680,9 @@ impl SqliteLibraryBackend {
         paths: &[&Path],
     ) -> Option<(String, OtherResource)> {
         let snapshot = self
-            .with_authoritative_index_store(|store| {
-                storage::library_store::LibraryStore::authoritative_snapshot(store)
-            })
+            .with_projection_index_store(
+                storage::library_store::LibraryStore::authoritative_metadata_snapshot,
+            )
             .ok()?;
         let holds = |root: &Path| {
             paths.iter().any(|path| {
@@ -752,8 +724,6 @@ impl SqliteLibraryBackend {
         ))
     }
 
-    /// The live copy `resource` was adopted from in `target`'s harness folder, outside
-    /// Kitling's plugin.
     fn copy_source<'a>(
         &self,
         resource: &'a Resource,
@@ -768,11 +738,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Backs up each differing copy at `target_ids` into Version history without moving the head
-    /// and syncs Kitling's current version over it (a copy beside Kitling's plugin moves into the
-    /// plugin; a delivered copy whose receipt is `Modified` is overwritten through its receipt).
-    /// Refused, before anything is written, for residual holds (`NameInUse`, `UntrustedProject`,
-    /// `Unreadable`, `CouldntUpdate`) or Targets held back by the fight guard.
     pub(super) fn sync_copies(
         &mut self,
         library: &LibraryId,
@@ -813,8 +778,8 @@ impl SqliteLibraryBackend {
     }
 
     /// Refuses automatic sync for any copy that must never be backed up or overwritten:
-    /// another Resource's name (`NameInUse`), untrusted Projects (D6), unreadable frontmatter
-    /// (D7), planning errors (symlinks, special files, committed files, I/O errors), or Targets
+    /// another Resource's name (`NameInUse`), untrusted Projects, unreadable frontmatter
+    ///, planning errors (symlinks, special files, committed files, I/O errors), or Targets
     /// held back by the fight guard.
     fn refuse_non_syncable_copies(
         &self,
@@ -954,9 +919,6 @@ impl SqliteLibraryBackend {
         self.take_over_unmanaged_copy(library, resource_id, &targets, operation)
     }
 
-    /// Saves a single edited delivered copy into Version history and overwrites it with the head,
-    /// recording the overwrite in the fight guard. Returns `Ok(true)` when overwritten, or
-    /// `Ok(false)` when held back by the fight guard or already in sync.
     pub(super) fn sync_over_delivered_receipt(
         &mut self,
         library: &LibraryId,
@@ -988,9 +950,6 @@ impl SqliteLibraryBackend {
         ))
     }
 
-    /// Saves a tracked copy that did not fast-forward into Version history and overwrites it with
-    /// the head, recording the overwrite in the fight guard. Returns `Ok(true)` when overwritten,
-    /// or `Ok(false)` when held back by the fight guard or already in sync.
     pub(super) fn sync_over_tracked_copy(
         &mut self,
         library: &LibraryId,
@@ -1012,9 +971,6 @@ impl SqliteLibraryBackend {
         ))
     }
 
-    /// Takes over a delivered copy whose receipt is `Modified`: plans `Install` first, reads the
-    /// copy once, requires the read bytes to match the plan's fingerprint, saves the Library-form
-    /// edit (falling back to raw) as a saved copy, then applies that exact plan.
     fn take_over_delivered_copy(
         &mut self,
         library: &LibraryId,
@@ -1086,9 +1042,6 @@ impl SqliteLibraryBackend {
         Ok(last)
     }
 
-    /// Takes over an unmanaged copy at the primary Target: plans `Install` first, reads the copy
-    /// on disk, verifies its fingerprint against the plan, saves it as a saved copy, and applies
-    /// that exact plan.
     fn take_over_unmanaged_copy(
         &mut self,
         library: &LibraryId,
@@ -1161,9 +1114,6 @@ impl SqliteLibraryBackend {
         Ok(last)
     }
 
-    /// Takes over a tracked copy for Kitling's version: saves it as a saved copy (leaving the
-    /// head untouched), then removes a copy beside Kitling's plugin via `RemoveAvailability` or
-    /// records the tracked-source baseline and applies the fingerprint-matched `Install` plan.
     #[allow(clippy::too_many_lines)]
     fn take_over_tracked_copy(
         &mut self,
@@ -1367,10 +1317,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Makes the delivered copy `receipt` names at `target`, read as `files`, the head of
-    /// `resource` ("Edited in <harness>"; the old head stays in the history), then installs
-    /// the new head there so the receipt reads in sync. Use the copy's version and an edit
-    /// observation takes in on its own both come here. `None` when the Target already held it.
     pub(super) fn adopt_delivered_copy(
         &mut self,
         library: &LibraryId,
@@ -1385,9 +1331,6 @@ impl SqliteLibraryBackend {
         self.install_current(library, &resource.id, target, true, operation)
     }
 
-    /// Saves a copy's `files` into Version history as a saved copy on `expected_head`, leaving
-    /// `resources`, the canonical bundle, and the Resource head untouched. `AlreadyKept` is a
-    /// no-op; a newly saved copy increments the one-time automatic-sync notice counter (D1).
     fn save_copy_version(
         &self,
         resource_id: &ResourceId,
@@ -1418,8 +1361,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Records a copy's `files` as the new head of `resource`, from `origin`, unless they
-    /// already are the head. Refused when the Resource changed since it was read.
     pub(super) fn use_copy_as_head(
         &self,
         resource: &Resource,
@@ -1554,8 +1495,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// An inspected taken instruction file ready for backup (when needed) and finalization into a
-/// linked or plain `InstallPlan`.
 struct TakenInstructionReplacement {
     snapshot: LibrarySnapshot,
     resource: Resource,
@@ -1573,7 +1512,6 @@ fn refused(reason: &str) -> SqliteLibraryBackendError {
     SqliteLibraryBackendError::Index(LibraryError::Conflict(reason.to_owned()))
 }
 
-/// Internal representation of a differing copy evaluated for [`SqliteLibraryBackend::sync_copies`].
 struct SyncableCopy {
     target_ids: Vec<String>,
     path: String,
@@ -1616,26 +1554,18 @@ fn matching_syncable_targets<'a>(
         .collect()
 }
 
-/// A copy's files as the Library keeps them: a skill folder, or an agent's or command's one
-/// file kept as the Resource's entrypoint.
 #[derive(Clone, Debug)]
 pub(super) struct CopyFiles {
-    /// The copy's bundle digest as discovery reads it, the baseline a tracked copy records.
     pub(super) copy_digest: String,
-    /// The bundle digest of `files`, comparable with the Resource's.
     pub(super) kept_digest: String,
     pub(super) files: Vec<domain::discovery::DiscoveryFile>,
 }
 
-/// The raw files read from a copy on disk before any Library-form conversion, together with
-/// whether the copy is a single file.
 struct RawCopyFiles {
     single_file: bool,
     files: Vec<domain::discovery::DiscoveryFile>,
 }
 
-/// Lightweight manifest snapshot of a [`RawCopyFiles`] read, retaining enough metadata to
-/// verify `expected_target_fingerprint` after `RawCopyFiles` has been consumed.
 struct RawFingerprintSnapshot {
     single_file: bool,
     manifests: Vec<ResourceFile>,
@@ -1738,8 +1668,6 @@ pub(super) fn read_copy_files(
     Ok(read_raw_copy(path)?.into_copy_files(resource))
 }
 
-/// The exact `artifact_root` path string `plan` used when computing
-/// `plan.expected_target_fingerprint()`, matched against `copy_path`.
 fn plan_artifact_root(plan: &TargetInstallPlan, copy_path: &Path) -> PathBuf {
     if let Some(shared) = &plan.plan.shared_source {
         return PathBuf::from(&shared.artifact_path);
@@ -1767,7 +1695,6 @@ fn matching_sources(resource: &Resource, copy_path: &Path) -> Vec<NativeSourceRe
         .collect()
 }
 
-/// The edited receipt for `copy_path` among `targets`, preferring a non-linked owner receipt.
 fn matching_edited_receipt<'a>(
     detail: &'a ResourceDetail,
     targets: &[&'a HarnessTarget],
@@ -1784,7 +1711,6 @@ fn matching_edited_receipt<'a>(
     matching(true).or_else(|| matching(false))
 }
 
-/// The receipt at `target_id` of `detail`'s Resource whose copy the user edited in its harness.
 fn edited_receipt<'a>(
     detail: &'a ResourceDetail,
     target_id: &str,
@@ -1796,9 +1722,6 @@ fn edited_receipt<'a>(
     })
 }
 
-/// The origin a revision kept from the delivered copy `receipt` names at `target` records: the
-/// copy's folder or file, in the Target's scope and Project. Only its path, scope, and Project
-/// are read; the Resource tracks no such source.
 fn delivered_copy_origin(
     receipt: &InstallationReceipt,
     target: &HarnessTarget,
@@ -1821,7 +1744,6 @@ fn delivered_copy_origin(
     }
 }
 
-/// The origin a saved copy records for an unmanaged or taken file at `path` for `target`.
 fn target_copy_origin(
     path: &Path,
     target: &HarnessTarget,
@@ -1878,8 +1800,6 @@ fn push_grouped_copy(
     }
 }
 
-/// Whether another Resource in `snapshot` holds `taken_path` via a live native source or receipt
-/// (D8: two Library Instructions conflicting over the same global instruction file stay manual).
 fn other_instruction_holds_path(
     resource_id: &ResourceId,
     snapshot: &LibrarySnapshot,

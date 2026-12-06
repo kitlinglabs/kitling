@@ -61,8 +61,6 @@ fn origin_labels_name_what_a_version_came_from_without_paths_or_identities() {
     );
 }
 
-/// An upstream install reads like an adopted first version, and an update like a received one,
-/// both named by the source's owner/repository.
 #[test]
 fn upstream_versions_name_their_source() {
     let origin = RevisionOrigin::ReceivedFromUpstream {
@@ -74,7 +72,6 @@ fn upstream_versions_name_their_source() {
     assert_eq!(label(false), "Received from acme/skills");
 }
 
-/// An agent's version names the agent in plain words, by the name its client reports.
 #[test]
 fn agent_versions_name_the_agent() {
     let label = |agent: &str, first| {
@@ -95,8 +92,6 @@ fn agent_versions_name_the_agent() {
     assert_eq!(label("my-helper", false), "Changed by My helper");
 }
 
-/// An agent's unpublished attempt says the agent tried it (history reads a published attempt
-/// as its change, so this label is only ever an attempt's).
 #[test]
 fn an_unpublished_attempt_says_the_agent_tried_it() {
     let label = |agent: &str| {
@@ -113,7 +108,6 @@ fn an_unpublished_attempt_says_the_agent_tried_it() {
     assert_eq!(label("mcp"), "Tried by an agent");
 }
 
-/// One native source of `harness` at `path`.
 fn source(harness: domain::harness::HarnessId, path: &str) -> domain::resource::NativeSourceRef {
     domain::resource::NativeSourceRef {
         id: format!("source-{harness:?}"),
@@ -373,7 +367,6 @@ fn diff_lines_carry_a_visible_marker() {
     );
 }
 
-/// An open version with nothing changed.
 fn no_changes() -> DiffRows {
     DiffRows::build(
         &RevisionChanges {
@@ -403,7 +396,7 @@ fn changed_file(
     }
 }
 
-/// Each file says in words what the version did to it (L5): its +/− line counts, new or
+/// Each file says in words what the version did to it: its +/− line counts, new or
 /// removed, a binary file changed, whether it became a program or brings code that runs, and
 /// that its permissions are not allowed yet. The words never rely on colour.
 #[test]
@@ -532,7 +525,6 @@ fn item(id: &str, is_current: bool) -> VersionHistoryItem {
     }
 }
 
-/// An attempt `agent` tried on `parent`, with `verdict`.
 fn attempt(id: &str, parent: &str, verdict: Option<ChangeVerdict>) -> VersionHistoryItem {
     VersionHistoryItem {
         label: "Tried 4m ago".into(),
@@ -546,7 +538,6 @@ fn attempt(id: &str, parent: &str, verdict: Option<ChangeVerdict>) -> VersionHis
     }
 }
 
-/// A run's comparison with `baseline`: `verdict`, and `scores` (before, after) when graded.
 fn comparison(
     verdict: ChangeVerdict,
     baseline: &RevisionId,
@@ -559,8 +550,6 @@ fn comparison(
     }
 }
 
-/// A published agent change reads with its eval result against the version before it: the
-/// verdict and both scores, the verdict alone when unscored, nothing when no run compared them.
 #[test]
 fn an_agent_change_reads_with_its_eval_result() {
     let before = revision("sha256:before");
@@ -593,9 +582,6 @@ fn an_agent_change_reads_with_its_eval_result() {
     );
 }
 
-/// Read from the Library: a published attempt reads as the agent's change with the result of
-/// the run that compared it with the version before it; a run against another version, or none,
-/// leaves just "Changed by Claude".
 #[test]
 fn a_published_attempt_reads_with_its_comparison_to_the_version_before()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -664,7 +650,6 @@ fn a_published_attempt_reads_with_its_comparison_to_the_version_before()
     Ok(())
 }
 
-/// A window holding a version history bound to an unattached Library session.
 fn history_window(cx: &TestAppContext) -> (Entity<VersionHistory>, VisualTestContext) {
     cx.update(crate::verify::mount::init);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -685,7 +670,6 @@ fn history_window(cx: &TestAppContext) -> (Entity<VersionHistory>, VisualTestCon
     (history, VisualTestContext::from_window(window.into(), cx))
 }
 
-/// Opens `resource:history` and lists `items`; returns the version selected by default.
 fn open_with(
     history: &mut VersionHistory,
     select: Option<&str>,
@@ -785,8 +769,6 @@ fn a_requested_version_is_expanded_and_a_lone_version_expands_nothing(cx: &mut T
     });
 }
 
-/// See changes on a waiting update opens the history with the update's row expanded: it is
-/// compared with the current version, and no update left to show says so.
 #[gpui::test]
 #[expect(
     clippy::needless_pass_by_ref_mut,
@@ -797,7 +779,7 @@ fn a_waiting_update_opens_compared_with_the_current_version(cx: &mut TestAppCont
     cx.update(|_, cx| {
         history.update(cx, |history, _| {
             history.begin_open(desktop_app::test_id("resource:history"), None);
-            history.waiting = true;
+            history.waiting_row = WaitingRow::Collapsed;
             let request = history
                 .begin_list_request()
                 .unwrap_or_else(|| panic!("the history is open"));
@@ -831,7 +813,6 @@ fn a_waiting_update_opens_compared_with_the_current_version(cx: &mut TestAppCont
     });
 }
 
-/// Enter, Space, or a click on an expanded version collapses it again.
 #[gpui::test]
 #[expect(
     clippy::needless_pass_by_ref_mut,
@@ -863,8 +844,6 @@ fn toggling_an_expanded_version_collapses_it(cx: &mut TestAppContext) {
     });
 }
 
-/// After Use this version the list reloads with nothing expanded, and keyboard focus goes to the
-/// row of the version that was used, since its Use this version button is gone.
 #[gpui::test]
 #[expect(
     clippy::needless_pass_by_ref_mut,
@@ -989,8 +968,6 @@ fn use_this_version_restores_against_the_listed_head_until_the_history_closes(
     });
 }
 
-/// The group's words: how many versions the agent tried and the best verdict, left out when
-/// none was evaluated.
 #[test]
 fn an_attempt_group_says_how_many_were_tried_and_the_best_verdict() {
     use ChangeVerdict::{Better, Same, TooClose, Worse};
@@ -1020,8 +997,6 @@ fn an_attempt_group_says_how_many_were_tried_and_the_best_verdict() {
     );
 }
 
-/// Attempts sit in one shut row under the version they were tried against; opening it lists
-/// each, and a history without attempts has no such row.
 #[test]
 fn attempts_are_one_shut_row_under_their_version_until_opened() {
     let items = vec![
@@ -1070,8 +1045,6 @@ fn attempts_are_one_shut_row_under_their_version_until_opened() {
     );
 }
 
-/// Read from the Library: each agent's attempts follow the published version they were tried
-/// on, newest first, with their verdicts; only those on the current version can be used.
 #[test]
 #[allow(clippy::too_many_lines)] // One Library, read top to bottom.
 fn attempts_follow_the_version_they_were_tried_on() -> Result<(), Box<dyn std::error::Error>> {
@@ -1330,9 +1303,6 @@ fn saved_copy_origin_label_names_its_harness_before_syncing() {
     );
 }
 
-/// Read from the Library: a newer saved copy leaves the published head current, lists ungrouped
-/// directly after the parent version it was saved against (before attempts), and diffs cleanly
-/// against that parent revision.
 #[test]
 #[allow(clippy::too_many_lines)] // One Library lifecycle, read top to bottom.
 fn saved_copies_stay_non_current_follow_their_parent_and_diff_against_it()
@@ -1517,8 +1487,6 @@ fn saved_copies_stay_non_current_follow_their_parent_and_diff_against_it()
     Ok(())
 }
 
-/// Use this version on a saved copy (whether saved against the current head or an earlier
-/// version) sends `RestoreRevision` with the listed current head as `expected_head_revision_id`.
 #[gpui::test]
 #[expect(
     clippy::needless_pass_by_ref_mut,

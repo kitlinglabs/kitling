@@ -6,7 +6,6 @@ use std::fmt::Write as _;
 
 /// Long text fields printed after the summary instead of inline.
 const BODY_FIELDS: [&str; 2] = ["content", "body"];
-/// Columns shown for list entries, in order, when present.
 const COLUMNS: [&str; 7] = [
     "id",
     "proposal_id",
@@ -18,8 +17,6 @@ const COLUMNS: [&str; 7] = [
 ];
 const MAX_CELL_CHARS: usize = 48;
 
-/// Writes `text` to stdout. A reader that closed the pipe (`kitling … | head -1`) has all it
-/// wanted, so a broken pipe is not an error; Rust ignores SIGPIPE, so `print!` would panic.
 pub fn stdout(text: &str) {
     use std::io::Write as _;
     let mut out = std::io::stdout().lock();
@@ -31,7 +28,6 @@ pub fn stdout(text: &str) {
     }
 }
 
-/// Prints `response`: data to stdout, failures to stderr. Returns the process exit code.
 #[must_use]
 pub fn print(response: &Response, json: bool) -> i32 {
     if json {
@@ -55,7 +51,6 @@ pub fn print(response: &Response, json: bool) -> i32 {
     response.exit_code()
 }
 
-/// Human-readable text for one DTO.
 #[must_use]
 pub fn render(data: &Value, etag: Option<&str>) -> String {
     let mut out = String::new();
@@ -119,7 +114,6 @@ fn render_object(out: &mut String, map: &Map<String, Value>, etag: Option<&str>)
     }
 }
 
-/// The copies a Turn off left: `claude-code (own), cursor (changed)`.
 fn copies_left(value: &Value) -> String {
     value
         .as_array()
@@ -130,7 +124,6 @@ fn copies_left(value: &Value) -> String {
         .join(", ")
 }
 
-/// One line for a create's Harness delivery: where it landed, failed, or collided.
 fn delivery(value: &Value) -> String {
     let harnesses = |field: &str| {
         value
@@ -168,7 +161,6 @@ fn delivery(value: &Value) -> String {
     }
 }
 
-/// `status`'s harnesses, one per entry: `claude-code: Claude Code · User; codex: …`.
 fn harness_targets(value: &Value) -> String {
     let Some(harnesses) = value.as_array() else {
         return scalar(value);
@@ -192,7 +184,6 @@ fn harness_targets(value: &Value) -> String {
         .join("; ")
 }
 
-/// `status`'s running operations: `install by agent:codex since …`, or `none`.
 fn running_operations(value: &Value) -> String {
     match value.as_array() {
         Some(operations) if operations.is_empty() => "none".to_owned(),
@@ -212,7 +203,6 @@ fn running_operations(value: &Value) -> String {
     }
 }
 
-/// What a change left for the user, one message per entry.
 fn waiting(value: &Value) -> String {
     value.as_array().map_or_else(
         || scalar(value),

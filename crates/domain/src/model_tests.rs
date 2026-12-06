@@ -186,10 +186,8 @@ fn resource_draft_rejects_unsafe_or_unbounded_editor_state()
     Ok(())
 }
 
-/// One edit to a Resource's fields.
 type FieldChange = fn(&mut ResourceFields);
 
-/// `resource()` with `change` applied to its fields.
 fn changed_resource(change: impl FnOnce(&mut ResourceFields)) -> Resource {
     let mut fields = (*resource()).clone();
     change(&mut fields);
@@ -235,8 +233,6 @@ fn preconditions_conflict_on_a_stale_head_or_changed_bundle()
     Ok(())
 }
 
-/// An authored precondition survives a metadata-only head move (a linked native copy, a new
-/// timestamp or origin) and conflicts on any authored change or a missing head.
 #[test]
 fn authored_preconditions_ignore_metadata_but_not_authored_changes()
 -> Result<(), Box<dyn std::error::Error>> {

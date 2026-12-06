@@ -54,7 +54,6 @@ use crate::routes::library::git_sheet_preview::PluginRef;
 use crate::routes::library::install_sheet_presenters::{INSTALL_BUSY, RETRY};
 use desktop_ui::primitives::feedback::busy_indicator;
 
-/// Discover's band while offline: what still shows, and what waits for a connection.
 pub(super) const OFFLINE_DETAIL: &str =
     "Offline. Showing the list Kitling last saw; installing waits for a connection.";
 use crate::routes::library::sources_state::{SourcesState, follows_plugin};
@@ -98,70 +97,45 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// A source's address as shown, and the web page it links to, when it has one.
 pub(super) struct SourceAddress {
     pub(super) text: String,
     pub(super) page: Option<String>,
 }
 
-/// Install on a repository result: the repository to fetch anonymously, the result it came from,
-/// and the flags its row showed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RepositoryInstall {
-    /// The result's key, whose Install shows busy while the fetch runs.
     pub(crate) key: String,
     pub(crate) source: ProposedSource,
     pub(crate) flags: Vec<CatalogFlag>,
 }
 
-/// A Discover page choice the shell applies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DiscoverViewEvent {
-    /// Read a listed skill's instructions for its detail (also Retry). The result's key names it.
     ReadInstructions(String, Arc<runtime::discovery::DirectoryEntry>),
-    /// Install a pick in one click.
     Install(Box<CatalogEntry>),
-    /// Refresh the picks (⟳, and Retry after a failure). Always fetches.
     Refresh,
-    /// Install one plugin of the marketplace shown in one click.
     InstallPlugin(Box<PluginRef>),
-    /// Fetch a repository result's repository anonymously and preview it (or browse it, for a
-    /// marketplace); also its Retry.
     InstallRepository(Box<RepositoryInstall>),
-    /// Show Discover scoped to a marketplace result, with the result's flags.
     OpenMarketplace(Arc<Marketplace>, Vec<CatalogFlag>),
-    /// Follow or unfollow the marketplace shown.
     ToggleFollow,
-    /// A failed install's recovery that edits the address: Add from Git, filled in, with the
-    /// result's flags.
     AddFromGit(Box<RepositoryInstall>),
-    /// Open in Library, on the page of something the Library has: shows it there.
     OpenInLibrary(ResourceId),
 }
 
-/// A list row's text: its title, the muted part beside it, the line under it, and what its button
-/// says aloud.
 pub(super) struct RowText {
     pub(super) name: String,
-    /// Who made it, or what it is, under the name.
     pub(super) sub: Option<String>,
     pub(super) meta: Option<CardNumber>,
     pub(super) line: String,
     pub(super) label: String,
 }
 
-/// A card's least height: its tile row, two lines of description, and its footer. One with a
-/// failed install grows to hold it.
 const CARD_HEIGHT: f32 = 136.;
-/// The line height of a card's description, so two lines fit the card.
 const DESCRIPTION_LINE_HEIGHT: f32 = 16.;
 
-/// A card's footer: the height of the button it may hold.
 const CARD_FOOTER_HEIGHT: f32 = 28.;
 
-/// The window width below which the grid drops to two columns, and to one.
 const THREE_COLUMNS_FROM: f32 = 1040.;
-/// The width of a detail's text, for reading.
 pub(super) const DETAIL_WIDTH: f32 = 680.;
 /// Follow's width, Follow or Unfollow, so the source link beside it never moves.
 const FOLLOW_WIDTH: f32 = 96.;
@@ -171,64 +145,38 @@ const TWO_COLUMNS_FROM: f32 = 760.;
 /// or a search shows.
 pub(crate) const DISCOVER_DETAIL_CONTEXT: &str = "DiscoverDetail";
 
-/// The key context of the search results, where the arrow keys move between rows.
 pub(crate) const DISCOVER_RESULTS_CONTEXT: &str = "DiscoverResults";
 
-/// The picks' results revision and the sources' generation that results were built at.
 type ResultsAt = (u64, u64);
 
-/// Results built for one state of the picks and the sources.
 struct BuiltResults {
     at: ResultsAt,
-    /// Whether they rank a search: they stay on screen while a newer query ranks.
     search: bool,
     results: Rc<Vec<DiscoverResult>>,
 }
 
-/// The Discover page view.
 pub(crate) struct DiscoverView {
     pub(super) picks: Entity<DiscoverPicks>,
-    /// The Library's sources, for "Added".
     pub(super) sources: Entity<SourcesState>,
     scroll: gpui::ScrollHandle,
-    /// Lets the toolbar row, which takes the window titlebar's place, drag the window.
     pub(super) window_drag: WindowDrag,
     /// The page itself: holds focus without drawing a ring, so Escape still reaches the page when
     /// nothing else on it should have focus.
     pub(super) page_focus: FocusHandle,
-    /// ⟳, focused on the way back to the picks when no pick card shows.
     refresh_focus: FocusHandle,
-    /// A detail's Install, so focus leaves it for Back when it turns into "Added".
     pub(super) install_focus: FocusHandle,
-    /// Whether this render drew an Install that tracks `install_focus`.
     pub(super) install_drawn: Cell<bool>,
-    /// The grid's columns this render, from the window's width.
     columns: Cell<u16>,
-    /// Each card's or result row's open button, by its key, so closing a detail returns focus
-    /// to the item that opened it.
     pub(super) item_focus: HashMap<String, FocusHandle>,
-    /// The card or result whose detail is open.
     opened_from: Option<String>,
-    /// A detail closed by itself while it had focus: focus goes back to the list on the next
-    /// render.
     rescue_focus: bool,
-    /// The search field.
     pub(super) search: Entity<InputState>,
-    /// The open skill's instructions, as Markdown.
     pub(super) instructions_text: Entity<TextViewState>,
-    /// What `instructions_text` holds, so it is parsed once.
     instructions_shown: Option<Arc<runtime::discovery::Instructions>>,
-    /// The results last built: rebuilt when what they are computed from changes (the picks'
-    /// revision, or the sources).
     results: Option<BuiltResults>,
-    /// The search being ranked in the background, and the state it ranks. Replacing it drops
-    /// the older ranking.
     ranking: Option<(ResultsAt, Task<()>)>,
-    /// Holds the typed query until typing pauses.
     query_debounce: Debounced,
-    /// Whether the field holds words the debounce has not yet given the picks.
     query_pending: bool,
-    /// The query this view last gave the picks, so a query changed elsewhere is told apart.
     applied_query: String,
     _observe: [Subscription; 3],
 }
@@ -258,9 +206,6 @@ pub(super) fn with_reason(
         .into_any_element()
 }
 
-/// One flag pill per label, reasons included (the tooltip and accessible description, shown
-/// nowhere else): Discover's cards, results, and details.
-/// What Install all on `bundle` asks for: its whole repository, under the bundle's own key.
 pub(super) fn bundle_install(bundle: &Bundle, flags: &[CatalogFlag]) -> RepositoryInstall {
     RepositoryInstall {
         key: format!("bundle-{}", bundle.identity().to_ascii_lowercase()),
@@ -285,8 +230,6 @@ pub(crate) fn flag_pills(id: &str, flags: &[CatalogFlag]) -> Vec<AnyElement> {
         .collect()
 }
 
-/// A muted status line announced as it changes: an offline or failed refresh or search, a
-/// count, a pause.
 pub(super) fn status_line(id: &'static str, label: String, text: String, cx: &App) -> AnyElement {
     muted_line(id, text, cx)
         .role(Role::Status)
@@ -294,13 +237,11 @@ pub(super) fn status_line(id: &'static str, label: String, text: String, cx: &Ap
         .into_any_element()
 }
 
-/// The spinner of work that ran past 300 ms, with its accessible label.
 pub(super) fn spinner(id: impl Into<gpui::ElementId>, label: &'static str) -> AnyElement {
     busy_indicator(id, label, Spinner::new().small()).into_any_element()
 }
 
 impl DiscoverView {
-    /// The search field, which Find (⌘F) focuses.
     pub(crate) fn search_input(&self) -> Entity<InputState> {
         self.search.clone()
     }
@@ -404,7 +345,6 @@ impl DiscoverView {
         }
     }
 
-    /// Puts the open skill's instructions in the text view, when they have arrived.
     fn show_instructions(&mut self, cx: &mut Context<Self>) {
         let picks = self.picks.read(cx);
         let Some(InstructionsState::Loaded(read)) =
@@ -426,12 +366,10 @@ impl DiscoverView {
         self.instructions_shown = Some(read);
     }
 
-    /// Whether keyboard focus is on a detail's own control.
     fn focus_in_detail(&self, window: &Window) -> bool {
         self.page_focus.is_focused(window) || self.install_focus.is_focused(window)
     }
 
-    /// Asks for the open detail's instructions when nothing has asked yet.
     fn read_selected_instructions(&mut self, cx: &mut Context<Self>) {
         let picks = self.picks.read(cx);
         let unread = picks
@@ -443,9 +381,6 @@ impl DiscoverView {
         }
     }
 
-    /// The results the page shows: a search's (matching picks first, then the rest), a bundle's,
-    /// or Popular's. A search is ranked in the background ([`Self::rank`]); until it lands the
-    /// last search's results stay, or none fresh from the lists.
     pub(super) fn results(&mut self, cx: &Context<Self>) -> Rc<Vec<DiscoverResult>> {
         // The results follow the sources' list, not their checks and actions in flight.
         let at = (
@@ -547,13 +482,10 @@ impl DiscoverView {
         self.ranking = Some((at, apply));
     }
 
-    /// Whether a search is still being ranked, so an empty list does not yet mean no matches.
     pub(super) const fn ranking(&self) -> bool {
         self.ranking.is_some()
     }
 
-    /// Opens a card's or result's detail. From the keyboard, focus moves to its action; from the
-    /// pointer it rests on the page, since a ring there would mark nothing the person chose.
     pub(super) fn open_detail(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
         self.picks
             .update(cx, |picks, cx| picks.open_detail(key.clone(), cx));
@@ -598,7 +530,6 @@ impl DiscoverView {
         }
     }
 
-    /// Moves focus to the `index`th result row shown, if there is one.
     pub(super) fn focus_result(
         &mut self,
         index: usize,
@@ -614,8 +545,6 @@ impl DiscoverView {
         }
     }
 
-    /// The arrow keys in the results: focus moves `step` cards (a row of the grid is as many
-    /// cards as it has columns), and stays put at the edges.
     fn step_result(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let results = self.results(cx);
         let shown = results.len().min(self.picks.read(cx).limit());
@@ -633,7 +562,6 @@ impl DiscoverView {
         self.focus_result(next, window, cx);
     }
 
-    /// How many cards ↑ and ↓ move: a row of the grid, or one row of a collection's list.
     fn row_step(&self, cx: &App) -> isize {
         if self.picks.read(cx).bundle().is_some() {
             1
@@ -642,8 +570,6 @@ impl DiscoverView {
         }
     }
 
-    /// Moves focus where the page asked, once: the items shown now have their handles. Called
-    /// while drawing, so the move waits for the frame to finish (see [`Self::focus_after_draw`]).
     fn apply_focus(
         &self,
         target: Option<DiscoverFocus>,
@@ -720,9 +646,6 @@ impl DiscoverView {
         .into_any_element()
     }
 
-    /// What shows in Install's place once the Library has it: on its page, Open in Library (the
-    /// first of its Resources, from the source `holds` finds), which keeps Install's focus; on a
-    /// card, or with no Resource to show, "Added".
     pub(super) fn in_library(
         &self,
         id: &str,
@@ -747,8 +670,6 @@ impl DiscoverView {
         self.open_in_library(id, resource, cx)
     }
 
-    /// Open in Library on the page of something the Library has: shows `resource` there, and
-    /// keeps Install's focus.
     fn open_in_library(&self, id: &str, resource: ResourceId, cx: &Context<Self>) -> AnyElement {
         self.install_drawn.set(true);
         app_button(
@@ -763,8 +684,6 @@ impl DiscoverView {
         .into_any_element()
     }
 
-    /// A card's "In your Library", in Install's place, for a skill whose name a Skill of the
-    /// Library has though no source of the Library holds it ([`Self::named_in_library`]).
     pub(super) fn in_your_library(id: &str) -> AnyElement {
         badge(
             SharedString::from(format!("{id}-in-library")),
@@ -794,9 +713,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// What a page says under its Install: that the Library has it (`added`), that the Library
-    /// has a skill of its name (`named`: Install asks before anything replaces it), or where an
-    /// install goes.
     pub(super) fn install_caption(&self, added: bool, named: bool, cx: &App) -> String {
         if added {
             IN_LIBRARY.to_owned()
@@ -807,7 +723,6 @@ impl DiscoverView {
         }
     }
 
-    /// Whether Install under `key` is installing, so its button shows busy.
     fn installing(&self, key: &str, cx: &App) -> bool {
         matches!(
             self.picks.read(cx).install(),
@@ -815,9 +730,6 @@ impl DiscoverView {
         )
     }
 
-    /// Install, or "Added" once the Library has the pick. Primary only on a detail, where it
-    /// is the page's one action; cards stay neutral. A pick whose name a Skill of the Library has
-    /// shows "In your Library" on its card, and Open in Library before Install on its page.
     pub(super) fn pick_control(
         &self,
         entry: &CatalogEntry,
@@ -910,8 +822,6 @@ impl DiscoverView {
         )
     }
 
-    /// A plugin's fit line, when something is missing: a Tab stop whose reason is its tooltip
-    /// and accessible description.
     pub(super) fn fit_line(
         marketplace: &Marketplace,
         plugin: &CatalogPlugin,
@@ -931,7 +841,6 @@ impl DiscoverView {
             })
     }
 
-    /// Why a plugin's fit line says what it does, written out on its page.
     pub(super) fn fit_reason(
         marketplace: &Marketplace,
         plugin: &CatalogPlugin,
@@ -991,7 +900,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// A card's first row: its tile, then its name over who made it or what it is.
     fn card_header(name: String, sub: Option<String>, cx: &App) -> AnyElement {
         h_flex()
             .min_w_0()
@@ -1022,11 +930,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// One card of any grid: its tile, name, and who made it or what it is; two lines of
-    /// description (or a failed install in their place) and a plugin's fit line; then one footer
-    /// for every card: on the left its pills and its number, on the right its one action (Install,
-    /// its state, or the chevron of a card that opens a page of several). The card itself opens
-    /// it: a Tab stop that Enter activates.
     pub(super) fn list_row(
         &self,
         id: &str,
@@ -1124,7 +1027,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// Cards in the Library's grid, as many columns as the window has room for.
     pub(super) fn card_grid(
         &self,
         id: &'static str,
@@ -1139,8 +1041,6 @@ impl DiscoverView {
             .children(cards)
     }
 
-    /// Opens a source's web page in the browser: the GitHub mark on GitHub, else an outward arrow.
-    /// A Tab stop whose tooltip and accessible name give the real address, in full.
     pub(super) fn source_link(
         id: impl Into<gpui::ElementId>,
         address: &str,
@@ -1157,7 +1057,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// Where a pick's source link goes.
     pub(super) fn pick_address(entry: &CatalogEntry) -> SourceAddress {
         SourceAddress {
             text: visible_text(&entry.source.identity()),
@@ -1190,7 +1089,6 @@ impl DiscoverView {
         )
     }
 
-    /// A pick's page: reviewed, with its licence and review date.
     fn pick_detail(&self, entry: &CatalogEntry, cx: &Context<Self>) -> Vec<AnyElement> {
         let added = self.sources.read(cx).has_pick(&entry.id);
         let named = pick_in_library(self.sources.read(cx), entry).is_some();
@@ -1214,7 +1112,6 @@ impl DiscoverView {
         )
     }
 
-    /// One plugin of the marketplace shown, as a row of its list.
     fn plugin_row(
         &self,
         marketplace: &Arc<Marketplace>,
@@ -1261,7 +1158,6 @@ impl DiscoverView {
         )
     }
 
-    /// A plugin's page, with a link to its repository, or its marketplace's.
     fn plugin_detail(
         &self,
         marketplace: &Arc<Marketplace>,
@@ -1336,7 +1232,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// "Refreshing picks…" beside ⟳, after 300 ms.
     fn refreshing(&self, cx: &Context<Self>) -> Option<AnyElement> {
         matches!(
             self.picks.read(cx).refresh_state(),
@@ -1347,8 +1242,6 @@ impl DiscoverView {
         })
     }
 
-    /// The band under the toolbar a refresh leaves: "Offline", or the error with Try again. The
-    /// picks it kept stay where they were.
     fn refresh_banner(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let content = match self.picks.read(cx).refresh_state() {
             PicksRefresh::Idle | PicksRefresh::Refreshing(_) => return None,
@@ -1379,8 +1272,6 @@ impl DiscoverView {
         Some(Self::banner(content, cx))
     }
 
-    /// ⟳: fetch newer picks now, whatever the automatic checks setting. A Tab stop, disabled
-    /// while a refresh runs.
     fn refresh_control(&self, cx: &Context<Self>) -> AnyElement {
         let picks = self.picks.read(cx);
         icon_button(
@@ -1395,7 +1286,6 @@ impl DiscoverView {
         .into_any_element()
     }
 
-    /// Skeleton cards shaped like the real ones: a tile and name, two lines, and a footer.
     fn skeleton_rows(&self, cx: &Context<Self>) -> AnyElement {
         self.card_grid(
             "discover-loading",
@@ -1435,8 +1325,6 @@ impl DiscoverView {
         )
     }
 
-    /// The pick cards; skeleton cards while the first read runs, and nothing once it failed
-    /// (the refresh line says so, with Retry).
     fn pick_rows(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let picks = self.picks.read(cx);
         if !picks.loaded() {
@@ -1470,8 +1358,6 @@ impl DiscoverView {
         Some(rows)
     }
 
-    /// Show N more under the cards or results, when more remain: the next [`MAX_CARDS`], focus
-    /// on the first of them.
     pub(super) fn show_more(
         &self,
         id: &'static str,
@@ -1481,7 +1367,6 @@ impl DiscoverView {
         self.show_more_page(id, shown, more, show_more_label(more))
     }
 
-    /// Show more, labelled `label`.
     pub(super) fn show_more_page(
         &self,
         id: &'static str,
@@ -1501,10 +1386,6 @@ impl DiscoverView {
         })
     }
 
-    /// The marketplace's heading: its tile and repository (the marketplace's identity), what it
-    /// is and how many plugins it lists, and the name its catalog gives itself with any flags;
-    /// its source link and Follow at the far side; then the trust note, and how many plugins
-    /// couldn't be read.
     fn marketplace_header(&self, marketplace: &Marketplace, cx: &Context<Self>) -> Vec<AnyElement> {
         let title = marketplace_title(marketplace);
         let follow = self.picks.read(cx).follow().map(|follow| follow.following);
@@ -1570,8 +1451,6 @@ impl DiscoverView {
         header
     }
 
-    /// Follow or Unfollow, once whether the marketplace is followed is known; disabled while a
-    /// change is saving. As wide either way, so nothing beside it moves.
     fn follow_button(&self, marketplace: &Marketplace, cx: &Context<Self>) -> Option<AnyElement> {
         let follow = self.picks.read(cx).follow()?;
         let label = if follow.following { UNFOLLOW } else { FOLLOW };
@@ -1589,8 +1468,6 @@ impl DiscoverView {
         )
     }
 
-    /// The marketplace's plugins in a list, at most [`MAX_CARDS`] until Show more, or one line
-    /// when it lists none.
     fn plugin_cards(&self, marketplace: &Arc<Marketplace>, cx: &Context<Self>) -> AnyElement {
         let picks = self.picks.read(cx);
         let plugins = picks.plugins();
@@ -1618,9 +1495,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// The page's toolbar, as the Library's: one band with a hairline under it, continuing the
-    /// title bar: Discover's title, or on a page inside it the crumbs back, and the search field,
-    /// which searches from any page.
     fn toolbar(&self, crumbs: Option<Vec<String>>, cx: &Context<Self>) -> AnyElement {
         self.window_drag
             .apply(h_flex().id("discover-toolbar"))
@@ -1647,9 +1521,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// The Kitling picks: their heading and caption with the categories and ⟳ at the far side,
-    /// then their cards. Absent above Popular when the catalog lists none, or could not be read
-    /// at all (the banner says so, with Try again).
     fn picks_section(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let picks = self.picks.read(cx);
         let empty = picks.catalog_empty();
@@ -1675,13 +1546,10 @@ impl DiscoverView {
         vec![v_flex().gap_3().children(section).into_any_element()]
     }
 
-    /// What the page opens with, before Popular: the picks.
     pub(super) fn landing(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         self.picks_section(cx)
     }
 
-    /// The crumbs of the page shown, when it is inside Discover: Discover, a search or the
-    /// collection it was opened from, and the page itself.
     fn trail(&self, detail: Option<String>, cx: &Context<Self>) -> Option<Vec<String>> {
         let picks = self.picks.read(cx);
         let mut trail = vec![DISCOVER.to_owned()];
@@ -1698,8 +1566,6 @@ impl DiscoverView {
 }
 
 impl DiscoverView {
-    /// What the page shows below its toolbar: a detail, a marketplace, a search's results, a
-    /// bundle, or the lists.
     fn page_content(
         &self,
         selected: Option<Selected<'_>>,
@@ -1734,9 +1600,6 @@ impl DiscoverView {
         }
     }
 
-    /// Before drawing: closes a result's detail whose result left, gives every item shown a
-    /// focus handle, and moves focus where the page asked (or back to the list from a detail
-    /// that closed by itself). Returns the results.
     fn prepare_focus(
         &mut self,
         listing: bool,
@@ -1771,20 +1634,21 @@ impl DiscoverView {
         } else {
             self.picks.read(cx).shown()
         };
-        let opened_from = self.opened_from.clone();
+        let shown_set: std::collections::HashSet<&str> = shown.iter().map(String::as_str).collect();
+        let opened_from = self.opened_from.as_deref();
         self.item_focus
-            .retain(|key, _| shown.contains(key) || opened_from.as_ref() == Some(key));
+            .retain(|key, _| shown_set.contains(key.as_str()) || opened_from == Some(key.as_str()));
         for key in &shown {
-            self.item_focus
-                .entry(key.clone())
-                .or_insert_with(|| cx.focus_handle());
+            if !self.item_focus.contains_key(key) {
+                self.item_focus.insert(key.clone(), cx.focus_handle());
+            }
         }
         if self.rescue_focus {
             self.rescue_focus = false;
             let back = self
                 .opened_from
                 .take()
-                .filter(|key| shown.contains(key))
+                .filter(|key| shown_set.contains(key.as_str()))
                 .and_then(|key| self.item_focus.get(&key).cloned());
             match back {
                 Some(handle) => Self::focus_after_draw(handle, window, cx),

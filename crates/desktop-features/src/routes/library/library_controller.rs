@@ -24,9 +24,7 @@ use runtime::outcomes::LibraryMutationUpdate;
 use std::path::Path;
 use std::time::Duration;
 
-/// The first wait before opening again a Library another copy of Kitling owns.
 const IN_USE_RETRY_FIRST: Duration = Duration::from_secs(1);
-/// The longest wait between those opens.
 const IN_USE_RETRY_MAX: Duration = Duration::from_secs(30);
 
 impl LibrarySessionController {
@@ -81,14 +79,14 @@ impl LibrarySessionController {
         };
         let (admission, receiver) = operation.into_parts();
         let ticket = self.mutation_state.update(cx, MutationState::begin);
+        let mutation_state = self.mutation_state.downgrade();
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver
                 .recv()
                 .await
                 .map_err(|_| "This action was cancelled".to_owned());
+            let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = this.update_in(cx, |this, window, cx| {
-                this.mutation_state
-                    .update(cx, |state, cx| state.finish(ticket, cx));
                 if !this.session.same_library(admission) {
                     return;
                 }
@@ -140,9 +138,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Opens the selected Library through its process-owned registration, the only open. A
-    /// registration failure sets the load error the Library error page shows. A Setup scan in
-    /// progress is requested again once the new subscription delivers its status.
     pub(crate) fn open_library(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.data_root.is_none() {
             return;
@@ -151,14 +146,11 @@ impl LibrarySessionController {
         self.start_library_watcher(window, cx);
     }
 
-    /// Starts Setup's source check again by reopening the Library.
     pub(crate) fn retry_setup(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.update_setup_session(cx, SetupSession::retry);
         self.open_library(window, cx);
     }
 
-    /// Registers the Library off the foreground; the window keeps its loading status until the
-    /// registration settles, then binds the subscription mailbox.
     pub(crate) fn start_library_watcher(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some((data_root, registration)) = self.begin_library_subscription(cx) else {
             return;
@@ -267,14 +259,11 @@ impl LibrarySessionController {
         }
     }
 
-    /// How many source scans this window received.
     #[cfg(test)]
     pub(crate) const fn source_refreshes(&self) -> usize {
         self.source_refreshes.get()
     }
 
-    /// Setup's choices are confirmed: adds what the last scan found now, without waiting for
-    /// scans to pause.
     pub(crate) fn resume_auto_adoption(&mut self, cx: &mut Context<Self>) {
         self.auto_adoption.cancel();
         self.auto_adopt_discovered_resources(cx);
@@ -432,7 +421,6 @@ mod tests {
     use desktop_app::setup::{SetupScanSummary, SetupState};
     use gpui::{Entity, VisualTestContext};
 
-    /// Starts Setup's automatic adoption of one discovered copy: its batch is in flight.
     fn start_adoption(view: &KitlingDesktop, cx: &mut gpui::App) {
         view.library.update(cx, |library, cx| {
             library.update_setup_session(cx, |session| {
@@ -454,7 +442,6 @@ mod tests {
         view.setup_route.read(cx).session().state()
     }
 
-    /// Past the delay a batch waits for a Library still attaching.
     fn settle_retries(cx: &mut VisualTestContext) {
         cx.executor()
             .advance_clock(desktop_app::library_session::MUTATION_RECHECK_DELAY);
@@ -471,7 +458,6 @@ mod tests {
         });
     }
 
-    /// Re-opens at each step of a batch in turn, from before its submission to its answer.
     #[gpui::test]
     fn an_adoption_batch_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
         for steps in 0..2_000 {
@@ -499,7 +485,6 @@ mod tests {
         panic!("the batch never answered");
     }
 
-    /// The epoch moves before the batch's task submits it.
     #[gpui::test]
     fn an_adoption_batch_not_yet_submitted_at_a_reopen_ends(cx: &mut gpui::TestAppContext) {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -514,7 +499,6 @@ mod tests {
         assert_adoption_ended(&view, cx);
     }
 
-    /// A source scan the old Library wants is not asked of the new one, by its attach or later.
     #[gpui::test]
     fn a_source_scan_of_the_old_library_does_not_cross_a_switch(cx: &mut gpui::TestAppContext) {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -546,7 +530,6 @@ mod tests {
         );
     }
 
-    /// The new Library's Setup is not held by a batch of the old one, whenever that answers.
     #[gpui::test]
     fn an_adoption_batch_in_flight_at_a_switch_ends(cx: &mut gpui::TestAppContext) {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -561,7 +544,6 @@ mod tests {
         assert_adoption_ended(&view, cx);
     }
 
-    /// A source scan finding one copy to add, as the supervisor delivers it.
     fn refresh_finding(id: &str) -> engine::read_models::SourceRefreshResult {
         let scan = agent_scan(id);
         engine::read_models::SourceRefreshResult {
@@ -580,7 +562,6 @@ mod tests {
         }
     }
 
-    /// Hands `view` a source scan finding `id`; returns how many adoption batches have started.
     fn receive_refresh(
         view: &Entity<KitlingDesktop>,
         id: &str,
@@ -599,7 +580,6 @@ mod tests {
         view.read_with(cx, |view, cx| view.library.read(cx).adoption_batches.get())
     }
 
-    /// Restores Setup as completed once (`settled`) or not yet.
     fn restore_setup(view: &Entity<KitlingDesktop>, completed: bool, cx: &mut VisualTestContext) {
         view.update_in(cx, |view, _, cx| {
             view.library.update(cx, |library, cx| {
@@ -610,8 +590,6 @@ mod tests {
         });
     }
 
-    /// Before Setup has completed, the person watches "Adding your resources": the scan's copies
-    /// are submitted at once, with no wait for scans to pause.
     #[gpui::test]
     fn a_first_run_adoption_starts_without_waiting_for_scans_to_pause(
         cx: &mut gpui::TestAppContext,
@@ -625,8 +603,6 @@ mod tests {
         assert_eq!(view.read_with(cx, setup_state), SetupState::Adopting);
     }
 
-    /// After Setup completed, each delivery fires the watcher: scans inside the quiet window
-    /// start nothing, and the burst is added once, after the scans pause.
     #[gpui::test]
     fn background_scans_inside_the_quiet_window_coalesce_into_one_adoption(
         cx: &mut gpui::TestAppContext,
@@ -665,7 +641,6 @@ mod tests {
         }
     }
 
-    /// Skip holds: a scan already running when Skip is pressed answers, and adds nothing.
     #[gpui::test]
     fn a_scan_answering_after_skip_does_not_start_adoption(cx: &mut gpui::TestAppContext) {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -690,8 +665,6 @@ mod tests {
         });
     }
 
-    /// The new Library's Setup holds nothing of the old one's scan: a copy the old Library
-    /// refused is still added to the new one.
     #[gpui::test]
     fn a_switch_drops_the_old_librarys_setup_scan(cx: &mut gpui::TestAppContext) {
         use desktop_app::setup::{

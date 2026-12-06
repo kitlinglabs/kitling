@@ -3,6 +3,7 @@ id = "cursor"
 name = "Cursor"
 install_url = "https://cursor.com/download"
 kinds = ["skill", "agent", "command", "instruction"]
+skill_command = "/{slug}"
 
 [roots.config]
 default = ["~/.cursor"]

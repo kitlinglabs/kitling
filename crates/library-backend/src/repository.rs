@@ -74,8 +74,6 @@ impl LibraryRepository for SqliteLibraryBackend {
 }
 
 impl SqliteLibraryBackend {
-    /// The Resource, its verified bytes, the Target (from `targets` when the caller already
-    /// discovered them, else discovered now) and its receipt, for Target work.
     fn target_context(
         &self,
         resource_id: &ResourceId,
@@ -157,12 +155,9 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// Whether a read-model load may resolve provably complete install recoveries first.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum RecoveryRepair {
-    /// Read only: no ledger, recovery, or receipt writes.
     None,
-    /// Complete interrupted linked installs whose owner and link are verified.
     ProvenLinkedInstalls,
 }
 

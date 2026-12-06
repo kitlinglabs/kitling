@@ -1,5 +1,5 @@
 //! Turns a skill's counts into the one answer the Evals page shows: its score, the change from
-//! the version before, and the cases behind it (docs/evals-plan.md, Statistics and Scoring).
+//! the version before, and the cases behind it.
 //!
 //! Storage supplies counts; this module classifies; the desktop and the CLI word it. The score
 //! summarises, and each measure's test decides ([`crate::eval_statistics::decide_measure`]):
@@ -26,7 +26,6 @@ use crate::eval_trial::judge_undecided;
 /// stored trial of no recorded kind does.
 pub type CaseMeasures = BTreeMap<CaseId, Measure>;
 
-/// The measures of `cases`.
 #[must_use]
 pub fn case_measures<'a>(cases: impl IntoIterator<Item = &'a EvalCase>) -> CaseMeasures {
     cases
@@ -35,13 +34,11 @@ pub fn case_measures<'a>(cases: impl IntoIterator<Item = &'a EvalCase>) -> CaseM
         .collect()
 }
 
-/// The measure of `case_id` in `measures`.
 #[must_use]
 pub fn measure_of(measures: &CaseMeasures, case_id: &CaseId) -> Measure {
     measures.get(case_id).copied().unwrap_or(Measure::Task)
 }
 
-/// The score of `cases`' counts: each measure's graded trials pooled, half each.
 #[must_use]
 pub fn score_of<'a>(
     cases: impl IntoIterator<Item = (&'a CaseId, CaseCounts)>,
@@ -51,7 +48,6 @@ pub fn score_of<'a>(
     score(triggers, task).map(|(score, _)| score)
 }
 
-/// `cases`' graded trials pooled per measure: (Triggers, Task).
 fn pooled_by_measure<'a>(
     cases: impl IntoIterator<Item = (&'a CaseId, CaseCounts)>,
     measures: &CaseMeasures,
@@ -66,11 +62,9 @@ fn pooled_by_measure<'a>(
     (PassRate::pooled(triggers), PassRate::pooled(task))
 }
 
-/// One arm's counts on one harness.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ArmCounts {
     pub cases: BTreeMap<CaseId, CaseCounts>,
-    /// What each case's graded trials showed besides passing.
     pub indicators: BTreeMap<CaseId, CaseIndicators>,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -84,12 +78,10 @@ pub enum SkillLoad {
 }
 
 /// What a case's graded trials showed besides passing: shown beside the case, never deciding
-/// it (docs/evals-plan.md, Engine: results).
+/// it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CaseIndicators {
-    /// Graded trials in which the skill loaded: "loaded in `loaded` of `graded`".
     pub loaded: u32,
-    /// Graded trials: passes plus failures.
     pub graded: u32,
     /// Graded trials that failed because a model judge couldn't decide.
     pub judge_undecided: u32,
@@ -100,7 +92,6 @@ pub struct CaseIndicators {
 }
 
 impl ArmCounts {
-    /// Adds one trial of `case_id`: its outcome, tokens and whether the skill loaded.
     pub fn record(
         &mut self,
         case_id: &CaseId,
@@ -134,7 +125,6 @@ impl ArmCounts {
         self.output_tokens += metrics.output_tokens.unwrap_or(0);
     }
 
-    /// Tokens per graded or failed trial, when any ran.
     #[must_use]
     pub fn tokens_per_task(&self) -> Option<u64> {
         let trials: u64 = self
@@ -146,19 +136,14 @@ impl ArmCounts {
     }
 }
 
-/// One harness's latest run of a skill, and what it's compared with.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HarnessRun {
-    /// What it ran under, harness included.
     pub key: ComparisonKey,
     pub current: ArmCounts,
-    /// The earlier Revision's counts, with the key they ran under.
     pub baseline: Option<(ComparisonKey, ArmCounts)>,
-    /// The same tests with nothing delivered.
     pub without_skill: Option<ArmCounts>,
 }
 
-/// Everything a summary reads.
 #[derive(Clone, Debug)]
 pub struct SummaryInput {
     pub quality: Vec<QualityResult>,
@@ -166,67 +151,49 @@ pub struct SummaryInput {
     pub idle_tokens: Option<u64>,
     pub baseline_idle_tokens: Option<u64>,
     pub runs: Vec<HarnessRun>,
-    /// Which measure each case counts toward.
     pub measures: CaseMeasures,
-    /// Trials per case in a first pass, to tell confirmed changes apart.
     pub initial_trials: u32,
 }
 
-/// One case on one harness.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CaseSummary {
     pub case_id: CaseId,
     pub harness: HarnessId,
     pub counts: CaseCounts,
     pub baseline: Option<CaseCounts>,
-    /// [`CaseChange::NoBaseline`] exactly when `baseline` is `None`.
     pub change: CaseChange,
-    /// Whether the skill loaded, and judge verdicts that couldn't decide, in its trials.
     pub indicators: CaseIndicators,
 }
 
-/// A skill's score, when any try was graded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Scored {
-    /// Out of 100.
     pub score: u32,
-    /// Which kinds of case it is built from.
     pub from: ScoreFrom,
 }
 
 impl Scored {
-    /// What the score means.
     #[must_use]
     pub const fn band(self) -> ScoreBand {
         ScoreBand::of(self.score)
     }
 }
 
-/// One measure of the head's result: its graded trials, and against the baseline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MeasureSummary {
     pub measure: Measure,
-    /// The head's graded trials of this kind, every harness pooled: "27 of 30".
     pub head: PassRate,
-    /// The baseline's, over the same cases on the harnesses compared ("down from 28").
     pub baseline: Option<PassRate>,
-    /// How it moved by its test; `None` when not compared.
     pub change: Option<MeasureChange>,
 }
 
-/// How the latest runs compare with the baseline Revision's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Comparison {
-    /// No harness ran the baseline: a first run.
     NoBaseline,
-    /// The baseline ran under another key, so it isn't compared.
     NotComparable(NotComparable),
-    /// At least one harness compared, with this verdict.
     Compared(ChangeVerdict),
 }
 
 impl Comparison {
-    /// The verdict, when compared.
     #[must_use]
     pub const fn verdict(self) -> Option<ChangeVerdict> {
         match self {
@@ -236,47 +203,31 @@ impl Comparison {
     }
 }
 
-/// What a score says beside its number: its band, unless the skill makes results worse, which
-/// overrides it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Rating {
     MakesResultsWorse,
     Band(ScoreBand),
 }
 
-/// The one status beside the score, which the desktop and the CLI word with the baseline's name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SummaryStatus {
-    /// No try was graded and some couldn't finish.
     CouldNotFinish,
-    /// No try ran.
     NotRunYet,
-    /// The baseline ran other tests, on another model or harness version: run again.
     OlderTests,
     FirstRun,
     Same,
-    /// Better, and the score rose by `points`.
-    Up {
-        points: u32,
-    },
-    /// Better, though the score didn't rise.
+    Up { points: u32 },
     Better,
-    /// Worse, and the score fell by `points`.
-    Down {
-        points: u32,
-    },
-    /// Worse, though the score didn't fall.
+    Down { points: u32 },
     Worse,
     TooClose,
     Tradeoff,
 }
 
-/// The skill's answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalSummary {
     pub quality_pct: u32,
     pub security: SecurityLevel,
-    /// `None` when no try was graded, or when the result is a quick check.
     pub scored: Option<Scored>,
     /// Whether the head's result holds at most one trial per case on each harness (a quick
     /// check, reused trials included): one trial per case can't carry a score.
@@ -285,7 +236,6 @@ pub struct EvalSummary {
     pub baseline_score: Option<u32>,
     pub comparison: Comparison,
     pub cases: Vec<CaseSummary>,
-    /// Triggers, then Task: each measure the head has graded trials of.
     pub measures: Vec<MeasureSummary>,
     pub infrastructure_failures: u32,
     /// Graded trials that failed because a model judge couldn't decide: counted as not passed
@@ -297,19 +247,16 @@ pub struct EvalSummary {
 }
 
 impl EvalSummary {
-    /// The score out of 100, when any try was graded.
     #[must_use]
     pub fn score(&self) -> Option<u32> {
         self.scored.map(|scored| scored.score)
     }
 
-    /// The band, when scored.
     #[must_use]
     pub fn band(&self) -> Option<ScoreBand> {
         self.scored.map(Scored::band)
     }
 
-    /// The head's result in `measure`, when it has graded trials of that kind.
     #[must_use]
     pub fn measure(&self, measure: Measure) -> Option<&MeasureSummary> {
         self.measures
@@ -317,7 +264,6 @@ impl EvalSummary {
             .find(|summary| summary.measure == measure)
     }
 
-    /// How many cases got worse, better, stayed the same, or moved without certainty.
     #[must_use]
     pub fn change_counts(&self) -> ChangeCounts {
         let mut counts = ChangeCounts::default();
@@ -333,7 +279,6 @@ impl EvalSummary {
         counts
     }
 
-    /// The band, unless the skill makes results worse, which overrides it.
     #[must_use]
     pub fn rating(&self) -> Option<Rating> {
         if self.uplift.is_some_and(Uplift::makes_worse) {
@@ -342,7 +287,6 @@ impl EvalSummary {
         self.band().map(Rating::Band)
     }
 
-    /// The one status beside the score.
     #[must_use]
     pub const fn status(&self) -> SummaryStatus {
         let Some(scored) = self.scored else {
@@ -378,7 +322,6 @@ impl EvalSummary {
     }
 }
 
-/// Cases by how they changed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ChangeCounts {
     pub worse: usize,
@@ -387,7 +330,6 @@ pub struct ChangeCounts {
     pub too_close: usize,
 }
 
-/// Summarises a skill's latest runs.
 #[must_use]
 pub fn summarize(input: &SummaryInput) -> EvalSummary {
     let quick_check = quick_check(&input.runs);
@@ -487,7 +429,6 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
     }
 }
 
-/// The runs whose baseline compares with them, and why the first that doesn't, doesn't.
 fn comparable_runs(runs: &[HarnessRun]) -> (Vec<&HarnessRun>, Option<NotComparable>) {
     let mut not_comparable = None;
     let comparable_runs = runs
@@ -506,7 +447,6 @@ fn comparable_runs(runs: &[HarnessRun]) -> (Vec<&HarnessRun>, Option<NotComparab
     (comparable_runs, not_comparable)
 }
 
-/// `unfinished` trials, stopped when any of them (`stopped`) was, else timed out.
 fn unfinished_trials(unfinished: u32, stopped: u32) -> Option<UnfinishedTrials> {
     (unfinished > 0).then_some(UnfinishedTrials {
         count: unfinished,
@@ -518,8 +458,6 @@ fn unfinished_trials(unfinished: u32, stopped: u32) -> Option<UnfinishedTrials> 
     })
 }
 
-/// Whether `runs` graded something and every case ran one trial at most: a quick check, which
-/// shows no score.
 fn quick_check(runs: &[HarnessRun]) -> bool {
     let graded = runs
         .iter()
@@ -534,8 +472,6 @@ fn quick_check(runs: &[HarnessRun]) -> bool {
         })
 }
 
-/// Each measure the head has a rate for (`head`, Triggers then Task), with its baseline pooled
-/// from the `paired` cases and, when `compared`, its decided change.
 fn measure_summaries(
     head: (Option<PassRate>, Option<PassRate>),
     paired: &BTreeMap<Measure, Vec<PairedCase>>,
@@ -557,7 +493,6 @@ fn measure_summaries(
         .collect()
 }
 
-/// The baseline's score from its pooled rates in `measures`.
 fn baseline_score(measures: &[MeasureSummary]) -> Option<u32> {
     let rate = |measure| {
         measures
@@ -680,7 +615,6 @@ mod tests {
         }
     }
 
-    /// Every case of `runs` counts as a task, but those named `load…`, which are triggers.
     fn input(runs: Vec<HarnessRun>) -> SummaryInput {
         let measures = runs
             .iter()
@@ -811,8 +745,6 @@ mod tests {
         assert_eq!(summary.rating(), Some(Rating::MakesResultsWorse));
     }
 
-    /// Six task cases that fell are a measure that got worse; one case moving among thirty is
-    /// the same; one case on its own is too close to call.
     #[test]
     fn a_measure_that_got_worse_reads_as_down_and_a_small_move_as_too_close() {
         let fell: Vec<(String, u32, u32)> = (0..6)

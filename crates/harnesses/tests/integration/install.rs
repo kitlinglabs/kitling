@@ -109,9 +109,6 @@ fn every_harness_compiles_previews_applies_and_reports_drift()
     Ok(())
 }
 
-/// Pi also reads `~/.agents/skills`, but a Skill delivered to Codex and Pi gets one copy in each
-/// harness's own folder: Codex's bundle there differs (`agents/openai.yaml`), and two Targets
-/// writing one folder would each leave the other's copy modified.
 #[test]
 fn codex_and_pi_deliver_skills_to_separate_folders() -> Result<(), Box<dyn std::error::Error>> {
     let temporary = TempDir::new()?;
@@ -162,8 +159,6 @@ fn codex_and_pi_deliver_skills_to_separate_folders() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// A Command is a native Pi prompt template: `prompts/<slug>.md` with its argument placeholders
-/// untouched, so `$ARGUMENTS` and `$1` still expand in Pi.
 #[test]
 fn pi_commands_install_as_native_prompt_templates() -> Result<(), Box<dyn std::error::Error>> {
     let temporary = TempDir::new()?;
@@ -197,7 +192,6 @@ fn pi_commands_install_as_native_prompt_templates() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
-/// Pi has no subagents.
 #[test]
 fn pi_refuses_agents() -> Result<(), Box<dyn std::error::Error>> {
     let temporary = TempDir::new()?;
@@ -761,7 +755,6 @@ fn a_project_whose_harness_folder_is_a_link_outside_it_receives_nothing()
     Ok(())
 }
 
-/// A Project Target as the inventory builds it: every kind installs under the Project root.
 #[cfg(unix)]
 fn project_target(project: &Path, harness: HarnessId) -> domain::installation::HarnessTarget {
     let root = project.to_string_lossy().into_owned();
@@ -780,9 +773,6 @@ fn project_target(project: &Path, harness: HarnessId) -> domain::installation::H
     }
 }
 
-/// A committed `.claude/skills -> ../shared/claude-skills` stays inside the Project, so delivery
-/// follows it: the files land in the folder it leads to, the receipt names that folder, and
-/// inspection and removal find them there.
 #[cfg(unix)]
 #[test]
 fn a_link_that_stays_inside_the_project_is_delivered_through()
@@ -824,8 +814,6 @@ fn a_link_that_stays_inside_the_project_is_delivered_through()
     Ok(())
 }
 
-/// How a link may leave the Project: an absolute path, one `..` too many, or a first hop that
-/// stays inside and a second that leaves.
 #[cfg(unix)]
 fn link_out(project: &Path, outside: &Path, how: &str) -> std::io::Result<()> {
     match how {
@@ -838,9 +826,6 @@ fn link_out(project: &Path, outside: &Path, how: &str) -> std::io::Result<()> {
     }
 }
 
-/// A link that leaves the Project at any hop is refused for delivery, and a receipt whose folder
-/// later leads out of the Project is refused for inspection and removal: nothing outside is
-/// read as the Project's or removed.
 #[cfg(unix)]
 #[test]
 fn a_link_that_leaves_the_project_is_refused_for_delivery_inspection_and_removal()
@@ -892,8 +877,6 @@ fn a_link_that_leaves_the_project_is_refused_for_delivery_inspection_and_removal
     Ok(())
 }
 
-/// A plan made before a link appeared is refused at write time, even one that stays inside the
-/// Project: the folder it would now write differs from the one reviewed.
 #[cfg(unix)]
 #[test]
 fn a_link_swapped_in_after_planning_is_refused_at_write_time()
@@ -1036,7 +1019,6 @@ fn two_way_or_third_folder_links_share_no_folder() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-/// Claude Code's user Target with Skills installed into Kitling's plugin folder.
 fn claude_plugin_target(
     home: &Path,
 ) -> Result<domain::installation::HarnessTarget, Box<dyn std::error::Error>> {
@@ -1099,8 +1081,6 @@ fn moving_into_the_plugin_keeps_an_old_copy_the_user_changed()
     Ok(())
 }
 
-/// A copy Kitling writes into a Project that is a git repository is listed in that clone's
-/// `info/exclude`, and removing the copy removes the line; the repository's own lines stay.
 #[cfg(unix)]
 #[test]
 fn a_project_copy_stays_out_of_git_for_this_clone_only() -> Result<(), Box<dyn std::error::Error>> {
@@ -1166,8 +1146,6 @@ fn eval_cases_are_never_delivered() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// A trial delivers the skill into its temporary home through the normal delivery code: Claude
-/// Code's copy lands in Kitling's plugin (with its manifest), Codex.s in `~/.agents/skills` (HOME is the trial home).
 #[test]
 fn trial_delivery_lands_in_the_trial_home() -> Result<(), Box<dyn std::error::Error>> {
     for (harness, folder, plugin) in [
@@ -1219,9 +1197,6 @@ fn trial_delivery_lands_in_the_trial_home() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// A Project skill git tracks is the team's: installing the Library's copy at its folder is
-/// refused when planning and, for a plan made before git tracked it, when applying, and the
-/// committed files stay as they are. The person's own (untracked) skill is still updated.
 #[cfg(unix)]
 #[test]
 fn a_skill_the_repository_tracks_is_never_written_over() -> Result<(), Box<dyn std::error::Error>> {

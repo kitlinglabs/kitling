@@ -9,8 +9,6 @@ use domain::{harness::HarnessId, resource::ResourceKind};
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
-/// Largest listing budget a spec may declare, in characters: far above any harness's session
-/// start listing, so a larger value can only be a typo.
 const MAX_LISTING_BUDGET_CHARS: u64 = 10_000_000;
 
 impl HarnessSpec {
@@ -22,10 +20,6 @@ impl HarnessSpec {
     }
 
     /// Validates internal references, path safety, and codec ids.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SpecError::Invalid`] describing the first violation.
     #[allow(clippy::too_many_lines)]
     pub fn validate(&self) -> Result<(), SpecError> {
         if HarnessId::parse(&self.id).is_err() {
@@ -42,6 +36,11 @@ impl HarnessSpec {
                 .is_none_or(|rest| rest.is_empty() || rest.contains(char::is_whitespace))
         {
             return Err(self.invalid("install_url must be an https address"));
+        }
+        if let Some(command) = &self.skill_command
+            && !command.contains(super::SKILL_COMMAND_SLUG)
+        {
+            return Err(self.invalid("skill_command must contain the Skill's {slug}"));
         }
         if self.skills_only && self.kinds != [ResourceKind::Skill] {
             return Err(self.invalid("a skills_only harness lists exactly kinds = [\"skill\"]"));
@@ -369,7 +368,6 @@ impl HarnessSpec {
     }
 }
 
-/// The placeholders the headless runner fills (`eval_runner::trial::harness_arguments`).
 const HEADLESS_PLACEHOLDERS: [&str; 7] = [
     "model",
     "effort",
@@ -379,17 +377,12 @@ const HEADLESS_PLACEHOLDERS: [&str; 7] = [
     "budget_usd",
     "max_turns",
 ];
-/// The placeholders a helper question fills (`eval_runner::helper::ClaudeHelper`).
 const HELPER_PLACEHOLDERS: [&str; 2] = ["model", "schema"];
 
 impl HeadlessSpec {
     /// Validates what a trial would act on: linked auth files stay inside the configuration
     /// root, arguments name only placeholders the runner fills, login phrases can match, and
     /// isolated and passed-through variables are real names.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SpecError::Invalid`] for spec `id` describing the first violation.
     pub fn validate(&self, id: &str) -> Result<(), SpecError> {
         let invalid = |message: String| SpecError::Invalid {
             id: id.to_owned(),
@@ -471,8 +464,6 @@ impl HeadlessSpec {
         Ok(())
     }
 
-    /// Checks the effort levels are effort words and the model catalog's command is fixed; the
-    /// message names the first that isn't.
     fn validate_models(&self) -> Result<(), String> {
         if let Some(level) = self
             .effort_levels
@@ -511,8 +502,6 @@ impl HeadlessSpec {
     }
 }
 
-/// Checks linked auth files stay inside the configuration root and auth variables are real
-/// names; the message names the first that doesn't.
 fn validate_auth(auth: &HeadlessAuth) -> Result<(), String> {
     match auth {
         HeadlessAuth::Inherit {} => Ok(()),
@@ -531,7 +520,6 @@ fn validate_auth(auth: &HeadlessAuth) -> Result<(), String> {
     }
 }
 
-/// An environment variable name: `[A-Z_][A-Z0-9_]*`.
 fn is_variable_name(name: &str) -> bool {
     let mut characters = name.chars();
     characters
@@ -542,7 +530,6 @@ fn is_variable_name(name: &str) -> bool {
         })
 }
 
-/// The `{name}` placeholders in `argument` ([`resolve::is_placeholder_name`]).
 fn placeholders(argument: &str) -> impl Iterator<Item = &str> {
     argument.split('{').skip(1).filter_map(|rest| {
         let (name, _) = rest.split_once('}')?;
@@ -550,7 +537,6 @@ fn placeholders(argument: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// A path or root-candidate rule a harness spec violated.
 #[derive(Debug, thiserror::Error)]
 enum PathRuleError {
     #[error("invalid environment variable name {0:?}")]
@@ -624,8 +610,6 @@ fn validate_relative(path: &str, allow_dot: bool) -> Result<(), PathRuleError> {
     Ok(())
 }
 
-/// Whether `id` can name a harness: a built-in one, or a user-defined spec's `custom:` id. Any
-/// other key (a typo such as `claud-code`) names nothing, and would silently match no harness.
 fn names_a_harness(id: HarnessId) -> bool {
     id.is_built_in() || HarnessId::user_defined(id.wire_value()).is_ok()
 }

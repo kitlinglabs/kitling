@@ -47,7 +47,6 @@ fn search_path() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
 }
 
-/// The `git` on `PATH`, or `None` with a skip message when there is none or it is too old.
 fn real_git(test: &str) -> Option<PathBuf> {
     let found = std::env::split_paths(&search_path())
         .map(|directory| directory.join("git"))
@@ -68,8 +67,6 @@ fn real_git(test: &str) -> Option<PathBuf> {
     Some(git)
 }
 
-/// A temp folder with an upstream work tree, a Library, a harness home with Cursor installed,
-/// and a host whose `git` fetches the stored URL from the work tree.
 struct Fixture {
     temp: TempDir,
     git: PathBuf,
@@ -89,8 +86,6 @@ impl Fixture {
         Self::build(test, policy, GitLimits::STANDARD)
     }
 
-    /// A fixture whose fetcher enforces `limits`, so a limit test needs a few files, not
-    /// thousands.
     fn with_limits(
         test: &str,
         limits: GitLimits,
@@ -154,12 +149,10 @@ impl Fixture {
         self.temp.path().join("library")
     }
 
-    /// Runs real git in the upstream work tree with no user or system configuration.
     fn upstream(&self, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
         self.upstream_with(&[], args)
     }
 
-    /// Runs `git` in the work tree with `env` set on top of the fixture's own.
     fn upstream_with(
         &self,
         env: &[(&str, &str)],
@@ -202,7 +195,6 @@ impl Fixture {
         Ok(())
     }
 
-    /// Commits the whole work tree and returns the commit id.
     fn commit(&self, message: &str) -> Result<String, Box<dyn std::error::Error>> {
         self.upstream(&["add", "-A"])?;
         self.upstream(&["commit", "--quiet", "--allow-empty", "-m", message])?;
@@ -222,9 +214,6 @@ fn no_cancel() -> AtomicBool {
     AtomicBool::new(false)
 }
 
-/// Every decision of every member answered: files named in `allow` allowed, the rest not. A
-/// member whose name is taken keeps the user's own, as Keep yours would (the user is asked;
-/// tests answer for them).
 fn answered(preview: &GitPreview, allow: &[&str]) -> Result<Vec<ReviewedMember>, String> {
     preview
         .preview
@@ -263,8 +252,6 @@ fn answered(preview: &GitPreview, allow: &[&str]) -> Result<Vec<ReviewedMember>,
         .collect()
 }
 
-/// Submits a mutation through the write FIFO as `actor` and drives the lanes, delivery
-/// included.
 fn mutate_as(
     fixture: &Fixture,
     mutation: LibraryMutation,
@@ -333,8 +320,6 @@ fn access(fixture: &Fixture) -> UpdateAccess<'_> {
     }
 }
 
-/// The lines See changes lists for the update waiting for `resource_id`, as `+`/`−` text, or
-/// `None` when no update waits.
 fn waiting_lines(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -412,7 +397,6 @@ fn resource(
     Ok(*detail)
 }
 
-/// The update with every flagged row answered "Use update" on its own, taking everything.
 fn taking_every_row(
     plan: &engine::upstream::UpstreamUpdatePlan,
 ) -> Vec<(ResourceId, domain::three_way::FileDecision)> {
@@ -435,8 +419,6 @@ fn taking_every_row(
         .collect()
 }
 
-/// Takes the offered update with every row at its default side (a both-sides row takes the
-/// update), the way Use the update sends it.
 fn take_update(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -462,7 +444,6 @@ fn authority(fixture: &Fixture) -> Result<(String, i64), Box<dyn std::error::Err
     authority_at(&fixture.library())
 }
 
-/// [`authority`] of the Library at `library`.
 fn authority_at(library: &Path) -> Result<(String, i64), Box<dyn std::error::Error>> {
     let connection = rusqlite_connection(library)?;
     Ok((
@@ -479,12 +460,8 @@ fn current(detail: &engine::read_models::ResourceDetail) -> &Resource {
     &detail.resource
 }
 
-// ---------------------------------------------------------------------------------------------
 // Add and pin
-// ---------------------------------------------------------------------------------------------
 
-/// Adding a source resolves its branch to a commit, previews every member folder, and installs
-/// exactly what was previewed: the pin is that commit and digest.
 #[test]
 fn add_previews_and_pins_the_commit_its_reference_resolved_to() -> TestResult {
     let Some(fixture) = Fixture::new("add_previews_and_pins_the_commit_its_reference_resolved_to")?
@@ -610,11 +587,8 @@ fn a_branch_moving_after_preview_installs_the_previewed_commit() -> TestResult {
     Ok(())
 }
 
-/// A fixture with the Resources an install added; `None` without git.
 type Installed = Option<(Fixture, Vec<ResourceId>)>;
 
-/// Adds a source whose skill holds a script and a permission field in one click, the
-/// permission allowed or not; returns the fixture and the new Resources.
 fn one_click_install(
     name: &str,
     allow_permissions: bool,
@@ -680,8 +654,6 @@ fn one_click_install(
     Ok(Some((fixture, resource_ids)))
 }
 
-/// One click with permissions not allowed: the script is delivered executable, the permission
-/// field is declined (so it does not wait) and left out of every harness.
 #[test]
 fn a_one_click_install_declines_permissions_without_leaving_them_waiting() -> TestResult {
     let Some((fixture, resource_ids)) = one_click_install(
@@ -705,8 +677,6 @@ fn a_one_click_install_declines_permissions_without_leaving_them_waiting() -> Te
     Ok(())
 }
 
-/// One click with permissions allowed: the permission field is delivered, nothing waits, and
-/// nothing is declined.
 #[test]
 fn a_one_click_install_allowing_permissions_delivers_them() -> TestResult {
     let Some((fixture, resource_ids)) = one_click_install(
@@ -730,9 +700,7 @@ fn a_one_click_install_allowing_permissions_delivers_them() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
-// Marketplaces (Phase 7)
-// ---------------------------------------------------------------------------------------------
+// Marketplaces
 
 const MARKET: &str = r#"{
   "name": "acme-plugins",
@@ -751,8 +719,6 @@ const PLUGIN_ROOT_SKILL: &str = "---\nname: tag-release\ndescription: Tags a rel
 Run `${CLAUDE_PLUGIN_ROOT}/scripts/tag.sh`.\n";
 const AGENT: &str = "---\nname: release-reviewer\ndescription: Reviews releases.\n---\nReview.\n";
 
-/// Writes the Claude Code marketplace fixture: one plugin with two skills (one naming its
-/// plugin folder), an agent, hooks, and an MCP server.
 fn write_market(fixture: &Fixture, version: &str, notes: &str) -> TestResult {
     fixture.write(
         ".claude-plugin/marketplace.json",
@@ -795,10 +761,6 @@ fn plugin(name: &str) -> Result<UpstreamName, Box<dyn std::error::Error>> {
     Ok(UpstreamName::parse(name)?)
 }
 
-/// A repository with a marketplace catalog is not added as a plain source: the app reads its
-/// catalog, and each plugin previews as one source whose skills and agent are members, with
-/// its hooks and MCP server Not imported and its `${CLAUDE_PLUGIN_ROOT}` skill marked lossy.
-/// A folder with no skill still holds nothing to add.
 #[test]
 fn a_marketplace_repository_is_browsed_and_a_plugin_installs_as_one_source() -> TestResult {
     let Some(fixture) =
@@ -891,8 +853,6 @@ fn a_marketplace_repository_is_browsed_and_a_plugin_installs_as_one_source() -> 
     Ok(())
 }
 
-/// A marketplace repository over the bundle limits as a whole is still found by its catalog,
-/// not refused as too large.
 #[test]
 fn a_marketplace_over_the_bundle_limits_is_still_found() -> TestResult {
     let limits = small_bundle_limits();
@@ -922,8 +882,6 @@ fn a_marketplace_over_the_bundle_limits_is_still_found() -> TestResult {
     Ok(())
 }
 
-/// Bundle limits small enough that a test goes over them with a few dozen files, and large
-/// enough for every plugin the fixtures write.
 fn small_bundle_limits() -> GitLimits {
     GitLimits {
         bundle: harnesses::bundle_entries::BundleLimits {
@@ -934,7 +892,6 @@ fn small_bundle_limits() -> GitLimits {
     }
 }
 
-/// A Codex marketplace lives in `.agents/plugins/`, and its plugins carry a Codex manifest.
 #[test]
 fn a_codex_marketplace_is_read_from_its_own_folder() -> TestResult {
     let Some(fixture) = Fixture::new("a_codex_marketplace_is_read_from_its_own_folder")? else {
@@ -983,9 +940,6 @@ fn a_codex_marketplace_is_read_from_its_own_folder() -> TestResult {
     Ok(())
 }
 
-/// An npm plugin is Not imported, and a plugin whose source breaks the source rules is refused,
-/// both before anything is fetched; a plugin in another repository is shown as that host and
-/// owner/repository and fetched from there.
 #[test]
 fn plugin_sources_elsewhere_are_shown_as_their_host_or_not_imported() -> TestResult {
     let Some(fixture) =
@@ -1061,8 +1015,6 @@ fn plugin_sources_elsewhere_are_shown_as_their_host_or_not_imported() -> TestRes
     Ok(())
 }
 
-/// A catalog over 1 MB is refused before it is parsed; a catalog naming itself after a known
-/// marketplace from another repository is flagged.
 #[test]
 fn an_oversized_or_lookalike_catalog_is_refused_or_flagged() -> TestResult {
     let Some(fixture) = Fixture::new("an_oversized_or_lookalike_catalog_is_refused_or_flagged")?
@@ -1101,9 +1053,6 @@ fn an_oversized_or_lookalike_catalog_is_refused_or_flagged() -> TestResult {
     Ok(())
 }
 
-/// A plugin's version bump that changes two skills is offered once and reviewed as one plugin;
-/// taking it updates both. The version is display only: a bump that changes no member offers
-/// nothing.
 #[test]
 fn a_plugin_version_bump_is_one_grouped_review() -> TestResult {
     let Some(fixture) = Fixture::new("a_plugin_version_bump_is_one_grouped_review")? else {
@@ -1173,7 +1122,6 @@ fn status_pin(
     Ok(status(fixture, source_id)?.source.pin)
 }
 
-/// A git repository beside the fixture's upstream, holding `files` in one commit.
 fn side_repository(
     fixture: &Fixture,
     name: &str,
@@ -1209,7 +1157,6 @@ fn side_repository(
     Ok(root)
 }
 
-/// Installs the fixture marketplace's `release-tools` plugin.
 fn install_release_tools(
     fixture: &Fixture,
 ) -> Result<(UpstreamSourceId, GitPreview), Box<dyn std::error::Error>> {
@@ -1250,8 +1197,6 @@ fn a_plugin_in_the_catalog_repository_is_pinned_to_the_catalogs_commit() -> Test
     Ok(())
 }
 
-/// A fixture `git` on a fresh [`GitSources`] over the fixture's cache, as after a restart, with
-/// the stored URL served from where the work tree was (so the cache entry is the same one).
 fn restarted_sources(fixture: &Fixture) -> Result<GitSources, Box<dyn std::error::Error>> {
     let fetcher = Git::for_tests(
         vec![
@@ -1270,11 +1215,6 @@ fn restarted_sources(fixture: &Fixture) -> Result<GitSources, Box<dyn std::error
     Ok(sources)
 }
 
-/// After a restart with no network, a followed marketplace's catalog is read from the git cache
-/// alone, at the commit its folder plugin is pinned to, with its other plugins listed. A commit
-/// the cache lacks is an error even when the remote has it, so nothing is ever fetched; a
-/// plugin from another repository (whose catalog commit is not known offline) and any other
-/// source kind are unsupported.
 #[test]
 fn a_followed_marketplace_catalog_is_read_offline_from_the_cache() -> TestResult {
     let Some(fixture) =
@@ -1364,9 +1304,6 @@ fn a_followed_marketplace_catalog_is_read_offline_from_the_cache() -> TestResult
     Ok(())
 }
 
-/// A catalog moving an installed plugin to another repository or host fetches nothing from
-/// there: the check records the move with the new identity, offers no update, and the plugin
-/// shows as Unavailable until it is installed again from Discover.
 #[test]
 fn a_catalog_moving_a_plugin_to_another_repository_records_the_move() -> TestResult {
     let Some(fixture) =
@@ -1410,7 +1347,6 @@ fn a_catalog_moving_a_plugin_to_another_repository_records_the_move() -> TestRes
     Ok(())
 }
 
-/// The plugin's own files changed upstream (a v2 of the notes skill).
 fn write_market_plugin_v2(fixture: &Fixture) -> TestResult {
     fixture.write(
         "plugins/release-tools/skills/notes/SKILL.md",
@@ -1419,8 +1355,6 @@ fn write_market_plugin_v2(fixture: &Fixture) -> TestResult {
     )
 }
 
-/// A catalog moving a plugin to another folder of the same repository is an ordinary update:
-/// offered, reviewed from the new folder, and taking it follows the plugin there.
 #[test]
 fn a_catalog_moving_a_plugin_within_its_repository_is_an_ordinary_update() -> TestResult {
     let Some(fixture) =
@@ -1454,8 +1388,6 @@ fn a_catalog_moving_a_plugin_within_its_repository_is_an_ordinary_update() -> Te
     Ok(())
 }
 
-/// A plugin Claude Code also installed is checked at the marketplace's newest commit: what the
-/// harness recorded no longer steers Kitling's updates.
 #[test]
 fn a_plugin_a_harness_installed_is_checked_at_the_newest_commit() -> TestResult {
     let Some(fixture) =
@@ -1482,8 +1414,6 @@ fn a_plugin_a_harness_installed_is_checked_at_the_newest_commit() -> TestResult 
     Ok(())
 }
 
-/// Claude Code installed the fixture's `release-tools` at `commit`, with v2 of its notes skill,
-/// and the plugins were observed.
 fn claude_installed(fixture: &Fixture, commit: &str) -> TestResult {
     let home = fixture.temp.path().join("home");
     let cache = home.join(".claude/plugins/cache/acme-plugins/release-tools/2.0.0");
@@ -1514,8 +1444,6 @@ fn claude_installed(fixture: &Fixture, commit: &str) -> TestResult {
     Ok(())
 }
 
-/// A plugin Claude Code already has moves into Kitling at the marketplace's newest commit,
-/// the version its Install sheet shows, not the older one Claude Code recorded.
 #[test]
 fn a_plugin_a_harness_has_is_installed_at_the_newest_commit() -> TestResult {
     let Some(fixture) = Fixture::new("a_plugin_a_harness_has_is_installed_at_the_newest_commit")?
@@ -1542,8 +1470,6 @@ fn a_plugin_a_harness_has_is_installed_at_the_newest_commit() -> TestResult {
     Ok(())
 }
 
-/// An update found before the catalog became unreadable is still reviewed from where the
-/// plugin was, not refused for the catalog.
 #[test]
 fn an_update_is_read_from_the_stored_location_when_the_catalog_fails() -> TestResult {
     let Some(fixture) =
@@ -1586,9 +1512,6 @@ fn an_update_is_read_from_the_stored_location_when_the_catalog_fails() -> TestRe
     Ok(())
 }
 
-/// A plugin in a repository that shares the catalog's host and owner is fetched with the
-/// user's credentials (their git configuration applies); any other host or owner is fetched
-/// anonymously, even by the app.
 #[test]
 fn a_plugin_gets_credentials_only_from_the_catalogs_own_host_and_owner() -> TestResult {
     let Some(fixture) =
@@ -1674,9 +1597,6 @@ fn a_plugin_gets_credentials_only_from_the_catalogs_own_host_and_owner() -> Test
     Ok(())
 }
 
-/// A marketplace read anonymously (one discovery found) keeps that: every plugin reached from
-/// it is fetched anonymously, even one sharing the catalog's host and owner and previewed by
-/// the app with the user's authority.
 #[test]
 fn a_plugin_of_a_discovered_marketplace_is_fetched_anonymously() -> TestResult {
     let Some(fixture) =
@@ -1747,8 +1667,6 @@ fn a_plugin_of_a_discovered_marketplace_is_fetched_anonymously() -> TestResult {
     Ok(())
 }
 
-/// A plugin command reaches Claude Code as a skill, so its `hooks` is a permission the install
-/// asks about, like a skill's.
 #[test]
 fn a_plugin_commands_hooks_are_a_permission_to_decide() -> TestResult {
     let Some(fixture) = Fixture::new("a_plugin_commands_hooks_are_a_permission_to_decide")? else {
@@ -1791,9 +1709,7 @@ fn a_plugin_commands_hooks_are_a_permission_to_decide() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Update checks, keep and take
-// ---------------------------------------------------------------------------------------------
 
 /// A new commit with a different digest is offered, never applied; skipping it stops the
 /// offer until the source changes again; taking it moves the pin and the Library copy.
@@ -1892,8 +1808,6 @@ fn an_update_is_offered_then_skipped_or_taken() -> TestResult {
     Ok(())
 }
 
-/// A local edit and an upstream edit to different files merge per file: each side keeps its
-/// change, recorded as a merge.
 #[test]
 fn a_local_edit_and_an_upstream_edit_merge_per_file() -> TestResult {
     let Some(fixture) = Fixture::new("a_local_edit_and_an_upstream_edit_merge_per_file")? else {
@@ -1944,13 +1858,8 @@ fn a_local_edit_and_an_upstream_edit_merge_per_file() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Lifecycle
-// ---------------------------------------------------------------------------------------------
 
-/// The source folder removed upstream shows Folder moved (Unavailable); nothing is deleted and
-/// the pinned commit keeps working from the cache. Change source folder then fixes the rename
-/// with an ordinary update.
 #[test]
 fn a_removed_folder_is_unavailable_until_the_source_folder_changes() -> TestResult {
     let Some(fixture) =
@@ -2019,8 +1928,6 @@ fn a_removed_folder_is_unavailable_until_the_source_folder_changes() -> TestResu
     Ok(())
 }
 
-/// A force-pushed branch keeps the old pin: the rewritten commit is only offered, and the
-/// pinned commit is still read from the cache.
 #[test]
 fn a_force_pushed_branch_keeps_the_old_pin() -> TestResult {
     let Some(fixture) = Fixture::new("a_force_pushed_branch_keeps_the_old_pin")? else {
@@ -2134,12 +2041,8 @@ fn an_unreachable_check_changes_nothing_but_its_check_row() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Trust
-// ---------------------------------------------------------------------------------------------
 
-/// An update that changes a script applies on its own and delivers the new bytes executable:
-/// nothing waits, and nothing is told about it.
 #[test]
 fn an_update_changing_a_script_delivers_it_executable_and_nothing_waits() -> TestResult {
     let Some(fixture) =
@@ -2280,7 +2183,7 @@ fn an_agent_install_under_allow_is_refused() -> TestResult {
     );
     assert!(previewed.ok, "{previewed:?}");
     let admitted = crate::host::admit(
-        crate::upstream_access::SourceOperation::Install.access(),
+        crate::host::Access::Trust,
         &Actor::agent("codex")?,
         AgentWritePolicy::On,
     );
@@ -2311,9 +2214,7 @@ fn an_agent_install_under_allow_is_refused() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Opening, daily checks, notifications, and collection
-// ---------------------------------------------------------------------------------------------
 
 /// Opening a Library and serving requests that do not fetch never looks for `git`: a fake
 /// `git` on an isolated `PATH` that would leave a marker never runs.
@@ -2366,8 +2267,6 @@ fn opening_a_library_starts_no_git_process() -> TestResult {
     Ok(())
 }
 
-/// Automatic checks are at most daily per source, and a source with an offered update is
-/// notified about at most once a day.
 #[test]
 fn checks_and_notifications_are_at_most_daily_per_source() -> TestResult {
     let Some(fixture) = Fixture::new("checks_and_notifications_are_at_most_daily_per_source")?
@@ -2435,8 +2334,6 @@ fn checks_and_notifications_are_at_most_daily_per_source() -> TestResult {
     Ok(())
 }
 
-/// Collection keeps a repository any Library on this machine references and removes the rest;
-/// a Library folder that no longer exists stops counting.
 #[test]
 fn collection_keeps_what_any_library_references() -> TestResult {
     let Some(fixture) = Fixture::new("collection_keeps_what_any_library_references")? else {
@@ -2482,9 +2379,6 @@ fn collection_keeps_what_any_library_references() -> TestResult {
     Ok(())
 }
 
-/// A check whose `git` prints hostile stderr (ANSI, a bidirectional override, a URL with a
-/// token) records a typed, sanitised error: neither the check row, the ledger, nor a protocol
-/// (MCP) response carries any of it.
 #[test]
 #[allow(clippy::too_many_lines)] // One source installed, then every place the error could reach.
 fn hostile_stderr_never_reaches_the_check_row_ledger_or_responses() -> TestResult {
@@ -2618,13 +2512,8 @@ fn hostile_stderr_never_reaches_the_check_row_ledger_or_responses() -> TestResul
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Fix round 1
-// ---------------------------------------------------------------------------------------------
 
-/// A skill folder carrying a folder git would take for a repository (the reviewer's exploit:
-/// `HEAD`, a `config` with `core.fsmonitor`, `objects/`, `refs/heads/main`) is refused at
-/// preview; a normal skill beside it in another source passes.
 #[test]
 fn a_repository_shaped_folder_is_refused_at_preview() -> TestResult {
     let Some(fixture) = Fixture::new("a_repository_shaped_folder_is_refused_at_preview")? else {
@@ -2680,8 +2569,6 @@ fn a_repository_shaped_folder_is_refused_at_preview() -> TestResult {
     Ok(())
 }
 
-/// A commit that changes only files outside every member (a README at the root, a new folder
-/// with no skill) offers nothing and notifies nobody.
 #[test]
 fn a_change_outside_every_member_offers_nothing() -> TestResult {
     let Some(fixture) = Fixture::new("a_change_outside_every_member_offers_nothing")? else {
@@ -2713,8 +2600,6 @@ fn a_change_outside_every_member_offers_nothing() -> TestResult {
     Ok(())
 }
 
-/// An update is offered only to the members whose files it changes; when the user stops
-/// updates on the only changed member, nothing is offered any more.
 #[test]
 fn an_update_is_offered_only_to_the_members_it_changes() -> TestResult {
     let Some(fixture) = Fixture::new("an_update_is_offered_only_to_the_members_it_changes")? else {
@@ -2769,8 +2654,6 @@ fn an_update_is_offered_only_to_the_members_it_changes() -> TestResult {
     Ok(())
 }
 
-/// Change source folder lists folders by name alone, so a repository far over the bundle
-/// limits still lists.
 #[test]
 fn folder_candidates_list_a_repository_over_the_bundle_limits() -> TestResult {
     let limits = small_bundle_limits();
@@ -3001,12 +2884,8 @@ fn a_preview_is_a_rate_limited_write() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
-// Fix round 1 (Phase 6)
-// ---------------------------------------------------------------------------------------------
+// Fix round 1
 
-/// A Library in `temp` whose host fetches with a fake `git` running `body` for every command
-/// but `--version`, under `policy`.
 fn fake_host(
     temp: &Path,
     body: &str,
@@ -3044,7 +2923,6 @@ fn fake_host(
     Ok((Arc::new(host), sources))
 }
 
-/// Installs a one-skill source of `url` from an in-memory snapshot, as an earlier fetch would.
 fn install_snapshot(
     runtime: &LibraryRuntime,
     url: &str,
@@ -3110,11 +2988,6 @@ fn preview_request(url: &str) -> RequestEnvelope {
     })
 }
 
-/// A preview from the command line or an agent runs `git` with none of the user's authority
-/// (their git configuration unread, credential helpers and extra headers reset, no ssh key or
-/// agent), refuses private and shared address literals before `git` runs, and answers every
-/// failed fetch with one error kind and no server text. The app's own preview keeps the user's
-/// credentials and its typed error.
 #[test]
 #[allow(clippy::too_many_lines)] // Three actors, each fetch checked against the command it ran.
 fn a_non_app_preview_is_anonymous_and_says_one_thing_on_failure() -> TestResult {
@@ -3204,8 +3077,6 @@ fn a_non_app_preview_is_anonymous_and_says_one_thing_on_failure() -> TestResult 
     Ok(())
 }
 
-/// Process shutdown (the socket host's interrupt) cancels a preview in flight: the request
-/// answers at once and the `git` process is killed, not left running until its timeout.
 #[test]
 fn interrupting_the_host_stops_a_fetch_and_kills_git() -> TestResult {
     use crate::ipc::Handler as _;
@@ -3257,9 +3128,6 @@ fn interrupting_the_host_stops_a_fetch_and_kills_git() -> TestResult {
     Ok(())
 }
 
-/// A check that was started before Change source folder and lands after it is dropped: the
-/// moved source shows no check from the old folder. A check of the source as it stands now is
-/// recorded.
 #[test]
 fn a_check_that_lands_after_change_source_folder_is_dropped() -> TestResult {
     let Some(fixture) = Fixture::new("a_check_that_lands_after_change_source_folder_is_dropped")?
@@ -3310,8 +3178,6 @@ fn a_check_that_lands_after_change_source_folder_is_dropped() -> TestResult {
     Ok(())
 }
 
-/// A source another Library on this machine just installed survives this Library's collection:
-/// the install rewrote the other Library's references before any collection ran there.
 #[test]
 fn a_source_just_installed_by_another_library_survives_collection() -> TestResult {
     let Some(fixture) =
@@ -3376,8 +3242,6 @@ fn a_source_just_installed_by_another_library_survives_collection() -> TestResul
     Ok(())
 }
 
-/// Over ssh a server's text is not marked as remote, so a failed check stores and returns only
-/// its kind; over https the typed, sanitised excerpt is kept.
 #[test]
 fn an_ssh_check_failure_keeps_only_its_kind() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -3414,8 +3278,6 @@ fn an_ssh_check_failure_keeps_only_its_kind() -> TestResult {
     Ok(())
 }
 
-/// A fetch that ran past its time limit is its own kind ("Took over a minute" in the app), and
-/// an update check that timed out says nothing about the source, so it is tried again soon.
 #[test]
 fn a_timeout_is_its_own_kind_and_retried_soon() -> TestResult {
     let error = SourceError::Git(GitError::Timeout(std::time::Duration::from_secs(60)));
@@ -3428,8 +3290,6 @@ fn a_timeout_is_its_own_kind_and_retried_soon() -> TestResult {
     Ok(())
 }
 
-/// A source removed while a pass is checking every source is skipped (its check is dropped),
-/// and the rest of the pass still runs.
 #[test]
 fn a_source_removed_during_a_pass_does_not_stop_the_rest() -> TestResult {
     let Some(fixture) = Fixture::new("a_source_removed_during_a_pass_does_not_stop_the_rest")?
@@ -3563,11 +3423,8 @@ fn status_count(fixture: &Fixture) -> Result<usize, Box<dyn std::error::Error>> 
     Ok(source_statuses(fixture.runtime())?.len())
 }
 
-// ---------------------------------------------------------------------------------------------
 // Automatic updates
-// ---------------------------------------------------------------------------------------------
 
-/// Each source an update applied to, with whether it left something waiting.
 fn applied(outcomes: &[(UpstreamSourceId, UpdateOutcome)]) -> Vec<(UpstreamSourceId, bool)> {
     outcomes
         .iter()
@@ -3580,7 +3437,6 @@ fn applied(outcomes: &[(UpstreamSourceId, UpdateOutcome)]) -> Vec<(UpstreamSourc
         .collect()
 }
 
-/// Applies every offered update as the daily pass does with Update automatically on.
 fn apply(
     fixture: &Fixture,
 ) -> Result<Vec<(UpstreamSourceId, UpdateOutcome)>, Box<dyn std::error::Error>> {
@@ -3592,7 +3448,6 @@ fn apply(
     )?)
 }
 
-/// Installs the work tree as it stands, allowing the permissions of the files in `allow`.
 fn install_work_tree(
     fixture: &Fixture,
     allow: &[&str],
@@ -3607,7 +3462,6 @@ fn install_work_tree(
     install(fixture, &preview, allow)
 }
 
-/// Saves `content` as the user's own edit of `resource_id` in the editor.
 fn edit(fixture: &Fixture, resource_id: &ResourceId, content: &str) -> TestResult {
     let detail = resource(fixture, resource_id)?;
     mutate(
@@ -3627,9 +3481,6 @@ fn edit(fixture: &Fixture, resource_id: &ResourceId, content: &str) -> TestResul
     Ok(())
 }
 
-/// A clean update applies with no action: the Library copy, the delivered file, and the pin
-/// move, and nothing is told about it. Before it applies (Update automatically off) it is
-/// offered and told about as "Update available".
 #[test]
 fn a_clean_update_applies_with_no_action() -> TestResult {
     let Some(fixture) = Fixture::new("a_clean_update_applies_with_no_action")? else {
@@ -3723,8 +3574,6 @@ fn an_applied_update_leaves_a_changed_approved_field_waiting_and_delivers_the_ch
     Ok(())
 }
 
-/// A changed `allowed-tools` the user had declined stays declined at the new digest: the
-/// update applies with nothing waiting, and nobody is told about it.
 #[test]
 fn an_applied_update_keeps_a_declined_field_declined_and_tells_nothing() -> TestResult {
     let Some(fixture) =
@@ -3768,9 +3617,6 @@ fn an_applied_update_keeps_a_declined_field_declined_and_tells_nothing() -> Test
     Ok(())
 }
 
-/// A member with the user's edits keeps its copy and waits for nothing: the update applies to
-/// the rest of the source, the pin moves, nobody is asked, and the member shows the update it
-/// did not take. Using it later takes the update.
 #[test]
 #[expect(clippy::too_many_lines, reason = "one scenario, read top to bottom")]
 fn an_edited_member_keeps_its_copy_and_the_rest_applies() -> TestResult {
@@ -3879,9 +3725,6 @@ fn an_edited_member_keeps_its_copy_and_the_rest_applies() -> TestResult {
     Ok(())
 }
 
-/// An automatic update is bound to the pin it was read against: a second resolve read from the
-/// same status is refused once the first moved the pin, and a check landing late (read before
-/// the pin moved) is dropped, so nothing applies twice.
 #[test]
 fn an_update_never_applies_twice() -> TestResult {
     let Some(fixture) = Fixture::new("an_update_never_applies_twice")? else {
@@ -3941,8 +3784,6 @@ fn an_update_never_applies_twice() -> TestResult {
     Ok(())
 }
 
-/// The automatic resolve is the app's alone: the same resolve from the command line or an
-/// agent is refused, whatever the agent write setting, and nothing moves.
 #[test]
 fn only_the_app_applies_an_update() -> TestResult {
     let Some(fixture) =
@@ -3983,9 +3824,7 @@ fn only_the_app_applies_an_update() -> TestResult {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
 // New members: Add and Skip
-// ---------------------------------------------------------------------------------------------
 
 /// A skill added upstream is offered as an update of its own, which Update automatically never
 /// applies; Add takes the update that brought it and installs it into the same source, and a
@@ -4162,9 +4001,6 @@ fn an_imported_source_offers_only_skills_added_after_its_pin() -> TestResult {
     Ok(())
 }
 
-/// `owner/repo@skill` narrows the repository to one skill: the folder named like it (any case,
-/// the shallowest when several are, within the source's folder when it has one), or else the
-/// folder whose `SKILL.md` declares the name; no skill of that name refuses.
 #[test]
 fn a_short_form_skill_resolves_to_its_folder() -> TestResult {
     let Some(fixture) = Fixture::new("a_short_form_skill_resolves_to_its_folder")? else {
@@ -4269,7 +4105,6 @@ fn a_preview_reads_the_library_once_without_the_writer_gate() -> TestResult {
     Ok(())
 }
 
-/// How many of `folders` are a marketplace catalog folder: one catalog read each.
 fn catalog_reads(folders: &[String]) -> usize {
     folders
         .iter()
@@ -4277,8 +4112,6 @@ fn catalog_reads(folders: &[String]) -> usize {
         .count()
 }
 
-/// One pass of checks reads each marketplace's catalog once, however many of its plugins the
-/// Library follows: two plugins of one marketplace cost one catalog read and one fetch each.
 #[test]
 fn a_check_pass_reads_each_marketplace_catalog_once() -> TestResult {
     let Some(fixture) = Fixture::new("a_check_pass_reads_each_marketplace_catalog_once")? else {
@@ -4338,8 +4171,6 @@ fn a_check_pass_reads_each_marketplace_catalog_once() -> TestResult {
     Ok(())
 }
 
-/// Claude Code installed `release-tools` from the fixture marketplace and enabled it, recording
-/// no commit and no clone of the marketplace, and the plugins were observed.
 fn claude_installed_without_commit(fixture: &Fixture) -> TestResult {
     let home = fixture.temp.path().join("home");
     let cache = home.join(".claude/plugins/cache/acme-plugins/release-tools/1.0.0");
@@ -4370,7 +4201,6 @@ fn claude_installed_without_commit(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
-/// Brings in, as a check pass does, the plugins only a check can bring in.
 fn adopt_awaiting(fixture: &Fixture) -> Result<usize, Box<dyn std::error::Error>> {
     let cancel = no_cancel();
     let adopted = harness_plugins::adopt_awaiting_plugins(
@@ -4384,10 +4214,6 @@ fn adopt_awaiting(fixture: &Fixture) -> Result<usize, Box<dyn std::error::Error>
     Ok(adopted)
 }
 
-/// A git plugin whose harness records no commit is not brought in from the harness's files:
-/// a check pass brings it in from its marketplace instead, at the marketplace's commit, with
-/// its marketplace not followed, counted as checked, and recorded for its harness so a second
-/// pass brings in nothing.
 #[test]
 fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> TestResult {
     let Some(fixture) =

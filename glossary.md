@@ -31,7 +31,8 @@ The naming contract for Rust types, documentation, and product copy. How the pie
 
 ## Harnesses and delivery
 
-- **Harness**: a supported app or CLI that runs an AI agent, called an "AI harness" in the UI (never "AI tool": a tool is something an agent calls), described by a **Harness spec**: built-in (Claude Code, Codex, Cursor, OpenCode, DeepSeek, Pi) or user-defined with a `custom:` id.
+- **Harness**: a supported app or CLI that runs an AI agent, called an "AI harness" in the UI (never "AI tool": a tool is something an agent calls), described by a **Harness spec**: built-in (Claude Code, Codex, Cursor, OpenCode, DeepSeek, Pi, and the skills-only Gemini CLI, GitHub Copilot, Cline, Kiro, Amp) or user-defined with a `custom:` id.
+- **Skills-only Harness**: one that gets only Skills (`skills_only = true` in its spec), shown as "Skills only"; never turned on by detection alone.
 - **Detected / Enabled / Active Harness**: detected means its configuration root is observed on this device; enabled means selected by the detected default or an explicit device preference, which survives temporary loss of detection; active means both, and gates discovery, usage observation, and delivery.
 - **Scope**: `user` (the Harness configuration root) or `project` (a Project folder).
 - **Target**: one Harness plus Scope, Project, and install roots: the destination for delivery.

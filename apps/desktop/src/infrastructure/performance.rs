@@ -22,7 +22,6 @@ use desktop_app::diagnostics::{Diagnostics, Milestone};
 static NEXT_EVENT_ID: AtomicU64 = AtomicU64::new(1);
 static PROCESS_STARTED: OnceLock<Instant> = OnceLock::new();
 static LEDGER: OnceLock<Mutex<Option<Ledger>>> = OnceLock::new();
-/// Whether `LEDGER` holds an open ledger, so milestones skip its lock when capture is off.
 static LEDGER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 const LEDGER_SCHEMA_VERSION: u32 = 1;
@@ -64,7 +63,6 @@ struct LedgerEvent {
     name: String,
     phase: &'static str,
     elapsed_ns: u64,
-    /// The process's resident memory, on the `resident_memory` sample only.
     #[serde(skip_serializing_if = "Option::is_none")]
     resident_bytes: Option<u64>,
 }
@@ -176,7 +174,6 @@ fn sample_resident_memory() {
     }
 }
 
-/// This process's resident set size, from `ps` (which reports kibibytes).
 fn resident_bytes() -> Option<u64> {
     let output = std::process::Command::new("/bin/ps")
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
@@ -192,7 +189,6 @@ fn parse_resident_kibibytes(text: &str) -> Option<u64> {
     text.trim().parse::<u64>().ok()?.checked_mul(1024)
 }
 
-/// The ledger and log name of `milestone`.
 const fn milestone_name(milestone: Milestone) -> &'static str {
     use Milestone as M;
     match milestone {
@@ -246,8 +242,6 @@ const fn milestone_name(milestone: Milestone) -> &'static str {
     }
 }
 
-/// The production [`Diagnostics`]: a `tracing` debug line per milestone and, when
-/// [`initialize`] opened one, the performance ledger.
 pub struct PerformanceDiagnostics;
 
 impl Diagnostics for PerformanceDiagnostics {

@@ -11,16 +11,12 @@ use crate::commands::CommandResult;
 use crate::ids::{Generation, OperationId};
 use crate::target_application::TargetApplicationError;
 
-/// Why a command could not be admitted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AdmissionError {
-    /// The coordinator was closed for shutdown.
     #[error("library is closed")]
     Closed,
-    /// The library is already using its bounded job budget.
     #[error("library job admission is full at {limit} jobs")]
     AtCapacity { limit: usize },
-    /// The caller submitted work based on an old read model.
     #[error(
         "command generation {} is stale; current generation is {}",
         expected.get(),
@@ -32,42 +28,32 @@ pub enum AdmissionError {
     },
 }
 
-/// Errors caused by a poisoned coordinator lock.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CoordinatorStateError {
-    /// A coordinator lock was poisoned by a panic in another thread.
     #[error("library coordinator state is unavailable")]
     Poisoned,
 }
 
-/// Errors returned while executing a command.
 #[derive(Debug, thiserror::Error)]
 pub enum CoordinatorError<E> {
-    /// The command could not enter the bounded coordinator.
     #[error(transparent)]
     Admission(#[from] AdmissionError),
-    /// A coordinator lock was poisoned.
     #[error("library coordinator state is unavailable")]
     Poisoned,
-    /// An earlier command panicked inside this lane's backend, which is no longer used.
     #[error(
         "operation {} found its library backend unusable after an earlier panic",
         operation_id.get()
     )]
     BackendPoisoned { operation_id: OperationId },
-    /// An admitted operation was unexpectedly missing from the operation ledger.
     #[error("operation {} disappeared from the ledger", operation_id.get())]
     OperationStateLost { operation_id: OperationId },
-    /// The command's own input is out of bounds, before the backend ran it.
     #[error("operation {} was refused: {reason}", operation_id.get())]
     InvalidCommand {
         operation_id: OperationId,
         reason: String,
     },
-    /// A backend returned a result variant that does not match the submitted command.
     #[error("operation {} returned an unexpected backend result", operation_id.get())]
     UnexpectedBackendResult { operation_id: OperationId },
-    /// The backend failed after the operation was admitted.
     #[error("operation {} failed in the library backend: {source}", operation_id.get())]
     Backend {
         operation_id: OperationId,
@@ -82,13 +68,10 @@ pub enum CoordinatorError<E> {
 /// `Clone` so it can cross channels and be retained by caches.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RequestError {
-    /// A newer request for the same key replaced this one before it ran.
     #[error("request superseded by a newer request")]
     Superseded,
-    /// The work was cancelled, or its responder was dropped without answering.
     #[error("request cancelled before it completed")]
     Cancelled,
-    /// The library changed after the caller observed it; the caller should refresh and retry.
     #[error("request is stale: {reason}")]
     Stale { reason: String },
     /// The caller supplied an identity or input the library cannot act on.
@@ -97,14 +80,10 @@ pub enum RequestError {
     /// The bounded per-library runtime cannot accept more work right now.
     #[error("library is busy: {reason}")]
     Busy { reason: String },
-    /// Persistence or a Harness Adapter failed while serving the request.
     #[error("library storage failed: {detail}")]
     Storage { detail: String },
-    /// The engine or an Adapter violated its typed contract.
     #[error("library request failed unexpectedly: {detail}")]
     Unexpected { detail: String },
-    /// The lane's Adapter panicked again after it was reopened, so this Library takes no more
-    /// work on it until it reopens.
     #[error("library backend is unusable after repeated internal errors")]
     Unusable,
 }
@@ -140,8 +119,6 @@ impl RequestError {
         }
     }
 
-    /// Classifies an Adapter error by the first typed engine or restore error in its source
-    /// chain.
     #[must_use]
     pub fn from_backend(error: &(dyn Error + 'static)) -> Self {
         let mut cursor: Option<&(dyn Error + 'static)> = Some(error);
@@ -166,6 +143,17 @@ impl RequestError {
                     TargetApplicationError::Invalid { reason } => {
                         return Self::Invalid {
                             reason: reason.clone(),
+                        };
+                    }
+                    TargetApplicationError::ProvidedByPlugin { .. }
+                    | TargetApplicationError::ProjectInstructionExists { .. } => {
+                        return Self::Invalid {
+                            reason: target.to_string(),
+                        };
+                    }
+                    TargetApplicationError::AwaitingPluginCheck { .. } => {
+                        return Self::Busy {
+                            reason: target.to_string(),
                         };
                     }
                     _ => {}
@@ -202,37 +190,27 @@ impl From<CoordinatorStateError> for RequestError {
 pub enum FailureClass {
     /// The caller supplied an identity or input the library cannot act on.
     Invalid,
-    /// A referenced identity does not exist.
     NotFound,
     /// An optimistic precondition or generation no longer matches durable state.
     Conflict,
     /// A conflict because the Resource changed since the caller reviewed it (its head or
     /// authored state moved past the caller's precondition).
     StaleResource,
-    /// Another Resource of the same kind already has the name: a conflict that names the
-    /// Resource holding it, so a caller can use that one instead.
     NameTaken(Box<domain::resource::ResourceNameTaken>),
     /// The library or its bounded runtime cannot accept the work right now.
     Busy,
-    /// A committed effect needs explicit recovery review before further writes.
     RecoveryRequired {
         /// Durable ledger identity of the operation awaiting review, when known.
         operation_id: Option<String>,
     },
-    /// Persistence or a Harness Adapter failed.
     Storage,
-    /// The engine or an Adapter violated its typed contract.
     Unexpected,
 }
 
 /// Implemented by Adapter errors so transports can classify failures without downcasting.
 pub trait ClassifyFailure {
-    /// Returns the stable class of this failure.
     fn failure_class(&self) -> FailureClass;
 
-    /// The sentence to show a person when this failure is a refusal written for them, such as a
-    /// Project that keeps its own instruction file. `None` keeps the full error chain, which
-    /// storage and unexpected failures need for debugging.
     fn refusal(&self) -> Option<String> {
         None
     }
@@ -252,7 +230,6 @@ impl<E: ClassifyFailure + std::fmt::Display> CoordinatorError<E> {
 }
 
 impl FailureClass {
-    /// Classifies a coordinator failure, deferring backend failures to the Adapter.
     #[must_use]
     pub fn from_coordinator<E: ClassifyFailure>(error: &CoordinatorError<E>) -> Self {
         match error {
@@ -269,7 +246,6 @@ impl FailureClass {
         }
     }
 
-    /// Classifies a one-shot request failure.
     #[must_use]
     pub const fn from_request(error: &RequestError) -> Self {
         match error {
@@ -287,10 +263,6 @@ impl FailureClass {
 /// `Stale` results become [`RequestError::Stale`], `Cancelled` results become
 /// [`RequestError::Cancelled`], and a result from the wrong family (`extract` returns `None`)
 /// becomes [`RequestError::Unexpected`].
-///
-/// # Errors
-///
-/// Returns the classified failure when the command did not produce the expected value.
 pub fn command_value<T, E>(
     result: Result<CommandResult, CoordinatorError<E>>,
     extract: impl FnOnce(CommandResult) -> Option<T>,

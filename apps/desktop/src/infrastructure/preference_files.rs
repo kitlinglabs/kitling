@@ -9,7 +9,6 @@ use runtime::preferences::{
 use crate::infrastructure::{appearance_preferences, setup_preference};
 use desktop_app::preferences::{AppearancePreferences, PreferenceStore};
 
-/// The [`PreferenceStore`] adapter over this user's preference files.
 pub(crate) struct PreferenceFiles;
 
 impl PreferenceStore for PreferenceFiles {
@@ -99,7 +98,6 @@ impl PreferenceStore for PreferenceFiles {
     }
 }
 
-/// The user-facing copy for a failed preference save.
 fn copy(error: &PreferenceError) -> String {
     match error {
         PreferenceError::Write { source, .. } => source.to_string(),

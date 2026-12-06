@@ -8,7 +8,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// How many numbered names are tried before giving up on a free one.
 const MAX_ASIDE_SUFFIX: u32 = 99;
 
 /// Where [`set_aside`] would move the Library at `root` on `date` (`YYYY-MM-DD`).
@@ -26,11 +25,6 @@ pub fn aside_path(root: &Path, date: &str) -> Option<PathBuf> {
         .find(|candidate| !candidate.exists())
 }
 
-/// Renames the Library at `root` to [`aside_path`] and returns where it went. Blocking.
-///
-/// # Errors
-///
-/// Returns the rename's error, or [`io::ErrorKind::AlreadyExists`] when no free name is left.
 pub fn set_aside(root: &Path, date: &str) -> io::Result<PathBuf> {
     let aside = aside_path(root, date).ok_or_else(|| {
         io::Error::new(

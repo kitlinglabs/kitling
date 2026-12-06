@@ -1,5 +1,5 @@
 //! What a run will take before it starts: its trials, judge calls and confirm bound, and its
-//! time and tokens from earlier trials (docs/evals-plan.md, "Estimating time and tokens").
+//! time and tokens from earlier trials.
 //!
 //! Each (harness, model, kind of trial) group is estimated from the skill's own measured
 //! trials, else the Library's on the same model, else the Library's on another model of that
@@ -31,16 +31,11 @@ pub const FALLBACK_TOKENS_PER_TRIAL: u64 = 30_000;
 /// Measured trials a group needs before its estimate is one figure instead of a range.
 pub const MEASURED_ENOUGH: u32 = 10;
 
-/// A should-load trial's assumed time.
 pub const DEFAULT_SHOULD_LOAD: Duration = Duration::from_secs(15);
-/// A shouldn't-load trial's assumed time.
 pub const DEFAULT_SHOULD_NOT_LOAD: Duration = Duration::from_secs(20);
-/// A task trial's assumed time.
 pub const DEFAULT_TASK: Duration = Duration::from_secs(120);
-/// One judge call's assumed time.
 pub const DEFAULT_JUDGE: Duration = Duration::from_secs(15);
 
-/// The assumed time of a trial of `kind` when nothing was measured.
 #[must_use]
 pub const fn default_duration(kind: TrialKind) -> Duration {
     match kind {
@@ -50,7 +45,6 @@ pub const fn default_duration(kind: TrialKind) -> Duration {
     }
 }
 
-/// A case as a run plans it: its kind and how many judge calls each trial makes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CaseShape {
     pub id: CaseId,
@@ -59,7 +53,6 @@ pub struct CaseShape {
 }
 
 impl CaseShape {
-    /// The shape of `case`.
     #[must_use]
     pub fn of(case: &EvalCase) -> Self {
         Self {
@@ -70,36 +63,27 @@ impl CaseShape {
     }
 }
 
-/// The trials one (harness, model, kind) group plans.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlannedGroup {
     pub harness: HarnessId,
-    /// The model the harness runs on; `None` when it runs on its own default.
     pub model: Option<String>,
     pub kind: TrialKind,
     pub trials: u32,
-    /// Judge calls those trials make.
     pub judge_calls: u32,
 }
 
-/// Everything a run plans, counted: what the estimate is made of.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlannedWork {
     pub groups: Vec<PlannedGroup>,
-    /// Trials the run can add after its first pass, at most: a third trial where a case's
-    /// first two disagree ([`RunDepth::Standard`]) and confirm trials for changed cases.
     pub confirm_up_to: u32,
 }
 
-/// Which arms a run plans: how many versions of the skill, and whether it runs without it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunArms {
-    /// Versions of the skill: 1, or 2 when the run compares them.
     pub versions: u32,
     pub without_skill: WithoutSkill,
 }
 
-/// Whether a run includes the arm without the skill.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WithoutSkill {
     Runs,
@@ -107,7 +91,6 @@ pub enum WithoutSkill {
 }
 
 impl RunArms {
-    /// The arms of a run of `arms`.
     #[must_use]
     pub fn of(arms: &[Arm]) -> Self {
         Self {
@@ -120,8 +103,6 @@ impl RunArms {
         }
     }
 
-    /// The arms `start` plans: its head against its baseline, or the waiting update against
-    /// its head, and the run without the skill when it measures uplift.
     #[must_use]
     pub fn of_start(start: &EvalRunStart) -> Self {
         Self {
@@ -305,7 +286,6 @@ impl PlannedWork {
         }
     }
 
-    /// Trials in the first pass.
     #[must_use]
     pub fn trials(&self) -> u32 {
         self.groups
@@ -313,7 +293,6 @@ impl PlannedWork {
             .fold(0, |sum, group| sum.saturating_add(group.trials))
     }
 
-    /// Judge calls in the first pass.
     #[must_use]
     pub fn judge_calls(&self) -> u32 {
         self.groups
@@ -321,7 +300,6 @@ impl PlannedWork {
             .fold(0, |sum, group| sum.saturating_add(group.judge_calls))
     }
 
-    /// The harnesses it runs in, in plan order.
     #[must_use]
     pub fn harnesses(&self) -> Vec<HarnessId> {
         let mut harnesses = Vec::new();
@@ -370,7 +348,6 @@ impl PlannedWork {
         }
     }
 
-    /// Adds `more`'s trials (a later pass of the same run) to these.
     pub fn extend(&mut self, more: Self) {
         for added in more.groups {
             match self.groups.iter_mut().find(|group| {
@@ -387,8 +364,6 @@ impl PlannedWork {
         self.confirm_up_to = self.confirm_up_to.saturating_add(more.confirm_up_to);
     }
 
-    /// The trials left once `finished` ended, each group's judge calls in proportion, with no
-    /// confirm bound.
     #[must_use]
     pub fn after(&self, finished: &[FinishedTime]) -> Self {
         // Finished trials not yet taken off a group, per (harness, kind): earlier groups take
@@ -441,7 +416,6 @@ fn count(value: usize) -> u32 {
 pub struct TrialSums {
     pub trials: u32,
     pub duration_ms: u64,
-    /// Trials that reported tokens; `tokens` sums theirs.
     pub token_trials: u32,
     pub tokens: u64,
 }
@@ -463,18 +437,15 @@ impl TrialSums {
     }
 }
 
-/// One skill's measured trials on one (harness, model, kind).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrialStatsRow {
     pub resource_id: ResourceId,
     pub harness: HarnessId,
-    /// The model the trials ran on, as recorded.
     pub model: String,
     pub kind: TrialKind,
     pub sums: TrialSums,
 }
 
-/// Every skill's measured trials, grouped (`ReadEvalTrialStats`).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TrialStats {
     pub rows: Vec<TrialStatsRow>,
@@ -489,8 +460,6 @@ impl TrialStats {
         sums
     }
 
-    /// Where `group` of `resource_id`'s run is estimated from, and from which other model when
-    /// none of its own model's trials were measured.
     fn source(
         &self,
         resource_id: &ResourceId,
@@ -523,67 +492,52 @@ impl TrialStats {
     }
 }
 
-/// How many trials a run has going at once (docs/evals-plan.md, Engine: time 2).
+/// How many trials a run has going at once.
 ///
 /// Its harnesses run side by side (separate vendors, separate rate limits), each with up to
 /// `workers_per_harness` trials at once (Set up evals' "trials at once, per harness", 1 to 4).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Parallelism {
-    /// Trials at once in each harness.
     pub workers_per_harness: NonZeroU32,
 }
 
 impl Parallelism {
-    /// One trial at a time in each harness: the default, and the command line's.
     pub const ONE_PER_HARNESS: Self = Self {
         workers_per_harness: NonZeroU32::MIN,
     };
 }
 
-/// A low and a high figure; equal when the estimate is one figure.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Bounds<T> {
     pub low: T,
     pub high: T,
 }
 
-/// How much of an estimate was measured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Measured {
-    /// Every group has [`MEASURED_ENOUGH`] trials: one figure.
     Enough,
-    /// Some trials were measured, not enough of each group: a range.
     Range,
-    /// Nothing was measured: the defaults, as a range.
     None,
 }
 
-/// A harness whose model has no measured trials, estimated from another model's.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelBasis {
     pub harness: HarnessId,
-    /// The model the run uses.
     pub model: String,
-    /// The model whose trials the estimate used.
     pub from: String,
 }
 
-/// What a run will take.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunEstimate {
     pub trials: u32,
     pub judge_calls: u32,
-    /// Trials a run can add after its first pass, at most (a third where two disagree, confirm
-    /// trials); not in the time or tokens.
     pub confirm_up_to: u32,
     pub duration: Bounds<Duration>,
     pub tokens: Bounds<u64>,
     pub measured: Measured,
-    /// The first harness estimated from another model, when one was.
     pub basis: Option<ModelBasis>,
 }
 
-/// Estimates `work`, a run of `resource_id`, from `stats` with `parallelism` workers.
 #[must_use]
 pub fn estimate(
     work: &PlannedWork,
@@ -682,22 +636,16 @@ pub fn estimate(
     }
 }
 
-/// One finished trial of a running run, as its time left counts it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FinishedTime {
     pub harness: HarnessId,
     pub kind: TrialKind,
-    /// How long it took; `None` for an infrastructure failure, whose time says nothing about
-    /// the next trial's.
     pub took: Option<Duration>,
 }
 
-/// What is left of a running run (docs/evals-plan.md, "Estimating time and tokens").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TimeLeft {
-    /// About this long, as one figure.
     About(Duration),
-    /// The run went past 1.5 times its estimate: a time left would be wrong, so none is given.
     LongerThanUsual,
 }
 
@@ -780,7 +728,6 @@ mod tests {
         }
     }
 
-    /// The plan's 13-case eval: 5 should load, 5 shouldn't, 3 judged tasks.
     fn thirteen() -> Vec<CaseShape> {
         (0..13)
             .map(|index| match index {

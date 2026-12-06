@@ -1,5 +1,5 @@
 //! The stored words of an eval run: its id, what started it, how it ended, and what each step
-//! of a try was (docs/evals-plan.md, Storage).
+//! of a try was.
 
 use std::fmt;
 
@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::errors::ValidationError;
 
-/// The longest run id, in bytes.
 pub const MAX_EVAL_RUN_ID_BYTES: usize = 64;
 
 /// One run's id: a plain identifier (ASCII letters, digits and `-`), such as a UUID, so it can
@@ -16,12 +15,6 @@ pub const MAX_EVAL_RUN_ID_BYTES: usize = 64;
 pub struct EvalRunId(String);
 
 impl EvalRunId {
-    /// Wraps a run id, checking it is a plain identifier.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an empty or over-long id, or one with any character
-    /// other than an ASCII letter, digit or `-`.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         let plain = !value.is_empty()
@@ -39,7 +32,6 @@ impl EvalRunId {
         }
     }
 
-    /// The id as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -54,7 +46,7 @@ impl fmt::Display for EvalRunId {
 
 // What started a run: the user pressed Run; a save made a new Revision and the user's on-save
 // check ran; an update waited for the user's before-update check; or an agent ran the eval loop
-// over MCP (docs/mcp-agent-ux-plan.md, 5.2), when the run also records which agent.
+// over MCP, when the run also records which agent.
 string_enum!(EvalTrigger {
     Manual => "manual",
     OnSave => "on-save",

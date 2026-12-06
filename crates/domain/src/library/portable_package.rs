@@ -18,17 +18,13 @@ use crate::{
     resource::Resource,
 };
 
-/// The version [`PortablePackageV5`] reads and writes.
 pub const PORTABLE_PACKAGE_V5: u8 = 5;
 
-/// Version 5 of the portable package: portable Resources only.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PortablePackageV5 {
     resources: Vec<Resource>,
 }
 
-/// The exact version-5 wire layout. Machine-local keys are always written empty so older
-/// readers that require them keep accepting exported packages.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PortablePackageV5Wire {
@@ -44,7 +40,6 @@ struct PortablePackageV5Wire {
 }
 
 impl PortablePackageV5 {
-    /// Builds a package from Resources, removing their machine-local native source links.
     #[must_use]
     pub fn from_resources(resources: impl IntoIterator<Item = Resource>) -> Self {
         Self {
@@ -58,7 +53,6 @@ impl PortablePackageV5 {
         }
     }
 
-    /// Projects the portable subset of a local Library snapshot.
     #[must_use]
     pub fn from_snapshot(snapshot: &LibrarySnapshot) -> Self {
         Self::from_resources(snapshot.resources.iter().cloned())
@@ -69,7 +63,6 @@ impl PortablePackageV5 {
         &self.resources
     }
 
-    /// Returns the Library state a freshly imported package starts with.
     #[must_use]
     pub fn into_library_snapshot(self) -> LibrarySnapshot {
         LibrarySnapshot {
@@ -84,11 +77,6 @@ impl PortablePackageV5 {
         }
     }
 
-    /// Decodes a package after checking its `schemaVersion`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an unsupported version or an invalid package body.
     pub fn decode(value: Value) -> Result<Self, ValidationError> {
         let version = value
             .get("schemaVersion")

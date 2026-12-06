@@ -7,24 +7,17 @@ use std::sync::atomic::AtomicBool;
 
 use crate::ids::{Generation, OperationId};
 
-/// The terminal state of an admitted operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OperationStatus {
-    /// The backend acknowledged cancellation before completing the operation.
     Cancelled,
-    /// The operation completed and published a current-generation result.
     Completed,
-    /// The operation completed, but its result was superseded by a newer generation.
     Stale,
-    /// The backend returned an error.
     Failed,
 }
 
-/// A cancellation token passed to backend implementations.
 #[derive(Clone, Debug)]
 pub struct CancellationToken(Arc<AtomicBool>);
 
-/// Context supplied to a backend for one admitted operation.
 #[derive(Clone, Debug)]
 pub struct OperationContext {
     pub(crate) id: OperationId,
@@ -41,19 +34,13 @@ pub struct OperationContext {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Actor(String);
 
-/// The kind of an [`Actor`], ordered by privilege: an agent below the command line below the
-/// app.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ActorKind {
-    /// `agent:<name>`.
     Agent,
-    /// `cli:<name>`.
     Cli,
-    /// The desktop app.
     App,
 }
 
-/// An actor value that is not `app`, `cli:<name>`, or `agent:<name>`.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("actor must be app, cli:<name>, or agent:<name>, got {value:?}")]
 pub struct ActorError {
@@ -61,38 +48,21 @@ pub struct ActorError {
 }
 
 impl Actor {
-    /// Maximum UTF-8 bytes of the wire form, matching the ledger column bound.
     pub const MAX_BYTES: usize = 256;
 
-    /// The desktop app itself.
     #[must_use]
     pub fn app() -> Self {
         Self("app".to_owned())
     }
 
-    /// A command-line caller identified by `name`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActorError`] when the name is blank, contains control characters, or is too long.
     pub fn cli(name: &str) -> Result<Self, ActorError> {
         Self::parse(&format!("cli:{name}"))
     }
 
-    /// An agent caller identified by `name`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActorError`] when the name is blank, contains control characters, or is too long.
     pub fn agent(name: &str) -> Result<Self, ActorError> {
         Self::parse(&format!("agent:{name}"))
     }
 
-    /// Parses the wire form.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActorError`] when the value is not a valid actor.
     pub fn parse(value: &str) -> Result<Self, ActorError> {
         let named = |prefix: &str| {
             value
@@ -111,7 +81,6 @@ impl Actor {
         }
     }
 
-    /// Which kind of caller this is.
     #[must_use]
     pub fn kind(&self) -> ActorKind {
         if self.0 == "app" {
@@ -125,7 +94,6 @@ impl Actor {
         }
     }
 
-    /// Returns the wire form recorded by the operation ledger.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -151,12 +119,10 @@ impl CancellationToken {
         )))
     }
 
-    /// Requests cancellation. The backend decides where it is safe to stop.
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
 
-    /// Returns whether cancellation has been requested.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
@@ -164,7 +130,6 @@ impl CancellationToken {
 }
 
 impl OperationContext {
-    /// Returns the operation identity.
     #[must_use]
     pub const fn operation_id(&self) -> OperationId {
         self.id
@@ -176,19 +141,16 @@ impl OperationContext {
         &self.ledger_id
     }
 
-    /// Returns the generation observed at admission.
     #[must_use]
     pub const fn generation(&self) -> Generation {
         self.generation
     }
 
-    /// Returns whether the caller requested cancellation.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.cancellation.is_cancelled()
     }
 
-    /// Returns who asked for this operation.
     #[must_use]
     pub const fn actor(&self) -> &Actor {
         &self.actor

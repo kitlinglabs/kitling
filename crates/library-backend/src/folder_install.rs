@@ -49,7 +49,6 @@ pub(super) fn folder_refusal(
 
 type Preview = Result<(InstallPreview, FolderBundle), InstallRefusal>;
 
-/// What the folder reader found, as the authoring journal imports it.
 pub(super) fn imported_folder(bundle: &FolderBundle) -> ImportedFolder {
     ImportedFolder {
         name: bundle.name.clone(),
@@ -126,8 +125,6 @@ impl SqliteLibraryBackend {
         Ok(Some(project))
     }
 
-    /// Whether `resource_id` follows an upstream source that installing `source` leaves in
-    /// place (a source of `source` found moved to another repository is replaced).
     fn follows_a_source(
         &self,
         resource_id: &str,
@@ -147,8 +144,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// The Targets an install into `project` (user scope when `None`) lists: available, of that
-    /// scope, of an active harness, and `receives` what is installed.
     pub(super) fn preview_targets(
         &self,
         snapshot: &domain::library::LibrarySnapshot,
@@ -184,8 +179,6 @@ impl SqliteLibraryBackend {
             .collect()
     }
 
-    /// Reads `source` and builds its install preview into `project` (user scope when `None`),
-    /// or the reason it holds nothing to install.
     pub(super) fn install_preview(
         &self,
         source: &InstallSource,
@@ -201,8 +194,6 @@ impl SqliteLibraryBackend {
         Ok(Ok((preview, bundle)))
     }
 
-    /// The Library as an install preview reads it: every Resource, Project and Target, with the
-    /// harness folders as they are now. Loaded once per preview and shared by all its members.
     pub(super) fn preview_library(
         &self,
     ) -> Result<domain::library::LibrarySnapshot, SqliteLibraryBackendError> {
@@ -211,12 +202,6 @@ impl SqliteLibraryBackend {
         Ok(library)
     }
 
-    /// The install preview of one read bundle: files, Targets, flags, licence, and decisions.
-    /// `source` is the upstream source the bundle is a member of: the members of its sources
-    /// found moved to another repository follow nothing once it installs, so they may link.
-    /// `project` is where it installs: that Project's Targets are listed (the ones its delivery
-    /// reaches), or user scope's when it is `None`. `snapshot` is the Library as
-    /// [`Self::preview_library`] read it.
     #[allow(clippy::too_many_lines)]
     pub(super) fn bundle_preview(
         &self,
@@ -437,9 +422,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Records what the user answered for an install of `resource_id`: deselected Targets first,
-    /// so no delivery reaches them before they are recorded, then the allowed approvals (and,
-    /// answered by the user, the declines), consuming the request it answers.
     fn record_install_answers(
         &self,
         resource_id: &str,

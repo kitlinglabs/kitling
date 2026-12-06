@@ -1,4 +1,4 @@
-//! Reusing stored results by content (docs/evals-plan.md, "Engine: cost").
+//! Reusing stored results by content.
 //!
 //! A trial's result depends only on what its arm delivered, the case, the harness and its
 //! version, and the model ([`crate::eval_records`], Reuse key). Before a run, each planned cell
@@ -27,19 +27,13 @@ use crate::eval_records::{EvalTrialRecord, LatestEvalArm, TrialAddress};
 use crate::eval_run::{EvalCell, RunCells, TrialRecord};
 use crate::eval_statistics::RunOn;
 
-/// What a next run runs on: the harnesses it offers with their installed versions, the model
-/// each runs on when an eval names none, and the judge's model.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RunContext {
     /// Each harness a run offers, in order, with its installed version; `None` when it can't
     /// run here.
     pub harnesses: Vec<(HarnessId, Option<String>)>,
-    /// The model each harness runs on when the eval names none for it (Set up evals).
     pub models: BTreeMap<HarnessId, String>,
-    /// The effort each harness runs at when the eval names no model or effort for it (Set up
-    /// evals); a harness missing here runs at its own default.
     pub efforts: BTreeMap<HarnessId, EvalEffort>,
-    /// The model that judges model-judged cases; `None` when no judge can run.
     pub judge_model: Option<String>,
 }
 
@@ -70,23 +64,17 @@ impl RunContext {
     }
 }
 
-/// A stored trial a run can reuse: where it is stored, and what it ran on.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReusableTrial {
     pub from: TrialAddress,
     pub harness_version: String,
-    /// The model the trial's arm ran on (`EvalArmRecord::model`).
     pub ran_on: String,
-    /// The model its run asked for.
     pub asked_model: Option<String>,
-    /// The effort its run asked for.
     pub asked_effort: Option<EvalEffort>,
     pub trial: EvalTrialRecord,
 }
 
 impl ReusableTrial {
-    /// The stored trial as a trial of `arm` in a run's report, with no events: the run's
-    /// summary and check count it as if it ran.
     #[must_use]
     pub fn record(&self, arm: &Arm) -> TrialRecord {
         TrialRecord {
@@ -107,15 +95,11 @@ impl ReusableTrial {
     }
 }
 
-/// The cell a stored trial fills: what its arm delivered, its harness and case.
 type ContentCell = (DeliveredDigest, HarnessId, CaseId);
 
-/// The stored trials a run can reuse, per (delivered files, harness, case), by trial number.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Reusable {
     trials: BTreeMap<ContentCell, BTreeMap<u32, ReusableTrial>>,
-    /// The cells with a trial that would be reused but for its judge's model: a run judges
-    /// them again.
     rejudged: BTreeSet<ContentCell>,
 }
 
@@ -246,7 +230,6 @@ impl Reusable {
             .collect()
     }
 
-    /// The reusable trials of one cell, by trial number.
     fn cell(
         &self,
         delivered: &DeliveredDigest,
@@ -258,7 +241,6 @@ impl Reusable {
     }
 }
 
-/// The model each harness's newest trials in `stored` that `runs_on` ran on.
 fn newest_models<'a>(
     stored: &[&'a LatestEvalArm],
     runs_on: impl Fn(&LatestEvalArm) -> bool,
@@ -275,10 +257,8 @@ fn newest_models<'a>(
     newest
 }
 
-/// A run's planned cells, split into those it runs and those it reuses.
 #[derive(Debug, Default)]
 pub struct SplitCells<'a> {
-    /// The planned cells nothing stored fills: what the run runs.
     pub to_run: BTreeSet<EvalCell>,
     /// Every stored trial of the planned (arm, harness, case) cells, each as a cell of the
     /// run's arm: those the plan asked for and any further ones (confirm trials) under the same

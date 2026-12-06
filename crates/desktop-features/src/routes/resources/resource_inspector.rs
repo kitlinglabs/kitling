@@ -128,8 +128,6 @@ pub struct ResourceInspectorView {
     content: Entity<TextareaState>,
     content_text: Entity<TextViewState>,
     rendered_preview: Option<SharedString>,
-    /// Whether the summary lists every file the Resource is installed at.
-    locations_expanded: bool,
     /// The reason (ⓘ) on the plugin line a Remove copy started from, where focus lands when
     /// the action it had is gone.
     plugin_reason_focus: FocusHandle,
@@ -182,7 +180,6 @@ impl ResourceInspectorView {
             content,
             content_text,
             rendered_preview: None,
-            locations_expanded: false,
             plugin_reason_focus: cx.focus_handle().tab_stop(true),
             content_truncated: false,
             content_kind: ResourceContentKind::Markdown,
@@ -253,18 +250,6 @@ impl ResourceInspectorView {
     /// The preview text currently shown in the document, for accessibility.
     pub(crate) fn rendered_preview(&self) -> SharedString {
         self.rendered_preview.clone().unwrap_or_default()
-    }
-
-    pub(crate) const fn locations_expanded(&self) -> bool {
-        self.locations_expanded
-    }
-
-    /// Shows or hides the locations list (More actions → Show files). The summary is the preview
-    /// list's first item, so it is remeasured.
-    pub(crate) fn set_locations_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
-        self.locations_expanded = expanded;
-        self.remeasure_summary();
-        cx.notify();
     }
 
     pub(crate) const fn plugin_reason_focus(&self) -> &FocusHandle {
@@ -419,8 +404,8 @@ impl ResourceInspectorView {
     }
 
     /// The selection moved on while the detail being left stays on screen as a stand-in: ends
-    /// what belonged to it (Edit, the saved notice, shown files) but keeps its rendered name and
-    /// content, which [`Self::clear_detail`] drops once the stand-in goes.
+    /// what belonged to it (Edit, the saved notice) but keeps its rendered name and content,
+    /// which [`Self::clear_detail`] drops once the stand-in goes.
     pub(crate) fn leave_detail(&mut self) {
         self.saved_feedback_generation = self.saved_feedback_generation.wrapping_add(1);
         self.saved_feedback = false;
@@ -428,7 +413,6 @@ impl ResourceInspectorView {
         self.invocation_copied_generation = self.invocation_copied_generation.wrapping_add(1);
         self.invocation_copied = false;
         self.invocation_copied_timer.cancel();
-        self.locations_expanded = false;
         self.editing = false;
     }
 

@@ -7,6 +7,7 @@ name = "Amp"
 install_url = "https://ampcode.com/docs"
 skills_only = true
 kinds = ["skill"]
+# No skill_command: Amp runs a Skill only when the model chooses it.
 
 [roots.config]
 default = ["~/.config/amp"]

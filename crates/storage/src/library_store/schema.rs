@@ -11,7 +11,6 @@ use uuid::Uuid;
 /// The schema version this build creates and opens. The stored marker is its decimal text.
 pub const DATABASE_SCHEMA_VERSION: u32 = 35;
 
-/// The DDL of [`DATABASE_SCHEMA_VERSION`].
 const SCHEMA: &str = include_str!("schema.sql");
 
 /// Reports whether a stored schema marker names the current schema.
@@ -119,13 +118,10 @@ struct ReferenceSchema {
     /// `(type, name)` of every table, index, and trigger, excluding `SQLite`-internal objects and
     /// full-text shadow tables, which `SQLite` manages for their virtual table.
     objects: Vec<(String, String)>,
-    /// Column names of every ordinary table, generated columns included.
     columns: Vec<(String, Vec<String>)>,
-    /// `(table, referenced table)` of every foreign key.
     foreign_keys: Vec<(String, String)>,
 }
 
-/// Builds the reference once per process from an in-memory database.
 fn reference_schema() -> Result<&'static ReferenceSchema, LibraryError> {
     static REFERENCE: OnceLock<Result<ReferenceSchema, String>> = OnceLock::new();
     REFERENCE

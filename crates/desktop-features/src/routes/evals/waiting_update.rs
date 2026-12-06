@@ -1,5 +1,5 @@
 //! What Evals says of a skill's update that waits on its before-update check, where the Library
-//! shows the skill (docs/evals-plan.md, E12): the list row ("Update waits: checking · about 4
+//! shows the skill: the list row ("Update waits: checking · about 4
 //! min") and the details' card ("Update to v6 waits for its check", what the check runs and how
 //! long is left). A check that passes applies the update as any update would, with no notice;
 //! one that finds it worse, too close to call, or couldn't finish holds it for the person.
@@ -17,14 +17,10 @@ use super::evals_presenters::{
 };
 use super::run_strip::{LONGER_THAN_USUAL, clock_time, short_time};
 
-/// A button on the details' card.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UpdateCheckAction {
-    /// Opens the skill on the Evals page with its cases.
     SeeCases,
-    /// Holds the update for its check again, which runs it again.
     RunCheckAgain,
-    /// Takes the update the check held.
     UseUpdateAnyway,
 }
 
@@ -38,20 +34,14 @@ impl UpdateCheckAction {
     }
 }
 
-/// The details' card while the skill's update waits on its check.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct UpdateCheckBanner {
-    /// "Update to v6 waits for its check", "v6 fails 2 cases v5 passed."
     pub(crate) title: String,
-    /// What the check runs and how long is left, or what it found.
     pub(crate) body: String,
-    /// Whether the check is going: the card leads with a spinner.
     pub(crate) checking: bool,
     pub(crate) actions: Vec<UpdateCheckAction>,
 }
 
-/// The cases a check runs: "the 8 cases v5 passed every time", or "every case" when the version
-/// passed none every time.
 fn cases_run(waiting: &WaitingUpdate) -> String {
     let head = waiting.head;
     match waiting.cases {
@@ -61,7 +51,6 @@ fn cases_run(waiting: &WaitingUpdate) -> String {
     }
 }
 
-/// Where a check runs: "Claude Code, sonnet and Codex, gpt-5".
 fn runs_on(waiting: &WaitingUpdate) -> String {
     waiting
         .runs_on
@@ -71,7 +60,6 @@ fn runs_on(waiting: &WaitingUpdate) -> String {
         .join(" and ")
 }
 
-/// Why a paused check waits, after "check paused ": "until 15:00 (Claude Code usage limit)".
 fn paused_until(pause: &RunPause, zone: chrono::FixedOffset) -> String {
     match pause {
         RunPause::UsageLimit {
@@ -89,15 +77,10 @@ fn paused_until(pause: &RunPause, zone: chrono::FixedOffset) -> String {
     }
 }
 
-/// The run on `waiting`'s skill if it is its check (an automatic run, in flight or queued).
 fn check_run(run: Option<&EvalRun>) -> Option<&EvalRun> {
     run.filter(|run| run.trigger == domain::eval_run::EvalTrigger::BeforeUpdate)
 }
 
-/// The Library row's line for `waiting`, with `run` the skill's run in flight or queued, as of
-/// `now_ms` (a resume time read in `zone`): why the update hasn't applied and for how long,
-/// "Update waits: checking · about 4 min". `None` when it waits for another reason (paused
-/// updates, an edit), which the row says already.
 pub(crate) fn library_row(
     waiting: &WaitingUpdate,
     run: Option<&EvalRun>,
@@ -135,9 +118,6 @@ pub(crate) fn library_row(
     Some(line)
 }
 
-/// The details' card for `waiting`, with `run` the skill's run in flight or queued, as of
-/// `now_ms` (a resume time read in `zone`); `None` when it waits for another reason, which the
-/// follow banner says.
 pub(crate) fn library_banner(
     waiting: &WaitingUpdate,
     run: Option<&EvalRun>,

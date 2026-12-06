@@ -36,7 +36,6 @@ fn receipt(resource: &Resource, target: &HarnessTarget, id: &str) -> Installatio
     }
 }
 
-/// Records `receipt` for `resource` in `target` through the per-row receipt write.
 fn record(
     store: &mut LibraryStore,
     resource: &Resource,
@@ -91,7 +90,6 @@ fn a_publication_that_removes_a_resource_but_keeps_its_receipt_is_refused_at_com
     Ok(())
 }
 
-/// A receipt must agree with its Target's harness, scope and label (the composite key).
 #[test]
 fn a_receipt_whose_label_differs_from_its_target_is_refused()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -116,7 +114,6 @@ fn a_receipt_whose_label_differs_from_its_target_is_refused()
     Ok(())
 }
 
-/// One Resource has at most one receipt per Target.
 #[test]
 fn two_receipts_for_one_resource_and_target_are_refused() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -237,7 +234,6 @@ fn a_receipt_write_touches_only_its_rows() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
-/// A receipt for a stored Resource and Target under a new id replaces the stored one.
 #[test]
 fn a_receipt_write_with_a_new_id_replaces_the_stored_receipt()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -260,8 +256,6 @@ fn a_receipt_write_with_a_new_id_replaces_the_stored_receipt()
     Ok(())
 }
 
-/// Every receipt field survives the typed columns and `extra_json`, and `extra_json` with a
-/// field the receipt does not know is refused.
 #[test]
 fn receipts_round_trip_every_field() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;

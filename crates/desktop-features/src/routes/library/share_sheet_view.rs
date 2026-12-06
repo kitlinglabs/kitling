@@ -1,4 +1,4 @@
-//! The Share sheet's body (docs/marketplace-publishing-plan.md, Desktop) and the changed-there
+//! The Share sheet's body and the changed-there
 //! dialog's. One question per step, at most two actions: Export a copy or Add to a
 //! marketplace; then the marketplaces as one radio group (arrow keys move, Return adds),
 //! Choose another folder and Start a new marketplace, the files the publish writes behind a
@@ -29,7 +29,6 @@ use gpui_component::{
 };
 use std::path::PathBuf;
 
-/// The controller's handlers, called from the sheet's buttons.
 type Action =
     fn(&mut LibrarySessionController, &mut Window, &mut Context<LibrarySessionController>);
 
@@ -43,7 +42,6 @@ fn on(
     }
 }
 
-/// A disclosure: a chevron and `label`, expanded or not; its list shows under it when open.
 pub(crate) fn disclosure(
     id: &'static str,
     label: String,
@@ -79,7 +77,6 @@ pub(crate) fn disclosure(
         .on_click(on_click)
 }
 
-/// The files a disclosure lists, as paths relative to the clone.
 pub(crate) fn file_list(id: &'static str, files: &[PathBuf], cx: &App) -> AnyElement {
     v_flex()
         .id(id)
@@ -133,7 +130,6 @@ fn notice(id: &'static str, text: String, tone: Tone, role: Role, cx: &App) -> A
         .into_any_element()
 }
 
-/// The buttons at the sheet's foot, right-aligned.
 fn footer(buttons: Vec<AnyElement>) -> AnyElement {
     h_flex()
         .w_full()
@@ -143,7 +139,6 @@ fn footer(buttons: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
-/// Which part of the sheet a view draws: its body, or the buttons the dialog keeps in view.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SheetPart {
     Body,
@@ -175,7 +170,6 @@ impl ShareSheetView {
         }
     }
 
-    /// Export a copy or Add to a marketplace.
     fn choose(&self, cx: &App) -> (AnyElement, Vec<AnyElement>) {
         let option = |id: &'static str,
                       title: &'static str,
@@ -235,7 +229,6 @@ impl ShareSheetView {
             .into_any_element()
     }
 
-    /// A finished step: what happened as a status region, then its buttons.
     fn done(&self, text: String, reveal: bool, cx: &App) -> (AnyElement, Vec<AnyElement>) {
         let mut buttons = Vec::new();
         if reveal {
@@ -532,8 +525,6 @@ impl Render for ShareSheetView {
     }
 }
 
-/// The changed-there dialog's body: what differs behind a disclosure, why Replace failed, and
-/// Cancel / Replace with yours.
 pub(crate) struct ReplaceDialogView {
     dialog: Entity<ReplaceDialog>,
     controller: WeakEntity<LibrarySessionController>,

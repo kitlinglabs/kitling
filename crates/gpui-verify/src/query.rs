@@ -5,7 +5,6 @@ use crate::frame::FrameNode;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// How many `nearest:` candidates a failure lists.
 const NEAREST_LIMIT: usize = 3;
 
 /// A role a query matches. The ARIA-style names match every GPUI role an agent would call by
@@ -141,7 +140,6 @@ impl fmt::Display for RoleName {
 }
 
 impl RoleName {
-    /// Whether a node with `role` has this role name.
     #[must_use]
     pub fn matches(self, role: gpui::Role) -> bool {
         match self {
@@ -170,7 +168,6 @@ pub struct Query {
     pub id: Option<String>,
 }
 
-/// A query as written, before checking that it names anything.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawQuery {
@@ -179,7 +176,6 @@ struct RawQuery {
     id: Option<String>,
 }
 
-/// A query with no field, which would match every node.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("a query needs at least one of `role`, `name`, or `id`")]
 pub struct EmptyQuery;
@@ -200,7 +196,6 @@ impl TryFrom<RawQuery> for Query {
 }
 
 impl Query {
-    /// Nodes with `role`.
     #[must_use]
     pub fn role(role: RoleName) -> Self {
         Self {
@@ -209,7 +204,6 @@ impl Query {
         }
     }
 
-    /// Nodes labelled exactly `name`.
     pub fn name(name: impl Into<String>) -> Self {
         Self {
             name: Some(name.into()),
@@ -217,14 +211,12 @@ impl Query {
         }
     }
 
-    /// Narrows to nodes labelled exactly `name`.
     #[must_use]
     pub fn named(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
     }
 
-    /// Whether `node` is painted and matches every given field.
     #[must_use]
     pub fn matches(&self, node: &FrameNode) -> bool {
         node.visible
@@ -238,7 +230,6 @@ impl Query {
             && self.id.as_deref().is_none_or(|id| node.id == id)
     }
 
-    /// The painted nodes this query matches, in reading order.
     #[must_use]
     pub fn find<'a>(&self, nodes: &'a [FrameNode]) -> Vec<&'a FrameNode> {
         let mut found: Vec<&FrameNode> = nodes.iter().filter(|node| self.matches(node)).collect();
@@ -306,7 +297,6 @@ impl fmt::Display for Query {
     }
 }
 
-/// `absent; nearest: a, b` or just `absent` when nothing is close.
 #[must_use]
 pub fn with_nearest(actual: &str, nearest: &[String]) -> String {
     if nearest.is_empty() {
@@ -316,7 +306,6 @@ pub fn with_nearest(actual: &str, nearest: &[String]) -> String {
     }
 }
 
-/// Levenshtein distance over characters.
 fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut previous: Vec<usize> = (0..=b.len()).collect();

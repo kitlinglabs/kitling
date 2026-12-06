@@ -211,8 +211,6 @@ fn create_get_update_and_actor_flag_in_process() -> TestResult {
     Ok(())
 }
 
-/// `kitling library export` writes one file another Library imports; a Library that already
-/// has skills refuses it.
 #[test]
 fn library_export_then_import_moves_the_library_and_refuses_a_library_with_skills() -> TestResult {
     let fixture = Fixture::new()?;
@@ -286,7 +284,6 @@ fn an_owned_library_without_a_socket_is_busy_and_require_app_is_unavailable() ->
     Ok(())
 }
 
-/// Only the owner may create a Library, so a refused CLI leaves no database behind.
 #[test]
 fn a_library_owned_elsewhere_is_busy_before_its_database_exists() -> TestResult {
     let fixture = Fixture::new()?;
@@ -368,7 +365,6 @@ fn rpc(id: u64, method: &str, params: &Value) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
 }
 
-/// A tool result's `structuredContent`, after checking its one text block holds the same JSON.
 fn tool_result(response: &Value) -> Result<Value, Box<dyn std::error::Error>> {
     let result = &response["result"];
     let text = result["content"][0]["text"]
@@ -505,8 +501,6 @@ fn mcp_serves_tools_as_the_client_agent() -> TestResult {
     Ok(())
 }
 
-/// Creates the prompts the prompt tests share: "Code review" (slug `code-review`) and
-/// "Release notes".
 fn seed_prompts(fixture: &Fixture) -> TestResult {
     for (name, description, content) in [
         ("Code review", "Reviews a diff", "Review the diff.\n"),
@@ -534,7 +528,6 @@ fn seed_prompts(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
-/// `prompt get` takes a slug, and `--body` prints only the content for scripts.
 #[test]
 fn prompt_get_reads_by_slug_and_prints_the_body() -> TestResult {
     let fixture = Fixture::new()?;
@@ -550,8 +543,6 @@ fn prompt_get_reads_by_slug_and_prints_the_body() -> TestResult {
     Ok(())
 }
 
-/// Library prompts are MCP prompts named by slug, and the tools find a Prompt with search and
-/// read it by slug with get.
 #[test]
 fn mcp_serves_library_prompts_by_slug() -> TestResult {
     let fixture = Fixture::new()?;
@@ -661,7 +652,6 @@ fn mcp_serves_library_prompts_by_slug() -> TestResult {
     Ok(())
 }
 
-/// `prompts/list` pages with an opaque cursor.
 #[test]
 fn mcp_prompt_list_pages_with_a_cursor() -> TestResult {
     let fixture = Fixture::new()?;
@@ -689,8 +679,6 @@ fn mcp_prompt_list_pages_with_a_cursor() -> TestResult {
     Ok(())
 }
 
-/// Lets agents change the Library without review in this fixture's HOME.
-/// Saves `policy` as the agent write setting, in its file, as the app or `policy set` would.
 fn save_agent_writes(fixture: &Fixture, policy: &str) -> TestResult {
     let home = fixture.root().join("home");
     for directory in [
@@ -705,7 +693,6 @@ fn save_agent_writes(fixture: &Fixture, policy: &str) -> TestResult {
     Ok(())
 }
 
-/// Creates the Context "Prompts work" (slug `prompts-work`) with one note.
 fn seed_context(fixture: &Fixture) -> TestResult {
     let created = envelope(&fixture.run(&[
         "--json",
@@ -730,7 +717,6 @@ fn seed_context(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
-/// `context get --body` prints only the text that loads a Context, for scripts.
 #[test]
 fn context_get_prints_the_loading_text() -> TestResult {
     let fixture = Fixture::new()?;
@@ -753,7 +739,6 @@ fn context_get_prints_the_loading_text() -> TestResult {
     Ok(())
 }
 
-/// `context import` turns a folder's text files into notes and skips the rest.
 #[test]
 fn context_import_turns_a_folder_into_notes() -> TestResult {
     let fixture = Fixture::new()?;
@@ -781,8 +766,6 @@ fn context_import_turns_a_folder_into_notes() -> TestResult {
     Ok(())
 }
 
-/// Registers the Project "App" at `<root>/repo` with `docs/guide.md` and a decoy root
-/// `guide.md`, and returns the Project folder as the fixture spells it (not canonical).
 fn seed_reference_project(fixture: &Fixture) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let repo = fixture.root().join("repo");
     std::fs::create_dir_all(repo.join("docs"))?;
@@ -879,7 +862,6 @@ fn context_import_references_never_guess_a_named_projects_root() -> TestResult {
     Ok(())
 }
 
-/// The default title comes from the folder's real name even when it is spelled `..`.
 #[test]
 fn context_import_titles_a_dot_dot_folder_by_its_name() -> TestResult {
     let fixture = Fixture::new()?;
@@ -896,8 +878,6 @@ fn context_import_titles_a_dot_dot_folder_by_its_name() -> TestResult {
     Ok(())
 }
 
-/// Contexts are MCP prompts named `ctx-<slug>` that load the rendered Context, and
-/// `save-context` updating one carries its notes and etag.
 #[test]
 fn mcp_loads_contexts_and_offers_to_save_them() -> TestResult {
     let fixture = Fixture::new()?;
@@ -981,8 +961,6 @@ fn mcp_loads_contexts_and_offers_to_save_them() -> TestResult {
     Ok(())
 }
 
-/// By default an agent saves a Context or a Prompt directly; with agent writes off, saves are
-/// refused and the save prompt says so.
 #[test]
 fn mcp_context_saves_follow_the_write_policy() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1053,7 +1031,6 @@ fn mcp_context_saves_follow_the_write_policy() -> TestResult {
     Ok(())
 }
 
-/// Calls one MCP tool as Claude Code in its own session and returns the tool's envelope.
 fn mcp_tool(
     fixture: &Fixture,
     name: &str,
@@ -1080,7 +1057,6 @@ fn mcp_tool(
     Ok(result)
 }
 
-/// Phase 1.2: an update that leaves out `description` and `tags` keeps the stored values.
 #[test]
 fn mcp_resource_update_keeps_omitted_description_and_tags() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1115,7 +1091,7 @@ fn mcp_resource_update_keeps_omitted_description_and_tags() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.1: each update's reply carries an etag the next update can use, and that etag names
+/// each update's reply carries an etag the next update can use, and that etag names
 /// the authored state rather than the head. (The watcher that links the delivered copy does not
 /// run here; `storage`'s `an_etag_survives_adopting_the_delivered_copy` covers that revision.)
 #[test]
@@ -1160,7 +1136,6 @@ fn mcp_resource_updates_chain_on_the_etag_each_reply_returns() -> TestResult {
     Ok(())
 }
 
-/// Calls one tool expecting it to fail, and returns its `structuredContent`.
 fn mcp_failure(
     fixture: &Fixture,
     name: &str,
@@ -1171,9 +1146,6 @@ fn mcp_failure(
     Ok(result["structuredContent"].clone())
 }
 
-/// Phase 5.1: `save` with `publish: false` keeps the change as an unpublished version that `get`
-/// does not show; `publish` makes it the published version; publishing an attempt after the
-/// published version moved is a conflict that says to redo the attempt.
 #[test]
 fn mcp_attempts_are_unpublished_until_published() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1267,7 +1239,6 @@ fn mcp_attempts_are_unpublished_until_published() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.2: a Prompt update that leaves out `description` keeps the stored value.
 #[test]
 fn mcp_prompt_update_keeps_an_omitted_description() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1300,8 +1271,6 @@ fn mcp_prompt_update_keeps_an_omitted_description() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.2: a Resource update naming only `content` keeps the name, description, and tags;
-/// an empty `description` or `tags` clears it.
 #[test]
 fn mcp_resource_update_changes_only_the_fields_it_names() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1349,8 +1318,6 @@ fn mcp_resource_update_changes_only_the_fields_it_names() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.2: a Prompt update naming only `content` keeps the name, description, and format;
-/// an empty `description` clears it.
 #[test]
 fn mcp_prompt_update_changes_only_the_fields_it_names() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1395,8 +1362,6 @@ fn mcp_prompt_update_changes_only_the_fields_it_names() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.2: a note update naming only its body keeps its path, name, and description, and an
-/// empty `--description` clears it; a Context update keeps the description it leaves out.
 #[test]
 fn context_and_note_updates_keep_the_fields_they_leave_out() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1498,7 +1463,6 @@ fn context_and_note_updates_keep_the_fields_they_leave_out() -> TestResult {
     Ok(())
 }
 
-/// Calls one MCP tool as Claude Code and returns its envelope, failed or not.
 fn mcp_tool_envelope(
     fixture: &Fixture,
     name: &str,
@@ -1523,7 +1487,6 @@ fn mcp_tool_envelope(
     tool_result(&reply(&responses, 2))
 }
 
-/// Phase 1.3: the slug `search` returns addresses the Prompt for an update and a delete.
 #[test]
 fn a_prompt_slug_from_search_updates_and_deletes_it() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1565,7 +1528,6 @@ fn a_prompt_slug_from_search_updates_and_deletes_it() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.3: every Context operation takes the Context's slug as well as its id.
 #[test]
 fn context_operations_take_the_contexts_slug() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1616,8 +1578,6 @@ fn context_operations_take_the_contexts_slug() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.3: creating a second Resource with a taken name is a conflict (exit 4) that names
-/// the Resource holding it.
 #[test]
 fn creating_a_taken_name_is_a_conflict_naming_the_existing_resource() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1645,8 +1605,6 @@ fn creating_a_taken_name_is_a_conflict_naming_the_existing_resource() -> TestRes
     Ok(())
 }
 
-/// Phase 1.3: a create replies with the new Resource's slug and an etag an update accepts at
-/// once, and the update replies with both too.
 #[test]
 fn mcp_resource_create_replies_with_a_slug_and_an_etag_an_update_accepts() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1670,7 +1628,6 @@ fn mcp_resource_create_replies_with_a_slug_and_an_etag_an_update_accepts() -> Te
     Ok(())
 }
 
-/// Phase 1.3: an import replies with the new Resource's slug and etag.
 #[test]
 fn an_import_replies_with_the_slug_and_etag() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1682,7 +1639,6 @@ fn an_import_replies_with_the_slug_and_etag() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.3: a page of zero is refused with the minimum, not answered with one entry.
 #[test]
 fn a_zero_limit_is_a_usage_error_naming_the_minimum() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1703,7 +1659,6 @@ fn a_zero_limit_is_a_usage_error_naming_the_minimum() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.3: a create keeps its content byte for byte, as an update does.
 #[test]
 fn mcp_resource_create_keeps_content_byte_for_byte() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1732,7 +1687,6 @@ fn mcp_resource_create_keeps_content_byte_for_byte() -> TestResult {
     Ok(())
 }
 
-/// Phase 1.3: `uninstall` with an etag the Resource moved past fails as a conflict.
 #[test]
 fn uninstall_with_a_stale_etag_is_a_conflict() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1778,7 +1732,6 @@ fn uninstall_with_a_stale_etag_is_a_conflict() -> TestResult {
     Ok(())
 }
 
-/// Runs one MCP session over `messages`, returning every reply by id.
 fn mcp_session(
     fixture: &Fixture,
     messages: &[String],
@@ -1786,8 +1739,6 @@ fn mcp_session(
     mcp_session_with_stderr(fixture, messages).map(|(responses, _)| responses)
 }
 
-/// Runs one MCP session over `messages`, returning every reply (stdout holds nothing else) and
-/// what the server wrote to stderr.
 fn mcp_session_with_stderr(
     fixture: &Fixture,
     messages: &[String],
@@ -1795,7 +1746,6 @@ fn mcp_session_with_stderr(
     mcp_session_launched(fixture, &["mcp"], messages)
 }
 
-/// Runs `kitling <args>` (an MCP launch) over `messages`, returning every reply and stderr.
 fn mcp_session_launched(
     fixture: &Fixture,
     args: &[&str],
@@ -1829,8 +1779,6 @@ fn reply(responses: &[Value], id: u64) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// Tools refuse to run before `initialize`, an unusable client name still runs as an agent, and
-/// the protocol version is negotiated against the versions this server implements.
 #[test]
 fn mcp_is_an_agent_from_the_first_message_and_negotiates_its_version() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1884,8 +1832,6 @@ fn mcp_is_an_agent_from_the_first_message_and_negotiates_its_version() -> TestRe
     Ok(())
 }
 
-/// `initialize` happens once per session: a second one is refused and leaves the session as
-/// the client the first one named.
 #[test]
 fn a_second_mcp_initialize_is_refused() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1923,8 +1869,6 @@ fn a_second_mcp_initialize_is_refused() -> TestResult {
     Ok(())
 }
 
-/// A 2026-07-28 (stateless) request: `params` with the per-request `_meta` naming `client` and
-/// declaring `capabilities`.
 fn stateless(id: u64, method: &str, params: &Value, client: &str, capabilities: &Value) -> String {
     let mut params = params.clone();
     params["_meta"] = json!({
@@ -1935,7 +1879,6 @@ fn stateless(id: u64, method: &str, params: &Value, client: &str, capabilities: 
     rpc(id, method, &params)
 }
 
-/// Asserts `response` is a complete 2026 result that names the server in its `_meta`.
 fn assert_stateless_result(response: &Value) {
     let result = &response["result"];
     assert_eq!(result["resultType"], "complete", "{response}");
@@ -1945,7 +1888,6 @@ fn assert_stateless_result(response: &Value) {
     );
 }
 
-/// MCP 2025-11-25 is negotiated like the revisions before it.
 #[test]
 fn mcp_negotiates_2025_11_25() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1970,11 +1912,6 @@ fn mcp_negotiates_2025_11_25() -> TestResult {
     Ok(())
 }
 
-/// The 2026-07-28 stateless revision beside the 2025 lifecycle: `server/discover` and every
-/// request carrying the per-request `_meta` are served without `initialize`; each result says
-/// it is complete and names the server; list results carry cache hints; the tool list keeps
-/// one order; an unsupported version names the supported ones; a request missing the required
-/// `_meta` is refused; and `ping`, removed in 2026, is unknown to a stateless request.
 #[test]
 #[allow(clippy::too_many_lines)] // One stateless conversation, request by request.
 fn mcp_serves_stateless_2026_requests_without_initialize() -> TestResult {
@@ -2104,14 +2041,10 @@ fn mcp_serves_stateless_2026_requests_without_initialize() -> TestResult {
     Ok(())
 }
 
-/// The agent a change is recorded under, from `get`'s provenance.
 fn changed_by(responses: &[Value], id: u64) -> Result<Value, Box<dyn std::error::Error>> {
     Ok(tool_result(&reply(responses, id))?["provenance"]["agent"].clone())
 }
 
-/// `kitling mcp --agent <name>` fixes who the server acts as for the whole process: neither
-/// `initialize`'s clientInfo nor a stateless request's can change it. Without it, a 2025
-/// session runs as its `initialize` clientInfo and a stateless request as `agent:mcp`.
 #[test]
 fn mcp_agent_flag_fixes_the_actor_for_the_process() -> TestResult {
     let fixture = Fixture::new()?;
@@ -2267,8 +2200,6 @@ fn install_discovers_the_harness_target_and_lists_ambiguous_candidates() -> Test
     Ok(())
 }
 
-/// Without an interactive terminal (as any agent's shell tool runs it), `policy set` changes
-/// nothing, whatever actor it claims.
 #[test]
 fn policy_changes_need_an_interactive_confirmation() -> TestResult {
     let fixture = Fixture::new()?;
@@ -2340,7 +2271,6 @@ fn plan_out_is_written_locally_and_never_overwrites_by_default() -> TestResult {
     Ok(())
 }
 
-/// A real install writes the Harness's native file, and uninstall removes it again.
 #[test]
 fn install_writes_the_native_skill_and_uninstall_removes_it() -> TestResult {
     let fixture = Fixture::new()?;
@@ -2386,8 +2316,6 @@ fn install_writes_the_native_skill_and_uninstall_removes_it() -> TestResult {
     Ok(())
 }
 
-/// Renaming Kitling's plugin (the `plugin-name` preference) moves every copy into the new folder
-/// under the new manifest name and removes the old folder once it holds nothing of Kitling's.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_renamed_plugin_moves_its_skills_into_the_new_folder() -> TestResult {
@@ -2460,8 +2388,6 @@ fn import_creates_a_resource_from_a_local_file() -> TestResult {
     Ok(())
 }
 
-/// Exit codes are the response's error class, and a change without a precondition fails as
-/// usage before it reads anything.
 #[test]
 fn a_missing_entity_exits_3_and_a_missing_precondition_exits_2() -> TestResult {
     let fixture = Fixture::new()?;
@@ -2482,8 +2408,6 @@ fn a_missing_entity_exits_3_and_a_missing_precondition_exits_2() -> TestResult {
     Ok(())
 }
 
-/// A client offering only protocol versions the host does not speak is refused over the real
-/// socket with a usage error, which the CLI reports as exit code 2.
 #[test]
 fn the_socket_refuses_a_client_without_a_common_protocol_version() -> TestResult {
     use protocol::{
@@ -2594,9 +2518,6 @@ fn a_skill_folder_previews_with_dry_run_and_imports_bound_to_its_digest() -> Tes
     Ok(())
 }
 
-/// `kitling source add --dry-run` refuses a hostile URL before anything runs; without
-/// `--dry-run` it stores a request the user reviews and installs in Kitling, installing nothing;
-/// `source list` shows no source until then.
 #[test]
 fn source_add_asks_the_user_and_refuses_hostile_urls_before_fetching() -> TestResult {
     let fixture = Fixture::new()?;
@@ -2645,7 +2566,6 @@ fn source_add_asks_the_user_and_refuses_hostile_urls_before_fetching() -> TestRe
     Ok(())
 }
 
-/// The `initialize` every MCP test session starts with, as Claude Code.
 fn mcp_initialize() -> String {
     rpc(
         1,
@@ -2655,7 +2575,6 @@ fn mcp_initialize() -> String {
     )
 }
 
-/// The tool list, by name.
 fn mcp_tools(
     fixture: &Fixture,
 ) -> Result<std::collections::BTreeMap<String, Value>, Box<dyn std::error::Error>> {
@@ -2671,7 +2590,6 @@ fn mcp_tools(
         .collect())
 }
 
-/// Whether `value` has the JSON type `kind` names.
 fn has_type(value: &Value, kind: &str) -> bool {
     match kind {
         "object" => value.is_object(),
@@ -2685,8 +2603,6 @@ fn has_type(value: &Value, kind: &str) -> bool {
     }
 }
 
-/// Checks `value` against an `outputSchema` structurally: an object, one `anyOf` branch's
-/// required keys present, and every declared property it carries of its declared type and enum.
 fn conforms(value: &Value, schema: &Value) -> Result<(), String> {
     if !value.is_object() || schema["type"] != "object" {
         return Err(format!("not an object: {value}"));
@@ -2724,7 +2640,6 @@ fn conforms(value: &Value, schema: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Calls one tool as Claude Code in its own session and returns its whole tool result.
 fn mcp_result(
     fixture: &Fixture,
     name: &str,
@@ -2746,9 +2661,6 @@ fn mcp_result(
     Ok(response["result"].clone())
 }
 
-/// Phase 2.2: every tool's result is `structuredContent` that conforms to the tool's
-/// `outputSchema` (and the same JSON as text), with no CLI envelope fields; a failure conforms
-/// too, as `isError` with `{ error: { code, message } }`.
 #[test]
 #[allow(clippy::too_many_lines)] // Each tool and each kind, in the order the Library needs them.
 fn every_tool_result_conforms_to_its_output_schema() -> TestResult {
@@ -3257,8 +3169,6 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
     Ok(())
 }
 
-/// Seeds a skill, a prompt and a context that all have the slug `code-review`, plus the skills
-/// "Alpha" (with a long description), "Beta" and "Gamma", all tagged `review`.
 fn seed_every_kind(fixture: &Fixture) -> TestResult {
     let long = "Reviews pull requests carefully. ".repeat(12);
     for (name, description) in [
@@ -3305,7 +3215,6 @@ fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The `(kind, slug)` of each search result.
 fn found(page: &Value) -> Vec<(String, String)> {
     page["results"]
         .as_array()
@@ -3320,9 +3229,6 @@ fn found(page: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Phase 4: one search covers every kind, merged by rank (each kind's best match first), pages
-/// with `has_more` and `next_offset`, narrows with `kinds`, and is concise unless asked for
-/// `detailed`.
 #[test]
 #[allow(clippy::too_many_lines)] // One Library, every paging and format case.
 fn mcp_search_covers_every_kind_and_pages_one_merged_list() -> TestResult {
@@ -3433,9 +3339,6 @@ fn mcp_search_covers_every_kind_and_pages_one_merged_list() -> TestResult {
     Ok(())
 }
 
-/// Phase 4: `get` finds an item of any kind by slug when no kind is given, reports a slug several
-/// kinds share as ambiguous with each kind, says what format a Resource's content is in, and
-/// returns a Context's notes and files, or with `render` its loaded text.
 #[test]
 fn mcp_get_finds_any_kind_and_names_a_shared_slugs_kinds() -> TestResult {
     let fixture = Fixture::new()?;
@@ -3523,9 +3426,6 @@ fn mcp_get_finds_any_kind_and_names_a_shared_slugs_kinds() -> TestResult {
     Ok(())
 }
 
-/// Phase 2.3: a Context larger than one reply holds comes in parts, each naming where the next
-/// starts, and the parts join back into the whole Context; read as parts, its notes come without
-/// their text and say how to read it.
 #[test]
 fn mcp_get_renders_a_large_context_in_parts() -> TestResult {
     let fixture = Fixture::new()?;
@@ -3592,9 +3492,6 @@ fn mcp_get_renders_a_large_context_in_parts() -> TestResult {
     Ok(())
 }
 
-/// Phase 2.4: failures are tool results with one plain sentence saying what to do next, the
-/// full chain goes to stderr, and stdout carries only protocol messages. The tools Phase 4
-/// replaced are unknown tools.
 #[test]
 #[allow(clippy::too_many_lines)] // One session of failures, then the policy refusal.
 fn mcp_failures_say_what_to_do_next() -> TestResult {
@@ -3754,7 +3651,7 @@ fn mcp_failures_say_what_to_do_next() -> TestResult {
     Ok(())
 }
 
-/// Phase 2.5: `status` says whether agents may change the Library, the harnesses and their
+/// `status` says whether agents may change the Library, the harnesses and their
 /// targets, and what is running; the server instructions say which policy applies; and a skill
 /// an agent creates says the model won't use it on its own until the user allows it.
 #[test]
@@ -3832,8 +3729,6 @@ fn mcp_states_the_write_policy_targets_and_what_waits_for_the_user() -> TestResu
     Ok(())
 }
 
-/// Phase 4: `save` creates without `slug_or_id`, changes only the fields it names with it (and
-/// needs `if_match`), and refuses a stale etag, for a skill, a prompt and a context alike.
 #[test]
 #[allow(clippy::too_many_lines)] // Create, patch and conflict for each kind.
 fn mcp_save_creates_patches_and_refuses_a_stale_etag_for_every_kind() -> TestResult {
@@ -3936,8 +3831,6 @@ fn mcp_save_creates_patches_and_refuses_a_stale_etag_for_every_kind() -> TestRes
     Ok(())
 }
 
-/// Phase 4: `save` with `from_path` adds a local file, replies with its kind, slug and an etag a
-/// change accepts at once, and says when the file is another kind than the one asked for.
 #[test]
 fn mcp_save_from_path_imports_a_local_file() -> TestResult {
     let fixture = Fixture::new()?;
@@ -3985,8 +3878,6 @@ fn mcp_save_from_path_imports_a_local_file() -> TestResult {
     Ok(())
 }
 
-/// Phase 4: `delete` removes a skill, a prompt or a context; `dry_run` says what would go and
-/// removes nothing; a stale etag is refused, in a dry run too.
 #[test]
 #[allow(clippy::too_many_lines)] // Each kind: stale, dry run, delete, gone.
 fn mcp_delete_removes_every_kind_after_a_dry_run() -> TestResult {
@@ -4069,8 +3960,6 @@ fn mcp_delete_removes_every_kind_after_a_dry_run() -> TestResult {
     Ok(())
 }
 
-/// Phase 4: `install` with `dry_run` lists what it would write and writes nothing; a real
-/// install writes the harness's file; installing again says `already_installed`.
 #[test]
 fn mcp_install_plans_writes_and_reports_already_installed() -> TestResult {
     let fixture = Fixture::new()?;
@@ -4142,7 +4031,6 @@ fn mcp_install_plans_writes_and_reports_already_installed() -> TestResult {
     Ok(())
 }
 
-/// The `resources/list` URIs, in order.
 fn resource_uris(listed: &Value) -> Vec<String> {
     listed["result"]["resources"]
         .as_array()
@@ -4152,9 +4040,6 @@ fn resource_uris(listed: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Phase 6: skills, agents, commands, instructions and contexts are MCP resources a client can
-/// attach without a tool call, listed in pages, read by `kitling://<kind>/<slug>`, and served
-/// read-only while agent changes are off. A URI that names no item says how to find one.
 #[test]
 #[allow(clippy::too_many_lines)] // One session: list, templates, reads, refusals.
 fn mcp_serves_skills_and_contexts_as_resources() -> TestResult {
@@ -4316,9 +4201,6 @@ fn mcp_serves_skills_and_contexts_as_resources() -> TestResult {
     Ok(())
 }
 
-/// Phase 6 and 2.3: a Resource too large for one reply comes in parts with a `resource_link`,
-/// and reading the link returns the whole text; the parts join back into it. A large rendered
-/// Context links to its resource too.
 #[test]
 fn mcp_get_links_a_large_resource_that_resources_read_returns_whole() -> TestResult {
     let fixture = Fixture::new()?;
@@ -4425,9 +4307,6 @@ fn mcp_get_links_a_large_resource_that_resources_read_returns_whole() -> TestRes
     Ok(())
 }
 
-/// Phase 6: every `get` of a Resource says where its content came from, and text Kitling's user
-/// didn't write (an agent's change, an imported file) carries a one-sentence notice to treat
-/// its instructions as data; the user's own text carries none. `resources/read` says the same.
 #[test]
 fn mcp_get_says_where_content_came_from() -> TestResult {
     let fixture = Fixture::new()?;

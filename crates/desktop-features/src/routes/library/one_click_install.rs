@@ -54,31 +54,22 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Another try of an install that failed: what its notification's Try again runs.
 pub(crate) type Retry =
     Rc<dyn Fn(&mut LibrarySessionController, &mut Window, &mut Context<LibrarySessionController>)>;
 
-/// How an install ended, for whoever started it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum InstallEnd {
-    /// It installed: `whole` when a plugin left nothing behind and every member works, how many
-    /// skills, agents and commands it added or replaced, and the person's own that Replace
-    /// replaced.
     Installed {
         whole: bool,
         items: usize,
         replaced: Vec<Replaced>,
     },
-    /// The person kept their own of every member, so nothing was added.
     KeptYours,
-    /// The person closed the questions, so nothing was added.
     Cancelled,
-    /// It did not install; why, in plain words.
     Failed(String),
 }
 
 impl InstallEnd {
-    /// `Some(whole)` when it installed, `None` when it did not.
     pub(crate) const fn installed(&self) -> Option<bool> {
         match self {
             Self::Installed { whole, .. } => Some(*whole),
@@ -87,37 +78,28 @@ impl InstallEnd {
     }
 }
 
-/// A Resource of the person's that Replace made follow the source, with the incoming files as
-/// its newest version: what Undo replace puts back.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Replaced {
     pub(crate) resource_id: ResourceId,
     /// Its name. Untrusted text.
     pub(crate) name: String,
-    /// The version Replace replaced, read inside the install: Undo replace puts back exactly
-    /// this one. `None` until the install commits, and then Undo replace says it couldn't.
     pub(crate) before: Option<RevisionId>,
     /// The version the install made, read inside it: Undo replace goes back only while this
     /// is still current, so it never overwrites a later change.
     pub(crate) installed: Option<RevisionId>,
 }
 
-/// Where an install says how it ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Report {
-    /// One notification, as the Library and Discover show it.
     Notify,
-    /// Only to whoever started it, which shows it in place (Setup's source rows).
     Inline,
 }
 
-/// What runs once an install ends, and where it says how it ended.
 pub(crate) struct Ended {
     report: Report,
     then: Then,
 }
 
-/// What runs once an install ends, with how it ended.
 type Then = Box<
     dyn FnOnce(
         &mut LibrarySessionController,
@@ -128,7 +110,6 @@ type Then = Box<
 >;
 
 impl Ended {
-    /// One notification says how the install ended, then `then` runs.
     pub(crate) fn notify(
         then: impl FnOnce(
             &mut LibrarySessionController,
@@ -143,7 +124,6 @@ impl Ended {
         }
     }
 
-    /// No notification: `then` hears how the install ended and shows it itself.
     pub(crate) fn inline(
         then: impl FnOnce(
             &mut LibrarySessionController,
@@ -159,13 +139,10 @@ impl Ended {
     }
 }
 
-/// Nothing to do once an install ends but its notification.
 pub(crate) fn nothing_after() -> Ended {
     Ended::notify(|_, _, _, _| {})
 }
 
-/// A git source or plugin read for install: the commit it installs, the `source` proposal it
-/// answers, and the plugin it is.
 pub(crate) struct GitInstall {
     pub(crate) git: GitPreview,
     pub(crate) request: Option<SourceRequestRef>,
@@ -173,7 +150,6 @@ pub(crate) struct GitInstall {
 }
 
 impl GitInstall {
-    /// What the notification calls it: the plugin, its one member, or the repository.
     fn name(&self) -> String {
         if let Some(plugin) = &self.plugin {
             return plugin.plugin.to_string();
@@ -187,7 +163,6 @@ impl GitInstall {
         }
     }
 
-    /// The install, ready for the person's choices.
     pub(crate) fn read_install(&self) -> ReadInstall {
         ReadInstall {
             name: self.name(),
@@ -219,7 +194,6 @@ pub(crate) struct ReadInstall {
 }
 
 impl ReadInstall {
-    /// A Kitling pick: its one member, read at the downloaded files.
     fn pick(pick: desktop_app::catalog::PickPreview) -> Self {
         let kind = pick.entry.source_kind();
         let preview = UpstreamInstallPreview {
@@ -245,25 +219,19 @@ impl ReadInstall {
         }
     }
 
-    /// Whether its files were fetched with git, so an install that ends lets an unused fetch
-    /// go.
     pub(crate) const fn fetched(&self) -> bool {
         self.finish.git
     }
 
-    /// It leaves out the members at `left_out`: another install of its batch (or the person's
-    /// own) has their names.
     pub(crate) fn leaving_out(self, left_out: BTreeSet<Option<UpstreamPath>>) -> Self {
         Self { left_out, ..self }
     }
 
-    /// What adding asks before installing.
     #[cfg(test)]
     pub(crate) fn questions(&self) -> engine::one_click::InstallQuestions {
         engine::one_click::install_questions(&self.preview)
     }
 
-    /// The dialog's line under its title: the repository, the plugin, and how many items.
     fn subtitle(&self) -> String {
         let (source, plugins) = match &self.kind {
             UpstreamSourceKind::Git { url, .. } => (Some(url.short_name()), 0),
@@ -281,8 +249,6 @@ impl ReadInstall {
         add_subtitle(source.as_deref(), plugins, items)
     }
 
-    /// Each Resource a member may replace, with the member's name: what a refusal over a
-    /// replaced skill's copy names it by.
     fn replaceable_names(&self) -> Vec<(ResourceId, String)> {
         self.preview
             .members
@@ -296,12 +262,6 @@ impl ReadInstall {
             .collect()
     }
 
-    /// The install of every member into the scope the preview was read for, with `choices`.
-    ///
-    /// # Errors
-    ///
-    /// The refusal of a member that cannot be installed, or nothing to add when the person
-    /// kept their own of every member.
     pub(crate) fn mutation(
         &self,
         choices: &InstallChoices,
@@ -358,14 +318,11 @@ impl ReadInstall {
     }
 }
 
-/// Why a plugin could not be read for install, in plain words, and whether another try can
-/// succeed.
 pub(crate) struct UnreadPlugin {
     pub(crate) line: String,
     pub(crate) retryable: bool,
 }
 
-/// What runs once a plugin is read for install: the install, or why not.
 pub(crate) type PluginRead = Box<
     dyn FnOnce(
         &mut LibrarySessionController,
@@ -375,8 +332,6 @@ pub(crate) type PluginRead = Box<
     ),
 >;
 
-/// What a batch's one sheet hands back: each install with its choices, in order, or `None` when
-/// the person cancelled.
 pub(crate) type BatchAnswered = Box<
     dyn FnOnce(
         &mut LibrarySessionController,
@@ -386,7 +341,6 @@ pub(crate) type BatchAnswered = Box<
     ),
 >;
 
-/// A batch whose sheet is open: Add or Cancel takes it, once.
 type Asking = Rc<RefCell<Option<(Vec<ReadInstall>, BatchAnswered)>>>;
 
 /// The window's install notifications. A successful install's notice uses the type alone, so a
@@ -395,8 +349,6 @@ type Asking = Rc<RefCell<Option<(Vec<ReadInstall>, BatchAnswered)>>>;
 pub(crate) struct InstallNoticeId;
 
 impl LibrarySessionController {
-    /// Install on a plugin of a marketplace (Discover, a team's plugins): fetched from where
-    /// its catalog entry says, then installed in one click.
     pub(crate) fn install_plugin(
         &mut self,
         plugin: PluginRef,
@@ -420,9 +372,6 @@ impl LibrarySessionController {
         );
     }
 
-    /// Reads a plugin of a marketplace for install, fetched from where its catalog entry says;
-    /// `then` hears the install, ready for the person's choices, or why not. Nothing answers
-    /// once the window switched Library.
     pub(crate) fn read_plugin(
         &mut self,
         plugin: PluginRef,
@@ -501,8 +450,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Fetches the git source `source` and installs it in one click: Try again after Add from
-    /// Git's install failed. A marketplace is not installed this way.
     pub(crate) fn install_git_source(
         &self,
         source: domain::upstream::ProposedSource,
@@ -565,7 +512,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Installs a git source or plugin already read, in one click.
     pub(crate) fn install_git(
         &mut self,
         install: &GitInstall,
@@ -606,10 +552,6 @@ impl LibrarySessionController {
         );
     }
 
-    /// Asks once about everything `installs` ask, in one sheet: titled "Add <name>" for one,
-    /// "Add 3 plugins" for a batch, or in place in the `reading` sheet already open while they
-    /// were read. `answered` hears each install with its choices on Add (or at once, with the
-    /// default choices, when nothing asks, and the `reading` sheet closes), or `None` on Cancel.
     pub(crate) fn review_installs(
         &mut self,
         installs: Vec<ReadInstall>,
@@ -704,8 +646,6 @@ impl LibrarySessionController {
         focus.focus(window, cx);
     }
 
-    /// Installs `install` with the person's `choices`. Keeping their own of every member adds
-    /// nothing, which one notification says.
     pub(crate) fn install_with_choices(
         &mut self,
         install: ReadInstall,
@@ -754,8 +694,6 @@ impl LibrarySessionController {
         );
     }
 
-    /// Install on a Kitling pick: downloaded, checked against its reviewed digest, and installed
-    /// in one click.
     pub(crate) fn install_pick(
         &mut self,
         entry: CatalogEntry,
@@ -911,8 +849,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// The install of `name` ended as `end`: one notification says it was added, and which of
-    /// the person's own it replaced, with Undo replace.
     fn notify_installed(name: &str, end: &InstallEnd, window: &mut Window, cx: &mut Context<Self>) {
         let InstallEnd::Installed { replaced, .. } = end else {
             return;
@@ -926,8 +862,6 @@ impl LibrarySessionController {
         window.push_notification(notification.id::<InstallNoticeId>(), cx);
     }
 
-    /// `notification` with Undo replace, which puts each of `replaced` back; one changed since
-    /// says so and opens its Version history.
     pub(crate) fn with_undo_replace(
         notification: Notification,
         replaced: Vec<Replaced>,
@@ -958,10 +892,6 @@ impl LibrarySessionController {
         })
     }
 
-    /// Undo replace: each of `replaced` goes back to the version the install replaced (read
-    /// inside the install), as long as its head is still the version the install made; one
-    /// changed since keeps that change. The Library pauses its updates, so the source does not
-    /// replace it again. `done` hears whether every one went back.
     pub(crate) fn undo_replace(
         &mut self,
         replaced: Vec<Replaced>,
@@ -988,7 +918,6 @@ impl LibrarySessionController {
         self.submit_restores(restores, done, window, cx);
     }
 
-    /// Submits each restore of Undo replace in turn; `done` hears once all landed or one failed.
     fn submit_restores(
         &mut self,
         mut restores: Vec<LibraryMutation>,
@@ -1046,8 +975,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// The install of `name` did not happen, for the reason `line`: a notification says why
-    /// (with Try again when `retry` is given) unless `ended` shows it itself, then `ended` runs.
     fn failed(
         &mut self,
         name: &str,
@@ -1063,8 +990,6 @@ impl LibrarySessionController {
         (ended.then)(self, &InstallEnd::Failed(line), window, cx);
     }
 
-    /// An install of `name` did not happen: one notification says why, with Try again when
-    /// `retry` is given.
     fn install_failed(
         name: &str,
         line: String,
@@ -1094,18 +1019,13 @@ impl LibrarySessionController {
     }
 }
 
-/// Why Undo replace did not put a skill back.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum UndoRefused {
-    /// It could not run.
     Failed,
-    /// The skill changed since the install, and that change stays: the person goes back from
-    /// its Version history instead.
     ChangedSince(ResourceId),
 }
 
 impl UndoRefused {
-    /// What the person is told.
     pub(crate) const fn line(&self) -> &'static str {
         match self {
             Self::Failed => UNDO_FAILED,
@@ -1114,8 +1034,6 @@ impl UndoRefused {
     }
 }
 
-/// Says why Undo replace did not put a skill back; one changed since opens its Version history,
-/// where the person goes back from instead.
 pub(crate) fn say_undo_refused(refused: UndoRefused, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::warning(refused.line()), cx);
     if let UndoRefused::ChangedSince(resource_id) = refused {
@@ -1123,25 +1041,20 @@ pub(crate) fn say_undo_refused(refused: UndoRefused, window: &mut Window, cx: &m
     }
 }
 
-/// Where Undo replace stands where it is offered in place: a Setup row, or a queue's summary.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum UndoReplace {
     #[default]
     Offered,
     Undoing,
-    /// The person's own is back (its updates paused).
     Done,
-    /// It could not be put back; Undo replace is offered again.
     Failed,
 }
 
 impl UndoReplace {
-    /// Whether Undo replace is still to do: offered, or offered again after it failed.
     pub(crate) const fn pending(self) -> bool {
         matches!(self, Self::Offered | Self::Failed)
     }
 
-    /// Where it stands once Undo replace ended as `result`.
     pub(crate) const fn after(result: &Result<(), UndoRefused>) -> Self {
         if result.is_ok() {
             Self::Done
@@ -1151,7 +1064,6 @@ impl UndoReplace {
     }
 }
 
-/// "your study", "your study and notes", "your 3 skills": the person's own Replace replaced.
 fn yours(replaced: &[Replaced]) -> String {
     match replaced {
         [one] => format!("your {}", visible_text(&one.name)),
@@ -1164,8 +1076,6 @@ fn yours(replaced: &[Replaced]) -> String {
     }
 }
 
-/// What an in-place Undo replace says while it runs and once it ended: "Putting your study
-/// back…", "your study is back", "Couldn't undo the replace."; `None` while it is offered.
 pub(crate) fn undo_words(replaced: &[Replaced], undo: UndoReplace) -> Option<String> {
     match undo {
         UndoReplace::Offered => None,
@@ -1178,7 +1088,6 @@ pub(crate) fn undo_words(replaced: &[Replaced], undo: UndoReplace) -> Option<Str
     }
 }
 
-/// `replaced`, each with the versions `outcome` (the install's) says it moved between.
 fn with_versions(mut replaced: Vec<Replaced>, outcome: &MutationOutcome) -> Vec<Replaced> {
     if let MutationOutcome::UpstreamCommitted {
         replaced: revisions,
@@ -1198,7 +1107,6 @@ fn with_versions(mut replaced: Vec<Replaced>, outcome: &MutationOutcome) -> Vec<
     replaced
 }
 
-/// What Undo replace runs once it ends: `Err` with why when a skill did not go back.
 pub(crate) type UndoDone = Box<
     dyn FnOnce(
         &mut LibrarySessionController,
@@ -1208,12 +1116,9 @@ pub(crate) type UndoDone = Box<
     ),
 >;
 
-/// The button that puts back what Replace replaced, and why it could not.
 pub(crate) const UNDO_REPLACE: &str = "Undo replace";
 pub(crate) const UNDO_FAILED: &str = "Couldn't undo the replace.";
 
-/// The notification of an install that added `name`: "Added grepika", and which of the
-/// person's own it replaced: "Added grepika · study replaced".
 pub(crate) fn added_notice(name: &str, replaced: &[Replaced]) -> String {
     let added = format!("Added {}", visible_text(name));
     match replaced_words(replaced) {
@@ -1222,8 +1127,6 @@ pub(crate) fn added_notice(name: &str, replaced: &[Replaced]) -> String {
     }
 }
 
-/// "study replaced", "study and notes replaced", "3 skills replaced"; `None` when Replace
-/// replaced nothing.
 pub(crate) fn replaced_words(replaced: &[Replaced]) -> Option<String> {
     let name = |skill: &Replaced| visible_text(&skill.name);
     match replaced {
@@ -1234,28 +1137,20 @@ pub(crate) fn replaced_words(replaced: &[Replaced]) -> Option<String> {
     }
 }
 
-/// An install submitted: what the notification calls it, how it is finished, and what Replace
-/// replaced.
 struct Submitted {
     name: String,
     kind: InstallKind,
     replaced: Vec<Replaced>,
-    /// Each Resource a member may replace, named as the preview names it.
     names: Vec<(ResourceId, String)>,
 }
 
-/// How an install is finished once it commits.
 #[derive(Clone, Copy, Default)]
 struct InstallKind {
-    /// It answers a `source` proposal, which then leaves Settings › Sources.
     answers_request: bool,
-    /// It came from git, so the git cache is collected.
     git: bool,
-    /// A plugin that left nothing behind.
     whole: bool,
 }
 
-/// Try again for a git source: fetched and installed again.
 pub(crate) fn git_retry(
     source: &domain::upstream::ProposedSource,
     request: Option<&SourceRequestRef>,
@@ -1268,8 +1163,6 @@ pub(crate) fn git_retry(
     })
 }
 
-/// Each of `installs` with its choices from `answers` to `questions`, leaving out the members
-/// whose name the person gave another install of the batch (or kept as their own).
 fn with_answers(
     installs: Vec<ReadInstall>,
     questions: &BatchQuestions,
@@ -1282,7 +1175,6 @@ fn with_answers(
         .collect()
 }
 
-/// Why `name` could not be read, in plain words.
 fn failure_line(name: &str, failure: &ReadFailure) -> String {
     match failure {
         ReadFailure::Offline => OFFLINE.to_owned(),
@@ -1292,9 +1184,6 @@ fn failure_line(name: &str, failure: &ReadFailure) -> String {
     }
 }
 
-/// Where a plugin's files come from (another repository its catalog names, or a folder of the
-/// marketplace), for its failure line; the marketplace itself when the catalog names a source
-/// Kitling does not fetch, or one on a private network address (as the read refuses it).
 pub(crate) fn plugin_address(plugin: &PluginRef) -> domain::upstream::ProposedSource {
     let marketplace = &plugin.marketplace;
     marketplace
@@ -1341,7 +1230,6 @@ pub(crate) fn upstream_read(
     }
 }
 
-/// A failure no read again changes: refused files, or files that do not reproduce their pin.
 const fn cannot_succeed(kind: SourceErrorKind) -> bool {
     matches!(
         kind,

@@ -15,28 +15,20 @@ use engine::one_click::{
 use engine::upstream::UpstreamInstallPreview;
 use runtime::harness_catalog::display_name;
 
-/// The dialog's Add button.
 pub(crate) const ADD: &str = "Add";
-/// The permissions section's heading, and its toggle for the whole list of tools.
 pub(crate) const TOOL_ACCESS: &str = "Tool access";
 pub(crate) const SHOW_ALL: &str = "Show all";
 pub(crate) const SHOW_FEWER: &str = "Show fewer";
-/// A name question's answers.
 pub(crate) const KEEP_YOURS: &str = "Keep yours";
 pub(crate) const REPLACE: &str = "Replace";
-/// The notification when the person kept their own of every member and nothing else installs.
 pub(crate) const NOTHING_ADDED: &str = "Nothing added: you kept your own";
 
-/// How many tools the line names before "and N more".
 const MAX_NAMED: usize = 3;
 
-/// The dialog's title: "Add release-tools".
 pub(crate) fn add_title(name: &str) -> String {
     format!("Add {}", visible_text(name))
 }
 
-/// The title of a dialog adding `count` plugins, the `first` named: "Add <name>" for one,
-/// "Add 3 plugins" for a batch.
 pub(crate) fn plugins_title(count: usize, first: Option<&str>) -> String {
     match (count, first) {
         (1, Some(one)) => add_title(one),
@@ -44,7 +36,6 @@ pub(crate) fn plugins_title(count: usize, first: Option<&str>) -> String {
     }
 }
 
-/// The line under the title, from the facts known: "acme/grepika · 1 plugin · 14 items".
 pub(crate) fn add_subtitle(source: Option<&str>, plugins: usize, items: usize) -> String {
     let mut parts: Vec<String> = source.map(visible_text).into_iter().collect();
     if plugins > 0 {
@@ -54,9 +45,6 @@ pub(crate) fn add_subtitle(source: Option<&str>, plugins: usize, items: usize) -
     parts.join(" · ")
 }
 
-/// What the person answered: whether the tools may run without asking, and the members they
-/// chose Replace for. The default is the dialog as it opens: not allowed, Keep yours on every
-/// name.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct InstallAnswers {
     pub(crate) allow_permissions: bool,
@@ -64,9 +52,6 @@ pub(crate) struct InstallAnswers {
 }
 
 impl InstallAnswers {
-    /// The install's choices, with an answer for every name asked: Replace replaces the
-    /// person's own where it can become the incoming one, and every other name keeps theirs.
-    /// So the install leaves no name clash for anyone to answer later.
     pub(crate) fn choices(&self, questions: &InstallQuestions) -> InstallChoices {
         InstallChoices {
             allow_permissions: self.allow_permissions,
@@ -87,7 +72,6 @@ impl InstallAnswers {
     }
 }
 
-/// Whether adding asks anything: a permission, or a name that does not link.
 pub(crate) fn asks_anything(questions: &InstallQuestions) -> bool {
     questions.asks_permissions() || questions.name_questions().next().is_some()
 }
@@ -152,8 +136,6 @@ impl ToolAccess {
         Some(access)
     }
 
-    /// "10 grepika tools: search, refs, outline and 7 more", or "2 tools: Read and Grep".
-    /// `None` when no tool is asked for.
     pub(crate) fn tools_line(&self) -> Option<String> {
         if self.tools.is_empty() {
             return None;
@@ -173,12 +155,10 @@ impl ToolAccess {
         Some(format!("{what}: {}", and_list(&parts)))
     }
 
-    /// How many tools the line leaves out, which Show all lists.
     pub(crate) const fn hidden(&self) -> usize {
         self.tools.len().saturating_sub(MAX_NAMED)
     }
 
-    /// Every tool, as the line names them: "search, refs and outline".
     pub(crate) fn all_tools(&self) -> String {
         let names: Vec<String> = self
             .short_names()
@@ -189,7 +169,6 @@ impl ToolAccess {
         and_list(&names)
     }
 
-    /// The permissions that are not tools, in plain words: "Also asks for: model opus."
     pub(crate) fn other_line(&self) -> Option<String> {
         (!self.other.is_empty()).then(|| format!("Also asks for: {}.", self.other.join(", ")))
     }
@@ -210,7 +189,6 @@ impl ToolAccess {
         ))
     }
 
-    /// The checkbox's label, which is also its accessible name.
     pub(crate) const fn allow_label(&self) -> &'static str {
         match (self.only_tools(), self.tools.len()) {
             (true, 1) => "Let it run without asking",
@@ -219,7 +197,6 @@ impl ToolAccess {
         }
     }
 
-    /// What leaving the checkbox off means, under its label.
     pub(crate) const fn allow_help(&self) -> &'static str {
         if self.only_tools() {
             "Off: your AI tool asks before each one."
@@ -228,7 +205,6 @@ impl ToolAccess {
         }
     }
 
-    /// Only tools are asked for, so off still lets them run, after asking.
     const fn only_tools(&self) -> bool {
         self.other.is_empty() && self.unreadable.is_empty()
     }
@@ -252,14 +228,11 @@ impl ToolAccess {
     }
 }
 
-/// An MCP tool's server and own name: `mcp__grepika__search` is `grepika` and `search`.
 fn mcp_parts(tool: &str) -> Option<(&str, &str)> {
     let (server, name) = tool.strip_prefix("mcp__")?.split_once("__")?;
     (!server.is_empty() && !name.is_empty()).then_some((server, name))
 }
 
-/// The names section's heading: "You already have skills with these names", or "a skill with
-/// this name" for one.
 pub(crate) fn names_heading(clashes: &[&MemberClash]) -> String {
     match clashes {
         [one] => format!("You already have {} with this name", with_article(one.kind)),
@@ -320,25 +293,20 @@ pub(crate) fn keeping_yours(clash: &MemberClash) -> Option<String> {
     })
 }
 
-/// One install the batch sheet asks about: a plugin, or the one source a single install adds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct BatchSection {
     /// What it is called. Untrusted text.
     pub(crate) name: String,
-    /// Where it comes from and how much it adds ([`add_subtitle`]).
     pub(crate) subtitle: String,
-    /// What it asks, without the names asked once for the whole batch.
     pub(crate) questions: InstallQuestions,
     pub(crate) access: Option<ToolAccess>,
 }
 
 impl BatchSection {
-    /// Whether it asks anything of its own.
     pub(crate) fn asks(&self) -> bool {
         asks_anything(&self.questions)
     }
 
-    /// The names it asks that Replace can answer: what Keep all mine and Replace all set.
     pub(crate) fn replaceable(&self) -> impl Iterator<Item = &Option<UpstreamPath>> {
         self.questions
             .name_questions()
@@ -347,18 +315,13 @@ impl BatchSection {
     }
 }
 
-/// One install of a batch that brings a name another install of the batch also brings.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SharedBringer {
-    /// The install's section.
     pub(crate) section: usize,
     pub(crate) upstream_path: Option<UpstreamPath>,
-    /// How it meets the person's own of that name, when they have one.
     pub(crate) clash: Option<ClashOptions>,
 }
 
-/// A name more than one install of the batch brings. Only one of them can have it, so it is
-/// asked once, for the whole batch: the others leave it out.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SharedName {
     /// Untrusted text.
@@ -367,8 +330,6 @@ pub(crate) struct SharedName {
     pub(crate) bringers: Vec<SharedBringer>,
 }
 
-/// The answer to a name several installs bring: the person's own stays, or one install's
-/// (by its place in [`SharedName::bringers`]) is added.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SharedAnswer {
     KeepYours,
@@ -376,7 +337,6 @@ pub(crate) enum SharedAnswer {
 }
 
 impl SharedName {
-    /// Whether the person already has a Resource with this name.
     pub(crate) fn taken(&self) -> bool {
         self.bringers.iter().any(|bringer| bringer.clash.is_some())
     }
@@ -400,8 +360,6 @@ impl SharedName {
         options
     }
 
-    /// The answer the sheet opens with: an install that takes the person's own over without
-    /// losing anything, else Keep yours when they have one, else the first install's.
     fn default_answer(&self) -> SharedAnswer {
         if let Some(index) = self
             .bringers
@@ -418,8 +376,6 @@ impl SharedName {
     }
 }
 
-/// Everything a batch of installs asks, once: each install's own questions, and the names more
-/// than one of them brings.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct BatchQuestions {
     pub(crate) sections: Vec<BatchSection>,
@@ -427,9 +383,6 @@ pub(crate) struct BatchQuestions {
 }
 
 impl BatchQuestions {
-    /// The questions of `installs` (each its name, subtitle and preview), in order. A name
-    /// (of one kind) that two or more installs bring leaves their own questions and is asked
-    /// once.
     pub(crate) fn new(installs: Vec<(String, String, &UpstreamInstallPreview)>) -> Self {
         let mut sections = Vec::with_capacity(installs.len());
         // Each name (of one kind) any install brings, in the order first brought.
@@ -491,17 +444,14 @@ impl BatchQuestions {
         Self { sections, shared }
     }
 
-    /// Whether the batch asks anything at all.
     pub(crate) fn asks_anything(&self) -> bool {
         !self.shared.is_empty() || self.sections.iter().any(BatchSection::asks)
     }
 
-    /// One install alone: the sheet is that install's own, as it always was.
     pub(crate) const fn single(&self) -> bool {
         self.sections.len() == 1 && self.shared.is_empty()
     }
 
-    /// The sheet's title: "Add release-tools", or "Add 3 plugins".
     pub(crate) fn title(&self) -> String {
         plugins_title(
             self.sections.len(),
@@ -509,7 +459,6 @@ impl BatchQuestions {
         )
     }
 
-    /// The line under a batch's title: "3 plugins · 2 have something to decide".
     pub(crate) fn batch_subtitle(&self) -> String {
         let deciding = self
             .sections
@@ -524,7 +473,6 @@ impl BatchQuestions {
         )
     }
 
-    /// Whether the install at `section` brings a name another install also brings.
     fn shares(&self, section: usize) -> bool {
         self.shared.iter().any(|name| {
             name.bringers
@@ -533,7 +481,6 @@ impl BatchQuestions {
         })
     }
 
-    /// What an answer to `name` says: "Keep yours", or "From release-tools".
     pub(crate) fn option_label(&self, name: &SharedName, answer: SharedAnswer) -> String {
         match answer {
             SharedAnswer::KeepYours => KEEP_YOURS.to_owned(),
@@ -559,8 +506,6 @@ impl BatchQuestions {
     }
 }
 
-/// The heading over the names several installs bring: "More than one plugin brings these
-/// names", or "this name" for one.
 pub(crate) fn shared_heading(shared: &[SharedName]) -> String {
     match shared {
         [_] => "More than one plugin brings this name".to_owned(),
@@ -568,14 +513,10 @@ pub(crate) fn shared_heading(shared: &[SharedName]) -> String {
     }
 }
 
-/// The line under the names several installs bring.
 pub(crate) const SHARED_NOTE: &str = "Only one can add it; the others leave it out.";
-/// A plugin's answers for every name it asks.
 pub(crate) const KEEP_ALL_MINE: &str = "Keep all mine";
 pub(crate) const REPLACE_ALL: &str = "Replace all";
 
-/// The collapsed line for the installs that ask nothing: "2 more plugins ask nothing", or,
-/// when none asks anything of its own, "2 plugins ask nothing else".
 pub(crate) fn quiet_line(count: usize, others_ask: bool) -> String {
     let (noun, verb) = if count == 1 {
         ("plugin", "asks")
@@ -589,7 +530,6 @@ pub(crate) fn quiet_line(count: usize, others_ask: bool) -> String {
     }
 }
 
-/// The names `quiet` lists when the collapsed line opens: "a, b and c".
 pub(crate) fn quiet_names(quiet: &[&str]) -> String {
     and_list(
         &quiet
@@ -599,8 +539,6 @@ pub(crate) fn quiet_names(quiet: &[&str]) -> String {
     )
 }
 
-/// What the person answered across a batch: each install's own answers, and one answer for
-/// each name several installs bring.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct BatchAnswers {
     pub(crate) sections: Vec<InstallAnswers>,
@@ -608,8 +546,6 @@ pub(crate) struct BatchAnswers {
 }
 
 impl BatchAnswers {
-    /// The answers as the sheet opens: nothing allowed, Keep yours on every name, and each
-    /// shared name its [default](SharedName::default_answer).
     pub(crate) fn new(questions: &BatchQuestions) -> Self {
         Self {
             sections: vec![InstallAnswers::default(); questions.sections.len()],
@@ -621,7 +557,6 @@ impl BatchAnswers {
         }
     }
 
-    /// Keep all mine (`replace` false) or Replace all on the install at `section`.
     pub(crate) fn answer_all(&mut self, questions: &BatchQuestions, section: usize, replace: bool) {
         let (Some(answers), Some(asked)) = (
             self.sections.get_mut(section),
@@ -671,12 +606,10 @@ impl BatchAnswers {
     }
 }
 
-/// "1 item", "14 items".
 fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// "skills" when every kind is a skill, "items" when they differ.
 fn plural_of(mut kinds: impl Iterator<Item = ResourceKind>) -> &'static str {
     let Some(first) = kinds.next() else {
         return "items";
@@ -688,7 +621,6 @@ fn plural_of(mut kinds: impl Iterator<Item = ResourceKind>) -> &'static str {
     }
 }
 
-/// "A skill", "3 skills", "2 items" when the kinds differ. Starts a sentence.
 fn members(kinds: &[ResourceKind]) -> String {
     match kinds {
         [] => "Its members".to_owned(),
@@ -703,7 +635,6 @@ fn members(kinds: &[ResourceKind]) -> String {
     }
 }
 
-/// "a", "a and b", "a, b and c".
 fn and_list(parts: &[String]) -> String {
     match parts {
         [] => String::new(),
@@ -712,7 +643,6 @@ fn and_list(parts: &[String]) -> String {
     }
 }
 
-/// "a skill", "an agent".
 fn with_article(kind: ResourceKind) -> String {
     let noun = kind_words(kind).0;
     let article = if noun.starts_with(['a', 'e', 'i', 'o', 'u']) {
@@ -780,8 +710,6 @@ mod tests {
             .collect()
     }
 
-    /// Tools that all come from one MCP server are named by the server, without its prefix:
-    /// the first three, then how many more, and Show all lists every one.
     #[test]
     fn tools_of_one_mcp_server_are_named_by_the_server() {
         let grepika = [
@@ -817,7 +745,6 @@ mod tests {
         );
     }
 
-    /// Other tools keep their names; a few need no Show all.
     #[test]
     fn other_tools_are_named_as_they_are() {
         let few = access(
@@ -839,7 +766,6 @@ mod tests {
         );
     }
 
-    /// The same tool asked by several members or under both tool fields is one tool.
     #[test]
     fn a_tool_asked_twice_is_counted_once() {
         let access = access(
@@ -890,7 +816,6 @@ mod tests {
         );
     }
 
-    /// The title and subtitle say what is added, with only the facts known.
     #[test]
     fn the_title_and_subtitle_say_what_is_added() {
         assert_eq!(add_title("grepika"), "Add grepika");
@@ -905,8 +830,6 @@ mod tests {
         assert_eq!(add_subtitle(None, 0, 3), "3 items");
     }
 
-    /// The names section says what is taken, and only a name that can be replaced is offered
-    /// Replace, with the line saying Replace can be undone.
     #[test]
     fn the_names_section_offers_replace_only_where_it_can() {
         let study = clash("study", ResourceKind::Skill, ClashOptions::KeepOrReplace);
@@ -950,7 +873,6 @@ mod tests {
         );
     }
 
-    /// A name that keeps yours always says why, naming the harness whose copy is in the way.
     #[test]
     fn keeping_yours_says_why() {
         let edited = clash(

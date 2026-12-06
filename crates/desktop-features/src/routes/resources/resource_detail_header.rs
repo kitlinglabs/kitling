@@ -52,8 +52,6 @@ pub(super) struct DetailActions {
     pub(super) model_invocation: Option<bool>,
     /// A mutation of this Resource is in flight, so it cannot be deleted yet.
     pub(super) mutation_pending: bool,
-    /// Whether the files are shown; `None` leaves Show files out, because there are none.
-    pub(super) files_shown: Option<bool>,
     /// Whether the Resource has a local file or bundle directory on disk for Show in Finder /
     /// Open in Editor.
     pub(super) has_local_files: bool,
@@ -484,7 +482,6 @@ fn actions_menu(
         kind,
         model_invocation,
         mutation_pending,
-        files_shown,
         has_local_files,
         shareable,
         eval,
@@ -499,22 +496,6 @@ fn actions_menu(
         .tooltip("More actions")
         .accessibility_label("More actions")
         .dropdown_menu(move |menu, _, _| {
-            let menu = if let Some(shown) = files_shown {
-                let files_view = view.clone();
-                menu.item(
-                    PopupMenuItem::new(if shown { "Hide files" } else { "Show files" }).on_click(
-                        move |_, _, cx| {
-                            let _ = files_view.update(cx, |view, cx| {
-                                view.inspector.update(cx, |inspector, cx| {
-                                    inspector.set_locations_expanded(!shown, cx);
-                                });
-                            });
-                        },
-                    ),
-                )
-            } else {
-                menu
-            };
             let menu = if has_local_files {
                 let reveal_view = view.clone();
                 let open_view = view.clone();
@@ -530,11 +511,7 @@ fn actions_menu(
                             .update(cx, |_, cx| cx.emit(ResourceDetailEvent::OpenInEditor));
                     }),
                 )
-            } else {
-                menu
-            };
-            let menu = if files_shown.is_some() || has_local_files {
-                menu.item(PopupMenuItem::separator())
+                .item(PopupMenuItem::separator())
             } else {
                 menu
             };

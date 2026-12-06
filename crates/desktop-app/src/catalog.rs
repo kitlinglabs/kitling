@@ -18,51 +18,37 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// The folder, inside a Library's data folder, that holds its saved catalog.
 const CATALOG_DIRECTORY: &str = "catalog";
 
-/// A pick downloaded and previewed for install: the files it brings, bound to the catalog
-/// entry, and the ordinary install preview of its one member.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PickPreview {
     pub entry: CatalogEntry,
     pub snapshot: Arc<UpstreamSnapshot>,
-    /// The member folder within the pick (`None` for the pick folder itself).
     pub upstream_path: Option<UpstreamPath>,
     pub preview: InstallPreview,
 }
 
-/// Why what the Install sheet shows could not be read.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReadFailure {
-    /// No connection (a pick's download): the sheet says "Offline" with Retry.
     #[error("offline")]
     Offline,
-    /// git is missing (a git source's read): "Needs git" with Install tools and Try again.
     #[error("needs git")]
     NeedsGit,
     #[error("{0}")]
     Failed(String),
 }
 
-/// Why a refresh did not bring the catalog.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RefreshFailure {
-    /// No connection: the saved or bundled picks stay, marked "Offline".
     Offline,
-    /// The host answered with an error, or the answer could not be read.
     Failed,
 }
 
-/// The shared catalogs and their transport.
 #[derive(Clone)]
 pub struct CatalogService {
-    /// The configuration every catalog shares; its directory is set per data folder.
     config: CatalogConfig,
     catalogs: Arc<Mutex<HashMap<Option<PathBuf>, Arc<KitlingCatalog>>>>,
     transport: Arc<dyn CatalogTransport>,
-    /// The frame's verify faults, taken when the service is got: a faulted refresh fails as a
-    /// host answering with an error does (`refresh_catalog` in `crate::verify_faults`).
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     faults: Option<crate::verify_faults::VerifyFaults>,
 }
@@ -70,8 +56,6 @@ pub struct CatalogService {
 impl Global for CatalogService {}
 
 impl CatalogService {
-    /// Installs the production service: the built-in keys and bundled catalog, fetched over
-    /// HTTPS, saved under each Library's data folder.
     pub fn install(cx: &mut App) {
         cx.set_global(Self::new(
             CatalogConfig::production(None),
@@ -94,10 +78,6 @@ impl CatalogService {
     /// [`Self::install_offline`], with a catalog that lists the sandbox's picks
     /// ([`SANDBOX_PICKS`]) so a scenario can show them: signed here by a key only test and
     /// verify builds hold, which no production key accepts.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CatalogSignError`] when the sandbox's picks could not be signed.
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     pub fn install_offline_with_picks(
         cx: &mut App,
@@ -124,7 +104,6 @@ impl CatalogService {
         }
     }
 
-    /// The installed service, if the app has one.
     pub fn get(cx: &App) -> Option<Self> {
         let service = cx.try_global::<Self>().cloned()?;
         #[cfg(any(test, feature = "test-support", feature = "verify"))]
@@ -135,14 +114,10 @@ impl CatalogService {
         Some(service)
     }
 
-    /// Where the catalog of the Library at `data_root` is saved. Without a data folder it is
-    /// kept in memory only.
     pub(crate) fn directory_for(data_root: &Path) -> PathBuf {
         data_root.join(CATALOG_DIRECTORY)
     }
 
-    /// The catalog of the Library at `data_root`, opened on first use. Reads small files: call
-    /// it off the foreground.
     pub(crate) fn catalog(&self, data_root: Option<&Path>) -> Arc<KitlingCatalog> {
         // One catalog per folder, however its path is spelled.
         let key = data_root.map(|root| root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
@@ -160,7 +135,6 @@ impl CatalogService {
         self.transport.as_ref()
     }
 
-    /// The catalog shown now, offline. Call it off the foreground.
     #[must_use]
     pub fn current(&self, data_root: Option<&Path>) -> Arc<Catalog> {
         self.catalog(data_root).current()
@@ -169,10 +143,6 @@ impl CatalogService {
     /// Fetches a newer catalog. Blocks on the network: call it off the foreground. A catalog
     /// over the size cap, refused, or older is ignored and the current one kept, with no
     /// failure; only a host that could not be reached or read in full fails.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RefreshFailure`] when the catalog host could not be reached or read in full.
     pub fn refresh(&self, data_root: Option<&Path>) -> Result<Arc<Catalog>, RefreshFailure> {
         // A faulted refresh fails as a host answering with an error does, before the transport,
         // which a build without the catalog keys never asks.
@@ -201,13 +171,9 @@ impl CatalogService {
     }
 }
 
-/// The private key that signs [`SANDBOX_PICKS`]: a fixed, public test seed, so nothing it signs
-/// is trusted outside the sandbox.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 const SANDBOX_PICKS_SEED: [u8; 32] = [0x5a; 32];
 
-/// The sandbox's catalog: a few picks, four of them in the first category, from a repository
-/// that does not exist.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 const SANDBOX_PICKS: &str = r#"{"sequence":1,"published":"2026-10-31","entries":[
 {"id":"release-notes","name":"Release notes","summary":"Writes release notes from merged changes.","category":"writing","source":"https://github.com/acme/skills","path":"skills/release-notes","commit":"1111111111111111111111111111111111111111","upstreamDigest":"sha256:1111111111111111111111111111111111111111111111111111111111111111","licence":"MIT","reviewed":"2026-10-30"},
@@ -217,7 +183,6 @@ const SANDBOX_PICKS: &str = r#"{"sequence":1,"published":"2026-10-31","entries":
 {"id":"code-review","name":"Code review","summary":"Reviews a diff for bugs before it is merged.","category":"coding","source":"https://github.com/acme/skills","path":"skills/code-review","commit":"1111111111111111111111111111111111111111","upstreamDigest":"sha256:3333333333333333333333333333333333333333333333333333333333333333","licence":"MIT","reviewed":"2026-10-30"}
 ]}"#;
 
-/// A transport with no connection: every fetch fails as offline, before any request is made.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 struct OfflineTransport;
 
@@ -258,9 +223,6 @@ mod tests {
         sign_catalog(&payload, &SEED).unwrap_or_else(|error| panic!("sign: {error}"))
     }
 
-    /// A newer catalog is saved under the Library's data folder only: nothing outside it (the
-    /// per-user support directory included) is read or written, and without a data folder
-    /// nothing is saved at all.
     #[test]
     fn the_catalog_lives_under_the_data_folder() {
         let scratch = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
@@ -335,7 +297,6 @@ mod tests {
         found
     }
 
-    /// The sandbox's picks show under their own key, and no production key accepts them.
     #[gpui::test]
     #[expect(
         clippy::needless_pass_by_ref_mut,
@@ -375,8 +336,6 @@ mod tests {
         );
     }
 
-    /// A faulted refresh fails as a host answering with an error does; the next one is the
-    /// sandbox's own.
     #[gpui::test]
     #[expect(
         clippy::needless_pass_by_ref_mut,

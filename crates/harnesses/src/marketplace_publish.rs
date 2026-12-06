@@ -34,17 +34,12 @@ use crate::fingerprint::sha256;
 use crate::marketplace::catalog::{CATALOG_FILES, catalog_harness, parse_catalog_for};
 use crate::project_ownership::{Untracked, git_config, git_status};
 
-/// Largest catalog or manifest read, in bytes (1 MiB, as the marketplace reader's cap).
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 
-/// The version a new manifest starts at.
 const FIRST_VERSION: &str = "1.0.0";
 
-/// Where a bundle's Skills live, and what its manifests name.
 const BUNDLE_SKILLS: &str = "skills";
 
-/// The plugin manifests of a bundle (and of a plugin folder), relative to it, whose `version`
-/// a publish raises: Claude Code's, Codex's and Cursor's.
 const PLUGIN_MANIFESTS: [&str; 3] = [
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
@@ -55,73 +50,53 @@ const PLUGIN_MANIFESTS: [&str; 3] = [
 /// package (it has a `pi` key), so someone else's `package.json` is never changed.
 const PACKAGE_MANIFEST: &str = "package.json";
 
-/// Why nothing was published. Nothing is written for any of them but [`Self::Write`].
 #[derive(Debug, thiserror::Error)]
 pub enum PublishError {
     /// The folder has no catalog: it becomes a marketplace only when the user says so
     /// ([`create_bundle`]).
     #[error("this repo has no plugin catalog, so it isn't a marketplace yet")]
     NotAMarketplace,
-    /// The folder's catalogs are not a layout Kitling can add to; the text says why.
     #[error("this repo has a catalog Kitling can't add to: {0}")]
     Unsupported(String),
-    /// The folder already lists plugins, so it is not made a marketplace again.
     #[error("this repo is already a marketplace")]
     AlreadyAMarketplace,
-    /// A Skill or marketplace name is not one plain lowercase folder name.
     #[error("{0:?} is not a plain lowercase name")]
     NotAPlainName(String),
-    /// A marketplace name claims a known marketplace or a harness maker.
     #[error("{0:?} is a name kept for another marketplace")]
     ReservedName(String),
-    /// A catalog or manifest is not a JSON object, or a file could not be read.
     #[error("{} could not be read, or is not a JSON object Kitling can add to", .0.display())]
     Unreadable(PathBuf),
-    /// A manifest's `version` is not `major.minor.patch`.
     #[error("{} has a version Kitling can't raise", .0.display())]
     VersionUnreadable(PathBuf),
     /// The Skill's folder differs from what Kitling last published there (or holds someone
     /// else's Skill): it is replaced only when the user asks.
     #[error("{} was changed in the marketplace", .0.display())]
     ChangedThere(PathBuf),
-    /// A file a new marketplace would write already holds other bytes.
     #[error("{} is already there with other contents", .0.display())]
     Taken(PathBuf),
-    /// The Skill's folder, or a folder on the way to it, is a link.
     #[error("{} is a link, so Kitling won't write through it", .0.display())]
     Linked(PathBuf),
-    /// A path left the clone, or a write failed.
     #[error(transparent)]
     Write(#[from] HarnessError),
 }
 
 type Result<T> = std::result::Result<T, PublishError>;
 
-/// How a marketplace repository lays out its plugins, which decides where a Skill goes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Layout {
-    /// The repository is its one plugin `plugin`: a Skill goes to `skills/<name>/`.
     Bundle { plugin: String },
-    /// Each plugin is a folder under `root` (relative to the repository, empty for its root):
-    /// a Skill becomes the plugin `<root>/<name>/`.
     PluginPerFolder { root: PathBuf },
-    /// No catalog, and the folder is a git clone or empty: it can be made a marketplace.
     None,
-    /// Anything else, with why: only remote plugins, an unreadable catalog, or a mix.
     Unsupported(String),
 }
 
-/// One file of the Skill: its path inside the Skill's folder, its bytes and its mode.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillFile {
-    /// Relative path inside the Skill's folder, such as `SKILL.md` or `scripts/run.sh`.
     pub relative_path: String,
-    /// The file's bytes, text or not.
     pub content: Vec<u8>,
     pub executable: bool,
 }
 
-/// One planned write, relative to the repository.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PlannedWrite {
     path: PathBuf,
@@ -129,43 +104,33 @@ struct PlannedWrite {
     executable: bool,
 }
 
-/// Every write and removal one publish makes, computed and checked before anything is written.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[must_use = "a plan writes nothing until it is applied"]
 pub struct PublishPlan {
     root: PathBuf,
     skill_path: Option<PathBuf>,
     files_digest: Option<BundleDigest>,
-    /// The Skill's files.
     files: Vec<PlannedWrite>,
-    /// Files of the Skill's folder it no longer has.
     removals: Vec<PathBuf>,
-    /// Manifests (new, or with `version` set), then catalogs (an entry appended).
     records: Vec<PlannedWrite>,
 }
 
 impl PublishPlan {
-    /// The repository the plan writes into.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The Skill's folder, relative to the repository (`skills/<name>`); `None` for a plan that
-    /// only makes a marketplace.
     #[must_use]
     pub fn skill_path(&self) -> Option<&Path> {
         self.skill_path.as_deref()
     }
 
-    /// The digest of the Skill's folder as the plan leaves it ([`folder_digest`]), to record
-    /// what was published.
     #[must_use]
     pub const fn files_digest(&self) -> Option<&BundleDigest> {
         self.files_digest.as_ref()
     }
 
-    /// Every file the plan writes, relative to the repository, in the order it writes them.
     pub fn writes(&self) -> impl Iterator<Item = &Path> {
         self.files
             .iter()
@@ -173,13 +138,11 @@ impl PublishPlan {
             .map(|write| write.path.as_path())
     }
 
-    /// Every file the plan removes, relative to the repository: only inside the Skill's folder.
     #[must_use]
     pub fn removals(&self) -> &[PathBuf] {
         &self.removals
     }
 
-    /// Whether the plan changes nothing: the marketplace already holds this Skill as it is.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.files.is_empty() && self.removals.is_empty() && self.records.is_empty()
@@ -189,10 +152,6 @@ impl PublishPlan {
 /// How the repository at `root` lays out its plugins, read from its three catalogs (Claude
 /// Code's, Codex's and Cursor's), each at most 1 MiB, a JSON object, and never read through a
 /// link.
-///
-/// # Errors
-///
-/// Returns an error when `root` is not an absolute folder, or cannot be listed.
 pub fn layout_of(root: &Path) -> Result<Layout> {
     validate_root(root)?;
     let mut catalogs = Vec::new();
@@ -231,7 +190,6 @@ pub fn layout_of(root: &Path) -> Result<Layout> {
     Ok(first)
 }
 
-/// The layout one catalog (`value`, from the catalog folder `folder`) describes.
 fn catalog_layout(folder: &str, value: &Value) -> Layout {
     let unsupported = |reason: &str| Layout::Unsupported(reason.to_owned());
     let Ok(catalog) = parse_catalog_for(
@@ -285,12 +243,6 @@ fn catalog_layout(folder: &str, value: &Value) -> Layout {
 /// changed there: it is refused unless `on_changed` is [`OnChangedThere::Replace`]. When the
 /// Skill's files change, the patch `version` of every manifest is raised, so harnesses that
 /// cache a plugin by version see the update.
-///
-/// # Errors
-///
-/// Returns a [`PublishError`] when the layout is not one Kitling adds to, a name is not plain, a
-/// path leaves the clone or passes through a link, a catalog or manifest is not a JSON object, a
-/// version cannot be raised, or the folder was changed there.
 pub fn plan_publish(
     root: &Path,
     layout: &Layout,
@@ -384,8 +336,6 @@ pub fn plan_publish(
     })
 }
 
-/// The manifests a publish that changes the Skill's files writes: every manifest of a bundle
-/// with its `version` raised, or a plugin folder's two manifests (new at 1.0.0, or raised).
 fn versions(
     root: &Path,
     layout: &Layout,
@@ -444,8 +394,6 @@ fn versions(
         .collect())
 }
 
-/// The catalog entries that list the plugin `skill` (in the folder `plugins`), one appended to
-/// each catalog that exists and does not list it yet.
 fn catalog_entries(root: &Path, plugins: &Path, skill: &str) -> Result<Vec<PlannedWrite>> {
     let folder = plugins.join(skill);
     let source = format!("./{}", folder.display());
@@ -507,11 +455,6 @@ fn catalog_entries(root: &Path, plugins: &Path, skill: &str) -> Result<Vec<Plann
 /// It writes Claude Code's, Codex's and Cursor's catalog and plugin manifest, and a Pi
 /// `package.json` only when the folder has none. The folder is checked first with
 /// [`can_make_marketplace`] by whoever offers this.
-///
-/// # Errors
-///
-/// Refuses a folder that already lists plugins, a name that is not plain or is kept for another
-/// marketplace, and a file it would write that already holds other bytes.
 pub fn create_bundle(root: &Path, name: &str, owner: &str) -> Result<PublishPlan> {
     validate_root(root)?;
     let name = plain_name(name)?;
@@ -557,7 +500,6 @@ pub fn create_bundle(root: &Path, name: &str, owner: &str) -> Result<PublishPlan
     })
 }
 
-/// The files of a new bundle named `name`, owned by `owner`, in the order they are written.
 fn bundle_files(name: &str, owner: &str) -> [(&'static str, Value); 7] {
     [
         (
@@ -602,11 +544,6 @@ fn bundle_files(name: &str, owner: &str) -> [(&'static str, Value); 7] {
 ///
 /// The Skill's files are written first (each atomically), then the removals inside its folder,
 /// then manifests, then catalogs.
-///
-/// # Errors
-///
-/// Returns [`PublishError::Write`] when a write fails or would pass through a link; what was
-/// written before it stays.
 pub fn apply(plan: &PublishPlan) -> Result<Vec<PathBuf>> {
     let root = &plan.root;
     let mut touched = Vec::new();
@@ -631,13 +568,6 @@ fn write_one(root: &Path, write: &PlannedWrite) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// The digest of the folder at `path`, the same one the Library stores for a Revision's files;
-/// `None` when there is no folder.
-///
-/// # Errors
-///
-/// Returns an error when `path` is a link or not a folder, or its files cannot be read within
-/// the bundle limits.
 pub fn folder_digest(path: &Path) -> Result<Option<BundleDigest>> {
     let Some(parent) = path.parent() else {
         return Err(PublishError::Unreadable(path.to_path_buf()));
@@ -655,8 +585,6 @@ pub fn folder_digest(path: &Path) -> Result<Option<BundleDigest>> {
     }))
 }
 
-/// The files of the folder `relative` under `root`, as the Library reads a Skill folder
-/// (version-control folders left out); `None` when there is no folder.
 fn read_folder(
     root: &Path,
     relative: &Path,
@@ -710,15 +638,12 @@ pub fn git_status_of(root: &Path, folder: &Path) -> Vec<ProjectChange> {
     git_status(root, &[root.join(folder)], Untracked::Listed)
 }
 
-/// The identity (host and owner/repository) of the clone's `origin` remote, normalised as
-/// [`domain::upstream::ProposedSource`] identities are; `None` without one Kitling accepts.
 #[must_use]
 pub fn origin_identity(root: &Path) -> Option<String> {
     let url = git_config(root, "remote.origin.url")?;
     SourceUrl::parse(&url).ok().map(|url| url.identity())
 }
 
-/// The clone's `git config user.name`, which names a new marketplace's owner.
 #[must_use]
 pub fn git_user_name(root: &Path) -> Option<String> {
     git_config(root, "user.name")
@@ -729,10 +654,6 @@ pub fn git_user_name(root: &Path) -> Option<String> {
 /// It may when it is empty, or a git repository holding nothing but `README*`, `LICENSE*`,
 /// `.gitignore`, `.github/` and `skills/`. Any other repository has other code, so it is offered
 /// as a Project instead.
-///
-/// # Errors
-///
-/// Returns an error when `root` is not an absolute folder or cannot be listed.
 pub fn can_make_marketplace(root: &Path) -> Result<bool> {
     validate_root(root)?;
     let mut repository = false;
@@ -767,7 +688,6 @@ pub fn can_make_marketplace(root: &Path) -> Result<bool> {
     Ok(repository || is_empty_folder(root)?)
 }
 
-/// Whether `root` holds nothing (Finder's `.DS_Store` aside).
 fn is_empty_folder(root: &Path) -> Result<bool> {
     let mut entries =
         std::fs::read_dir(root).map_err(|_| PublishError::Unreadable(root.to_path_buf()))?;
@@ -791,7 +711,6 @@ fn read_json(root: &Path, relative: &Path) -> Result<Option<Value>> {
     }
 }
 
-/// A manifest or catalog write of `value`, as pretty JSON with a final newline.
 fn record(path: PathBuf, value: &Value) -> PlannedWrite {
     PlannedWrite {
         path,
@@ -806,7 +725,6 @@ fn pretty(value: &Value) -> Vec<u8> {
     bytes
 }
 
-/// The Library's manifest entry for one file: its digest and mode bind the folder's digest.
 fn manifest_entry(relative_path: &str, content: &[u8], executable: bool) -> ResourceFile {
     ResourceFile {
         relative_path: relative_path.to_owned(),
@@ -817,14 +735,12 @@ fn manifest_entry(relative_path: &str, content: &[u8], executable: bool) -> Reso
     }
 }
 
-/// `major.minor.patch`, each a number.
 fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     let mut parts = version.split('.').map(|part| part.parse::<u64>().ok());
     let parsed = (parts.next()??, parts.next()??, parts.next()??);
     parts.next().is_none().then_some(parsed)
 }
 
-/// A link on the way is [`PublishError::Linked`]; any other check failure as it is.
 fn linked(checked: crate::error::Result<()>) -> Result<()> {
     checked.map_err(|error| match error {
         HarnessError::SymbolicLink(path) => PublishError::Linked(path),
@@ -832,8 +748,6 @@ fn linked(checked: crate::error::Result<()>) -> Result<()> {
     })
 }
 
-/// A plugin, Skill or marketplace name: lowercase ASCII letters, digits, `-`, `_` or `.`, not
-/// starting with a dot, so it is one plain folder name in every harness.
 fn plain_name(name: &str) -> Result<&str> {
     let plain = !name.is_empty()
         && !name.starts_with('.')

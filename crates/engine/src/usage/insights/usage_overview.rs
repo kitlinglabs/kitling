@@ -66,12 +66,8 @@ pub const MAX_CANDIDATES: usize = 200;
 /// counts stay in [`UsageOverview::listed_counts`].
 pub const MAX_LISTED: usize = 200;
 
-/// Most rows in [`UsageOverview::instructions`]. A harness has a handful of global
-/// Instructions, so this only bounds a pathological Library; past it, the cheapest are dropped.
 pub const MAX_INSTRUCTIONS: usize = 20;
 
-/// Equal slices of the window a Resource's loads are counted in ([`UsageRow::load_buckets`]),
-/// oldest first: the bars of a row's trend. More slices draw a finer trend from the same loads.
 pub const LOAD_BUCKETS: usize = 8;
 
 /// Sessions per load at which a Resource still counts as used often ([`is_used_often`]).
@@ -80,8 +76,6 @@ pub const LOAD_BUCKETS: usize = 8;
 /// Resources as used often; lowering it moves them to "sometimes".
 pub const OFTEN_SESSIONS_PER_LOAD: u64 = 10;
 
-/// Fewest loads in the window before a trend is read from them ([`is_fading`]): fewer is too
-/// small a sample to call fading.
 pub const MIN_LOADS_FOR_TREND: u64 = 4;
 
 /// Lines an Instruction file should stay under.
@@ -91,94 +85,50 @@ pub const MIN_LOADS_FOR_TREND: u64 = 4;
 /// than this; raising it flags fewer files.
 pub const INSTRUCTION_LINES_GUIDANCE: u64 = 200;
 
-/// Most harnesses in [`UsageOverview::harnesses`], matching the activity summary's bound on
-/// distinct harnesses (built-in and custom). Harnesses past it are dropped in id order.
 pub const MAX_HARNESS_CONTEXTS: usize = 64;
 
-/// Why a Resource is suggested for deletion.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeletionCandidate {
-    /// No load was ever recorded for it.
     NeverUsed,
-    /// Its newest recorded load is older than the window.
     LastUsed {
-        /// Epoch milliseconds of the newest recorded load.
         at_ms: i64,
     },
-    /// Unused here; another Resource with the same name was used in the window.
     CopyOf {
-        /// The Resource with the same kind and name that was loaded.
         used: ResourceId,
-        /// Where the used Resource comes from: copies share a name, so this is what tells them
-        /// apart.
         used_origin: ResourceOrigin,
     },
 }
 
-/// Why a Resource with no recent use is not suggested.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeldBack {
-    /// Delivered only to harnesses without usage support (or to none at all).
     Unknown,
-    /// A reporting harness it reaches first had it inside the period and has offered it in no
-    /// session since. Measured from when Kitling first saw it there
-    /// ([`ResourceDelivery::since_ms`]), not from when Kitling adopted it; the Resource's
-    /// creation time stands in when that is unknown.
     New,
-    /// A reporting harness it reaches offered it in some sessions but fewer than
-    /// [`MIN_SESSIONS_FOR_VERDICT`] ([`OfferedSessions`]), none it reaches offered it in that
-    /// many, or one's coverage of the window is not `Complete`. A harness with no session in the
-    /// window does not hold it back.
     TooFewSessions,
-    /// A reporting harness that only infers what it offered ([`OfferGrade::Inferred`]) has no
-    /// recorded session, or its first recorded session is inside the window: the history does
-    /// not cover the period the verdict would speak for.
     ShortHistory,
-    /// Delivered at project scope only: sessions are not tied to Projects yet.
     ProjectScope,
-    /// The user chose Keep for this revision.
     Kept,
-    /// The user turned it off: no harness loads it, and it stays on purpose.
     Off,
 }
 
-/// The classification of one Resource for one window.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UsageVerdict {
-    /// Loaded at least once in the window.
-    Used {
-        /// Loads in the window across every harness.
-        loads: u64,
-        /// Epoch milliseconds of the newest load in the window.
-        last_at_ms: i64,
-    },
-    /// Suggested for deletion.
+    Used { loads: u64, last_at_ms: i64 },
     Candidate(DeletionCandidate),
-    /// Not loaded in the window, but not suggested.
     HeldBack(HeldBack),
 }
 
-/// What the Usage page asks for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UsageOverviewRequest {
-    /// The period every period-based number covers.
     pub window: ActivityWindow,
-    /// Epoch milliseconds the window ends at.
     pub now_ms: i64,
 }
 
 impl UsageOverviewRequest {
-    /// Creates a request for `window` ending at `now_ms`.
     #[must_use]
     pub const fn new(window: ActivityWindow, now_ms: i64) -> Self {
         Self { window, now_ms }
     }
 
-    /// Validates the request before a backend receives it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActivityContractError::InvalidTimestamp`] for a negative clock.
     pub const fn validate(&self) -> Result<(), ActivityContractError> {
         if self.now_ms < 0 {
             return Err(ActivityContractError::InvalidTimestamp);
@@ -186,8 +136,6 @@ impl UsageOverviewRequest {
         Ok(())
     }
 
-    /// Start of the UTC day the window starts in; `None` for [`ActivityWindow::Lifetime`].
-    /// Context snapshots are daily, so the window's baseline is looked up by this day.
     #[must_use]
     pub const fn window_start_day_ms(&self) -> Option<i64> {
         match self.window.cutoff_ms(self.now_ms) {
@@ -196,7 +144,6 @@ impl UsageOverviewRequest {
         }
     }
 
-    /// Resources created after this instant are [`HeldBack::New`].
     #[must_use]
     pub const fn new_since_ms(&self) -> i64 {
         match self.window.cutoff_ms(self.now_ms) {
@@ -206,25 +153,17 @@ impl UsageOverviewRequest {
     }
 }
 
-/// Where a Resource came from, from the upstream source binding the Library records.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceOrigin {
-    /// Created, imported, or adopted locally: no upstream source.
     Local,
-    /// A member of the Kitling catalog.
     Catalog,
-    /// A member of a Git source.
     Git,
-    /// A member of a marketplace plugin.
     Marketplace,
 }
 
-/// One harness the Resource is delivered to, at one scope.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ResourceDelivery {
-    /// Harness that receives the Resource.
     pub harness: HarnessId,
-    /// Scope of the delivery.
     pub scope: Scope,
     /// Epoch milliseconds Kitling first saw the Resource in the harness: seeded from the file's
     /// birth time and moved earlier by the earliest recorded session that offered it, never
@@ -232,117 +171,69 @@ pub struct ResourceDelivery {
     pub since_ms: Option<i64>,
 }
 
-/// How a harness knows which sessions offered a Resource.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OfferGrade {
-    /// Each session records the list it offered, and the list includes the Resource.
     Recorded,
-    /// The session started while Kitling knew the Resource was in the harness's folder.
     Inferred,
 }
 
-/// Sessions in the window in which a Resource had a fair chance to be used in one harness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OfferedSessions {
-    /// How the sessions are known.
     pub grade: OfferGrade,
-    /// Sessions in the window that offered the Resource.
     pub sessions: u64,
 }
 
-/// What storage counted about one Resource's availability in one harness during the window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HarnessAvailability {
-    /// Harness described.
     pub harness: HarnessId,
-    /// Sessions in the window whose recorded offered list includes the Resource.
     pub offered_sessions: u64,
-    /// Sessions in the window that started at or after Kitling first saw the Resource at user
-    /// scope in the harness; `None` when that time is unknown.
     pub exposed_sessions: Option<u64>,
 }
 
-/// Loads of one Resource in one harness during the window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HarnessLoads {
-    /// Harness that recorded the loads.
     pub harness: HarnessId,
-    /// Loads in the window.
     pub loads: u64,
-    /// Epoch milliseconds of the newest load in the window.
     pub last_at_ms: i64,
 }
 
-/// The current rendered footprint of one Resource for one harness and scope.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HarnessFootprint {
-    /// Harness the Resource was rendered for.
     pub harness: HarnessId,
-    /// Scope the Resource was rendered for.
     pub scope: Scope,
-    /// Idle tokens: the listing the harness loads every session. `None` when unknown.
     pub listing_tokens: Option<u64>,
-    /// Characters of the same listing. `None` when unknown.
     pub listing_chars: Option<u64>,
-    /// Per-use tokens: the whole rendered primary file, frontmatter included.
     pub per_use_tokens: u64,
 }
 
-/// Everything storage knows about one Resource for the overview. Storage does not classify.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceEvidence {
-    /// Resource identity.
     pub resource_id: ResourceId,
-    /// Display name.
     pub name: String,
-    /// Resource kind.
     pub kind: ResourceKind,
-    /// Upstream origin.
     pub origin: ResourceOrigin,
-    /// Head revision and bundle digest, as `PrepareResourceDeletion` expects.
     pub precondition: Precondition,
-    /// Epoch milliseconds the Resource was created, when known.
     pub created_at_ms: Option<i64>,
-    /// Harnesses and scopes the Resource reaches (installations, native sources, plugins).
     pub deliveries: Vec<ResourceDelivery>,
-    /// Offered and exposed session counts per harness; harnesses with neither are omitted.
     pub availability: Vec<HarnessAvailability>,
-    /// Loads per harness in the window; harnesses without loads are omitted.
     pub loads: Vec<HarnessLoads>,
-    /// Epoch milliseconds of the newest load ever recorded (up to the window end), when any.
     pub last_loaded_at_ms: Option<i64>,
-    /// Loads in each of [`LOAD_BUCKETS`] equal slices of the window, oldest first, across every
-    /// harness. Empty when nothing was loaded or the window has no start.
     pub load_buckets: Vec<u64>,
-    /// Current rendered footprints at the head bundle digest.
     pub footprints: Vec<HarnessFootprint>,
-    /// Lines of an Instruction's file at its head revision; `None` for other kinds and when the
-    /// file could not be read.
     pub instruction_lines: Option<u64>,
-    /// Bundle digest the user chose Keep for, when any.
     pub kept_bundle_digest: Option<BundleDigest>,
     /// Whether the user turned it off (Turn off): never suggested for deletion.
     pub off: bool,
 }
 
-/// What one harness reports for the window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HarnessEvidence {
-    /// Harness described.
     pub harness: HarnessId,
-    /// Whether Kitling can observe the harness's usage.
     pub support: UsageSupport,
-    /// Coverage of the harness's usage sources.
     pub coverage: ActivityCoverageStatus,
-    /// Top-level sessions that started in the window.
     pub sessions: u64,
-    /// Epoch milliseconds of the earliest session ever recorded for the harness, up to the
-    /// window's end; `None` when there is none.
     pub first_session_at_ms: Option<i64>,
-    /// The harness's verified listing budget in characters, when known.
     pub listing_budget_chars: Option<u64>,
-    /// Whether each session records the Skills it offered, so a Skill's sessions are
-    /// [`OfferGrade::Recorded`]. Other kinds, and every kind in other harnesses, are inferred.
     pub records_offered_skills: bool,
     /// Whether each load carries the time it happened. `false` when loads are dated by their
     /// session's transcript file (Cursor), so they place a load in the window but draw no trend
@@ -350,27 +241,17 @@ pub struct HarnessEvidence {
     pub times_loads: bool,
 }
 
-/// One harness's idle context on one UTC day, recorded after an activity scan so the page can
-/// show how it changed over a window. Machine-local history, removed by Clear history.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContextSnapshot {
-    /// Harness described.
     pub harness: HarnessId,
-    /// Start of the UTC day, epoch milliseconds.
     pub day_start_ms: i64,
-    /// [`HarnessContext::idle_tokens`] as the day's latest scan computed it.
     pub idle_tokens: u64,
-    /// [`ListingBudget::used_chars`] by the same rule; `None` when unknown.
     pub listing_chars: Option<u64>,
 }
 
-/// The evidence the overview is built from, read in one pass by storage.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UsageEvidenceSet {
-    /// One entry per harness Kitling knows usage support for. A harness missing here is treated
-    /// as unsupported.
     pub harnesses: Vec<HarnessEvidence>,
-    /// One entry per Library Resource.
     pub resources: Vec<ResourceEvidence>,
     /// Per harness, the earliest snapshot on or after
     /// [`UsageOverviewRequest::window_start_day_ms`] (the oldest for
@@ -378,24 +259,15 @@ pub struct UsageEvidenceSet {
     pub baselines: Vec<ContextSnapshot>,
 }
 
-/// The idle context one harness loads at session start.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HarnessContext {
-    /// Harness described.
     pub harness: HarnessId,
-    /// Whether Kitling can observe the harness's usage.
     pub support: UsageSupport,
-    /// Coverage of the harness's usage sources.
     pub coverage: ActivityCoverageStatus,
-    /// Sessions in the window; `None` when the harness is unsupported.
     pub sessions: Option<u64>,
-    /// Sum of known listing tokens over the user-scope Resources delivered to the harness.
     pub idle_tokens: u64,
-    /// The part of [`Self::idle_tokens`] that is Instructions.
     pub instruction_tokens: u64,
-    /// The part of [`Self::idle_tokens`] that is the listing of Skills and Commands.
     pub skill_tokens: u64,
-    /// The part of [`Self::idle_tokens`] that is the listing of Agents.
     pub agent_tokens: u64,
     /// Idle tokens at the window start, from the day's [`ContextSnapshot`]; `None` hides the
     /// change. A snapshot more than a day after the window start is no baseline for it, so a
@@ -403,131 +275,86 @@ pub struct HarnessContext {
     pub idle_tokens_at_window_start: Option<u64>,
     /// The listing budget meter, only when the harness's budget is verified.
     pub listing_budget: Option<ListingBudget>,
-    /// [`HarnessEvidence::records_offered_skills`].
     pub records_offered_skills: bool,
 }
 
-/// How much of a harness's listing budget the user-scope Resources use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ListingBudget {
-    /// Known listing characters of the Skills, Agents and Commands delivered at user scope.
     pub used_chars: u64,
-    /// The harness's verified budget.
     pub limit_chars: u64,
 }
 
-/// What one harness says about one Resource, for the row's hover text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HarnessReport {
-    /// The harness has no usage support, so its use of the Resource is unknown.
     Unreported,
-    /// The harness reports usage.
     Reported {
-        /// Loads of this Resource in the window.
         loads: u64,
-        /// Sessions the harness saw in the window.
         sessions: u64,
-        /// Coverage of the harness's usage sources.
         coverage: ActivityCoverageStatus,
-        /// Sessions in the window that offered the Resource, and how that is known.
         offered: OfferedSessions,
     },
 }
 
-/// One harness's report on one Resource.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HarnessUsageReport {
-    /// Harness reporting.
     pub harness: HarnessId,
-    /// What it reports.
     pub report: HarnessReport,
 }
 
-/// Per-harness evidence behind a row's verdict: every harness the Resource reaches or was loaded
-/// in, in harness order.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UsageEvidence {
-    /// One report per harness.
     pub harnesses: Vec<HarnessUsageReport>,
 }
 
-/// One Resource on the Usage page.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageRow {
-    /// Resource identity.
     pub resource_id: ResourceId,
-    /// Display name.
     pub name: String,
-    /// Resource kind.
     pub kind: ResourceKind,
-    /// Upstream origin.
     pub origin: ResourceOrigin,
-    /// Lets Usage plan a delete (`PrepareResourceDeletion`) without the Library detail.
     pub precondition: Precondition,
-    /// Largest known listing tokens across the harnesses it reaches at user scope; 0 when none
-    /// is known.
     pub idle_tokens: u64,
     /// Everything the harness with that largest listing loads at session start
     /// ([`HarnessContext::idle_tokens`]): what [`Self::idle_tokens`] is a share of. 0 when no
     /// listing is known.
     pub idle_context_tokens: u64,
-    /// Largest per-use tokens across its rendered footprints; `None` when none was rendered.
     pub per_use_tokens: Option<u64>,
     /// Loads in each of [`LOAD_BUCKETS`] equal slices of the window, oldest first; empty when
     /// nothing was loaded, the window has no start, or only harnesses that do not time their
     /// loads ([`HarnessEvidence::times_loads`]) loaded it.
     pub load_buckets: Vec<u64>,
-    /// Lines of an Instruction's file; `None` for other kinds and when unknown.
     pub instruction_lines: Option<u64>,
-    /// The classification for the window.
     pub verdict: UsageVerdict,
-    /// Per-harness loads and sessions behind the verdict.
     pub evidence: UsageEvidence,
 }
 
-/// How the rows behind [`UsageOverview::listed`] split by verdict, before [`MAX_LISTED`] was
-/// applied: the counts of the page's filters.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ListedCounts {
-    /// Loaded in the window.
     pub used: usize,
-    /// Suggested for deletion.
     pub not_used: usize,
-    /// Held back, but [`likely_unused`].
     pub likely_unused: usize,
-    /// The rest of the held-back rows, by reason.
     pub not_judged: HeldBackCounts,
 }
 
 impl ListedCounts {
-    /// Every listed row.
     #[must_use]
     pub const fn total(&self) -> usize {
         self.used + self.not_used + self.likely_unused + self.not_judged.total()
     }
 }
 
-/// How many Resources were not loaded in the window and not suggested, by reason.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HeldBackCounts {
-    /// [`HeldBack::New`].
     pub new: usize,
-    /// [`HeldBack::Unknown`].
     pub unknown: usize,
-    /// [`HeldBack::TooFewSessions`].
     pub too_few_sessions: usize,
-    /// [`HeldBack::ShortHistory`].
     pub short_history: usize,
-    /// [`HeldBack::ProjectScope`].
     pub project_scope: usize,
-    /// [`HeldBack::Kept`].
     pub kept: usize,
-    /// [`HeldBack::Off`].
     pub off: usize,
 }
 
 impl HeldBackCounts {
-    /// Every held-back Resource.
     #[must_use]
     pub const fn total(&self) -> usize {
         self.new
@@ -540,24 +367,14 @@ impl HeldBackCounts {
     }
 }
 
-/// Everything the Usage page shows for one window.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageOverview {
-    /// Window represented.
     pub window: ActivityWindow,
-    /// Context at session start, one entry per harness in id order.
     pub harnesses: Vec<HarnessContext>,
-    /// *Can go*: candidate verdicts by idle cost descending, at most [`MAX_CANDIDATES`].
     pub candidates: Vec<UsageRow>,
-    /// Candidates before [`MAX_CANDIDATES`] was applied.
     pub candidate_count: usize,
-    /// Resources loaded at least once in the window.
     pub used_count: usize,
-    /// The part of [`Self::used_count`] that was used often ([`is_used_often`]); the rest were
-    /// used sometimes.
     pub used_often_count: usize,
-    /// Resources neither loaded nor suggested, by reason. With [`Self::used_count`] and
-    /// [`Self::candidate_count`] this adds up to every Resource.
     pub held_back: HeldBackCounts,
     /// *Instructions*: every Instruction with idle cost, by idle cost descending, at most
     /// [`MAX_INSTRUCTIONS`]. An Instruction applies in full every session, so it is listed
@@ -567,7 +384,6 @@ pub struct UsageOverview {
     /// its listing size is unknown, and every deletion candidate, by idle cost descending, at
     /// most [`MAX_LISTED`].
     pub listed: Vec<UsageRow>,
-    /// [`Self::listed`] by verdict, before [`MAX_LISTED`] was applied.
     pub listed_counts: ListedCounts,
 }
 
@@ -674,7 +490,6 @@ pub fn classify(
     )
 }
 
-/// Builds the Usage page from one evidence set.
 #[must_use]
 pub fn build_overview(
     evidence: &UsageEvidenceSet,
@@ -775,8 +590,6 @@ pub fn build_overview(
     }
 }
 
-/// The reporting harness with complete history that offered `row` in the most sessions without a
-/// load, and those sessions, when they reach [`MIN_SESSIONS_FOR_VERDICT`].
 #[must_use]
 pub fn strongest_unused_evidence(row: &UsageRow) -> Option<(HarnessId, u64)> {
     row.evidence
@@ -814,7 +627,6 @@ pub fn likely_unused(row: &UsageRow) -> bool {
         && strongest_unused_evidence(row).is_some()
 }
 
-/// A used row's loads in the window; 0 for any other verdict.
 const fn window_loads_of(row: &UsageRow) -> u64 {
     match row.verdict {
         UsageVerdict::Used { loads, .. } => loads,
@@ -822,8 +634,6 @@ const fn window_loads_of(row: &UsageRow) -> u64 {
     }
 }
 
-/// Sessions the reporting harnesses behind `evidence` saw in the window: the denominator a
-/// row's loads are read against.
 #[must_use]
 pub fn reported_sessions(evidence: &UsageEvidence) -> u64 {
     evidence
@@ -835,16 +645,12 @@ pub fn reported_sessions(evidence: &UsageEvidence) -> u64 {
         })
 }
 
-/// Whether a used row was loaded at least once per [`OFTEN_SESSIONS_PER_LOAD`] sessions of the
-/// reporting harnesses it reaches. Without a recorded session there is no rate, so it is not.
 #[must_use]
 pub fn is_used_often(row: &UsageRow) -> bool {
     let sessions = reported_sessions(&row.evidence);
     sessions > 0 && window_loads_of(row).saturating_mul(OFTEN_SESSIONS_PER_LOAD) >= sessions
 }
 
-/// Whether `load_buckets` shows use falling away: at least [`MIN_LOADS_FOR_TREND`] loads, with
-/// the older half of the window holding three times the newer half's or more.
 #[must_use]
 pub fn is_fading(load_buckets: &[u64]) -> bool {
     let (older, newer) = load_buckets.split_at(load_buckets.len() / 2);
@@ -864,7 +670,6 @@ fn window_loads(resource: &ResourceEvidence) -> u64 {
         .fold(0_u64, |total, harness| total.saturating_add(harness.loads))
 }
 
-/// Harnesses the Resource reaches at user scope, in id order.
 fn user_harnesses(resource: &ResourceEvidence) -> BTreeSet<HarnessId> {
     resource
         .deliveries
@@ -916,8 +721,6 @@ pub fn offered_sessions(
     }
 }
 
-/// When `harness` first had the Resource at user scope: the earliest known delivery time, else
-/// the Resource's creation time.
 fn exposed_since_ms(resource: &ResourceEvidence, harness: HarnessId) -> Option<i64> {
     resource
         .deliveries
@@ -947,7 +750,6 @@ fn harness_evidence(harnesses: &[HarnessEvidence], harness: HarnessId) -> Option
         .find(|evidence| evidence.harness == harness)
 }
 
-/// The user-scope listing a harness loads for this Resource.
 fn user_listing(resource: &ResourceEvidence, harness: HarnessId) -> Option<HarnessFootprint> {
     resource
         .footprints
@@ -957,17 +759,12 @@ fn user_listing(resource: &ResourceEvidence, harness: HarnessId) -> Option<Harne
         .copied()
 }
 
-/// The used Resource an unused copy shares its kind and name with.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsedCopy {
-    /// The used Resource.
     pub resource_id: ResourceId,
-    /// Where it comes from.
     pub origin: ResourceOrigin,
 }
 
-/// For each unused Resource, the Resource with the same kind and name (ignoring case) that has
-/// the most loads in the window, when one has any. Ties go to the smaller id.
 fn used_copies(resources: &[ResourceEvidence]) -> HashMap<ResourceId, UsedCopy> {
     let mut groups = HashMap::<(ResourceKind, String), Vec<(&ResourceEvidence, u64)>>::new();
     for resource in resources {
@@ -978,26 +775,26 @@ fn used_copies(resources: &[ResourceEvidence]) -> HashMap<ResourceId, UsedCopy> 
     }
     let mut copies = HashMap::new();
     for members in groups.values().filter(|members| members.len() > 1) {
-        for (unused, _) in members.iter().filter(|(_, loads)| *loads == 0) {
-            let used = members
+        let Some((best_used, _)) =
+            members
                 .iter()
-                .filter(|(other, other_loads)| {
-                    other.resource_id != unused.resource_id && *other_loads > 0
-                })
+                .filter(|(_, loads)| *loads > 0)
                 .max_by(|left, right| {
                     left.1
                         .cmp(&right.1)
                         .then_with(|| right.0.resource_id.cmp(&left.0.resource_id))
-                });
-            if let Some((used, _)) = used {
-                copies.insert(
-                    unused.resource_id.clone(),
-                    UsedCopy {
-                        resource_id: used.resource_id.clone(),
-                        origin: used.origin,
-                    },
-                );
-            }
+                })
+        else {
+            continue;
+        };
+        for (unused, _) in members.iter().filter(|(_, loads)| *loads == 0) {
+            copies.insert(
+                unused.resource_id.clone(),
+                UsedCopy {
+                    resource_id: best_used.resource_id.clone(),
+                    origin: best_used.origin,
+                },
+            );
         }
     }
     copies
@@ -1077,8 +874,6 @@ fn row(
     }
 }
 
-/// Whether a harness that times its loads ([`HarnessEvidence::times_loads`]) loaded `resource`:
-/// only then can its loads draw a trend. A harness missing from the evidence counts as timed.
 fn has_timed_loads(resource: &ResourceEvidence, harnesses: &[HarnessEvidence]) -> bool {
     resource.loads.iter().any(|loads| {
         loads.loads > 0
@@ -1086,48 +881,45 @@ fn has_timed_loads(resource: &ResourceEvidence, harnesses: &[HarnessEvidence]) -
     })
 }
 
-/// One entry per harness with usage support or a user-scope delivery, in id order, at most
-/// [`MAX_HARNESS_CONTEXTS`].
-fn context_harnesses(evidence: &UsageEvidenceSet) -> Vec<HarnessId> {
-    evidence
+fn idle_contexts_by_harness(
+    evidence: &UsageEvidenceSet,
+) -> std::collections::BTreeMap<HarnessId, IdleContext> {
+    let mut contexts = std::collections::BTreeMap::<HarnessId, IdleContext>::new();
+    for harness in evidence
         .harnesses
         .iter()
         .filter(|harness| harness.support == UsageSupport::Supported)
         .map(|harness| harness.harness)
-        .chain(evidence.resources.iter().flat_map(user_harnesses))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .take(MAX_HARNESS_CONTEXTS)
-        .collect()
-}
-
-/// What `harness` loads at session start: the sum of known listing tokens over the user-scope
-/// Resources delivered to it, and the listing characters of its Skills, Agents and Commands
-/// (Instructions are not part of a skill list).
-fn idle_context(evidence: &UsageEvidenceSet, harness: HarnessId) -> IdleContext {
-    evidence
-        .resources
-        .iter()
-        .filter(|resource| user_harnesses(resource).contains(&harness))
-        .filter_map(|resource| Some((resource.kind, user_listing(resource, harness)?)))
-        .fold(IdleContext::default(), |mut idle, (kind, listing)| {
-            let tokens = listing.listing_tokens.unwrap_or(0);
-            let part = match kind {
-                ResourceKind::Instruction => &mut idle.instruction_tokens,
-                ResourceKind::Skill | ResourceKind::Command => &mut idle.skill_tokens,
-                ResourceKind::Agent => &mut idle.agent_tokens,
-            };
-            *part = part.saturating_add(tokens);
-            if kind != ResourceKind::Instruction {
-                idle.listing_chars = idle
-                    .listing_chars
-                    .saturating_add(listing.listing_chars.unwrap_or(0));
+    {
+        contexts.entry(harness).or_default();
+    }
+    let mut seen_for_resource = BTreeSet::new();
+    for resource in &evidence.resources {
+        seen_for_resource.clear();
+        for delivery in &resource.deliveries {
+            if delivery.scope != Scope::User || !seen_for_resource.insert(delivery.harness) {
+                continue;
             }
-            idle
-        })
+            let idle = contexts.entry(delivery.harness).or_default();
+            if let Some(listing) = user_listing(resource, delivery.harness) {
+                let tokens = listing.listing_tokens.unwrap_or(0);
+                let part = match resource.kind {
+                    ResourceKind::Instruction => &mut idle.instruction_tokens,
+                    ResourceKind::Skill | ResourceKind::Command => &mut idle.skill_tokens,
+                    ResourceKind::Agent => &mut idle.agent_tokens,
+                };
+                *part = part.saturating_add(tokens);
+                if resource.kind != ResourceKind::Instruction {
+                    idle.listing_chars = idle
+                        .listing_chars
+                        .saturating_add(listing.listing_chars.unwrap_or(0));
+                }
+            }
+        }
+    }
+    contexts
 }
 
-/// What one harness loads at session start, by kind, and the characters of its skill list.
 #[derive(Clone, Copy, Debug, Default)]
 struct IdleContext {
     instruction_tokens: u64,
@@ -1144,27 +936,20 @@ impl IdleContext {
     }
 }
 
-/// Today's [`ContextSnapshot`] per harness, by the same rule as [`UsageOverview::harnesses`].
-///
-/// An activity scan records these so a later overview can show the change. `day_start_ms` is the
-/// start of the UTC day of the scan.
 #[must_use]
 pub fn context_snapshots(evidence: &UsageEvidenceSet, day_start_ms: i64) -> Vec<ContextSnapshot> {
-    context_harnesses(evidence)
+    idle_contexts_by_harness(evidence)
         .into_iter()
-        .map(|harness| {
-            let idle = idle_context(evidence, harness);
-            ContextSnapshot {
-                harness,
-                day_start_ms,
-                idle_tokens: idle.tokens(),
-                listing_chars: Some(idle.listing_chars),
-            }
+        .take(MAX_HARNESS_CONTEXTS)
+        .map(|(harness, idle)| ContextSnapshot {
+            harness,
+            day_start_ms,
+            idle_tokens: idle.tokens(),
+            listing_chars: Some(idle.listing_chars),
         })
         .collect()
 }
 
-/// The start of the UTC day `at_ms` falls in.
 #[must_use]
 pub const fn utc_day_start_ms(at_ms: i64) -> i64 {
     at_ms - at_ms.rem_euclid(MILLIS_PER_DAY)
@@ -1194,10 +979,10 @@ fn harness_contexts(
     evidence: &UsageEvidenceSet,
     request: &UsageOverviewRequest,
 ) -> Vec<HarnessContext> {
-    context_harnesses(evidence)
+    idle_contexts_by_harness(evidence)
         .into_iter()
-        .map(|harness| {
-            let idle = idle_context(evidence, harness);
+        .take(MAX_HARNESS_CONTEXTS)
+        .map(|(harness, idle)| {
             let reported = harness_evidence(&evidence.harnesses, harness);
             // A harness with nothing to report reads as one that cannot report.
             let support = if reported.is_some_and(reports_usage) {
@@ -1232,8 +1017,6 @@ fn harness_contexts(
         .collect()
 }
 
-/// Orders rows by idle tokens descending, then name, then id, so equal costs keep a stable
-/// order.
 fn by_idle_tokens(left: &UsageRow, right: &UsageRow) -> std::cmp::Ordering {
     right
         .idle_tokens
@@ -1242,7 +1025,6 @@ fn by_idle_tokens(left: &UsageRow, right: &UsageRow) -> std::cmp::Ordering {
         .then_with(|| left.resource_id.cmp(&right.resource_id))
 }
 
-/// The `max` most idle of `rows`, in [`by_idle_tokens`] order; clones only those kept.
 fn most_idle(rows: &mut [&UsageRow], max: usize) -> Vec<UsageRow> {
     rows.sort_by(|left, right| by_idle_tokens(left, right));
     rows.iter().take(max).map(|row| (*row).clone()).collect()
@@ -1277,8 +1059,6 @@ mod tests {
         }
     }
 
-    /// Claude Code and Codex report complete coverage with enough sessions; Cursor has no
-    /// usage support.
     fn reporting() -> Vec<HarnessEvidence> {
         vec![
             harness(
@@ -1498,8 +1278,6 @@ mod tests {
         }
     }
 
-    /// Claude Code lists the Skills it offers each session: the denominator is the sessions
-    /// whose list named the Skill, whatever the file dates say.
     #[test]
     fn a_recorded_harness_judges_a_skill_by_the_sessions_that_listed_it() {
         let mut harnesses = reporting();
@@ -1563,8 +1341,6 @@ mod tests {
         );
     }
 
-    /// Without a recorded list, the sessions since Kitling first saw the Resource in the
-    /// harness are the denominator.
     #[test]
     fn an_inferred_harness_counts_the_sessions_since_first_seen() {
         let yesterday = NOW - MILLIS_PER_DAY;
@@ -1658,9 +1434,6 @@ mod tests {
         );
     }
 
-    /// A Resource Kitling adopted yesterday may have sat in the harness for a year, and one made
-    /// long ago may have reached a harness yesterday. "New" follows when each reporting harness
-    /// first had it, and falls back to the Resource's own creation time when that is unknown.
     #[test]
     fn new_is_measured_from_when_each_reporting_harness_first_had_the_resource() {
         let yesterday = NOW - MILLIS_PER_DAY;
@@ -1761,9 +1534,6 @@ mod tests {
         );
     }
 
-    /// A harness with no session in the window did not load the Resource there: that is a fact,
-    /// not a small sample, so it does not hold the Resource back. Another harness it reaches
-    /// must still have enough sessions, and a harness with a few sessions still says too little.
     #[test]
     fn an_idle_harness_does_not_hold_a_resource_back() {
         let mut both = resource("both", "Both");
@@ -2058,9 +1828,6 @@ mod tests {
         );
     }
 
-    /// Instructions apply in full every session, so they are listed on their own, every one with
-    /// idle cost and whatever its verdict. The listed rows hold Skills, Agents and Commands, whose
-    /// idle cost is their listing, and any candidate, so an unused Instruction can still go.
     #[test]
     fn instructions_are_listed_apart_from_on_demand_resources() {
         let instruction = |id: &str, listing: u64| {
@@ -2191,8 +1958,6 @@ mod tests {
         assert_eq!(overview.listed_counts.total(), 3);
     }
 
-    /// Used often is one load per ten sessions or more of the reporting harnesses a Resource
-    /// reaches; the rest of the used Resources were used sometimes.
     #[test]
     fn used_often_reads_loads_against_sessions() {
         // Claude Code saw ten sessions: one load is one in ten.
@@ -2230,7 +1995,6 @@ mod tests {
         assert!(!is_fading(&[]));
     }
 
-    /// A row's idle cost is a share of what the harness with its largest listing loads.
     #[test]
     fn a_row_carries_the_context_its_idle_cost_is_a_share_of() {
         let mut small = loaded(resource("small", "Small"), 1, NOW - 1);
@@ -2301,8 +2065,6 @@ mod tests {
         );
     }
 
-    /// Cursor dates every load by its transcript's file, so loads from it alone draw no trend;
-    /// a row that another harness also timed keeps its bars.
     #[test]
     fn loads_without_their_own_times_draw_no_trend() {
         let mut harnesses = reporting();
@@ -2355,8 +2117,6 @@ mod tests {
         }
     }
 
-    /// The baseline is the snapshot from the window start's day or the next; anything later is
-    /// no baseline (the change stays hidden), and the lifetime view takes the oldest.
     #[test]
     fn the_window_start_baseline_comes_from_a_snapshot_near_it() {
         // NOW is day 200, so 7 days starts on day 193 and 30 days on day 170.

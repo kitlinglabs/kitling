@@ -7,10 +7,8 @@ use super::upstream::{file, install_input};
 use super::*;
 use domain::revision::ResourceRevision;
 
-/// Each Resource's id with its published revisions.
 type ResourceHistories = Vec<(String, Vec<ResourceRevision>)>;
 
-/// Every published revision of every Resource, newest first, with its origin.
 fn history(root: &Path) -> Result<ResourceHistories, Box<dyn std::error::Error>> {
     let mut store = LibraryStore::open(root)?;
     let snapshot = store.authoritative_snapshot()?;
@@ -32,7 +30,6 @@ fn heads(root: &Path) -> Result<Vec<(ResourceId, RevisionId)>, Box<dyn std::erro
     Ok(LibraryStore::open(root)?.resource_heads()?)
 }
 
-/// A Library with an edited Resource (two revisions) and a Resource that follows a git source.
 fn library_with_history_and_a_source(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let service = author(&["own-skill", "tx-1", "tx-2"]);
     let created = service.create_resource(root, skill_input("Own Skill", "# First\n"))?;
@@ -114,8 +111,6 @@ fn an_exported_library_imported_into_an_empty_one_keeps_resources_history_heads_
     Ok(())
 }
 
-/// Off is the user's intent: it travels in the Library file, and turning a Resource off makes
-/// no revision and leaves the authority as it was. An Instruction is refused with its own error.
 #[test]
 fn off_travels_with_the_library_and_makes_no_revision() -> Result<(), Box<dyn std::error::Error>> {
     let source = tempdir()?;

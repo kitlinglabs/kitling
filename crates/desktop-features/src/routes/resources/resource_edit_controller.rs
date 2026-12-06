@@ -34,7 +34,6 @@ use gpui::{Context, PromptButton, PromptLevel, SharedString, Task, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 
-/// One inspector edit: draft work started for it is dropped once the session moves on.
 #[derive(Clone, Debug)]
 pub(crate) struct ResourceEditIdentity {
     resource_id: ResourceId,
@@ -109,8 +108,6 @@ impl ResourceRoute {
         self.resource_edit_state_changed(false, cx);
     }
 
-    /// Reacts to an edit-session change; `preview_content` re-renders the preview from the
-    /// session's current content without copying it.
     pub(crate) fn resource_edit_state_changed(
         &mut self,
         preview_content: bool,
@@ -212,9 +209,6 @@ impl ResourceRoute {
         Task::ready(true)
     }
 
-    /// Asks before a rename changes the Resource's invocation name; `detail` names both. Nothing
-    /// is submitted while the person decides: the edit waits in `AwaitingRename`, not `Saving`.
-    /// Resolves whether the rename was confirmed.
     fn confirm_rename(
         &mut self,
         session_id: uuid::Uuid,
@@ -250,10 +244,6 @@ impl ResourceRoute {
         })
     }
 
-    /// Answers the rename prompt of `session_id`: a confirmed rename saves the edit, a declined
-    /// one gives the name edit up. The answer applies to the edit it asked about even after the
-    /// inspector moved on: Rename saves it, and Cancel leaves it as the recovery draft written
-    /// when it was left.
     fn finish_rename_confirmation(
         &mut self,
         session_id: uuid::Uuid,
@@ -315,7 +305,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Whether `resource_id` has an inspector edit that is not saved, or a stored draft.
     pub(crate) fn has_unsaved_edit(&self, resource_id: &ResourceId) -> bool {
         self.workflow
             .edit
@@ -372,9 +361,6 @@ impl ResourceRoute {
         }
     }
 
-    /// The header's Cancel: drops what changed, without asking (Cancel is the answer), and
-    /// returns to reading. With nothing changed it only returns to reading. While a save or a
-    /// rename question is in flight it does nothing.
     pub(crate) fn discard_and_finish_editing(
         &mut self,
         window: &mut Window,
@@ -398,9 +384,6 @@ impl ResourceRoute {
         self.stop_resource_editing(cx);
     }
 
-    /// Save (the header's button or its shortcut): while editing, a changed edit becomes a
-    /// version and the details return to reading, since leaving Edit commits; with nothing
-    /// changed it does nothing. An unsaved edit outside Edit (a restored draft) is committed.
     pub(crate) fn save_and_finish_editing(&mut self, cx: &mut Context<Self>) {
         let editing = self
             .inspector_view
@@ -415,13 +398,10 @@ impl ResourceRoute {
         }
     }
 
-    /// Returns the details to reading. Nothing is unsaved by now, so leaving Edit commits nothing.
     fn stop_resource_editing(&self, cx: &mut Context<Self>) {
         self.update_resource_inspector(cx, ResourceInspectorView::finish_editing);
     }
 
-    /// Discard in the unsaved row: every field shows the current version again and the stored
-    /// draft is deleted.
     pub(crate) fn discard_resource_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(snapshot) = self
             .workflow
@@ -438,8 +418,6 @@ impl ResourceRoute {
         self.resource_edit_state_changed(true, cx);
     }
 
-    /// Discards `resource_id`'s inspector edit for Use this version, once the caller deleted its
-    /// stored draft: no draft work is started here.
     pub(crate) fn discard_resource_edit_of(
         &mut self,
         resource_id: &ResourceId,
@@ -465,8 +443,6 @@ impl ResourceRoute {
         cx.notify();
     }
 
-    /// Gives up `field`'s edit (a declined rename): it shows the current version's value again.
-    /// Once nothing else is edited, the recovery draft is deleted.
     pub(crate) fn revert_resource_edit_field(
         &mut self,
         field: ResourceInspectorField,
@@ -487,9 +463,6 @@ impl ResourceRoute {
         self.resource_edit_state_changed(false, cx);
     }
 
-    /// "Title appears twice · Remove one": the body loses its repeated opening `# Title` as an
-    /// ordinary edit, shown in the inspector and committed as a version. Does nothing while
-    /// another edit is open or when the body does not repeat its title.
     pub(crate) fn remove_duplicate_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workflow.edit.status() != Some(InlineEditStatus::Clean) {
             return;
@@ -519,7 +492,6 @@ impl ResourceRoute {
         })
     }
 
-    /// The active session's identity when it edits `resource_id`.
     fn resource_edit_identity(&self, resource_id: &ResourceId) -> Option<ResourceEditIdentity> {
         self.workflow
             .edit
@@ -788,11 +760,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Settles a save of an edit the inspector moved away from, perhaps back to the same
-    /// Resource with a new session. A commit saves the edit queued behind it, as it would have
-    /// without moving on, and deletes the draft only once nothing newer is unsaved. A save that
-    /// fails, or leaves the edit unsaved, tells the person, naming the Resource; its text stays
-    /// as the recovery draft written when the inspector moved on.
     fn complete_left_resource_edit_save(
         &mut self,
         request: SaveRequest,
@@ -840,16 +807,10 @@ impl ResourceRoute {
     }
 }
 
-/// The notice for a failed save of a Resource the inspector no longer shows.
 fn left_save_failure_message(name: &str) -> String {
     format!("Couldn’t save “{name}”. Your edits are kept; open it to try again.")
 }
 
-/// The slug committing `session` moves the Resource to, when AI harnesses would invoke it by
-/// another name: Skills, Agents, and Commands are delivered under their slug (the Skill's folder
-/// and the `name` field), so a slug change renames the delivered copy. `slug` is the Resource's
-/// own; storage derives the new one the same way ([`ResourceSlug::after_rename`]). Instructions
-/// keep their fixed file names.
 fn changes_invocation_name(
     kind: ResourceKind,
     slug: &ResourceSlug,
@@ -863,8 +824,6 @@ fn changes_invocation_name(
     Some(slug.after_rename(to, kind)).filter(|renamed| renamed != slug)
 }
 
-/// Maps what the mutation lane returned for an inspector save onto the edit session's outcome,
-/// with the same typed-conflict rule and failure copy as the editor sheet.
 fn inspector_save_outcome(
     result: &Result<LibraryMutationUpdate, LibraryMutationError>,
     kind: Option<ResourceKind>,
@@ -901,7 +860,6 @@ fn inspector_save_outcome(
     }
 }
 
-/// The notice an inspector save raises once it commits, chosen as for the editor sheet.
 fn inspector_save_notice(
     result: &Result<LibraryMutationUpdate, LibraryMutationError>,
 ) -> Option<SaveCompletionNotice> {
@@ -912,7 +870,6 @@ fn inspector_save_notice(
 }
 
 impl ResourceRoute {
-    /// The inspector's local-draft state and the failure it shows, if any.
     pub(crate) fn resource_edit_draft_status(&self) -> (DraftPersistence, Option<SharedString>) {
         let drafts = &self.workflow.edit.drafts;
         (
@@ -1054,7 +1011,6 @@ mod draft_recovery_tests {
 
     const LIBRARY_BUSY_DRAFT: &str = "Your Library is busy. The draft was not saved.";
 
-    /// Selects `resource:one` so the inspector opens a clean edit session for it.
     fn open_inspector_edit(
         view: &mut ResourceRoute,
         window: &mut Window,
@@ -1105,8 +1061,6 @@ mod draft_recovery_tests {
         });
     }
 
-    /// Remove one, on a body that opens with its title twice, is an ordinary edit: the
-    /// inspector shows the body without the repeat and the edit is committed as a version.
     #[gpui::test]
     fn removing_a_duplicated_title_saves_an_edit(cx: &mut gpui::TestAppContext) {
         let (shell, cx) = crate::test_harness::shell_window(cx);
@@ -1199,9 +1153,6 @@ mod draft_recovery_tests {
         (session, request)
     }
 
-    /// The inspector maps a save's result through the sheet's rules (`save_failure_is_conflict`,
-    /// `save_completion_notice`, tested in `resource_editor::drafts`); these pins check the
-    /// inspector's own wiring: which result reaches which rule, and what the session becomes.
     #[test]
     fn inspector_saves_follow_the_shared_conflict_and_notice_rules() {
         let (mut session, request) = inspector_save_request();

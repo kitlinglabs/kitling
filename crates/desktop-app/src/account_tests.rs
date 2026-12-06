@@ -37,7 +37,6 @@ fn authenticated_account_debug_redacts_every_token() {
     }
 }
 
-/// Builds before OAuth stored the bare session token; those values must keep loading.
 #[test]
 fn a_bare_stored_token_from_an_earlier_build_loads_as_a_session() {
     assert_eq!(

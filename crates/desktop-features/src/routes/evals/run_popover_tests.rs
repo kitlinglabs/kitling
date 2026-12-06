@@ -1,4 +1,4 @@
-//! The Run popover's choices, copy and run, pinned once (E5).
+//! The Run popover's choices, copy and run, pinned once.
 
 use std::collections::BTreeMap;
 
@@ -47,8 +47,6 @@ fn eval_case(id: &str, kind: CaseKind) -> EvalCase {
     }
 }
 
-/// `cases` of the head (v6, delivering [`delivered`]), on Claude Code 2.1.330 asked for
-/// sonnet and judged on `judge`, each with `trials` stored passes judged on `judged_on`.
 fn stored_card(cases: &[EvalCase], trials: u32, judged_on: &str, judge: &str) -> EvalSkillCard {
     let mut card = card(summary(Some(90), None, Vec::new()), false);
     card.cases = cases.iter().map(CaseShape::of).collect();
@@ -116,8 +114,6 @@ fn strings(lines: &[SharedString]) -> Vec<&str> {
     lines.iter().map(AsRef::as_ref).collect()
 }
 
-/// It opens on a quick check until the skill has a result, then standard; every case; the
-/// harnesses the eval names a model for (every one when it names none).
 #[test]
 fn the_popover_opens_on_what_suits_the_skill() {
     let offered = [HarnessId::ClaudeCode, HarnessId::Codex];
@@ -143,8 +139,6 @@ fn the_popover_opens_on_what_suits_the_skill() {
     );
 }
 
-/// The rows, the estimate, the usage-limit sentence and the button, as E5 draws them; an
-/// option with no cases is left out; the run starts what the rows say.
 #[test]
 fn the_popover_reads_its_rows_and_runs_what_they_say() {
     let models = setup(&[
@@ -280,8 +274,6 @@ fn the_popover_runs_only_the_cases_chosen_and_needs_a_harness() {
     );
 }
 
-/// Another model runs this one time: the run names it, the popover says what that means,
-/// and the estimate says which model it came from.
 #[test]
 fn another_model_runs_once_and_says_so() {
     let models = setup(&[(HarnessId::ClaudeCode, "sonnet")]);
@@ -375,8 +367,6 @@ fn changing_only_the_effort_pins_the_model_shown() {
     assert_eq!(choices.harnesses[0].choice, None, "the eval's own again");
 }
 
-/// Every case already ran on what a run would run on: the popover says so with Done, and
-/// Run again runs every trial anyway. The footer says it too.
 #[test]
 fn nothing_to_run_is_up_to_date_with_run_again() {
     let models = setup(&[(HarnessId::ClaudeCode, "sonnet")]);
@@ -417,8 +407,6 @@ fn nothing_to_run_is_up_to_date_with_run_again() {
     );
 }
 
-/// A judged task whose stored trials were judged on another model runs again, and the
-/// popover says why.
 #[test]
 fn a_changed_judge_reruns_its_tasks_and_says_so() {
     let models = setup(&[(HarnessId::ClaudeCode, "sonnet")]);
@@ -450,7 +438,6 @@ fn a_changed_judge_reruns_its_tasks_and_says_so() {
     );
 }
 
-/// A long run leads with its time and offers the quick check's.
 #[test]
 fn a_long_run_names_the_quicker_option() {
     let models = setup(&[
@@ -471,7 +458,6 @@ fn a_long_run_names_the_quicker_option() {
     );
 }
 
-/// Finish run opens the popover set to the stopped run's missing trials.
 #[test]
 fn finish_run_opens_on_the_missing_trials() {
     let models = setup(&[(HarnessId::ClaudeCode, "haiku")]);
@@ -498,7 +484,6 @@ fn finish_run_opens_on_the_missing_trials() {
     );
 }
 
-/// The result page's stale line names what changed, with Run again's time.
 #[test]
 fn a_stale_result_says_what_changed() {
     let models = setup(&[(HarnessId::ClaudeCode, "sonnet")]);
@@ -566,7 +551,6 @@ fn a_refused_model_is_named() {
     );
 }
 
-/// While another run goes, the popover queues its run and says when it starts (E5).
 #[test]
 fn a_run_asked_for_while_another_goes_queues() {
     let models = setup(&[

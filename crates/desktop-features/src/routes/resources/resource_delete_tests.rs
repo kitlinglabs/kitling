@@ -14,7 +14,6 @@ fn deletion_only_clears_the_resource_that_completed() {
     assert!(!deletion_removed_current_selection(None, &deleted));
 }
 
-/// A Library open on one Skill with its detail loaded.
 fn open_with_selected_skill(
     cx: &mut gpui::TestAppContext,
 ) -> (
@@ -50,7 +49,6 @@ fn pending(
     })
 }
 
-/// How many notices the window shows.
 fn notice_count(cx: &mut gpui::VisualTestContext) -> usize {
     cx.update(|window, cx| window.notifications(cx).len())
 }
@@ -63,7 +61,6 @@ fn visible_rows(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContex
     })
 }
 
-/// Opens the Delete sheet on the selected Resource and waits for its plan.
 fn open_delete_sheet(view: &gpui::Entity<KitlingDesktop>, cx: &mut gpui::VisualTestContext) {
     view.update_in(cx, |view, window, cx| {
         view.resource_route.update(cx, |route, cx| {
@@ -73,7 +70,6 @@ fn open_delete_sheet(view: &gpui::Entity<KitlingDesktop>, cx: &mut gpui::VisualT
     settle_library(cx);
 }
 
-/// Delete in the sheet, with its plan read `aged_ms` ago.
 fn press_delete_aged(
     view: &gpui::Entity<KitlingDesktop>,
     aged_ms: i64,
@@ -89,7 +85,6 @@ fn press_delete_aged(
     });
 }
 
-/// Older than the sheet keeps a plan for Delete.
 const STALE_MS: i64 = sheet::PLAN_REFRESH_AFTER_MS + 1;
 
 fn sheet_state<R>(
@@ -102,8 +97,6 @@ fn sheet_state<R>(
     })
 }
 
-/// The plan is asked for as the sheet opens, and the sheet shows nothing to delete until it
-/// answers: a spinner, and Delete disabled.
 #[gpui::test]
 fn the_sheet_reads_the_plan_before_it_offers_delete(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::delete_sheet_presenters::{SheetAction, SheetBody};
@@ -139,8 +132,6 @@ fn the_sheet_reads_the_plan_before_it_offers_delete(cx: &mut gpui::TestAppContex
     );
 }
 
-/// Delete with a plan older than four minutes reads it again first; nothing is held while it
-/// does, and the same plan deletes.
 #[gpui::test]
 fn a_stale_plan_is_read_again_before_delete(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -162,8 +153,6 @@ fn a_stale_plan_is_read_again_before_delete(cx: &mut gpui::TestAppContext) {
     assert!(!sheet_state(&view, cx, sheet::DeleteSheet::is_open));
 }
 
-/// Remove › Delete N everywhere on a source with more members than the Library's revision-read
-/// queue holds at once: every member is read and offered, not only the first ones admitted.
 #[gpui::test]
 fn a_large_source_offers_every_member_for_deletion(cx: &mut gpui::TestAppContext) {
     const MEMBERS: usize = 40;
@@ -200,8 +189,6 @@ fn a_large_source_offers_every_member_for_deletion(cx: &mut gpui::TestAppContext
     );
 }
 
-/// A Delete sheet on many Resources reads every plan in one request, so it is ready in one
-/// round trip to the Library however many members it has.
 #[gpui::test]
 fn a_large_sheet_reads_every_plan_in_one_request(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::delete_sheet_presenters::{MemberReview, SheetAction};
@@ -252,8 +239,6 @@ fn a_large_sheet_reads_every_plan_in_one_request(cx: &mut gpui::TestAppContext) 
     assert_eq!(requests, Some(1), "the plans were not read in one request");
 }
 
-/// Remove › Delete N everywhere reads every member's version in one request before its sheet
-/// opens, so the sheet is ready in two round trips to the Library however large the source.
 #[gpui::test]
 fn a_large_source_reads_its_members_versions_in_one_request(cx: &mut gpui::TestAppContext) {
     const MEMBERS: usize = 40;
@@ -296,7 +281,6 @@ fn a_large_source_reads_its_members_versions_in_one_request(cx: &mut gpui::TestA
     );
 }
 
-/// Skills `member-0` … created in `library` as one source's `count` members.
 fn source_members(library: &TempLibrary, count: usize) -> Vec<SourceMemberTarget> {
     (0..count)
         .map(|index| {
@@ -313,7 +297,6 @@ fn source_members(library: &TempLibrary, count: usize) -> Vec<SourceMemberTarget
         .collect()
 }
 
-/// Remove › Delete N everywhere on `members`, pressed in `view`'s window.
 fn remove_source(
     view: &gpui::Entity<KitlingDesktop>,
     members: Vec<SourceMemberTarget>,
@@ -326,8 +309,6 @@ fn remove_source(
     });
 }
 
-/// The Resources the window's open Delete sheet holds a plan for, in member order; `None` when
-/// no sheet is open.
 fn planned_resources(
     view: &gpui::Entity<KitlingDesktop>,
     cx: &gpui::VisualTestContext,
@@ -346,8 +327,6 @@ fn planned_resources(
     })
 }
 
-/// Two windows on one Library press Remove › Delete N everywhere at once: each opens its sheet
-/// with every member's plan read, and neither says it couldn't read what the source brought.
 #[gpui::test]
 fn two_windows_removing_a_source_at_once_each_open_a_ready_sheet(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -394,8 +373,6 @@ fn pressing_remove_twice_at_once_opens_one_ready_sheet(cx: &mut gpui::TestAppCon
     assert_eq!(planned_resources(&view, cx), Some(ids));
 }
 
-/// Two windows each open the Delete sheet at once, on different Skills: each sheet reads its own
-/// plan, and neither says it couldn't check.
 #[gpui::test]
 fn two_windows_deleting_at_once_each_read_their_own_plan(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -430,8 +407,6 @@ fn two_windows_deleting_at_once_each_read_their_own_plan(cx: &mut gpui::TestAppC
     assert_eq!(planned_resources(&second, &other), Some(vec![deploy]));
 }
 
-/// A Delete sheet closed and opened again before its first plan answers shows the second read's
-/// plan: the first read's answer, whatever it is, belongs to a sheet that is gone.
 #[gpui::test]
 fn a_sheet_opened_again_before_its_plan_answers_shows_the_new_plan(cx: &mut gpui::TestAppContext) {
     let (_library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -447,8 +422,6 @@ fn a_sheet_opened_again_before_its_plan_answers_shows_the_new_plan(cx: &mut gpui
     assert_eq!(planned_resources(&view, cx), Some(vec![resource_id]));
 }
 
-/// A bulk Delete whose member changed after the sheet read its plan deletes the others and
-/// leaves that one as it is, with one notice for the whole run.
 #[gpui::test]
 fn a_bulk_delete_skips_a_member_that_changed_and_deletes_the_rest(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -498,8 +471,6 @@ fn a_bulk_delete_skips_a_member_that_changed_and_deletes_the_rest(cx: &mut gpui:
     assert_eq!(notice_count(cx), 1);
 }
 
-/// A plan that differs when read again is shown with "This changed since you opened it.", and
-/// nothing goes until Delete is pressed again.
 #[gpui::test]
 fn a_plan_that_changed_waits_for_a_second_delete(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -545,9 +516,6 @@ fn a_plan_that_changed_waits_for_a_second_delete(cx: &mut gpui::TestAppContext) 
     );
 }
 
-/// A Usage row read before its Resource changed asks with a stale version: the sheet reads the
-/// current version, shows its plan with "This changed since you opened it.", and deletes only
-/// on a second press.
 #[gpui::test]
 fn a_usage_row_that_changed_shows_the_current_plan(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::delete_sheet_presenters::{SheetAction, SheetBody};
@@ -599,8 +567,6 @@ fn a_usage_row_that_changed_shows_the_current_plan(cx: &mut gpui::TestAppContext
     );
 }
 
-/// The plan is read again after a re-open, so nothing was deleted: the sheet closes, the
-/// person hears so, and the row stays.
 #[gpui::test]
 fn a_reopen_while_a_deletion_is_planned_ends_it(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -624,9 +590,6 @@ fn a_reopen_while_a_deletion_is_planned_ends_it(cx: &mut gpui::TestAppContext) {
     assert_eq!(notice_count(cx), 1, "the Delete was dropped without a word");
 }
 
-/// A re-open at each step of a Delete pressed on a stale plan, from its second read on: whichever step it lands on,
-/// the Delete either happens or the person hears it did not, and nothing stays held. Split into
-/// [`STEP_SHARDS`](crate::test_harness::STEP_SHARDS) tests by step.
 mod a_reopen_at_any_step_of_a_delete_deletes_or_says_so {
     #[gpui::test]
     fn steps_0_mod_4(cx: &mut gpui::TestAppContext) {
@@ -649,8 +612,6 @@ mod a_reopen_at_any_step_of_a_delete_deletes_or_says_so {
     }
 }
 
-/// One shard of [`a_reopen_at_any_step_of_a_delete_deletes_or_says_so`]: re-opens after each
-/// step [`crate::test_harness::shard_steps`] gives shard `first`.
 fn reopen_at_each_step_of_a_delete(first: usize, cx: &mut gpui::TestAppContext) {
     for steps in crate::test_harness::shard_steps(first, 2_000) {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -686,8 +647,6 @@ fn reopen_at_each_step_of_a_delete(first: usize, cx: &mut gpui::TestAppContext) 
     panic!("the delete never answered");
 }
 
-/// The row of a delete in flight does not come back across a re-open, and nothing can start
-/// on it again, until the delete answers.
 #[gpui::test]
 fn a_delete_in_flight_keeps_its_row_hidden_across_a_reopen(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -725,8 +684,6 @@ fn a_delete_in_flight_keeps_its_row_hidden_across_a_reopen(cx: &mut gpui::TestAp
     assert_eq!(visible_rows(&view, cx), 0);
 }
 
-/// The delete answers while the window is detached, so no page can settle it then. The first
-/// page of the re-open does, and refreshes stop waiting for it.
 #[gpui::test]
 fn a_delete_answered_while_detached_settles_on_the_next_page(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -826,7 +783,6 @@ fn a_delete_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// The selected Resource's deletion, planned and ready to submit.
 fn planned_deletion(
     view: &gpui::Entity<KitlingDesktop>,
     cx: &mut gpui::VisualTestContext,
@@ -855,7 +811,6 @@ fn planned_deletion(
     (plan, context)
 }
 
-/// The delete failed after the re-open: the person hears so, and the row is still there.
 #[gpui::test]
 fn a_delete_refused_after_a_reopen_says_so(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -888,7 +843,6 @@ fn a_delete_refused_after_a_reopen_says_so(cx: &mut gpui::TestAppContext) {
     assert_eq!(notice_count(cx), 1, "the refused delete said nothing");
 }
 
-/// Whether the Library list draws the "Review" Skill's row now.
 fn review_row_drawn(cx: &mut gpui::VisualTestContext) -> bool {
     crate::test_harness::drawn_option_labels(cx)
         .iter()
@@ -936,7 +890,6 @@ fn the_list_hides_a_deleted_row_before_the_write_commits(cx: &mut gpui::TestAppC
     assert!(!pending(&view, &resource_id, cx), "the delete settled");
 }
 
-/// A delete the Library refuses brings its row back, with one notice saying so.
 #[gpui::test]
 fn a_refused_delete_restores_its_row_with_one_notice(cx: &mut gpui::TestAppContext) {
     let (library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -967,7 +920,6 @@ fn a_refused_delete_restores_its_row_with_one_notice(cx: &mut gpui::TestAppConte
     assert!(!pending(&view, &resource_id, cx));
 }
 
-/// A delete of the old Library answers after a switch: nothing of it shows in the new one.
 #[gpui::test]
 fn a_delete_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpui::TestAppContext) {
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -986,8 +938,6 @@ fn a_delete_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpui
     assert_eq!(notice_count(cx), 0, "the new Library shows the old notice");
 }
 
-/// A Remove copy the Library will refuse, submitted for the selected Resource: its plan names
-/// no artifact on disk.
 fn submit_refused_copy_removal(
     route: &mut ResourceRoute,
     window: &mut gpui::Window,
@@ -1025,7 +975,6 @@ fn submit_refused_copy_removal(
     removal
 }
 
-/// A Remove copy's line shows how it ended, however often the Library re-opened meanwhile.
 #[gpui::test]
 fn a_copy_removal_answered_after_a_reopen_shows_how_it_ended(cx: &mut gpui::TestAppContext) {
     let (_library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -1060,7 +1009,6 @@ fn a_copy_removal_answered_after_a_reopen_shows_how_it_ended(cx: &mut gpui::Test
     );
 }
 
-/// The phase on the Remove copy line.
 fn removal_phase(
     view: &gpui::Entity<KitlingDesktop>,
     cx: &gpui::VisualTestContext,
@@ -1107,8 +1055,6 @@ fn assert_new_removal_still_runs(
     );
 }
 
-/// A Remove copy of the old Library answers after a switch, with the new Library running one
-/// of the same Resource and Target: only that one's own answer ends it.
 #[gpui::test]
 fn a_copy_removal_answered_after_a_switch_does_not_reach_the_new_library(
     cx: &mut gpui::TestAppContext,
@@ -1128,7 +1074,6 @@ fn a_copy_removal_answered_after_a_switch_does_not_reach_the_new_library(
     assert_new_removal_still_runs(&resource_id, &view, cx);
 }
 
-/// The same, with the old removal still waiting for its plan at the switch.
 #[gpui::test]
 fn a_copy_removal_planned_across_a_switch_does_not_reach_the_new_library(
     cx: &mut gpui::TestAppContext,
@@ -1162,8 +1107,6 @@ fn a_copy_removal_planned_across_a_switch_does_not_reach_the_new_library(
     assert_new_removal_still_runs(&resource_id, &view, cx);
 }
 
-/// A re-open does not free a running Remove copy: Delete still waits for it, its line stays on
-/// Removing, and only its own answer ends them.
 #[gpui::test]
 fn a_copy_removal_keeps_holding_delete_across_a_reopen(cx: &mut gpui::TestAppContext) {
     let (_library, resource_id, view, cx) = open_with_selected_skill(cx);
@@ -1192,7 +1135,6 @@ fn a_copy_removal_keeps_holding_delete_across_a_reopen(cx: &mut gpui::TestAppCon
     );
 }
 
-/// A switch still ends everything of the old Library at once.
 #[gpui::test]
 fn a_switch_ends_a_running_copy_removal_at_once(cx: &mut gpui::TestAppContext) {
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));

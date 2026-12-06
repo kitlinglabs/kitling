@@ -187,8 +187,6 @@ fn context_collection_page_searches_document_metadata_without_loading_every_coll
     Ok(())
 }
 
-/// A note's description is searchable through the trigram index (long words) and the substring
-/// fallback (short words), like its name and path.
 #[test]
 fn context_collection_page_searches_note_descriptions() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -486,8 +484,6 @@ fn prompts_with_the_same_name_get_distinct_slugs() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-/// A title long enough to fill a slug still gets distinct slugs within the limit when it collides,
-/// and the Contexts and Prompts stay readable by them.
 #[test]
 fn colliding_long_titles_get_slugs_within_the_limit() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;

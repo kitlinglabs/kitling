@@ -47,7 +47,6 @@ pub fn utc_timestamp(now: chrono::DateTime<chrono::Utc>) -> String {
     now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// Failures that can occur while opening an existing `Kitling` library.
 #[derive(Debug, Error)]
 pub enum LibraryError {
     #[error("could not read {path}: {source}")]
@@ -82,10 +81,6 @@ pub enum LibraryError {
     /// existing user-facing messages are unchanged.
     #[error("invalid library: {0}")]
     Conflict(String),
-    /// A referenced Library entity does not exist.
-    ///
-    /// It displays exactly like [`LibraryError::Invalid`] so existing user-facing messages are
-    /// unchanged.
     #[error("invalid library: {0}")]
     NotFound(String),
     #[error("validation failed: {0}")]
@@ -118,64 +113,38 @@ impl LibraryError {
     }
 }
 
-/// Metadata needed to render a resource list without opening canonical bundle files.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct LibraryResourceSummary {
-    /// Stable resource identity.
     pub(crate) id: String,
-    /// Display name.
     pub(crate) name: String,
-    /// Human-readable description.
     pub(crate) description: String,
-    /// Resource kind.
     pub(crate) kind: ResourceKind,
-    /// Number of manifest entries in the canonical bundle.
     pub(crate) file_count: usize,
-    /// Number of linked native sources.
     pub(crate) source_count: usize,
-    /// Searchable resource tags.
     pub(crate) tags: Vec<String>,
 }
 
-/// Metadata needed to publish the compact library read model without hydrating bundles.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct LibraryMetadataSummary {
-    /// Lightweight resource summaries from the persisted library state.
     pub(crate) resources: Vec<LibraryResourceSummary>,
-    /// Number of persisted installation receipts that are currently present at a target.
     pub(crate) installed_target_count: usize,
-    /// Number of source and installation records that need user attention.
     pub(crate) attention_count: usize,
 }
 
-/// Metadata needed to publish current resource state without opening canonical bundle bytes.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct LibraryRevisionSummary {
-    /// Stable resource identity.
     pub(crate) resource_id: String,
-    /// Current display name.
     pub(crate) name: String,
-    /// Current human-readable description.
     pub(crate) description: String,
-    /// Current resource kind.
     pub(crate) kind: ResourceKind,
-    /// Portable invocation behavior.
     pub(crate) invocation_policy: InvocationPolicy,
-    /// Optional ambient instruction placement metadata.
     pub(crate) instruction: Option<InstructionConfig>,
-    /// Portable resource version.
     pub(crate) version: String,
-    /// Portable resource author.
     pub(crate) author: String,
-    /// Portable resource tags.
     pub(crate) tags: Vec<String>,
-    /// Manifest entrypoint path.
     pub(crate) entrypoint_path: String,
-    /// Current canonical bundle digest.
     pub(crate) bundle_digest: String,
-    /// Bounded canonical manifest metadata.
     pub(crate) files: Vec<ResourceFile>,
-    /// Native provenance without machine-local real paths.
     pub(crate) provenance: RevisionProvenance,
     /// Current-schema update timestamp used as the current-state timestamp.
     pub(crate) created_at: String,
@@ -186,11 +155,6 @@ pub(crate) struct LibraryRevisionSummary {
 /// Persisted resources omit `entrypointContent`; this loader reconstructs it from
 /// `resources/<resource-id>/canonical/<entrypoint-path>` and verifies every
 /// canonical file against the persisted SHA-256 manifest before returning.
-///
-/// # Errors
-///
-/// Returns [`LibraryError`] when the state cannot be read or decoded, is not
-/// the current schema, contains unsafe canonical paths, or has a canonical digest mismatch.
 pub fn load_portable_snapshot(data_root: &Path) -> Result<LibrarySnapshot, LibraryError> {
     let _span = tracing::info_span!("storage.load_portable_snapshot").entered();
     let state_path = data_root.join(STATE_FILE);
@@ -226,13 +190,6 @@ pub fn load_portable_snapshot(data_root: &Path) -> Result<LibrarySnapshot, Libra
     })
 }
 
-/// Creates the unsealed content of one domain revision from bounded library metadata.
-///
-/// Callers seal the content with [`ResourceRevision::seal`], which assigns a V1 identity.
-///
-/// # Errors
-///
-/// Returns a domain validation error when an identity, digest, or parent shape is invalid.
 pub(crate) fn revision_content_from_summary(
     summary: &LibraryRevisionSummary,
     device_id: Option<DeviceId>,
@@ -262,12 +219,6 @@ pub(crate) fn revision_content_from_summary(
     })
 }
 
-/// Reads every canonical file for a previously verified resource and checks its manifest again.
-///
-/// # Errors
-///
-/// Returns [`LibraryError`] for an unsafe path, size or digest mismatch, non-regular file, or I/O
-/// failure. The returned bytes are suitable for a harness render performed immediately afterward.
 pub fn load_resource_files(
     data_root: &Path,
     resource: &Resource,
@@ -306,17 +257,6 @@ pub fn load_resource_files(
         .map_err(|error| LibraryError::Validation(Box::new(error)))
 }
 
-/// Verifies every canonical file of a Resource without returning its bytes.
-///
-/// A file whose `(path, size, mtime_ns, inode)` tuple is unchanged since its bytes last matched
-/// the same manifest digest is not reread; any other file is read and hashed in full, and its
-/// record is pushed onto `verified` for the caller to write in one batch
-/// (`file_verification::record`).
-///
-/// # Errors
-///
-/// Returns [`LibraryError`] for an unsafe path, size or digest mismatch, non-regular file, bundle
-/// limit violation, or I/O failure.
 pub(crate) fn verify_resource_files_cached(
     data_root: &Path,
     resource: &Resource,
@@ -480,11 +420,6 @@ fn verify_canonical_files(
 
 /// Reads only `resource`'s entrypoint file, verified against its manifest entry (confinement,
 /// size and digest); the rest of the bundle is not opened.
-///
-/// # Errors
-///
-/// Returns [`LibraryError`] for an entrypoint absent from the manifest, an unsafe path, a size
-/// or digest mismatch, content that is not UTF-8, or an I/O failure.
 pub(crate) fn read_entrypoint_content(
     data_root: &Path,
     resource: &Resource,
@@ -586,11 +521,6 @@ fn hydrate_resource(data_root: &Path, resource: &mut Value) -> Result<(), Librar
     Ok(())
 }
 
-/// The canonical folder of Resource `id` under `data_root`.
-///
-/// # Errors
-///
-/// Returns [`LibraryError::Invalid`] for an id that cannot name a folder.
 pub fn canonical_resource_root(data_root: &Path, id: &str) -> Result<PathBuf, LibraryError> {
     validate_resource_id_shape(id)?;
 
@@ -640,18 +570,10 @@ fn required_string(object: &Map<String, Value>, key: &str) -> Result<String, Lib
         .ok_or_else(|| LibraryError::Invalid(format!("missing string field {key}")))
 }
 
-/// The file at `relative` under `root`, refusing a path that escapes it.
-///
-/// # Errors
-///
-/// Returns a validation error for a path that is not a canonical relative path, or
-/// that resolves outside `root`.
 pub fn confined_file(root: &Path, relative: &str) -> Result<PathBuf, LibraryError> {
     confined_file_in(root, &resolved_root(root)?, relative)
 }
 
-/// `root` with every link resolved, for [`confined_file_in`]: resolve it once per Resource,
-/// not once per file.
 fn resolved_root(root: &Path) -> Result<PathBuf, LibraryError> {
     root.canonicalize().map_err(|source| LibraryError::Read {
         path: root.to_path_buf(),
@@ -659,7 +581,6 @@ fn resolved_root(root: &Path) -> Result<PathBuf, LibraryError> {
     })
 }
 
-/// [`confined_file`] under a `root` already resolved to `canonical_root`.
 fn confined_file_in(
     root: &Path,
     canonical_root: &Path,
@@ -692,11 +613,6 @@ fn confined_file_in(
     Ok(canonical_candidate)
 }
 
-/// Reads `path`, refusing a file larger than `max_bytes`.
-///
-/// # Errors
-///
-/// Returns a read error when the file cannot be read or is too large.
 pub fn read_limited(path: &Path, max_bytes: u64) -> Result<Vec<u8>, LibraryError> {
     let file = File::open(path).map_err(|source| LibraryError::Read {
         path: path.to_path_buf(),
@@ -767,7 +683,6 @@ mod tests {
         Ok(())
     }
 
-    /// Writes a current `state.json` whose only non-empty section is `resources`.
     fn write_state(root: &Path, resources: &Value) -> Result<(), Box<dyn std::error::Error>> {
         write_json(
             &root.join(STATE_FILE),

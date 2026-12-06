@@ -111,8 +111,6 @@ fn capsule_dirs(root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> 
     Ok(names)
 }
 
-/// An install interrupted at each checkpoint recovers to nothing before the authority commit
-/// and to everything (Resource, baseline, source rows) from it on.
 #[test]
 fn an_install_interrupted_at_each_checkpoint_recovers_to_all_or_nothing()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -336,8 +334,6 @@ fn a_native_resource_cannot_join_a_source_and_a_member_takes_no_native_copy()
     Ok(())
 }
 
-/// The member rules hold in storage too: no source without members, none over the limit, and
-/// no two members sharing a folder.
 #[test]
 fn a_source_change_enforces_the_member_rules() -> Result<(), Box<dyn std::error::Error>> {
     type Built<T> = Result<T, Box<dyn std::error::Error>>;
@@ -390,7 +386,6 @@ fn a_source_change_enforces_the_member_rules() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-/// A second source of another kind, whose one member links `linked`.
 fn second_source(linked: &str) -> Result<UpstreamInstallInput, Box<dyn std::error::Error>> {
     let mut input = install_input(vec![file("SKILL.md", "# Other notes\n", false)])?;
     input.source_id = UpstreamSourceId::try_new("source-2")?;
@@ -403,8 +398,6 @@ fn second_source(linked: &str) -> Result<UpstreamInstallInput, Box<dyn std::erro
     Ok(input)
 }
 
-/// Under the Library lock, a member may not link a Resource another source already follows,
-/// even when the caller skipped the engine's earlier check.
 #[test]
 fn an_install_linking_a_followed_resource_is_refused_under_the_lock()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -460,8 +453,6 @@ fn resolve_to(
     })
 }
 
-/// A→B interrupted between the commit and the prune leaves A's baseline capsule. Reverting
-/// B→A reuses that capsule when it matches what would be written, and refuses one that differs.
 #[test]
 fn a_revert_reuses_a_matching_orphaned_baseline_and_refuses_a_changed_one()
 -> Result<(), Box<dyn std::error::Error>> {

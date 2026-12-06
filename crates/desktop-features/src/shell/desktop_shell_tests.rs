@@ -2232,7 +2232,7 @@ fn with_edited_copy(
 }
 
 /// An edited copy is named on its taken copy line, but a Missing copy at another Target is
-/// not, so the strip still says it needs attention.
+/// not, so it gets an attention line of its own.
 #[gpui::test]
 fn an_edited_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui::TestAppContext) {
     let mut detail = with_edited_copy(provided_detail(
@@ -2306,37 +2306,8 @@ fn an_edited_provided_copy_offers_show_in_finder_and_never_review(cx: &mut gpui:
     );
     assert!(
         !is_rendered("resource-attention", cx),
-        "nor counted as needing attention"
+        "nor given an attention line"
     );
-}
-
-/// The file list moved from the facts strip into More actions → Show files.
-#[gpui::test]
-fn show_files_lists_the_locations(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = show_detail_pane(
-        detail_with_sources(&[domain::resource::SourceStatus::InSync]),
-        cx,
-    );
-    let has_locations = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|window, _| {
-            gpui_base::test_support::find(window, &[], &"resource-locations".into()).is_some()
-        })
-    };
-    assert!(!has_locations(cx));
-    cx.update(|window, _| {
-        assert!(
-            gpui_base::test_support::find(window, &[], &"resource-locations-toggle".into())
-                .is_none(),
-            "the strip has no locations disclosure"
-        );
-    });
-    view.update(cx, |view, cx| {
-        inspector(view, cx).update(cx, |inspector, cx| {
-            inspector.set_locations_expanded(true, cx);
-        });
-    });
-    settle(cx);
-    assert!(has_locations(cx));
 }
 
 /// The inspector says nothing about a Harness's copy: an edit made there is the user's.
@@ -4048,12 +4019,13 @@ fn a_harness_installed_during_setup_replaces_the_install_list(cx: &mut gpui::Tes
     settle(cx);
     cx.update(|window, _| {
         rendered_node(window, "setup-install-list");
-        // It offers the harnesses Kitling knows in full; the skills-only ones wait in Settings.
-        rendered_node(window, "setup-install-claude-code");
-        assert!(
-            gpui_base::test_support::find(window, &[], &"setup-install-gemini".into()).is_none(),
-            "a skills-only harness is not offered in Setup"
-        );
+        // It offers every built-in, the skills-only ones too.
+        for harness in domain::harness::HarnessId::BUILT_IN {
+            rendered_node(
+                window,
+                gpui::SharedString::from(format!("setup-install-{}", harness.wire_value())),
+            );
+        }
     });
 
     install_claude_code(&installed, &handle, cx);

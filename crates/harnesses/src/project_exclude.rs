@@ -13,36 +13,20 @@ use crate::filesystem::confinement::{
     ensure_parent_directories, read_record, replace_file_atomically,
 };
 
-/// First line of Kitling's block in `info/exclude`.
 const BLOCK_START: &str = "# Kitling: copies for this clone only (written by Kitling)";
-/// Last line of Kitling's block.
 const BLOCK_END: &str = "# End of Kitling's copies";
-/// Largest `info/exclude` or `.git` file read; real ones are far smaller.
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 
-/// Whether a copy is one file or a folder, which git patterns tell apart with a trailing `/`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArtifactShape {
-    /// A single file, such as an agent's Markdown file.
     File,
-    /// A folder, such as a skill's folder.
     Folder,
 }
 
-/// Lists `artifact` in the `info/exclude` of the repository holding `project`.
-///
-/// # Errors
-///
-/// Returns an error when the exclude file cannot be read or written safely.
 pub fn exclude(project: &Path, artifact: &Path, shape: ArtifactShape) -> Result<()> {
     update(project, artifact, shape, Change::Add)
 }
 
-/// Removes `artifact` from Kitling's block in the repository's `info/exclude`.
-///
-/// # Errors
-///
-/// Returns an error when the exclude file cannot be read or written safely.
 pub fn include(project: &Path, artifact: &Path, shape: ArtifactShape) -> Result<()> {
     update(project, artifact, shape, Change::Remove)
 }
@@ -64,9 +48,10 @@ fn update(project: &Path, artifact: &Path, shape: ArtifactShape, change: Change)
     // holds a copy at the same place, so removing one checkout's copy never shows another's.
     if change == Change::Remove
         && let Ok(relative) = artifact.strip_prefix(&repository)
-        && checkouts(&common)
-            .iter()
-            .any(|checkout| !same_folder(checkout, &repository) && checkout.join(relative).exists())
+        && checkouts(&common).iter().any(|checkout| {
+            !crate::filesystem::paths_equivalent(checkout, &repository)
+                && checkout.join(relative).exists()
+        })
     {
         return Ok(());
     }
@@ -88,16 +73,12 @@ fn update(project: &Path, artifact: &Path, shape: ArtifactShape, change: Change)
     Err(HarnessError::SourceChanged(path))
 }
 
-/// How often an exclude update starts over after the file changed under it.
 const MAX_UPDATE_ATTEMPTS: usize = 3;
 
-/// The bytes of the `info/exclude` at `path`, `None` when there is none.
 fn read_exclude(path: &Path) -> Result<Option<Vec<u8>>> {
     read_record(path, MAX_RECORD_BYTES).map_err(|error| error.at(path))
 }
 
-/// The git pattern for `artifact`, anchored at the repository root: `/.agents/skills/review/`.
-/// `None` when the artifact is not inside the repository or its path is not plain text.
 fn pattern(repository: &Path, artifact: &Path, shape: ArtifactShape) -> Option<String> {
     let relative = artifact.strip_prefix(repository).ok()?;
     let parts = relative
@@ -117,8 +98,6 @@ fn pattern(repository: &Path, artifact: &Path, shape: ArtifactShape) -> Option<S
     Some(pattern)
 }
 
-/// `current` with `pattern` added to or removed from Kitling's block. Every line outside the
-/// block is kept byte for byte (patterns need not be UTF-8); an emptied block is removed.
 fn with_pattern(current: &[u8], pattern: &str, change: Change) -> Vec<u8> {
     let (start, end, pattern) = (
         BLOCK_START.as_bytes(),
@@ -169,10 +148,6 @@ fn with_pattern(current: &[u8], pattern: &str, change: Change) -> Vec<u8> {
     text
 }
 
-/// The repository holding `project` (the nearest folder at or above it with a `.git`), with
-/// the folder holding its shared files (`info/exclude` among them): `.git` itself, or for a
-/// linked worktree the main repository's, named by its `commondir`. `None` outside a
-/// repository, or when what `.git` names does not look like a git folder.
 pub(crate) fn repository(project: &Path) -> Result<Option<(PathBuf, PathBuf)>> {
     for folder in project.ancestors() {
         let dot_git = folder.join(".git");
@@ -225,8 +200,6 @@ pub fn main_checkout(folder: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Every checkout of the repository whose shared git folder is `common`: the main one (the
-/// folder holding `.git`) and each linked worktree it records.
 fn checkouts(common: &Path) -> Vec<PathBuf> {
     let Ok(common) = fs::canonicalize(common) else {
         return Vec::new();
@@ -244,14 +217,6 @@ fn checkouts(common: &Path) -> Vec<PathBuf> {
             record.join(gitdir.trim()).parent().map(Path::to_path_buf)
         });
     main.into_iter().chain(linked).collect()
-}
-
-fn same_folder(left: &Path, right: &Path) -> bool {
-    left == right
-        || matches!(
-            (fs::canonicalize(left), fs::canonicalize(right)),
-            (Ok(left), Ok(right)) if left == right
-        )
 }
 
 /// Whether `folder` is a repository's git folder: it has `HEAD` and `objects/`. Guards against a
@@ -344,8 +309,6 @@ mod tests {
         Ok(())
     }
 
-    /// A linked worktree is the same repository checked out again: it names the main checkout,
-    /// as a folder inside the main checkout does.
     #[test]
     fn a_worktree_names_its_main_checkout() -> TestResult {
         let main = repository()?;

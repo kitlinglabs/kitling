@@ -23,25 +23,16 @@ use crate::upstream::{
     CommitId, SourceUrl, UpstreamName, UpstreamPath, UpstreamPin, UpstreamSourceKind,
 };
 
-/// Largest catalog envelope accepted, in bytes.
 pub const MAX_CATALOG_BYTES: u64 = 1024 * 1024;
-/// Most entries one catalog may hold.
 pub const MAX_CATALOG_ENTRIES: usize = 500;
-/// Longest entry name, in characters.
 const MAX_ENTRY_NAME_CHARS: usize = 64;
-/// Longest one-line summary, in characters.
 const MAX_ENTRY_SUMMARY_CHARS: usize = 140;
-/// Longest licence identifier, in characters.
 const MAX_LICENCE_CHARS: usize = 64;
 
-/// The envelope format this app reads, also the domain-separation prefix of the signed message.
 pub const CATALOG_FORMAT: &str = "kitling-catalog/1";
 
-/// An Ed25519 public key, 32 bytes.
 pub type CatalogPublicKey = [u8; 32];
 
-/// The public keys a catalog may be signed by: a primary and an offline backup. A key that is
-/// `None` accepts nothing, so an app built without real keys treats every catalog as unsigned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CatalogKeys {
     pub primary: Option<CatalogPublicKey>,
@@ -49,13 +40,11 @@ pub struct CatalogKeys {
 }
 
 impl CatalogKeys {
-    /// Whether any key is built in. With none, no catalog can ever be accepted.
     #[must_use]
     pub const fn any(&self) -> bool {
         self.primary.is_some() || self.backup.is_some()
     }
 
-    /// Whether both the primary and the offline backup are built in, as a release needs.
     #[must_use]
     pub const fn both(&self) -> bool {
         self.primary.is_some() && self.backup.is_some()
@@ -66,28 +55,23 @@ impl CatalogKeys {
     }
 }
 
-/// The category tab a pick is shown under.
 #[derive(
     Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum CatalogCategory {
-    /// The first tab.
     #[default]
     Writing,
     Research,
     Coding,
     Data,
-    /// A category this app does not know (from a newer catalog); not shown.
     #[serde(other)]
     Other,
 }
 
 impl CatalogCategory {
-    /// The tabs, in order.
     pub const SHOWN: [Self; 4] = [Self::Writing, Self::Research, Self::Coding, Self::Data];
 
-    /// The tab label.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -100,31 +84,24 @@ impl CatalogCategory {
     }
 }
 
-/// One Kitling pick: what Kitling reviewed, pinned to one commit and digest.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogEntry {
     /// The entry's identity; it never changes while the entry exists.
     pub id: UpstreamName,
-    /// Display text.
     pub name: String,
-    /// One line of display text.
     pub summary: String,
     pub category: CatalogCategory,
-    /// The repository, `https://` only (the archive is fetched over HTTPS).
     pub source: SourceUrl,
-    /// The folder in the repository; the repository root when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<UpstreamPath>,
     pub commit: CommitId,
     pub upstream_digest: BundleDigest,
     pub licence: String,
-    /// The day Kitling reviewed this pin, `YYYY-MM-DD`.
     pub reviewed: String,
 }
 
 impl CatalogEntry {
-    /// The source kind an install of this pick records.
     #[must_use]
     pub fn source_kind(&self) -> UpstreamSourceKind {
         UpstreamSourceKind::KitlingCatalog {
@@ -132,7 +109,6 @@ impl CatalogEntry {
         }
     }
 
-    /// The pin Kitling reviewed.
     #[must_use]
     pub fn pin(&self) -> UpstreamPin {
         UpstreamPin {
@@ -172,19 +148,15 @@ impl CatalogEntry {
     }
 }
 
-/// A verified catalog.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Catalog {
-    /// Increases with every published catalog; a lower one is a replay and is ignored.
     pub sequence: u64,
-    /// The day it was published, `YYYY-MM-DD`.
     pub published: String,
     pub entries: Vec<CatalogEntry>,
 }
 
 impl Catalog {
-    /// The empty catalog: what an app shows when no signed catalog is available.
     #[must_use]
     pub const fn empty() -> Self {
         Self {
@@ -194,13 +166,11 @@ impl Catalog {
         }
     }
 
-    /// The entry `id`.
     #[must_use]
     pub fn entry(&self, id: &UpstreamName) -> Option<&CatalogEntry> {
         self.entries.iter().find(|entry| &entry.id == id)
     }
 
-    /// The entries of one category, in catalog order.
     pub fn in_category(&self, category: CatalogCategory) -> impl Iterator<Item = &CatalogEntry> {
         self.entries
             .iter()
@@ -240,18 +210,14 @@ fn is_date(value: &str) -> bool {
         })
 }
 
-/// The signed envelope a catalog travels in.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SignedCatalog {
     format: String,
-    /// The exact catalog JSON the signature covers.
     payload: String,
-    /// Lowercase hex of the 64-byte Ed25519 signature; empty when unsigned.
     signature: String,
 }
 
-/// Why a catalog is refused. Every refusal ignores the whole catalog.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CatalogError {
     #[error("the catalog is larger than {MAX_CATALOG_BYTES} bytes")]
@@ -276,12 +242,6 @@ fn signed_message(payload: &str) -> Vec<u8> {
     message
 }
 
-/// Verifies a signed catalog envelope against `keys` and parses its payload.
-///
-/// # Errors
-///
-/// Refuses an envelope over [`MAX_CATALOG_BYTES`], one that is not a `kitling-catalog/1`
-/// envelope, an unsigned one, one signed by neither key, and a payload that fails validation.
 pub fn verify_catalog(bytes: &[u8], keys: &CatalogKeys) -> Result<Catalog, CatalogError> {
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_CATALOG_BYTES {
         return Err(CatalogError::TooLarge);
@@ -327,10 +287,6 @@ pub enum CatalogSignError {
 ///
 /// Used by `cargo xtask catalog sign` (with a key the maintainer keeps offline) and by tests
 /// (with a fixed test seed). No production private key is ever stored in this repository.
-///
-/// # Errors
-///
-/// Refuses an invalid payload or key.
 pub fn sign_catalog(payload: &str, seed: &[u8]) -> Result<Vec<u8>, CatalogSignError> {
     let catalog: Catalog = serde_json::from_str(payload)
         .map_err(|error| CatalogSignError::Invalid(error.to_string()))?;
@@ -347,11 +303,6 @@ pub fn sign_catalog(payload: &str, seed: &[u8]) -> Result<Vec<u8>, CatalogSignEr
     .map_err(|error| CatalogSignError::Invalid(error.to_string()))
 }
 
-/// The public key of the Ed25519 private key `seed`.
-///
-/// # Errors
-///
-/// Refuses a seed that is not 32 bytes.
 pub fn public_key_of(seed: &[u8]) -> Result<CatalogPublicKey, CatalogSignError> {
     let pair = Ed25519KeyPair::from_seed_unchecked(seed).map_err(|_| CatalogSignError::BadKey)?;
     pair.public_key()

@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use domain::resource::{RepresentationFormat, Resource};
 
-/// Filesystem layout selected by one harness spec for a discovery scope.
 #[allow(
     clippy::struct_excessive_bools,
     reason = "resolved from LayoutSpec: independent per-layout switches"
@@ -32,7 +31,7 @@ pub struct DiscoveryLayout {
 /// used. Capability detection uses the strict [`frontmatter_block`] and treats any text the two
 /// read differently as unreadable.
 pub fn frontmatter_body(content: &str) -> String {
-    if !content.trim_start().starts_with("---") || !content.starts_with("---") {
+    if !content.starts_with("---") {
         return content.trim().to_owned();
     }
     let Some(after_open) = content.find('\n').map(|index| index + 1) else {
@@ -50,8 +49,6 @@ pub fn frontmatter_body(content: &str) -> String {
     content.trim().to_owned()
 }
 
-/// Extracts agent instructions using the codec of the spec whose native agent format the
-/// resource is already in; other formats are treated as plain instructions.
 pub fn agent_instructions(resource: &Resource) -> String {
     let Some(agent) = crate::spec::registry::HarnessRegistry::current()
         .specs()
@@ -94,20 +91,14 @@ pub fn command_body(resource: &Resource) -> Option<String> {
         .then(|| body.trim().to_owned())
 }
 
-/// Where a leading `---` frontmatter block lies, by the one boundary rule every reader and
-/// writer of frontmatter uses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrontmatterBlock {
-    /// The text opens with no frontmatter.
     None,
-    /// The YAML is `text[yaml_start..yaml_end]`; the block, delimiters included, ends at `end`.
     Block {
         yaml_start: usize,
         yaml_end: usize,
         end: usize,
     },
-    /// A block opens but its boundary is not exact: an indented or disguised `---`, a `---`
-    /// with invisible characters, or no closing line. Harnesses may read it differently.
     Malformed,
 }
 
@@ -116,8 +107,6 @@ fn exact_delimiter(line: &str) -> bool {
     line.strip_suffix('\r').unwrap_or(line) == "---"
 }
 
-/// A line that reads as `---` once whitespace or invisible characters are dropped, but is not
-/// exactly `---`.
 fn disguised_delimiter(line: &str) -> bool {
     !exact_delimiter(line)
         && line

@@ -3,20 +3,17 @@
 
 use desktop_app::account::{CredentialStore, CredentialStoreError};
 
-/// One generic-password item in the login Keychain.
 #[derive(Clone, Copy, Debug)]
 pub struct KeychainItem {
     service: &'static str,
     account: &'static str,
 }
 
-/// The hosted account's bearer credential.
 const ACCOUNT_TOKENS: KeychainItem = KeychainItem {
     service: "com.kitling.desktop.account",
     account: "hosted-bearer-token",
 };
 
-/// The GitHub App user token Kitling uses to find plugins in the person's organizations.
 pub(crate) const GITHUB_TOKENS: KeychainItem = KeychainItem {
     service: "com.kitling.desktop.github",
     account: "user-token",

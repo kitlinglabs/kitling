@@ -16,29 +16,24 @@ use harnesses::skill_archive::{SkillArchiveError, SkillArchiveRefusal, unpack_sk
 /// How old a left-behind folder must be before it is swept.
 const STALE_AFTER: Duration = Duration::from_hours(1);
 
-/// The opened-archive folders under a Kitling support directory.
 #[must_use]
 pub fn archives_directory(support_directory: &Path) -> PathBuf {
     support_directory.join("cache").join("opened-archives")
 }
 
-/// One unpacked zip, removed from disk when dropped.
 #[derive(Debug)]
 pub struct OpenedArchive {
     archive: PathBuf,
-    /// This open's own folder, removed whole.
     root: PathBuf,
     folder: PathBuf,
 }
 
 impl OpenedArchive {
-    /// The zip it was unpacked from.
     #[must_use]
     pub fn archive(&self) -> &Path {
         &self.archive
     }
 
-    /// The skill folder to read and install.
     #[must_use]
     pub fn folder(&self) -> &Path {
         &self.folder
@@ -55,24 +50,14 @@ impl Drop for OpenedArchive {
     }
 }
 
-/// Why a zip could not be opened.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenArchiveError {
-    /// The zip breaks a rule; the sheet says which.
     #[error(transparent)]
     Refused(SkillArchiveRefusal),
-    /// It could not be read or unpacked.
     #[error("{0}")]
     Failed(String),
 }
 
-/// Unpacks the zip at `archive` into a new private folder under `directory`
-/// ([`archives_directory`]), sweeping folders left behind first.
-///
-/// # Errors
-///
-/// [`OpenArchiveError::Refused`] for a zip that breaks a rule, [`OpenArchiveError::Failed`]
-/// when it cannot be read or written. Nothing is left behind either way.
 pub fn open_archive(directory: &Path, archive: &Path) -> Result<OpenedArchive, OpenArchiveError> {
     crate::private_fs::private_directory(directory, "opened zips")
         .map_err(|error| OpenArchiveError::Failed(error.to_string()))?;
@@ -94,7 +79,6 @@ pub fn open_archive(directory: &Path, archive: &Path) -> Result<OpenedArchive, O
     }
 }
 
-/// Removes the folders under `directory` last changed more than [`STALE_AFTER`] before `now`.
 fn sweep_stale(directory: &Path, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
@@ -128,7 +112,6 @@ mod tests {
         zip.finish().unwrap_or_else(|e| panic!("{e}"));
     }
 
-    /// The folder lives while the open does; a refused zip leaves nothing behind.
     #[test]
     fn an_opened_zip_is_removed_when_dropped_and_a_refused_one_leaves_nothing() {
         let temp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
@@ -165,7 +148,6 @@ mod tests {
         );
     }
 
-    /// Only folders older than an hour are swept.
     #[test]
     fn only_stale_folders_are_swept() {
         let temp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));

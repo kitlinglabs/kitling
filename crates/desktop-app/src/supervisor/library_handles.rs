@@ -16,9 +16,7 @@ use domain::{
 use engine::ids::LibraryId;
 use engine::{
     content::ContentPageRequest,
-    contexts::{
-        ContextCommand, ContextDocumentPageRequest, ContextMutation, ContextMutationOutcome,
-    },
+    contexts::{ContextCommand, ContextMutation, ContextMutationOutcome},
     library_runtime::{
         DeletionPlanReplies, HeadReplies, ResourceDeletionPlansRequest, ResourceDraftReadRequest,
         ResourceDraftWriteRequest, ResourceHeadsRequest, ResourceRevisionRequest,
@@ -38,13 +36,11 @@ use runtime::scheduling::{self, MutationRequest};
 use std::sync::Arc;
 
 impl LibraryRequestHandle {
-    /// The stable identity of the Library this handle reads.
     #[must_use]
     pub const fn library_id(&self) -> &LibraryId {
         &self.library
     }
 
-    /// Reads the newest recoverable local draft for one Resource.
     #[must_use]
     pub fn request_resource_draft(
         &self,
@@ -56,7 +52,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// Reads a bounded newest-first immutable revision page without publishing global state.
     #[must_use]
     pub fn request_resource_revisions(
         &self,
@@ -72,8 +67,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// [`Self::request_resource_revisions`] with the unpublished attempts and saved harness copies
-    /// among the versions, each marked: what the version history lists.
     #[must_use]
     pub fn request_resource_history(
         &self,
@@ -103,7 +96,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// Persists one validated local-only draft through the keyed latest-wins scheduler lane.
     #[must_use]
     pub fn persist_resource_draft(
         &self,
@@ -115,7 +107,6 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// Clears one draft idempotently after Save or explicit discard.
     #[must_use]
     pub fn clear_resource_draft(
         &self,
@@ -135,13 +126,11 @@ impl LibraryRequestHandle {
         self.handle.with_queries(&self.library, read)
     }
 
-    /// The retained `T` for `key`, sharing its payload. `None` once the Library is gone.
     #[must_use]
     pub fn snapshot<T: CachedQuery>(&self, key: &LibraryQueryKey) -> Option<QuerySnapshot<Arc<T>>> {
         self.with_queries(|queries| queries.snapshot::<T>(key))
     }
 
-    /// The retained collection page for `request`, cut to its window.
     pub fn page_snapshot_for_request<P: CollectionPage>(
         &self,
         request: &P::Request,
@@ -149,7 +138,6 @@ impl LibraryRequestHandle {
         self.with_queries(|queries| queries.page_snapshot_for_request::<P>(request))
     }
 
-    /// Whether the retained page is current and serves `request`, without copying it.
     pub fn page_ready<P: CollectionPage>(&self, request: &P::Request) -> bool {
         self.with_queries(|queries| queries.page_ready::<P>(request))
             .unwrap_or(false)
@@ -198,21 +186,6 @@ impl LibraryRequestHandle {
         )
     }
 
-    #[must_use]
-    pub fn request_context_documents(&self, request: &ContextDocumentPageRequest) -> bool {
-        self.handle.request_content_query(
-            &self.library,
-            &LibraryQueryStore::context_documents_key(request),
-            RequestQueue::Context,
-            |scheduler| {
-                scheduler.enqueue_context_command(
-                    self.subscriber,
-                    ContextCommand::ReadDocuments(request.clone()),
-                )
-            },
-        )
-    }
-
     pub fn request_context_document(&self, id: impl Into<String>) -> bool {
         let id = id.into();
         self.handle.request_content_query(
@@ -226,7 +199,6 @@ impl LibraryRequestHandle {
         )
     }
 
-    /// Requests one Context with its note summaries and file references.
     pub fn request_context_collection(&self, id: impl Into<String>) -> bool {
         let id = id.into();
         self.handle.request_content_query(
@@ -240,7 +212,6 @@ impl LibraryRequestHandle {
         )
     }
 
-    /// Requests one Context rendered for loading, which reads its files' current status.
     pub fn request_context_render(&self, id: impl Into<String>) -> bool {
         let id = id.into();
         self.handle.request_content_query(
@@ -298,7 +269,6 @@ impl LibraryRegistrationHandle {
     }
 }
 impl LibrarySubscription {
-    /// The stable identity of the subscribed library.
     #[must_use]
     pub const fn library_id(&self) -> &LibraryId {
         &self.library
@@ -336,13 +306,11 @@ impl LibrarySubscription {
         self.registration.clone()
     }
 
-    /// Requests a bounded resource page for this library.
     #[must_use]
     pub fn request_page(&self, request: &ResourcePageRequest) -> bool {
         self.handle.request_page(&self.library, request)
     }
 
-    /// The retained detail of `resource_id`, sharing its payload.
     pub(crate) fn resource_detail_snapshot(
         &self,
         resource_id: &ResourceId,
@@ -354,7 +322,6 @@ impl LibrarySubscription {
         })
     }
 
-    /// The changes to Resources in flight on this Library, as every window overlays them.
     #[must_use]
     pub fn pending_changes(&self) -> Arc<PendingResources> {
         self.handle
@@ -365,8 +332,6 @@ impl LibrarySubscription {
             .map_or_default(|registration| registration.changes.snapshot())
     }
 
-    /// Records the Resource page this subscriber's window shows: a change settles only once the
-    /// shown page has been read again after it.
     pub(crate) fn show_resource_page(&self, key: LibraryQueryKey) {
         let mut state = self.handle.state.borrow_mut();
         if let Some(mailbox) = state
@@ -379,8 +344,6 @@ impl LibrarySubscription {
         super::subscriber_delivery::settle_caught_up_changes(&mut state, &self.library);
     }
 
-    /// Records the Resource detail this subscriber's window shows, so the supervisor re-reads
-    /// it, and only it, when it goes stale.
     pub(crate) fn show_resource_detail(&self, resource_id: ResourceId) {
         if let Some(mailbox) = self
             .handle
@@ -394,13 +357,11 @@ impl LibrarySubscription {
         }
     }
 
-    /// Requests a compact indexed refresh without hydrating the full Library snapshot.
     #[must_use]
     pub fn request_refresh(&self) -> bool {
         self.handle.request_refresh(&self.library)
     }
 
-    /// Requests one explicit bounded local activity scan across enabled harness usage sources.
     #[must_use]
     pub fn request_activity_scan(&self) -> bool {
         let _span = scheduling::observation_span("activity", Some(&self.library)).entered();
@@ -416,7 +377,6 @@ impl LibrarySubscription {
             })
     }
 
-    /// Starts nonessential initial observations after the first Resource page is visible.
     #[must_use]
     pub fn request_initial_background_work(&self) -> bool {
         self.handle
@@ -425,8 +385,6 @@ impl LibrarySubscription {
             .request_initial_background_work(&self.library)
     }
 
-    /// Requests an explicit indexed and native-source reconciliation even when automatic source
-    /// watching is disabled.
     #[must_use]
     pub fn request_source_refresh(&self) -> bool {
         self.handle
@@ -435,7 +393,6 @@ impl LibrarySubscription {
             .request_source_refresh(&self.library)
     }
 
-    /// Requests one verified resource detail read for this library.
     #[must_use]
     pub fn request_resource(&self, resource_id: ResourceId) -> bool {
         self.handle
@@ -449,8 +406,6 @@ impl LibrarySubscription {
             })
     }
 
-    /// Requests the read-only, generation-checked deletion plans of `members` (each at its
-    /// precondition) in one request, answered in member order with a plan or failure each.
     #[must_use]
     pub fn request_resource_deletion_plans(
         &self,
@@ -465,15 +420,12 @@ impl LibrarySubscription {
         })
     }
 
-    /// How many deletion plan requests this subscription has sent.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub const fn deletion_plan_requests(&self) -> usize {
         self.deletion_plan_requests.get()
     }
 
-    /// Requests the heads of `resource_ids` in one request, answered in order with a head (or
-    /// none, for one that is gone) or failure each.
     #[must_use]
     pub fn request_resource_heads(
         &self,
@@ -486,14 +438,12 @@ impl LibrarySubscription {
         })
     }
 
-    /// How many heads requests this subscription has sent.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub const fn head_requests(&self) -> usize {
         self.head_requests.get()
     }
 
-    /// Submits a typed mutation to the library's serialized engine lane.
     pub(crate) fn submit_mutation(
         &self,
         mutation: LibraryMutation,

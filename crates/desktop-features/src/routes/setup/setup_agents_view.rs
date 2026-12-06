@@ -12,7 +12,6 @@ use crate::routes::setup::setup_route::{SetupRoute, ToolChoices};
 use desktop_app::agent_setup::{self, CliInstall, McpClient, McpConnection};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::{Tone, status_line};
-use domain::harness::HarnessId;
 use gpui::{
     AnyElement, Context, Entity, IntoElement, Render, Role, SharedString, Task, Window, div,
     prelude::*, px,
@@ -25,18 +24,6 @@ use gpui_component::{
 use runtime::preferences::AgentWritePolicy;
 use std::path::Path;
 
-/// The harness a client connects.
-pub(crate) const fn client_harness(client: McpClient) -> HarnessId {
-    match client {
-        McpClient::ClaudeCode => HarnessId::ClaudeCode,
-        McpClient::Codex => HarnessId::Codex,
-        McpClient::Cursor => HarnessId::Cursor,
-        McpClient::OpenCode => HarnessId::OpenCode,
-        McpClient::Pi => HarnessId::Pi,
-    }
-}
-
-/// The line under the agent rows: what agents may do, by the current policy.
 pub(crate) const fn agent_access_note(policy: AgentWritePolicy) -> &'static str {
     match policy {
         AgentWritePolicy::Off => "Agents can read your Library but can’t change it.",
@@ -46,9 +33,6 @@ pub(crate) const fn agent_access_note(policy: AgentWritePolicy) -> &'static str 
     }
 }
 
-/// The status of a client's row: it needs the command-line tool first, or its connection.
-/// Kitling's server runs through the `kitling` command, so a harness whose settings already
-/// name it still needs the command before it connects.
 fn client_status(cli: &CliInstall, client: McpClient, connection: McpConnection) -> (String, Tone) {
     if agents_settings::cli_runs_kitling(cli) {
         let (label, tone) = agents_settings::mcp_connection_status(client, connection);
@@ -58,21 +42,16 @@ fn client_status(cli: &CliInstall, client: McpClient, connection: McpConnection)
     }
 }
 
-/// Whether the step offers its rows: always, unless the check found this build has no
-/// command-line tool, which every connection runs through. A release build bundles it, so
-/// there it is only ever installed or not yet.
 const fn can_connect(cli: Option<&CliInstall>) -> bool {
     !matches!(cli, Some(CliInstall::Unavailable))
 }
 
 pub(crate) struct SetupAgentsView {
     route: Entity<SetupRoute>,
-    /// `None` until the first check finishes.
     facts: Option<AgentFacts>,
     installing: bool,
     install_error: Option<SharedString>,
     connecting: Option<McpClient>,
-    /// The client Kitling could not connect, and why; its row shows the snippet instead.
     connect_error: Option<(McpClient, SharedString)>,
     check_task: Option<Task<()>>,
     action_task: Option<Task<()>>,
@@ -101,7 +80,6 @@ impl SetupAgentsView {
         can_connect(self.facts.as_ref().map(|facts| &facts.cli))
     }
 
-    /// Reads the install and the tools' settings in the background, then shows them.
     pub(crate) fn check(&mut self, cx: &Context<Self>) {
         let read = agent_facts::read_facts(cx);
         self.check_task = Some(cx.spawn(async move |this, cx| {
@@ -249,7 +227,7 @@ impl SetupAgentsView {
     }
 
     fn render_client_row(&self, client: McpClient, cx: &Context<Self>) -> impl IntoElement {
-        let harness = client_harness(client);
+        let harness = client.harness();
         let facts = self.facts.as_ref();
         let cli_ready = facts.is_some_and(|facts| agents_settings::cli_runs_kitling(&facts.cli));
         let connection = facts.map(|facts| facts.connection(client));
@@ -301,7 +279,6 @@ impl SetupAgentsView {
             })
     }
 
-    /// The snippet to run or paste when Kitling could not connect a tool itself.
     fn render_fallback(
         client: McpClient,
         settings_path: Option<&Path>,
@@ -379,7 +356,7 @@ impl Render for SetupAgentsView {
         let choices = ToolChoices::current(chosen.as_deref(), cx);
         let clients = McpClient::ALL
             .into_iter()
-            .filter(|client| choices.chosen.contains(&client_harness(*client)));
+            .filter(|client| choices.chosen.contains(&client.harness()));
         let mut rows: Vec<AnyElement> = vec![self.render_cli_row(cx).into_any_element()];
         for client in clients {
             rows.push(Separator::horizontal().into_any_element());
@@ -455,8 +432,6 @@ mod tests {
         );
     }
 
-    /// Only a build without the command-line tool loses the step's rows; a release build, which
-    /// bundles it, keeps them whether or not it is installed yet.
     #[test]
     fn the_step_offers_connections_unless_the_build_lacks_the_command_line_tool() {
         assert!(can_connect(None), "rows show while checking");

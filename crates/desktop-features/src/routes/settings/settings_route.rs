@@ -22,7 +22,6 @@ pub(crate) struct SettingsPreferences {
     pub(crate) setup_error: Option<SharedString>,
     pub(crate) agent_writes: AgentWritePolicy,
     pub(crate) agent_writes_error: Option<SharedString>,
-    /// "Agents can run evals", "Agents can read eval transcripts" and the budget.
     pub(crate) agent_evals: AgentEvalSettings,
     pub(crate) agent_evals_error: Option<SharedString>,
 }
@@ -32,38 +31,22 @@ pub(crate) struct SettingsPreferences {
 /// or failed discard, a switch, a save that closes the editor first) drops it with the prompt.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum HeldNavigation {
-    /// Open another harness instruction page.
     Instruction(HarnessInstruction),
-    /// Show another Settings page.
     Page(SettingsPage),
-    /// Leave Settings for the route it was opened from.
     Leave,
-    /// Show another route with its plain command.
     Route(Route),
-    /// New prompt: a new draft on Prompts.
     NewPrompt,
-    /// New context: Contexts, asking for the new collection's name.
     NewContext,
-    /// A kind filter chosen on Resources.
     Filter(crate::routes::library::library_projection::KindFilter),
-    /// A confirmed global search result.
     SearchResult(crate::routes::search::global_search_route::GlobalSearchTarget),
-    /// An imported Resource to show on Resources.
     Imported(domain::identifiers::ResourceId),
-    /// Skip Setup.
     SkipSetup,
-    /// Return to the Library from Setup.
     ReturnToLibrary,
-    /// Check for Updates: About, then the check.
     UpdateCheck,
-    /// Step back in the navigation history.
     Back,
-    /// Step forward in the navigation history.
     Forward,
 }
 
-/// A harness instruction: the Resource that holds it (`None` before it is created) and the
-/// harness it is for.
 pub(crate) type HarnessInstruction = (
     Option<domain::identifiers::ResourceId>,
     domain::harness::HarnessId,
@@ -89,11 +72,8 @@ impl SettingsPreferences {
     }
 }
 
-/// Window-owned Settings navigation with a shared process account session.
 pub struct SettingsRoute {
-    /// The instruction page waiting for its Resource's detail before its editor opens.
     pending_instruction: Option<HarnessInstruction>,
-    /// The instruction page shown in place of the Harnesses list.
     instruction_target: Option<HarnessInstruction>,
     preferences: SettingsPreferences,
     _preference_subscription: Subscription,
@@ -134,8 +114,6 @@ impl SettingsRoute {
         }
     }
 
-    /// Re-reads the preferences; the writer notifies for every preference it holds (the window
-    /// frame among them), so only a change Settings shows notifies its views.
     fn refresh_preferences(&mut self, cx: &mut Context<Self>) {
         let preferences = SettingsPreferences::read(cx);
         if preferences != self.preferences {
@@ -148,8 +126,6 @@ impl SettingsRoute {
         &self.preferences
     }
 
-    /// Applies `change` at once; the setup write runs in the background and the task resolves to
-    /// its result.
     pub(crate) fn change_setup(
         &mut self,
         change: SetupPreferenceChange,
@@ -183,8 +159,6 @@ impl SettingsRoute {
         self.refresh_preferences(cx);
     }
 
-    /// Saves the eval switches and budget together; nothing is written when they are unchanged
-    /// and the last save succeeded.
     pub(crate) fn set_agent_evals(&mut self, settings: AgentEvalSettings, cx: &mut Context<Self>) {
         if self.preferences.agent_evals == settings && self.preferences.agent_evals_error.is_none()
         {
@@ -227,7 +201,6 @@ impl SettingsRoute {
         self.instruction_target.as_ref()
     }
 
-    /// Replaces the instruction state with `change`, notifying observers when it changed.
     fn update_instruction(
         &mut self,
         cx: &mut Context<Self>,
@@ -253,7 +226,6 @@ impl SettingsRoute {
         }
     }
 
-    /// Opens the instruction page for `instruction`, waiting for its Resource's detail.
     pub(crate) fn open_instruction(
         &mut self,
         instruction: HarnessInstruction,
@@ -265,7 +237,6 @@ impl SettingsRoute {
         });
     }
 
-    /// Waits again for the detail of the instruction page's Resource.
     pub(crate) fn await_instruction_detail(
         &mut self,
         instruction: HarnessInstruction,
@@ -274,7 +245,6 @@ impl SettingsRoute {
         self.update_instruction(cx, |pending, _| *pending = Some(instruction));
     }
 
-    /// The instruction page's detail loaded and its editor opened.
     pub(crate) fn instruction_editor_opened(
         &mut self,
         instruction: HarnessInstruction,
@@ -286,7 +256,6 @@ impl SettingsRoute {
         });
     }
 
-    /// Shows the instruction page for a harness that has no instructions yet.
     pub(crate) fn start_new_instruction(
         &mut self,
         harness: domain::harness::HarnessId,
@@ -297,12 +266,10 @@ impl SettingsRoute {
         });
     }
 
-    /// Stops waiting for an instruction page's detail.
     pub(crate) fn drop_pending_instruction(&mut self, cx: &mut Context<Self>) {
         self.update_instruction(cx, |pending, _| *pending = None);
     }
 
-    /// Stops waiting for `resource_id`'s detail, which could not be loaded.
     pub(crate) fn instruction_detail_failed(
         &mut self,
         resource_id: &domain::identifiers::ResourceId,
@@ -318,7 +285,6 @@ impl SettingsRoute {
         });
     }
 
-    /// The instruction editor closed; an instruction page returns to the Harnesses list.
     pub(crate) fn instruction_editor_closed(&mut self, cx: &mut Context<Self>) {
         self.update_instruction(cx, |pending, target| {
             if target.is_some() {
@@ -328,7 +294,6 @@ impl SettingsRoute {
         });
     }
 
-    /// Leaves the harness instruction page for the Harnesses list.
     pub(crate) fn close_instruction(&mut self, cx: &mut Context<Self>) {
         self.update_instruction(cx, |pending, target| {
             *target = None;
@@ -343,8 +308,6 @@ impl SettingsRoute {
         }
     }
 
-    /// The shell left Settings for `route`: Back from Settings returns there, and no instruction
-    /// page stays open.
     pub(crate) fn left_settings(&mut self, route: Route, cx: &mut Context<Self>) {
         self.set_return_route(route, cx);
         self.close_instruction(cx);

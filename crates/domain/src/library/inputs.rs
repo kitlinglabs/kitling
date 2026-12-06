@@ -38,7 +38,6 @@ pub struct ImportResourceInput {
     pub path: String,
 }
 
-/// Creates a native Kitling Prompt with an explicit text syntax.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CreatePromptInput {
     pub name: String,
@@ -47,7 +46,6 @@ pub struct CreatePromptInput {
     pub content_format: ContentFormat,
 }
 
-/// Updates a native Kitling Prompt with an explicit text syntax.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct UpdatePromptInput {
     pub id: PromptId,

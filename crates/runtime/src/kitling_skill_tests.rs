@@ -95,8 +95,6 @@ impl Fixture {
         Ok(read(&self.runtime)?.state)
     }
 
-    /// Submits `mutation` as `app` and drives the lanes until it lands, as a command-line host
-    /// does (delivery waits for a plugin observation).
     fn apply(&self, mutation: LibraryMutation) -> TestResult {
         self.runtime.request_plugin_observation();
         let generation = self.runtime.coordinator().current_generation()?;

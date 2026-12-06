@@ -27,14 +27,12 @@ const SEARCH: &str = "---\nname: search\ndescription: Search code.\n\
 const OLD_SEARCH: &str = "---\ndescription: My old search.\n---\nGrep for $ARGUMENTS.\n";
 const PLUGIN_JSON: &str = r#"{"name": "grepika", "version": "1.0.0"}"#;
 
-/// `refs` as Kitling delivers it to `OpenCode`: its own header, then the command as it is.
 fn refs_rendered_for_opencode() -> String {
     format!(
         "---\ndescription: \"Find all references.\\nSecond line.\"\nautoinvoke: false\n---\n\n{REFS}"
     )
 }
 
-/// Writes `files` (home-relative path, content) and makes every harness folder present.
 fn write_home(fixture: &Fixture, files: &[(&str, &str)]) -> Result<(), Box<dyn Error>> {
     let home = fixture.home.path();
     for root in [".claude", ".codex", ".cursor", ".config/opencode"] {
@@ -48,7 +46,6 @@ fn write_home(fixture: &Fixture, files: &[(&str, &str)]) -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// Observes the harness folders and adopts what they hold, as the desktop's refresh does.
 fn adopt_harness_copies(fixture: &Fixture) -> Result<(), Box<dyn Error>> {
     let CommandResult::SourceRefresh { result, .. } =
         fixture
@@ -73,7 +70,6 @@ fn adopt_harness_copies(fixture: &Fixture) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The Library's only Resource named `name`.
 fn named(fixture: &Fixture, name: &str) -> Result<domain::resource::Resource, Box<dyn Error>> {
     let matching = load_test_snapshot(fixture.library.path())?
         .resources
@@ -90,7 +86,6 @@ fn id_of(resource: &domain::resource::Resource) -> Result<ResourceId, Box<dyn Er
     Ok(ResourceId::try_new(resource.id.to_string())?)
 }
 
-/// The grepika plugin with `files` (plugin-relative path, content).
 fn grepika(files: &[(&str, &str)], commit: char) -> Result<UpstreamSnapshot, Box<dyn Error>> {
     let mut all = vec![(".claude-plugin/plugin.json", PLUGIN_JSON, false)];
     all.extend(files.iter().map(|(path, content)| (*path, *content, false)));
@@ -101,7 +96,6 @@ fn grepika_kind() -> Result<UpstreamSourceKind, Box<dyn Error>> {
     plugin_kind("plugins/grepika", None)
 }
 
-/// The one-click review of every member with `choices`.
 fn review(
     fixture: &Fixture,
     kind: &UpstreamSourceKind,
@@ -121,8 +115,6 @@ fn review(
     })
 }
 
-/// Plans every available Target of `resource_id` as automatic delivery does and applies each
-/// plan it would apply.
 fn deliver(fixture: &Fixture, resource_id: &ResourceId) -> Result<(), Box<dyn Error>> {
     let mut snapshot = load_test_snapshot(fixture.library.path())?;
     apply_harness_inventory(&mut snapshot, &fixture.environment);
@@ -160,7 +152,6 @@ fn deliver(fixture: &Fixture, resource_id: &ResourceId) -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// The names of the files in the home-relative folder `folder`, sorted.
 fn listing(fixture: &Fixture, folder: &str) -> Result<Vec<String>, Box<dyn Error>> {
     let mut names = fs::read_dir(fixture.home.path().join(folder))?
         .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
@@ -173,11 +164,6 @@ fn home_text(fixture: &Fixture, path: &str) -> Result<String, Box<dyn Error>> {
     Ok(fs::read_to_string(fixture.home.path().join(path))?)
 }
 
-/// The user's case: `search` was adopted from a Codex prompt and `refs` from a Cursor command
-/// and an `OpenCode` command, holding exactly what grepika's Claude Code commands hold (the
-/// `OpenCode` copy as Kitling renders it there). Adding grepika asks nothing about them: each
-/// existing command follows grepika, nothing is duplicated, and each harness ends with one
-/// copy of each command.
 #[test]
 fn identical_commands_adopted_from_other_harnesses_are_taken_over_without_asking()
 -> Result<(), Box<dyn Error>> {
@@ -269,11 +255,6 @@ fn identical_commands_adopted_from_other_harnesses_are_taken_over_without_asking
     Ok(())
 }
 
-/// A command adopted as a Codex prompt (and joined by Cursor and `OpenCode` copies) with other
-/// content than the plugin's Claude Code command: Replace is offered and makes it one Resource
-/// with the incoming format and files as its newest version, the old one in its history. Every
-/// harness then gets the new command once, in place of the old copy; the next update applies
-/// against the new files, and going back to the old version works.
 #[test]
 fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
 -> Result<(), Box<dyn Error>> {
@@ -380,7 +361,6 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
     Ok(())
 }
 
-/// The review of an update of the grepika source to `update` taking every default.
 fn update_review(
     kind: &UpstreamSourceKind,
     update: &UpstreamSnapshot,
@@ -391,7 +371,6 @@ fn update_review(
     Ok(reviewed)
 }
 
-/// Restores `revision_id` of `resource_id` over its current head.
 fn restore(
     fixture: &Fixture,
     resource_id: &ResourceId,
@@ -412,9 +391,6 @@ fn restore(
     Ok(())
 }
 
-/// A Kitling-made agent keeps its files at `AGENT.md`; a plugin's sits at `reviewer.md`.
-/// Replace may still make it the plugin's agent, whose entrypoint it then takes, and the
-/// next update reaches that entrypoint.
 #[test]
 fn replace_takes_an_agent_whose_entrypoint_sits_elsewhere() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -507,10 +483,6 @@ fn an_agent_edited_in_a_harness_keeps_yours_and_says_where() -> Result<(), Box<d
     Ok(())
 }
 
-/// A Codex agent (TOML) replaced by a plugin's Claude Code agent (Markdown): Replace works and
-/// Codex gets the new agent in place of the old file, while going back to the TOML version is
-/// refused with a reason, since the agent is now Markdown and that version would not read as
-/// one. The agent stays as it is.
 #[test]
 fn going_back_to_a_version_in_another_format_is_refused() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

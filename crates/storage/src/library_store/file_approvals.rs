@@ -23,21 +23,14 @@ use engine::{
 };
 use rusqlite::{Connection, params};
 
-/// Most approvals one grant may record.
 const MAX_APPROVALS_PER_GRANT: usize = 4_096;
 
-/// The current time, as every approval and trust write records it.
 #[must_use]
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
 impl LibraryStore {
-    /// The approvals recorded for one Resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the rows cannot be read.
     pub fn file_approvals(&self, resource_id: &str) -> Result<ApprovedFiles, LibraryError> {
         Ok(self
             .file_decisions(Decision::Allowed, resource_id)?
@@ -45,11 +38,6 @@ impl LibraryStore {
             .collect())
     }
 
-    /// The declines recorded for one Resource, in path order.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the rows cannot be read.
     pub fn file_declines(&self, resource_id: &str) -> Result<Vec<FileApproval>, LibraryError> {
         let mut declines = self.file_decisions(Decision::Declined, resource_id)?;
         declines.sort();
@@ -90,11 +78,6 @@ impl LibraryStore {
 
     /// One Resource as harnesses receive it, read with its approvals only when its delivery
     /// depends on them.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Resource, its bytes, or its approvals cannot be read, and
-    /// when unapproved permissions cannot be read or left out (that Resource is not delivered).
     pub fn delivery_resource_with_files(
         &self,
         rules: &dyn DeliveryRules,
@@ -114,12 +97,6 @@ impl LibraryStore {
             .map_err(LibraryError::Invalid)
     }
 
-    /// The decisions of `resource` that wait for the user: each file's permissions question
-    /// that is neither approved nor declined at the file's current digest.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the approvals or declines cannot be read.
     pub fn awaiting_approval(
         &self,
         rules: &dyn DeliveryRules,
@@ -153,10 +130,6 @@ impl LibraryStore {
     /// and verified; for the rest that one file decides, so reading every Resource's files on
     /// each change of the Library is avoided. A Resource whose files cannot be read or verified
     /// is left out and logged: it is not delivered, so nothing of it can wait.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Resources or their approvals cannot be read.
     pub fn waiting_approvals(
         &self,
         rules: &dyn DeliveryRules,
@@ -205,9 +178,6 @@ impl LibraryStore {
         Ok(waiting)
     }
 
-    /// Whether `resource_id`'s metadata and entrypoint ask for any approval
-    /// ([`DeliveryRules::needs_approvals`]), reading and verifying only its entrypoint file.
-    /// `false` for a Resource that is gone.
     fn asks_for_approvals(
         &self,
         rules: &dyn DeliveryRules,
@@ -223,12 +193,6 @@ impl LibraryStore {
         Ok(rules.needs_approvals(&resource))
     }
 
-    /// Records `approvals` for one Resource, consuming the command-line trust request
-    /// `request_id` in the same transaction when it answers one ([`Self::decide_files`]).
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::decide_files`].
     pub fn approve_files(
         &mut self,
         rules: &dyn DeliveryRules,
@@ -252,10 +216,6 @@ impl LibraryStore {
     }
 
     /// Records the user's Don't allow for files of one Resource ([`Self::decide_files`]).
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::decide_files`].
     pub fn decline_files(
         &mut self,
         rules: &dyn DeliveryRules,
@@ -283,12 +243,6 @@ impl LibraryStore {
     /// Every answer must be a current approvable file of the Resource at its current digest for
     /// that kind, answered once; anything else is a conflict and records nothing. An approval
     /// removes a decline of the same file and digest, and a decline removes an approval.
-    ///
-    /// # Errors
-    ///
-    /// Returns a conflict when an answer does not match the Resource or the request is no
-    /// longer waiting, an invalid error for too many answers or one answered both ways, and a
-    /// storage error when the rows cannot be written.
     pub fn decide_files(
         &mut self,
         rules: &dyn DeliveryRules,
@@ -372,12 +326,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("commit file approval", source))
     }
 
-    /// Approves every approvable file of `resource` that `made_by_user` accepts (the files the
-    /// user made, for example a native copy that was adopted), then prunes superseded ones.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the rows cannot be written.
     pub fn approve_user_files(
         &mut self,
         rules: &dyn DeliveryRules,
@@ -400,10 +348,6 @@ impl LibraryStore {
     /// Removes the approvals and declines of `resource` whose path and digest are in neither its
     /// current files nor any of its revisions. An answer never applies to other bytes; one kept
     /// for a past revision applies again only when exactly those bytes are restored.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the rows cannot be written.
     pub fn prune_file_approvals(&mut self, resource: &Resource) -> Result<(), LibraryError> {
         let transaction = self
             .connection
@@ -416,14 +360,12 @@ impl LibraryStore {
     }
 }
 
-/// What the user answered for one Resource: the files allowed and the files declined.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FileDecisions<'a> {
     pub allowed: &'a [FileApproval],
     pub declined: &'a [FileApproval],
 }
 
-/// Which table holds an answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Decision {
     Allowed,
@@ -448,8 +390,6 @@ impl Decision {
     }
 }
 
-/// Records `approvals` of one Resource on an open transaction; an approval already recorded
-/// stays as it was. A decline of the same file and digest goes.
 pub(crate) fn insert_file_approvals(
     connection: &Connection,
     resource_id: &str,
@@ -465,8 +405,6 @@ pub(crate) fn insert_file_approvals(
     )
 }
 
-/// Records `declines` of one Resource on an open transaction; a decline already recorded stays
-/// as it was. An approval of the same file and digest goes, so the file is restricted again.
 pub(crate) fn insert_file_declines(
     connection: &Connection,
     resource_id: &str,

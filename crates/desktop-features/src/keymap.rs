@@ -19,12 +19,10 @@ use crate::routes::resources::resource_route::detail_view::{
     RESOURCE_EDITING_CONTEXT, VERSION_HISTORY_CONTEXT,
 };
 
-/// Quit: asks open editors to settle first.
 pub fn quit(_: &Quit, cx: &mut App) {
     crate::shell::editor_lifecycle::request_quit(cx);
 }
 
-/// The application's keyboard shortcuts. Menu items that share an action reuse these bindings.
 #[expect(
     clippy::too_many_lines,
     reason = "one flat list of bindings, read top to bottom"
@@ -148,7 +146,7 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("right", SelectResourceRight, Some(RESOURCE_GRID_CONTEXT)),
         KeyBinding::new("enter", OpenSelectedResource, Some(RESOURCE_LIST_CONTEXT)),
         KeyBinding::new("enter", OpenSelectedResource, Some(RESOURCE_GRID_CONTEXT)),
-        // Selecting several Resources (docs/library-clarity-plan.md, Phase 5): Space toggles
+        // Selecting several Resources: Space toggles
         // the row, Shift+↑/↓ extend from the anchor, ⌘A selects every shown row.
         KeyBinding::new(
             "space",
@@ -271,7 +269,6 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
 
 #[cfg(test)]
 mod tests {
-    /// Shortcut labels come from the app keymap, through the button primitive's lookup.
     #[gpui::test]
     fn keyshortcuts_come_from_the_app_keymap(cx: &gpui::TestAppContext) {
         use crate::actions::{

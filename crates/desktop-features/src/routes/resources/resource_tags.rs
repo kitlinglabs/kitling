@@ -1,4 +1,4 @@
-//! Tags (docs/library-control-plan.md, Phase 3): Filters › Tag, a tag's page with its Turn off,
+//! Tags: Filters › Tag, a tag's page with its Turn off,
 //! Rename tag and Remove tag, and tagging the selection. A tag change is one mutation, so one
 //! ledger operation, whatever it changes; each Resource it changes gets a new version.
 
@@ -32,8 +32,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 impl ResourceRoute {
-    /// Filters by `filter` (Filters › Tag), or shows its tag as a page when `page`; the page
-    /// starts over when it changed.
     pub(crate) fn set_tag_filter(
         &mut self,
         filter: Option<ResourceTagFilter>,
@@ -50,7 +48,6 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
-    /// Shows `tag`'s page, or leaves a tag's page for the whole Library.
     pub(crate) fn show_tag_page(&mut self, tag: Option<String>, cx: &mut Context<Self>) {
         match tag {
             Some(tag) => self.set_tag_filter(Some(ResourceTagFilter::Tag(tag)), true, cx),
@@ -61,8 +58,6 @@ impl ResourceRoute {
         }
     }
 
-    /// There is no empty tag: once nothing carries the page's tag, the page goes back to All
-    /// resources.
     pub(crate) fn leave_vanished_tag_page(&mut self, cx: &mut Context<Self>) {
         let vanished = {
             let route = self.library_route.read(cx);
@@ -79,7 +74,6 @@ impl ResourceRoute {
         }
     }
 
-    /// The page's tag as the status reads it.
     fn page_tag(&self, cx: &Context<Self>) -> Option<TagSummary> {
         let route = self.library_route.read(cx);
         let tag = route.tag_page()?;
@@ -118,7 +112,6 @@ impl ResourceRoute {
         );
     }
 
-    /// Gives `tag` to `resource_id`, or takes it off when `add` is false.
     pub(crate) fn tag_resource(
         &self,
         resource_id: ResourceId,
@@ -142,8 +135,6 @@ impl ResourceRoute {
         self.submit_tag_change(change, window, cx);
     }
 
-    /// Row context menu → Tag: opens a compact tag picker dialog acting on `resource_id`,
-    /// staying live as tags are added or removed.
     pub(crate) fn open_row_tag_dialog(
         &self,
         resource_id: ResourceId,
@@ -174,7 +165,6 @@ impl ResourceRoute {
         });
     }
 
-    /// The Tag popover's click: gives `tag` to every selected Resource, or takes it from them.
     pub(crate) fn tag_selected(
         &self,
         tag: &str,
@@ -201,8 +191,6 @@ impl ResourceRoute {
         self.submit_tag_change(change, window, cx);
     }
 
-    /// More → Rename tag: asks for the new name, then renames the tag on every Resource
-    /// carrying it; the page follows the new name.
     pub(crate) fn rename_tag(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tag) = self.page_tag(cx) else {
             return;
@@ -283,8 +271,6 @@ impl ResourceRoute {
         focused.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// More → Remove tag: asks, then takes the tag from every Resource carrying it. No
-    /// Resource is deleted; the page goes back to All resources once the tag is gone.
     pub(crate) fn remove_tag(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tag) = self.page_tag(cx) else {
             return;
@@ -308,7 +294,6 @@ impl ResourceRoute {
         .detach();
     }
 
-    /// Submits `change`; a refusal says so.
     fn submit_tag_change(&self, change: TagChange, window: &mut Window, cx: &mut Context<Self>) {
         let receiver = match submit_resource_mutation(
             &self.library,
@@ -335,8 +320,6 @@ impl ResourceRoute {
     }
 }
 
-/// Live tag picker body inside the row context menu's Tag dialog. Observes [`LibraryRoute`] so
-/// checkboxes and Library tags update immediately after every toggle or new tag.
 struct RowTagDialog {
     resource_id: ResourceId,
     route: WeakEntity<ResourceRoute>,

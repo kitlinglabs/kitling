@@ -16,10 +16,6 @@ impl LibraryStore {
     /// The caller supplies a process-generated identity so a restarted process cannot reuse an
     /// earlier operation's row. The metadata is intentionally opaque to storage but bounded by
     /// the caller's command model.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the record cannot be inserted.
     #[cfg(any(test, feature = "test-support"))]
     pub fn begin_operation(
         &self,
@@ -40,11 +36,6 @@ impl LibraryStore {
     /// Starts a durable operation record attributed to `actor`.
     ///
     /// `actor` is `app`, `cli:<name>`, or `agent:<name>`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for a malformed actor, or a storage error when the record
-    /// cannot be inserted.
     pub fn begin_operation_as(
         &self,
         operation_id: &str,
@@ -88,10 +79,6 @@ impl LibraryStore {
     /// A transition is rejected when it would skip a commit boundary. Recovery-required records
     /// are deliberately not advanced by this method; an explicit recovery workflow must decide
     /// whether the native target is safe to restore or preserve.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or lifecycle validation error when the operation cannot be updated.
     pub fn update_operation(
         &self,
         operation_id: &str,
@@ -127,10 +114,6 @@ impl LibraryStore {
     /// Before an external commit the failure is terminal. After an external commit it requires
     /// recovery inspection because filesystem and metadata authority may disagree. Returns
     /// `None` when the operation is missing or already terminal or awaiting recovery.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the current record cannot be read or advanced.
     pub fn fail_operation(
         &self,
         operation_id: &str,
@@ -156,10 +139,6 @@ impl LibraryStore {
     }
 
     /// Reads one durable operation record.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the record cannot be decoded.
     pub fn operation(&self, operation_id: &str) -> Result<Option<OperationRecord>, LibraryError> {
         self.connection
             .query_row(
@@ -178,10 +157,6 @@ impl LibraryStore {
     /// This method never guesses whether a target swap or receipt publication succeeded. It
     /// converts only non-terminal records to `recovery-required`; the later recovery workflow is
     /// responsible for inspecting journals, target bytes, and receipts.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the reconciliation transaction or records cannot be read.
     pub fn recover_operations(&mut self) -> Result<Vec<OperationRecord>, LibraryError> {
         let timestamp = now_ms();
         let transaction = self
@@ -232,11 +207,6 @@ impl LibraryStore {
     /// normal mutation path from treating an interrupted operation as complete without first
     /// proving the external filesystem and metadata outcome. `Complete` is valid here only for a
     /// caller that has performed that verification; startup recovery never selects it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or lifecycle validation error when the operation is not awaiting
-    /// recovery or the requested resolution is not terminal.
     pub fn resolve_recovery(
         &self,
         operation_id: &str,
@@ -272,11 +242,6 @@ impl LibraryStore {
         })
     }
 
-    /// Counts `kind` operations other than `operation_id` whose details name `resource_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the ledger cannot be read.
     pub fn other_operations_naming_resource(
         &self,
         kind: &str,
@@ -298,17 +263,13 @@ impl LibraryStore {
     }
 
     /// Lists recent durable operation records, optionally filtered by state.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when records cannot be decoded.
     pub fn operations(
         &self,
         state: Option<OperationLedgerState>,
     ) -> Result<Vec<OperationRecord>, LibraryError> {
         let mut statement = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT operation_id, kind, generation, state, details_json, error, created_at_ms,
                         updated_at_ms, actor
                  FROM operations

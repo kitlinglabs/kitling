@@ -69,7 +69,6 @@ impl<V> QueryEntry<V> {
     }
 }
 
-/// A query cache read by key. Values are `Arc`s, so a snapshot shares the retained value.
 pub(crate) struct QueryCache<K, V> {
     entries: HashMap<K, QueryEntry<V>>,
     next_attempt: u64,
@@ -98,7 +97,6 @@ where
         }
     }
 
-    /// Starts a read of `key`; `Err` holds the attempt already in flight for it.
     pub(crate) fn begin_attempt(&mut self, key: K) -> Result<QueryAttemptToken, QueryAttemptToken> {
         let entry = self
             .entries
@@ -115,12 +113,10 @@ where
         Ok(attempt)
     }
 
-    /// The retained value of `key`, so a caller can move it out and extend it in place.
     pub(crate) fn value_mut(&mut self, key: &K) -> Option<&mut Option<V>> {
         Some(&mut self.entries.get_mut(key)?.value)
     }
 
-    /// Whether `key` is retained without current data and no read of it is in flight.
     pub(crate) fn needs_revalidation(&self, key: &K) -> bool {
         self.entries.get(key).is_some_and(|entry| {
             entry.attempt.is_none()
@@ -137,12 +133,10 @@ where
             .is_some_and(|entry| entry.attempt == Some(attempt))
     }
 
-    /// Settles `attempt` with `value`; `false` when the attempt is no longer current.
     pub(crate) fn publish(&mut self, key: &K, attempt: QueryAttemptToken, value: V) -> bool {
         self.settle(key, attempt, Ok(value))
     }
 
-    /// Settles `attempt` with `error`, keeping any retained value.
     pub(crate) fn fail(
         &mut self,
         key: &K,
@@ -191,8 +185,6 @@ where
         true
     }
 
-    /// Drops every settled entry `drop` selects. An entry with a read in flight stays, so its
-    /// result still reaches the window waiting for it.
     pub(crate) fn drop_settled(&mut self, mut drop: impl FnMut(&K) -> bool) {
         self.entries
             .retain(|key, entry| entry.attempt.is_some() || !drop(key));

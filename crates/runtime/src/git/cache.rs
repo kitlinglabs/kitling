@@ -21,27 +21,21 @@ use domain::digest::sha256_hex;
 use super::GitError;
 use crate::private_fs::{open_private_file, private_directory};
 
-/// Largest the whole git cache may grow before the least recently used URLs are collected.
 pub const MAX_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
-/// How often a waiting fetch retries a held URL lock.
 const LOCK_RETRY: Duration = Duration::from_millis(20);
-/// Length of a cache key: the hex SHA-256 of a URL.
 const KEY_LENGTH: usize = 64;
 
-/// The git cache under a Kitling support directory: `<support>/cache/git`.
 #[must_use]
 pub fn cache_directory(support_directory: &Path) -> PathBuf {
     support_directory.join("cache").join("git")
 }
 
-/// The git cache at one root.
 #[derive(Clone, Debug)]
 pub struct GitCache {
     root: PathBuf,
 }
 
-/// One URL's repository, locked for as long as this lives.
 pub(super) struct LockedRepository {
     pub(super) repository: PathBuf,
     // Closing the file releases the lock.
@@ -49,30 +43,16 @@ pub(super) struct LockedRepository {
 }
 
 impl GitCache {
-    /// Opens (creating owner-only) the cache at `root`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitError::Cache`] when the directory cannot be created, is not a directory, is
-    /// owned by another user, or is reachable by other users.
     pub fn open(root: PathBuf) -> Result<Self, GitError> {
         private_directory(&root, "the git cache").map_err(|error| cache_error(&error))?;
         Ok(Self { root })
     }
 
-    /// The cache root.
     #[cfg(test)]
     pub(super) fn root(&self) -> &Path {
         &self.root
     }
 
-    /// Locks the repository of `url`, waiting up to `wait` while another fetch of the same URL
-    /// (in any process) holds it, and marks the URL used now.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitError::Busy`] when the wait runs out, [`GitError::Cancelled`], or
-    /// [`GitError::Cache`] when the lock file is a link, not this user's, or unusable.
     pub(super) fn lock(
         &self,
         url: &str,
@@ -118,10 +98,6 @@ impl GitCache {
     /// returns how many it removed. A repository whose URL is being fetched right now is left
     /// alone. Lock files stay (they are empty), so a fetch waiting on one never races a new file
     /// at the same path.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitError::Cache`] when the cache cannot be listed.
     pub fn collect<'a>(
         &self,
         referenced: impl IntoIterator<Item = &'a str>,
@@ -180,7 +156,6 @@ impl GitCache {
         Ok(removed)
     }
 
-    /// Removes one repository if its URL lock is free.
     fn remove_unless_busy(&self, key: &str, repository: &Path) -> Result<bool, GitError> {
         let lock = match open_private_file(&self.root.join(format!("{key}.lock"))) {
             Ok(lock) => lock,
@@ -196,12 +171,10 @@ impl GitCache {
     }
 }
 
-/// The pack directory a fetch writes everything it receives into (`fetch.unpackLimit=1`).
 pub(super) fn pack_directory(repository: &Path) -> PathBuf {
     repository.join("objects").join("pack")
 }
 
-/// The bytes of the files directly in `directory` (one listing, for the fetch watchdog).
 pub(super) fn listed_bytes(directory: &Path) -> u64 {
     fs::read_dir(directory)
         .into_iter()
@@ -213,8 +186,6 @@ pub(super) fn listed_bytes(directory: &Path) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-/// The bytes of every regular file under `directory`, links not followed. Files that vanish
-/// while it is walked count as nothing.
 pub(super) fn directory_bytes(directory: &Path) -> u64 {
     let mut total = 0_u64;
     let mut pending = vec![directory.to_path_buf()];
@@ -233,9 +204,6 @@ pub(super) fn directory_bytes(directory: &Path) -> u64 {
     total
 }
 
-/// Clears what a stopped or failed fetch can leave: temporary packs and indexes in the pack
-/// directory (`tmp_*`), and git's `*.lock` files outside the object store (`shallow.lock`,
-/// `refs/kitling/fetch.lock`, …) that would refuse the next fetch. Everything else stays.
 pub(super) fn clear_interrupted_fetch(repository: &Path) {
     for entry in fs::read_dir(pack_directory(repository))
         .into_iter()

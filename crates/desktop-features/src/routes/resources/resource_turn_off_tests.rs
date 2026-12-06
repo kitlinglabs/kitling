@@ -2,7 +2,6 @@ use super::*;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{TempLibrary, open_library, settle_library};
 
-/// More Skills than the write lane holds requests, so one write per Resource would refuse some.
 const MANY: usize = 40;
 
 fn notice_count(cx: &mut gpui::VisualTestContext) -> usize {
@@ -36,8 +35,6 @@ fn switch_all(
     settle_library(cx);
 }
 
-/// Turn off of more Skills than the write lane holds turns every one off in one write, with one
-/// notice; Turn on of them all turns every one on again, with one more.
 #[gpui::test]
 fn turning_off_many_skills_turns_off_every_one_with_one_notice(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -74,7 +71,6 @@ fn turning_off_many_skills_turns_off_every_one_with_one_notice(cx: &mut gpui::Te
     );
 }
 
-/// The label the Library list draws for the row of `name`, now.
 fn drawn_row(name: &str, cx: &mut gpui::VisualTestContext) -> Option<String> {
     let lead = format!("{name}, Skill");
     crate::test_harness::drawn_option_labels(cx)
@@ -82,8 +78,6 @@ fn drawn_row(name: &str, cx: &mut gpui::VisualTestContext) -> Option<String> {
         .find(|label| label.starts_with(&lead))
 }
 
-/// The frame after Turn off marks the row Off, before the write has run, and only that row;
-/// the row stays Off once the write commits.
 #[gpui::test]
 fn the_list_marks_a_turn_off_before_the_write_commits(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));

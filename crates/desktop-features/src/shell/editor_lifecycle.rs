@@ -38,8 +38,6 @@ pub(crate) fn register_window(view: &Entity<KitlingDesktop>, window: &Window, cx
     });
 }
 
-/// The window actions from outside a window go to, with its shell: the active Kitling window,
-/// else the first one open.
 fn front_shell(cx: &mut App) -> Option<(AnyWindowHandle, Entity<KitlingDesktop>)> {
     let active = cx.active_window();
     let registry = cx.default_global::<EditorWindows>();
@@ -79,8 +77,6 @@ pub(crate) fn dispatch_to_shell(action: &dyn gpui::Action, cx: &mut App) {
     });
 }
 
-/// Shows a status `notification`, or holds it in the front window while Setup shows there, as
-/// its other notices are; it shows once Setup ends.
 pub(crate) fn announce_unless_setup(notification: gpui::SystemNotification, cx: &mut App) {
     if let Some((_, shell)) = front_shell(cx)
         && shell.read(cx).route(cx) == Route::Setup
@@ -168,8 +164,6 @@ impl KitlingDesktop {
         (dirty, saving)
     }
 
-    /// Signals whenever any state read by `editor_lifecycle_state` may have changed, so a
-    /// transition can wait for in-flight saves to finish without polling.
     fn observe_editor_lifecycle(
         &self,
         cx: &mut Context<Self>,
@@ -323,13 +317,10 @@ impl KitlingDesktop {
         })
     }
 
-    /// Ends a transition the person cancelled: the window stays open and its edits carry on.
     fn cancel_transition(&mut self, cx: &mut Context<Self>) {
         self.end_transition(false, cx);
     }
 
-    /// Every transition ends here. One that did not go ahead leaves the window open with its
-    /// edits, so the saves and autosave a Discard paused carry on.
     fn end_transition(&mut self, allowed: bool, cx: &mut Context<Self>) {
         self.lifecycle_pending = false;
         self.resource_route
@@ -385,9 +376,6 @@ impl KitlingDesktop {
         })
     }
 
-    /// Sets the Library that couldn't open aside and starts an empty one in its folder, once the
-    /// person confirms. Nothing is deleted: the old folder is renamed beside it. The new Library
-    /// opens on Setup, as a first launch does.
     pub(crate) fn start_new_library(
         &mut self,
         _: &crate::actions::StartNewLibrary,
@@ -450,8 +438,6 @@ impl KitlingDesktop {
         .detach();
     }
 
-    /// Drops the old Library's state from every route and opens `path` on the Resources route:
-    /// the empty Library Start a new Library made in the same folder, or another Library in tests.
     pub(crate) fn switch_to_library(
         &mut self,
         path: &Path,

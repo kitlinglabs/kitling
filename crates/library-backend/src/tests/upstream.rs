@@ -90,7 +90,6 @@ fn two_members(commit: char, script: &str) -> Result<UpstreamSnapshot, Box<dyn E
     )
 }
 
-/// [`two_members`] whose `notes` entrypoint asks for `allowed-tools`.
 fn two_members_with_tools(commit: char) -> Result<UpstreamSnapshot, Box<dyn Error>> {
     snapshot(
         commit,
@@ -136,7 +135,6 @@ fn preview(
     }
 }
 
-/// Answers every decision of every incoming preview: files in `allow` allowed, the rest not.
 fn answer(
     base_pin: Option<domain::upstream::UpstreamPin>,
     snapshot: &UpstreamSnapshot,
@@ -202,7 +200,6 @@ fn reviewed_install(
     Ok(answer(None, snapshot, &members, allow))
 }
 
-/// Every decision declined, every member installed into `project_id`, as previewed for it.
 fn reviewed_install_into(
     fixture: &Fixture,
     snapshot: &UpstreamSnapshot,
@@ -281,7 +278,6 @@ fn status(
     }
 }
 
-/// The plan of `snapshot` read as the source's stored kind.
 pub(super) fn plan(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -291,7 +287,6 @@ pub(super) fn plan(
     plan_as(fixture, source_id, &kind, snapshot)
 }
 
-/// The plan of `snapshot` read as `kind` (the stored kind or one it relocates to).
 fn plan_as(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -311,7 +306,6 @@ fn plan_as(
     }
 }
 
-/// What the review sends when the user answers every row that has a default with it.
 pub(super) fn defaults(plan: &UpstreamUpdatePlan) -> Vec<UpstreamMemberResolution> {
     plan.members
         .iter()
@@ -422,7 +416,6 @@ fn approvals(
         .collect())
 }
 
-/// A source install remembers what the user declined, so it does not wait in Approvals.
 #[cfg(unix)]
 #[test]
 fn an_install_remembers_the_declined_answers() -> Result<(), Box<dyn Error>> {
@@ -1226,7 +1219,6 @@ fn a_library_file_carries_sources_at_their_pins_but_never_update_checks()
     Ok(())
 }
 
-/// Every row decided for the Library copy: the update moves the baseline and pin only.
 fn keep_mine(plan: &UpstreamUpdatePlan) -> Vec<UpstreamMemberResolution> {
     defaults(plan)
         .into_iter()
@@ -1278,7 +1270,6 @@ fn a_stale_update_review_is_refused_after_the_pin_moved() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// An install is bound to the source it was reviewed for and to the request it answers.
 #[test]
 fn an_install_is_bound_to_its_reviewed_source_and_request() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -1334,8 +1325,6 @@ fn an_install_is_bound_to_its_reviewed_source_and_request() -> Result<(), Box<dy
     Ok(())
 }
 
-/// Files outside every member folder moved upstream: the resolve moves only the pin, with no new
-/// revision and no new baseline.
 #[test]
 fn a_resolve_that_changes_no_member_moves_only_the_pin() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -1383,8 +1372,6 @@ fn a_resolve_that_changes_no_member_moves_only_the_pin() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// One source per kind: a second install of the same source (a double click, or a stale
-/// "installed" list) is refused with a typed error and changes nothing; a listing pages.
 #[test]
 fn a_second_source_of_the_same_kind_is_refused() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -1456,7 +1443,6 @@ fn a_second_source_of_the_same_kind_is_refused() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Records one update check row through the command the runtime uses.
 fn record_check(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -1475,9 +1461,6 @@ fn record_check(
     Ok(())
 }
 
-/// An update check is machine-local: a newer pin is offered until the user skips its digest, a
-/// failed check keeps the pin found before (so the review works offline) and records a typed
-/// error, and a check that finds nothing new forgets it. None of it is authority.
 #[test]
 #[allow(clippy::too_many_lines)] // Each check outcome in turn, against one source.
 fn update_checks_offer_skip_and_survive_a_failed_check() -> Result<(), Box<dyn Error>> {
@@ -1587,8 +1570,6 @@ fn update_checks_offer_skip_and_survive_a_failed_check() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// Pausing is machine-local: it writes no authority, survives checks and a folder change, and
-/// resuming clears it. An offline first check names no time, since nothing reached the source.
 #[test]
 fn pausing_a_source_is_machine_local_and_survives_checks() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -1681,8 +1662,6 @@ fn pausing_a_source_is_machine_local_and_survives_checks() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Remove: every member stops following in one step, the source, its baselines, and its check
-/// row go, and the skills stay.
 #[test]
 fn removing_a_source_keeps_its_skills() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -1731,8 +1710,6 @@ fn removing_a_source_keeps_its_skills() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Change source folder: a resolve reviewed against the same repository at another folder moves
-/// the source there with the new pin; any other change of kind is refused.
 #[test]
 fn change_source_folder_moves_the_source_to_another_folder() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -1782,9 +1759,6 @@ fn change_source_folder_moves_the_source_to_another_folder() -> Result<(), Box<d
     Ok(())
 }
 
-/// A resolve that takes the rest of an update but leaves a flagged row unanswered (a changed
-/// script, or a new capability field) is refused: that row needs its own decision. Answered,
-/// the update applies.
 #[test]
 fn a_resolve_leaving_a_flagged_row_unanswered_is_refused() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -1877,9 +1851,6 @@ echo two
     Ok(())
 }
 
-/// Removing a source, stopping a member's updates, pausing, and skipping are the user's own
-/// decisions: the engine refuses them from an agent or the command line, and accepts them from
-/// the app.
 #[test]
 fn only_the_app_removes_stops_or_pauses_a_source() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -1958,7 +1929,6 @@ const PLUGIN_JSON: &str = r#"{"name": "release-tools", "version": "1.0.0"}"#;
 const AGENT: &str = "---\nname: reviewer\ndescription: Reviews changes.\n---\nReview.\n";
 const COMMAND: &str = "---\ndescription: Shows status.\n---\nShow status.\n";
 
-/// A plugin of a marketplace, read from `location` (a folder of the catalog repository).
 pub(super) fn plugin_kind(
     location: &str,
     reference: Option<&str>,
@@ -2013,7 +1983,6 @@ pub(super) fn plugin_preview(
     }
 }
 
-/// The review of every member of `kind` at `snapshot`, each with `choose`'s choice.
 pub(super) fn plugin_review(
     fixture: &Fixture,
     kind: &UpstreamSourceKind,
@@ -2062,8 +2031,6 @@ pub(super) fn install_plugin(
     )
 }
 
-/// A plugin is one source: its skills, agent, and command become members of their own kinds,
-/// and its hooks and their script are not imported.
 #[test]
 fn a_plugin_installs_its_skills_agents_and_commands_as_one_source() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -2207,7 +2174,6 @@ fn a_name_collision_is_linked_or_skipped() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The id of the fixture's own skill.
 pub(super) fn own_skill_id(fixture: &Fixture) -> Result<ResourceId, Box<dyn Error>> {
     let snapshot = load_test_snapshot(fixture.library.path())?;
     let own = snapshot
@@ -2218,9 +2184,6 @@ pub(super) fn own_skill_id(fixture: &Fixture) -> Result<ResourceId, Box<dyn Erro
     Ok(ResourceId::try_new(own.id.to_string())?)
 }
 
-/// A version bump that changes two skills is one review of the whole plugin, and the pin keys
-/// on the files, not the version. The catalog may move the plugin (here, to a pinned commit);
-/// the same plugin of the same catalog follows, any other is refused.
 #[test]
 fn a_version_bump_is_one_grouped_review() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -2307,7 +2270,6 @@ fn a_version_bump_is_one_grouped_review() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The preview of the only member of `kind` at `snapshot` whose name is taken.
 fn taken_member(
     fixture: &Fixture,
     kind: &UpstreamSourceKind,
@@ -2454,8 +2416,6 @@ fn link_is_offered_only_when_the_files_sit_at_the_same_path() -> Result<(), Box<
     Ok(())
 }
 
-/// A member the snapshot no longer lists is read as the kind of Resource it is, not as a skill
-/// folder: an agent the manifest stops naming still reads as that agent.
 #[test]
 fn a_member_the_snapshot_no_longer_lists_keeps_its_kind() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -2500,8 +2460,6 @@ fn a_member_the_snapshot_no_longer_lists_keeps_its_kind() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// A check that finds the plugin moved to another repository records where, and offers no
-/// update (one found before came from where the plugin no longer is).
 #[test]
 fn a_moved_plugin_offers_no_update_and_says_where_it_went() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -2549,8 +2507,6 @@ fn a_moved_plugin_offers_no_update_and_says_where_it_went() -> Result<(), Box<dy
     Ok(())
 }
 
-/// The same plugin repository and folder is one source through whichever catalog (or catalog
-/// reference) reaches it: a second install is refused as already added.
 #[test]
 fn a_plugin_reached_through_another_catalog_is_already_added() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -2592,8 +2548,6 @@ fn a_plugin_reached_through_another_catalog_is_already_added() -> Result<(), Box
     Ok(())
 }
 
-/// A plugin that is one root skill installs the skill alone (no manifest, hooks, or agents),
-/// and a version-only manifest bump changes nothing.
 #[test]
 fn a_root_skill_plugin_installs_the_skill_alone() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -2635,8 +2589,6 @@ fn a_root_skill_plugin_installs_the_skill_alone() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
-/// A catalog entry that defines its plugin (`strict: false`) names the members the source
-/// installs.
 #[test]
 fn a_plugin_its_catalog_defines_installs_the_members_it_names() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -2719,9 +2671,6 @@ fn a_resolve_moving_a_plugin_to_another_repository_is_refused() -> Result<(), Bo
     Ok(())
 }
 
-/// The plan is read as the kind the resolve names: a member its catalog entry reclassifies
-/// (a command now listed as an agent through a `strict: false` definition) plans and resolves
-/// as one review, and a plan naming a kind the source may not move to is refused.
 #[test]
 fn a_plan_reads_the_kind_the_resolve_will_name() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -2796,8 +2745,6 @@ fn a_plan_reads_the_kind_the_resolve_will_name() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Records that the last check of `source_id` found the plugin `kind` moved to another
-/// repository.
 fn record_moved(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -2818,9 +2765,6 @@ fn record_moved(
     )
 }
 
-/// A plugin found moved to another repository is not "already added": installing it again
-/// replaces the moved source in one transaction (its member rows, check row, and baselines go;
-/// its Resources stay), and those Resources, which then follow nothing, are offered Link.
 #[test]
 fn reinstalling_a_moved_plugin_replaces_its_source_and_offers_link() -> Result<(), Box<dyn Error>> {
     use engine::upstream::MemberChoice;
@@ -2890,8 +2834,6 @@ fn reinstalling_a_moved_plugin_replaces_its_source_and_offers_link() -> Result<(
     Ok(())
 }
 
-/// A moved plugin's Resources can be left out of its reinstall: the moved source still goes
-/// with the install, and a Resource it leaves behind follows nothing.
 #[test]
 fn reinstalling_a_moved_plugin_without_linking_frees_its_resources() -> Result<(), Box<dyn Error>> {
     use engine::upstream::MemberChoice;
@@ -2931,8 +2873,6 @@ fn reinstalling_a_moved_plugin_without_linking_frees_its_resources() -> Result<(
     Ok(())
 }
 
-/// Change source folder onto a folder another source already reads is refused, like a second
-/// install of it.
 #[test]
 fn a_move_onto_a_folder_another_source_reads_is_refused() -> Result<(), Box<dyn Error>> {
     use engine::upstream::MemberChoice;
@@ -2976,8 +2916,6 @@ fn a_move_onto_a_folder_another_source_reads_is_refused() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// Two installs that each link one Resource: only the first links it; the second, reviewed
-/// before the first committed, is refused under the Library lock.
 #[test]
 fn one_resource_is_linked_by_one_source() -> Result<(), Box<dyn Error>> {
     use engine::upstream::MemberChoice;
@@ -3001,8 +2939,6 @@ fn one_resource_is_linked_by_one_source() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Change source folder onto a location a moved source still holds is refused too: the moved
-/// source keeps its place until an install replaces it.
 #[test]
 fn a_move_onto_a_location_a_moved_source_holds_is_refused() -> Result<(), Box<dyn Error>> {
     use engine::upstream::MemberChoice;
@@ -3047,9 +2983,6 @@ fn a_move_onto_a_location_a_moved_source_holds_is_refused() -> Result<(), Box<dy
     Ok(())
 }
 
-/// A found move survives a check that does not reach the catalog (offline, folder missing,
-/// unavailable); only a check that reaches it replaces the move: the plugin back where it was,
-/// or another move.
 #[test]
 fn a_found_move_survives_a_check_that_does_not_reach_the_catalog() -> Result<(), Box<dyn Error>> {
     use engine::upstream::MemberChoice;
@@ -3112,8 +3045,6 @@ fn a_found_move_survives_a_check_that_does_not_reach_the_catalog() -> Result<(),
     Ok(())
 }
 
-/// Adds a Project at a fresh folder and trusts it, as the S1 sheet would; returns its folder
-/// and id.
 fn add_project(fixture: &Fixture) -> Result<(tempfile::TempDir, String), Box<dyn Error>> {
     let (folder, project_id) = add_untrusted_project(fixture)?;
     fixture.coordinator.execute(LibraryCommand::Mutate {
@@ -3127,7 +3058,6 @@ fn add_project(fixture: &Fixture) -> Result<(tempfile::TempDir, String), Box<dyn
     Ok((folder, project_id))
 }
 
-/// Adds a Project at a fresh folder, not trusted on this machine; returns its folder and id.
 fn add_untrusted_project(fixture: &Fixture) -> Result<(tempfile::TempDir, String), Box<dyn Error>> {
     let folder = tempdir()?;
     let CommandResult::Mutation {
@@ -3186,7 +3116,6 @@ fn an_install_into_a_project_belongs_to_that_project_only() -> Result<(), Box<dy
     Ok(())
 }
 
-/// The install preview of `snapshot` into `project_id`.
 fn preview_into(
     fixture: &Fixture,
     snapshot: &UpstreamSnapshot,
@@ -3205,8 +3134,6 @@ fn preview_into(
     }
 }
 
-/// Every decision declined, every member installed, each deselecting the Targets `exclude`
-/// picks from its preview.
 fn reviewed_into(
     snapshot: &UpstreamSnapshot,
     preview: &UpstreamInstallPreview,
@@ -3375,8 +3302,6 @@ fn a_command_line_request_installs_where_it_was_filed_not_into_the_selection()
     Ok(())
 }
 
-/// A member linked to a Resource the Library already has, installed into a Project, makes that
-/// Resource the Project's too, as a new member does.
 #[test]
 fn a_linked_member_joins_the_project_it_installs_into() -> Result<(), Box<dyn Error>> {
     use engine::upstream::MemberChoice;
@@ -3486,9 +3411,6 @@ fn plugin_names(names: &[&str]) -> std::collections::BTreeSet<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
-/// Following offers only the plugins a catalog adds after the first read; being shown them
-/// clears the offer; unfollowing forgets the marketplace, and a read that lands after is
-/// dropped.
 #[test]
 fn a_followed_marketplace_offers_only_plugins_added_later() -> Result<(), Box<dyn Error>> {
     use engine::marketplace_follow::MarketplaceFollowWrite;
@@ -3565,7 +3487,6 @@ fn a_followed_marketplace_offers_only_plugins_added_later() -> Result<(), Box<dy
     Ok(())
 }
 
-/// Following from Discover counts the catalog the user saw as seen.
 #[test]
 fn following_a_read_catalog_sees_its_plugins() -> Result<(), Box<dyn Error>> {
     use engine::marketplace_follow::MarketplaceFollowWrite;
@@ -3586,7 +3507,6 @@ fn following_a_read_catalog_sees_its_plugins() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Following and unfollowing are the user's choices; an agent's request is refused.
 #[test]
 fn only_the_user_follows_a_marketplace() -> Result<(), Box<dyn Error>> {
     use engine::marketplace_follow::MarketplaceFollowWrite;
@@ -3609,7 +3529,6 @@ fn only_the_user_follows_a_marketplace() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Installing a plugin follows its marketplace, with nothing seen until the first read.
 #[test]
 fn installing_a_plugin_follows_its_marketplace() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -3688,8 +3607,6 @@ fn plan_for_pin(
     Ok(plan(fixture, source_id, snapshot)?.new_members)
 }
 
-/// Discover's index of the Library's Skills lists every Skill by name, whatever it came from:
-/// one written here as well as a source's members, each with its slug, in name order.
 #[test]
 fn the_library_skills_list_every_skill_by_name() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

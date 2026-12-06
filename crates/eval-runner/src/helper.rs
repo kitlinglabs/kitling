@@ -1,5 +1,4 @@
 //! One-shot questions to Claude Code for Kitling's own use: model judges and drafted tests
-//! (docs/evals-plan.md, Phase 7 and the Add tests sheet).
 //!
 //! A question is a separate headless run in an empty temporary folder, with the arguments the
 //! Claude Code spec's `helper_args` names (read-only, no tools, the answer in a JSON schema) and
@@ -17,7 +16,6 @@ use serde_json::Value;
 use super::probe::{ProbeError, probe};
 use super::process::{self, Ending, Stdin};
 
-/// Variables a question passes through from the app's environment.
 const PASSED_THROUGH: [&str; 6] = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR"];
 
 /// Claude Code on one model, answering questions in a schema.
@@ -27,7 +25,6 @@ pub struct ClaudeHelper {
     pub model: String,
 }
 
-/// Why a question got no answer.
 #[derive(Debug, thiserror::Error)]
 pub enum HelperError {
     #[error("Claude Code's spec names no helper arguments")]
@@ -42,8 +39,6 @@ pub enum HelperError {
     Cancelled,
     #[error("Claude Code answered without the expected structured output")]
     NoStructuredOutput,
-    /// Claude Code exited unsuccessfully: its exit code (`None` when a signal ended it) and the
-    /// end of what it wrote to stderr, which says why (not logged in, an unknown flag, …).
     #[error("Claude Code failed ({}): {stderr_tail}", code.map_or_else(|| "killed by a signal".to_owned(), |code| format!("exit code {code}")))]
     Failed {
         code: Option<i32>,
@@ -51,17 +46,14 @@ pub enum HelperError {
     },
 }
 
-/// How much of a failed run's stderr [`HelperError::Failed`] keeps.
 const STDERR_TAIL_CHARS: usize = 500;
 
-/// The last [`STDERR_TAIL_CHARS`] characters of `stderr`, trimmed.
 fn tail(stderr: &str) -> String {
     let trimmed = stderr.trim();
     let skip = trimmed.chars().count().saturating_sub(STDERR_TAIL_CHARS);
     trimmed.chars().skip(skip).collect()
 }
 
-/// "3 minutes", "1 minute", or "45 s" for a wait that isn't whole minutes.
 fn within(seconds: u64) -> String {
     match (seconds / 60, seconds % 60) {
         (1, 0) => "1 minute".to_owned(),
@@ -71,11 +63,6 @@ fn within(seconds: u64) -> String {
 }
 
 impl ClaudeHelper {
-    /// Claude Code on `model`, when it is installed and new enough here.
-    ///
-    /// # Errors
-    ///
-    /// Returns why Claude Code can't run ([`probe`]).
     pub fn probe(model: &str, env: Env<'_>) -> Result<Self, ProbeError> {
         let setup = probe(HarnessId::ClaudeCode, env)?;
         Ok(Self {
@@ -85,11 +72,6 @@ impl ClaudeHelper {
     }
 
     /// Asks `prompt`, for an answer that follows the JSON `schema`, within `timeout`.
-    ///
-    /// # Errors
-    ///
-    /// Returns why there is no answer: the spec has no helper arguments, the run couldn't start,
-    /// timed out or was cancelled, or it answered without structured output.
     pub fn ask(
         &self,
         schema: &str,
@@ -102,12 +84,6 @@ impl ClaudeHelper {
             .map(|answer| answer.value)
     }
 
-    /// [`Self::ask`], with the tokens the question used, from its result event's usage (as a
-    /// trial's are counted: input, cache and output together).
-    ///
-    /// # Errors
-    ///
-    /// Returns why there is no answer, as [`Self::ask`] does.
     pub fn ask_counted(
         &self,
         schema: &str,
@@ -165,15 +141,12 @@ impl ClaudeHelper {
     }
 }
 
-/// A question's answer, and the tokens it used.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Answer {
     pub value: Value,
-    /// Input (cache included) and output tokens together; `None` when the result reported none.
     pub tokens: Option<u64>,
 }
 
-/// The tokens the result event of Claude Code's `--output-format json` answer reports.
 fn used_tokens(output: &str) -> Option<u64> {
     let value = serde_json::from_str::<Value>(output.trim()).ok()?;
     let events = match value {
@@ -193,8 +166,6 @@ fn used_tokens(output: &str) -> Option<u64> {
     )
 }
 
-/// The `structured_output` in Claude Code's `--output-format json` answer: an array of events
-/// (or one result object) whose result carries it.
 #[must_use]
 pub(crate) fn structured_output(output: &str) -> Option<Value> {
     let value = serde_json::from_str::<Value>(output.trim()).ok()?;
@@ -232,7 +203,6 @@ mod tests {
         );
     }
 
-    /// A fake `claude` that records its arguments, then prints `answer`.
     fn fake_claude(folder: &Path, answer: &str) -> std::io::Result<ClaudeHelper> {
         let script = folder.join("fake-claude");
         std::fs::write(
@@ -343,7 +313,6 @@ mod tests {
         Ok(())
     }
 
-    /// A judge's tokens count against a run's budget: they are read from the result's usage.
     #[test]
     fn an_answer_says_the_tokens_it_used() -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;

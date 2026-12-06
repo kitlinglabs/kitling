@@ -14,18 +14,14 @@ use crate::support::{copy_file, write_json_replacing};
 
 const MANIFEST: &str = "manifest.json";
 
-/// A channel may drift by this much before its pixel counts as different.
 const CHANNEL_TOLERANCE: u8 = 8;
-/// A shot regresses when more than `1 / REGRESSION_DENOMINATOR` (0.1%) of its pixels differ.
 const REGRESSION_DENOMINATOR: u64 = 1000;
 
-/// The rendering environment the baselines were captured on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
     pub fingerprint: String,
 }
 
-/// The baseline file name for one result: `<scenario-with-dashes>.<theme>.<width>.png`.
 #[must_use]
 pub fn file_name(result: &ScenarioResult) -> String {
     format!(
@@ -36,26 +32,20 @@ pub fn file_name(result: &ScenarioResult) -> String {
     )
 }
 
-/// The outcome of comparing two images.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Comparison {
-    /// The images have different sizes, so no pixel comparison was made.
     DimensionMismatch {
         baseline: (u32, u32),
         shot: (u32, u32),
     },
-    /// A pixel-by-pixel comparison.
     Compared {
         differing: u64,
         total: u64,
-        /// The shot dimmed to grey with every differing pixel painted red; only built when a
-        /// pixel differs.
         diff: Option<RgbaImage>,
     },
 }
 
 impl Comparison {
-    /// Whether the shot regresses against the baseline.
     #[must_use]
     pub const fn regressed(&self) -> bool {
         match self {
@@ -67,8 +57,6 @@ impl Comparison {
     }
 }
 
-/// Compares `shot` against `baseline` pixel by pixel. Identical shots, the common case, are
-/// settled by one byte comparison, and the diff image is only built when a pixel differs.
 #[must_use]
 pub fn compare(baseline: &RgbaImage, shot: &RgbaImage) -> Comparison {
     if baseline.dimensions() != shot.dimensions() {
@@ -99,7 +87,6 @@ pub fn compare(baseline: &RgbaImage, shot: &RgbaImage) -> Comparison {
     }
 }
 
-/// Whether any channel drifted past [`CHANNEL_TOLERANCE`].
 fn differs(expected: Rgba<u8>, actual: Rgba<u8>) -> bool {
     expected
         .0
@@ -108,7 +95,6 @@ fn differs(expected: Rgba<u8>, actual: Rgba<u8>) -> bool {
         .any(|(left, right)| left.abs_diff(right) > CHANNEL_TOLERANCE)
 }
 
-/// `shot` dimmed to grey with every pixel that differs from `baseline` painted red.
 fn diff_image(baseline: &RgbaImage, shot: &RgbaImage) -> RgbaImage {
     let mut diff = RgbaImage::new(shot.width(), shot.height());
     for ((expected, actual), marked) in baseline.pixels().zip(shot.pixels()).zip(diff.pixels_mut())
@@ -125,23 +111,16 @@ fn diff_image(baseline: &RgbaImage, shot: &RgbaImage) -> RgbaImage {
     diff
 }
 
-/// How one shot compared with its baseline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BaselineStatus {
-    /// Within tolerance.
     Match,
-    /// Too many pixels differ, or the size changed.
     Regressed,
-    /// No baseline exists yet; reported, not a failure.
     Missing,
-    /// The baselines were captured on another fingerprint.
     Skipped,
-    /// The baseline was rewritten from this shot.
     Updated,
 }
 
-/// One row of the report's `baselines`.
 #[derive(Debug, Clone, Serialize)]
 pub struct BaselineEntry {
     pub scenario: String,
@@ -182,11 +161,6 @@ impl BaselineEntry {
     }
 }
 
-/// Reads the manifest, or `None` when no baselines were ever recorded.
-///
-/// # Errors
-///
-/// Returns an error when the manifest exists but cannot be read or parsed.
 pub fn read_manifest(directory: &Path) -> Result<Option<Manifest>> {
     let path = directory.join(MANIFEST);
     match fs::read(&path) {
@@ -198,11 +172,6 @@ pub fn read_manifest(directory: &Path) -> Result<Option<Manifest>> {
     }
 }
 
-/// Compares every shot in `results` against `directory`.
-///
-/// # Errors
-///
-/// Returns an error when a shot, baseline, or diff image cannot be read or written.
 pub fn compare_all(
     directory: &Path,
     results: &[ScenarioResult],
@@ -287,10 +256,6 @@ fn load(path: &Path) -> Result<RgbaImage> {
 
 /// Replaces the baselines for every passing shot in `results` and records `fingerprint`.
 /// A failed or errored frame's shot is never recorded as the reference.
-///
-/// # Errors
-///
-/// Returns an error when a shot cannot be copied or the manifest cannot be written.
 pub fn update_all(
     directory: &Path,
     results: &[ScenarioResult],

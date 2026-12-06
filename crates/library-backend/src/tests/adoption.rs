@@ -57,10 +57,6 @@ fn adoption_mutation_preserves_native_bytes_and_publishes_indexed_state()
     Ok(())
 }
 
-/// Claude Code runs Commands as skills, so a Command Kitling delivered there is a skill folder
-/// in Kitling's plugin. A new Library over the same home (a reinstall, a second Library) must
-/// adopt that folder as the Command's copy: a second, Skill-kind Resource with the same name
-/// would then be delivered to every harness that reads skills.
 #[test]
 fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
 -> Result<(), Box<dyn Error>> {
@@ -168,9 +164,6 @@ fn a_changed_or_moved_command_skill_stays_a_skill() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// A Library at `earlier`, over `home`, that adopted the Codex prompt `explain-error` and
-/// installed it to Claude Code: the home's environment, the Claude Code user Target, and the
-/// skill folder Kitling's plugin got.
 fn deliver_command_to_claude_code(
     home: &Path,
     earlier: &Path,
@@ -230,7 +223,6 @@ fn deliver_command_to_claude_code(
     Ok((environment, claude.clone(), plugin_copy))
 }
 
-/// A Library at `library` with Claude Code and Codex on, that adopted everything in the home.
 fn adopt_home(
     library: &Path,
     environment: &HarnessEnvironment,
@@ -487,7 +479,6 @@ fn paths_match(left: &str, right: &str) -> bool {
     }
 }
 
-/// Compares a persisted source with one discovered location while collapsing filesystem aliases.
 fn source_matches_location(
     source: &NativeSourceRef,
     location: &domain::discovery::DiscoveryLocation,

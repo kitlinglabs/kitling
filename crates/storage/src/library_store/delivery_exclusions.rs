@@ -7,11 +7,6 @@ use domain::identifiers::TargetId;
 use rusqlite::params;
 
 impl LibraryStore {
-    /// The Targets automatic delivery skips for one Resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the rows cannot be read.
     pub fn delivery_exclusions(&self, resource_id: &str) -> Result<Vec<String>, LibraryError> {
         self.connection
             .prepare_cached(
@@ -24,11 +19,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("decode delivery choice", source))
     }
 
-    /// Lets automatic delivery reach `target_id` for one Resource again.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the row cannot be removed.
     pub fn include_delivery_target(
         &mut self,
         resource_id: &str,
@@ -43,11 +33,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("remove delivery choice", source))
     }
 
-    /// Records that automatic delivery skips `target_ids` for one Resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the rows cannot be written.
     pub fn exclude_delivery_targets(
         &mut self,
         resource_id: &str,
@@ -64,7 +49,6 @@ impl LibraryStore {
     }
 }
 
-/// Records on an open transaction that automatic delivery skips `target_ids` for one Resource.
 pub(crate) fn insert_delivery_exclusions(
     connection: &rusqlite::Connection,
     resource_id: &str,

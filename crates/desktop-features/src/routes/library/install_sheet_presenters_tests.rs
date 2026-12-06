@@ -1,7 +1,5 @@
 use super::*;
 
-/// A permission row stays within eight words however many fields or tools it names; the
-/// sentence is kept when it fits.
 #[test]
 fn permission_rows_stay_within_eight_words() {
     use engine::install_preview::Permission;
@@ -184,7 +182,6 @@ fn the_line_under_the_title_says_where() {
     assert_eq!(adds_line(&[]), LIBRARY_ONLY);
 }
 
-/// The footer counts what is left to answer.
 #[test]
 fn the_footer_counts_what_is_left() {
     assert_eq!(unanswered_line(1), "1 question left");
@@ -192,8 +189,6 @@ fn the_footer_counts_what_is_left() {
     assert_eq!(harnesses_can_run(0), None);
 }
 
-/// The header names where the install lands: the Project, or all projects; a refusal no
-/// retry can change is named in plain words.
 #[test]
 fn the_header_names_the_project_and_refusals_are_plain() {
     let mut into = preview(Vec::new());
@@ -218,8 +213,6 @@ fn the_header_names_the_project_and_refusals_are_plain() {
     assert_eq!(install_refusal("disk full"), None);
 }
 
-/// A replaced skill's copy that could not move is named, from the preview's members, with its
-/// harness and why, from the backend's typed detail; any other conflict says nothing here.
 #[test]
 fn a_changed_copy_names_the_skill_and_its_harness() {
     use engine::install_preview::{CopyChange, copy_changed_detail};
@@ -276,8 +269,6 @@ fn behaviour_flags_read_as_label_path_and_detail() {
     );
 }
 
-/// A zip is named by its file while it opens, by its stem in the title, and by "From" once
-/// read.
 #[test]
 fn an_opened_zip_is_named_by_its_file() {
     let zip = SheetSource::Archive {
@@ -292,7 +283,6 @@ fn an_opened_zip_is_named_by_its_file() {
     );
 }
 
-/// Each refused zip says what was wrong and what to do.
 #[test]
 fn a_refused_zip_says_why() {
     use harnesses::skill_archive::SkillArchiveRefusal as Refusal;
@@ -358,7 +348,6 @@ fn a_refused_zip_says_why() {
     }
 }
 
-/// Keep both names the slug the import derives; Replace yours names what stops it.
 #[test]
 fn a_taken_name_says_what_each_answer_does() {
     use domain::harness::HarnessId;

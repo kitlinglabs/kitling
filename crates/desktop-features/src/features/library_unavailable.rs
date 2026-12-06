@@ -32,16 +32,13 @@ pub(crate) const SLOW_OPEN: Duration = Duration::from_millis(400);
 /// of the details differ in every checkout.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 pub struct ShownLibraryFolder {
-    /// The frame's Library folder.
     pub folder: std::path::PathBuf,
-    /// What the details show for it.
     pub shown: &'static str,
 }
 
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 impl gpui::Global for ShownLibraryFolder {}
 
-/// `detail` with the sandbox's Library folder replaced by what it shows instead.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 fn shown_detail(detail: String, cx: &gpui::App) -> String {
     match cx.try_global::<ShownLibraryFolder>() {
@@ -55,18 +52,12 @@ const fn shown_detail(detail: String, _: &gpui::App) -> String {
     detail
 }
 
-/// Which screen shows in place of the window's pages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UnavailableScreen {
-    /// The open has run past [`SLOW_OPEN`].
     Opening,
-    /// Another copy of Kitling, or the `kitling` command, owns the Library. Kitling waits.
     InUse,
-    /// A newer Kitling has used the Library.
     NewerKitling,
-    /// The Library sits in a folder a sync service mirrors (only through `--data-dir`).
     SyncedFolder,
-    /// Anything else: a damaged database, a full disk, broken permissions, no home folder.
     CouldNotOpen,
 }
 
@@ -90,7 +81,6 @@ impl UnavailableScreen {
         }
     }
 
-    /// The screen for a failed open's `error`.
     pub(crate) const fn for_error(error: &SupervisorError) -> Self {
         match error {
             SupervisorError::LibraryInUse(_) => Self::InUse,
@@ -100,7 +90,6 @@ impl UnavailableScreen {
         }
     }
 
-    /// The title and the line under it.
     pub(crate) const fn copy(self) -> (&'static str, &'static str) {
         match self {
             Self::Opening => ("Opening your Library…", ""),
@@ -124,14 +113,10 @@ impl UnavailableScreen {
     }
 }
 
-/// The screen's view. It follows the Library session and draws whatever screen it is in.
 pub(crate) struct LibraryUnavailableView {
     library: Entity<LibrarySessionController>,
-    /// The shell root's handle: the buttons' actions go there, whatever holds focus.
     shell_focus: FocusHandle,
-    /// The screen's main button, focused when the screen appears.
     main_focus: FocusHandle,
-    /// Show details, focused when the screen has no main button.
     details_focus: FocusHandle,
     details_open: bool,
     _library: Subscription,
@@ -143,7 +128,18 @@ impl LibraryUnavailableView {
         shell_focus: FocusHandle,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observed = cx.observe(&library, |_, _, cx| cx.notify());
+        let mut shown = {
+            let library = library.read(cx);
+            (library.unavailable_screen(), library.data_root().is_some())
+        };
+        let observed = cx.observe(&library, move |_, library, cx| {
+            let library = library.read(cx);
+            let current = (library.unavailable_screen(), library.data_root().is_some());
+            if current != shown || current.0.is_some() {
+                shown = current;
+                cx.notify();
+            }
+        });
         Self {
             library,
             shell_focus,
@@ -154,9 +150,6 @@ impl LibraryUnavailableView {
         }
     }
 
-    /// Focuses the screen's main button, or Show details when it has none, so Return or Space
-    /// acts on what the screen asks. Details start closed each time the screen appears. The
-    /// opening screen has nothing to focus.
     pub(crate) fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.details_open = false;
         let library = self.library.read(cx);
@@ -399,7 +392,6 @@ mod tests {
         open
     }
 
-    /// Each blocking cause has its own screen, and anything unrecognised is "couldn't open".
     #[test]
     fn each_cause_shows_its_screen() {
         for (error, screen) in [
@@ -443,8 +435,6 @@ mod tests {
         assert_eq!(UnavailableScreen::of(&open, true, None), None);
     }
 
-    /// An open shows the pages unless it runs long; a retry keeps the screen it is retrying, so
-    /// nothing flashes between attempts.
     #[test]
     fn an_open_shows_opening_only_when_slow_and_a_retry_keeps_its_screen() {
         let mut open = LibraryOpen::default();

@@ -63,22 +63,14 @@ pub use process::{GitVersion, MIN_GIT_VERSION};
 
 use process::{Guard, classify_failure};
 
-/// Longest one fetch, or one local command, may run.
 const TIMEOUT: Duration = Duration::from_mins(1);
-/// Most tree entries of any kind (files, folders, links) read under one source path.
 const MAX_TREE_ENTRIES: usize = 5_000;
-/// Most names listed when looking for skill folders (names only; no blob is read).
 const MAX_LISTED_NAMES: usize = 200_000;
-/// Longest one listed name may be.
 const MAX_LISTED_NAME_BYTES: usize = 4_096;
-/// Most `rev-parse` output read (one object id).
 const MAX_OBJECT_ID_BYTES: usize = 256;
-/// The one ref a fetch writes.
 const FETCH_REF: &str = "refs/kitling/fetch";
-/// What every fetch asks for: the commit alone, no history (sources plan, Decisions).
 const FETCH_DEPTH: u32 = 1;
 
-/// A limit a fetch or read broke.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Limit {
     #[error("the download is larger than {0} bytes")]
@@ -93,7 +85,6 @@ pub enum Limit {
     TotalBytes(u64),
 }
 
-/// Why a fetch or read failed. Every text field is sanitised remote text.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum GitError {
     #[error("git is not installed")]
@@ -105,10 +96,8 @@ pub enum GitError {
     Refused(String),
     #[error("git could not sign in to the source: {excerpt}")]
     AuthenticationFailed { excerpt: String },
-    /// The host could not be reached: no network, DNS, or a refused or timed-out connection.
     #[error("the source could not be reached: {excerpt}")]
     Offline { excerpt: String },
-    /// The repository does not exist, or it is private and gave no sign-in prompt.
     #[error("the repository was not found: {excerpt}")]
     RepositoryNotFound { excerpt: String },
     #[error("the reference was not found: {excerpt}")]
@@ -121,20 +110,16 @@ pub enum GitError {
     Timeout(Duration),
     #[error("the fetch was cancelled")]
     Cancelled,
-    /// Another fetch of the same URL held the cache lock for too long.
     #[error("another fetch of this source is still running")]
     Busy,
-    /// The files read do not reproduce the pinned `upstream_digest`.
     #[error("the source files do not match the pinned digest")]
     DigestMismatch,
-    /// A tree entry failed the shared bundle checks (a collision, an unsafe or non-UTF-8 name).
     #[error("the source files were refused: {0}")]
     BundleRefused(String),
     #[error("git failed: {excerpt}")]
     Failed { excerpt: String },
     #[error("the git cache is unusable: {0}")]
     Cache(String),
-    /// A read from the cache alone found no copy of the commit; nothing was fetched.
     #[error("the commit is not in the git cache")]
     NotCached,
 }
@@ -166,8 +151,6 @@ impl GitError {
         )
     }
 
-    /// Whether this error from local work on an existing cache repository may mean the cache
-    /// is damaged, so a fresh fetch is worth one more try.
     const fn may_be_damage(&self) -> bool {
         matches!(
             self,
@@ -191,7 +174,6 @@ impl From<Failure> for GitError {
     }
 }
 
-/// The bounds of one fetch and read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GitLimits {
     pub fetch_bytes: u64,
@@ -201,8 +183,6 @@ pub struct GitLimits {
 }
 
 impl GitLimits {
-    /// The sources plan's caps: 60 s and 200 MiB per fetch (the archive download's cap), 5,000
-    /// tree entries, and the bundle limits.
     pub const STANDARD: Self = Self {
         fetch_bytes: MAX_ARCHIVE_BYTES,
         fetch_timeout: TIMEOUT,
@@ -211,16 +191,12 @@ impl GitLimits {
     };
 }
 
-/// The files at one commit, and the entries left out of them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitSnapshot {
     pub snapshot: UpstreamSnapshot,
-    /// Symlinks, gitlinks, and version-control folders, by path relative to the source folder.
-    /// Paths are remote text: show them through `domain::trust::visible_text`.
     pub skipped: Vec<SkippedEntry>,
 }
 
-/// The `git` program, found once.
 #[derive(Clone, Debug)]
 pub struct Git {
     program: process::GitProgram,
@@ -228,12 +204,6 @@ pub struct Git {
 }
 
 impl Git {
-    /// Finds `git` and `ssh` on this process's `PATH` and checks git's version. Call once and
-    /// keep it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitError::Missing`] or [`GitError::TooOld`].
     pub fn locate() -> Result<Self, GitError> {
         Ok(Self {
             program: process::GitProgram::locate(std::env::vars_os(), None, false)?,
@@ -241,9 +211,6 @@ impl Git {
         })
     }
 
-    /// A `git` for tests: `parent` stands in for the inherited environment and `ssh` for the
-    /// `ssh` found on its `PATH`; `allow_file` admits `file://` fixtures. Only test builds have
-    /// it, so no production configuration can allow the `file` protocol.
     #[cfg(test)]
     pub(crate) fn for_tests(
         parent: Vec<(std::ffi::OsString, std::ffi::OsString)>,
@@ -269,7 +236,6 @@ impl Git {
         }
     }
 
-    /// This `git` with its fetch timeout cut to `timeout` when that is shorter.
     #[must_use]
     pub fn with_fetch_timeout_at_most(&self, timeout: Duration) -> Self {
         let mut limits = self.limits;
@@ -280,7 +246,6 @@ impl Git {
         }
     }
 
-    /// This `git` admitting plain `http`, for a local test server.
     #[cfg(test)]
     pub(crate) fn allowing_http(&self) -> Self {
         Self {
@@ -289,12 +254,6 @@ impl Git {
         }
     }
 
-    /// Fetches `reference` of `remote` into the cache and reads its folder `path`. `remote` is
-    /// a validated source URL (tests pass a `file://` fixture for a stored URL).
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`GitError`]; see the module documentation.
     #[cfg(test)]
     pub(crate) fn fetch(
         &self,
@@ -335,11 +294,6 @@ impl Git {
     /// Reads a pinned commit's folder, fetching the commit only when the cache lacks it, and
     /// refuses files that do not reproduce the pin's `upstream_digest`. The cache is never
     /// trusted: the digest is recomputed from the bytes read. `remote` as in [`Self::fetch`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitError::DigestMismatch`] when the files differ from the pin, or another
-    /// [`GitError`].
     pub(crate) fn read_pinned(
         &self,
         cache: &GitCache,
@@ -386,10 +340,6 @@ impl Git {
     ///
     /// A damaged cache is not healed here: healing removes the cached repository, and with no
     /// fetch there would be nothing left to read.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GitError::NotCached`] when the cache lacks `commit`, or another [`GitError`].
     pub(crate) fn read_cached(
         &self,
         cache: &GitCache,
@@ -407,9 +357,6 @@ impl Git {
             .inspect_err(|error| tracing::info!(%error, "git read from the cache failed"))
     }
 
-    /// Fetches `reference` and lists the folders that hold a `SKILL.md`, anywhere in the
-    /// repository, from tree names alone: no blob is read, so a repository over the bundle limits
-    /// still lists. `remote` as in [`Self::fetch`].
     pub(crate) fn list_skill_folders(
         &self,
         cache: &GitCache,
@@ -428,7 +375,6 @@ impl Git {
             .and_then(|locked| heal_once(&locked.repository, attempt))
     }
 
-    /// The folders of `commit` holding a `SKILL.md` (any case), `""` for the root.
     fn skill_folders(
         &self,
         repository: &Path,
@@ -476,8 +422,6 @@ impl Git {
         })
     }
 
-    /// Fetches `reference` (see the module documentation) with `depth` commits of history and
-    /// returns its commit. A full commit the cache already holds is not fetched again.
     fn fetch_reference(
         &self,
         repository: &Path,
@@ -521,9 +465,6 @@ impl Git {
         }
     }
 
-    /// Fetches `source` (a full commit or a qualified ref) with `depth` commits of history into
-    /// `refs/kitling/fetch` and returns the commit it names. A stop or failure leaves the
-    /// repository as it was, minus the temporary packs and git lock files the fetch left.
     fn fetch_into(
         &self,
         repository: &Path,
@@ -587,7 +528,6 @@ impl Git {
         Err(Failure::Fetch(failure))
     }
 
-    /// Creates an empty bare repository with no template, so no sample hook is ever copied.
     fn init(&self, repository: &Path, cancel: &AtomicBool) -> Result<(), GitError> {
         let mut command = self.program.command(None);
         command
@@ -597,7 +537,6 @@ impl Git {
         read_with(&mut command, cancel, |_| Ok(()))
     }
 
-    /// The commit `refs/kitling/fetch` names (a tag is peeled to its commit).
     fn resolve(&self, repository: &Path, cancel: &AtomicBool) -> Result<CommitId, GitError> {
         let mut command = self.program.command(Some(repository));
         command
@@ -614,7 +553,6 @@ impl Git {
         })
     }
 
-    /// Whether the cache holds `commit` (as a commit).
     fn has_commit(
         &self,
         repository: &Path,
@@ -630,7 +568,6 @@ impl Git {
             .success())
     }
 
-    /// Reads the folder `path` of `commit` from the cache.
     fn read(
         &self,
         repository: &Path,
@@ -675,7 +612,6 @@ impl Git {
         })
     }
 
-    /// How long a fetch waits for another fetch of the same URL.
     fn lock_wait(&self) -> Duration {
         self.limits.fetch_timeout.saturating_mul(2) + TIMEOUT
     }
@@ -736,7 +672,6 @@ fn heal_once<T>(
     }
 }
 
-/// The guard of a local command: [`TIMEOUT`] and cancellation.
 const fn local_guard(cancel: &AtomicBool) -> Guard<'_> {
     Guard {
         timeout: TIMEOUT,

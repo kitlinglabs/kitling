@@ -14,8 +14,6 @@ fn run_id(value: &str) -> EvalRunId {
     EvalRunId::try_new(value).unwrap_or_else(|error| panic!("{error:?}: valid run id"))
 }
 
-/// Records `run` as the runtime does, all at once: begun planning its trials, each trial, then
-/// its status.
 fn record(store: &mut LibraryStore, run: &EvalRunRecord) -> Result<(), LibraryError> {
     let planned = run
         .arms
@@ -179,7 +177,6 @@ fn eval_runs_round_trip_and_keep_only_the_newest_transcripts()
     Ok(())
 }
 
-/// What `run`'s first arm stores for each of its trials.
 fn trial_write(
     run: &EvalRunRecord,
     trial: usize,
@@ -545,8 +542,6 @@ fn failed() -> TrialOutcome {
     }
 }
 
-/// One arm on `harness` whose `cases` ran their outcomes in order; transcripts are kept when
-/// `keep`.
 fn arm_record(
     arm: Arm,
     harness: HarnessId,
@@ -613,7 +608,6 @@ fn arm_record(
     }
 }
 
-/// What `arm` delivers in these tests: each Revision its own files, named by its id.
 fn delivered(arm: &Arm) -> DeliveredDigest {
     match arm {
         Arm::Revision(revision) => DeliveredDigest::try_new(revision.as_str())
@@ -641,8 +635,6 @@ fn run_of(
     }
 }
 
-/// `record` as it reads back: arms by (harness, arm), trials by (case, trial), and kept
-/// transcripts as `Kept`.
 fn as_read(record: &EvalRunRecord) -> EvalRunRecord {
     let mut read = record.clone();
     read.arms.sort_by(|a, b| {
@@ -661,7 +653,6 @@ fn as_read(record: &EvalRunRecord) -> EvalRunRecord {
     read
 }
 
-/// Two skills, several runs each with several arms on two harnesses, several cases and tries.
 fn several_runs(
     root: &Path,
 ) -> Result<(ResourceId, ResourceId, Vec<EvalRunRecord>), Box<dyn std::error::Error>> {
@@ -778,8 +769,6 @@ fn steps_are_stored_as_the_same_json() -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-/// Makes each of `members` follow one git source at `baseline`, with its updates paused for the
-/// reason given and an update held at the digest given.
 fn follow_source(
     store: &LibraryStore,
     baseline: &str,
@@ -1169,8 +1158,6 @@ fn an_unreadable_stored_step_fails_the_read() -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-/// An attempt is not a version of the skill until it is published: the Evals page's versions
-/// skip it, and number the published ones without gaps.
 #[test]
 fn eval_versions_skip_unpublished_attempts() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -1313,8 +1300,6 @@ fn agent_eval_spend_refuses_a_bad_day_or_a_caller_that_is_not_an_agent()
     Ok(())
 }
 
-/// Trial stats sum each skill's measured trials per (harness, model, kind), leaving out
-/// infrastructure failures, with tokens summed over the trials that reported any.
 #[test]
 fn trial_stats_sum_measured_trials_per_skill_harness_model_and_kind()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1393,8 +1378,6 @@ fn trial_stats_sum_measured_trials_per_skill_harness_model_and_kind()
     Ok(())
 }
 
-/// What a plan reuses: one skill's newest trial per (delivered files, harness, case, trial
-/// number), whichever version's arm recorded it, and nothing of another skill.
 #[test]
 fn stored_results_hold_the_newest_trial_of_each_cell_by_what_was_delivered()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1461,8 +1444,6 @@ fn stored_results_hold_the_newest_trial_of_each_cell_by_what_was_delivered()
     Ok(())
 }
 
-/// Recent loads count each Resource's activity in the 7 and the 30 days up to `now_ms`, both
-/// ends included, and leave out a Resource with no load in the 30 days.
 #[test]
 fn recent_loads_count_each_resources_loads_this_week_and_this_month()
 -> Result<(), Box<dyn std::error::Error>> {

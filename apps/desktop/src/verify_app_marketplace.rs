@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 
 const TEAM_PLUGINS: &str = "team-plugins";
 
-/// Sets up `seed` for the Library at `library`, with clones under `home`.
 pub(super) fn seed(
     seed: MarketplaceSeed,
     library: &Path,
@@ -95,7 +94,6 @@ pub(super) fn seed(
     Ok(())
 }
 
-/// The Library at `library` as a runtime, its harnesses under `home`.
 fn open(library: &Path, home: &Path) -> Result<LibraryRuntime, HookError> {
     let host = runtime::harness_host::HarnessHost::at_home(
         home,
@@ -108,7 +106,6 @@ fn open(library: &Path, home: &Path) -> Result<LibraryRuntime, HookError> {
     })?)
 }
 
-/// The fixture's Resource named `name`.
 fn skill(library: &Path, name: &str) -> Result<ResourceId, HookError> {
     Ok(storage::library_store::LibraryStore::open(library)?
         .authoritative_snapshot()?
@@ -120,7 +117,6 @@ fn skill(library: &Path, name: &str) -> Result<ResourceId, HookError> {
         .clone())
 }
 
-/// A new git repository `name` in `folder`.
 fn clone(folder: &Path, name: &str) -> Result<PathBuf, HookError> {
     let clone = folder.join(name);
     std::fs::create_dir_all(&clone)?;
@@ -128,7 +124,6 @@ fn clone(folder: &Path, name: &str) -> Result<PathBuf, HookError> {
     Ok(clone)
 }
 
-/// Runs `git` in `folder` with a fixed author and no hooks or signing.
 fn git(folder: &Path, args: &[&str]) -> Result<(), HookError> {
     let status = std::process::Command::new("git")
         .args([
@@ -154,8 +149,6 @@ fn git(folder: &Path, args: &[&str]) -> Result<(), HookError> {
     }
 }
 
-/// Records that `skill` was published to `clone` `age` steps before now, so the Share sheet
-/// offers it, whatever the folder holds.
 fn known(library: &Path, skill: &ResourceId, clone: &Path, age: usize) -> Result<(), HookError> {
     let store = storage::library_store::LibraryStore::open(library)?;
     let head = store
@@ -179,7 +172,6 @@ fn known(library: &Path, skill: &ResourceId, clone: &Path, age: usize) -> Result
     Ok(())
 }
 
-/// Saves a newer version of `skill`, so its publication has an older one.
 fn edit(runtime: &LibraryRuntime, library: &Path, skill: &ResourceId) -> Result<(), HookError> {
     let store = storage::library_store::LibraryStore::open(library)?;
     let resource = store
@@ -216,8 +208,6 @@ fn edit(runtime: &LibraryRuntime, library: &Path, skill: &ResourceId) -> Result<
 const SHIP_IT: &str =
     "---\nname: ship-it\ndescription: Checks a branch is ready to merge.\n---\n# Ship it\n";
 
-/// Follows `acme/team-plugins` (installing Ship It from a snapshot, with nothing fetched), then
-/// records a check that found two skills there the Library does not follow yet.
 fn new_skills(runtime: &LibraryRuntime) -> Result<(), HookError> {
     use domain::upstream::{
         CommitId, GitReference, SourceUrl, UpstreamFile, UpstreamPath, UpstreamSnapshot,

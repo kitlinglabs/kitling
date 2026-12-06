@@ -12,8 +12,6 @@ use gpui_component::{
 
 use crate::tokens;
 
-/// The loading surface of a route: an outlined `GroupBox` inside one named status, with a
-/// spinner and the message.
 pub fn loading_panel(
     id: impl Into<ElementId>,
     message: impl Into<SharedString>,
@@ -30,8 +28,6 @@ pub fn loading_panel(
         .child(loading_group(message, cx))
 }
 
-/// `spinner` inside an observed `Role::ProgressIndicator` named `label`, for work in flight
-/// whose words are not shown beside it. The non-growing row is exactly the spinner's size.
 pub fn busy_indicator(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

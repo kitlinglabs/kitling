@@ -14,8 +14,6 @@ fn notice_count(cx: &mut VisualTestContext) -> usize {
     cx.update(|window, cx| window.notifications(cx).len())
 }
 
-/// Moves the selection to `other` and straight back to `resource_id`, whose cached detail opens
-/// a new edit session, all before anything in flight answers.
 fn leave_and_return(
     view: &Entity<KitlingDesktop>,
     resource_id: &ResourceId,
@@ -31,8 +29,6 @@ fn leave_and_return(
     });
 }
 
-/// A rename waits for the person to confirm it. Nothing is submitted meanwhile, so the edit is
-/// not saving and closing or quitting does not wait on the prompt.
 #[gpui::test]
 fn a_rename_waiting_on_the_person_is_not_saving(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -59,7 +55,6 @@ fn a_rename_waiting_on_the_person_is_not_saving(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A save of a Resource the inspector moved away from fails: the person is still told.
 #[gpui::test]
 fn a_failed_save_after_moving_on_raises_a_notice(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -90,8 +85,6 @@ fn a_failed_save_after_moving_on_raises_a_notice(cx: &mut gpui::TestAppContext) 
     })());
 }
 
-/// Text typed less than a debounce before moving on is written as the recovery draft, so a save
-/// that then fails loses nothing.
 #[gpui::test]
 fn moving_on_writes_the_recovery_draft_of_unsaved_text(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -117,8 +110,6 @@ fn moving_on_writes_the_recovery_draft_of_unsaved_text(cx: &mut gpui::TestAppCon
     })());
 }
 
-/// Leaving and reselecting the Resource while its save is in flight opens a new edit session.
-/// The old save still commits, and the recovery draft it was saving is still deleted.
 #[gpui::test]
 fn a_save_answered_after_reselecting_clears_its_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -147,8 +138,6 @@ fn a_save_answered_after_reselecting_clears_its_draft(cx: &mut gpui::TestAppCont
     })());
 }
 
-/// Moving on while a rename waits for the person: the answer still applies to the edit it asked
-/// about, so Rename saves it, and the next edit of the Resource saves too.
 #[gpui::test]
 fn a_rename_confirmed_after_moving_on_is_saved(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -188,8 +177,6 @@ fn a_rename_confirmed_after_moving_on_is_saved(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// Text typed while a save is in flight, then moving on: the queued edit saves once the first
-/// save commits, as it would have without moving on, and its draft is not deleted early.
 #[gpui::test]
 fn an_edit_typed_during_a_save_is_saved_after_moving_on(cx: &mut gpui::TestAppContext) {
     check((|| {

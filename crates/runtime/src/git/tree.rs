@@ -13,7 +13,6 @@ use harnesses::bundle_entries::{
 
 use super::{GitError, Limit};
 
-/// One blob to read: its bundle-relative path, object id, size, and mode.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct TreeFile {
     pub(super) path: String,
@@ -22,19 +21,12 @@ pub(super) struct TreeFile {
     pub(super) executable: bool,
 }
 
-/// The files of a tree under the source path, and what was left out.
 #[derive(Debug, Default)]
 pub(super) struct Tree {
     pub(super) files: Vec<TreeFile>,
     pub(super) skipped: Vec<SkippedEntry>,
 }
 
-/// Reads `ls-tree -r -t -l -z` output of the tree at `prefix` (the whole tree for `None`).
-///
-/// Every entry passes [`EntryChecks`] before the next is read; the read stops at the first
-/// refusal, at `max_entries` entries of any kind, or when a file is larger than the bundle's
-/// file limit. Symlinks (120000) and gitlinks (160000) are skipped and reported, as are
-/// version-control folders and everything inside them.
 pub(super) fn read_tree(
     stream: impl BufRead,
     prefix: Option<&str>,
@@ -141,8 +133,6 @@ pub(super) fn read_tree(
     })
 }
 
-/// What a tree mode is. Gitlinks (160000) and any mode git does not write for a regular file
-/// are special entries, skipped and reported.
 const fn entry_kind(mode: &[u8], size: u64) -> EntryKind {
     match mode {
         b"100644" => EntryKind::File {
@@ -159,7 +149,6 @@ const fn entry_kind(mode: &[u8], size: u64) -> EntryKind {
     }
 }
 
-/// One `ls-tree -l -z` record: `<mode> SP <type> SP <object> SP+ <size> TAB <path>`.
 struct Record<'a> {
     mode: &'a [u8],
     object: String,
@@ -204,9 +193,6 @@ fn refusal(refused: &BundleRefusal) -> GitError {
     GitError::BundleRefused(remote_text(&refused.to_string()))
 }
 
-/// Reads every file's blob through one `cat-file --batch` process: `stdin` takes object ids,
-/// `stdout` answers `<object> blob <size>` and the bytes. A missing object, another type, or a
-/// size other than the tree listed is refused.
 pub(super) fn read_blobs(
     files: &[TreeFile],
     stdin: &mut impl Write,
@@ -253,7 +239,6 @@ mod tests {
     use super::*;
     use std::io::{BufReader, Read};
 
-    /// An endless `ls-tree` stream: the reader must stop on its own.
     struct Endless {
         index: u64,
         pending: Vec<u8>,

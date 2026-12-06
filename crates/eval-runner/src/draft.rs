@@ -1,4 +1,4 @@
-//! Drafting cases from a skill (docs/evals-plan.md, "Drafting reads SKILL.md and the invocation
+//! Drafting cases from a skill (architecture docs, "Drafting reads SKILL.md and the invocation
 //! policy").
 //!
 //! A read-only Claude Code run with no tools reads the skill's name, description, `SKILL.md`
@@ -22,17 +22,10 @@ use super::helper::{ClaudeHelper, HelperError};
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// The most of `SKILL.md`'s body the question quotes, in characters.
 const MAX_BODY_CHARS: usize = 12_000;
 
 const SCHEMA: &str = r#"{"type":"object","properties":{"should":{"type":"array","items":{"type":"string"}},"should_not":{"type":"array","items":{"type":"string"}},"tasks":{"type":"array","items":{"type":"object","properties":{"prompt":{"type":"string"},"passes_when":{"type":"string"},"fixtures":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},"checks":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["file_exists","files_match"]},"path":{"type":"string"},"pattern":{"type":"string"}},"required":["kind"]}}},"required":["prompt","passes_when","fixtures","checks"]}}},"required":["should","should_not","tasks"]}"#;
 
-/// Drafts cases for the skill `source` describes, tidied for review: should-load, then
-/// shouldn't-load, then tasks.
-///
-/// # Errors
-///
-/// Returns why nothing was drafted: the run failed or answered without the schema.
 pub fn draft_tests(
     helper: &ClaudeHelper,
     source: &DraftSource,
@@ -43,7 +36,6 @@ pub fn draft_tests(
     Ok(tidy_drafts(source, drafted(&answer)))
 }
 
-/// What Claude Code is asked.
 #[must_use]
 fn question(source: &DraftSource) -> String {
     let body: String = source.body.trim().chars().take(MAX_BODY_CHARS).collect();
@@ -87,8 +79,6 @@ fn question(source: &DraftSource) -> String {
     )
 }
 
-/// The cases in a structured answer, untidied: a fixture with an unsafe path and a check
-/// that isn't one (no path, an invalid pattern) are dropped.
 #[must_use]
 fn drafted(answer: &Value) -> Vec<DraftCase> {
     let array = |value: &Value, key: &str| -> Vec<Value> {

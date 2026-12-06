@@ -11,11 +11,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-/// The reason a Target is lossy when capability fields were left out of its delivery.
 pub const WITHOUT_PERMISSIONS_NOTE: &str = "Without tool permissions";
 
-/// Labels a delivery whose capability fields were left out: lossy, with the reason. The one
-/// labelling every plan and preview uses.
 pub fn mark_without_permissions(
     compatibility: &mut crate::resource::Compatibility,
     note: &mut String,
@@ -24,46 +21,25 @@ pub fn mark_without_permissions(
     WITHOUT_PERMISSIONS_NOTE.clone_into(note);
 }
 
-/// What a trust flag points at.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TrustFlagKind {
-    /// A file with its executable bit set.
     Executable,
-    /// A script by name or `#!`, whatever its mode.
     Script,
-    /// Claude Code shell injection: `` !`command` `` runs when the skill loads.
     ShellInjection,
-    /// A line that downloads or decodes code and runs it: `curl … | sh`, `eval "$(…)"`,
-    /// `npx <url>`.
     FetchAndRun,
-    /// An HTML comment, which a Markdown view hides.
     HtmlComment,
-    /// Unicode tag, zero-width, or bidirectional characters.
     InvisibleCharacters,
-    /// A long base64-like run.
     EncodedText,
-    /// Something shaped like a key or token.
     LikelySecret,
-    /// A very long line.
     LongLine,
-    /// A description longer than a harness loads.
     LongDescription,
-    /// A name that looks like another Resource's name.
     LookalikeName,
-    /// A capability field: lets the agent do more without asking.
     Permission,
-    /// A link to a URL shortener, paste or file-drop site, tunnel, request catcher, raw IP
-    /// address, look-alike (punycode) domain, or a program fetched over plain `http://`.
     SuspiciousUrl,
-    /// A command that reads keys, credentials, cookies or `.env` files.
     ReadsPrivateFiles,
-    /// A command that sends a file to another host: `curl -F @`, `nc`, `scp` to a remote.
     UploadsData,
-    /// A write to a harness's settings, hooks or MCP config, a shell profile, a launch agent,
-    /// or git hooks.
     EditsAgentSettings,
-    /// Text telling the agent to hide something from the user or ignore its instructions.
     ConcealmentPhrase,
 }
 
@@ -90,7 +66,6 @@ impl TrustFlagKind {
         Self::ConcealmentPhrase,
     ];
 
-    /// Plain-language label for the flag, with no reassurance.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -115,14 +90,11 @@ impl TrustFlagKind {
     }
 }
 
-/// One trust flag on one file.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustFlag {
     pub kind: TrustFlagKind,
-    /// Bundle-relative path the flag is about.
     pub path: String,
-    /// One-based line of the first match, when the flag is about text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
     /// The capability field or lookalike name, when there is one. Untrusted text: show it
@@ -131,20 +103,14 @@ pub struct TrustFlag {
     pub detail: Option<String>,
 }
 
-/// What an approval lets a file do when it is delivered.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalKind {
-    /// Delivered executable. No longer asked about: scripts are delivered as they are. Kept so
-    /// stored `executable` approvals and declines from older databases still load; they have
-    /// no effect.
     Executable,
-    /// Delivered with its capability fields.
     Permissions,
 }
 
 impl ApprovalKind {
-    /// The stored name: `executable` or `permissions`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -153,7 +119,6 @@ impl ApprovalKind {
         }
     }
 
-    /// The kind with stored name `name`.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         match name {
@@ -164,7 +129,6 @@ impl ApprovalKind {
     }
 }
 
-/// One approved file: a bundle path at a digest, for one kind of approval.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileApproval {
@@ -173,12 +137,10 @@ pub struct FileApproval {
     pub kind: ApprovalKind,
 }
 
-/// The approvals of one Resource.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ApprovedFiles(BTreeSet<FileApproval>);
 
 impl ApprovedFiles {
-    /// Whether the file at `path` with `digest` is approved for `kind`.
     #[must_use]
     pub fn approves(&self, path: &str, digest: &str, kind: ApprovalKind) -> bool {
         self.0.contains(&FileApproval {
@@ -193,7 +155,6 @@ impl ApprovedFiles {
         self.0.is_empty()
     }
 
-    /// The approvals, in path order.
     pub fn iter(&self) -> impl Iterator<Item = &FileApproval> {
         self.0.iter()
     }
@@ -223,7 +184,6 @@ pub fn visible_text(text: &str) -> String {
         .collect()
 }
 
-/// Longest remote text kept, in characters, before [`remote_text`] cuts it.
 pub const MAX_REMOTE_TEXT_CHARS: usize = 1_024;
 
 /// Text that came over the network, made safe to log, store, show, or return to an agent.
@@ -290,7 +250,6 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
-/// Replaces the userinfo of every `scheme://userinfo@host` in `text` with `***`.
 #[must_use]
 pub fn redact_userinfo(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -334,10 +293,6 @@ pub fn is_hidden_character(character: char) -> bool {
         || (0xE0000..=0xE007F).contains(&code)
 }
 
-/// Unicode format characters (general category Cf), which change how text is laid out or
-/// joined without drawing anything: soft hyphen, Arabic letter mark, zero-width and
-/// bidirectional controls, word joiners, the byte-order mark, interlinear annotations, and
-/// the rest of the category's ranges outside the tag block.
 const fn is_format_character(code: u32) -> bool {
     matches!(
         code,
@@ -363,13 +318,11 @@ const fn is_format_character(code: u32) -> bool {
     )
 }
 
-/// Extensions of files an agent or a shell may run, whatever their mode.
 const SCRIPT_EXTENSIONS: [&str; 15] = [
     "sh", "bash", "zsh", "fish", "py", "rb", "pl", "js", "mjs", "cjs", "ts", "ps1", "php", "lua",
     "command",
 ];
 
-/// Whether `path` is a script by its mode or its name alone, so its bytes need no reading.
 #[must_use]
 pub fn script_by_name(path: &str, executable: bool) -> bool {
     executable
@@ -382,7 +335,6 @@ pub fn script_by_name(path: &str, executable: bool) -> bool {
         })
 }
 
-/// Whether a file's first bytes are a shebang (`#!`), which makes it a script in any mode.
 #[must_use]
 pub fn starts_with_shebang(prefix: &[u8]) -> bool {
     prefix.starts_with(b"#!")
@@ -392,8 +344,6 @@ pub fn starts_with_shebang(prefix: &[u8]) -> bool {
 mod tests {
     use super::*;
 
-    /// Every character that can hide or reorder text is shown as its code point, once for the
-    /// Project trust sheet and Approvals alike.
     #[test]
     fn visible_text_shows_invisible_and_format_characters() {
         for (hidden, shown) in [
@@ -414,7 +364,6 @@ mod tests {
         assert_eq!(visible_text("release-notes ✓ é"), "release-notes ✓ é");
     }
 
-    /// Remote text is redacted, made visible, and bounded by one sanitiser.
     #[test]
     fn remote_text_redacts_credentials_shows_escapes_and_bounds_length() {
         let stderr = "fatal: could not read from https://x-access-token:ghp_secret@github.com/a/b \
@@ -465,8 +414,6 @@ mod tests {
         assert!(!approved.approves("scripts/y.sh", "abc", ApprovalKind::Executable));
     }
 
-    /// `ALL` holds every variant at its declaration index. The exhaustive match stops a new
-    /// variant from compiling until it is listed.
     #[test]
     fn every_kind_is_listed() {
         for (index, kind) in TrustFlagKind::ALL.into_iter().enumerate() {

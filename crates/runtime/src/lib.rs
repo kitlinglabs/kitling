@@ -24,7 +24,7 @@
 //! - `sources`: git sources and update checks: adding a git source, checking every source for
 //!   updates, reading an update for review, and collecting the git cache.
 
-pub mod agent_runs;
+pub(crate) mod agent_runs;
 pub mod agent_spend;
 pub mod catalog;
 pub mod custom_harness;
@@ -56,4 +56,4 @@ pub mod sources;
 #[cfg(test)]
 mod test_support;
 pub mod timing;
-pub mod upstream_access;
+pub(crate) mod upstream_access;

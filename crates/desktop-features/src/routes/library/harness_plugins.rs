@@ -27,22 +27,16 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-/// The picker's title when nothing was just added.
 pub(crate) const ADD_PLUGINS_TITLE: &str = "Add plugins to your other harnesses";
-/// What the picker says each choice leads to, when they go to different harnesses.
 const EACH_REVIEWED: &str = "Anything to decide is asked once, before any of them install.";
 const CANCEL: &str = "Cancel";
 
-/// What Kitling did with the plugins the harnesses load at user scope, and what each plugin it
-/// brought in left out, as the Library's query store last read them (`None` until the first
-/// read lands).
 #[derive(Default)]
 pub(crate) struct HarnessPlugins {
     read: Option<Arc<HarnessPluginsRead>>,
 }
 
 impl HarnessPlugins {
-    /// Shows `read`; the same read again changes nothing.
     pub(crate) fn receive(&mut self, read: Arc<HarnessPluginsRead>, cx: &mut Context<Self>) {
         if self
             .read
@@ -58,7 +52,6 @@ impl HarnessPlugins {
         self.read.as_ref().map(|read| &read.report)
     }
 
-    /// What the plugin `source_id` brought in left out, when it left something out.
     pub(crate) fn source(&self, source_id: &UpstreamSourceId) -> Option<&HarnessPluginSource> {
         self.read
             .as_ref()?
@@ -68,8 +61,6 @@ impl HarnessPlugins {
     }
 }
 
-/// What the review sheet says while the chosen plugins are read: "Reading 7 of 19 plugins…",
-/// or "Reading 1 plugin…" for one.
 pub(crate) fn reading_progress(current: usize, total: usize) -> String {
     if total == 1 {
         "Reading 1 plugin…".to_owned()
@@ -78,7 +69,6 @@ pub(crate) fn reading_progress(current: usize, total: usize) -> String {
     }
 }
 
-/// Every harness that would receive one of `offers`, in the order first named.
 fn receiving(offers: &[PluginOffer]) -> Vec<HarnessId> {
     let mut harnesses = Vec::new();
     for harness in offers
@@ -92,7 +82,6 @@ fn receiving(offers: &[PluginOffer]) -> Vec<HarnessId> {
     harnesses
 }
 
-/// A plugin the queue could not bring over, and why, in plain words.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct QueueFailure {
     pub(crate) offer: PluginOffer,
@@ -111,32 +100,22 @@ pub(crate) struct QueueAdded {
 /// How a queue of plugins ended, said once rather than once per plugin.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct QueueSummary {
-    /// How many plugins were chosen (a Try again keeps the first queue's count).
     pub(crate) total: usize,
-    /// The ones that installed, whole or in part, in the order chosen.
     pub(crate) added: Vec<QueueAdded>,
-    /// How many the person kept their own of, so nothing was added.
     pub(crate) kept: usize,
-    /// The ones that could not, in the order chosen.
     pub(crate) failed: Vec<QueueFailure>,
-    /// The person's own that Replace replaced, which Undo replace puts back: this queue's, and
-    /// when it is a Try again, the earlier queue's not undone yet.
     pub(crate) replaced: Vec<Replaced>,
 }
 
 impl QueueSummary {
-    /// How many installed, whole or in part.
     pub(crate) const fn added(&self) -> usize {
         self.added.len()
     }
 
-    /// How many installed only in part.
     fn partial(&self) -> usize {
         self.added.iter().filter(|added| !added.whole).count()
     }
 
-    /// "Added 13 of 19 (2 in part) · 2 kept yours · 4 couldn't be added", "Added 3 plugins",
-    /// or "Added 2 of 3" when the rest were closed.
     fn counts(&self) -> String {
         let added = self.added();
         let mut counts = if self.failed.is_empty() && self.kept == 0 && added == self.total {
@@ -160,8 +139,6 @@ impl QueueSummary {
         counts
     }
 
-    /// [`Self::counts`], then which of the person's own Replace replaced: "Added 3 plugins ·
-    /// study replaced".
     pub(crate) fn line(&self) -> String {
         let counts = self.counts();
         match replaced_words(&self.replaced) {
@@ -170,14 +147,10 @@ impl QueueSummary {
         }
     }
 
-    /// Whether Undo replace is offered at `undo`: Replace replaced some of the person's own,
-    /// and they are not back yet.
     pub(crate) const fn undoable(&self, undo: UndoReplace) -> bool {
         !self.replaced.is_empty() && undo.pending()
     }
 
-    /// Each plugin that came over: "deslop: Added", or "release-tools: Added in part" when
-    /// some of it could not come over.
     pub(crate) fn added_lines(&self) -> Vec<String> {
         self.added
             .iter()
@@ -188,7 +161,6 @@ impl QueueSummary {
             .collect()
     }
 
-    /// Each failure: "release-tools: Couldn't install. Nothing changed."
     pub(crate) fn failure_lines(&self) -> Vec<String> {
         self.failed
             .iter()
@@ -196,7 +168,6 @@ impl QueueSummary {
             .collect()
     }
 
-    /// The plugins Try again brings over: only the ones that failed.
     pub(crate) fn failed_offers(&self) -> Vec<PluginOffer> {
         self.failed
             .iter()
@@ -204,13 +175,11 @@ impl QueueSummary {
             .collect()
     }
 
-    /// Try again's accessible name: "Try the 7 that couldn't be added again".
     pub(crate) fn retry_label(&self) -> String {
         format!("Try the {} that couldn't be added again", self.failed.len())
     }
 }
 
-/// "Add 3 plugins", or "Add 1 plugin".
 fn add_label(count: usize) -> String {
     if count == 1 {
         "Add 1 plugin".to_owned()
@@ -219,12 +188,9 @@ fn add_label(count: usize) -> String {
     }
 }
 
-/// The picker: which of the offered plugins to bring over. All start chosen.
 pub(crate) struct PluginPicker {
     offers: Vec<PluginOffer>,
     chosen: BTreeSet<String>,
-    /// The harnesses the title names as where they go (a team's plugins go to every other
-    /// agent); none for the plain title.
     to: Vec<HarnessId>,
 }
 
@@ -234,7 +200,6 @@ impl PluginPicker {
         Self { offers, chosen, to }
     }
 
-    /// "Bring your plugins to Cursor?"; [`ADD_PLUGINS_TITLE`] when it names no harness.
     pub(crate) fn title(&self) -> String {
         if self.to.is_empty() {
             ADD_PLUGINS_TITLE.to_owned()
@@ -250,7 +215,6 @@ impl PluginPicker {
         cx.notify();
     }
 
-    /// The chosen plugins, in the order shown.
     pub(crate) fn chosen(&self) -> Vec<PluginOffer> {
         self.offers
             .iter()
@@ -259,8 +223,6 @@ impl PluginPicker {
             .collect()
     }
 
-    /// One sentence: where they go, when every plugin goes to the same harnesses, and that each
-    /// is reviewed.
     fn intro(&self) -> String {
         let receiving = receiving(&self.offers);
         if self.offers.iter().all(|offer| offer.missing == receiving) {
@@ -274,8 +236,6 @@ impl PluginPicker {
     }
 }
 
-/// The picker sheet: a sentence and a checkbox per plugin. Its [`PluginPickerFooter`] holds
-/// Cancel and Add.
 pub(crate) struct PluginPickerView {
     picker: Entity<PluginPicker>,
     focus: FocusHandle,
@@ -291,7 +251,6 @@ impl PluginPickerView {
         }
     }
 
-    /// Add: closes the picker and starts bringing the chosen plugins over.
     pub(crate) fn add(
         picker: &Entity<PluginPicker>,
         controller: &WeakEntity<LibrarySessionController>,
@@ -369,7 +328,6 @@ impl Render for PluginPickerView {
     }
 }
 
-/// The picker's footer, Cancel and Add, which stays in view while the list scrolls.
 pub(crate) struct PluginPickerFooter {
     picker: Entity<PluginPicker>,
     controller: WeakEntity<LibrarySessionController>,
@@ -425,13 +383,9 @@ impl Render for PluginPickerFooter {
     }
 }
 
-/// Close and Try again on the queue's summary sheet.
 const CLOSE: &str = "Close";
 const TRY_AGAIN: &str = "Try again";
 
-/// The one sheet a queue started outside Setup ends with when some plugins couldn't come
-/// over: what moved of what was chosen, each failure with its reason, then each plugin that
-/// came over. Its [`QueueSummaryFooter`] holds Close and Try again.
 pub(crate) struct QueueSummaryView {
     summary: QueueSummary,
     focus: FocusHandle,
@@ -490,8 +444,6 @@ impl Render for QueueSummaryView {
     }
 }
 
-/// The summary sheet's footer: Close, Undo replace while Replace replaced some of the person's
-/// own, and Try again for only the plugins that failed.
 pub(crate) struct QueueSummaryFooter {
     summary: QueueSummary,
     controller: WeakEntity<LibrarySessionController>,
@@ -510,8 +462,6 @@ impl QueueSummaryFooter {
         }
     }
 
-    /// Undo replace: the person's own that the queue replaced go back (their updates paused).
-    /// The footer says so; one that could not is said in a notification and offered again.
     fn undo_replace(
         footer: &WeakEntity<Self>,
         controller: &WeakEntity<LibrarySessionController>,
@@ -624,7 +574,6 @@ mod tests {
         }
     }
 
-    /// Everything starts chosen; the title names where they go.
     #[gpui::test]
     fn the_picker_starts_with_everything_chosen(cx: &mut gpui::TestAppContext) {
         let picker = cx.new(|_| {
@@ -657,7 +606,6 @@ mod tests {
         }
     }
 
-    /// `count` plugins that came over whole.
     fn added(count: usize) -> Vec<QueueAdded> {
         (0..count)
             .map(|index| QueueAdded {
@@ -667,8 +615,6 @@ mod tests {
             .collect()
     }
 
-    /// A queue's one summary counts what came over of what was chosen and how many couldn't,
-    /// and says each failure with its reason; Try again brings over only the failed ones.
     #[test]
     fn the_queue_summary_counts_and_names_each_failure() {
         let summary = QueueSummary {
@@ -716,8 +662,6 @@ mod tests {
         assert_eq!(closed.line(), "Added 2 of 3");
     }
 
-    /// The summary counts the plugins the person kept their own of and those that came over
-    /// only in part, and its details list every plugin that came over.
     #[test]
     fn counts_say_kept_and_partial_installs() {
         let mut came_over = added(13);
@@ -750,8 +694,6 @@ mod tests {
         }
     }
 
-    /// A summary names the person's own Replace replaced; Undo replace is offered until they
-    /// are back.
     #[test]
     fn the_queue_summary_says_what_replace_replaced() {
         let summary = QueueSummary {

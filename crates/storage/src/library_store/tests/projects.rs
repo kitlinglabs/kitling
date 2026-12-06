@@ -24,9 +24,6 @@ fn count(store: &LibraryStore, sql: &str) -> rusqlite::Result<i64> {
     store.connection.query_row(sql, [], |row| row.get(0))
 }
 
-/// One snapshot publication that leaves a Project out removes, in its own transaction, the
-/// Project's memberships, trust, reviewed files and delivery choices, and clears it from its
-/// Contexts, which stay.
 #[test]
 fn removing_a_project_takes_its_machine_records_with_it() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -77,7 +74,6 @@ fn removing_a_project_takes_its_machine_records_with_it() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// Publishing a changed Project updates its row in place, so nothing cascades from it.
 #[test]
 fn upserting_a_project_keeps_its_trust() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -107,8 +103,6 @@ fn upserting_a_project_keeps_its_trust() -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-/// Removing a Project in the middle of the catalogue keeps the others' order, and a Project
-/// added later goes after all of them.
 #[test]
 fn catalogue_order_survives_a_removal_in_the_middle() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -130,7 +124,6 @@ fn catalogue_order_survives_a_removal_in_the_middle() -> Result<(), Box<dyn std:
     Ok(())
 }
 
-/// Deleting a Resource deletes its memberships, so no Project lists it any more.
 #[test]
 fn deleting_a_resource_removes_it_from_its_projects() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
@@ -158,7 +151,6 @@ fn deleting_a_resource_removes_it_from_its_projects() -> Result<(), Box<dyn std:
     Ok(())
 }
 
-/// A delivery choice names its Project exactly when its Target is a Project Target.
 #[test]
 fn a_delivery_choice_names_the_project_of_its_target() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;

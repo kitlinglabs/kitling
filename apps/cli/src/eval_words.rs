@@ -14,7 +14,6 @@ use engine::eval_summary::{MeasureSummary, Rating, SummaryStatus};
 /// Said instead of the band when the skill makes results worse.
 const MAKES_RESULTS_WORSE: &str = "Makes results worse";
 
-/// The summary's status, naming the baseline as `baseline`.
 pub fn status(status: SummaryStatus, baseline: &str) -> String {
     match status {
         SummaryStatus::CouldNotFinish => "Couldn't finish".to_owned(),
@@ -31,7 +30,6 @@ pub fn status(status: SummaryStatus, baseline: &str) -> String {
     }
 }
 
-/// The band's word, or that the skill makes results worse, which overrides it.
 pub const fn rating(rating: Rating) -> &'static str {
     match rating {
         Rating::MakesResultsWorse => MAKES_RESULTS_WORSE,
@@ -42,7 +40,6 @@ pub const fn rating(rating: Rating) -> &'static str {
     }
 }
 
-/// "2.4× with the skill", "New ability" or "Makes results worse".
 pub fn uplift(uplift: Uplift) -> String {
     if uplift.makes_worse() {
         return MAKES_RESULTS_WORSE.to_owned();
@@ -53,7 +50,6 @@ pub fn uplift(uplift: Uplift) -> String {
     )
 }
 
-/// Security in a word. Never "Safe".
 pub const fn security(level: SecurityLevel) -> &'static str {
     match level {
         SecurityLevel::None => "No flags",
@@ -63,17 +59,14 @@ pub const fn security(level: SecurityLevel) -> &'static str {
     }
 }
 
-/// "21–94%".
 pub fn interval(interval: Interval) -> String {
     format!("{}–{}%", interval.low_pct(), interval.high_pct())
 }
 
-/// "2 of 3".
 pub fn counts(counts: CaseCounts) -> String {
     format!("{} of {}", counts.passes(), counts.tries())
 }
 
-/// pass^k: "passed every time" or "failed 1 of 8".
 pub fn pass_k(counts: CaseCounts) -> String {
     if counts.passed_every_time() {
         "passed every time".to_owned()
@@ -82,7 +75,6 @@ pub fn pass_k(counts: CaseCounts) -> String {
     }
 }
 
-/// How a compared case changed; `None` when it wasn't compared.
 pub const fn change(change: CaseChange) -> Option<&'static str> {
     match change {
         CaseChange::Regressed => Some("regressed"),
@@ -94,7 +86,6 @@ pub const fn change(change: CaseChange) -> Option<&'static str> {
     }
 }
 
-/// A measure's name: "Triggers" or "Task".
 pub const fn measure(measure: Measure) -> &'static str {
     match measure {
         Measure::Triggers => "Triggers",
@@ -102,7 +93,6 @@ pub const fn measure(measure: Measure) -> &'static str {
     }
 }
 
-/// How a measure moved by its test.
 pub const fn measure_change(change: MeasureChange) -> &'static str {
     match change {
         MeasureChange::Same => "same",
@@ -112,13 +102,10 @@ pub const fn measure_change(change: MeasureChange) -> &'static str {
     }
 }
 
-/// "27 of 30".
 pub fn rate(rate: PassRate) -> String {
     format!("{} of {}", rate.passes(), rate.tries())
 }
 
-/// One measure: "Triggers 27 of 30 (90%)", then against the baseline when compared: ", was 28
-/// of 30, worse".
 pub fn measure_line(summary: &MeasureSummary) -> String {
     let mut line = format!(
         "{} {} ({}%)",
@@ -132,7 +119,6 @@ pub fn measure_line(summary: &MeasureSummary) -> String {
     line
 }
 
-/// What the score is built from, when only one kind of case was graded.
 pub const fn score_from(from: ScoreFrom) -> Option<&'static str> {
     match from {
         ScoreFrom::Both => None,
@@ -141,7 +127,6 @@ pub const fn score_from(from: ScoreFrom) -> Option<&'static str> {
     }
 }
 
-/// A Quality check in plain words.
 pub fn check_label(check: QualityCheck) -> String {
     match check {
         QualityCheck::NameFormat => "Name is lowercase words joined by hyphens".to_owned(),
@@ -157,7 +142,6 @@ pub fn check_label(check: QualityCheck) -> String {
     }
 }
 
-/// How to fix a failed Quality check.
 pub const fn check_fix_hint(check: QualityCheck) -> &'static str {
     match check {
         QualityCheck::NameFormat => "Rename it like `write-haiku`.",

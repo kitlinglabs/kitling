@@ -15,19 +15,13 @@ use engine::errors::FailureClass;
 use engine::ids::LibraryId;
 use gpui::{App, AppContext as _, Task};
 
-/// Where the decision an approval link names is made.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ApprovalPlace {
-    /// The Resource's details: its banner (tools an agent asked for) or its header's menu
-    /// (whether the model may use it on its own).
     Resource(ResourceId),
-    /// Settings › Agent access, which holds the eval budget.
     AgentSettings,
-    /// Nothing waits: the link names nothing, or the user already decided.
     NothingWaiting,
 }
 
-/// The Resource whose banner asks about the permissions request `request_id`, while it waits.
 #[must_use]
 pub fn permissions_place(request_id: &str, requests: &[ContentProposal]) -> ApprovalPlace {
     requests
@@ -40,8 +34,6 @@ pub fn permissions_place(request_id: &str, requests: &[ContentProposal]) -> Appr
         .map_or(ApprovalPlace::NothingWaiting, ApprovalPlace::Resource)
 }
 
-/// The skill `resource_id` while the model may not use it on its own; `policy` is `None` when
-/// the Library no longer holds it.
 #[must_use]
 pub fn model_invocation_place(
     resource_id: &ResourceId,
@@ -56,12 +48,6 @@ pub fn model_invocation_place(
 }
 
 impl SupervisorHandle {
-    /// Reads where `link`'s decision is made in `library` now.
-    ///
-    /// # Errors
-    ///
-    /// Fails when `library` is not registered or a read failed for another reason than the
-    /// link naming nothing.
     pub fn resolve_approval_link(
         &self,
         library: &LibraryId,

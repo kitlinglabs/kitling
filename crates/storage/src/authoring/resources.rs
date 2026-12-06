@@ -59,11 +59,6 @@ where
         self
     }
 
-    /// Creates a portable canonical resource and persists library state atomically.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed validation, conflict, lock, recovery, or persistence error.
     pub fn create_resource(
         &self,
         data_root: &Path,
@@ -79,12 +74,6 @@ where
         )
     }
 
-    /// Creates a portable canonical Resource, in a Project when `project_id` names one, whose
-    /// first revision records `revision_origin` (who wrote it).
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed validation, not-found, conflict, lock, recovery, or persistence error.
     pub fn create_resource_as(
         &self,
         data_root: &Path,
@@ -106,10 +95,6 @@ where
     /// replays its create, and a new key is recorded in the create's own publication
     /// transaction, so a committed create always has its key and a retry never creates twice.
     /// `request_digest` identifies the request, for the caller to compare on a replay.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed validation, not-found, conflict, lock, recovery, or persistence error.
     pub fn create_resource_idempotent(
         &self,
         data_root: &Path,
@@ -130,10 +115,6 @@ where
         )
     }
 
-    /// Creates across-project instructions for one Harness through the canonical transaction.
-    ///
-    /// # Errors
-    /// Returns validation, conflict, recovery, or persistence errors without replacing native files.
     pub fn create_harness_instruction(
         &self,
         rules: &dyn engine::ports::DeliveryRules,
@@ -166,11 +147,6 @@ where
     /// Updates a resource only when its immutable head still matches `precondition`.
     ///
     /// The precondition is required: a blind overwrite of a Resource is not representable.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AuthoringError::Conflict`] when the precondition is stale, or another typed
-    /// authoring failure when validation or persistence cannot complete safely.
     pub fn update_resource(
         &self,
         data_root: &Path,
@@ -186,11 +162,6 @@ where
         )
     }
 
-    /// [`Self::update_resource`], recording `revision_origin` (who wrote it) on the new revision.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::update_resource`].
     pub fn update_resource_as(
         &self,
         data_root: &Path,
@@ -201,13 +172,6 @@ where
         self.update_resource_replacing(data_root, input, precondition, None, revision_origin)
     }
 
-    /// [`Self::update_resource`], where the new name may be the name of `replacing`, a
-    /// Resource the same operation deletes next (Use theirs on a name clash). Until then the
-    /// two share the name.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::update_resource`].
     pub(crate) fn update_resource_replacing(
         &self,
         data_root: &Path,
@@ -257,11 +221,6 @@ where
     /// `evals/`), as one new revision on top of `expected_head` recorded with `origin` (the
     /// user's own edit, or the agent that saved it). The skill's other files stay byte for
     /// byte: tests are part of the skill, so saving them makes a new version.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for a path outside `evals/`, a conflict when the head moved,
-    /// or a persistence error.
     pub fn save_eval_suite(
         &self,
         data_root: &Path,
@@ -356,12 +315,6 @@ where
             })
     }
 
-    /// Imports a bounded UTF-8 Markdown file as a portable resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed validation or persistence error when the source cannot be read safely,
-    /// or any error returned by the create workflow.
     pub fn import_resource(
         &self,
         data_root: &Path,
@@ -423,11 +376,6 @@ where
     ///
     /// Adding the same canonical folder again, including through a filesystem alias, is
     /// idempotent and returns the unchanged snapshot.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed validation, lock, recovery, or persistence error when the path is invalid
-    /// or the library cannot be updated safely.
     pub fn add_project(
         &self,
         data_root: &Path,
@@ -516,8 +464,6 @@ where
         }
     }
 
-    /// Creates a Resource; under `idempotency` (key, request digest), replays a key already
-    /// recorded and records a new one with the create.
     #[expect(
         clippy::too_many_arguments,
         reason = "the create inputs plus its optional idempotency key"
@@ -603,9 +549,7 @@ where
 /// What an idempotent create did.
 #[derive(Debug)]
 pub enum IdempotentCreate {
-    /// The Resource was created and its key recorded with it.
     Created(Box<Resource>),
-    /// The key was already recorded: the create it names, for the caller to replay.
     Replayed(CreateIdempotencyRecord),
 }
 
@@ -655,10 +599,6 @@ where
 {
     /// Test convenience: updates against whatever head is current, which production code must
     /// never do (it always carries the head observed by the caller).
-    ///
-    /// # Errors
-    ///
-    /// Fails as [`Self::update_resource`] does, except on a stale head.
     pub fn update_resource_at_current_head(
         &self,
         data_root: &Path,
@@ -710,8 +650,6 @@ pub(super) fn apply_resource_transition(
     Ok(resource_id.to_string())
 }
 
-/// Approves the saved version of `resource` for its committed sources, in the snapshot about to
-/// be published and in the Resource returned to the caller.
 pub(super) fn approve_committed_sources(snapshot: &mut LibrarySnapshot, resource: &mut Resource) {
     resource.approve_committed_sources();
     if let Some(published) = snapshot

@@ -44,7 +44,6 @@ const fn summary(found: u64, safe: u64, review: u64) -> SetupScanSummary {
     }
 }
 
-/// A scan of `count` safe-to-add agents.
 fn agents_scan(count: u64) -> DiscoveryScan {
     let mut scan = agent_scan("agent-0");
     for index in 1..count {
@@ -55,7 +54,6 @@ fn agents_scan(count: u64) -> DiscoveryScan {
     scan
 }
 
-/// Starts automatic adoption and finishes its whole first batch with `result`.
 fn adopt_first_batch(session: &mut SetupSession, result: Result<SetupAdoptionOutcome, SetupError>) {
     let batch = session
         .begin_auto_adoption()
@@ -87,8 +85,6 @@ fn candidate(session: &SetupSession, candidate_id: &str) -> DiscoveryCandidate {
         .unwrap_or_else(|| panic!("candidate {candidate_id} should remain in the setup scan"))
 }
 
-/// A source scan whose report carries diagnostics of `kinds`. The one place tests build
-/// report diagnostics.
 fn diagnostics_scan(checked: &str, kinds: &[DiscoveryDiagnosticKind]) -> DiscoveryScan {
     DiscoveryScan {
         report: DiscoveryReport {
@@ -131,8 +127,6 @@ fn skipped_items_are_a_quiet_note_not_a_refresh_failure() {
     assert!(!session.source_scan_requested());
 }
 
-/// The Harnesses page's broken-link lines come from the last scan, in every build: each folder
-/// with how many broken links it skipped.
 #[test]
 fn broken_links_are_counted_by_folder() {
     let mut session = SetupSession::restored(true, false);
@@ -169,10 +163,7 @@ fn partial_scans_update_last_checked() {
         )),
         Ok(summary(0, 0, 0)),
     );
-    assert_eq!(
-        session.source_scan_last_checked().map(String::as_str),
-        Some("partial")
-    );
+    assert_eq!(session.source_scan_last_checked(), Some("partial"));
 }
 
 #[test]
@@ -212,10 +203,7 @@ fn an_unscannable_harness_is_a_refresh_failure_and_keeps_last_checked() {
         Some(crate::library_status::LibraryDataErrorKind::Refresh),
         "a Harness that could not be scanned at all shows the refresh banner"
     );
-    assert_eq!(
-        session.source_scan_last_checked().map(String::as_str),
-        Some("first")
-    );
+    assert_eq!(session.source_scan_last_checked(), Some("first"));
     assert!(!session.source_scan_requested());
 
     session.begin_source_scan(true);
@@ -224,10 +212,7 @@ fn an_unscannable_harness_is_a_refresh_failure_and_keeps_last_checked() {
         Ok(summary(0, 0, 0)),
     );
     assert!(session.source_scan_error().is_none());
-    assert_eq!(
-        session.source_scan_last_checked().map(String::as_str),
-        Some("recovered")
-    );
+    assert_eq!(session.source_scan_last_checked(), Some("recovered"));
 }
 
 #[test]
@@ -245,10 +230,7 @@ fn failed_scans_still_report_a_refresh_failure_and_keep_last_checked() {
         ),
         Some(crate::library_status::LibraryDataErrorKind::Refresh),
     );
-    assert_eq!(
-        session.source_scan_last_checked().map(String::as_str),
-        Some("first")
-    );
+    assert_eq!(session.source_scan_last_checked(), Some("first"));
 }
 
 #[test]
@@ -343,8 +325,6 @@ fn skip_holds_against_a_batch_in_flight_and_later_scans() {
     assert!(session.begin_auto_adoption().is_some());
 }
 
-/// An answer of the batch Skip left behind does not apply to the batch a retry started over
-/// the same copies: only the current batch's answer moves Setup.
 #[test]
 fn an_old_batch_answer_does_not_settle_the_retried_batch() {
     let rejected = || {
@@ -920,8 +900,6 @@ fn the_sample_skill_is_the_first_added_skill_by_slug() {
     );
 }
 
-/// Setup keeps file bytes only for copies it may still add: those already in the Library, set
-/// aside, or just added drop theirs, and what Setup counts and shows stays the same.
 #[test]
 fn the_session_keeps_bytes_only_for_copies_it_may_still_add() {
     let mut scan = agents_scan(4);

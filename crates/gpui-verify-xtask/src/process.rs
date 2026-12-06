@@ -8,16 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How often [`wait_within`] checks whether the child has exited.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Calls `on_line` with each line `reader` yields: its raw bytes (newline included) and its text
 /// without the line ending, with any byte that is not UTF-8 replaced, so one stray byte never
 /// ends the read.
-///
-/// # Errors
-///
-/// Returns the first read error.
 pub fn for_each_line(reader: impl Read, mut on_line: impl FnMut(&[u8], &str)) -> io::Result<()> {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
@@ -32,19 +27,11 @@ pub fn for_each_line(reader: impl Read, mut on_line: impl FnMut(&[u8], &str)) ->
     }
 }
 
-/// Kills `child` and reaps it, so an abandoned child neither keeps running nor lingers. Both
-/// steps are best effort: a child that already exited refuses the kill but is still reaped.
 pub fn kill_and_reap(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
 
-/// Waits up to `budget` for `child` to exit. Past the budget the child is killed and reaped,
-/// and `None` is returned.
-///
-/// # Errors
-///
-/// Returns an error when the child's state cannot be read; the child is then killed and reaped.
 pub fn wait_within(child: &mut Child, budget: Duration) -> io::Result<Option<ExitStatus>> {
     let deadline = Instant::now() + budget;
     loop {

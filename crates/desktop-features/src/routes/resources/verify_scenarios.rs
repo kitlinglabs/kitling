@@ -9,18 +9,14 @@ use engine::commands::OperationKind;
 use gpui_verify::query::{Query, RoleName};
 use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
-/// How many Resources the fixture Library holds.
 const FIXTURE_RESOURCES: usize = 11;
 
 fn fixture() -> Seed {
     Seed::Fixture(LIBRARY_FIXTURE.to_owned())
 }
 
-/// A Resource row by its accessible name.
-/// The row holding Claude's attempts at Code Review in `Seed::AgentEvals`.
 const ATTEMPTS_ROW: &str = "Claude tried 4 versions · best: Better on evals, not published";
 
-/// Code Review's version history in `Seed::AgentEvals`, opened from its Versions fact.
 fn versions_with_attempts(state: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(
         Scenario::new(ScenarioRoute::Resources, state, Seed::AgentEvals)?
@@ -33,33 +29,26 @@ fn row(name: &str) -> Query {
     Query::role(RoleName::Listitem).named(name)
 }
 
-/// The attempt the fixture's run found better than the published version.
 const BETTER_ATTEMPT: &str = "Attempt 3 · tried just now, Better on evals, not published";
 
 fn button(name: &str) -> Query {
     Query::role(RoleName::Button).named(name)
 }
 
-/// A sidebar navigation item: the sidebar is a tree.
 fn tree_item(name: &str) -> Query {
     Query::role(RoleName::Native(gpui::Role::TreeItem)).named(name)
 }
 
-/// The sort control's name under the default order.
 const SORT_NAME: &str = "Sort by Name";
 
-/// Set up harnesses, a link to Settings' Harnesses page: the Library's while no harness gets it.
 fn set_up_harnesses() -> Query {
     Query::role(RoleName::Link).named(SET_UP_HARNESSES)
 }
 
-/// The details' own Set up harnesses, a button, shown where the Library's line is not.
 fn details_set_up_harnesses() -> Query {
     button(SET_UP_HARNESSES)
 }
 
-/// The Versions fact: one button named by its words ("2 versions · changed 1d ago"), which
-/// opens the version history.
 fn versions_fact() -> Query {
     Query {
         id: Some("resource-versions-fact".to_owned()),
@@ -67,22 +56,18 @@ fn versions_fact() -> Query {
     }
 }
 
-/// The version history's heading.
 const VERSION_HISTORY: &str = "Version history";
 
-/// A Skill's More actions → Delete, which names what it deletes and opens its sheet.
 const DELETE_SKILL: &str = "Delete skill…";
 
 fn search_box() -> Query {
     Query::role(RoleName::Textbox).named("Search resources")
 }
 
-/// The seeded Project's only skill, `deploy`, as its row in the Project's list.
 fn deploy_row() -> Query {
     row("deploy, Skill in the Library")
 }
 
-/// `deploy`'s More actions → Delete in a frame seeded with `seed`, its plan read.
 fn delete_sheet(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
         .act(Act::Click(deploy_row()))
@@ -93,7 +78,6 @@ fn delete_sheet(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> 
         .act(Act::WaitMs(500)))
 }
 
-/// The Resources route's scenarios.
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok([
         browsing()?,
@@ -120,9 +104,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     .concat())
 }
 
-/// Add from Git (File › Add from Git, ⌥⌘I) takes GitHub's short form (L12): `owner/repo@skill`
-/// resolves as it is typed, and a text that is no form Kitling reads is refused with every
-/// form named. Nothing is fetched: the verify app has no `git`.
 fn add_from_git() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::library::add_from_git::{CONTINUE, NOT_A_LINK, URL_LABEL};
     let typed = |state: &str, text: &str| -> Result<Scenario, InvalidScenarioId> {
@@ -151,8 +132,6 @@ fn add_from_git() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// After an unclean exit a toast floats bottom-right, offering to report it (L10); the first
-/// window after an update shows What's new (L11).
 fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::settings::help_presenters::{
         QUIT_UNEXPECTEDLY, REPORT_A_PROBLEM, REPORT_PROBLEM, UNEXPECTED_QUIT, whats_new_title,
@@ -211,7 +190,6 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// A frame seeded with an edit to a copy Kitling delivered (L6), Code Review's details open.
 fn harness_edit(
     state: &str,
     seed: crate::verify::scenario::HarnessEditSeed,
@@ -225,10 +203,6 @@ fn harness_edit(
     )
 }
 
-/// Edited in a harness (L6): an edit taken in reads as a plain fact on its row; residual
-/// unreadable edits show "Not synced: …" with Show in Finder on Resource details without a
-/// "Needs you" row lead; synced copies leave a quiet note under Versions and arm the one-time
-/// Library sync notice (D1/D11).
 fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::resources::resource_presenters::{KEEP_THEIRS, SHOW_COPY_IN_FINDER};
     use crate::verify::scenario::HarnessEditSeed;
@@ -289,13 +263,8 @@ fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// A word only the seeded Release notes' description holds, so a search lists it alone, apart
-/// from the fixture's own Release Notes. Rows sharing a name are told apart by their random
-/// id, so the one row the search leaves is clicked by its role.
 const SEEDED_RELEASE_NOTES: &str = "Writes";
 
-/// Release notes, installed from Kitling's catalog, with its update applied or waiting as
-/// `seed` says, its details opened by searching for the word only its description holds.
 fn release_notes_details(
     state: &str,
     seed: crate::verify::scenario::SourceUpdateSeed,
@@ -310,7 +279,6 @@ fn release_notes_details(
     )
 }
 
-/// Release notes with its update applied, then Version history on the version the update made.
 fn release_notes_update(
     state: &str,
     seed: crate::verify::scenario::SourceUpdateSeed,
@@ -323,8 +291,6 @@ fn release_notes_update(
         .act(Act::WaitMs(500)))
 }
 
-/// What an update changed (L5): Version history on the version the update made, and the
-/// banner's See changes on a waiting update, on what it would change.
 fn update_changes() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::verify::scenario::SourceUpdateSeed;
     let file = |name: &str| Query::role(RoleName::Listitem).named(name);
@@ -365,7 +331,6 @@ fn update_changes() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// The details' card while a skill's update waits on its eval check (docs/evals-plan.md, E12).
 fn update_check() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let card = |name: &str| Query {
         id: Some("resource-update-check-banner".to_owned()),
@@ -420,7 +385,6 @@ fn update_check() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// Select on the toolbar, then Code Review's row and SQL Review's checkbox.
 fn selecting_two(state: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Resources, state, fixture())?
         .act(Act::Click(button("Select")))
@@ -430,7 +394,6 @@ fn selecting_two(state: &str) -> Result<Scenario, InvalidScenarioId> {
         )))
 }
 
-/// Selecting several Resources (docs/library-clarity-plan.md, Phase 5).
 fn select_many() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // The selection bar replaces the toolbar: the count and Select all on the left, the
@@ -464,7 +427,6 @@ fn select_many() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// The Off line of the details, named by its words.
 fn off_line(text: &str) -> Query {
     Query {
         id: Some("resource-off".to_owned()),
@@ -472,7 +434,6 @@ fn off_line(text: &str) -> Query {
     }
 }
 
-/// Code Review's More actions → Turn off in a frame seeded with `seed`, once it took.
 fn turned_off(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
     use crate::routes::resources::resource_presenters::TURN_OFF;
     Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
@@ -483,8 +444,6 @@ fn turned_off(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
         .act(Act::WaitMs(1_500)))
 }
 
-/// Turn off (docs/library-control-plan.md, Phase 2): a Skill, Agent or Command stays in the
-/// Library and no harness loads it.
 fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::resources::resource_presenters::{TURN_OFF, TURN_ON};
     Ok(vec![
@@ -548,9 +507,6 @@ fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// A change shows its result from the click (docs/resource-changes-plan.md, Phase 3). With its
-/// write held, Turn off marks its rows Off and a Delete takes its rows from the list; a change
-/// the Library refuses shows its rows as they are again, with one notice.
 fn pending_changes() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let write = |answer| ReadFault::new(OperationKind::Mutate, answer);
     let delete_now = Query {
@@ -602,13 +558,10 @@ fn pending_changes() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// The sidebar's item for a tag, by its accessible name ("review, 2 resources").
 fn sidebar_tag(name: &str) -> Query {
     tree_item(name)
 }
 
-/// The review tag's page, opened from Code Review's details (the compact window hides the
-/// sidebar), in a frame seeded with `seed`.
 fn review_page(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
         .act(Act::Click(row("Code Review, Skill in the Library")))
@@ -616,8 +569,6 @@ fn review_page(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
         .act(Act::WaitMs(1_000)))
 }
 
-/// Tags (docs/library-control-plan.md, Phase 3): chips in the details, Filters › Tag, tagging
-/// the selection, and a tag's page with its Turn off, Rename tag and Remove tag.
 fn tags() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::library::tag_presenters::{RENAME, RENAME_TAG, TAG_MORE_ACTIONS};
     let heading = |name: &str| Query::role(RoleName::Heading).named(name);
@@ -714,15 +665,12 @@ fn tags() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// Select on the toolbar, then Code Review's row, and SQL Review's and the Project Conventions
-/// Instruction's checkboxes.
 fn selecting_with_instruction(state: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(selecting_two(state)?.act(Act::Click(
         Query::role(RoleName::Checkbox).named("Select Project Conventions"),
     )))
 }
 
-/// A Skill's More actions → Share on `row` in a frame seeded with `seed`.
 fn share_menu(state: &str, seed: Seed, skill: &str) -> Result<Scenario, InvalidScenarioId> {
     use crate::routes::library::share_sheet::SHARE;
     Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
@@ -731,7 +679,6 @@ fn share_menu(state: &str, seed: Seed, skill: &str) -> Result<Scenario, InvalidS
         .act(Act::Click(Query::role(RoleName::Menuitem).named(SHARE))))
 }
 
-/// [`share_menu`] on Code Review, then Add to a marketplace.
 fn marketplace_sheet(
     state: &str,
     seed: crate::verify::scenario::MarketplaceSeed,
@@ -741,8 +688,6 @@ fn marketplace_sheet(
         .act(Act::Click(button(ADD_TO_A_MARKETPLACE))))
 }
 
-/// The Share sheet's `index`th marketplace row, by its id: its name holds its folder, which
-/// differs outside the verify sandbox.
 fn marketplace_row(index: usize) -> Query {
     Query {
         id: Some(format!("share-marketplace-{index}")),
@@ -750,7 +695,6 @@ fn marketplace_row(index: usize) -> Query {
     }
 }
 
-/// Code Review's details in a frame where it was added to team-plugins, in `seed`'s state.
 fn published(
     state: &str,
     seed: crate::verify::scenario::MarketplaceSeed,
@@ -761,9 +705,6 @@ fn published(
     )
 }
 
-/// Share (docs/marketplace-publishing-plan.md, Desktop): the sheet's two ways to share, the
-/// marketplace sheet in each state a folder can be in, Done, an error, the Marketplace row in
-/// each publication state, the changed-there dialog, and keyboard use.
 #[allow(clippy::too_many_lines)] // One scenario per state, read top to bottom.
 fn share() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::library::share_sheet::{
@@ -939,9 +880,6 @@ fn approval_links() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// A shared skill (`.zip`) opened from Finder (Phase 4 of docs/library-clarity-plan.md): the
-/// Install sheet opens on it, names the zip, asks about a taken name, and says why it refused a
-/// zip with two skills. Opening it installs nothing.
 fn open_archive() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::library::install_sheet_presenters::{
         CLOSE, INSTALL_CONFIRM, KEEP_BOTH, REPLACE_YOURS,
@@ -992,8 +930,6 @@ fn open_archive() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// A Project's page (`Seed::Project`): its name heads the page, the list holds only what the
-/// repository adds, and the banner offers copying its files to the other agents.
 fn projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::library::project_page_header::PROJECT_REVIEW_AND_COPY;
     let heading = Query::role(RoleName::Heading).named("comfy-app");
@@ -1059,8 +995,6 @@ fn projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// A check that couldn't read Codex's folder (`Seed::HarnessUnreadable`) names it in the
-/// refresh bar and says the skills there are unchanged; the items shown stay.
 fn harness_unreadable() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         Scenario::new(
@@ -1115,7 +1049,6 @@ fn suggested_projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// The node with element id `id`.
 fn by_id(id: &str) -> Query {
     Query {
         id: Some(id.to_owned()),
@@ -1123,7 +1056,6 @@ fn by_id(id: &str) -> Query {
     }
 }
 
-/// The alert with element id `id`.
 fn alert(id: &str) -> Query {
     Query {
         id: Some(id.to_owned()),
@@ -1213,7 +1145,6 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// Scenarios of the list: empty, populated, searched, selected, and its menus.
 #[allow(clippy::too_many_lines)] // One flat list of scenarios.
 fn browsing() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
@@ -1426,7 +1357,6 @@ fn tab_out() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// Scenarios of a selected Resource's details, the other views, and a long Library.
 #[allow(clippy::too_many_lines)] // One flat list of scenarios.
 fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
@@ -1867,7 +1797,6 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// Scenarios of the sort control.
 fn sorting() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // A fresh Library sorts by name. A name order has no period: the button names the order

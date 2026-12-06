@@ -21,55 +21,40 @@ use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-/// The directory every release carries.
 pub const BUNDLED_DIRECTORY: &[u8] = include_bytes!("../catalog/kitling-directory.json");
 
-/// The most of a skill's instructions a detail shows. The rest is one click away on its source.
 const MAX_INSTRUCTIONS_BYTES: u64 = 32 * 1024;
 
-/// One small file: a short total timeout, and room to notice there is more than is shown.
 const INSTRUCTIONS_LIMITS: FetchLimits = FetchLimits {
     bytes: MAX_INSTRUCTIONS_BYTES + 1,
     body_timeout: Duration::from_secs(30),
 };
 
-/// A skill's instructions, as its author wrote them, for reading before install.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Instructions {
     /// Its Markdown, without frontmatter. Untrusted: hidden characters show as their code points.
     pub text: String,
-    /// There was more than [`MAX_INSTRUCTIONS_BYTES`].
     pub shortened: bool,
 }
 
-/// The only file format this build reads.
 const DIRECTORY_FORMAT: &str = "kitling-directory/1";
 
-/// What installing an entry does.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum EntryKind {
-    /// One skill, in its own folder of the repository.
     #[default]
     Skill,
-    /// A repository that lists plugins: installing shows them.
     Marketplace,
-    /// A repository of skills with no count per skill, or a folder holding them: installing
-    /// offers them all.
     Repository,
 }
 
 /// How the Popular tab orders the directory. The numbers are never blended into one score.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PopularSort {
-    /// By skills.sh installs, then stars. An entry with no count follows those with one.
     #[default]
     MostInstalls,
-    /// By GitHub stars, then active weeks.
     MostStars,
-    /// By active weeks, then stars.
     MostActive,
-    /// Marketplaces and repositories from a hand-kept list of makers, by stars.
     FromMakers,
 }
 
@@ -78,40 +63,29 @@ pub enum PopularSort {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectoryEntry {
     pub kind: EntryKind,
-    /// The skill's name, or the marketplace's repository.
     pub name: String,
-    /// What installing it would add: the repository, and the skill's folder in it. Add from Git
-    /// previews it like any repository.
     pub source: ProposedSource,
     pub owner: String,
     pub repository: String,
     pub description: String,
-    /// The last push.
     pub updated: Option<NaiveDate>,
     pub created: Option<NaiveDate>,
-    /// The SPDX id, else the licence's name.
     pub licence: Option<String>,
-    /// skills.sh's count, which covers only people using its CLI.
     pub installs: Option<u64>,
     pub stars: u32,
-    /// How many of the last 26 weeks had a commit, so a thousand commits in one week count once.
     pub active_weeks: u8,
-    /// For a repository, how many skills it holds.
     pub skills: Option<u32>,
     /// On the hand-kept list of makers. It says who publishes this, never that it is safe.
     pub maker: bool,
-    /// The day these numbers were read.
     pub collected: NaiveDate,
 }
 
 impl DirectoryEntry {
-    /// owner/repository.
     #[must_use]
     pub fn identity(&self) -> String {
         format!("{}/{}", self.owner, self.repository)
     }
 
-    /// owner/repository and any folder, lowercased: unique among entries.
     #[must_use]
     pub fn key(&self) -> String {
         let identity = self.identity();
@@ -150,7 +124,6 @@ struct FileEntry {
     created: Option<String>,
 }
 
-/// A `YYYY-MM-DD` date, if it is one.
 fn date(text: Option<&str>) -> Option<NaiveDate> {
     text?.parse().ok()
 }
@@ -194,7 +167,6 @@ pub fn parse_directory(bytes: &[u8]) -> Vec<Arc<DirectoryEntry>> {
         .collect()
 }
 
-/// The directory this release carries, parsed once and reused across callers.
 #[must_use]
 pub fn bundled_directory() -> Vec<Arc<DirectoryEntry>> {
     static CACHE: OnceLock<Vec<Arc<DirectoryEntry>>> = OnceLock::new();
@@ -244,33 +216,27 @@ pub fn sorted_directory(
 pub struct Bundle {
     pub owner: String,
     pub repository: String,
-    /// The repository as a whole, for Install all.
     pub source: ProposedSource,
     /// Most installed first; never empty.
     pub members: Vec<Arc<DirectoryEntry>>,
 }
 
 impl Bundle {
-    /// owner/repository.
     #[must_use]
     pub fn identity(&self) -> String {
         format!("{}/{}", self.owner, self.repository)
     }
 
-    /// Its most-installed skill, whose numbers stand for it.
     #[must_use]
     pub fn best(&self) -> &Arc<DirectoryEntry> {
         &self.members[0]
     }
 }
 
-/// One row of the Popular list: one per repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopularRow {
     Entry {
         entry: Arc<DirectoryEntry>,
-        /// Its best skill's installs, when it stands for its skills and has no count of its own:
-        /// what placed it under Most installs.
         top_installs: Option<u64>,
     },
     Bundle(Arc<Bundle>),
@@ -300,12 +266,6 @@ pub fn instructions_url(entry: &DirectoryEntry) -> Option<String> {
     ))
 }
 
-/// Reads a listed skill's instructions. Blocks on the network: call it off the foreground.
-/// `None` when [`instructions_url`] has nowhere to read them.
-///
-/// # Errors
-///
-/// Returns why the request did not answer, or could not be read.
 pub fn read_instructions(
     entry: &DirectoryEntry,
     transport: &dyn CatalogTransport,
@@ -343,7 +303,6 @@ fn parse_instructions(mut bytes: Vec<u8>) -> Instructions {
     }
 }
 
-/// What a sort orders by, with the installs that count for this row.
 fn sort_numbers(sort: PopularSort, entry: &DirectoryEntry, installs: u64) -> [Reverse<u64>; 3] {
     let stars = u64::from(entry.stars);
     let weeks = u64::from(entry.active_weeks);
@@ -425,16 +384,10 @@ pub fn popular_rows(entries: &[Arc<DirectoryEntry>], sort: PopularSort) -> Vec<P
     rows.into_iter().map(|(_, _, row)| row).collect()
 }
 
-/// What a Discover link (`kitling://discover/…`) opens, in the shape Popular lists it, so the
-/// link opens the same page a click on Popular would.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkedEntry {
-    /// A row of its own: a marketplace, a repository of skills, or a skill alone in its
-    /// repository.
     Entry(Arc<DirectoryEntry>),
-    /// A repository's skills, listed together.
     Bundle(Arc<Bundle>),
-    /// One skill, shown among its repository's skills.
     Skill {
         bundle: Arc<Bundle>,
         skill: Arc<DirectoryEntry>,
@@ -534,7 +487,6 @@ mod tests {
         }
     }
 
-    /// Instructions are read from a skill's own folder on GitHub, and nowhere else.
     #[test]
     fn only_a_skill_on_github_has_instructions_to_read() {
         assert_eq!(
@@ -556,7 +508,6 @@ mod tests {
         assert_eq!(instructions_url(&marketplace), None, "not one skill");
     }
 
-    /// The body alone, with its lines intact and hidden characters shown.
     #[test]
     fn instructions_show_the_body_and_hidden_characters() {
         let read = parse_instructions(
@@ -571,7 +522,6 @@ mod tests {
         assert!(!read.shortened);
     }
 
-    /// More than the cap is cut and says so, even in the middle of a character.
     #[test]
     fn long_instructions_are_shortened() {
         let cap = usize::try_from(MAX_INSTRUCTIONS_BYTES).unwrap_or(0);
@@ -580,8 +530,6 @@ mod tests {
         assert!(!read.text.contains('\n'));
     }
 
-    /// Each repository is one row, at the place of its best skill: several skills are a bundle,
-    /// one stays itself, and a repository's own entry stands for its skills.
     #[test]
     fn popular_lists_each_repository_once() {
         let entries = parse_directory(&file(
@@ -619,7 +567,6 @@ mod tests {
         );
     }
 
-    /// The makers' list holds no skills, so nothing bundles there.
     #[test]
     fn from_the_makers_lists_the_same_rows_as_before() {
         let entries = bundled_directory();
@@ -629,7 +576,6 @@ mod tests {
         );
     }
 
-    /// The bundled directory holds no repository twice in any sort.
     #[test]
     fn the_bundled_directory_has_one_row_per_repository() {
         let entries = bundled_directory();
@@ -672,8 +618,6 @@ mod tests {
         DiscoverLink::new("acme", repository, skill).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// What `linked` opens, as names: an entry's, a bundle's members, or a skill and its
-    /// bundle's members.
     fn opened(linked: LinkedEntry) -> String {
         match linked {
             LinkedEntry::Entry(entry) => format!("entry {}", entry.name),
@@ -684,8 +628,6 @@ mod tests {
         }
     }
 
-    /// A link opens what Popular shows for its repository: a row of its own, or the
-    /// repository's skills with the named one open, whatever the case of its names.
     #[test]
     fn a_link_opens_the_entry_popular_lists() {
         let entries = parse_directory(&file(
@@ -722,7 +664,6 @@ mod tests {
         }
     }
 
-    /// The pages kitling.ai/skills links to open in the directory every release carries.
     #[test]
     fn the_websites_links_open_in_the_bundled_directory() {
         let entries = bundled_directory();
@@ -754,8 +695,6 @@ mod tests {
         );
     }
 
-    /// The file every release carries lists something, every entry names where it installs
-    /// from, and each is listed once.
     #[test]
     fn the_bundled_directory_loads_offline() {
         let entries = bundled_directory();
@@ -883,7 +822,6 @@ mod tests {
         );
     }
 
-    /// The makers' sort lists only what the file marks, without their single skills.
     #[test]
     fn from_the_makers_lists_only_their_marketplaces_and_repositories() {
         let row = |name: &str, kind: &str, stars: u32, maker: bool, extra: &str| {
@@ -935,7 +873,6 @@ mod tests {
         assert_eq!(entries[0].key(), "acme/skills/skills/tdd");
     }
 
-    /// `bundled_directory()` parses the JSON once and shares the same `Arc` entries across calls.
     #[test]
     fn bundled_directory_is_memoized() {
         let first = bundled_directory();

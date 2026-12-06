@@ -21,7 +21,6 @@ fn check(result: TestResult) {
     }
 }
 
-/// How many notices the window shows.
 fn notice_count(cx: &mut VisualTestContext) -> usize {
     cx.update(|window, cx| window.notifications(cx).len())
 }
@@ -42,7 +41,6 @@ fn set_name(state: &Entity<ResourceEditorState>, name: &str, cx: &mut VisualTest
     set_fields(state, name, None, cx);
 }
 
-/// Types `name`, and `description` when given, into the open editor.
 fn set_fields(
     state: &Entity<ResourceEditorState>,
     name: &str,
@@ -72,7 +70,6 @@ fn save(
     settle_library(cx);
 }
 
-/// What the editor reports: the name field's message, the editor-wide error, and the notices.
 fn reported(
     state: &Entity<ResourceEditorState>,
     cx: &mut VisualTestContext,
@@ -86,7 +83,6 @@ fn reported(
     (name_error, error, notice_count(cx))
 }
 
-/// Nothing was submitted: the create dialog's editor is still open and not saving.
 fn assert_still_creating(state: &Entity<ResourceEditorState>, cx: &VisualTestContext) {
     state.read_with(cx, |state, _| {
         assert!(matches!(
@@ -97,7 +93,6 @@ fn assert_still_creating(state: &Entity<ResourceEditorState>, cx: &VisualTestCon
     });
 }
 
-/// Creating a Skill with a name another Skill has says so once, on the name, and nowhere else.
 #[gpui::test]
 fn a_create_with_a_taken_name_says_so_once_on_the_name(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -125,8 +120,6 @@ fn a_create_with_a_taken_name_says_so_once_on_the_name(cx: &mut gpui::TestAppCon
     })());
 }
 
-/// A new Skill that loads on its own (the default) and has no description is refused on the
-/// description field; nothing is created and nothing else is said.
 #[gpui::test]
 fn a_new_automatic_skill_without_a_description_is_refused_on_the_description(
     cx: &mut gpui::TestAppContext,
@@ -164,9 +157,6 @@ fn a_new_automatic_skill_without_a_description_is_refused_on_the_description(
     })());
 }
 
-/// The create dialog's name says the command Claude Code will call the new Skill by, from the
-/// plugin name in use and the capped identifier; a name with nothing to derive it from is said
-/// on the name instead, and not created.
 #[gpui::test]
 fn the_create_dialog_says_the_derived_command_under_the_name(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -218,7 +208,6 @@ fn the_create_dialog_says_the_derived_command_under_the_name(cx: &mut gpui::Test
     })());
 }
 
-/// Renaming a Skill in the editor sheet to another Skill's name says so once, on the name.
 #[gpui::test]
 fn a_rename_to_a_taken_name_says_so_once_on_the_name(cx: &mut gpui::TestAppContext) {
     check((|| {

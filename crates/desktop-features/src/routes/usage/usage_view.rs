@@ -37,12 +37,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// What the Usage page asks the shell to do.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum UsageViewEvent {
-    /// Open this Resource in the Library.
     OpenResource(ResourceId),
-    /// Open this Resource in the Library's editor.
     EditResource(ResourceId),
     /// Delete these Resources everywhere, as the Library's Delete does; `unreported` names the
     /// harnesses that can't say whether they use them.
@@ -50,21 +47,16 @@ pub(crate) enum UsageViewEvent {
         targets: Vec<DeletionTarget>,
         unreported: Vec<HarnessId>,
     },
-    /// Turn these Resources off, or on again when `turn_on`, as the Library's Turn off does.
     TurnOffResources {
         targets: Vec<TurnOffTarget>,
         turn_on: bool,
     },
-    /// The period changed from this one: a step for Back to return to.
     PeriodChanged(ActivityWindow),
 }
 
-/// The column What you can trim is sorted by, largest first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TrimSort {
-    /// What its listing adds to every session.
     EverySession,
-    /// What one use loads.
     EachUse,
 }
 
@@ -74,13 +66,10 @@ pub(crate) enum TrimSort {
 pub(crate) struct UsageReadTicket {
     generation: u64,
     period: ActivityWindow,
-    /// The Library's commits the window knew of when the read started: the overview shows
-    /// every change committed by then, and later ones are overlaid on it.
     commits_seen: Option<Commits>,
 }
 
 impl UsageReadTicket {
-    /// This read, started once the window knew of `commits_seen`.
     const fn at(self, commits_seen: Commits) -> Self {
         Self {
             commits_seen: Some(commits_seen),
@@ -89,44 +78,31 @@ impl UsageReadTicket {
     }
 }
 
-/// Where the latest read stands.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ReadStatus {
     #[default]
     Idle,
-    /// A read, or a quiet busy retry, is in flight.
     Loading,
-    /// The read failed; the copy to show.
     Failed(SharedString),
 }
 
-/// What the view does with an answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[must_use]
 pub(crate) enum ReadOutcome {
-    /// An older read's answer: nothing changed.
     Stale,
-    /// The answer, or its failure, is now the page's.
     Applied,
-    /// The Library was busy: the read stays loading to be asked again quietly
-    /// ([`BusyRetry`]); `failed` is the copy to show once the retries are spent.
     Busy { failed: SharedString },
 }
 
-/// The overview the page shows and the read in flight.
 #[derive(Debug, Default)]
 pub(crate) struct UsageRead {
     generation: u64,
-    /// The overview shown and the time it was read at, for "Last used 3 days ago".
     shown: Option<(Box<UsageOverview>, i64)>,
-    /// The Library's commits the shown overview's read started after.
     shown_at: Option<Commits>,
     status: ReadStatus,
 }
 
 impl UsageRead {
-    /// Starts a read for `period`, clearing any failure; earlier reads still in flight are now
-    /// stale.
     pub(crate) fn begin(&mut self, period: ActivityWindow) -> UsageReadTicket {
         self.generation = self.generation.wrapping_add(1);
         self.status = ReadStatus::Loading;
@@ -137,8 +113,6 @@ impl UsageRead {
         }
     }
 
-    /// Applies an answer to `ticket`'s read. A busy answer leaves it loading, for the view to
-    /// ask again quietly; [`Self::fail`] ends it once the retries are spent.
     pub(crate) fn receive(
         &mut self,
         ticket: UsageReadTicket,
@@ -168,12 +142,10 @@ impl UsageRead {
         ReadOutcome::Applied
     }
 
-    /// The read in flight failed: a busy Library past its last quiet retry.
     pub(crate) fn fail(&mut self, failed: SharedString) {
         self.status = ReadStatus::Failed(failed);
     }
 
-    /// Forgets the shown overview and any read in flight: the Library went away.
     fn reset(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.status = ReadStatus::Idle;
@@ -187,15 +159,11 @@ impl UsageRead {
             .map(|(overview, now_ms)| (overview.as_ref(), *now_ms))
     }
 
-    /// The overview to show while the page is on `period`: the shown one, unless the read for
-    /// `period` failed while it is another period's, whose numbers would then read as
-    /// `period`'s. While `period` still reads, the other period's numbers stay with "Updating".
     pub(crate) fn shown_for(&self, period: ActivityWindow) -> Option<(&UsageOverview, i64)> {
         self.shown()
             .filter(|(overview, _)| overview.window == period || self.error().is_none())
     }
 
-    /// The latest read's failure, if it failed.
     pub(crate) const fn error(&self) -> Option<&SharedString> {
         match &self.status {
             ReadStatus::Failed(message) => Some(message),
@@ -207,9 +175,6 @@ impl UsageRead {
         matches!(self.status, ReadStatus::Loading)
     }
 
-    /// Whether a read for `period` is in flight while an overview of another period shows: the
-    /// person changed the period. Background re-reads of the shown period stay quiet, since the
-    /// page re-reads on every Library status change.
     pub(crate) fn is_loading_another_period(&self, period: ActivityWindow) -> bool {
         self.is_loading()
             && self
@@ -219,40 +184,25 @@ impl UsageRead {
     }
 }
 
-/// How long a shown overview answers a return to the page before the page reads it again; a
-/// Library change while the page was away reads it again sooner.
 const OVERVIEW_FRESH_MS: i64 = 60_000;
 
 pub(crate) struct UsageView {
     pub(super) library: Entity<LibrarySessionController>,
     request_handle: Option<LibraryRequestHandle>,
-    /// Whether a Library folder is chosen at all; without one the page asks for one.
     has_library: bool,
     shell_state: Entity<ShellState>,
     pub(super) period: ActivityWindow,
     pub(super) read: UsageRead,
     read_task: Option<Task<()>>,
-    /// The Library changed while the page was away, so the shown overview may be out of date.
     stale: bool,
-    /// The quiet retries of a read the Library answered busy.
     busy: BusyRetry,
     pub(super) scroll: ScrollHandle,
-    /// The Not used rows chosen for Keep or Delete.
     pub(super) selected: BTreeSet<ResourceId>,
-    /// The row whose actions show on a line under it (its ⋯ opened them).
     pub(super) row_actions: Option<ResourceId>,
-    /// The group What you can trim shows; `None`, or a group no longer shown, shows the first.
     pub(super) trim_tab: Option<TrimGroupKind>,
-    /// The column the person sorted by; `None` keeps each group's own order.
     pub(super) trim_sort: Option<TrimSort>,
-    /// What you can trim's groups that show every row, not only the first few.
     pub(super) trim_show_all: BTreeSet<TrimGroupKind>,
-    /// Whether the window is wide enough for the trim table to name each type beside its icon;
-    /// set as each frame renders.
     pub(super) type_labels: bool,
-    /// The page derived from the shown overview, the history it was derived under, and the
-    /// changes in flight overlaid on it. Deriving sorts and formats every row, so it happens
-    /// when any of them changes, not on every render.
     page: Option<(UsageHistory, Arc<PendingResources>, Rc<UsagePage>)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -332,12 +282,10 @@ impl UsageView {
         self.has_library || self.request_handle.is_some()
     }
 
-    /// Restores a history entry's period. The route's visit reads it.
     pub(crate) const fn restore_period(&mut self, period: ActivityWindow) {
         self.period = period;
     }
 
-    /// The person chose `period`: the page reads it and the step goes in the history.
     pub(super) fn choose_period(&mut self, period: ActivityWindow, cx: &mut Context<Self>) {
         if period == self.period {
             return;
@@ -355,8 +303,6 @@ impl UsageView {
         }
     }
 
-    /// The route shows the page: it reads the overview again unless the one shown is this
-    /// period's, read in the last minute, with no Library change since.
     pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
         let now_ms = crate::features::relative_time::now_ms(cx);
         let fresh = !self.stale
@@ -369,8 +315,6 @@ impl UsageView {
         }
     }
 
-    /// Reads the overview for the current period. The page keeps what it shows until the
-    /// answer arrives, so nothing moves while it reads.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.stale = false;
         if self.request_handle.is_some() {
@@ -381,8 +325,6 @@ impl UsageView {
         cx.notify();
     }
 
-    /// Asks for `ticket`'s period; the answer applies unless a newer read began meanwhile.
-    /// Without a request handle it asks nothing: attaching a Library refreshes the page.
     fn read(&mut self, ticket: UsageReadTicket, cx: &Context<Self>) {
         let Some(handle) = self.request_handle.clone() else {
             return;
@@ -469,14 +411,12 @@ impl UsageView {
         Some(page)
     }
 
-    /// The Can go rows shown, in order.
     fn candidates(&self) -> &[UsageRow] {
         self.read
             .shown()
             .map_or(&[], |(overview, _)| overview.candidates.as_slice())
     }
 
-    /// The shown candidates among `ids`, in the page's order.
     fn candidates_among(&self, ids: &BTreeSet<ResourceId>) -> Vec<UsageRow> {
         self.candidates()
             .iter()
@@ -485,7 +425,6 @@ impl UsageView {
             .collect()
     }
 
-    /// The shown rows of What you can trim among `ids`, candidates or not, each once.
     fn listed_among(&self, ids: &BTreeSet<ResourceId>) -> Vec<UsageRow> {
         let Some((overview, _)) = self.read.shown() else {
             return Vec::new();
@@ -514,8 +453,6 @@ impl UsageView {
         cx.notify();
     }
 
-    /// The group What you can trim shows among `shown`: the chosen one while it is shown, else
-    /// the first.
     pub(super) fn trim_tab_among(&self, shown: &[TrimGroupKind]) -> Option<TrimGroupKind> {
         self.trim_tab
             .filter(|kind| shown.contains(kind))
@@ -532,13 +469,11 @@ impl UsageView {
         cx.notify();
     }
 
-    /// Sorts What you can trim by `sort`, largest first.
     pub(super) fn sort_trim(&mut self, sort: TrimSort, cx: &mut Context<Self>) {
         self.trim_sort = Some(sort);
         cx.notify();
     }
 
-    /// Show all, or Show fewer, in one group.
     pub(super) fn show_all_in(
         &mut self,
         kind: TrimGroupKind,
@@ -553,8 +488,6 @@ impl UsageView {
         cx.notify();
     }
 
-    /// Select all: every candidate, or none. Selecting them shows them all, so nothing is
-    /// selected out of sight.
     pub(super) fn select_all(&mut self, selected: bool, cx: &mut Context<Self>) {
         if selected {
             self.trim_show_all.insert(TrimGroupKind::Suggested);
@@ -570,7 +503,6 @@ impl UsageView {
         cx.notify();
     }
 
-    /// Whether a selected row has a change in flight: the selection waits for it.
     pub(super) fn is_busy(&self, cx: &gpui::App) -> bool {
         let route = self.library.read(cx).library_route().read(cx);
         self.selected
@@ -578,7 +510,6 @@ impl UsageView {
             .any(|resource_id| route.resource_mutation_pending(resource_id))
     }
 
-    /// Whether every shown candidate is selected.
     pub(super) fn all_selected(&self) -> bool {
         let candidates = self.candidates();
         !candidates.is_empty()
@@ -587,7 +518,6 @@ impl UsageView {
                 .all(|row| self.selected.contains(&row.resource_id))
     }
 
-    /// The selected rows' idle tokens: what deleting them frees every session.
     pub(super) fn selected_idle_tokens(&self) -> u64 {
         self.candidates()
             .iter()
@@ -596,8 +526,6 @@ impl UsageView {
             .sum()
     }
 
-    /// Delete of `ids` (one row's menu, or the selection), handed to the Library's Delete.
-    /// Any listed row can go, not only a suggested one.
     pub(super) fn delete(&self, ids: &BTreeSet<ResourceId>, cx: &mut Context<Self>) {
         let rows = self.listed_among(ids);
         if rows.is_empty() {
@@ -617,8 +545,6 @@ impl UsageView {
         });
     }
 
-    /// Turn off (or Turn on, when `turn_on`) of one row, handed to the Library's Turn off. The
-    /// row says "Off" once the overview is read again.
     pub(super) fn turn_off(&self, resource_id: &ResourceId, turn_on: bool, cx: &mut Context<Self>) {
         let rows = self.listed_among(&BTreeSet::from([resource_id.clone()]));
         let targets = rows
@@ -634,9 +560,6 @@ impl UsageView {
         }
     }
 
-    /// Keep: Usage stops suggesting `ids` for deletion until their content changes, all in one
-    /// write. It applies at once; its notice offers Undo, and names any row that changed since
-    /// it was shown and so stays.
     pub(super) fn keep(
         &mut self,
         ids: &BTreeSet<ResourceId>,
@@ -686,7 +609,6 @@ impl UsageView {
         });
     }
 
-    /// "Kept review" with Undo, which takes the Keep back; `not_kept` rows are named under it.
     fn notify_kept(
         kept: Vec<ResourceId>,
         names: &[&str],
@@ -721,7 +643,6 @@ impl UsageView {
         window.push_notification(notification, cx);
     }
 
-    /// Undo of Keep: Usage judges `ids` again, in one write.
     pub(crate) fn unkeep(
         &mut self,
         ids: Vec<ResourceId>,
@@ -736,8 +657,6 @@ impl UsageView {
         });
     }
 
-    /// Submits `mutation`, whose rows show its expected result from the next frame, then reads
-    /// the overview again and hands `then` what it committed, or `None` when it changed nothing.
     fn submit_usage_mutation(
         &mut self,
         mutation: LibraryMutation,
@@ -773,7 +692,6 @@ impl UsageView {
         .detach();
     }
 
-    /// Test hook: shows `overview` as if the current read had answered it.
     #[cfg(test)]
     pub(crate) fn show_overview_for_test(
         &mut self,

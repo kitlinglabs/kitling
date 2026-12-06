@@ -7,7 +7,7 @@
 //! treats symbolic links. Formats that genuinely need code are delegated by id to a
 //! [`FormatCodec`](codec::FormatCodec).
 //!
-//! The five built-in harnesses are embedded TOML files under `spec/builtin/` and are loaded with
+//! The built-in harnesses are embedded TOML files under `spec/builtin/` and are loaded with
 //! the same parser and validator that [`load_user_specs`] applies to user files, so a user spec
 //! is exactly as expressive as a built-in one.
 //!
@@ -88,20 +88,14 @@ use registry::HarnessRegistry;
 
 pub(crate) mod validation;
 
-/// Name of the root every spec must define: the harness's primary user configuration root.
 pub const PRIMARY_ROOT: &str = "config";
-/// Reserved root name that always resolves to the user's home directory.
 pub const HOME_ROOT: &str = "home";
-/// Reserved install-root name for the folder of Kitling's own plugin (`[user.plugin]`).
 pub const PLUGIN_ROOT: &str = "plugin";
 
-/// One declarative native harness definition.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HarnessSpec {
-    /// Stable persisted wire id, for example `claude-code`.
     pub id: String,
-    /// Display name shown to users.
     pub name: String,
     /// The `https` page where the harness's maker says how to install it. Kitling links to it
     /// for a harness not on this Mac and never runs an installer itself. `None`: no link.
@@ -113,36 +107,29 @@ pub struct HarnessSpec {
     /// equal to this flag).
     #[serde(default)]
     pub skills_only: bool,
-    /// Resource kinds this harness supports.
+    /// What a person types in the harness to run a delivered Skill by hand: `{slug}` is the
+    /// Skill's name, `{plugin}` the name of Kitling's plugin. `None`: the harness runs a Skill
+    /// only when its model chooses it.
+    #[serde(default)]
+    pub skill_command: Option<String>,
     pub kinds: Vec<ResourceKind>,
-    /// Named user roots. `config` is required; `home` is reserved.
     #[serde(default)]
     pub roots: BTreeMap<String, RootSpec>,
-    /// User-scope discovery, watch, and delivery targets.
     pub user: UserSpec,
-    /// Project-scope detection, removal, and discovery layouts.
     pub project: ProjectSpec,
-    /// Named discovery layouts referenced by `user` and `project`.
     #[serde(default)]
     pub layouts: BTreeMap<String, LayoutSpec>,
-    /// Skill delivery.
     pub skill: Option<SkillSpec>,
-    /// Agent delivery.
     pub agent: Option<AgentSpec>,
-    /// Command delivery.
     pub command: Option<CommandSpec>,
-    /// Instruction delivery.
     pub instruction: Option<InstructionSpec>,
-    /// Invocation-policy field mappings.
     #[serde(default)]
     pub invocation: InvocationSpec,
     /// Symlink and linked-delivery behaviour.
     #[serde(default)]
     pub delivery: DeliverySpec,
-    /// Inert runtime metadata files approved for bounded probing.
     #[serde(default)]
     pub runtime: Vec<RuntimeDescriptorSpec>,
-    /// Local usage-evidence sources, each read by a registered parser.
     #[serde(default)]
     pub usage: Vec<UsageSourceSpec>,
     /// Where the harness records its installed and enabled plugins, read by a registered
@@ -150,7 +137,7 @@ pub struct HarnessSpec {
     /// plugin.
     #[serde(default)]
     pub plugins: Option<PluginsSpec>,
-    /// How Kitling runs the harness headless for an eval trial (docs/evals-plan.md, Runner).
+    /// How Kitling runs the harness headless for an eval trial.
     /// `None`: the harness can't be evaluated.
     #[serde(default)]
     pub headless: Option<HeadlessSpec>,
@@ -174,61 +161,40 @@ pub struct HarnessSpec {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HeadlessSpec {
-    /// The command, looked for on `PATH` and in the harness's usual folders.
     pub command: String,
-    /// Arguments that print the version.
     #[serde(default = "default_version_args")]
     pub version_args: Vec<String>,
-    /// How a trial talks to the harness: one prompt in print mode, or an ACP conversation.
     pub transport: HeadlessTransport,
-    /// Arguments every trial passes.
     pub args: Vec<String>,
-    /// Arguments that choose a model, with `{model}`; left out when no model is pinned.
     #[serde(default)]
     pub model_args: Vec<String>,
-    /// How Kitling asks the harness for its own model list, without spending tokens. `None`:
-    /// the harness has no such list, so only typed model ids are offered.
     #[serde(default)]
     pub model_catalog: Option<ModelCatalogSpec>,
-    /// Arguments that choose a reasoning effort, with `{effort}`; left out when no effort is
-    /// chosen (the harness's or model's default).
     #[serde(default)]
     pub effort_args: Vec<String>,
     /// The effort levels the harness takes for `{effort}`, lowest first, offered for a model its
     /// catalog doesn't describe. Empty: the harness takes no effort.
     #[serde(default)]
     pub effort_levels: Vec<String>,
-    /// Arguments that name the workspace, with `{workspace}`.
     #[serde(default)]
     pub workspace_args: Vec<String>,
-    /// Arguments that load what was delivered into the trial home, with `{plugin}`.
     #[serde(default)]
     pub delivery_args: Vec<String>,
-    /// Arguments that cap spend, with `{budget_usd}`, for a harness that has a cap.
     #[serde(default)]
     pub budget_args: Vec<String>,
     /// Arguments that cap a trigger trial's turns, with `{max_turns}`, for a harness that has a
     /// cap. Task trials never pass them.
     #[serde(default)]
     pub turn_args: Vec<String>,
-    /// The harness's own workspace-write sandbox. Every trial uses it; nothing bypasses it.
-    /// Empty only for an ACP agent, whose permission requests Kitling answers itself.
     #[serde(default)]
     pub sandbox: Vec<String>,
-    /// Variables pointed into the trial home, and where each points. `HOME` keeps `~/.agents`
-    /// out.
     #[serde(default)]
     pub isolate_env: BTreeMap<String, IsolatedPath>,
-    /// How the trial logs in.
     pub auth: HeadlessAuth,
-    /// The oldest version these arguments were checked against.
     #[serde(default)]
     pub min_version: Option<String>,
-    /// Arguments after every option, such as an ACP agent's `acp` subcommand.
     #[serde(default)]
     pub subcommand: Vec<String>,
-    /// Lowercase phrases the harness says when it isn't logged in. A trial whose turn didn't
-    /// end normally and whose error or stderr holds one is "not logged in", not a failure.
     #[serde(default)]
     pub login_errors: Vec<String>,
     /// Lowercase phrases the harness says when it doesn't know the model it was asked to run
@@ -238,7 +204,7 @@ pub struct HeadlessSpec {
     pub model_errors: Vec<String>,
     /// Lowercase phrases the harness says when a usage or rate limit refused the trial. A trial
     /// whose turn didn't end normally and whose error or stderr holds one isn't a result: the run
-    /// pauses until the limit resets and runs it again (docs/evals-plan.md, Engine: time 5).
+    /// pauses until the limit resets and runs it again.
     #[serde(default)]
     pub limit_errors: Vec<String>,
     /// Arguments that ask the harness whether it is signed in, exiting 0 when it is. A run paused
@@ -257,21 +223,15 @@ fn default_version_args() -> Vec<String> {
     vec!["--version".to_owned()]
 }
 
-/// How a trial talks to the harness.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum HeadlessTransport {
-    /// One prompt in print mode; the harness prints events in `format` and exits.
     Print {
         format: PrintFormat,
-        /// How the prompt reaches the harness.
         #[serde(default)]
         prompt: PromptPlacement,
     },
-    /// The Agent Client Protocol over the agent's stdio (Cursor, `OpenCode`): the prompt goes
-    /// in the protocol's own prompt message.
     Acp {
-        /// The `authenticate` method the dialect needs, such as Cursor's `cursor_login`.
         #[serde(default)]
         auth_method: Option<String>,
     },
@@ -292,29 +252,21 @@ pub struct ModelCatalogSpec {
     pub stdin: Option<String>,
 }
 
-/// How a model catalog's output reads.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ModelCatalogKind {
-    /// Claude Code's stream-json `initialize` control response: `response.response.models`.
     ClaudeInitialize,
-    /// `codex debug models`: one JSON object with `models`.
     CodexDebugModels,
 }
 
-/// The event format a print-mode harness writes.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PrintFormat {
-    /// `claude -p --output-format stream-json`.
     ClaudeStreamJson,
-    /// `codex exec --json`.
     CodexExecJsonl,
-    /// `pi -p --mode json`.
     PiJson,
 }
 
-/// Where a print-mode prompt goes.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PromptPlacement {
@@ -324,24 +276,18 @@ pub enum PromptPlacement {
     /// As the last argument, for a harness that refuses `--` (Pi). A prompt that starts with
     /// `-` would read as an option, so the runner refuses it rather than pass it.
     BareArgument,
-    /// On stdin, which is then closed.
     Stdin,
 }
 
-/// Where an isolated variable points in the trial home.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum IsolatedPath {
-    /// The trial home itself.
     Home,
-    /// The harness's configuration root in the trial home.
     Config,
-    /// `.config` in the trial home, for `XDG_CONFIG_HOME`.
     XdgConfig,
 }
 
 impl IsolatedPath {
-    /// The path this points at, given the trial `home` and its `configuration` root.
     #[must_use]
     pub fn in_trial(self, home: &Path, configuration: &Path) -> std::path::PathBuf {
         match self {
@@ -352,7 +298,6 @@ impl IsolatedPath {
     }
 }
 
-/// How a trial logs in.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum HeadlessAuth {
@@ -360,19 +305,18 @@ pub enum HeadlessAuth {
     /// default configuration folder); the configuration folder is not moved. A struct variant,
     /// so a stray `files` or `vars` is refused rather than ignored.
     Inherit {},
-    /// `files` are linked from the user's configuration root into the trial home's.
-    LinkFile { files: Vec<String> },
-    /// `vars` are passed through from the app's environment.
-    EnvKey { vars: Vec<String> },
+    LinkFile {
+        files: Vec<String>,
+    },
+    EnvKey {
+        vars: Vec<String>,
+    },
 }
 
-/// A named root: an optional environment override followed by fallback candidates.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RootSpec {
-    /// Environment variable whose non-empty value overrides every candidate.
     pub env: Option<String>,
-    /// Ordered `~/…` or `$VAR/…` candidates; the first that resolves wins.
     #[serde(default)]
     pub default: Vec<String>,
     /// Folders below this root that the harness itself manages (Claude Code's
@@ -382,28 +326,19 @@ pub struct RootSpec {
     pub managed: Vec<String>,
 }
 
-/// User-scope behaviour.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UserSpec {
-    /// Discovery is empty unless the primary root is an existing directory.
     #[serde(default = "default_true")]
     pub require_primary_dir: bool,
-    /// Drop repeated paths (keeping the first) from discovery and watch lists.
     #[serde(default = "default_true")]
     pub dedupe: bool,
-    /// Discovery roots in precedence order.
     pub discover: Vec<RootRef>,
-    /// Activation roots to watch, including roots that may not exist yet.
     pub watch: Vec<RootRef>,
-    /// First matching entry selects the layout for a user root.
     #[serde(default)]
     pub layouts: Vec<UserLayoutRef>,
-    /// Layout used when no entry in `layouts` matches.
     pub default_layout: String,
-    /// Delivery targets; the first is the primary target.
     pub targets: Vec<UserTargetSpec>,
-    /// Kitling's own plugin, when the harness loads plugins from a folder with no install step.
     #[serde(default)]
     pub plugin: Option<UserPluginSpec>,
 }
@@ -416,16 +351,12 @@ pub struct UserSpec {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UserPluginSpec {
-    /// The plugin folder, relative to the `config` root.
     pub path: String,
-    /// The plugin's name, which the harness shows as the namespace of its Resources.
     pub name: String,
-    /// The manifest path, relative to the plugin folder.
     pub manifest: String,
 }
 
 impl KindRoots {
-    /// The root a Resource kind installs into, when it overrides the Target root.
     #[must_use]
     pub const fn for_kind(&self, kind: ResourceKind) -> Option<&String> {
         match kind {
@@ -437,11 +368,9 @@ impl KindRoots {
     }
 }
 
-/// A reference to a named root with inclusion conditions.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RootRef {
-    /// Root name.
     pub root: String,
     /// Include only when the root is an existing directory.
     #[serde(default)]
@@ -451,42 +380,29 @@ pub struct RootRef {
     pub when_primary_dir: bool,
 }
 
-/// Selects a layout for a user root by resolved root identity or by directory name.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UserLayoutRef {
-    /// Matches when the user root equals this named root.
     pub root: Option<String>,
-    /// Matches when the user root's final component equals this name.
     pub dir_name: Option<String>,
-    /// Layout name.
     pub layout: String,
 }
 
-/// One user delivery target.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UserTargetSpec {
-    /// Stable target identity suffix, for example `user`.
     pub identity: String,
-    /// Optional label suffix appended to the display label.
     pub label_suffix: Option<String>,
-    /// Target root name.
     pub root: String,
-    /// Kinds delivered through this target; defaults to the spec's kinds.
     pub kinds: Option<Vec<ResourceKind>>,
-    /// Per-kind install root overrides; unset kinds install below `root`.
     #[serde(default)]
     pub install: KindRoots,
-    /// Only emit the target when its root is an existing directory.
     #[serde(default)]
     pub require_dir: bool,
-    /// Only emit the target when the primary root is an existing directory.
     #[serde(default)]
     pub require_primary_dir: bool,
 }
 
-/// Per-kind root names.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct KindRoots {
@@ -496,33 +412,24 @@ pub struct KindRoots {
     pub instruction: Option<String>,
 }
 
-/// Project-scope behaviour. Paths are relative to the project root.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSpec {
-    /// The harness is configured for a project when any of these directories exists.
     pub config_dirs: Vec<String>,
-    /// Roots within which a project source may be removed.
     pub removal_roots: Vec<String>,
-    /// Discovery layouts in precedence order.
     pub layouts: Vec<ProjectLayoutRef>,
 }
 
-/// A project layout reference.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectLayoutRef {
-    /// Layout name.
     pub layout: String,
-    /// Directory below the project root that the layout's paths are relative to.
     pub prefix: Option<String>,
     /// When set and this project-relative directory is missing, `otherwise` is used instead.
     pub require_dir: Option<String>,
-    /// Fallback layout for a missing `require_dir`.
     pub otherwise: Option<String>,
 }
 
-/// A native discovery layout. Paths are relative to the layout root.
 #[allow(
     clippy::struct_excessive_bools,
     reason = "mirrors independent TOML layout switches"
@@ -542,14 +449,10 @@ pub struct LayoutSpec {
     pub instruction_roots: Vec<String>,
     #[serde(default)]
     pub instruction_files: Vec<String>,
-    /// The harness loads only the first of `instruction_files` present in a root (Pi reads
-    /// `AGENTS.md`, else `CLAUDE.md`), so discovery stops at that file.
     #[serde(default)]
     pub first_instruction_file_only: bool,
     #[serde(default)]
     pub direct_child_skills: bool,
-    /// Top-level `*.md` files in the primary skill root are Skills, while skill folders are
-    /// still found at any depth (Pi). `direct_child_skills` reads both only one level deep.
     #[serde(default)]
     pub root_markdown_skills: bool,
     #[serde(default)]
@@ -560,7 +463,6 @@ pub struct LayoutSpec {
     pub scan_commands: bool,
     #[serde(default = "default_portable")]
     pub agent_format: RepresentationFormat,
-    /// Defaults to `agent_format`.
     pub command_format: Option<RepresentationFormat>,
     #[serde(default = "default_md")]
     pub agent_extension: String,
@@ -568,36 +470,26 @@ pub struct LayoutSpec {
     pub command_extension: String,
 }
 
-/// User and project install path templates.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ScopePaths {
     pub user: String,
-    /// `None`: the harness reads no Project folder of its own for this kind, so a Project gets
-    /// no copy for it.
     #[serde(default)]
     pub project: Option<String>,
 }
 
-/// Skill delivery.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SkillSpec {
-    /// Codec of the skill entrypoint.
     #[serde(default = "default_markdown_codec")]
     pub codec: String,
-    /// Skill directory templates.
     pub paths: ScopePaths,
-    /// Harness-owned files composed into the skill bundle.
     #[serde(default)]
     pub supplemental: Vec<SupplementalSpec>,
-    /// Entrypoint frontmatter fields that widen what an agent may do without asking.
     #[serde(default)]
     pub capability_fields: Vec<String>,
-    /// Bundle files whose top-level keys widen what an agent may do without asking.
     #[serde(default)]
     pub capability_files: Vec<CapabilityFileSpec>,
-    /// Longest description the harness loads, in characters.
     pub description_limit: Option<usize>,
     /// Other Harnesses (by id) that also read this Harness's user skills folder. Delivery into
     /// that folder renders every reader's invocation fields too, so each reads the Skill the same
@@ -606,18 +498,13 @@ pub struct SkillSpec {
     pub user_readers: Vec<HarnessId>,
 }
 
-/// A bundle file whose named top-level keys are capability fields, such as Codex's
-/// `agents/openai.yaml` dependencies.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CapabilityFileSpec {
-    /// Bundle-relative path.
     pub path: String,
-    /// Top-level keys that are capability fields.
     pub keys: Vec<String>,
 }
 
-/// When a supplemental file is created if the canonical bundle lacks it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum CreatePolicy {
@@ -626,39 +513,29 @@ pub enum CreatePolicy {
     ModelInvocationDenied,
 }
 
-/// A harness-owned file inside a skill bundle.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SupplementalSpec {
-    /// Bundle-relative path.
     pub path: String,
-    /// Codec used to render and merge the file.
     pub codec: String,
     pub media_type: String,
     pub create_if_missing: CreatePolicy,
-    /// Kitling-owned fields; unknown content in an existing file is preserved.
     pub fields: Vec<FieldTemplate>,
-    /// Field from which discovery reads the default model-invocation policy.
     pub model_invocation_key: Option<String>,
 }
 
-/// One rendered metadata field.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FieldTemplate {
     pub key: String,
-    /// Template escaped by the codec.
     pub value: Option<String>,
-    /// Template inserted verbatim.
     pub raw: Option<String>,
 }
 
-/// Agent delivery.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSpec {
     pub codec: String,
-    /// Resources already in this format are delivered byte-for-byte.
     pub native_format: RepresentationFormat,
     pub media_type: String,
     pub paths: ScopePaths,
@@ -669,22 +546,17 @@ pub struct AgentSpec {
     pub compatibility: Compatibility,
     #[serde(default = "default_agent_note")]
     pub note: String,
-    /// Compatibility when the resource is not already in `native_format`.
     pub mapped_compatibility: Option<Compatibility>,
-    /// Note when the resource is not already in `native_format`.
     pub mapped_note: Option<String>,
-    /// Entrypoint frontmatter fields that widen what an agent may do without asking.
     #[serde(default)]
     pub capability_fields: Vec<String>,
 }
 
-/// Command delivery.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CommandSpec {
     #[serde(default = "default_passthrough_codec")]
     pub codec: String,
-    /// Resources already in this format are delivered byte-for-byte.
     pub native_format: Option<RepresentationFormat>,
     pub compatibility: Compatibility,
     pub user: CommandTarget,
@@ -692,23 +564,19 @@ pub struct CommandSpec {
     #[serde(default)]
     pub fields: Vec<FieldTemplate>,
     pub body: Option<String>,
-    /// Entrypoint frontmatter fields that widen what a command may do without asking.
     #[serde(default)]
     pub capability_fields: Vec<String>,
 }
 
-/// Where a command lands in one scope.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CommandTarget {
     pub path: String,
-    /// The command is delivered as a skill directory.
     #[serde(default)]
     pub as_skill: bool,
     pub note: String,
 }
 
-/// Instruction delivery.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InstructionSpec {
@@ -725,19 +593,15 @@ pub struct InstructionSpec {
     pub user_override: Option<String>,
 }
 
-/// Invocation-policy field mappings.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InvocationSpec {
-    /// Always emitted; an absent value removes the key.
     pub model: Option<ModelInvocationField>,
     /// Emitted only when the mapped value is present.
     pub user: Option<UserInvocationField>,
-    /// Extra defaults applied when a command is delivered as a skill.
     pub command_skill_user: Option<UserInvocationField>,
 }
 
-/// Model-invocation mapping.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ModelInvocationField {
@@ -746,7 +610,6 @@ pub struct ModelInvocationField {
     pub denied: Option<String>,
 }
 
-/// User-invocation mapping.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UserInvocationField {
@@ -771,7 +634,6 @@ pub struct DeliverySpec {
     pub link_owners: Vec<HarnessId>,
 }
 
-/// One inert runtime metadata file.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeDescriptorSpec {
@@ -786,13 +648,9 @@ pub struct RuntimeDescriptorSpec {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UsageSourceSpec {
-    /// Stable source id persisted in usage checkpoints, for example `sessions-jsonl-v1`.
     pub source_id: String,
-    /// Root containing the evidence directory.
     pub root: String,
-    /// Evidence directory below `root`; it is both watched and scanned.
     pub path: String,
-    /// Usage parser, by id.
     pub parser: crate::usage::UsageParser,
     /// Most characters of Resource listings (each Skill's, Agent's and Command's rendered name
     /// and description) the harness loads at session start, when its budget is known. Leave it
@@ -808,16 +666,11 @@ pub struct UsageSourceSpec {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PluginsSpec {
-    /// Plugin reader, by id.
     pub reader: crate::plugins::PluginReader,
-    /// Root the other paths are relative to.
     pub root: String,
-    /// The plugin cache: only a plugin folder below it is ever read.
     pub cache: String,
-    /// The install records file, for a harness that keeps one.
     #[serde(default)]
     pub records: Option<String>,
-    /// The record of known marketplaces (name to repository), for a harness that keeps one.
     #[serde(default)]
     pub marketplaces: Option<String>,
     /// The folder that holds the harness's local clone of each marketplace, for a harness that
@@ -827,12 +680,9 @@ pub struct PluginsSpec {
     /// The member kinds the harness loads from an installed plugin. A member of another kind
     /// is never read, so it never counts as provided.
     pub kinds: Vec<ResourceKind>,
-    /// The user settings file that enables plugins.
     pub user_settings: String,
-    /// Project settings files that enable plugins, lowest precedence first.
     #[serde(default)]
     pub project_settings: Vec<String>,
-    /// Settings an organization deploys to the machine, which override every other file.
     #[serde(default)]
     pub managed: Option<ManagedSettingsSpec>,
 }
@@ -848,22 +698,16 @@ pub struct ManagedSettingsSpec {
     /// Absolute system folder on macOS.
     #[serde(default)]
     pub macos: Option<String>,
-    /// Absolute system folder on Linux.
     #[serde(default)]
     pub linux: Option<String>,
-    /// Absolute system folder on Windows.
     #[serde(default)]
     pub windows: Option<String>,
-    /// The settings file, relative to the folder.
     pub settings: String,
-    /// The drop-in folder, relative to the folder: its `*.json` files (not hidden) merge after
-    /// `settings` in name order.
     #[serde(default)]
     pub drop_ins: Option<String>,
 }
 
 impl ManagedSettingsSpec {
-    /// This operating system's folder.
     #[must_use]
     pub fn system_folder(&self) -> Option<&str> {
         if cfg!(target_os = "macos") {
@@ -906,7 +750,6 @@ fn default_passthrough_codec() -> String {
     codec::PASSTHROUGH.to_owned()
 }
 
-/// A spec failed to load or validate.
 #[derive(Debug, thiserror::Error)]
 pub enum SpecError {
     #[error("failed to read harness spec {path}: {source}")]
@@ -924,12 +767,6 @@ pub enum SpecError {
 }
 
 impl HarnessSpec {
-    /// Parses and validates one spec from TOML text.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SpecError::Parse`] for malformed TOML or unknown fields and
-    /// [`SpecError::Invalid`] when the spec fails validation.
     pub fn from_toml(text: &str, origin: &str) -> Result<Self, SpecError> {
         let spec: Self = toml::from_str(text).map_err(|error| SpecError::Parse {
             origin: origin.to_owned(),
@@ -939,7 +776,6 @@ impl HarnessSpec {
         Ok(spec)
     }
 
-    /// Returns whether the harness supports a resource kind.
     #[must_use]
     pub fn supports_kind(&self, kind: ResourceKind) -> bool {
         self.kinds.contains(&kind)
@@ -954,7 +790,6 @@ impl HarnessSpec {
             .and_then(|instruction| instruction.user_override.as_deref())
     }
 
-    /// Returns the codec id used for one resource kind.
     #[must_use]
     pub fn kind_codec(&self, kind: ResourceKind) -> Option<&str> {
         match kind {
@@ -969,12 +804,9 @@ impl HarnessSpec {
     }
 }
 
-/// The outcome of loading a directory of user specs.
 #[derive(Debug, Default)]
 pub struct UserSpecs {
-    /// Valid specs in file-name order.
     pub specs: Vec<HarnessSpec>,
-    /// Files that were skipped, with the reason for each.
     pub rejected: Vec<SpecError>,
 }
 
@@ -1104,12 +936,6 @@ const BUILTIN_SOURCES: [(HarnessId, &str, &str); 11] = [
     ),
 ];
 
-/// Parses the embedded built-in specs, which are validated by the same rules as user specs.
-///
-/// # Panics
-///
-/// Panics when an embedded spec is invalid or names the wrong Harness: a build defect caught by
-/// every test run, never a runtime condition.
 pub(crate) fn parse_builtin_specs() -> Vec<(HarnessId, HarnessSpec)> {
     BUILTIN_SOURCES
         .iter()
@@ -1143,7 +969,6 @@ pub fn display_name(harness: HarnessId) -> &'static str {
     HarnessRegistry::current().display_name(harness)
 }
 
-/// The page a Harness's spec links to for installing it; `None` when the spec names none.
 #[must_use]
 pub fn install_url(harness: HarnessId) -> Option<&'static str> {
     HarnessRegistry::current()
@@ -1151,8 +976,24 @@ pub fn install_url(harness: HarnessId) -> Option<&'static str> {
         .and_then(|spec| spec.install_url.as_deref())
 }
 
-/// Returns the bounded probe specifications for the inert runtime metadata a Harness's spec
-/// approves; empty when the spec declares no safe inert metadata.
+/// The placeholders a `skill_command` names: the Skill's name and Kitling's plugin's.
+pub(crate) const SKILL_COMMAND_SLUG: &str = "{slug}";
+const SKILL_COMMAND_PLUGIN: &str = "{plugin}";
+
+/// What a person types in `harness` to run the delivered Skill `slug` by hand, with `plugin`
+/// the name of Kitling's plugin; `None` when the harness runs Skills only by its model's choice.
+#[must_use]
+pub fn skill_command(harness: HarnessId, slug: &str, plugin: &str) -> Option<String> {
+    HarnessRegistry::current()
+        .spec(harness)
+        .and_then(|spec| spec.skill_command.as_deref())
+        .map(|template| {
+            template
+                .replace(SKILL_COMMAND_PLUGIN, plugin)
+                .replace(SKILL_COMMAND_SLUG, slug)
+        })
+}
+
 pub(crate) fn runtime_probe_specs(harness: HarnessId) -> Vec<RuntimeProbeSpec> {
     spec(harness)
         .runtime

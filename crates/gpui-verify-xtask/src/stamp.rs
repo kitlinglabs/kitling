@@ -14,10 +14,8 @@ use sha2::{Digest, Sha256};
 
 use crate::support::{sha256_hex, write_json_replacing};
 
-/// The stamp file relative to the target directory.
 pub const STAMP_FILE: &str = "verify/last-pass";
 
-/// The tree state a passing verification covered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {
     pub head: String,
@@ -33,20 +31,10 @@ pub struct Stamp {
 /// Files are hashed directly instead of diffed: `git diff --binary` base85-encodes both sides
 /// of every changed screenshot baseline (170 MB and 9 s for 442 baselines), and the gate hooks
 /// stamp the tree around every shell command.
-///
-/// # Errors
-///
-/// Returns an error when git fails.
 pub fn current(root: &Path, verified: &[&str]) -> Result<Stamp> {
     current_excluding(root, verified, &[])
 }
 
-/// Like [`current`], but ignores changes under each repository-relative directory in
-/// `excluded`, so two stamps compare everything except those directories.
-///
-/// # Errors
-///
-/// Returns an error when git fails.
 pub fn current_excluding(root: &Path, verified: &[&str], excluded: &[&str]) -> Result<Stamp> {
     tree(root, verified, excluded, Contents::Hashed)
 }
@@ -54,15 +42,10 @@ pub fn current_excluding(root: &Path, verified: &[&str], excluded: &[&str]) -> R
 /// A cheap fingerprint of the same files [`current`] covers, from their size and modification
 /// time instead of their contents: two fingerprints differ when a file there was written in
 /// between. For telling whether one shell command changed the tree, never as proof of a pass.
-///
-/// # Errors
-///
-/// Returns an error when git fails.
 pub fn fingerprint(root: &Path, verified: &[&str]) -> Result<Stamp> {
     tree(root, verified, &[], Contents::Metadata)
 }
 
-/// How a changed file enters the digest.
 #[derive(Clone, Copy)]
 enum Contents {
     Hashed,
@@ -131,17 +114,13 @@ fn tree(root: &Path, verified: &[&str], excluded: &[&str], contents: Contents) -
     })
 }
 
-/// Which gate level a passing run used. Either covers the tree for the Stop gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StampScope {
-    /// The default gate: lints and tests scoped to what the change reaches.
     Changed,
-    /// `--full`: the whole workspace. Stamps written before scopes existed were full runs.
     Full,
 }
 
-/// The `last-pass` file: the tree a passing run covered, and how thoroughly.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pass {
     #[serde(flatten)]
@@ -154,11 +133,6 @@ const fn full_scope() -> StampScope {
     StampScope::Full
 }
 
-/// Writes `stamp`, passed at `scope`, to `<target>/verify/last-pass`.
-///
-/// # Errors
-///
-/// Returns an error when the file cannot be written.
 pub fn write(target: &Path, stamp: &Stamp, scope: StampScope) -> Result<()> {
     write_json_replacing(
         &target.join(STAMP_FILE),
@@ -169,7 +143,6 @@ pub fn write(target: &Path, stamp: &Stamp, scope: StampScope) -> Result<()> {
     )
 }
 
-/// The recorded pass, when there is a readable one.
 #[must_use]
 pub fn recorded(target: &Path) -> Option<Pass> {
     fs::read(target.join(STAMP_FILE))
@@ -186,7 +159,6 @@ pub fn matching_scope(target: &Path, current: &Stamp) -> Option<StampScope> {
         .map(|pass| pass.scope)
 }
 
-/// Whether the recorded stamp, at any scope, matches `current`.
 #[must_use]
 pub fn matches(target: &Path, current: &Stamp) -> bool {
     matching_scope(target, current).is_some()
@@ -209,7 +181,6 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-/// Test support: makes `root` a git repository with `files` (path, contents) committed.
 #[cfg(test)]
 pub fn init_test_repo(root: &Path, files: &[(&str, &str)]) -> Result<()> {
     for (path, contents) in files {

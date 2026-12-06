@@ -4,7 +4,6 @@ use crate::test_harness::{TempLibrary, open_library, settle_library};
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
 
-/// The node whose element path ends with `suffix`, as drawn now, if it is drawn.
 fn drawn(
     suffix: &[gpui::ElementId],
     cx: &mut gpui::VisualTestContext,
@@ -18,14 +17,12 @@ fn drawn(
     })
 }
 
-/// Clicks the centre of the node whose element path ends with `suffix`.
 fn click(suffix: &[gpui::ElementId], cx: &mut gpui::VisualTestContext) {
     let node = drawn(suffix, cx).unwrap_or_else(|| panic!("{suffix:?} is not drawn"));
     cx.simulate_click(node.bounds().center(), gpui::Modifiers::default());
     settle_library(cx);
 }
 
-/// The sidebar's item for tag `name`.
 fn sidebar_tag(name: &'static str) -> [gpui::ElementId; 2] {
     [
         desktop_ui::keyed_id("primary-nav-tag", name),
@@ -45,8 +42,6 @@ fn is_off(library: &TempLibrary, resource_id: &ResourceId) -> bool {
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// The sidebar lists a tag once a Resource carries it; when its last member loses it, the tag
-/// leaves the sidebar and its page goes back to All resources.
 #[gpui::test]
 fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -88,8 +83,6 @@ fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) 
     );
 }
 
-/// A tag page's Turn off acts on the tag's Skills, Agents and Commands only: its Instruction
-/// stays on, and so does a Resource without the tag.
 #[gpui::test]
 fn a_tag_page_turns_off_only_its_tagged_skills_agents_and_commands(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -127,7 +120,6 @@ fn a_tag_page_turns_off_only_its_tagged_skills_agents_and_commands(cx: &mut gpui
     );
 }
 
-/// A tag in the details opens the tag's page.
 #[gpui::test]
 fn a_tag_in_the_details_opens_its_page(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -156,8 +148,6 @@ fn a_tag_in_the_details_opens_its_page(cx: &mut gpui::TestAppContext) {
     assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
 }
 
-/// Add tag on the Resource detail pane adds a new tag and removes an existing tag in one
-/// click, updating both the detail pane chips and the sidebar tag count immediately.
 #[gpui::test]
 fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -225,8 +215,6 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
     );
 }
 
-/// The detail pane displays the Resource's invocation command (reflecting the configured plugin
-/// name) with a working one-click copy button, and omits it for Instructions.
 #[gpui::test]
 fn detail_pane_displays_and_copies_invocation_and_reflects_plugin_name(
     cx: &mut gpui::TestAppContext,
@@ -320,8 +308,6 @@ fn detail_pane_displays_and_copies_invocation_and_reflects_plugin_name(
     );
 }
 
-/// Resource `More actions` includes `Show in Finder` and `Open in Editor` when local files exist,
-/// and `Version history` always.
 #[gpui::test]
 fn detail_more_actions_offers_show_in_finder_and_open_in_editor(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::{OPEN_IN_EDITOR, SHOW_IN_FINDER};

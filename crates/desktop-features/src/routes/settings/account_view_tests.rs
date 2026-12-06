@@ -153,8 +153,6 @@ fn cancelled_timed_out_and_unfinished_sign_ins_each_say_what_happened() {
     );
 }
 
-/// Renders the Account page with a sign-in at `step`, returning the rendered labels of the
-/// status line, Cancel, and Open browser again (`None` when absent).
 fn render_sign_in_step(cx: &mut gpui::TestAppContext, step: SignInStep) -> [Option<String>; 3] {
     cx.update(gpui_component::init);
     let (view, cx) = cx.add_window_view(|_, cx| {
@@ -219,8 +217,6 @@ fn a_browser_that_did_not_open_can_be_opened_again(cx: &mut gpui::TestAppContext
     assert_eq!(reopen.as_deref(), Some("Open browser again"));
 }
 
-/// A launch restore stuck on an unanswered Keychain dialog says so and offers both ways out;
-/// Continue without account leaves the page on the local account.
 #[gpui::test]
 fn a_keychain_wait_offers_to_continue_without_account(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);

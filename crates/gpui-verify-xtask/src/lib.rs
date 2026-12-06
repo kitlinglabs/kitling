@@ -46,16 +46,12 @@ use selection::Selection;
 use stamp::StampScope;
 use workspace::Workspace;
 
-/// Exit code for a bad command line or a refused sandbox.
 pub const EXIT_USAGE: u8 = 2;
-/// Exit code when a scenario failed, a baseline regressed, or a gate failed.
 pub const EXIT_REGRESSION: u8 = 4;
 /// Exit code when a report or baseline file cannot be written as required.
 pub const EXIT_INVALID_ARTIFACT: u8 = 6;
-/// Exit code when a scenario, or the runner itself, could not run.
 pub const EXIT_RUNTIME: u8 = 7;
 
-/// An error that names the process exit code to leave with.
 #[derive(Debug)]
 pub struct Failure {
     pub code: u8,
@@ -70,7 +66,6 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// A [`Failure`] as an `anyhow` error.
 pub fn failure(code: u8, message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(Failure {
         code,
@@ -78,7 +73,6 @@ pub fn failure(code: u8, message: impl Into<String>) -> anyhow::Error {
     })
 }
 
-/// The exit code `error` asks for, when it is (or wraps) a [`Failure`].
 #[must_use]
 pub fn exit_code(error: &anyhow::Error) -> Option<i32> {
     error
@@ -93,8 +87,6 @@ pub fn exit_code(error: &anyhow::Error) -> Option<i32> {
     reason = "independent CLI switches; the command maps them to enums such as `Shots`"
 )]
 pub struct VerifyOptions {
-    /// Select scenarios, and scope the gates' clippy and tests, from changes against <BASE>
-    /// (default `HEAD`, uncommitted and untracked files included).
     #[arg(long, value_name = "BASE", num_args = 0..=1, require_equals = true, default_missing_value = "HEAD")]
     pub changed: Option<String>,
     /// Check the whole workspace (clippy on every target and the plain build, every test) and
@@ -102,26 +94,21 @@ pub struct VerifyOptions {
     /// change reaches.
     #[arg(long, conflicts_with_all = ["changed", "scenarios", "adhoc", "skip_gates"])]
     pub full: bool,
-    /// Scenario id glob; repeatable. `*` matches any run of characters.
     #[arg(long = "scenario", value_name = "GLOB")]
     pub scenarios: Vec<String>,
     /// Run one scenario read from a JSON file instead of the registry.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["changed", "scenarios"])]
     pub adhoc: Option<PathBuf>,
-    /// Replace the visual baselines with this run's shots.
     #[arg(long, conflicts_with_all = ["no_shots", "adhoc"])]
     pub update_baselines: bool,
-    /// Semantic checks only; no screenshots or baseline comparison.
     #[arg(long)]
     pub no_shots: bool,
     /// Skip fmt, clippy, and tests while iterating on one scenario. Such a run never records
     /// `last-pass`.
     #[arg(long)]
     pub skip_gates: bool,
-    /// Re-run every gate step even when it already passed on this identical tree.
     #[arg(long)]
     pub no_cache: bool,
-    /// Print the report JSON to stdout.
     #[arg(long)]
     pub json: bool,
 }
@@ -138,7 +125,6 @@ pub struct StampOptions {
     pub gate: bool,
 }
 
-/// What `cargo xtask verify-stamp` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StampMode {
     Check,
@@ -146,7 +132,6 @@ pub enum StampMode {
 }
 
 impl StampOptions {
-    /// The selected mode; clap guarantees exactly one flag.
     #[must_use]
     pub const fn mode(&self) -> StampMode {
         if self.gate {
@@ -157,97 +142,77 @@ impl StampOptions {
     }
 }
 
-/// Whether the runner captures screenshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shots {
     Capture,
     Skip,
 }
 
-/// Whether `--update-baselines` was passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BaselineUpdate {
     Requested,
     NotRequested,
 }
 
-/// What to do with the baselines after a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BaselinePlan {
-    /// Compare shots against the recorded baselines.
     Compare,
-    /// Rewrite the baselines from this run's passing shots.
     Update,
-    /// `--update-baselines` on a run that failed or errored: compare instead, then exit 4.
     RefuseUpdate { failed: u32, errored: u32 },
 }
 
-/// The run's overall outcome, which picks the exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Pass,
-    /// A scenario failed or a baseline regressed (exit 4).
     Regression,
-    /// A scenario could not run (exit 7).
     Runtime,
 }
 
-/// Whether the gates ran, and at which level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gates {
     Ran(GateLevel),
     Skipped,
 }
 
-/// Whether the selection covers every changed or registered scenario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Coverage {
     Complete,
     Partial,
 }
 
-/// How many frames the runner reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Frames {
-    /// No change to a verified path, so no scenario was needed.
     NotSelected,
     Ran(usize),
 }
 
-/// Whether to record `last-pass` (and at which scope), and why not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StampDecision {
     Write(StampScope),
     Skip(&'static str),
 }
 
-/// The `target/verify/<run-id>/` directory the runner may touch.
 struct Sandbox {
     root: PathBuf,
     home: PathBuf,
-    /// The data template (`--data-dir`) each frame copies.
     data: PathBuf,
     out: PathBuf,
 }
 
-/// The machine-readable verdict at `target/verify/<run-id>/report.json`.
 #[derive(Debug, Serialize)]
 struct Report {
     schema: &'static str,
     ok: bool,
     run_id: String,
     selection: SelectionReport,
-    /// What the gates linted and tested, and why.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     gate_scope: Vec<String>,
-    /// Each gate step, passed or cached.
     gates: Vec<StepRecord>,
     results: Vec<ScenarioResult>,
     summary: Option<Summary>,
     baselines: Vec<BaselineEntry>,
 }
 
-/// Which scenarios the runner was asked for.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum SelectionReport {
@@ -263,11 +228,6 @@ enum SelectionReport {
 /// `target/verify/<run-id>/`, compares or updates the baselines, writes `report.json`, and
 /// stamps `target/verify/last-pass` when the run covered the whole change. `root` is the
 /// repository root.
-///
-/// # Errors
-///
-/// Returns a [`Failure`] naming the exit code: usage `2`, failed scenario, regressed baseline,
-/// or failed gate `4`, unwritable artifact `6`, and a scenario or runner that could not run `7`.
 pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> {
     let target = target_dir(root);
     let update = update_mode(options);
@@ -380,7 +340,6 @@ pub fn run(config: &Config, root: &Path, options: &VerifyOptions) -> Result<()> 
     record_pass(config, root, options, gates, frames, &before, &scope)
 }
 
-/// Writes `last-pass` when [`stamp_decision`] allows it, or says why not.
 fn record_pass(
     config: &Config,
     root: &Path,
@@ -419,8 +378,6 @@ fn record_pass(
     Ok(())
 }
 
-/// The selection to run: the `--adhoc` file, or the derived and explicit selection resolved
-/// against the scenarios the runner registers. Without a `sandbox` nothing needs the runner.
 fn resolve_selection(
     config: &Config,
     binary: &Path,
@@ -450,7 +407,6 @@ fn resolve_selection(
     })
 }
 
-/// Runs the runner for `selection`, or nothing when no scenario is selected.
 fn run_scenarios(
     config: &Config,
     binary: &Path,
@@ -531,8 +487,6 @@ fn stamp_scope(config: &Config, update: BaselineUpdate) -> Vec<&'static str> {
     }
 }
 
-/// The run's outcome from the runner's summary, its results, and the baseline comparison. An
-/// errored frame outranks failures: the run could not check everything it was asked to.
 fn verdict(
     summary: Option<&Summary>,
     results: &[ScenarioResult],
@@ -554,8 +508,6 @@ fn verdict(
     }
 }
 
-/// Whether the baselines are compared or rewritten. Baselines are rewritten only from a run in
-/// which every frame passed.
 const fn baseline_plan(update: BaselineUpdate, summary: Option<&Summary>) -> BaselinePlan {
     match (update, summary) {
         (BaselineUpdate::NotRequested, _) => BaselinePlan::Compare,
@@ -569,9 +521,6 @@ const fn baseline_plan(update: BaselineUpdate, summary: Option<&Summary>) -> Bas
     }
 }
 
-/// Decides whether a passing run records `last-pass`: the gates ran, the selection covers the
-/// whole change, at least one frame ran unless no scenario was needed, and the tree (outside
-/// [`stamp_scope`]) is the one the run started on.
 fn stamp_decision(
     gates: Gates,
     coverage: Coverage,
@@ -612,10 +561,6 @@ const fn scope_name(scope: StampScope) -> &'static str {
 /// `--check` succeeds when `last-pass` matches the tree and fails otherwise; `--gate` is a
 /// coding agent's Stop hook decision (see [`gate`]): it fails with exit [`EXIT_USAGE`] (block,
 /// reason on stderr) while verified paths changed without a passing run.
-///
-/// # Errors
-///
-/// Fails as described, or when git cannot be run.
 pub fn check_stamp(config: &Config, root: &Path, options: &StampOptions) -> Result<()> {
     let target = target_dir(root);
     let command = config.command;
@@ -646,10 +591,6 @@ pub fn check_stamp(config: &Config, root: &Path, options: &StampOptions) -> Resu
 /// The session is the one the JSON `input` names (see [`gate::hook`]). `verified` and `command`
 /// are the app's [`Config::verified_paths`] and [`Config::command`], passed on its command line
 /// so the binary needs no app crate.
-///
-/// # Errors
-///
-/// A blocked stop fails with exit [`EXIT_USAGE`] and the reason; git or file errors fail too.
 pub fn run_hook(
     root: &Path,
     verified: &[&str],
@@ -694,7 +635,6 @@ fn target_dir(root: &Path) -> PathBuf {
     env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from)
 }
 
-/// The canonical `--adhoc` file, when one was given.
 fn adhoc_file(options: &VerifyOptions) -> Result<Option<PathBuf>> {
     options
         .adhoc
@@ -710,8 +650,6 @@ fn adhoc_file(options: &VerifyOptions) -> Result<Option<PathBuf>> {
         .transpose()
 }
 
-/// The selection implied before explicit `--scenario` globs: from the diff with `--changed`,
-/// every scenario with no flag (or `--full`), none when only globs were given.
 fn derived_selection(config: &Config, options: &VerifyOptions, changed: &[String]) -> Selection {
     match &options.changed {
         Some(_) => selection::select(&config.selection, changed),
@@ -732,7 +670,6 @@ impl From<Selection> for SelectionReport {
     }
 }
 
-/// Paths changed against `base`, including uncommitted edits and untracked files.
 fn changed_paths(root: &Path, base: &str) -> Result<Vec<String>> {
     let mut paths = git_lines(root, &["diff", "--name-only", base, "--"])
         .map_err(|error| failure(EXIT_USAGE, format!("cannot diff against {base}: {error:#}")))?;
@@ -861,7 +798,6 @@ fn scope_lock_change(root: &Path, base: &str, packages: &[scope::Package], code:
     }
 }
 
-/// Scopes, plans, and runs the gates, returning the scope lines and each step's record.
 fn run_gates(
     config: &Config,
     root: &Path,
@@ -909,14 +845,10 @@ fn run_gates(
     Ok((described, records))
 }
 
-/// The tree the gate cache is keyed by: the whole repository's changes against `HEAD`, minus
-/// the baselines (which `--update-baselines` rewrites and no gate reads).
 fn gate_tree(config: &Config, root: &Path) -> Result<stamp::Stamp> {
     stamp::current_excluding(root, &["."], &[config.baseline_dir])
 }
 
-/// Refuses a cold build on a nearly full volume, and warns before a warm one. Skipped under
-/// CI (`CI` set), whose runners always build cold on a disk of their own.
 fn guard_disk(config: &Config, workspace: &Workspace) -> Result<()> {
     if env::var_os("CI").is_some_and(|value| !value.is_empty()) {
         return Ok(());
@@ -965,8 +897,6 @@ fn guard_disk(config: &Config, workspace: &Workspace) -> Result<()> {
     }
 }
 
-/// Names this run, prunes older runs (see [`prune_runs`]), and creates the run's directory under
-/// `target/verify`. Returns the run id and the directory.
 fn start_run_directory(config: &Config, root: &Path, target: &Path) -> Result<(String, PathBuf)> {
     let run_id = run_id(root, config.binary);
     let verify_dir = target.join("verify");
@@ -1049,7 +979,6 @@ fn prune_runs(verify_dir: &Path, retained: usize, reports: usize, current: &str)
     }
 }
 
-/// Creates `home/`, `data/` (filled by [`Config::prepare_data`]), `out/`, and the marker.
 fn create_sandbox(config: &Config, root: &Path, sandbox_root: PathBuf) -> Result<Sandbox> {
     let sandbox = Sandbox {
         home: sandbox_root.join("home"),
@@ -1067,11 +996,6 @@ fn create_sandbox(config: &Config, root: &Path, sandbox_root: PathBuf) -> Result
     Ok(sandbox)
 }
 
-/// Copies the freshly built runner into the sandbox and returns the copy's path.
-///
-/// # Errors
-///
-/// Fails when the runner cannot be copied.
 pub fn stage_runner(built: &Path, sandbox_root: &Path) -> Result<PathBuf> {
     let name = built.file_name().map_or_else(
         || "runner".to_owned(),
@@ -1088,8 +1012,6 @@ pub fn stage_runner(built: &Path, sandbox_root: &Path) -> Result<PathBuf> {
     Ok(staged)
 }
 
-/// The profile a runner is built with: debug for scenarios, release for timings (debug
-/// timings mislead).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
     Debug,
@@ -1097,7 +1019,6 @@ pub enum Profile {
 }
 
 impl Profile {
-    /// The folder under the build directory holding the profile's binaries.
     #[must_use]
     pub const fn directory(self) -> &'static str {
         match self {
@@ -1111,12 +1032,6 @@ fn build_runner(config: &Config, root: &Path) -> Result<()> {
     build_runner_with(config, root, Profile::Debug).map(drop)
 }
 
-/// Builds the runner with `profile` and returns where the build left it (under
-/// `target/<profile>`; stage a copy with [`stage_runner`] before another build replaces it).
-///
-/// # Errors
-///
-/// Fails when the build fails.
 pub fn build_runner_with(config: &Config, root: &Path, profile: Profile) -> Result<PathBuf> {
     eprintln!("verify: building the runner ({})", profile.directory());
     let features = config.features.join(",");
@@ -1283,8 +1198,6 @@ mod tests {
         VerifyStamp(StampOptions),
     }
 
-    /// A later `cargo build` (the build gate, or another agent) replaces `target/debug`'s binary
-    /// with one built without the `verify` feature; the run must keep using the staged runner.
     #[test]
     fn a_staged_runner_survives_a_rebuild_of_the_target_binary() {
         let target = tempfile::tempdir().unwrap_or_else(|error| panic!("temp target: {error}"));

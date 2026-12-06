@@ -14,14 +14,10 @@ use crate::config::Config;
 use crate::process::{for_each_line, kill_and_reap, wait_within};
 use crate::{EXIT_RUNTIME, EXIT_USAGE, Shots, failure};
 
-/// The runner's exit code for usage errors or a refused sandbox.
 const RUNNER_EXIT_USAGE: i32 = 2;
-/// The runner's exit code when any scenario failed.
 const RUNNER_EXIT_FAILURES: i32 = 4;
-/// The runner's exit code for a runtime failure, including any scenario that errored.
 const RUNNER_EXIT_RUNTIME: i32 = 7;
 
-/// The outcome of one scenario × theme × width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
@@ -30,14 +26,12 @@ pub enum Status {
     Error,
 }
 
-/// One expectation, rule, or settle failure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
     pub expectation: String,
     pub actual: String,
 }
 
-/// A captured screenshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shot {
     pub path: PathBuf,
@@ -45,7 +39,6 @@ pub struct Shot {
     pub height: u32,
 }
 
-/// One `kind: "result"` line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScenarioResult {
     pub scenario: String,
@@ -64,18 +57,15 @@ pub struct ScenarioResult {
     pub logs: Vec<String>,
 }
 
-/// The final `kind: "summary"` line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     pub passed: u32,
     pub failed: u32,
     pub errored: u32,
-    /// Machine rendering fingerprint; absent when no shot was taken.
     #[serde(default)]
     pub fingerprint: Option<String>,
 }
 
-/// A parsed stdout line.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Line {
@@ -88,11 +78,6 @@ struct Envelope {
     schema: String,
 }
 
-/// Parses one stdout line, rejecting other schemas.
-///
-/// # Errors
-///
-/// Returns an error when the line is not a `schema` result or summary.
 pub fn parse_line(schema: &str, line: &str) -> Result<Line> {
     let envelope: Envelope =
         serde_json::from_str(line).with_context(|| format!("runner wrote non-JSON: {line}"))?;
@@ -104,18 +89,12 @@ pub fn parse_line(schema: &str, line: &str) -> Result<Line> {
     serde_json::from_str(line).with_context(|| format!("runner wrote an invalid line: {line}"))
 }
 
-/// Everything the runner reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerOutput {
     pub results: Vec<ScenarioResult>,
     pub summary: Summary,
 }
 
-/// Collects parsed lines into results and the summary that must close them.
-///
-/// # Errors
-///
-/// Returns an error when a line is invalid or the summary is missing or not last.
 pub fn collect<I, S>(schema: &str, lines: I) -> Result<RunnerOutput>
 where
     I: IntoIterator<Item = S>,
@@ -138,17 +117,12 @@ where
     Ok(RunnerOutput { results, summary })
 }
 
-/// Which theme × width frames the runner renders for each scenario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Frames {
-    /// Both themes at both widths.
     Every,
-    /// One frame: the light theme at the regular width (a timing run, where every frame
-    /// costs a fresh copy of the data).
     LightRegular,
 }
 
-/// How to invoke the runner.
 pub struct Invocation<'a> {
     pub config: &'a Config,
     pub binary: &'a Path,
@@ -194,11 +168,6 @@ impl Invocation<'_> {
 /// Runs the runner inside the sandbox with a cleared environment (see [`environment`]),
 /// passing stderr through and parsing stdout with [`interpret`]. A runner still going after
 /// [`Config::runner_timeout`] is killed.
-///
-/// # Errors
-///
-/// Returns the failures [`interpret`] describes, or a runtime failure when the runner cannot
-/// be started or read, or runs past its timeout.
 pub fn run(invocation: &Invocation<'_>) -> Result<RunnerOutput> {
     let mut child = ProcessCommand::new(invocation.binary)
         .args(invocation.arguments())
@@ -279,11 +248,6 @@ pub fn environment(
 /// Exit `0` and `4` yield the parsed output (failures are in the results). Exit `7` does too
 /// when stdout holds a complete report, because an errored scenario exits 7 after reporting
 /// every frame; the errors are then in the results and the summary.
-///
-/// # Errors
-///
-/// Returns a usage failure for exit 2 and a runtime failure for any other exit, a crash, an
-/// exit 7 without a complete report, or exit 0 or 4 with output that breaks the contract.
 pub fn interpret(schema: &str, code: Option<i32>, lines: &[String]) -> Result<RunnerOutput> {
     match code {
         Some(0 | RUNNER_EXIT_FAILURES) => collect(schema, lines).map_err(|error| {
@@ -313,18 +277,12 @@ pub fn interpret(schema: &str, code: Option<i32>, lines: &[String]) -> Result<Ru
     }
 }
 
-/// One `kind: "scenario"` line printed by `--list`.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum ListLine {
     Scenario { id: String },
 }
 
-/// Parses `--list` output into scenario ids, in registry order.
-///
-/// # Errors
-///
-/// Returns an error when a line is not a `schema` scenario line.
 pub fn parse_scenario_ids<I, S>(schema: &str, lines: I) -> Result<Vec<String>>
 where
     I: IntoIterator<Item = S>,
@@ -350,13 +308,6 @@ where
     Ok(ids)
 }
 
-/// Asks the runner for every registered scenario id (`<app> verify --list`). Listing
-/// reads only the registry, but it runs under the same cleared environment as a real run.
-///
-/// # Errors
-///
-/// Returns a runtime failure when the runner cannot start, exits non-zero, or lists invalid
-/// lines.
 pub fn list(config: &Config, binary: &Path, home: &Path, sandbox: &Path) -> Result<Vec<String>> {
     let output = ProcessCommand::new(binary)
         .args(["verify", "--list"])

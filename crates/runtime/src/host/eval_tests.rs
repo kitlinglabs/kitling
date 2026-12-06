@@ -1,4 +1,4 @@
-//! The eval loop on the protocol (docs/mcp-agent-ux-plan.md, Phase 5) against a real Library
+//! The eval loop on the protocol against a real Library
 //! and a stand-in `claude` script: no real harness, no network, and no timer. A run that must
 //! still be going when the test acts blocks its stand-in on a named pipe the test opens.
 
@@ -35,7 +35,6 @@ use crate::preferences::{
     SpendLimit,
 };
 
-/// Evals set up in Claude Code on sonnet, drafted and judged on opus.
 fn eval_setup() -> EvalSetup {
     let model = |value: &str| EvalModel::new(value).unwrap_or_else(|error| panic!("{error}"));
     EvalSetup::new(
@@ -54,14 +53,12 @@ const LOAD: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_us
 const CLAUDE: &str = "agent:claude-code";
 const CODEX: &str = "agent:codex";
 
-/// The held-out case's prompt: no agent-visible reply may contain it, nor its id.
 const SECRET: &str = "SECRET held-out haiku about the moon";
 
 struct Fixture {
     folder: TempDir,
     runtime: Arc<LibraryRuntime>,
     resource_id: ResourceId,
-    /// The published version: the skill with one tuning and one held-out case.
     published: RevisionId,
 }
 
@@ -87,8 +84,6 @@ fn execute(runtime: &LibraryRuntime, command: LibraryCommand) -> TestResult<Comm
 
 const LOADS: &[u8] = b"---\ntype: tool_used\ntool: Skill\n---\n";
 
-/// The skill `haiku-writer` with `cases` (folder, prompt) as its suite; a prompt starting with
-/// `---` carries its own frontmatter.
 fn library(cases: &[(&str, &str)]) -> TestResult<Fixture> {
     let folder = TempDir::new()?;
     let root = folder.path().join("library");
@@ -183,7 +178,6 @@ fn save_suite(
     Ok(*head_revision_id)
 }
 
-/// One tuning case and one held-out case.
 fn sealed_library() -> TestResult<Fixture> {
     library(&[
         ("asks", "Write a haiku about rain."),
@@ -191,7 +185,6 @@ fn sealed_library() -> TestResult<Fixture> {
     ])
 }
 
-/// A stand-in `claude` that runs `body`.
 fn fake_claude(folder: &Path, body: &str) -> TestResult<HarnessSetup> {
     let script = folder.join("fake-claude");
     fs::write(&script, format!("#!/bin/sh\n{body}\n"))?;
@@ -217,7 +210,6 @@ fn printing(lines: &[&str]) -> String {
         .join("\n")
 }
 
-/// A named pipe: a stand-in that writes to it waits until the test reads, with no timer.
 fn pipe(folder: &Path) -> TestResult<PathBuf> {
     let path = folder.join("started");
     let made = std::process::Command::new("mkfifo").arg(&path).status()?;
@@ -227,14 +219,12 @@ fn pipe(folder: &Path) -> TestResult<PathBuf> {
     Ok(path)
 }
 
-/// 2026-11-23 12:00 UTC: every spend in these tests lands on one day.
 fn noon() -> chrono::DateTime<chrono::FixedOffset> {
     chrono::FixedOffset::east_opt(0)
         .and_then(|utc| utc.with_ymd_and_hms(2026, 11, 23, 12, 0, 0).single())
         .unwrap_or_else(|| panic!("a valid time"))
 }
 
-/// A host that runs trials with the stand-in `body` as Claude Code, under `settings`.
 fn host(fixture: &Fixture, body: &str, settings: AgentEvalSettings) -> TestResult<Host> {
     let setup = fake_claude(fixture.folder.path(), body)?;
     Ok(Host::new(Arc::clone(&fixture.runtime), LaneDriver::Inline)
@@ -277,12 +267,10 @@ fn run_fields(revision_id: Option<&str>) -> EvalRunFields {
     }
 }
 
-/// Saves an unpublished version of the skill as `actor` and returns its revision id.
 fn attempt(host: &Host, actor: &str) -> TestResult<String> {
     attempt_saying(host, actor, "# Haiku\n\nCount the syllables.\n")
 }
 
-/// Saves an unpublished version of the skill whose `SKILL.md` body is `content`.
 fn attempt_saying(host: &Host, actor: &str, content: &str) -> TestResult<String> {
     let read = send(
         host,
@@ -352,9 +340,6 @@ fn results(host: &Host, actor: &str, run_id: &str, detailed: bool) -> TestResult
     ))
 }
 
-/// The loop an agent runs: an attempt runs against the published version on the published
-/// suite, the status long-poll returns once it finishes, the result leads with the verdict and
-/// check, the run is recorded as the agent's, and its spend is in today's ledger.
 #[test]
 fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> TestResult {
     let fixture = sealed_library()?;
@@ -521,8 +506,6 @@ fn a_result_compares_with_a_baseline_the_run_reused() -> TestResult {
     Ok(())
 }
 
-/// What a finished run's trials report is in the day's ledger by the time its status says it
-/// finished, and `status` and the result report it.
 #[test]
 fn a_finished_runs_spend_counts_against_the_day() -> TestResult {
     let fixture = sealed_library()?;
@@ -548,8 +531,6 @@ fn a_finished_runs_spend_counts_against_the_day() -> TestResult {
     Ok(())
 }
 
-/// No reply to an agent names a held-out case: not the result (even detailed, with
-/// transcripts on), not a trial, not the suite. It counts toward the verdict only.
 #[test]
 fn held_out_cases_never_reach_an_agent() -> TestResult {
     let fixture = sealed_library()?;
@@ -631,9 +612,6 @@ fn held_out_cases_never_reach_an_agent() -> TestResult {
     Ok(())
 }
 
-/// With "Agents can read eval transcripts" off, a detailed result has grader reasons and no
-/// transcript text, and `eval_trial` is refused naming the setting; with it on, a failing
-/// tuning trial carries an excerpt.
 #[test]
 fn transcripts_reach_an_agent_only_with_their_setting() -> TestResult {
     let fixture = sealed_library()?;
@@ -681,8 +659,6 @@ fn transcripts_reach_an_agent_only_with_their_setting() -> TestResult {
     Ok(())
 }
 
-/// Spending needs "Agents can run evals" and fits the budget: off, starting, drafting and
-/// stopping are refused naming the setting; over the day's budget, a start waits for the user.
 #[test]
 fn spending_needs_evals_on_and_room_in_the_budget() -> TestResult {
     let fixture = sealed_library()?;
@@ -743,9 +719,6 @@ fn spending_needs_evals_on_and_room_in_the_budget() -> TestResult {
     Ok(())
 }
 
-/// A run lives in the host, so a later request (another MCP process) finds it; while it holds
-/// the lane, another agent's start is `busy` naming whose run of what and how far, and only
-/// the agent that started it may stop it.
 #[test]
 fn a_run_is_found_from_another_session_and_only_its_starter_stops_it() -> TestResult {
     let fixture = sealed_library()?;
@@ -809,8 +782,6 @@ fn a_run_is_found_from_another_session_and_only_its_starter_stops_it() -> TestRe
     Ok(())
 }
 
-/// An agent adds tuning cases and changes or removes its own; the user's cases, held-out cases
-/// and new held-out cases wait for the user, and nothing of them is applied.
 #[test]
 #[allow(clippy::too_many_lines)] // One save per rule, checked in order against one suite.
 fn suite_saves_keep_held_out_and_the_users_cases_the_users() -> TestResult {
@@ -943,9 +914,6 @@ fn suite_saves_keep_held_out_and_the_users_cases_the_users() -> TestResult {
     Ok(())
 }
 
-/// A suite whose every case an agent wrote, with none held out, runs only once the user holds
-/// some cases out; a suite the user wrote without held-out cases runs, and says its verdict is
-/// on tuning cases only.
 #[test]
 fn an_agent_never_runs_a_suite_it_wrote_alone() -> TestResult {
     let fixture = library(&[])?;
@@ -1015,8 +983,6 @@ fn an_agent_never_runs_a_suite_it_wrote_alone() -> TestResult {
     Ok(())
 }
 
-/// A result says when the suite changed since the agent's previous run on the skill, and that
-/// its verdict is then not comparable with that run's.
 #[test]
 fn a_result_says_when_the_suite_changed_since_the_agents_previous_run() -> TestResult {
     let fixture = sealed_library()?;
@@ -1075,8 +1041,6 @@ fn a_result_says_when_the_suite_changed_since_the_agents_previous_run() -> TestR
     Ok(())
 }
 
-/// A `kitling` process that owns the Library runs no evals: runs belong to the app, which
-/// keeps them going between requests. Suites and results still read.
 #[test]
 fn a_host_without_an_environment_starts_no_runs() -> TestResult {
     let fixture = sealed_library()?;
@@ -1117,8 +1081,6 @@ fn a_host_without_an_environment_starts_no_runs() -> TestResult {
     Ok(())
 }
 
-/// Nothing is drafted or run before Set up evals is saved in the app, and a run asks only for
-/// harnesses it set up (docs/evals-plan.md, "Agents over MCP and the CLI").
 #[test]
 fn drafts_and_runs_wait_for_set_up_evals() -> TestResult {
     let fixture = sealed_library()?;
@@ -1172,9 +1134,6 @@ fn drafts_and_runs_wait_for_set_up_evals() -> TestResult {
     Ok(())
 }
 
-/// Drafting asks Claude Code (its stand-in here) and saves nothing; it counts against the day's
-/// budget as one trial, since a drafting question reports no usage. haiku-writer leaves model
-/// invocation off, so only the user invokes it: no drafted case should load it.
 #[test]
 fn drafted_cases_save_nothing_and_count_against_the_budget() -> TestResult {
     let fixture = sealed_library()?;
@@ -1220,10 +1179,6 @@ fn drafted_cases_save_nothing_and_count_against_the_budget() -> TestResult {
     Ok(())
 }
 
-/// A drafted task carries its starting files and file checks over the wire, and saving the
-/// draft as it came writes them: the fixtures under `evals/<case>/fixtures/` and the checks as
-/// graders after the judged sentence. An unsafe path, an invalid pattern, files on a
-/// should-load case, or too many fixtures are refused naming the case and field.
 #[test]
 #[allow(clippy::too_many_lines)] // One draft, one save, then each refusal in turn.
 fn drafted_task_files_and_checks_save_with_the_task() -> TestResult {

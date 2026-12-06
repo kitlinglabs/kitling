@@ -22,10 +22,6 @@ impl LibraryStore {
     /// The `SQLite` payload contains only bounded metadata and the canonical manifest. Entrypoint
     /// content is always read from the canonical files after confinement, size, and digest checks;
     /// bundle bytes are never stored in the database.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or payload validation error, or a canonical-file verification error.
     pub fn resource(&self, resource_id: &str) -> Result<Option<Resource>, LibraryError> {
         let Some((resource, _)) = self.resource_with_files(resource_id)? else {
             return Ok(None);
@@ -37,11 +33,6 @@ impl LibraryStore {
     ///
     /// This is useful for operations that need both the resource metadata and the bundle bytes;
     /// it avoids reading and verifying the same canonical files twice.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage, payload, or canonical-file verification error when the resource cannot
-    /// be loaded safely.
     pub fn resource_with_files(
         &self,
         resource_id: &str,
@@ -53,10 +44,6 @@ impl LibraryStore {
     ///
     /// Never reads or verifies canonical files, so a resource whose files are missing still
     /// loads. Entrypoint content is not hydrated.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or payload validation error.
     pub fn resource_metadata(&self, resource_id: &str) -> Result<Option<Resource>, LibraryError> {
         resource_authority::read_resource_metadata(self, resource_id)
     }
@@ -74,11 +61,6 @@ impl LibraryStore {
     /// details are loaded from their durable payloads and every canonical bundle is re-verified.
     /// Harness summaries are intentionally ephemeral and therefore returned empty. Ignored source
     /// paths are not library authority and are therefore omitted.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or decoding error when authority rows are malformed, a resource payload
-    /// is missing, or canonical files fail verification.
     pub fn authoritative_snapshot(&mut self) -> Result<LibrarySnapshot, LibraryError> {
         if self.resource_authority_is_empty()? {
             return Ok(empty_library_snapshot());
@@ -93,11 +75,6 @@ impl LibraryStore {
     /// This is intended for discovery and list-refresh workflows that need manifests and source
     /// tracking but not entrypoint bytes. Mutating and explicit full-snapshot paths continue to
     /// use [`Self::authoritative_snapshot`] so canonical files are verified before publication.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage, authority, or resource-payload error when the metadata cannot be
-    /// reconstructed safely.
     pub fn authoritative_metadata_snapshot(&self) -> Result<LibrarySnapshot, LibraryError> {
         if self.resource_authority_is_empty()? {
             return Ok(empty_library_snapshot());
@@ -107,7 +84,6 @@ impl LibraryStore {
         self.snapshot_with(resources)
     }
 
-    /// The snapshot of `resources` and the stored Projects, Targets, receipts and history.
     fn snapshot_with(&self, resources: Vec<Resource>) -> Result<LibrarySnapshot, LibraryError> {
         Ok(LibrarySnapshot {
             schema_version: PortablePackageVersion,
@@ -126,12 +102,6 @@ impl LibraryStore {
     /// The caller must already hold the library write lock. Canonical bundle bytes remain in
     /// their resource directories; this method re-verifies only the receipt's Resource. A
     /// currently observed target is recorded with its first receipt.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without changing authority when the resource is absent, canonical bytes
-    /// fail verification, or the receipt no longer satisfies the reviewed resource and target
-    /// preconditions.
     pub fn record_installation_authoritative(
         &mut self,
         installation: InstallationReceipt,
@@ -150,10 +120,6 @@ impl LibraryStore {
     /// The caller holds the Library write lock through native publication and this call. Only
     /// the group's rows are written: each receipt's Target and receipt, and one history entry per
     /// receipt. A receipt replaces the stored one for the same Resource and Target.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without publishing any receipt if a member or precondition is invalid.
     pub fn record_installations_authoritative(
         &mut self,
         installations: Vec<(InstallationReceipt, HarnessTarget, InstallationPrecondition)>,
@@ -244,18 +210,11 @@ impl LibraryStore {
     ///
     /// This marker lets the canonical-bundle journal distinguish a committed `SQLite` publication
     /// from a crash between the filesystem swap and the metadata transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the marker cannot be read.
     pub fn authoritative_operation_id(&self) -> Result<Option<String>, LibraryError> {
         super::meta_get(&self.connection, AUTHORITY_OPERATION_KEY)
             .map_err(|source| sqlite_error("read authoritative publication operation", source))
     }
 
-    /// Re-verifies the canonical bytes of the Resources a receipt group names.
-    ///
-    /// Canonical bytes of unrelated Resources are left to explicit validation and repair.
     pub(super) fn verify_receipt_resources(
         &self,
         resource_ids: &[&str],
@@ -280,20 +239,10 @@ impl LibraryStore {
 
     /// Every Resource's metadata from `SQLite` in one query; canonical files are not read and
     /// entrypoint content is not hydrated.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or payload validation error.
     pub fn authoritative_resource_metadata(&self) -> Result<Vec<Resource>, LibraryError> {
         resource_authority::read_authoritative_resources(self, false)
     }
 
-    /// `resource`'s entrypoint text (from [`Self::resource_metadata`] or
-    /// [`Self::authoritative_resource_metadata`]), reading and verifying only that one file.
-    ///
-    /// # Errors
-    ///
-    /// Returns a canonical-file verification or read error.
     pub fn entrypoint_content(&self, resource: &Resource) -> Result<String, LibraryError> {
         crate::read_entrypoint_content(&self.data_root, resource)
     }

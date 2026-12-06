@@ -1,4 +1,4 @@
-//! Eval runs as one application service (docs/evals-plan.md, "Plan, then command" and Runtime).
+//! Eval runs as one application service.
 //!
 //! The desktop and `kitling eval` both run evals through here, so neither orchestrates a run:
 //!
@@ -85,13 +85,10 @@ use waits::{RunBudget, RunWaiter, SignedOutRuns, WaitSeams};
 pub mod most_used;
 pub mod waits;
 
-/// Reads one environment variable.
 type Lookup = dyn Fn(&str) -> Option<OsString> + Send + Sync;
 
-/// How a harness is probed: `probe` with the environment's lookup in production.
 type Probe = dyn Fn(HarnessId, Env<'_>) -> Result<HarnessSetup, ProbeError> + Send + Sync;
 
-/// How a probed harness's model catalog is read: `model_catalog` in production.
 type Catalog =
     dyn Fn(&HarnessSetup, Env<'_>) -> Result<Vec<CatalogModel>, CatalogError> + Send + Sync;
 
@@ -150,15 +147,12 @@ impl EvalEnvironment {
         }
     }
 
-    /// This environment with the run's token budget: raising it while the run waits on it lets
-    /// the run go on.
     #[must_use]
     pub fn with_run_budget(mut self, budget: RunBudget) -> Self {
         self.budget = budget;
         self
     }
 
-    /// This environment with another clock, sleep and sign-in check, for tests.
     #[must_use]
     pub fn with_wait_seams(mut self, waits: WaitSeams) -> Self {
         self.waits = waits;
@@ -181,11 +175,9 @@ pub const PROBE_FRESH_FOR: Duration = Duration::from_mins(5);
 #[derive(Default)]
 pub struct ProbeCache(Mutex<BTreeMap<HarnessId, HeldProbe>>);
 
-/// A harness's probe answer and when it was asked.
 type HeldProbe = (std::time::Instant, Result<HarnessSetup, ProbeError>);
 
 impl ProbeCache {
-    /// This process's cache, which [`EvalEnvironment::of_process`] probes through.
     pub fn of_process() -> &'static Self {
         static PROCESS: std::sync::OnceLock<ProbeCache> = std::sync::OnceLock::new();
         PROCESS.get_or_init(Self::default)
@@ -194,10 +186,6 @@ impl ProbeCache {
     /// `harness`'s answer: the one held while it is fresh, else `probe`'s, which is kept. The
     /// lock isn't held while `probe` runs, so two callers may both probe a stale harness; the
     /// later answer is kept.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the harness can't run trials, as `probe` answered.
     pub fn probe(
         &self,
         harness: HarnessId,
@@ -224,7 +212,6 @@ impl ProbeCache {
         answer
     }
 
-    /// Forgets every answer: the next probe of each harness runs its version command.
     pub fn forget(&self) {
         self.held().clear();
     }
@@ -234,8 +221,6 @@ impl ProbeCache {
     }
 }
 
-/// Forgets this process's harness probes (Settings › Evals' Refresh): the next probe of each
-/// harness asks it again.
 pub fn forget_harness_probes() {
     ProbeCache::of_process().forget();
 }
@@ -243,48 +228,36 @@ pub fn forget_harness_probes() {
 /// Why a run can't be planned or started.
 #[derive(Debug, thiserror::Error)]
 pub enum EvalError {
-    /// The version under test has no `evals/` cases.
     #[error("this version has no cases: add them under evals/")]
     NoTests,
-    /// A chosen case isn't in the suite.
     #[error("there is no case {0}")]
     UnknownCase(CaseId),
-    /// No chosen harness can run trials here; each says why.
     #[error("no harness here can run the cases")]
     NoHarness { skipped: Vec<SkippedHarness> },
-    /// A before-update check found no update waiting.
     #[error("no update waits for this skill")]
     NoIncomingUpdate,
     /// A version's files don't make a skill, or its tests can't be read.
     #[error(transparent)]
     Skill(#[from] SkillLoadError),
-    /// The Library refused a read or the record.
     #[error("{0}")]
     Library(String),
-    /// The run began, then the Library refused one of its writes: it stopped there, keeping
-    /// what it had stored.
     #[error("the run's results couldn't be saved: {0}")]
     NotSaved(String),
-    /// A run is already going for this Library, or it closed.
     #[error(transparent)]
     Lane(#[from] EvalLaneRefusal),
-    /// The plan has no Library skill to record (a folder plan); folder plans run with [`run`].
     #[error("a folder plan has no Library to record into")]
     NotALibraryRun,
-    /// Every cell already ran under what the run would run on: nothing starts.
     #[error("up to date: every case already ran on this version")]
     UpToDate,
     /// A harness doesn't know the model the run asked it for: the run stopped at its first
     /// trial there.
     #[error("{} doesn't know the model {}", crate::harness_catalog::display_name(.0.harness), .0.model)]
     ModelRefused(ModelRefusal),
-    /// The run's thread couldn't start.
     #[error("the run couldn't start: {0}")]
     Thread(String),
     /// Claude Code, which drafts cases, can't run here.
     #[error(transparent)]
     Probe(#[from] ProbeError),
-    /// Claude Code didn't draft cases.
     #[error(transparent)]
     Draft(#[from] eval_runner::helper::HelperError),
 }
@@ -296,47 +269,29 @@ pub struct SkippedHarness {
     pub reason: ProbeError,
 }
 
-/// What a run tests besides the versions: shared by both kinds of plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalRunOptions {
     pub harnesses: Vec<HarnessId>,
-    /// The model each harness runs on when the eval names none for it: Set up evals' choice,
-    /// or `kitling eval --model`. The eval's own `[models]` always wins.
     pub models: BTreeMap<HarnessId, EvalModel>,
-    /// The effort each harness runs at with [`Self::models`]' model, when the eval names no
-    /// model or effort for it: Set up evals' choice, or `kitling eval --effort`.
     pub efforts: BTreeMap<HarnessId, EvalEffort>,
-    /// Models and efforts for this run only, per harness: each wins over the eval's own
-    /// `[models]` and `[efforts]` (`EvalRunStart::models`, the Run popover's model menu).
     pub this_run: ModelPins,
-    /// The model Claude Code judges task results on (Set up evals' drafting and judging model).
     pub judge_model: EvalModel,
-    /// The tests to run; empty runs every test.
     pub cases: Vec<CaseId>,
-    /// How many trials each case gets.
     pub depth: RunDepth,
     pub timeout: Duration,
-    /// The most a trial may spend, in USD, for a harness with a spending cap.
     pub budget_usd: Option<String>,
-    /// How many trials go at once in each harness (Set up evals' "trials at once"); harnesses
-    /// always run side by side.
     pub parallelism: Parallelism,
 }
 
-/// One AI harness evals can run in, as Set up evals lists it.
 #[derive(Clone, Debug)]
 pub struct EvalHarness {
     pub harness: HarnessId,
     /// The version installed here, or why it can't run evals.
     pub probed: Result<String, ProbeError>,
-    /// The models the harness itself offers, in its order: empty when it lists none (its spec
-    /// has no `model_catalog`), isn't installed, or couldn't be asked.
     pub models: Vec<CatalogModel>,
 }
 
 impl EvalHarness {
-    /// `harness` as installed at `version`, or not installed (`None`), listing no models: how a
-    /// sandbox without harnesses answers a probe.
     #[must_use]
     pub fn of(harness: HarnessId, version: Option<String>) -> Self {
         Self {
@@ -349,14 +304,12 @@ impl EvalHarness {
         }
     }
 
-    /// This harness listing `models`, as a sandbox's fixed probe answers.
     #[must_use]
     pub fn with_models(mut self, models: Vec<CatalogModel>) -> Self {
         self.models = models;
         self
     }
 
-    /// Whether the harness takes a reasoning effort at all (its spec's `effort_args`).
     #[must_use]
     pub fn takes_effort(&self) -> bool {
         headless_spec(self.harness).is_some_and(|headless| !headless.effort_args.is_empty())
@@ -373,8 +326,6 @@ impl EvalHarness {
             .collect()
     }
 
-    /// The efforts `model` takes: its catalog entry's, else the harness's
-    /// [`effort_levels`](Self::effort_levels); none when the harness takes no effort.
     #[must_use]
     pub fn efforts_for(&self, model: &str) -> Vec<EvalEffort> {
         if !self.takes_effort() {
@@ -392,8 +343,6 @@ fn headless_spec(harness: HarnessId) -> Option<&'static harnesses::spec::Headles
     harnesses::spec::spec(harness).headless.as_ref()
 }
 
-/// Every built-in harness with a headless mode, in the built-in order: the harnesses evals can
-/// run in.
 pub fn headless_harnesses() -> impl Iterator<Item = HarnessId> {
     HarnessId::BUILT_IN
         .into_iter()
@@ -453,37 +402,26 @@ pub fn eval_harnesses(environment: &EvalEnvironment) -> Vec<EvalHarness> {
         .collect()
 }
 
-/// The Library skill a plan runs, and how its record is labelled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryRun {
     pub resource_id: ResourceId,
     pub trigger: EvalTrigger,
-    /// The agent that started it (`agent:<name>`); `None` for the user's runs.
     pub started_by: Option<String>,
     pub subject: RunSubject,
 }
 
-/// A run, ready to start: `PlanEvalRun`'s answer.
 pub struct EvalRunPlan {
-    /// What the runner executes: the suite, the arms (baseline first), the harnesses that can
-    /// run, the cases, trials, timeout, budget and judge.
     pub request: EvalRunRequest,
     /// Chosen harnesses that can't run here, and why.
     pub skipped: Vec<SkippedHarness>,
-    /// What the first pass runs, counted per harness, model and kind of trial, with its judge
-    /// calls and the confirm trials a comparison can add: what estimates are made from.
     pub work: PlannedWork,
-    /// Where the run is recorded; `None` for a folder run.
     pub library: Option<LibraryRun>,
     /// A before-update check of an update that carries its own cases: they run after the
     /// check, as their own run, once the check lets the update apply. They never decide it.
     pub own_cases: Option<OwnCases>,
-    /// How a Library plan was made, so a run queued behind another is planned again once it
-    /// has the lane ([`start`]): what that run stored meanwhile is reused, not run twice.
     pub replan: Option<Replan>,
 }
 
-/// What a Library plan was made from ([`plan_library`]).
 #[derive(Clone, Debug)]
 pub struct Replan {
     start: EvalRunStart,
@@ -503,14 +441,11 @@ pub struct OwnCases {
 }
 
 impl EvalRunPlan {
-    /// The arms as stored.
     #[must_use]
     pub fn stored_arms(&self) -> Vec<Arm> {
         self.request.arms.iter().map(ArmInput::arm).collect()
     }
 
-    /// The version under test: the later of the two compared versions, else the first
-    /// version.
     #[must_use]
     pub fn subject(&self) -> Option<&ArmInput> {
         let mut revisions = self
@@ -522,7 +457,6 @@ impl EvalRunPlan {
         revisions.next().or(first)
     }
 
-    /// The version `subject` is compared with, when the run compares two.
     #[must_use]
     pub fn baseline(&self) -> Option<&ArmInput> {
         let mut revisions = self
@@ -569,8 +503,6 @@ impl EvalRunPlan {
         .collect()
     }
 
-    /// What `report` says about the subject: its score, Quality, Security, uplift and, when
-    /// two versions ran, each case's change.
     #[must_use]
     pub fn summary(&self, report: &EvalRunReport) -> EvalSummary {
         let subject = self.subject();
@@ -606,8 +538,6 @@ impl EvalRunPlan {
         )
     }
 
-    /// Whether every cell already ran under what the run would run on: nothing to start
-    /// ("Up to date").
     #[must_use]
     pub fn is_up_to_date(&self) -> bool {
         matches!(&self.request.cells, RunCells::Only(cells) if cells.is_empty())
@@ -620,13 +550,6 @@ impl EvalRunPlan {
     }
 }
 
-/// Plans a run of skill folders: `current`, against `baseline` when given, and without the
-/// skill when `uplift`.
-///
-/// # Errors
-///
-/// Returns why the run can't go: no tests, a case the suite doesn't have, or no harness that
-/// can run.
 pub fn plan_folder(
     current: &SkillUnderEval,
     baseline: Option<&SkillUnderEval>,
@@ -655,11 +578,6 @@ pub fn plan_folder(
 /// baseline that delivers the head's files isn't run, and every cell whose result is stored
 /// under what it would run on now is reused ([`engine::eval_reuse`]): a plan whose cells all
 /// ran runs nothing ([`EvalRunPlan::is_up_to_date`]).
-///
-/// # Errors
-///
-/// Returns why the run can't go: a version the Library can't read or that isn't a skill, no
-/// tests, no waiting update, or no harness that can run.
 pub fn plan_library(
     runtime: &LibraryRuntime,
     start: &EvalRunStart,
@@ -673,12 +591,7 @@ pub fn plan_library(
 ///
 /// `suite_from` is the published version: whatever the version under test carries, an
 /// agent's attempt is graded on the published version's suite, and both versions run the same
-/// cases (docs/mcp-agent-ux-plan.md, 5.3).
-///
-/// # Errors
-///
-/// Returns why the run can't go, as [`plan_library`] does; [`EvalError::NoTests`] when
-/// `suite_from` has no cases.
+/// cases.
 pub fn plan_library_with_suite_of(
     runtime: &LibraryRuntime,
     start: &EvalRunStart,
@@ -779,14 +692,10 @@ fn update_check(
     (head.suite, vec![head.arm, incoming.arm])
 }
 
-/// The run of the update's own cases: `incoming` alone, on its own suite. `None` when it
-/// carries no cases.
 fn own_cases(incoming: SkillUnderEval) -> Option<(EvalSuite, Vec<ArmInput>)> {
     Some((incoming.suite?, vec![incoming.arm]))
 }
 
-/// Plans [`OwnCases`] now (after its check stored its trials): `None` when the update
-/// carries no cases, or every one already ran on it.
 fn plan_own_cases(
     runtime: &LibraryRuntime,
     own: &OwnCases,
@@ -817,8 +726,6 @@ fn plan_own_cases(
     Ok((!plan.is_up_to_date()).then_some(plan))
 }
 
-/// How `start` runs `cases` at `depth`: on its harnesses, each on the eval's model for it (or
-/// the run's own), else `setup`'s; `setup`'s drafting model judges.
 fn run_options(
     start: &EvalRunStart,
     setup: &EvalSetup,
@@ -839,8 +746,6 @@ fn run_options(
     }
 }
 
-/// The skill's stored results `start` may reuse: none for Run again, which runs every planned
-/// trial.
 fn stored_results(
     runtime: &LibraryRuntime,
     start: &EvalRunStart,
@@ -886,7 +791,6 @@ pub fn run_models(
         .collect()
 }
 
-/// The models of `choices`: each harness that has one, for estimates and the runner.
 #[must_use]
 pub fn chosen_models(choices: &BTreeMap<HarnessId, ModelChoice>) -> BTreeMap<HarnessId, String> {
     choices
@@ -895,8 +799,6 @@ pub fn chosen_models(choices: &BTreeMap<HarnessId, ModelChoice>) -> BTreeMap<Har
         .collect()
 }
 
-/// Probes each of `harnesses` in turn: those ready to run, and why each other was skipped.
-/// [`EvalError::NoHarness`] names why each failed when none can run.
 fn probe_harnesses(
     harnesses: &[HarnessId],
     environment: &EvalEnvironment,
@@ -916,8 +818,6 @@ fn probe_harnesses(
     Ok((ready, skipped))
 }
 
-/// What each harness runs on now, its probed version and `choices`' model and effort: a stored
-/// result on the same is reused.
 fn run_on(
     harnesses: &[HarnessSetup],
     choices: &BTreeMap<HarnessId, ModelChoice>,
@@ -1043,10 +943,6 @@ fn plan_arms(
     })
 }
 
-/// Whether a run confirms changes, the trials it runs, and the work they make.
-///
-/// `to_run` are the cells left once reused trials are taken out; when nothing is reused the
-/// run's own `cells` are run as asked.
 fn run_work(
     cells: &RunCells,
     nothing_reused: bool,
@@ -1081,7 +977,6 @@ fn run_work(
     (confirm, RunCells::Only(to_run), work)
 }
 
-/// What a run produced, and how it ended.
 #[derive(Clone, Debug)]
 pub struct EvalRunOutcome {
     pub report: EvalRunReport,
@@ -1131,64 +1026,50 @@ pub fn run(
     EvalRunOutcome { report, status }
 }
 
-/// What a run on a Library sends, in order: each trial as it starts and once it is stored,
-/// then how the run ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EvalRunEvent {
-    /// The run is recorded as started, at this time: its time left counts from here.
-    Begun { started_at_ms: i64 },
-    /// A pass planned its trials: the first pass, tie breaks, or confirm trials. They add to
-    /// the run's one count.
+    Begun {
+        started_at_ms: i64,
+    },
     Planned(PlannedPass),
-    /// "Trial 7 of 20 · Codex", counted across the whole run.
     TrialStarted {
         /// 1-based, across the whole run: it never restarts at 1.
         number: usize,
-        /// Trials planned so far, across the whole run.
         total: usize,
         harness: HarnessId,
         case_id: CaseId,
     },
-    /// A trial ended and is stored: what the run strip counts as it goes.
     TrialFinished(FinishedTrial),
-    /// The run waits, for this reason, before its next trial; the trial that met a limit or a
-    /// sign-out runs again once it goes on. `at_ms` is when it paused, on the run's clock.
-    Paused { pause: RunPause, at_ms: i64 },
-    /// The run goes on after a pause, at `at_ms`: its time left leaves the pause out.
-    Resumed { at_ms: i64 },
-    /// The run ended; the channel closes after this.
+    Paused {
+        pause: RunPause,
+        at_ms: i64,
+    },
+    Resumed {
+        at_ms: i64,
+    },
     Finished(Result<EvalRunFinished, EvalRunFailure>),
 }
 
-/// One pass of a running run, as planned.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlannedPass {
     pub pass: RunPass,
-    /// The cases it runs: "Confirming 2 changed cases".
     pub cases: usize,
-    /// Its trials per harness, model and kind.
     pub work: PlannedWork,
 }
 
-/// One stored trial of a running run, as the run strip counts it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FinishedTrial {
     pub arm: Arm,
     pub harness: HarnessId,
     pub case_id: CaseId,
     pub trial_no: u32,
-    /// What kind of trial it was: trigger trials and task trials are counted apart.
     pub kind: TrialKind,
     pub outcome: TrialOutcome,
-    /// Input and output tokens together; `None` when the harness reported none.
     pub tokens: Option<u64>,
     pub duration_ms: u64,
-    /// What it did, as stored: what See trial shows before the run ends.
     pub steps: Vec<TryStep>,
 }
 
-/// Why a run on a Library ended without a result. `Clone`, so every follower of the run sees
-/// it; [`kind`](Self::kind) says what failed and the message is the [`EvalError`]'s.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{detail}")]
 pub struct EvalRunFailure {
@@ -1196,32 +1077,23 @@ pub struct EvalRunFailure {
     pub detail: String,
 }
 
-/// What kind of failure ended a run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EvalRunFailureKind {
-    /// Another run held the lane, or the lane closed.
     Busy,
-    /// The Library refused a read before the run began.
     Library,
-    /// The run began, then the Library refused one of its writes: it stopped there.
     NotSaved,
-    /// The version's files or cases couldn't be loaded.
     Skill,
-    /// The run's thread couldn't start, or ended without saying how.
     Stopped,
-    /// The plan or its cases couldn't run.
     Plan,
-    /// No chosen harness can run here: why each can't, in a sentence ("Codex isn't
-    /// installed").
-    NoHarness { reasons: Vec<String> },
+    NoHarness {
+        reasons: Vec<String>,
+    },
     /// A harness doesn't know the model the run asked it for (Change model).
     ModelRefused(ModelRefusal),
-    /// Every case already ran on what the run would run on: nothing started.
     UpToDate,
 }
 
 impl EvalRunFailure {
-    /// A run that stopped without saying how it ended.
     #[must_use]
     pub fn stopped(detail: impl Into<String>) -> Self {
         Self {
@@ -1273,37 +1145,26 @@ fn cannot_run(skipped: &SkippedHarness) -> String {
     }
 }
 
-/// How a run on a Library ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EvalRunFinished {
     pub status: EvalRunStatus,
-    /// Trials that ran, a cancelled one included.
     pub trials: usize,
     pub check: CheckResult,
-    /// What was tested, for the check's follow-up (`CheckResult::follow_up`).
     pub subject: RunSubject,
-    /// From its start to its end, and the tokens its trials used: "Took 9 min · 130k tokens".
     pub took: RunTook,
 }
 
-/// A started run on a Library.
 pub struct EvalRunHandle {
     pub run_id: EvalRunId,
-    /// Progress in order, ending with [`EvalRunEvent::Finished`]. It closes once the run's
-    /// thread is done.
     pub events: async_channel::Receiver<EvalRunEvent>,
     /// Never carries a message; it closes once the run's thread is done, so a host can wait for
     /// the run to end (on quit) without taking its progress.
     pub done: async_channel::Receiver<()>,
 }
 
-/// What [`start`] does while another run of the Library goes or waits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WhenBusy {
-    /// Refuse it ([`EvalError::Lane`]): an agent's run, told whose run holds the lane.
     Refuse,
-    /// Queue it behind the others: it starts once every run before it ended (the person's
-    /// runs and automatic runs). Cancelling it takes it out of the queue.
     Queue,
 }
 
@@ -1320,12 +1181,6 @@ pub enum WhenBusy {
 /// before-update check that lets its update apply runs the update's [`OwnCases`] next, on the
 /// same lane and progress, recorded as a run of their own; [`EvalRunEvent::Finished`] still
 /// says what the check found.
-///
-/// # Errors
-///
-/// Returns [`EvalError::UpToDate`] when every cell already ran (nothing starts),
-/// [`EvalError::Lane`] while another run of the Library goes (when refusing) or once it closed,
-/// [`EvalError::NotALibraryRun`] for a folder plan, or [`EvalError::Thread`].
 pub fn start(
     runtime: Arc<LibraryRuntime>,
     plan: EvalRunPlan,
@@ -1455,13 +1310,6 @@ fn expected_trial_tokens(
     Some(estimate.tokens.low.midpoint(estimate.tokens.high) / trials)
 }
 
-/// `plan` made again from what it was made from, now its run has the lane; a plan that
-/// reuses no stored result (Run again, a folder plan) is kept as it is.
-///
-/// # Errors
-///
-/// Returns why it can't go now: [`EvalError::UpToDate`] when the run before it stored every
-/// trial it would run, or why the plan can't be made any more.
 fn replanned(
     runtime: &LibraryRuntime,
     plan: EvalRunPlan,
@@ -1493,14 +1341,11 @@ fn replanned(
     Ok(again)
 }
 
-/// A run admitted at once, or waiting its turn.
 enum Admitting {
     Now(crate::scheduling::eval_lane::EvalAdmission),
     Queued(crate::scheduling::eval_lane::QueuedRun),
 }
 
-/// A run thread's lane admission, progress channel and environment: what each run it records
-/// reports to.
 struct Going<'a> {
     runtime: &'a LibraryRuntime,
     environment: &'a EvalEnvironment,
@@ -1509,8 +1354,6 @@ struct Going<'a> {
     sender: &'a async_channel::Sender<EvalRunEvent>,
 }
 
-/// Whether a run says it has begun: the first run of a thread does; the update's own cases
-/// that follow its check go on in the same strip.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Announce {
     Begun,
@@ -1518,7 +1361,6 @@ enum Announce {
 }
 
 impl Going<'_> {
-    /// Records `plan` on `target` as `run_id` and runs it, reporting each event.
     fn run(
         &self,
         plan: &EvalRunPlan,
@@ -1601,8 +1443,6 @@ impl Going<'_> {
         recorder.finish(&outcome).map_err(not_saved)
     }
 
-    /// Plans and runs the update's own cases after its check, as their own run. Whatever
-    /// happens to it is logged: the check already decided.
     fn run_own_cases(&self, own: &OwnCases) {
         let ran = plan_own_cases(self.runtime, own, self.environment).and_then(|plan| {
             let Some((plan, target)) =
@@ -1621,7 +1461,6 @@ impl Going<'_> {
     }
 }
 
-/// A Library error once a run began: its results couldn't be saved.
 fn not_saved(error: EvalError) -> EvalError {
     match error {
         EvalError::Library(detail) => EvalError::NotSaved(detail),
@@ -1629,31 +1468,23 @@ fn not_saved(error: EvalError) -> EvalError {
     }
 }
 
-/// Asks the Library's run `run_id` to stop (`CancelEvalRun`); `false` when it isn't the run
-/// going.
 #[must_use]
 pub fn cancel(runtime: &LibraryRuntime, run_id: &EvalRunId) -> bool {
     runtime.scheduler().eval_lane().cancel(run_id)
 }
 
-/// Records a run on its Library as it goes: begun before its first trial (`BeginEvalRun`),
-/// each trial as it ends (`RecordEvalTrial`), and its end (`FinishEvalRun`).
 struct RunRecorder<'a> {
     runtime: &'a LibraryRuntime,
     plan: &'a EvalRunPlan,
     target: &'a LibraryRun,
     run_id: EvalRunId,
     started_at_ms: i64,
-    /// What each of the plan's arms delivers, in the plan's order.
     delivered: Vec<(Arm, DeliveredDigest)>,
-    /// The first trial the Library refused; the run stops there and ends with it.
     failed: Option<EvalError>,
-    /// The tokens the trials' model judges used: counted in what the run took.
     judge_tokens: std::cell::Cell<u64>,
 }
 
 impl<'a> RunRecorder<'a> {
-    /// Records the run as started now, with the trials its first pass plans.
     fn begin(
         runtime: &'a LibraryRuntime,
         plan: &'a EvalRunPlan,
@@ -1693,8 +1524,6 @@ impl<'a> RunRecorder<'a> {
         }
     }
 
-    /// Stores `trial` with its `transcript`, then says what the run strip counts of it: its
-    /// tokens with its judges' (`judge_tokens`), as the budget counts them.
     fn record(
         &self,
         trial: &TrialRecord,
@@ -1768,7 +1597,6 @@ impl<'a> RunRecorder<'a> {
         }
     }
 
-    /// Records how the run ended; a run that stored no trial leaves nothing.
     fn finish(self, outcome: &EvalRunOutcome) -> Result<EvalRunFinished, EvalError> {
         let finished_at_ms = now_ms().max(self.started_at_ms);
         let ran = outcome.report.ran();
@@ -1805,12 +1633,6 @@ impl<'a> RunRecorder<'a> {
     }
 }
 
-/// Writes `report`'s counts-only records into `folder`'s `evals/results/`, one file per
-/// Revision, each an array of canonical records. Returns the files written.
-///
-/// # Errors
-///
-/// Returns the first file that couldn't be written.
 pub fn write_results(
     folder: &Path,
     plan: &EvalRunPlan,
@@ -1872,7 +1694,6 @@ impl HeadCache {
         loaded
     }
 
-    /// Forgets every Revision but `heads`.
     fn keep_only(&self, heads: &BTreeSet<&RevisionId>) {
         self.heads()
             .retain(|revision_id, _| heads.contains(revision_id));
@@ -1883,7 +1704,6 @@ impl HeadCache {
     }
 }
 
-/// Why a head couldn't be read, as a plain sentence with the raw text kept as detail.
 fn suite_error(error: &EvalError) -> SuiteError {
     match error {
         EvalError::Skill(error) => skill_load_error(error),
@@ -1894,7 +1714,6 @@ fn suite_error(error: &EvalError) -> SuiteError {
     }
 }
 
-/// A [`SkillLoadError`] as a plain sentence, with the raw text kept as detail.
 fn skill_load_error(error: &SkillLoadError) -> SuiteError {
     let message = match error {
         SkillLoadError::Folder(_) => "Kitling couldn't read the skill's files.".to_owned(),
@@ -1954,11 +1773,6 @@ pub fn run_context(setup: Option<&EvalSetup>, probed: &[EvalHarness]) -> RunCont
 /// Quality checks) and each listed skill's baseline (once per Revision, [`HeadCache`]), and the
 /// Library's loads in the 7 and 30 days up to `now_ms`, with `baselines` the person chose and
 /// what a next run runs on (`context`, [`run_context`]).
-///
-/// # Errors
-///
-/// Returns why the Library couldn't answer the listing, the runs or the loads. A head that
-/// can't be read is that skill's card's error instead.
 pub fn read_overview(
     runtime: &LibraryRuntime,
     baselines: &BTreeMap<ResourceId, RevisionId>,
@@ -2040,7 +1854,6 @@ pub fn read_overview(
     })
 }
 
-/// Each Resource's loads in the 7 and 30 days up to `now_ms` (`ReadRecentLoads`).
 fn read_recent_loads(
     runtime: &LibraryRuntime,
     now_ms: i64,
@@ -2054,7 +1867,6 @@ fn read_recent_loads(
     }
 }
 
-/// Each skill's newest results per cell and newest run (`ReadEvalLatestResults`).
 fn latest_results(runtime: &LibraryRuntime) -> Result<LatestEvalResults, EvalError> {
     match execute(runtime, |generation| {
         LibraryCommand::ReadEvalLatestResults { generation }
@@ -2064,11 +1876,6 @@ fn latest_results(runtime: &LibraryRuntime) -> Result<LatestEvalResults, EvalErr
     }
 }
 
-/// Every skill's measured trials (`ReadEvalTrialStats`): what run estimates are made from.
-///
-/// # Errors
-///
-/// Returns [`EvalError::Library`] when the trials cannot be read.
 pub fn read_trial_stats(runtime: &LibraryRuntime) -> Result<TrialStats, EvalError> {
     match execute(runtime, |generation| LibraryCommand::ReadEvalTrialStats {
         generation,
@@ -2087,11 +1894,6 @@ pub fn read_trial_stats(runtime: &LibraryRuntime) -> Result<TrialStats, EvalErro
 /// checks, tidied for review (`domain::eval_drafting::tidy_drafts`). Every case is new
 /// (`id: None`), for the person to edit before anything is saved. It blocks for up to a few
 /// minutes: call it on a thread of its own; `cancel` stops it.
-///
-/// # Errors
-///
-/// Returns why nothing was drafted: Claude Code can't run here, or its run failed, was
-/// cancelled, or answered without the schema.
 pub fn draft_cases(
     environment: &EvalEnvironment,
     model: &EvalModel,
@@ -2140,10 +1942,6 @@ fn judge(
 ///
 /// That is its suite, its Quality checks, Security level and idle cost, and the results
 /// committed in its files. Tests that can't be read leave the rest: they are reported beside it.
-///
-/// # Errors
-///
-/// Returns why the Revision's files don't make a skill.
 pub fn loaded_head(revision: EvalRevision) -> Result<LoadedHead, SkillLoadError> {
     let (arm, suite) = revision_arm_and_suite(revision)?;
     let committed = match &arm {
@@ -2201,8 +1999,6 @@ fn committed_results(files: &[(String, &[u8])]) -> Vec<(String, EvalResultV1)> {
     records
 }
 
-/// Runs one command at the runtime's current generation, as the app.
-/// Runs one direct Library command for the eval service, as the app.
 pub(crate) fn execute(
     runtime: &LibraryRuntime,
     command: impl FnOnce(engine::ids::Generation) -> LibraryCommand,
@@ -2235,8 +2031,6 @@ fn read_revision(
     }
 }
 
-/// A followed skill's waiting update as a skill under eval, under an id derived from its files
-/// (it has no Revision until it applies).
 fn read_incoming(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,

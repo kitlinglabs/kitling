@@ -36,7 +36,6 @@ fn results_height(viewport_height: f32, failed_sources: u8) -> f32 {
 #[derive(Clone, gpui::IntoElement)]
 pub struct GlobalSearchView {
     route: Entity<GlobalSearchRoute>,
-    /// The palette's state, which the route builds when the palette first opens.
     command: Entity<CommandState>,
 }
 
@@ -45,8 +44,6 @@ impl GlobalSearchView {
         Self { route, command }
     }
 
-    /// Opens the confirmed row's result. The palette reports rows by position; every result
-    /// sits in the one group, so the row is the result's index.
     fn open_result(&self, index: usize, window: &mut Window, cx: &mut App) {
         let Some(target) = self
             .route
@@ -62,8 +59,6 @@ impl GlobalSearchView {
         });
     }
 
-    /// One result's palette row, named by the result's name. The route builds these when its
-    /// results change, not on every render.
     pub(crate) fn result_item(entry: &GlobalSearchEntry) -> CommandItem {
         let name = entry.name.clone();
         let detail = entry.detail.clone();
@@ -112,7 +107,6 @@ impl GlobalSearchView {
         })
     }
 
-    /// Each source's failure with its row id.
     fn source_failures(route: &GlobalSearchRoute) -> [Option<(&'static str, SharedString)>; 3] {
         [
             route
@@ -130,9 +124,6 @@ impl GlobalSearchView {
         ]
     }
 
-    /// The palette's empty slot, announced as a status so a search that finds nothing is heard.
-    /// The palette's empty slot: its message and, when a query found nothing in the Library,
-    /// a way on to look for it in Discover.
     fn render_empty(
         message: Option<SharedString>,
         discover: Option<(String, Entity<GlobalSearchRoute>)>,

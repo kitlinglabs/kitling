@@ -1,4 +1,4 @@
-//! The Library's tags (docs/library-control-plan.md, Phase 3), read from each Resource's
+//! The Library's tags, read from each Resource's
 //! `tags_json` for the status: each tag with its Resources and what they cost at the start of a
 //! session, and how many Resources carry none. Counts cover what the Library lists, so a global
 //! instruction (shown above the list, not in it) counts in none of them.
@@ -9,12 +9,6 @@ use engine::read_models::{TagMember, TagSummary};
 use std::collections::BTreeMap;
 
 impl LibraryStore {
-    /// Every tag a listed Resource carries, by name, and how many listed Resources carry none.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the rows cannot be read, or an invalid-data error for a
-    /// stored id, kind or harness this build does not know.
     #[allow(clippy::too_many_lines)]
     pub fn tag_summaries(&self) -> Result<(Vec<TagSummary>, usize), LibraryError> {
         let listed =

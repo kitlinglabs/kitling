@@ -72,9 +72,7 @@ use std::sync::Arc;
 
 const USAGE_HISTORY_DESCRIPTION: &str =
     "Resets usage counts for your resources, including how often each was used over time.";
-/// What the Library row says: where the Library lives is not a choice.
 const LIBRARY_KEPT_ON_THIS_MAC: &str = "Kept on this Mac.";
-/// Settings pages are centred beside the navigation, capped at a readable width.
 const SETTINGS_CONTENT_MAX_WIDTH: f32 = 680.;
 const SETTINGS_PAGE_PADDING: f32 = 32.;
 
@@ -183,9 +181,6 @@ pub(crate) fn settings_group(id: impl Into<SharedString>) -> SettingsGroup {
     }
 }
 
-/// A Settings `GroupBox` inside an observed element carrying its id, and, once
-/// [`Self::accessibility_label`] names it, `Role::Group` and that name. Children, title and
-/// styles go to the `GroupBox`; the full-width wrapper sits where the box did.
 #[derive(IntoElement)]
 pub(crate) struct SettingsGroup {
     id: SharedString,
@@ -194,13 +189,11 @@ pub(crate) struct SettingsGroup {
 }
 
 impl SettingsGroup {
-    /// Names the group for assistive technology, usually after its heading.
     pub(crate) fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
     }
 
-    /// The heading drawn above the box of rows.
     pub(crate) fn title(mut self, title: impl IntoElement) -> Self {
         self.group = self.group.title(title);
         self
@@ -263,8 +256,6 @@ pub(crate) fn settings_panel(
         )
 }
 
-/// A [`settings_panel`] with `action` (a small button such as Refresh) at the end of its
-/// heading's line.
 pub(crate) fn settings_panel_with_action(
     title: &'static str,
     action: impl IntoElement,
@@ -295,9 +286,6 @@ pub(crate) fn settings_panel_with_action(
         )
 }
 
-/// Settings → Harnesses, "Plugin name": the name field and Save, in the panel's row layout
-/// ([`super::plugin_name_settings`]). `layout` puts them beside the description, or below it
-/// where the panel is too narrow for both.
 pub(crate) fn plugin_name_row(
     description: String,
     field: impl IntoElement,
@@ -325,8 +313,6 @@ pub(crate) fn settings_row(
         .field(trailing)
 }
 
-/// A settings row led by a picture (such as a harness mark), laid out and typeset like a
-/// `SettingRow` and, like one, exposed as a group named by its title.
 pub(crate) fn settings_row_with_leading(
     id: impl Into<gpui::ElementId>,
     title: impl Into<SharedString>,
@@ -465,11 +451,6 @@ enum UpdateProblem {
 }
 
 impl UpdateProblem {
-    /// Reads the phase and cause from the updater's error. The updater reports only its error
-    /// text (`gpui_updater_core::Error`'s `Display`), so this is the one place that parses it: a
-    /// status from the release feed (`…/releases/latest`) is the check, any other URL is the
-    /// download of an asset or `SHA256SUMS`. GitHub answers 404 for a missing or private
-    /// repository and 403 or 429 when it limits requests.
     fn from_error(error: &str) -> Self {
         let status = error
             .strip_prefix("http error: GET ")
@@ -496,8 +477,6 @@ impl UpdateProblem {
         }
     }
 
-    /// The failure in plain words. Only a failed check says "check"; the rest happen after an
-    /// update was found.
     const fn message(self) -> &'static str {
         match self {
             Self::FeedNotPublished => {
@@ -516,8 +495,6 @@ impl UpdateProblem {
         }
     }
 
-    /// The tone its line takes: nothing published yet is expected before the first release, so
-    /// it reads calmly; every other problem is an error.
     const fn tone(self) -> StatusTone {
         match self {
             Self::FeedNotPublished => StatusTone::Neutral,
@@ -531,16 +508,11 @@ impl UpdateProblem {
     }
 }
 
-/// Settings navigation the shell carries out and records in history; an open instruction editor
-/// may have to settle first.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SettingsEvent {
     ShowPage(SettingsPage),
     Leave,
-    /// Open a harness's instruction page, which the Resource editor runs; the shell builds the
-    /// editor on first use.
     OpenInstructions(HarnessId),
-    /// A source's count in Settings › Sources: the Library, filtered to what it brings.
     ShowSourceMembers(crate::routes::library::library_route::SourceFilter),
 }
 
@@ -551,20 +523,15 @@ const fn watch_error(status: &LibraryWatchStatus) -> Option<&'static str> {
     }
 }
 
-/// About's Save logs, as its row shows it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 enum LogsSave {
     #[default]
     Idle,
     Saving,
-    /// Saved here, and shown in Finder.
     Saved(std::path::PathBuf),
-    /// Nothing saved, and why.
     Failed(String),
 }
 
-/// What Settings shows from the Library session, Setup, mutation and Resources state. Each
-/// notifies for much more than this, so the view compares before it re-renders.
 #[derive(Debug, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // A snapshot compared whole, not a set of states.
 struct ShownFacts {
@@ -606,39 +573,25 @@ pub(crate) struct SettingsView {
     library_route: Entity<LibraryRoute>,
     setup_route: Entity<SetupRoute>,
     mutation_state: Entity<MutationState>,
-    /// The Resource editor's state, once the shell has built the editor.
     editor: Option<Entity<ResourceEditorState>>,
-    /// Opens, retries, and leaves the harness instruction page's editor, once built.
     resource_editor: Option<Entity<ResourceEditorController>>,
-    /// The Resources route, whose detail error the instruction page shows.
     resource_route: Entity<ResourceRoute>,
-    /// The editor body the harness instruction page shows inline, built with the editor.
     instruction_editor: Option<Entity<ResourceEditorBodyView>>,
     account: Entity<AccountView>,
     harnesses: Entity<HarnessesView>,
     sources: Entity<super::sources_settings::SourcesSettingsView>,
-    /// Settings › Harnesses' "Plugin name", under Advanced.
     plugin_name: Entity<super::plugin_name_settings::PluginNameSettingsView>,
-    /// Whether Settings › Harnesses' Advanced is open.
     advanced_open: bool,
-    /// The Library panel's Export Library and Import Library row.
     library_file: Entity<LibraryFileView>,
-    /// The command-line tool and MCP setup sections of General.
     agent_setup: Entity<AgentSetupView>,
-    /// Agent access's eval budget, shown while agents can run evals.
     agent_eval_budget: Entity<super::agent_eval_budget::AgentEvalBudgetView>,
-    /// Agent access's Kitling skill switch.
     kitling_skill: Entity<super::kitling_skill_view::KitlingSkillView>,
-    /// Settings › Evals, built when the page first opens (it probes the harnesses then) and
-    /// kept; each later visit starts again from the saved setup.
     evals: Option<Entity<super::evals_settings_view::EvalsSettingsView>>,
-    /// The page shown last, so a return to Evals is told apart from a re-render on it.
     shown_page: SettingsPage,
     /// What this view last drew from the Library session, Setup, mutation and Resources
     /// state; their notifications re-render it only when this changes.
     shown_facts: ShownFacts,
     sidebar: Entity<SettingsSidebarView>,
-    /// About's Save logs.
     logs: LogsSave,
     logs_task: Option<Task<()>>,
     subscriptions: Vec<Subscription>,
@@ -647,9 +600,6 @@ pub(crate) struct SettingsView {
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
-    /// Builds the view with its Account, Harnesses, instruction editor, and sidebar children.
-    /// The Library and Setup routes and the mutation state are the ones `library` reads;
-    /// `catalog` is the shell's shared harness catalog.
     #[allow(clippy::too_many_lines)] // Each child view and its subscription, in order.
     pub(crate) fn new(
         settings_route: Entity<SettingsRoute>,
@@ -722,8 +672,11 @@ impl SettingsView {
                 cx.notify();
             }),
             cx.observe(&library, |view, _, cx| view.refresh_facts(cx)),
-            // Trust requests from the command line are listed on the Agent access page.
-            cx.observe(&requests, |_, _, cx| cx.notify()),
+            cx.observe(&requests, |view, _, cx| {
+                if view.shown_page == SettingsPage::Agents {
+                    cx.notify();
+                }
+            }),
             cx.observe(&setup_route, |view, _, cx| view.refresh_facts(cx)),
             // The route notifies on every query and page change; this view shows only its
             // status read model (the instruction page's list).
@@ -788,8 +741,6 @@ impl SettingsView {
         view
     }
 
-    /// Settings › Evals is showing: built on the first visit, which probes the harnesses, and
-    /// on a later one started again from the saved setup.
     fn show_evals(&mut self, cx: &mut Context<Self>) {
         let handle = self.library.read(cx).request_handle();
         match &self.evals {
@@ -802,8 +753,6 @@ impl SettingsView {
         }
     }
 
-    /// Save logs: the last days of logs as a zip in Downloads, off the foreground, then shown in
-    /// Finder.
     fn save_logs(&mut self, cx: &mut Context<Self>) {
         if self.logs == LogsSave::Saving {
             return;
@@ -832,7 +781,6 @@ impl SettingsView {
         }));
     }
 
-    /// Report: the Report a problem sheet over this window.
     fn report_problem(&self, window: &mut Window, cx: &mut Context<Self>) {
         let status = self
             .library_route
@@ -843,8 +791,6 @@ impl SettingsView {
         super::report_problem_sheet::open(status.as_deref(), None, window, cx);
     }
 
-    /// Takes the Resource editor the shell built on first use, and the inline instruction editor
-    /// body over it.
     pub(crate) fn attach_editor(
         &mut self,
         resource_editor: &Entity<ResourceEditorController>,
@@ -870,18 +816,15 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The Settings navigation the shell places in its sidebar slot.
     pub(crate) const fn sidebar(&self) -> &Entity<SettingsSidebarView> {
         &self.sidebar
     }
 
-    /// Whether the instruction page has the Resource editor's inline body.
     #[cfg(test)]
     pub(crate) const fn has_instruction_editor(&self) -> bool {
         self.instruction_editor.is_some()
     }
 
-    /// Opens Settings › Harnesses' Advanced, as its button does.
     #[cfg(test)]
     pub(crate) const fn open_advanced(&mut self) {
         self.advanced_open = true;
@@ -891,7 +834,6 @@ impl SettingsView {
         self.mutation_state.read(cx).is_busy()
     }
 
-    /// Re-renders when a notification changed something this view shows.
     fn refresh_facts(&mut self, cx: &mut Context<Self>) {
         let facts = ShownFacts::read(
             &self.library,
@@ -1085,7 +1027,6 @@ impl SettingsView {
         )
     }
 
-    /// Automatic checks and the last check, apart from the Library's own settings.
     fn render_harness_checks_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let refresh_available = self.library.read(cx).data_root().is_some();
         settings_panel("Harness checks", None)
@@ -1111,8 +1052,6 @@ impl SettingsView {
             .child(self.render_data_refresh_status(refresh_available, cx))
     }
 
-    /// The kill switch for bringing the harnesses' plugins into the Library: on unless the
-    /// person turns it off.
     fn render_harness_plugins_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         use super::harness_presenters::{BRING_IN_PLUGINS, BRING_IN_PLUGINS_DETAIL};
         settings_panel("Plugins", None).child(settings_row(
@@ -1135,8 +1074,6 @@ impl SettingsView {
         ))
     }
 
-    /// Advanced, folded at the bottom of Settings › Harnesses: the name of Kitling's own Claude
-    /// Code plugin, set once and rarely again.
     fn render_harness_advanced(&self, cx: &Context<Self>) -> impl IntoElement {
         use super::harness_presenters::ADVANCED;
         let open = self.advanced_open;
@@ -1246,8 +1183,6 @@ impl SettingsView {
             })
     }
 
-    /// The Library section. Where the Library lives is not a choice, so the row says it is kept
-    /// on this Mac and offers Show in Finder; its path is in the error screen's details.
     fn render_library_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         settings_panel("Library", None)
             .child(
@@ -1297,10 +1232,6 @@ impl SettingsView {
         });
     }
 
-    /// Whether agents may change content. Off, they only read; on, each change is a version
-    /// the user can undo, and adding tools or sources still asks. Below it, whether they may
-    /// run evals, and while they may, whether they may read transcripts and on what budget.
-    /// Connecting agents is the agent setup view's sections below.
     fn render_agents_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let preferences = self.settings_route.read(cx).preferences();
         let policy = preferences.agent_writes;
@@ -1382,7 +1313,6 @@ impl SettingsView {
         })
     }
 
-    /// Where the kitling command reaches the running app, for diagnosing a connection.
     fn render_troubleshooting_settings(cx: &Context<Self>) -> SettingsGroup {
         let socket = agents_settings::socket_path(cx);
         let socket_copy = socket
@@ -1405,7 +1335,6 @@ impl SettingsView {
         ))
     }
 
-    /// Three short, self-explanatory options: a segmented control the height of a button.
     fn render_theme_choice(&self, cx: &Context<Self>) -> RadioGroup {
         let selected = self.settings_route.read(cx).preferences().theme;
         RadioGroup::new("theme-preference-group")
@@ -1434,7 +1363,6 @@ impl SettingsView {
             }))
     }
 
-    /// Appearance has one setting, so its group has no heading of its own.
     fn render_appearance_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let resolved_label = if cx.theme().mode.is_dark() {
             "dark"
@@ -1467,7 +1395,6 @@ impl SettingsView {
             )
     }
 
-    /// The Software update row's action for `status`; a busy updater offers none.
     fn update_action(status: &UpdateStatus, cx: &Context<Self>) -> Option<Button> {
         match status {
             UpdateStatus::Available(_) => Some(
@@ -1585,7 +1512,6 @@ impl SettingsView {
             .child(Self::render_troubleshooting_settings(cx))
     }
 
-    /// About's Help group: Report a problem, and Save logs with what it did.
     fn render_help_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let report = settings_row(
             "about-report-row",
@@ -1723,9 +1649,6 @@ impl Render for SettingsView {
     }
 }
 
-/// The Settings navigation: Back to the route Settings opened from, then one item per page. A
-/// cached view that observes the Settings route for the page and Back's destination; its
-/// choices reach the shell as the parent view's [`SettingsEvent`]s.
 pub(crate) struct SettingsSidebarView {
     settings_route: Entity<SettingsRoute>,
     parent: WeakEntity<SettingsView>,
@@ -1828,8 +1751,6 @@ mod usage_history;
 mod tests {
     use super::{StatusTone, UpdateProblem, update_description};
 
-    /// A release feed with nothing published yet is expected before the first release, so it
-    /// reads calmly; a failure to reach GitHub, or any other failure, stays an error.
     #[test]
     fn a_feed_not_published_yet_is_calm_and_real_failures_are_errors() {
         const FEED: &str = "https://api.github.com/repos/kitling/releases/releases/latest";

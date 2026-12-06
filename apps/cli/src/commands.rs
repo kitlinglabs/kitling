@@ -28,10 +28,8 @@ fn usage(message: impl Into<String>) -> Box<Response> {
     ))
 }
 
-/// How the host reports a Resource that moved past the caller's `--if-match`.
 const STALE_RESOURCE_MESSAGE: &str = "the resource changed since ";
 
-/// The command that shows a Resource's current etag, for requests that carry an `--if-match`.
 fn refresh_command(request: &Request) -> Option<String> {
     match request {
         Request::ResourceUpdate { kind, selector, .. }
@@ -62,19 +60,15 @@ impl Session {
         }
     }
 
-    /// Runs later requests as `actor`, closing a transport opened for the earlier identity.
     pub fn set_actor(&mut self, actor: Actor) {
         self.target.actor = actor;
         self.release();
     }
 
-    /// Closes the transport, so an idle session does not hold the Library.
     pub fn release(&mut self) {
         self.transport = None;
     }
 
-    /// Sends `request` as the session actor, pointing a stale `--if-match` at the command that
-    /// shows the current etag.
     pub fn send(&mut self, request: Request) -> Response {
         let refresh = refresh_command(&request);
         let mut response = self.request(request);
@@ -90,7 +84,6 @@ impl Session {
         response
     }
 
-    /// Sends `request` as the session actor, opening the transport on first use.
     pub fn request(&mut self, request: Request) -> Response {
         let transport = match self.transport.take() {
             Some(transport) => transport,
@@ -114,7 +107,6 @@ impl Session {
         response
     }
 
-    /// Sends `request`, turning a failure into the early return of a multi-step command.
     fn require(&mut self, request: Request) -> Outcome<Response> {
         let response = self.send(request);
         if response.ok {
@@ -125,7 +117,6 @@ impl Session {
     }
 }
 
-/// Runs one command that talks to the Library.
 pub fn run(session: &mut Session, command: Verb) -> Response {
     match execute(session, command) {
         Ok(response) => response,
@@ -245,17 +236,11 @@ fn source(action: SourceAction) -> Request {
     }
 }
 
-/// Resolves `path` against the working directory.
-///
-/// # Errors
-///
-/// Returns a usage failure when the working directory is unavailable.
 pub fn absolute(path: &Path) -> Outcome<PathBuf> {
     std::path::absolute(path)
         .map_err(|error| usage(format!("could not resolve {}: {error}", path.display())))
 }
 
-/// Reads a body from a file, or stdin for `-`.
 fn read_body(file: &Path) -> Outcome<String> {
     if file == Path::new("-") {
         let mut body = String::new();
@@ -269,8 +254,8 @@ fn read_body(file: &Path) -> Outcome<String> {
     }
 }
 
-fn optional_body(file: Option<&PathBuf>) -> Outcome<Option<String>> {
-    file.map(|file| read_body(file)).transpose()
+fn optional_body(file: Option<&Path>) -> Outcome<Option<String>> {
+    file.map(read_body).transpose()
 }
 
 fn format(value: Option<&str>) -> Outcome<Option<ContentFormat>> {
@@ -282,7 +267,6 @@ fn format(value: Option<&str>) -> Outcome<Option<ContentFormat>> {
         .transpose()
 }
 
-/// Fails before any Library access when a change has neither `--if-match` nor `--force`.
 fn require_precondition(precondition: &Precondition) -> Outcome<()> {
     if precondition.if_match.is_none() && !precondition.force {
         return Err(usage("this change needs --if-match <etag> (or --force)"));
@@ -290,7 +274,6 @@ fn require_precondition(precondition: &Precondition) -> Outcome<()> {
     Ok(())
 }
 
-/// The etag a change must carry: `--if-match`, or with `--force` the one `current` reports.
 fn chosen_etag(precondition: &Precondition, current: &Response) -> Outcome<String> {
     precondition
         .if_match
@@ -299,9 +282,6 @@ fn chosen_etag(precondition: &Precondition, current: &Response) -> Outcome<Strin
         .ok_or_else(|| usage("the current entity has no etag"))
 }
 
-/// For an update or delete: the etag to send, reading the current entity only for `--force`.
-/// An update's omitted fields keep their stored values on the Library side, so nothing else is
-/// read here.
 fn etag_for_change(
     session: &mut Session,
     precondition: &Precondition,
@@ -342,7 +322,7 @@ fn resource(
             idempotency_key,
         } => {
             let name = fields.name.ok_or_else(|| usage("create needs --name"))?;
-            let content = optional_body(fields.file.as_ref())?
+            let content = optional_body(fields.file.as_deref())?
                 .ok_or_else(|| usage("create needs --file <path> or --file -"))?;
             session.send(Request::ResourceCreate {
                 kind,
@@ -434,7 +414,6 @@ fn resource(
     })
 }
 
-/// The authored fields an update or proposal changes; one left out keeps its stored value.
 type ChangedFields = (
     Option<String>,
     Option<String>,
@@ -442,25 +421,21 @@ type ChangedFields = (
     Option<Vec<String>>,
 );
 
-/// The fields of an update or proposal as given; no `--tag` keeps the current tags.
 fn given(fields: ResourceFields) -> Outcome<ChangedFields> {
     Ok((
         fields.name,
         fields.description,
-        optional_body(fields.file.as_ref())?,
+        optional_body(fields.file.as_deref())?,
         (!fields.tags.is_empty()).then_some(fields.tags),
     ))
 }
 
-/// The answers a folder import carries.
 struct FolderAnswers {
     allow: Vec<String>,
     deny: Vec<String>,
     skip_targets: Vec<String>,
 }
 
-/// Previews a skill folder, or imports it bound to the previewed digest with every decision
-/// answered by path.
 fn import_folder(
     session: &mut Session,
     path: String,
@@ -658,7 +633,7 @@ fn prompt(session: &mut Session, action: PromptAction) -> Outcome<Response> {
             session.send(Request::PromptCreate {
                 name: name.ok_or_else(|| usage("create needs --name"))?,
                 description: description.unwrap_or_default(),
-                content: optional_body(file.as_ref())?
+                content: optional_body(file.as_deref())?
                     .ok_or_else(|| usage("create needs --file <path> or --file -"))?,
                 content_format: format(content_format.as_deref())?.unwrap_or_default(),
             })
@@ -678,7 +653,7 @@ fn prompt(session: &mut Session, action: PromptAction) -> Outcome<Response> {
                 if_match,
                 name: fields.name,
                 description: fields.description,
-                content: optional_body(fields.file.as_ref())?,
+                content: optional_body(fields.file.as_deref())?,
                 content_format: format(fields.format.as_deref())?,
             })
         }
@@ -766,8 +741,6 @@ fn context(session: &mut Session, action: ContextAction) -> Outcome<Response> {
     })
 }
 
-/// The save that imports `folder`: its text files as notes, or as file references inside the
-/// Project folder.
 fn context_import(
     folder: &Path,
     title: Option<String>,
@@ -839,7 +812,6 @@ fn context_import(
     })
 }
 
-/// Resolves `path` to its canonical folder, without `.`, `..`, or symlinks.
 fn canonical(path: &Path) -> Outcome<PathBuf> {
     path.canonicalize()
         .map_err(|error| usage(format!("could not resolve {}: {error}", path.display())))
@@ -872,7 +844,7 @@ fn context_document(session: &mut Session, action: ContextDocAction) -> Outcome<
             name: fields.name.ok_or_else(|| usage("create needs --name"))?,
             description: fields.description.unwrap_or_default(),
             content_format: format(fields.format.as_deref())?.unwrap_or_default(),
-            body: optional_body(fields.file.as_ref())?
+            body: optional_body(fields.file.as_deref())?
                 .ok_or_else(|| usage("create needs --file <path> or --file -"))?,
         }),
         ContextDocAction::Update {
@@ -893,7 +865,7 @@ fn context_document(session: &mut Session, action: ContextDocAction) -> Outcome<
                 name: fields.name,
                 description: fields.description,
                 content_format: format(fields.format.as_deref())?,
-                body: optional_body(fields.file.as_ref())?,
+                body: optional_body(fields.file.as_deref())?,
             })
         }
         ContextDocAction::Delete { id, precondition } => {

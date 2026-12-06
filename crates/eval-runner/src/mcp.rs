@@ -1,4 +1,4 @@
-//! MCP eval trials (docs/mcp-agent-ux-plan.md, Phase 3).
+//! MCP eval trials.
 //!
 //! One trial is Claude Code answering a case prompt headless with exactly one MCP server, named
 //! in a `--mcp-config` file in the trial folder. Everything else is an ordinary trial: the
@@ -23,20 +23,15 @@ use serde_json::{Value, json};
 use super::probe::HarnessSetup;
 use super::trial::{ArmInput, TrialRequest, run_trial};
 
-/// The one stdio MCP server a trial may use.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct McpServer {
-    /// The server's name in the config; its tools are `mcp__<name>__<tool>`.
     pub name: String,
     pub command: PathBuf,
     pub args: Vec<String>,
-    /// The server's whole environment beyond what the harness passes on; this is where its
-    /// `HOME` points into a sandbox.
     pub env: BTreeMap<String, String>,
 }
 
 impl McpServer {
-    /// The `--mcp-config` document: this server and nothing else.
     #[must_use]
     pub fn config(&self) -> Value {
         json!({
@@ -51,32 +46,25 @@ impl McpServer {
         })
     }
 
-    /// Claude Code's permission rule allowing every tool of this server and nothing else.
     #[must_use]
     pub fn allowed_tools(&self) -> String {
         format!("mcp__{}", self.name)
     }
 
-    /// The prefix of this server's tool names as Claude Code reports them.
     fn tool_prefix(&self) -> String {
         format!("{}__", self.allowed_tools())
     }
 }
 
-/// Everything one MCP trial needs.
 pub struct McpTrialRequest<'a> {
     pub setup: &'a HarnessSetup,
     pub prompt: &'a str,
     pub server: &'a McpServer,
-    /// The pinned model, or `None` for the harness's default.
     pub model: Option<&'a str>,
-    /// The chosen effort, or `None` for the harness's or model's default.
     pub effort: Option<&'a str>,
     pub timeout: Duration,
     pub budget_usd: Option<&'a str>,
-    /// Where the trial's temporary folder is made; it is deleted after the trial.
     pub scratch: &'a Path,
-    /// The app's environment.
     pub env: Env<'a>,
 }
 
@@ -89,20 +77,13 @@ pub struct McpTrialRun {
     /// Why a trial that started didn't finish ("didn't finish within 300 s"): it counts as
     /// failed, so a hang never passes.
     pub unfinished: Option<String>,
-    /// The agent's last message.
     pub answer: String,
-    /// Calls to the server's tools.
     pub tool_calls: u32,
-    /// Calls to the server's tools that returned an error.
     pub tool_errors: u32,
-    /// Tokens and wall time.
     pub metrics: TrialMetrics,
-    /// The model the harness reported, when it did.
     pub model: Option<String>,
 }
 
-/// Runs one MCP trial in Claude Code, the one harness whose headless mode takes an MCP config
-/// (and, with `--strict-mcp-config` in its spec, ignores every other server).
 #[must_use]
 pub fn run_mcp_trial(request: &McpTrialRequest<'_>, cancel: &AtomicBool) -> McpTrialRun {
     let refused = |detail: String| McpTrialRun {
@@ -174,7 +155,6 @@ pub fn run_mcp_trial(request: &McpTrialRequest<'_>, cancel: &AtomicBool) -> McpT
     }
 }
 
-/// The agent's last non-empty message.
 fn last_message(events: &[TrialEvent]) -> &str {
     events
         .iter()
@@ -192,9 +172,7 @@ fn last_message(events: &[TrialEvent]) -> &str {
 /// read here.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ServerToolCalls {
-    /// The prefix of the server's tool names.
     prefix: String,
-    /// The ids of the server's calls, to match their results.
     ids: Vec<String>,
     pub calls: u32,
     pub errors: u32,
@@ -208,7 +186,6 @@ impl ServerToolCalls {
         }
     }
 
-    /// Counts what one output line holds.
     pub(crate) fn observe(&mut self, line: &str) {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             return;

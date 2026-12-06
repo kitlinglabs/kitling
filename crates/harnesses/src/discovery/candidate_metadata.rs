@@ -183,8 +183,6 @@ pub(super) fn read_candidate(
     }))
 }
 
-/// What `candidate`'s own entrypoint states about its Resource, read as discovery reads it at
-/// the candidate's first location; nothing for a candidate with no location.
 #[must_use]
 pub fn declared_metadata(candidate: &DiscoveryCandidate) -> DeclaredMetadata {
     let item = &candidate.item;
@@ -206,8 +204,6 @@ pub fn declared_metadata(candidate: &DiscoveryCandidate) -> DeclaredMetadata {
     .declared
 }
 
-/// The rest of `text` after a BOM, leading whitespace and any complete leading HTML comments:
-/// where a frontmatter header must start to be read. An unterminated comment stops the skip.
 pub(crate) fn after_leading_comments(text: &str) -> &str {
     let mut rest = text.trim_start_matches('\u{feff}').trim_start();
     while let Some(comment) = rest.strip_prefix("<!--") {
@@ -219,9 +215,6 @@ pub(crate) fn after_leading_comments(text: &str) -> &str {
     rest
 }
 
-/// A leading frontmatter block, found where discovery reads one: after a BOM, whitespace and
-/// complete leading HTML comments ([`after_leading_comments`]), an opening `---` line, up to the
-/// next `---` line. The one frontmatter boundary discovery and delivery read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Frontmatter<'a> {
     /// The header lines between the markers (to the end of the text when it is never closed).
@@ -230,7 +223,6 @@ pub(crate) struct Frontmatter<'a> {
     pub(crate) body: Option<&'a str>,
 }
 
-/// The leading frontmatter of `text`, if it opens with one.
 pub(crate) fn split_frontmatter(text: &str) -> Option<Frontmatter<'_>> {
     let rest = after_leading_comments(text);
     let (open, rest) = rest.split_once('\n').unwrap_or((rest, ""));
@@ -253,16 +245,13 @@ pub(crate) fn split_frontmatter(text: &str) -> Option<Frontmatter<'_>> {
     })
 }
 
-/// What a candidate's entrypoint declares about it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CandidateMetadata {
     pub(crate) name: Option<String>,
     pub(crate) description: Option<String>,
-    /// Whether the required native metadata is present and readable.
     pub(crate) valid: bool,
     pub(crate) metadata_repair: Option<MetadataRepair>,
     pub(crate) invocation_policy: InvocationPolicy,
-    /// What the entrypoint states itself, before any default or derivation fills it in.
     pub(crate) declared: DeclaredMetadata,
 }
 
@@ -366,7 +355,6 @@ pub(crate) fn metadata_for(
     }
 }
 
-/// A Codex agent's top-level `name` and `description`, and whether it may be invoked implicitly.
 fn codex_agent_metadata(text: &str) -> CandidateMetadata {
     let Ok(value) = toml::from_str::<toml::Value>(text) else {
         return CandidateMetadata::default();
@@ -412,8 +400,6 @@ pub(super) fn default_model_invocation(
     }
 }
 
-/// Suggests a description for a Skill whose native metadata omits one, naming the Harness that
-/// actually owns the source.
 pub(super) fn suggested_skill_description(harness: HarnessId, content: &str, name: &str) -> String {
     let harness_name = crate::spec::display_name(harness);
     let body = split_frontmatter(content).and_then(|frontmatter| frontmatter.body);
@@ -426,7 +412,6 @@ pub(super) fn suggested_skill_description(harness: HarnessId, content: &str, nam
     format!("Internal {harness_name} skill {name}. Invoke explicitly.")
 }
 
-/// Fallback length for a body-derived description when no harness declares a limit.
 const DEFAULT_DESCRIPTION_CHARS: usize = 1_024;
 
 /// Derives a description from a Markdown body that declares none.

@@ -10,8 +10,6 @@ use gpui::Context;
 use runtime::errors::SupervisorError;
 use std::time::Duration;
 
-/// The pauses before each quiet retry of a busy read, about 3.75 s in all; a read still busy
-/// after the last is a failure.
 pub(crate) const BUSY_BACKOFF: [Duration; 4] = [
     Duration::from_millis(250),
     Duration::from_millis(500),
@@ -28,8 +26,6 @@ pub(crate) const fn is_busy(error: &SupervisorError) -> bool {
     )
 }
 
-/// The quiet retries of one read: how many busy answers it has had, and the retry waiting out
-/// the next pause. A newer read of the same thing starts again with [`Self::reset`].
 #[derive(Default)]
 pub(crate) struct BusyRetry {
     answers: u8,
@@ -37,25 +33,35 @@ pub(crate) struct BusyRetry {
 }
 
 impl BusyRetry {
-    /// A new read starts: a retry still waiting is dropped, and busy answers count from zero.
     pub(crate) fn reset(&mut self) {
         self.answers = 0;
         self.wait.cancel();
     }
 
-    /// The read was answered busy: runs `retry` on the owner after the next pause of
-    /// [`BUSY_BACKOFF`] and returns `true`, or returns `false` once every pause is spent, when
-    /// busy is a failure like any other.
+    pub(crate) fn next_pause(&mut self) -> Option<Duration> {
+        let pause = *BUSY_BACKOFF.get(usize::from(self.answers))?;
+        self.answers = self.answers.saturating_add(1);
+        Some(pause)
+    }
+
+    pub(crate) fn schedule_after<T: 'static>(
+        &mut self,
+        pause: Duration,
+        cx: &Context<T>,
+        retry: impl FnOnce(&mut T, &mut Context<T>) + 'static,
+    ) {
+        self.wait.schedule(pause, cx, retry);
+    }
+
     pub(crate) fn schedule<T: 'static>(
         &mut self,
         cx: &Context<T>,
         retry: impl FnOnce(&mut T, &mut Context<T>) + 'static,
     ) -> bool {
-        let Some(pause) = BUSY_BACKOFF.get(usize::from(self.answers)) else {
+        let Some(pause) = self.next_pause() else {
             return false;
         };
-        self.answers = self.answers.saturating_add(1);
-        self.wait.schedule(*pause, cx, retry);
+        self.schedule_after(pause, cx, retry);
         true
     }
 }

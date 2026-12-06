@@ -14,11 +14,6 @@ use crate::{LibraryError, authoring::LibraryWriteSession, library_store::Library
 /// write session, which also assigns its identity. Because it can write, a
 /// caller must own the Library: production code reaches this through `runtime`'s
 /// `RuntimeOwner::open`, which takes that ownership first.
-///
-/// # Errors
-///
-/// Returns a storage error when the database cannot be opened or created, or has no valid
-/// identity.
 pub fn resolve_library_location(data_root: &Path) -> Result<LibraryLocation, LibraryError> {
     let id = if let Ok(store) = LibraryStore::open_projection(data_root) {
         store.library_id()?

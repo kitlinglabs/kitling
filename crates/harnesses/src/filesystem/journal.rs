@@ -29,10 +29,7 @@ pub(super) struct Journal {
     pub(super) backup_name: String,
     pub(super) had_current: bool,
     pub(super) directory: bool,
-    /// A hint only: recovery reads the layout on disk and uses this solely to choose between
-    /// restoring and finalizing when both trees are whole.
     pub(super) phase: JournalPhase,
-    /// What the transaction replaces and writes.
     pub(super) fingerprints: JournalFingerprints,
 }
 
@@ -314,7 +311,6 @@ pub(super) fn sidecar_fingerprint(
     Ok(target_fingerprint(&remapped))
 }
 
-/// What one of the three transaction names holds, judged by its content.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Content {
     Absent,
@@ -323,20 +319,17 @@ pub(super) enum Content {
     Unknown,
 }
 
-/// The one safe way out of an interrupted transaction's layout.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Recovery {
-    /// Put the previous artifact (or its absence) back and discard every other copy.
     Restore,
-    /// The new artifact is committed in place; discard the previous copy.
     Finalize,
     /// A tree can't be identified, or the previous one is gone before commit. Touch nothing.
     /// `invalid` marks a tree of the wrong shape, a link, or a special file.
-    Review { invalid: bool },
+    Review {
+        invalid: bool,
+    },
 }
 
-/// The layout of one interrupted transaction as read from disk. Every recovery path, read-only or
-/// not, acts on this and nothing else.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Layout {
     pub(super) artifact: Content,
@@ -361,10 +354,6 @@ impl Layout {
     }
 }
 
-/// Reads which tree each name holds and decides the one way out.
-///
-/// Trees are identified by the journal's fingerprints; reviewed ones a caller supplies must agree
-/// with them.
 pub(super) fn classify(
     journal: &Journal,
     sidecars: &Sidecars,
@@ -484,9 +473,6 @@ pub(super) fn recover_layout(
     sync_parent(root, journal_path)
 }
 
-/// Moves the previous tree back to the artifact name. A new directory in the way is exchanged
-/// out where the filesystem can swap, or else moved to the discard name first, so the new tree is
-/// only deleted once the previous one is back.
 fn put_back(
     root: &Path,
     source: &Path,
@@ -557,11 +543,6 @@ fn find_transaction(root: &Path, artifact: &Path, reviewed: (&str, &str)) -> Res
     })))
 }
 
-/// Inspects a native transaction journal without changing the target or sidecars.
-///
-/// The fingerprints are the reviewed pre-transaction target and the rendered desired target. They
-/// must agree with the ones the journal recorded, if any, and identify which tree each sidecar
-/// holds.
 pub(crate) fn inspect_transaction(
     root: &Path,
     artifact: &Path,
@@ -592,7 +573,6 @@ pub(crate) fn inspect_transaction(
     })
 }
 
-/// Carries out the plan [`inspect_transaction`] gave, after reading the layout again.
 pub(crate) fn resolve_inspected_transaction(
     root: &Path,
     artifact: &Path,

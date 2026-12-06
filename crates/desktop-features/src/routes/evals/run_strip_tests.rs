@@ -62,7 +62,6 @@ fn the_sidebar_says_a_run_is_going_its_time_left_or_why_it_waits(cx: &mut gpui::
     assert_eq!(LONGER_THAN_USUAL, "Taking longer than usual.");
 }
 
-/// Claude Code's usage limit, resetting at 15:00 UTC on the test's day.
 fn limit() -> RunPause {
     RunPause::UsageLimit {
         harness: HarnessId::ClaudeCode,
@@ -75,9 +74,6 @@ fn utc() -> chrono::FixedOffset {
     chrono::Utc.fix()
 }
 
-/// Commit Message's run as the strip tests see it: three cases, two trials each per harness,
-/// started at 0; Claude Code ended a passing trigger and task trial and one failing
-/// `follows-conventional-commits`, and with `codex` Codex ended the trigger and that failure.
 pub(in crate::routes::evals) fn live_run(codex: bool) -> desktop_app::eval_runs::LiveRun {
     use domain::eval_result::{Arm, GraderFailure, TrialOutcome};
     use domain::eval_run::TryStepKind;
@@ -165,7 +161,6 @@ pub(in crate::routes::evals) fn live_run(codex: bool) -> desktop_app::eval_runs:
     live
 }
 
-/// `live` shown as a run on `card`'s skill that `trigger` started, in runs no Library backs.
 pub(in crate::routes::evals) fn shown(
     card: &EvalSkillCard,
     live: desktop_app::eval_runs::LiveRun,
@@ -193,8 +188,6 @@ pub(in crate::routes::evals) fn shown(
     })
 }
 
-/// The strip, row and sidebar item of `live` on a tested card as of `now_ms`, paused for
-/// `pause` when given; times read in UTC.
 fn read_run(
     live: desktop_app::eval_runs::LiveRun,
     now_ms: i64,
@@ -338,8 +331,6 @@ fn the_last_result_says_which_version_and_when() {
     );
 }
 
-/// A paused run (E7) says where it stopped and why, says what it waits for when the line
-/// doesn't, shows its counts so far and no time left, and its announcement is the pause.
 #[gpui::test]
 fn a_paused_run_says_where_it_stopped_why_and_what_it_waits_for(cx: &mut gpui::TestAppContext) {
     let (strip, row, _) = read_run(live_run(false), FOUR_MIN, Some(limit()), cx);

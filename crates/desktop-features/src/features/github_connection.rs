@@ -11,8 +11,6 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, button::Button};
 
-/// Follows the window for the GitHub row: coming back from GitHub (choosing organizations)
-/// looks again, and a connected session looks through the organizations once now.
 pub(crate) fn watch_window<T: 'static>(
     session: &Entity<GitHubSession>,
     window: &mut Window,
@@ -30,8 +28,6 @@ pub(crate) fn watch_window<T: 'static>(
     })
 }
 
-/// The row's buttons, in order: Cancel (while it applies), then its action. `ids` names the
-/// two in the place they show.
 pub(crate) fn action_buttons(
     line: &GitHubLine,
     session: &Entity<GitHubSession>,
@@ -44,7 +40,7 @@ pub(crate) fn action_buttons(
         .chain(line.action.map(|next| action_button(action, next, session)))
 }
 
-pub(crate) const GITHUB_ICON_PATH: &str = "ui/github.svg";
+pub(crate) use desktop_ui::primitives::button::GITHUB_ICON_PATH;
 pub(crate) const ORGANIZATIONS_HEADING: &str = "From your organizations";
 pub(crate) const CHOOSE_ORGANIZATIONS: &str = "Choose organizations";
 pub(crate) const DISCONNECT_TITLE: &str = "Disconnect GitHub?";
@@ -53,21 +49,17 @@ pub(crate) const DISCONNECT_DETAIL: &str =
 pub(crate) const DISCONNECT: &str = "Disconnect";
 pub(crate) const DISCONNECT_AND_REVOKE: &str = "Disconnect and open GitHub";
 
-/// Where the row is shown: its title differs, since Setup names what it finds and Settings
-/// names the service.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Place {
     Setup,
     Settings,
 }
 
-/// The row's one action (and, while the code shows, Cancel beside it).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GitHubAction {
     Connect,
     CopyAndOpen,
     Cancel,
-    /// Search again when still connected, else connect again.
     TryAgain,
     ChooseOrganizations,
 }
@@ -84,15 +76,12 @@ impl GitHubAction {
     }
 }
 
-/// What the row says and offers in one state.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct GitHubLine {
     pub(crate) title: String,
     pub(crate) status: String,
     pub(crate) tone: Tone,
-    /// Waiting on GitHub: the status shows a spinner.
     pub(crate) busy: bool,
-    /// The device-flow code, shown only in Kitling.
     pub(crate) code: Option<String>,
     pub(crate) action: Option<GitHubAction>,
     pub(crate) cancel: bool,
@@ -127,9 +116,6 @@ impl GitHubLine {
     }
 }
 
-/// What the row shows in `state`. `None` when nothing about GitHub shows: a build without a
-/// GitHub App, while Keychain is read, and in Setup once plugins were found (they show under a
-/// heading instead). `shown` counts the plugin repositories Setup lists.
 pub(crate) fn github_line(state: &GitHubState, place: Place, shown: usize) -> Option<GitHubLine> {
     let not_connected = match place {
         Place::Setup => "Your GitHub organizations",
@@ -228,7 +214,6 @@ pub(crate) fn github_line(state: &GitHubState, place: Place, shown: usize) -> Op
     })
 }
 
-/// Runs `action` on the shared session.
 pub(crate) fn perform(action: GitHubAction, session: &Entity<GitHubSession>, cx: &mut App) {
     session.update(cx, |session, cx| match action {
         GitHubAction::Connect => session.connect(cx),
@@ -242,7 +227,6 @@ pub(crate) fn perform(action: GitHubAction, session: &Entity<GitHubSession>, cx:
     });
 }
 
-/// The button for `action`: Copy and open GitHub is the primary step while the code shows.
 pub(crate) fn action_button(
     id: &'static str,
     action: GitHubAction,
@@ -259,7 +243,6 @@ pub(crate) fn action_button(
         .on_click(move |_, _, cx| perform(action, &session, cx))
 }
 
-/// The device-flow code, large and in a monospaced face so it reads unambiguously.
 pub(crate) fn code_chip(code: &str, cx: &App) -> AnyElement {
     let code = SharedString::from(code.to_owned());
     div()
@@ -274,7 +257,7 @@ pub(crate) fn code_chip(code: &str, cx: &App) -> AnyElement {
         .border_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().background)
-        .font_family("Menlo")
+        .font_family(cx.theme().mono_font_family.clone())
         .text_lg()
         .font_weight(FontWeight::SEMIBOLD)
         .child(code)

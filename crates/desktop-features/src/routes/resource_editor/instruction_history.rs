@@ -21,13 +21,10 @@ use gpui::{Context, Focusable as _, Window};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 
-/// An Undo that could not restore the version before.
 const UNDO_FAILED: &str = "Couldn’t undo. Try again.";
 
-/// Keys an instruction change's notification by the instruction, so a newer one replaces it.
 struct InstructionChangeNoticeId;
 
-/// A change Undo can take back: `resource_id` moved from `previous_head` to `new_head`.
 #[derive(Clone)]
 pub(super) struct InstructionChange {
     pub(super) resource_id: ResourceId,
@@ -49,8 +46,6 @@ impl ResourceEditorController {
         });
     }
 
-    /// Version history: the versions take the text's place. Unsaved edits block Use this
-    /// version, since restoring would drop them unasked.
     pub(crate) fn open_instruction_history(&self, window: &mut Window, cx: &mut Context<Self>) {
         let blocked = self.is_dirty(cx).then(|| RESTORE_DRAFT_PENDING.into());
         self.instruction_history.update(cx, |history, cx| {
@@ -61,7 +56,6 @@ impl ResourceEditorController {
         window.refresh();
     }
 
-    /// Back to the text, which takes keyboard focus.
     pub(crate) fn close_instruction_history(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.update_state(cx, |state| state.instruction_history_open = false);
         let content = self.state.read(cx).content.clone();
@@ -69,7 +63,6 @@ impl ResourceEditorController {
         window.refresh();
     }
 
-    /// Use this version on the expanded version of the open instruction.
     pub(super) fn use_instruction_version(&self, window: &Window, cx: &mut Context<Self>) {
         if self.is_dirty(cx) {
             return;
@@ -147,8 +140,6 @@ impl ResourceEditorController {
         .detach();
     }
 
-    /// "Restored AGENTS.md" (`restored`) or "AGENTS.md saved", with Undo: restores the version
-    /// `change` replaced.
     pub(super) fn notify_instruction_change(
         &self,
         restored: bool,
@@ -180,8 +171,6 @@ impl ResourceEditorController {
         window.push_notification(notification.id1::<InstructionChangeNoticeId>(key), cx);
     }
 
-    /// Undo: `change`'s instruction goes back to the version before, as long as its head is
-    /// still the version the change made. An open editor on it reloads.
     fn undo_instruction_change(
         &self,
         change: &InstructionChange,
@@ -228,7 +217,6 @@ impl ResourceEditorController {
         .detach();
     }
 
-    /// The file the instructions are read from, as Settings lists them.
     fn global_instruction_file_name(
         &self,
         resource_id: &ResourceId,
@@ -287,8 +275,6 @@ impl ResourceEditorController {
             && self.state.read(cx).instruction_context.is_some()
     }
 
-    /// Restarts the editor at `files`' version, keeping its instruction context and the sheet
-    /// or page that shows it. Instructions are one text file.
     fn finish_instruction_reload(
         &self,
         resource_id: &ResourceId,

@@ -5,23 +5,20 @@ pub mod macos;
 pub mod mutants;
 pub mod performance;
 pub mod size;
+pub mod skills;
 pub mod verify;
 pub mod verify_library_copy;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-/// Invalid arguments or fixture. Clap exits with this code for usage errors too.
 pub const EXIT_USAGE: u8 = 2;
 /// The artifacts cannot be compared.
 pub const EXIT_INCOMPATIBLE: u8 = 3;
 /// A measured regression.
 pub const EXIT_REGRESSION: u8 = 4;
-/// A required native tool is unavailable.
 pub const EXIT_TOOL_UNAVAILABLE: u8 = 5;
-/// Artifact validation or provenance failure.
 pub const EXIT_INVALID_ARTIFACT: u8 = 6;
-/// Runtime failure.
 pub const EXIT_RUNTIME: u8 = 7;
 
 #[derive(Debug)]
@@ -63,7 +60,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Check that dependencies point inward (docs/ddd-architecture-plan.md).
+    /// Check that dependencies point inward.
     Arch(arch::Options),
     /// Sign the Kitling catalog with a private key kept outside the repository.
     Catalog {
@@ -89,6 +86,8 @@ pub enum Command {
         #[command(subcommand)]
         command: size::Command,
     },
+    /// Check that the agent skills in `.claude/skills` still match the repository.
+    Skills,
     /// Verify desktop changes: gates, sandboxed scenarios, screenshots, and baselines.
     Verify(verify::VerifyArgs),
     /// Check `target/verify/last-pass` against the tree (`--check`) or decide a Stop (`--gate`).
@@ -105,16 +104,12 @@ pub fn run(command: Command) -> Result<()> {
         Command::Mutants(options) => mutants::run(&options),
         Command::Perf { command } => performance::run(command),
         Command::Size { command } => size::run(command),
+        Command::Skills => skills::run(),
         Command::Verify(args) => verify::run(&args),
         Command::VerifyStamp(options) => verify::check_stamp(&options),
     }
 }
 
-/// A short name used in paths and artifacts: 1-64 ASCII letters, digits, `-`, `_`, or `.`.
-///
-/// # Errors
-///
-/// Returns the reason `value` is not a label, for clap to report as a usage error.
 pub fn label(value: &str) -> std::result::Result<String, String> {
     if !value.is_empty()
         && value.len() <= 64

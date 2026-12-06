@@ -20,10 +20,6 @@ impl LibraryStore {
     ///
     /// Event keys are the idempotency boundary. Replaying a batch after a crash is safe: existing
     /// keys are ignored and the cursor is advanced atomically with the inserts.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when an event, cursor, or transaction is invalid.
     pub fn record_activity_events(
         &mut self,
         events: &[ResourceActivityEvent],
@@ -42,11 +38,6 @@ impl LibraryStore {
     /// before the history baseline are skipped. A cursor whose observer version is newer than the
     /// stored one first drops the source's recorded events: newer rules read its history again.
     /// Returns how many events and sessions were newly recorded.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the events, sessions, cursor, file metadata, or transaction
-    /// is invalid.
     #[allow(clippy::too_many_lines)]
     pub fn record_activity_batch(
         &mut self,
@@ -269,11 +260,6 @@ impl LibraryStore {
     /// about the machine. A later clear cannot move the baseline backwards, which keeps a
     /// replayed or retried clear idempotent and prevents an older observer scan from
     /// repopulating deleted history.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage validation error for a negative timestamp or when the transaction cannot
-    /// commit.
     pub fn clear_activity_history(
         &mut self,
         effective_at_ms: i64,
@@ -327,20 +313,10 @@ impl LibraryStore {
         Ok((events_removed, effective_at_ms))
     }
 
-    /// Reads the library-wide activity collection baseline, if history has been cleared.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the baseline metadata is malformed or cannot be read.
     pub fn activity_history_start_ms(&self) -> Result<Option<i64>, LibraryError> {
         history_start_ms_from_connection(&self.connection)
     }
 
-    /// Upserts cached token footprints in one bounded transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when a footprint is invalid or the transaction cannot commit.
     pub fn upsert_token_footprints(
         &mut self,
         footprints: &[ResourceTokenFootprint],
@@ -364,11 +340,6 @@ impl LibraryStore {
     /// Unlike [`Self::upsert_token_footprints`], this removes rows for Targets that are no longer
     /// available so a stale Target cannot inflate the current footprint projection. The delete
     /// and upsert share one transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when a Resource identity is invalid or the transaction cannot
-    /// commit.
     pub fn replace_current_token_footprints(
         &mut self,
         resource_bundles: &[(String, String)],
@@ -427,10 +398,6 @@ impl LibraryStore {
     /// The caller can select an exact Target identity and renderer key without rendering the
     /// canonical bundle again. Multiple rows are retained when a renderer changes its primary
     /// path; callers should select the newest row for an exact Target identity.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Resource identity or indexed query is invalid.
     pub fn current_token_footprints(
         &self,
         resource_id: &str,
@@ -493,11 +460,6 @@ impl LibraryStore {
             .map_err(|source| super::sqlite_error("decode current token footprints", source))
     }
 
-    /// Returns whether any indexed Resource lacks a token footprint for its current revision.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the indexed query cannot be executed.
     pub fn has_missing_current_token_footprints(&self) -> Result<bool, LibraryError> {
         self.ensure_library_ready()?;
         self.connection
@@ -529,11 +491,6 @@ impl LibraryStore {
     /// Only harnesses with at least one session appear, ordered by harness wire value. A harness
     /// absent from the result started none that were observed; whether that zero is complete
     /// depends on its observer coverage, which the caller reads separately.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the session table cannot be read or names an invalid
-    /// harness.
     pub fn usage_session_counts(
         &self,
         window: ActivityWindow,
@@ -569,10 +526,6 @@ impl LibraryStore {
     /// The harness with the most recorded sessions started at or after `since_ms`; a tie goes to
     /// the one whose latest such session started last. `None` when there is none; rows naming a
     /// harness this build does not know are skipped.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the session table cannot be read.
     pub fn most_used_harness(&self, since_ms: i64) -> Result<Option<HarnessId>, LibraryError> {
         self.ensure_library_ready()?;
         let used_most = self
@@ -595,15 +548,11 @@ impl LibraryStore {
     }
 
     /// Reads all observer statuses so callers can derive honest cross-harness coverage.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the cursor table cannot be read.
     pub fn activity_observer_statuses(
         &self,
     ) -> Result<Vec<(String, String, String)>, LibraryError> {
         self.connection
-            .prepare(
+            .prepare_cached(
                 "SELECT harness, source_id, status
                  FROM activity_observer_cursors ORDER BY harness, source_id",
             )
@@ -614,14 +563,9 @@ impl LibraryStore {
             .map_err(|source| super::sqlite_error("decode activity observer statuses", source))
     }
 
-    /// Reads every per-source observer checkpoint.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when a checkpoint cannot be decoded.
     pub fn activity_observer_cursors(&self) -> Result<Vec<ActivityObserverCursor>, LibraryError> {
         self.connection
-            .prepare(
+            .prepare_cached(
                 "SELECT harness, source_id, observer_version, cursor_json, observing_since_ms,
                         last_scan_at_ms, status
                  FROM activity_observer_cursors ORDER BY harness, source_id",
@@ -633,17 +577,12 @@ impl LibraryStore {
             .map_err(|source| super::sqlite_error("decode activity observer cursors", source))
     }
 
-    /// Reads every persisted source-local file scan state.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the file-scan ledger cannot be queried or decoded.
     pub fn activity_observer_file_scans(
         &self,
     ) -> Result<Vec<ActivityObserverFileScan>, LibraryError> {
         self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT harness, source_id, relative_path, offset, device, inode, last_scanned_at_ms
                  FROM activity_observer_file_scans
                  ORDER BY harness, source_id, relative_path",
@@ -665,67 +604,61 @@ impl LibraryStore {
             .map_err(|source| super::sqlite_error("decode activity observer file scans", source))
     }
 
-    /// Reads complete confidence and harness coverage aggregates against one captured clock.
-    fn resource_activity_coverage_at(
-        &self,
-        resource_id: &str,
+    fn decode_activity_summary_row(
+        row: &rusqlite::Row<'_>,
         activity_window: ActivityWindow,
-        harness: Option<&str>,
-        now_ms: i64,
-    ) -> Result<(u64, u64, Vec<String>), LibraryError> {
-        let cutoff = activity_window.cutoff_ms(now_ms);
-        let (total, confirmed) = self
-            .connection
-            .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(confidence = 'confirmed'), 0)
-                 FROM resource_activity_events
-                 WHERE resource_id = ?1
-                   AND (?2 IS NULL OR observed_at_ms >= ?2)
-                   AND observed_at_ms <= ?3
-                   AND (?4 IS NULL OR harness = ?4)",
-                params![resource_id, cutoff, now_ms, harness],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .map_err(|source| super::sqlite_error("read resource activity coverage", source))?;
-        let mut harnesses = self
-            .connection
-            .prepare(
-                "SELECT DISTINCT harness
-                 FROM resource_activity_events
-                 WHERE resource_id = ?1
-                   AND (?2 IS NULL OR observed_at_ms >= ?2)
-                   AND observed_at_ms <= ?3
-                   AND (?4 IS NULL OR harness = ?4)
-                 ORDER BY harness",
-            )
-            .map_err(|source| {
-                super::sqlite_error("prepare resource activity harness coverage", source)
-            })?
-            .query_map(params![resource_id, cutoff, now_ms, harness], |row| {
-                row.get(0)
-            })
-            .map_err(|source| {
-                super::sqlite_error("query resource activity harness coverage", source)
-            })?
-            .collect::<Result<Vec<String>, _>>()
-            .map_err(|source| {
-                super::sqlite_error("decode resource activity harness coverage", source)
-            })?;
-        harnesses.shrink_to_fit();
-        Ok((
-            u64::try_from(confirmed).unwrap_or(0),
-            u64::try_from(total.saturating_sub(confirmed)).unwrap_or(0),
-            harnesses,
-        ))
+    ) -> rusqlite::Result<ResourceInsightSummary> {
+        let load_count = row.get::<_, i64>(2)?;
+        let token_sample_count = row.get::<_, i64>(3)?;
+        let total_instruction_tokens = row.get::<_, i64>(4)?;
+        let confirmed = row.get::<_, i64>(5)?;
+        let harnesses_csv: Option<String> = row.get(6)?;
+        let mut observed_harnesses: Vec<HarnessId> = harnesses_csv
+            .as_deref()
+            .into_iter()
+            .flat_map(|csv| csv.split(','))
+            .filter_map(|wire| HarnessId::parse(wire).ok())
+            .collect();
+        observed_harnesses.sort_by(|left, right| left.wire_value().cmp(right.wire_value()));
+        Ok(ResourceInsightSummary {
+            window: activity_window,
+            first_observed_at_ms: row.get(0)?,
+            last_observed_at_ms: row.get(1)?,
+            load_count: u64::try_from(load_count).map_err(|_| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    2,
+                    rusqlite::types::Type::Integer,
+                    "activity load count is negative".into(),
+                )
+            })?,
+            token_sample_count: u64::try_from(token_sample_count).map_err(|_| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Integer,
+                    "activity token sample count is negative".into(),
+                )
+            })?,
+            total_context_tokens: u64::try_from(total_instruction_tokens).map_err(|_| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    4,
+                    rusqlite::types::Type::Integer,
+                    "activity token total is negative".into(),
+                )
+            })?,
+            average_tokens_per_load: (token_sample_count > 0).then(|| {
+                u64::try_from(total_instruction_tokens).unwrap_or(0)
+                    / u64::try_from(token_sample_count).unwrap_or(1)
+            }),
+            current_instruction_tokens: None,
+            coverage: ActivityCoverage {
+                observed_harnesses,
+                confirmed_loads: u64::try_from(confirmed).unwrap_or(0),
+                inferred_loads: u64::try_from(load_count.saturating_sub(confirmed)).unwrap_or(0),
+                ..ActivityCoverage::default()
+            },
+        })
     }
 
-    /// Returns an activity summary evaluated against one captured clock value.
-    ///
-    /// The coverage status depends on the usage observers and is left for the caller to decide.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Resource identity, harness lens, or query is invalid.
     pub fn resource_activity_summary_at(
         &self,
         resource_id: &str,
@@ -736,81 +669,39 @@ impl LibraryStore {
         crate::validate_resource_id_shape(resource_id)?;
         self.ensure_library_ready()?;
         validate_harness(harness)?;
+        let exists = self
+            .connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM resources WHERE id = ?1)")
+            .and_then(|mut statement| {
+                statement.query_row(params![resource_id], |row| row.get::<_, i64>(0))
+            })
+            .map_err(|source| super::sqlite_error("check resource activity owner", source))?;
+        if exists == 0 {
+            return Ok(None);
+        }
         let cutoff = activity_window.cutoff_ms(now_ms);
         let mut summary = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "SELECT MIN(observed_at_ms), MAX(observed_at_ms), COUNT(*),
-                        COUNT(instruction_tokens), COALESCE(SUM(instruction_tokens), 0)
+                        COUNT(instruction_tokens), COALESCE(SUM(instruction_tokens), 0),
+                        COALESCE(SUM(confidence = 'confirmed'), 0),
+                        GROUP_CONCAT(DISTINCT harness)
                  FROM resource_activity_events
                  WHERE resource_id = ?1
                    AND (?2 IS NULL OR observed_at_ms >= ?2)
                    AND observed_at_ms <= ?3
                    AND (?4 IS NULL OR harness = ?4)",
-                params![resource_id, cutoff, now_ms, harness],
-                |row| {
-                    let load_count = row.get::<_, i64>(2)?;
-                    let token_sample_count = row.get::<_, i64>(3)?;
-                    let total_instruction_tokens = row.get::<_, i64>(4)?;
-                    Ok(ResourceInsightSummary {
-                        window: activity_window,
-                        first_observed_at_ms: row.get(0)?,
-                        last_observed_at_ms: row.get(1)?,
-                        load_count: u64::try_from(load_count).map_err(|_| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                2,
-                                rusqlite::types::Type::Integer,
-                                "activity load count is negative".into(),
-                            )
-                        })?,
-                        token_sample_count: u64::try_from(token_sample_count).map_err(|_| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Integer,
-                                "activity token sample count is negative".into(),
-                            )
-                        })?,
-                        total_context_tokens: u64::try_from(total_instruction_tokens).map_err(
-                            |_| {
-                                rusqlite::Error::FromSqlConversionFailure(
-                                    4,
-                                    rusqlite::types::Type::Integer,
-                                    "activity token total is negative".into(),
-                                )
-                            },
-                        )?,
-                        average_tokens_per_load: (token_sample_count > 0).then(|| {
-                            u64::try_from(total_instruction_tokens).unwrap_or(0)
-                                / u64::try_from(token_sample_count).unwrap_or(1)
-                        }),
-                        current_instruction_tokens: None,
-                        coverage: ActivityCoverage::default(),
-                    })
-                },
             )
+            .and_then(|mut statement| {
+                statement.query_row(params![resource_id, cutoff, now_ms, harness], |row| {
+                    Self::decode_activity_summary_row(row, activity_window)
+                })
+            })
             .map_err(|source| super::sqlite_error("read resource activity summary", source))?;
-        let (confirmed_loads, inferred_loads, observed_harnesses) =
-            self.resource_activity_coverage_at(resource_id, activity_window, harness, now_ms)?;
-        summary.coverage = ActivityCoverage {
-            observed_harnesses: observed_harnesses
-                .iter()
-                .filter_map(|harness| HarnessId::parse(harness).ok())
-                .collect(),
-            confirmed_loads,
-            inferred_loads,
-            ..ActivityCoverage::default()
-        };
-        let exists = self
-            .connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM resources WHERE id = ?1)",
-                params![resource_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .map_err(|source| super::sqlite_error("check resource activity owner", source))?;
         summary.current_instruction_tokens = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "SELECT MAX(footprint.instruction_tokens)
                  FROM resource_token_footprints AS footprint
                  JOIN resource_heads AS head ON head.resource_id = footprint.resource_id
@@ -818,26 +709,23 @@ impl LibraryStore {
                    ON revision.revision_id = head.revision_id
                  WHERE footprint.resource_id = ?1
                    AND revision.bundle_digest = footprint.bundle_digest",
-                params![resource_id],
-                |row| {
+            )
+            .and_then(|mut statement| {
+                statement.query_row(params![resource_id], |row| {
                     row.get::<_, Option<i64>>(0)?.map_or(Ok(None), |value| {
                         super::u64_from_i64_sql(value, 0).map(Some)
                     })
-                },
-            )
+                })
+            })
             .map_err(|source| {
                 super::sqlite_error("read current resource token footprint", source)
             })?;
-        Ok((exists != 0).then_some(summary))
+        Ok(Some(summary))
     }
 
     /// Reads bounded metadata-only activity events for one Resource. The caller can map these
     /// storage records into the engine's typed confidence/harness model without exposing prompt
     /// or transcript contents to the storage layer.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Resource identity, harness lens, or query is invalid.
     pub fn resource_activity_events(
         &self,
         resource_id: &str,
@@ -854,11 +742,6 @@ impl LibraryStore {
         )
     }
 
-    /// Reads bounded activity events against one captured clock value.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Resource identity, harness lens, or query is invalid.
     pub fn resource_activity_events_at(
         &self,
         resource_id: &str,
@@ -874,7 +757,7 @@ impl LibraryStore {
         let limit = limit.clamp(1, MAX_ACTIVITY_EVENTS);
         self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT event_key, resource_id, harness, source_id, scope, observed_at_ms, bundle_digest,
                         confidence, detection_method, instruction_tokens, tokenizer_profile,
                         adapter_contract_version
@@ -902,11 +785,6 @@ impl LibraryStore {
             .collect()
     }
 
-    /// Reads complete UTC-day activity aggregates without the bounded event-detail limit.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Resource identity, harness lens, or query is invalid.
     pub fn resource_activity_days_at(
         &self,
         resource_id: &str,
@@ -919,7 +797,7 @@ impl LibraryStore {
         validate_harness(harness)?;
         let cutoff = activity_window.cutoff_ms(now_ms);
         self.connection
-            .prepare(
+            .prepare_cached(
                 "SELECT (observed_at_ms / ?1) * ?1 AS day_start_ms,
                         COUNT(*), COALESCE(SUM(instruction_tokens), 0)
                  FROM resource_activity_events

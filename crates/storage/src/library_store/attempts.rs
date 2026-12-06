@@ -1,4 +1,4 @@
-//! Unpublished revisions: an agent's attempts at a Resource (docs/mcp-agent-ux-plan.md, 5.1).
+//! Unpublished revisions: an agent's attempts at a Resource.
 //!
 //! An attempt is an ordinary immutable revision whose parent was the head when it was saved,
 //! with a row in `unpublished_revisions` saying the head does not point to it. The canonical
@@ -29,18 +29,15 @@ use engine::canonical_bundle::CanonicalBundle;
 use rusqlite::{OptionalExtension as _, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
-/// An attempt a publication or retention deleted, whose pinned files go after the commit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DiscardedAttempt {
     pub(crate) resource_id: String,
     pub(crate) revision_id: String,
 }
 
-/// What `unpublished_revisions` records about an attempt.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct UnpublishedRevision {
     pub(crate) resource_id: ResourceId,
-    /// Who saved it, such as `agent:claude-code`.
     pub(crate) actor: String,
 }
 
@@ -50,12 +47,6 @@ impl LibraryStore {
     /// files. The head, the `resources` row and the canonical bundle are untouched.
     ///
     /// Saving the same attempt twice (same content and time) returns the first.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LibraryError::Conflict`] when the head moved while the attempt was pinned, an
-    /// invalid error for a Resource without a head, or a validation, filesystem or storage
-    /// error.
     pub(crate) fn commit_unpublished_revision(
         &mut self,
         projects: &[Project],
@@ -131,11 +122,6 @@ impl LibraryStore {
         Ok(revision.with_unpublished(true))
     }
 
-    /// The unpublished row of `revision_id`, or `None` when it is published or unknown.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or a validation error for a malformed stored id.
     pub(crate) fn unpublished_revision(
         &self,
         revision_id: &RevisionId,
@@ -162,12 +148,6 @@ impl LibraryStore {
     /// the attempt's content (so the `resources` row and the new head agree). Sources linked
     /// since the attempt was saved are machine-local and do not refuse it. The publication
     /// selects the stored attempt rather than appending a copy.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LibraryError::Conflict`] when `resource` no longer matches the attempt (the
-    /// published version changed in a way the attempt did not see), or a filesystem error when
-    /// the attempt's pinned files are not intact.
     pub(crate) fn prepare_attempt_publication(
         &self,
         projects: &[Project],
@@ -196,7 +176,6 @@ impl LibraryStore {
         })
     }
 
-    /// How many attempts are unpublished, across every Resource.
     #[cfg(test)]
     pub(crate) fn unpublished_revision_count(&self) -> Result<i64, LibraryError> {
         self.connection
@@ -207,9 +186,6 @@ impl LibraryStore {
     }
 }
 
-/// Inside a publication: deletes `attempt`'s unpublished row, so the head may name it, and its
-/// siblings (unpublished attempts of the same Resource by the same actor on the same parent).
-/// Returns the siblings deleted.
 pub(super) fn publish_attempt_row(
     transaction: &Transaction<'_>,
     attempt: &ResourceRevision,
@@ -248,9 +224,6 @@ pub(super) fn publish_attempt_row(
     )
 }
 
-/// Inside the retention prune: deletes every attempt saved before `cutoff_ms` that is still
-/// unpublished, has no child revision, is not the head, and is not named by a kept eval result
-/// or a kept check. Returns the attempts deleted.
 pub(super) fn prune_abandoned_attempts(
     transaction: &Transaction<'_>,
     cutoff_ms: i64,
@@ -275,8 +248,6 @@ pub(super) fn prune_abandoned_attempts(
     )
 }
 
-/// Runs one `DELETE … RETURNING resource_id, revision_id` over attempts. Each deleted
-/// revision's unpublished row and parent edge cascade with it.
 fn delete_attempts(
     transaction: &Transaction<'_>,
     sql: &str,
@@ -298,8 +269,6 @@ fn delete_attempts(
         .map_err(|source| sqlite_error(context, source))
 }
 
-/// Removes the pinned files of attempts whose rows a committed transaction deleted. Best
-/// effort, like a deleted Resource's files: a folder left behind holds bytes nothing reads.
 pub(crate) fn remove_attempt_files(data_root: &Path, discarded: &[DiscardedAttempt]) {
     if discarded.is_empty() {
         return;

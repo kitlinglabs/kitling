@@ -7,7 +7,6 @@ fn authenticated() -> AuthenticatedAccount {
     account("credential", false)
 }
 
-/// A browser sign-in that succeeds at once.
 fn signed_in(
     _: BrowserAuthMode,
     _: BrowserAuthCancel,
@@ -253,8 +252,6 @@ fn a_slow_keychain_read_can_be_tried_again(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A credential store holding a guest's token that refuses every write, as a locked Keychain
-/// does.
 struct UnwritableGuestCredentials;
 
 impl CredentialStore for UnwritableGuestCredentials {
@@ -299,7 +296,6 @@ fn a_guest_credential_failure_never_asks_for_attention(cx: &mut gpui::TestAppCon
     });
 }
 
-/// Records when the authentication future it lives in is dropped.
 struct DropFlag(Arc<AtomicBool>);
 
 impl Drop for DropFlag {
@@ -363,8 +359,6 @@ fn cancelling_sign_in_raises_the_flag_and_drops_the_pending_authentication(
     assert_eq!(credentials.saves(), 0);
 }
 
-/// A sign-in that fails leaves the identity it started from, as Cancel does: the guest
-/// identity restored at startup is still in the credential store.
 #[gpui::test]
 fn a_failed_sign_in_keeps_the_identity_it_started_from(cx: &mut gpui::TestAppContext) {
     let client = Arc::new(FakeClient {

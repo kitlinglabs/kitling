@@ -28,10 +28,8 @@ use serde_json::Value;
 
 use super::suite::{HOME_PLACEHOLDER, Seed, SeedStep, SeedUninstall};
 
-/// The name the server has in the trial's MCP config, so its tools are `mcp__kitling__*`.
 pub const SERVER_NAME: &str = "kitling";
 
-/// Why a sandbox couldn't be made, seeded or read.
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
     #[error("couldn't make a sandbox in {}: {source}", scratch.display())]
@@ -47,7 +45,6 @@ pub enum SandboxError {
     Generation(#[from] engine::errors::CoordinatorStateError),
     #[error(transparent)]
     Actor(#[from] engine::operation::ActorError),
-    /// A Library command failed; its detail.
     #[error("{0}")]
     Command(String),
     #[error("observing the harness folders returned another result")]
@@ -56,7 +53,6 @@ pub enum SandboxError {
     NothingToAdopt,
     #[error("uninstall: {selector} isn't installed for {harness}")]
     NotInstalled { selector: String, harness: String },
-    /// A seed request frame that isn't a request.
     #[error("{op}: {message}")]
     BadFrame { op: String, message: String },
     #[error("{op}: {code:?}: {message}")]
@@ -77,17 +73,11 @@ pub enum SandboxError {
     Step { number: usize, source: Box<Self> },
 }
 
-/// A temporary HOME and Library, deleted when dropped.
 pub struct Sandbox {
     root: tempfile::TempDir,
 }
 
 impl Sandbox {
-    /// An empty sandbox in `scratch`.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the folders couldn't be made.
     pub fn new(scratch: &Path) -> Result<Self, SandboxError> {
         let made = std::fs::create_dir_all(scratch)
             .and_then(|()| {
@@ -151,11 +141,6 @@ impl Sandbox {
         }
     }
 
-    /// Opens the Library in this process, owning it until the handle drops.
-    ///
-    /// # Errors
-    ///
-    /// Returns why it couldn't be opened (another process owning it included).
     pub fn open(&self) -> Result<SandboxLibrary, SandboxError> {
         let library = self.library();
         let OwnedLibrary { location, owner } = RuntimeOwner::open(&library)?;
@@ -176,31 +161,23 @@ impl Sandbox {
     }
 }
 
-/// The sandbox's Library, open in this process.
 pub struct SandboxLibrary {
     host: Host,
     actor: Actor,
 }
 
 impl SandboxLibrary {
-    /// Sends one request.
     #[must_use]
     pub fn send(&self, request: Request) -> Response {
         self.host
             .handle_as(RequestEnvelope::new(request), &self.actor)
     }
 
-    /// The data of a request that must succeed.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure's code and message.
     pub fn data(&self, request: Request) -> Result<Value, SandboxError> {
         let op = op_name(&request);
         ok_data(&op, self.send(request))
     }
 
-    /// Adopts every native file the harness folders hold, as the app's setup does.
     fn adopt(&self) -> Result<(), SandboxError> {
         let runtime = self.host.runtime();
         runtime.request_plugin_observation();
@@ -237,7 +214,6 @@ impl SandboxLibrary {
 }
 
 impl SandboxLibrary {
-    /// Removes `removal.harness`'s artifact of a Resource, found by listing its artifacts.
     fn uninstall(&self, removal: &SeedUninstall) -> Result<(), SandboxError> {
         let uninstall = |artifact_id: Option<String>, dry_run: bool| Request::Uninstall {
             kind: removal.kind,
@@ -297,12 +273,6 @@ fn ok_data(op: &str, response: Response) -> Result<Value, SandboxError> {
     }
 }
 
-/// Builds the seeded Library in `sandbox`, step by step. The Library is opened afresh for each
-/// step, so harness folders a step makes are found by the next.
-///
-/// # Errors
-///
-/// Returns the first step that failed and why.
 pub fn seed(sandbox: &Sandbox, seed: &Seed) -> Result<(), SandboxError> {
     for (number, step) in seed.steps.iter().enumerate() {
         run_step(sandbox, step).map_err(|error| SandboxError::Step {
@@ -368,7 +338,6 @@ fn run_step(sandbox: &Sandbox, step: &SeedStep) -> Result<(), SandboxError> {
     Ok(())
 }
 
-/// `value` with [`HOME_PLACEHOLDER`] replaced by `home` in every string.
 fn with_home(value: Value, home: &str) -> Value {
     match value {
         Value::String(text) => Value::String(text.replace(HOME_PLACEHOLDER, home)),

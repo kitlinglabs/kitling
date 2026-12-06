@@ -33,7 +33,6 @@ fn resource() -> ResourceId {
     ResourceId::try_new("commit-message").unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// "asks" should load the skill; "writes" is a task whose prompt is `writes`.
 fn suite(writes: &str) -> EvalSuite {
     let case = |id: &str, prompt: &str, kind| EvalCase {
         id: case_id(id),
@@ -65,7 +64,6 @@ fn suite(writes: &str) -> EvalSuite {
     .unwrap_or_else(|error| panic!("{error:?}: valid"))
 }
 
-/// Claude Code at `version`, on sonnet when the eval names no model.
 fn context(version: &str) -> RunContext {
     RunContext {
         efforts: BTreeMap::new(),
@@ -75,8 +73,6 @@ fn context(version: &str) -> RunContext {
     }
 }
 
-/// One stored arm: `arm` delivering `delivered`, on Claude Code at `version` asked for sonnet
-/// and run on `ran_on`, with trials 1 to `trials` of each of `cases` as `suite` has them.
 #[derive(Clone)]
 struct Stored<'a> {
     run: &'a str,
@@ -136,8 +132,6 @@ impl Stored<'_> {
     }
 }
 
-/// A full first run of `previous` (delivering `delivered`) on `suite`, with the run without
-/// the skill, at `version`.
 fn first_run(
     previous: &RevisionId,
     delivered: DeliveredDigest,
@@ -172,8 +166,6 @@ fn first_run(
     ]
 }
 
-/// The card of a skill at v2 (`head`, delivering `head_delivers`, with `head_suite`) after v1
-/// (`previous`, delivering `previous_delivers`, with `previous_suite`), given `stored`.
 struct Skill<'a> {
     head_delivers: DeliveredDigest,
     head_suite: &'a EvalSuite,
@@ -229,7 +221,6 @@ impl Skill<'_> {
     }
 }
 
-/// What the person's Run would run on `card`: (arm, case, trial) of each cell.
 fn next_run(card: &EvalSkillCard) -> (Option<RevisionId>, Vec<(Arm, String, u32)>) {
     // Three per case, as the stored runs above ran.
     let depth = RunDepth::Trials(NonZeroU32::new(3).unwrap_or(NonZeroU32::MIN));
@@ -248,8 +239,6 @@ fn cells(arm: &Arm, case: &str, trials: std::ops::RangeInclusive<u32>) -> Vec<(A
         .collect()
 }
 
-/// An eval-only save delivers what the version before did: no baseline runs, and every cell
-/// already ran, so the next run is up to date.
 #[test]
 fn an_eval_only_save_runs_no_baseline_and_is_up_to_date() {
     let suite = suite("Write the commit message");
@@ -269,8 +258,6 @@ fn an_eval_only_save_runs_no_baseline_and_is_up_to_date() {
     assert!(card.stale.is_empty());
 }
 
-/// A new SKILL.md runs only the head: the baseline's and the run without the skill's cells are
-/// reused, the latter though another version stored them.
 #[test]
 fn a_new_skill_md_runs_only_the_head() {
     let suite = suite("Write the commit message");
@@ -296,7 +283,6 @@ fn a_new_skill_md_runs_only_the_head() {
     assert_eq!(to_run, expected);
 }
 
-/// Running again with nothing changed runs nothing; editing one case runs only that case.
 #[test]
 fn a_second_identical_run_is_up_to_date_and_an_edit_runs_only_that_case() {
     let edited = suite("Write the commit message for changes.patch");
@@ -339,7 +325,6 @@ fn a_second_identical_run_is_up_to_date_and_an_edit_runs_only_that_case() {
     assert_eq!(next_run(&card).1, expected, "only the edited case runs");
 }
 
-/// A cell with 2 stored trials and a run of 3 runs only trial 3.
 #[test]
 fn a_cell_runs_only_the_trials_it_is_missing() {
     let suite = suite("Write the commit message");
@@ -371,7 +356,6 @@ fn a_cell_runs_only_the_trials_it_is_missing() {
     assert_eq!(next_run(&card), (None, expected));
 }
 
-/// A new harness version makes the results stale and runs every cell again.
 #[test]
 fn a_new_harness_version_is_stale_and_runs_again() {
     let suite = suite("Write the commit message");
@@ -407,8 +391,6 @@ fn a_new_harness_version_is_stale_and_runs_again() {
     assert_eq!(next_run(&card), (None, expected), "the uplift stays known");
 }
 
-/// Asking for another effort makes the results stale and runs every cell again: results are
-/// reused only at the effort they were asked to run at.
 #[test]
 fn a_new_effort_is_stale_and_runs_again() {
     let suite = suite("Write the commit message");
@@ -448,8 +430,6 @@ fn a_new_effort_is_stale_and_runs_again() {
     assert_eq!(next_run(&card), (None, expected));
 }
 
-/// Once the alias asked for runs on a newer model, the trials on the older model are not
-/// reused.
 #[test]
 fn trials_on_a_model_the_alias_moved_from_are_not_reused() {
     let suite = suite("Write the commit message");

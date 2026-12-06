@@ -7,7 +7,6 @@
 #![warn(unreachable_pub)]
 #![allow(clippy::redundant_pub_crate)]
 
-/// The Harness specs' delivery rules, which storage's approval and trust decisions take.
 pub(crate) const RULES: harnesses::file_approvals::NativeDeliveryRules =
     harnesses::file_approvals::NativeDeliveryRules;
 
@@ -59,7 +58,7 @@ mod numbered_copies;
 pub(crate) mod operation_kinds;
 mod own_delivery;
 pub mod own_writes;
-pub mod plugin_adoption;
+mod plugin_adoption;
 pub mod plugin_cache;
 mod plugin_move;
 mod project_removal;
@@ -68,9 +67,9 @@ mod recovery_inspection;
 mod recovery_repair;
 mod repository;
 mod resource_queries;
-pub mod source_reconciliation;
+mod source_reconciliation;
 mod sources;
-pub mod sync_guard;
+pub(crate) mod sync_guard;
 mod taken_instruction;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
@@ -91,9 +90,6 @@ fn physical_path_or_original(path: &Path) -> PathBuf {
     })
 }
 
-/// Computes the same reviewed-tree fingerprint for receipt aliases that point at one physical
-/// artifact. The persisted receipt digest may include a lexical `/var` versus `/private/var`
-/// spelling, so deletion compares a canonicalized entry projection when the files still exist.
 fn physical_receipt_fingerprint(
     receipt: &domain::installation::InstallationReceipt,
 ) -> Option<String> {
@@ -123,25 +119,19 @@ fn parse_harness_wire(value: &str) -> Option<HarnessId> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FailurePoint {
     Applying,
-    /// An install fails once a Replace's harness copies have left.
     CopiesRetired,
     TargetWritten,
     AliasWritten,
     NativeArtifactRemoved,
     ReceiptRecorded,
-    /// A Turn off's run of removals fails once its one publication committed, before any of
-    /// its removals is recorded.
     RunPublished,
-    /// A Delete run crashes once every copy of the run is renamed aside, before any flush.
     RunQuarantined,
     /// A Delete run crashes once its folders are flushed, before the second checks.
     RunFlushed,
     /// A Delete run crashes once its skipped Resources' copies are renamed back, before the
     /// flush that makes them durable.
     RunRenamedBack,
-    /// A Delete run crashes once its copies are deleted, before its publication.
     RunDeleted,
-    /// A Delete run's member at this position fails to move its copies aside with an I/O error.
     RunQuarantineIo(usize),
 }
 
@@ -180,21 +170,11 @@ pub struct SqliteLibraryBackend {
     harness_target_gateway: NativeHarnessTargetGateway,
     index: index::LibraryIndex,
     source_inventory: source_reconciliation::SourceInventory,
-    /// Harness plugins as last observed, shared by every execution lane (sources plan,
-    /// Phase 8). Native observation refreshes it; delivery decisions only read it.
     plugins: plugin_cache::PluginCache,
-    /// Harness folders a delivery mutation just wrote, shared by every execution lane and the
-    /// runtime's watcher, which drops their echo.
     own_harness_writes: own_writes::OwnHarnessWrites,
-    /// The Resources automatic delivery is queued or running for, which the runtime's scheduler
-    /// keeps current: their `Outdated` copies do not count as needing attention.
     awaited_delivery: awaited_delivery::SharedAwaitedDelivery,
-    /// Where a copy that changed in a harness goes when the person deletes it anyway.
     trash: trash::Trash,
-    /// When an edit made to Kitling's copy in a harness is taken in, shared by every lane.
     edit_flow: edit_flow::EditFlow,
-    /// Per-`(Resource, Target)` automatic overwrite counter preventing ping-pong with external
-    /// tools, shared across every lane.
     sync_guard: sync_guard::SyncGuard,
     runtime_evidence: Vec<(HarnessId, HarnessRuntimeEvidence)>,
     token_footprints_initialized: bool,
@@ -336,7 +316,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Creates a backend over an existing local Library data root.
     #[must_use]
     pub fn new(data_root: impl Into<PathBuf>, harness_environment: HarnessEnvironment) -> Self {
         Self::with_harness_configuration(
@@ -381,24 +360,18 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Records this Library's plugin inventory changes in `changes` (the runtime's handle), so
-    /// a change is reconciled even when the observation that found it was superseded.
     #[must_use]
     pub fn with_plugin_changes(mut self, changes: plugin_cache::PluginChanges) -> Self {
         self.plugins = plugin_cache::PluginCache::with_changes(changes);
         self
     }
 
-    /// Records the harness folders this backend's delivery mutations write in `writes` (the
-    /// runtime's handle), so the watcher can tell their echo from an outside change.
     #[must_use]
     pub fn with_own_harness_writes(mut self, writes: own_writes::OwnHarnessWrites) -> Self {
         self.own_harness_writes = writes;
         self
     }
 
-    /// Counts what needs attention leaving out the `Outdated` copies `awaited` (the runtime's
-    /// handle) says automatic delivery is about to update.
     #[must_use]
     pub fn with_awaited_delivery(
         mut self,
@@ -408,19 +381,11 @@ impl SqliteLibraryBackend {
         self
     }
 
-    /// What needs attention now, counted as the status counts it: a cheap recount, without the
-    /// rest of the status, once what automatic delivery awaits changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns a backend error when the local index cannot be read.
     pub fn attention(&self) -> Result<LibraryAttention, SqliteLibraryBackendError> {
         let awaited = self.awaited_delivery.current();
         self.with_index_store(|store| store.attention(&awaited))
     }
 
-    /// The indexed status, the `Outdated` copies automatic delivery is about to update left out
-    /// of attention.
     fn indexed_read_model(&self) -> Result<LibraryReadModel, SqliteLibraryBackendError> {
         let awaited = self.awaited_delivery.current();
         self.with_index_store(|store| store.read_model(&awaited))
@@ -435,17 +400,12 @@ impl SqliteLibraryBackend {
         self
     }
 
-    /// Takes edits made to Kitling's copies in harness folders in by `flow`'s rules: its quiet
-    /// period and clock, and whether agents may change the Library.
     #[must_use]
     pub fn with_edit_flow(mut self, flow: edit_flow::EditFlow) -> Self {
         self.edit_flow = flow;
         self
     }
 
-    /// The harness Targets of `snapshot`'s projects and the user scope, and the harness
-    /// summaries, as the harness folders are now: [`harnesses::inventory::apply_harness_inventory`]
-    /// in this backend's environment.
     pub(crate) fn apply_inventory(&self, snapshot: &mut domain::library::LibrarySnapshot) {
         #[cfg(feature = "test-hooks")]
         test_hooks::note_target_discovery();
@@ -466,13 +426,11 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// The plugin inventory this backend and every lane forked from it share.
     #[must_use]
     pub fn plugin_cache(&self) -> plugin_cache::PluginCache {
         self.plugins.clone()
     }
 
-    /// Creates independent execution-lane connections with one shared startup recovery boundary.
     #[must_use]
     pub fn fork_execution_lane(&self) -> Self {
         Self {
@@ -481,11 +439,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Reads the newest recoverable local draft for one Resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns a backend error when the local index cannot be opened or decoded safely.
     pub(crate) fn read_resource_draft(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -493,11 +446,6 @@ impl SqliteLibraryBackend {
         self.with_index_store(|store| store.read_resource_draft(resource_id))
     }
 
-    /// Persists a Resource draft subject to its monotonic generation gate.
-    ///
-    /// # Errors
-    ///
-    /// Returns a backend error when the local index cannot apply the draft transaction.
     pub(crate) fn persist_resource_draft(
         &self,
         draft: &domain::draft::ResourceDraft,
@@ -505,11 +453,6 @@ impl SqliteLibraryBackend {
         self.with_index_store(|store| store.persist_resource_draft(draft))
     }
 
-    /// Idempotently clears one recoverable local draft.
-    ///
-    /// # Errors
-    ///
-    /// Returns a backend error when the local index cannot execute the deletion.
     pub(crate) fn clear_resource_draft(
         &self,
         draft_id: &domain::identifiers::DraftId,
@@ -542,7 +485,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Simulates the process dying at `point` when a test armed it: nothing after it runs.
     #[cfg(test)]
     fn maybe_crash(&self, point: FailurePoint) {
         let armed = self.failure_point.lock().is_ok_and(|mut failure_point| {
@@ -553,7 +495,6 @@ impl SqliteLibraryBackend {
         assert!(!armed, "simulated crash at {point:?}");
     }
 
-    /// An I/O failure at `point` when a test armed it.
     #[cfg(test)]
     fn maybe_inject_io_failure(
         &self,
@@ -597,36 +538,24 @@ impl SqliteLibraryBackend {
 /// Errors produced by the `SQLite` backend.
 #[derive(Debug)]
 pub enum SqliteLibraryBackendError {
-    /// The existing library could not be loaded and verified.
     Library(LibraryError),
-    /// The indexed metadata store could not be opened or queried.
     Index(LibraryError),
-    /// Usage observation failed while reading evidence or persisting its checkpoint.
     Usage(Box<engine::usage::UsageObservationApplicationError<Self>>),
-    /// The indexed metadata store lock was poisoned.
     IndexPoisoned,
-    /// A typed authoring operation failed before its read model could be published.
     Authoring(AuthoringError),
-    /// A native harness operation failed before its read model could be published.
     Harness(harnesses::error::HarnessError),
-    /// Target application validation or projection failed before publication.
     Target(engine::target_application::TargetApplicationError),
     /// An external effect may have committed before durable completion was recorded.
     RecoveryRequired {
         operation_id: String,
         message: String,
     },
-    /// Mutation payloads are not yet represented by the engine command boundary.
     MutationPayloadRequired,
-    /// A Library file could not be written, read, or trusted; the sentence says which.
     LibraryFile(String),
-    /// The Resource changed since the caller reviewed it.
     StaleResource(domain::errors::ConflictError),
 }
 
 impl SqliteLibraryBackendError {
-    /// Whether this failure is [`harnesses::error::HarnessError::PermissionsUnreadable`] — either
-    /// directly or wrapped inside a `TargetApplicationError::Bundle` / `HarnessAdapter` chain.
     #[must_use]
     pub fn is_permissions_unreadable(&self) -> bool {
         match self {
@@ -839,7 +768,6 @@ impl SqliteLibraryBackend {
         result
     }
 
-    /// [`Self::execute_mutation`] once a Replace's harness copies have left.
     fn execute_admitted_mutation(
         &mut self,
         library: &LibraryId,
@@ -868,9 +796,6 @@ impl SqliteLibraryBackend {
         }))
     }
 
-    /// One step of an action that reads the status once, at its end: `mutation` applied as
-    /// [`Self::execute_admitted_mutation`] applies it, its operation recorded complete, and the
-    /// status left unread.
     fn commit_step(
         &self,
         mutation: &LibraryMutation,
@@ -894,7 +819,6 @@ impl SqliteLibraryBackend {
         Ok(OperationResult::Completed(outcome))
     }
 
-    /// The status after an action whose steps committed with [`Self::commit_step`], read once.
     fn committed_read_model(
         &mut self,
         library: &LibraryId,
@@ -912,7 +836,6 @@ impl SqliteLibraryBackend {
         ))
     }
 
-    /// Records `operation` complete.
     fn complete_operation(
         &self,
         operation: &OperationContext,
@@ -1037,8 +960,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// The harness folders deleting a Resource with `plan` changes, as
-    /// [`Self::harness_folders_written_by`] reads them.
     fn harness_folders_deleted_by(
         &self,
         plan: &engine::insights::deletion::ResourceDeletionPlan,
@@ -1053,8 +974,6 @@ impl SqliteLibraryBackend {
         )
     }
 
-    /// Every receipt's copy of `resource_id` (and the copy each linked alias points at), and
-    /// `plan_paths`.
     fn harness_folders_of(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -1133,7 +1052,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Variant of [`Self::check_resource_precondition`] for callers holding the write session.
     fn check_resource_precondition_locked(
         &self,
         resource: &domain::resource::Resource,
@@ -1201,16 +1119,11 @@ impl SqliteLibraryBackend {
         Ok(admission)
     }
 
-    /// The admission one or several operations run under, taken after one attempt at
-    /// recovering interrupted ones: afterwards this process's own admission keeps every recovery
-    /// attempt away from its live ledger rows.
     fn acquire_admission(&self) -> Result<OperationAdmission, SqliteLibraryBackendError> {
         self.index.recover_interrupted_if_idle()?;
         Ok(OperationAdmission::acquire(&self.data_root)?)
     }
 
-    /// Records another operation's `begin` and `Applying` checkpoints under an admission the
-    /// caller holds, with the write session held too.
     fn begin_admitted_operation_locked(
         &self,
         operation: &OperationContext,
@@ -1295,7 +1208,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// Records one operation's `begin` and `Applying` checkpoints.
 fn begin_operation_row(
     store: &LibraryStore,
     operation_id: &str,
@@ -1310,8 +1222,6 @@ fn begin_operation_row(
         .map(|_| ())
 }
 
-/// Applies observed ownership changes and the bytes read at each source, and forgets sources,
-/// for one Resource; returns whether anything changed.
 fn apply_source_membership_changes(
     resource: &mut domain::resource::Resource,
     resource_id: &str,
@@ -1377,7 +1287,6 @@ mod tests;
 mod schema_tests {
     use tempfile::tempdir;
 
-    /// Every kind a writer can name is written to a fresh Library and reads back unchanged.
     #[test]
     fn every_written_operation_kind_round_trips() -> Result<(), Box<dyn std::error::Error>> {
         let root = tempdir()?;

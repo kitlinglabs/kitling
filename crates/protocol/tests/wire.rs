@@ -38,7 +38,6 @@ fn golden(name: &str) -> Result<Value, Box<dyn std::error::Error>> {
     Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
 }
 
-/// Decodes a golden file, checks it equals `expected`, and re-encodes it losslessly.
 fn assert_golden<T>(name: &str, expected: &T) -> TestResult
 where
     T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug,
@@ -173,8 +172,6 @@ fn golden_resource_get_response() -> TestResult {
     assert_golden("response_resource_get.json", &response)
 }
 
-/// Turn off and Turn on name the Resource like any change and become one mutation each on the
-/// resolved Resource; Turn off's reply counts what it removed and lists what stayed.
 #[test]
 fn golden_turn_off_request_and_reply() -> TestResult {
     let request = Request::ResourceTurnOff {
@@ -245,8 +242,6 @@ fn golden_turn_off_request_and_reply() -> TestResult {
     assert_golden("response_resource_turn_off.json", &response)
 }
 
-/// Every revision origin reads as one provenance: its kind, a plain label, and the agent,
-/// source and commit it names. A Resource imported from a file reads its adoption as an import.
 #[test]
 #[allow(clippy::too_many_lines)] // One table row per origin.
 fn provenance_names_where_the_current_content_came_from() -> TestResult {
@@ -452,8 +447,6 @@ fn provenance_names_where_the_current_content_came_from() -> TestResult {
     Ok(())
 }
 
-/// The authored etag an agent is given parses back to the same precondition, and the head
-/// forms the app and older callers send still parse.
 #[test]
 fn resource_etags_round_trip_and_accept_head_forms() -> TestResult {
     let authored = AuthoredDigest::try_new(DIGEST)?;
@@ -1076,8 +1069,6 @@ fn golden_source_requests() -> TestResult {
     )
 }
 
-/// A source with its last update check on the wire: the error is the typed, redacted text the
-/// check recorded, and an offered update is only offered.
 #[test]
 fn golden_source_status_response() -> TestResult {
     use domain::upstream::{CommitId, ProposedSource, UpstreamMember, UpstreamPin, UpstreamSource};
@@ -1138,8 +1129,6 @@ fn golden_source_status_response() -> TestResult {
     assert_golden("response_source_status.json", &response)
 }
 
-/// `source_preview`'s data: the source, the commit it resolved to, one entry per member folder
-/// (a refusal sanitised), and the entries left out.
 #[test]
 fn golden_source_preview_response() -> TestResult {
     use domain::upstream::{CommitId, ProposedSource, UpstreamPath, UpstreamPin};
@@ -1256,9 +1245,6 @@ fn an_unpublished_update_saves_an_attempt_and_publish_publishes_it() -> TestResu
     Ok(())
 }
 
-/// The fields the host fills on a mutation (`slug`, `delivery`, `waiting_for_you`) and on a
-/// started eval run (`run_id`, `state`, `budget_usd`) come after the DTO's own fields, in the
-/// order and spelling clients already read.
 #[test]
 fn host_filled_fields_keep_their_wire_bytes() -> TestResult {
     use domain::harness::HarnessId;
@@ -1344,7 +1330,6 @@ fn host_filled_fields_keep_their_wire_bytes() -> TestResult {
     Ok(())
 }
 
-/// Asserts `dto` encodes to exactly the bytes of the hand-written `expected` object.
 fn assert_wire<T: Serialize>(dto: &T, expected: &Value) -> TestResult {
     assert_eq!(
         serde_json::to_string(&to_data(dto)?)?,
@@ -1660,8 +1645,6 @@ fn suite_saves_and_busy_refusals_encode_to_the_documented_objects() -> TestResul
     )
 }
 
-/// A drafted task carries its fixtures and file checks in the words drafting uses, a trigger
-/// case carries neither, and `eval_suite_save` takes a drafted case back as it came.
 #[test]
 fn drafted_cases_carry_task_files_and_save_takes_them_back() -> TestResult {
     use domain::eval_suite::{CaseFixture, RegexPattern, WorkspacePath};

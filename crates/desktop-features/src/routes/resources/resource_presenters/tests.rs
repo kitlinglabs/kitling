@@ -233,10 +233,10 @@ fn edited_copy(target_id: &str) -> engine::read_models::TakenCopy {
     }
 }
 
-/// The "N need attention" count leaves out only what a line already names: an edited copy is
-/// named on its taken copy line, a Missing copy elsewhere is not, so it is still counted.
+/// The attention lines leave out only what another line names: an edited copy is named on its
+/// taken copy line, a Missing copy elsewhere is not, so it gets a line of its own.
 #[test]
-fn the_attention_count_leaves_out_only_what_a_line_names() {
+fn the_attention_lines_leave_out_only_what_another_line_names() {
     use domain::harness::HarnessId::{ClaudeCode, Codex};
     let mut detail = provided_detail(&[
         (ClaudeCode, InstallationStatus::Modified),
@@ -248,15 +248,16 @@ fn the_attention_count_leaves_out_only_what_a_line_names() {
     assert_eq!(exception, None, "the edit is named on its taken copy line");
     let facts = installation_facts(&detail, None);
     let taken = taken_copy_targets(&detail);
+    let attention = attention_locations(&facts, &taken, exception.as_ref());
     assert_eq!(
-        unnamed_attention(&facts, &taken, exception.as_ref()),
-        1,
+        attention.iter().map(attention_text).collect::<Vec<_>>(),
+        ["Codex: Missing"],
         "the Missing Codex copy still needs attention"
     );
     assert_eq!(
-        unnamed_attention(&facts, &[], exception.as_ref()),
+        attention_locations(&facts, &[], exception.as_ref()).len(),
         2,
-        "an edit no line names is counted"
+        "an edit no line names gets a line"
     );
 
     // The exception line names its own copy, not a Missing one in the same harness.
@@ -264,14 +265,16 @@ fn the_attention_count_leaves_out_only_what_a_line_names() {
     let exception = delivery_exception(&detail, None);
     assert_eq!(exception, Some(DeliveryException::NotYet(Codex)));
     let facts = installation_facts(&detail, None);
-    assert_eq!(unnamed_attention(&facts, &[], exception.as_ref()), 0);
+    assert!(attention_locations(&facts, &[], exception.as_ref()).is_empty());
     let mut missing = facts[0].clone();
     missing.path = "/installed/Codex/project/skills/review".into();
     missing.status = Some("Missing");
     missing.target_id = None;
+    missing.place = "kitling".into();
+    let attention = attention_locations(&[facts[0].clone(), missing], &[], exception.as_ref());
     assert_eq!(
-        unnamed_attention(&[facts[0].clone(), missing], &[], exception.as_ref()),
-        1
+        attention.iter().map(attention_text).collect::<Vec<_>>(),
+        ["Codex · kitling: Missing"]
     );
 }
 
@@ -305,12 +308,9 @@ fn an_edited_provided_copy_shows_its_edits_on_the_plugin_line() {
     let facts = installation_facts(&detail, None);
     assert!(
         facts.iter().any(|fact| fact.status.is_some()),
-        "Show files marks the edited copy"
+        "the edited copy is marked"
     );
-    assert_eq!(
-        unnamed_attention(&facts, &taken_copy_targets(&detail), None),
-        0
-    );
+    assert!(attention_locations(&facts, &taken_copy_targets(&detail), None).is_empty());
     assert_eq!(taken_copy_kinds(&detail), [TakenCopyKind::Unreadable]);
     // An edit wins over a failed Remove copy that found it.
     assert_eq!(
@@ -985,8 +985,10 @@ fn detail_content_preview_is_bounded_at_a_utf8_boundary() {
     assert!(preview.ends_with("[Preview truncated at 64 KiB]"));
 }
 
+/// A file several tools read gets one attention line naming them all, and a copy an AI harness
+/// ships itself says its edits may be replaced.
 #[test]
-fn resource_locations_list_each_file_once_with_every_tool_that_reads_it() {
+fn a_shared_file_needs_attention_once_and_a_built_in_copy_says_so() {
     use domain::harness::HarnessId::{ClaudeCode, Codex, Cursor, OpenCode};
     let fact = |harness, path: &str, status| InstallationFact {
         harness,
@@ -1010,47 +1012,19 @@ fn resource_locations_list_each_file_once_with_every_tool_that_reads_it() {
         fact(OpenCode, "~/.config/opencode/skills/imagegen", None),
     ];
 
-    let locations = resource_locations(&facts);
-
-    let summary = locations
-        .iter()
-        .map(|location| (location.path.as_str(), location.harnesses.clone()))
-        .collect::<Vec<_>>();
     assert_eq!(
-        summary,
-        [
-            ("~/.claude/skills/imagegen", vec![ClaudeCode, Cursor]),
-            ("~/.codex/skills/.system/imagegen", vec![Codex]),
-            ("~/.agents/skills/imagegen", vec![Codex, Cursor]),
-            ("~/.cursor/skills/imagegen", vec![Cursor]),
-            ("~/.config/opencode/skills/imagegen", vec![OpenCode]),
-        ]
+        attention_locations(&facts, &[], None)
+            .iter()
+            .map(attention_text)
+            .collect::<Vec<_>>(),
+        ["Claude Code, Cursor: Needs review"]
     );
-    assert_eq!(locations[0].status, Some("Needs review"));
-    assert!(locations[1].built_in);
-    assert!(!locations[2].built_in);
     assert_eq!(
-        resource_locations_label(&locations),
-        "5 locations · All projects"
-    );
-}
-
-#[test]
-fn resource_locations_keep_project_copies_apart_and_name_mixed_places_per_row() {
-    use domain::harness::HarnessId::ClaudeCode;
-    let fact = |place: &str| InstallationFact {
-        harness: ClaudeCode,
-        place: place.into(),
-        path: "~/.claude/skills/review".into(),
-        status: None,
-        target_id: None,
-    };
-    let locations = resource_locations(&[fact("All projects"), fact("kitling")]);
-    assert_eq!(locations.len(), 2);
-    assert_eq!(resource_locations_label(&locations), "2 locations");
-    assert_eq!(
-        resource_locations_label(&locations[..1]),
-        "1 location · All projects"
+        built_in_locations(&facts)
+            .iter()
+            .map(built_in_text)
+            .collect::<Vec<_>>(),
+        ["Codex ships its own copy; edits there may be replaced"]
     );
 }
 

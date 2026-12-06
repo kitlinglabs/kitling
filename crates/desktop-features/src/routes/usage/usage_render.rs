@@ -42,59 +42,35 @@ use gpui_component::{
 };
 use std::collections::BTreeSet;
 
-/// The page column's widest extent.
 const PAGE_MAX_WIDTH: f32 = 960.;
-/// A row's name column; the bar takes what is left.
 const ROW_NAME_WIDTH: f32 = 240.;
-/// A row's right-aligned token column.
 const ROW_TOKENS_WIDTH: f32 = 104.;
-/// What you can trim's fixed columns: the checkbox, the detail (trend and words), Every session
-/// (its bar and number), Each use, and the ⋯ menu. The name takes what is left.
 const TRIM_SELECT_WIDTH: f32 = 36.;
 const TRIM_DETAIL_WIDTH: f32 = 140.;
 const TRIM_EVERY_SESSION_WIDTH: f32 = 112.;
 const TRIM_EACH_USE_WIDTH: f32 = 128.;
 const MENU_WIDTH: f32 = 44.;
-/// The Type column: its icon and name, or its icon alone in a narrow window (see
-/// [`TYPE_LABELS_MIN_WINDOW_WIDTH`]).
 const TRIM_TYPE_WIDTH: f32 = 104.;
 const TRIM_TYPE_ICON_WIDTH: f32 = 48.;
-/// The narrowest window whose trim table names each type beside its icon; narrower, the icon
-/// alone leaves the name its room.
 const TYPE_LABELS_MIN_WINDOW_WIDTH: f32 = 1_100.;
-/// A harness icon beside a detail's count.
 const DETAIL_ICON_SIZE: f32 = 14.;
-/// The listing bar beside each row's Every session number, and that number's width.
 const TRIM_LISTING_BAR_WIDTH: f32 = 40.;
 const TRIM_LISTING_WIDTH: f32 = 44.;
-/// A harness bar's name column and total column.
 const HARNESS_NAME_WIDTH: f32 = 120.;
 const HARNESS_TOTAL_WIDTH: f32 = 48.;
-/// The suggested part of a bar: its colour at this opacity inside an outline of the full colour,
-/// so it differs by lightness as well as by its legend entry.
 const SUGGESTED_FILL_OPACITY: f32 = 0.35;
-/// Instructions' columns: the name and harnesses, the length in lines, what it adds to every
-/// session, and Edit. The length bar takes what is left.
 const INSTRUCTION_NAME_WIDTH: f32 = 260.;
 const INSTRUCTION_LENGTH_WIDTH: f32 = 96.;
 const INSTRUCTION_TOKENS_WIDTH: f32 = 88.;
 const EDIT_WIDTH: f32 = 44.;
-/// A trim row's height: one line, or two for a suggested row's reason.
 const TRIM_ROW_HEIGHT: f32 = 32.;
-/// A harness bar's change column, drawn when any harness has a baseline.
 const HARNESS_CHANGE_WIDTH: f32 = 64.;
-/// Row bars, and the taller bar of what loads at session start, tall enough for its numbers.
 const BAR_HEIGHT: f32 = 6.;
 const CONTEXT_BAR_HEIGHT: f32 = 20.;
-/// The relative luminance above which a stretch's number is black, below it white: where the
-/// two contrast alike, so either is the better one.
 const DARK_LABEL_LUMINANCE: f32 = 0.179;
-/// A trend's height and the width of each of its bars.
 const TREND_HEIGHT: f32 = 16.;
 const TREND_BAR_WIDTH: f32 = 4.;
 const TREND_GAP: f32 = 2.;
-/// A trend's whole width, reserved in Used even when a row draws none (loads without their own
-/// times), so its words line up.
 #[allow(
     clippy::cast_precision_loss,
     reason = "LOAD_BUCKETS is a small bar count"
@@ -103,18 +79,11 @@ const TREND_WIDTH: f32 = ((engine::insights::usage_overview::LOAD_BUCKETS - 1) a
     TREND_GAP,
     engine::insights::usage_overview::LOAD_BUCKETS as f32 * TREND_BAR_WIDTH,
 );
-/// The surface gap between the context bar's segments.
 const SEGMENT_GAP: f32 = 2.;
-/// A neutral bar's fill, as an opacity of the muted foreground: an Instruction within the
-/// guidance.
 const NEUTRAL_BAR_OPACITY: f32 = 0.7;
-/// Placeholder rows for the trim groups still to come while history is read.
 const TRIM_PLACEHOLDER_BANDS: usize = 2;
-/// Placeholder rows per section while the first read runs.
 const SKELETON_ROWS: usize = 3;
 
-/// Whether the header offers the period: without a Library, or with no usage to read, a period
-/// changes nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PeriodControl {
     Shown,
@@ -203,8 +172,6 @@ impl UsageView {
             .into_any_element()
     }
 
-    /// The page's first answer: the headline, then one bar per harness of what it loads at
-    /// session start, and their legend.
     fn context(
         headline: Option<&Headline>,
         context: Option<&ContextSummary>,
@@ -247,7 +214,6 @@ impl UsageView {
             .into_any_element()
     }
 
-    /// One bar per harness on one scale, and the legend.
     fn context_panel(context: &ContextSummary, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let any_change = context.bars.iter().any(|bar| bar.change.is_some());
@@ -284,9 +250,6 @@ impl UsageView {
         )
     }
 
-    /// What you can trim: while history is read, a status line; the groups as tabs; the shown
-    /// group's description and table; then Show all, the selection bar, and how much a capped
-    /// group shows.
     fn trim(&self, trim: &TrimSection, unavailable: bool, cx: &Context<Self>) -> AnyElement {
         let (heading, description) = if unavailable {
             (copy::COST_HEADING, copy::COST_DESCRIPTION)
@@ -343,8 +306,6 @@ impl UsageView {
         )
     }
 
-    /// The shown group: its description, its table (sorted as the person chose), Show all, the
-    /// selection bar in Suggested to delete, and how much a capped group shows.
     fn trim_group(
         &self,
         group: &TrimGroup,
@@ -450,8 +411,6 @@ impl UsageView {
         content.into_any_element()
     }
 
-    /// Why a group's rows have no verdict: one short muted line a reason, bulleted when there
-    /// are several.
     fn trim_reasons(
         slug: &'static str,
         reasons: &[String],
@@ -478,8 +437,6 @@ impl UsageView {
             }))
     }
 
-    /// The column names: Select all in Suggested to delete, Name, the group's detail column,
-    /// then Every session and Each use, which sort the table largest first.
     fn trim_header(
         &self,
         kind: TrimGroupKind,
@@ -559,7 +516,6 @@ impl UsageView {
             .child(fixed_head(MENU_WIDTH).accessibility_label(copy::ACTIONS_COLUMN))
     }
 
-    /// The Type column's width: its icon and name, or in a narrow window its icon alone.
     const fn type_width(&self) -> f32 {
         if self.type_labels {
             TRIM_TYPE_WIDTH
@@ -568,8 +524,6 @@ impl UsageView {
         }
     }
 
-    /// A row's type: its icon and name, or in a narrow window its icon with the name as its
-    /// tooltip. The cell says the name to a screen reader either way.
     fn type_cell(&self, row: &TrimRow, cx: &Context<Self>) -> TableCell {
         let kind = SharedString::from(row.kind);
         let labels = self.type_labels;
@@ -598,9 +552,6 @@ impl UsageView {
             )
     }
 
-    /// One row: its checkbox in Suggested to delete; its name (opens it in the Library) and
-    /// kind; the detail, after a trend in Used; what its listing costs every session, on the
-    /// list's scale; what one use loads; and the ⋯ menu.
     fn trim_row(
         &self,
         row: &TrimRow,
@@ -686,8 +637,6 @@ impl UsageView {
         )
     }
 
-    /// The Usage cell: the trend in Used, the harness it was last used in, then the detail,
-    /// in full colour on a suggested row.
     fn trim_detail_cell(row: &TrimRow, trend_slot: bool, cx: &Context<Self>) -> TableCell {
         let theme = cx.theme();
         fixed_cell(TRIM_DETAIL_WIDTH)
@@ -721,9 +670,6 @@ impl UsageView {
             )
     }
 
-    /// A listed row's name (opens it in the Library), its evidence as its tooltip, and a
-    /// suggested copy's reason under it, named by the name and the reason; the other cells say
-    /// the rest of the row.
     fn trim_name_cell(row: &TrimRow, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let evidence = SharedString::from(row.evidence.clone());
@@ -765,10 +711,8 @@ impl UsageView {
             .into_any_element()
     }
 
-    /// A listed row's ⋯: Keep for a suggested one, Edit description, Open in Library, and
-    /// Delete.
-    /// A listed row's ⋯: opens, or closes, the row's actions on a line under it. A line, not a
-    /// popup, so the rows and numbers around it are never covered.
+    /// Opens or closes the row's actions on a line under it rather than in a popup so the rows
+    /// and numbers around it stay visible.
     fn trim_menu(&self, row: &TrimRow, cx: &Context<Self>) -> impl IntoElement {
         let open = self.row_actions.as_ref() == Some(&row.resource_id);
         let resource_id = row.resource_id.clone();
@@ -790,9 +734,6 @@ impl UsageView {
         }))
     }
 
-    /// The opened row's actions, on a line of its own under it: Keep for a suggested one, Edit
-    /// description, Open in Library, Turn off (not for an Instruction), and Delete. Each names
-    /// its row for a screen reader, and closes the line as it acts.
     fn row_actions_line(row: &TrimRow, cx: &Context<Self>) -> TableRow {
         let resource_id = row.resource_id.clone();
         let name = row.name.clone();
@@ -889,7 +830,6 @@ impl UsageView {
         )
     }
 
-    /// Under the rows while any is selected: what deleting them frees, Keep, and Delete N.
     fn selection_bar(&self, cx: &Context<Self>) -> AnyElement {
         let count = self.selected.len();
         let summary =
@@ -937,7 +877,6 @@ impl UsageView {
             .into_any_element()
     }
 
-    /// Instructions as a table like What you can trim's: the column names, then a row each.
     fn instructions_panel(rows: &[InstructionRow], cx: &Context<Self>) -> AnyElement {
         let header = h_flex()
             .id("usage-instructions-header")
@@ -962,8 +901,6 @@ impl UsageView {
         )
     }
 
-    /// One Instruction on one line: its name and the harnesses that load it, its length against
-    /// the guidance as a bar and in lines, what it adds to every session, and Edit.
     fn instruction_row(index: usize, row: &InstructionRow, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let view = cx.weak_entity();
@@ -989,7 +926,7 @@ impl UsageView {
                         ("usage-instructions-open", index).into(),
                         &row.name,
                         &row.resource_id,
-                        Some(&row.evidence),
+                        Some(row.evidence.as_str()),
                         cx,
                     )))
                     .child(
@@ -1086,8 +1023,6 @@ impl UsageView {
         content
     }
 
-    /// The first read's placeholder: the headline's and the bar's shapes, then What you can
-    /// trim's heading over skeleton rows, so the page does not move when the numbers arrive.
     fn loading(cx: &Context<Self>) -> Vec<AnyElement> {
         let rows = panel(
             "usage-trim-skeleton",
@@ -1133,8 +1068,6 @@ impl UsageView {
         ]
     }
 
-    /// The first read failed with nothing to show: what failed, that nothing changed, and a
-    /// retry.
     fn failed(title: &SharedString, cx: &Context<Self>) -> Vec<AnyElement> {
         let view = cx.weak_entity();
         vec![
@@ -1199,7 +1132,6 @@ impl Render for UsageView {
     }
 }
 
-/// A section: its heading and one muted line over its panel.
 fn section(
     id: &'static str,
     heading: &'static str,
@@ -1272,8 +1204,6 @@ fn trim_placeholders(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The trim table's first line while session history is read: a muted spinner beside its first
-/// line and what is still to come, which wraps inside the panel; announced once as a status.
 fn trim_status(status: &str, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     h_flex()
@@ -1313,12 +1243,10 @@ fn fixed_head(width: f32) -> TableHead {
     TableHead::new().w(px(width)).flex_shrink_0().min_w_0()
 }
 
-/// A table cell of a fixed `width`; see [`fixed_head`].
 fn fixed_cell(width: f32) -> TableCell {
     TableCell::new().w(px(width)).flex_shrink_0().min_w_0()
 }
 
-/// A right-aligned number column of `width`.
 fn number_cell(text: impl Into<SharedString>, width: f32) -> gpui::Div {
     div()
         .w(px(width))
@@ -1328,12 +1256,11 @@ fn number_cell(text: impl Into<SharedString>, width: f32) -> gpui::Div {
         .child(text.into())
 }
 
-/// A Resource's name, which opens it in the Library; `evidence` is its tooltip.
 fn open_link(
     id: gpui::ElementId,
     name: &str,
     resource_id: &ResourceId,
-    evidence: Option<&String>,
+    evidence: Option<&str>,
     cx: &Context<UsageView>,
 ) -> impl IntoElement {
     let view = cx.weak_entity();
@@ -1343,7 +1270,7 @@ fn open_link(
         .small()
         .max_w_full()
         .label(name.to_owned())
-        .when_some(evidence.cloned(), Button::tooltip)
+        .when_some(evidence.map(str::to_owned), Button::tooltip)
         .on_click(move |_, _, cx| {
             let event = UsageViewEvent::OpenResource(resource_id.clone());
             let _ = view.update(cx, |_, cx| cx.emit(event));
@@ -1371,8 +1298,6 @@ fn context_change(slug: &str, change: &ContextChange, cx: &App) -> impl IntoElem
         .child(change.label.clone())
 }
 
-/// A used row's loads over the period, oldest first, in a slot of fixed width: empty when it has
-/// no trend. The detail says the same in words; the tooltip lists the counts.
 fn trend(id: gpui::ElementId, row: &TrimRow, cx: &App) -> impl IntoElement {
     let fill = cx.theme().muted_foreground;
     let label = row.trend_label.clone().map(SharedString::from);
@@ -1409,7 +1334,6 @@ fn trend(id: gpui::ElementId, row: &TrimRow, cx: &App) -> impl IntoElement {
         })
 }
 
-/// A proportional bar on the muted track; its number is always printed beside it.
 fn bar(fraction: f32, fill: Hsla, cx: &App) -> impl IntoElement {
     div()
         .flex_1()
@@ -1420,7 +1344,6 @@ fn bar(fraction: f32, fill: Hsla, cx: &App) -> impl IntoElement {
         .child(div().h_full().w(relative(fraction)).rounded_full().bg(fill))
 }
 
-/// A part's colour, whichever part is largest.
 fn part_fill(part: usize, cx: &App) -> Hsla {
     let theme = cx.theme();
     [theme.chart_2, theme.chart_1, theme.chart_3]
@@ -1429,8 +1352,6 @@ fn part_fill(part: usize, cx: &App) -> Hsla {
         .unwrap_or(theme.muted_foreground)
 }
 
-/// A part's fill: solid, or for the suggested deletions within it, lighter inside an outline of
-/// the same colour.
 fn swatch(part: usize, suggested: bool, cx: &App) -> gpui::Div {
     let fill = part_fill(part, cx);
     if suggested {
@@ -1443,9 +1364,6 @@ fn swatch(part: usize, suggested: bool, cx: &App) -> gpui::Div {
     }
 }
 
-/// One harness: its icon and name, its bar on the page's scale (each stretch prints its tokens
-/// when wide enough, and names itself on hover), its total, and its change when any harness
-/// has one.
 fn harness_bar(bar: &HarnessBar, any_change: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let slug = bar.harness.wire_value();
@@ -1497,9 +1415,6 @@ fn harness_bar(bar: &HarnessBar, any_change: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// One stretch of a harness's bar: its tokens inside when it has room, and its part and tokens
-/// as its tooltip. The bar's label already says every number, so the printed one is
-/// decorative.
 fn segment_element(slug: &str, index: usize, segment: &BarSegment, cx: &App) -> impl IntoElement {
     let tip = SharedString::from(segment.tip.clone());
     let fill = part_fill(segment.part, cx);
@@ -1527,7 +1442,6 @@ fn segment_element(slug: &str, index: usize, segment: &BarSegment, cx: &App) -> 
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
-/// Black or white, whichever contrasts more with `fill`.
 fn label_on(fill: Hsla) -> Hsla {
     let rgb = fill.to_rgb();
     let channel = |value: f32| {

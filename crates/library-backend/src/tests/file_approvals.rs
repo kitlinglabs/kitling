@@ -73,7 +73,6 @@ pub(super) fn preview(fixture: &Fixture, folder: &Path) -> Result<InstallPreview
     Ok((*preview).map_err(|refusal| refusal.to_string())?)
 }
 
-/// Answers every decision: permissions of files in `allow` are allowed, the rest declined.
 pub(super) fn answers(preview: &InstallPreview, allow: &[&str]) -> ReviewedInstall {
     let mut reviewed = ReviewedInstall {
         bundle_digest: Some(preview.bundle_digest.clone()),
@@ -153,7 +152,6 @@ pub(super) fn detail(
     Ok(*detail)
 }
 
-/// Plans and applies delivery of one Resource to the Cursor user Target; returns the plan.
 pub(super) fn deliver(
     fixture: &Fixture,
     resource_id: &ResourceId,
@@ -281,7 +279,6 @@ fn a_folder_previews_and_imports_with_matching_digests_modes_and_frontmatter()
     Ok(())
 }
 
-/// docs/library-clarity-plan.md Phase 0 item 5: a skill folder's eval cases travel with it.
 #[test]
 fn a_folder_import_keeps_its_evals_in_the_revision() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -830,8 +827,6 @@ fn an_agent_proposed_permission_saved_in_the_app_stays_unapproved() -> Result<()
     Ok(())
 }
 
-/// Renaming a Resource whose permissions came from the command line approves nothing; an app
-/// edit of an approved Resource that leaves its permission values alone keeps the approval.
 #[cfg(unix)]
 #[test]
 fn an_app_edit_only_carries_approved_values_forward() -> Result<(), Box<dyn Error>> {
@@ -879,7 +874,6 @@ fn an_app_edit_only_carries_approved_values_forward() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// Whether an approved entrypoint's permissions approval survives an app save of `after`.
 fn approval_survives(before: &str, after: &str) -> Result<bool, Box<dyn Error>> {
     let fixture = fixture()?;
     let folder = write_folder(&fixture, before)?;
@@ -945,8 +939,6 @@ fn only_an_identical_capability_value_keeps_its_approval() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// A restore approves nothing new: an agent-written permission stays unapproved, and the user's
-/// own approved bytes come back approved.
 #[cfg(unix)]
 #[test]
 fn a_restore_keeps_only_the_approvals_its_bytes_had() -> Result<(), Box<dyn Error>> {
@@ -1013,9 +1005,6 @@ fn a_restore_keeps_only_the_approvals_its_bytes_had() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// A Library file carries no approvals. Importing one writes the Resources (the script keeps
-/// its mode) and nothing about approvals: in the new Library the approval table starts empty,
-/// so their capability fields wait for the user's approval on the Resource page.
 #[cfg(unix)]
 #[test]
 fn a_library_file_import_carries_no_approvals() -> Result<(), Box<dyn Error>> {
@@ -1061,9 +1050,6 @@ fn a_library_file_import_carries_no_approvals() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Writes a native Claude Code Skill `deploy` holding `entrypoint` and, when `script`, an
-/// executable `scripts/run.sh`, then observes and adopts every native candidate. Returns the
-/// adopted Resource (as adoption left it) and the candidate it was adopted from.
 #[cfg(unix)]
 fn adopt_native_skill(
     fixture: &Fixture,
@@ -1190,9 +1176,6 @@ fn natively_adopted_capability_fields_are_approved_and_delivered() -> Result<(),
     Ok(())
 }
 
-/// A Resource with nothing to approve is only pruned: its canonical files are not read. The
-/// canonical entrypoint is overwritten after adoption, so any read of the bundle fails its
-/// digest check; the full approval path does fail on it, the adoption path does not.
 #[cfg(unix)]
 #[test]
 fn an_adopted_resource_with_nothing_to_approve_skips_loading_its_bundle()
@@ -1225,7 +1208,6 @@ fn an_adopted_resource_with_nothing_to_approve_skips_loading_its_bundle()
     Ok(())
 }
 
-/// Adds a Project at a fresh folder, trusting it when `trusted`; returns its folder and id.
 fn folder_project(
     fixture: &Fixture,
     trusted: bool,
@@ -1377,8 +1359,6 @@ fn a_folder_import_into_a_project_lands_only_in_that_trusted_project() -> Result
     Ok(())
 }
 
-/// An install names the scope it was previewed for: one sent into another Project, or into
-/// user scope, is refused and installs nothing.
 #[test]
 fn an_install_into_another_scope_than_previewed_is_refused() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

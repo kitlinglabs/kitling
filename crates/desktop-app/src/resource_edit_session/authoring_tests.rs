@@ -40,8 +40,6 @@ fn described(name: &str, description: &str) -> ResourceEditSnapshot {
     ResourceEditSnapshot::new(name, description, Vec::new(), "")
 }
 
-/// A Skill that loads on its own is refused without a description, created or edited; one
-/// invoked by hand, or another kind, may leave it empty.
 #[test]
 fn an_automatically_invoked_skill_needs_a_description() {
     let create = ResourceAuthoringIntent::Create;
@@ -96,8 +94,6 @@ fn an_automatically_invoked_skill_needs_a_description() {
     );
 }
 
-/// A new Resource needs an ASCII letter or digit in its name to derive its identifier from;
-/// an existing one keeps its identifier, so an edit may still use any name.
 #[test]
 fn a_new_name_needs_an_ascii_letter_or_digit() {
     assert_eq!(

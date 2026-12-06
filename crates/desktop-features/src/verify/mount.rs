@@ -14,19 +14,15 @@ use gpui::{App, AppContext as _, Context, Entity, Styled as _, Window};
 use gpui_component::{ActiveTheme as _, Root};
 use std::path::PathBuf;
 
-/// Why a Resource page could not be seeded.
 #[derive(Debug, thiserror::Error)]
 pub enum SeedError {
-    /// A generated Resource id was rejected by the domain's validation.
     #[error("seeded Resource id {id:?} is invalid: {source}")]
     InvalidId {
         id: String,
         source: domain::errors::ValidationError,
     },
-    /// The Library route did not take the page as its first page.
     #[error("the Library route took the seeded page as {0:?}, not as its first page")]
     NotInitial(ResourcePageAcceptance),
-    /// The sandbox's picks could not be signed for Discover's catalog.
     #[error("the sandbox's picks could not be signed: {0}")]
     Picks(#[from] domain::catalog::CatalogSignError),
 }
@@ -91,10 +87,6 @@ pub(crate) fn init(cx: &mut App) {
 /// preferences its store holds, a supervisor confined to `home` (no CLI socket, no native watch
 /// loop, Harness folders only under `home`), an offline catalog, and in-window confirmations
 /// ([`crate::shell::prompt`], the same ones the app installs).
-///
-/// # Errors
-///
-/// Fails when the Kitling themes cannot be installed.
 pub fn prepare_app(
     host: desktop_app::host::Host,
     home: &std::path::Path,
@@ -126,18 +118,13 @@ pub fn prepare_app(
     Ok(())
 }
 
-/// Which AI harnesses Set up evals finds in a frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EvalHarnessesSeed {
-    /// Claude Code 2.1.330 and Codex 0.98.
     Installed,
-    /// Claude Code updated to 2.1.331 since the fixture's results ran, and Codex 0.98.
     Updated,
-    /// None that can run evals.
     None,
 }
 
-/// Answers Set up evals' harness probe with `seed`'s harnesses, without running any.
 pub fn install_eval_harnesses(seed: EvalHarnessesSeed, cx: &mut App) {
     use domain::harness::HarnessId;
     let installed = match seed {
@@ -158,21 +145,12 @@ pub fn install_eval_harnesses(seed: EvalHarnessesSeed, cx: &mut App) {
     desktop_app::eval_harnesses::EvalHarnesses::install_fixed(installed, cx);
 }
 
-/// Whether a frame starts with evals set up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EvalSetupSeed {
-    /// Set up to run in Claude Code on haiku (the model the fixture's results ran on, so they
-    /// aren't stale), drafted and judged on haiku.
     SetUp,
-    /// Not set up: the Evals page is Set up evals.
     NotSetUp,
 }
 
-/// Stores `seed`'s Set up evals in the frame's preferences and applies it.
-///
-/// # Errors
-///
-/// Returns the store's message when the setup can't be written.
 pub fn seed_eval_setup(seed: EvalSetupSeed, cx: &mut App) -> Result<(), String> {
     use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
     // A frame's home starts pristine, so the stored setup is the one this frame seeds.
@@ -198,11 +176,6 @@ pub fn seed_eval_setup(seed: EvalSetupSeed, cx: &mut App) -> Result<(), String> 
     Ok(())
 }
 
-/// Loads a first Resource page of `count` Skills named `Resource <index>`.
-///
-/// # Errors
-///
-/// Returns [`SeedError`] when an id is invalid or the route does not take the page.
 pub(crate) fn seed_resource_page(
     view: &KitlingDesktop,
     count: usize,
@@ -211,11 +184,6 @@ pub(crate) fn seed_resource_page(
     seed_resource_page_with(view, count, |_| {}, cx)
 }
 
-/// [`seed_resource_page`], letting `edit` adjust each entry.
-///
-/// # Errors
-///
-/// Returns [`SeedError`] when an id is invalid or the route does not take the page.
 pub(crate) fn seed_resource_page_with(
     view: &KitlingDesktop,
     count: usize,
@@ -275,31 +243,20 @@ pub(crate) fn seed_resource_page_with(
     })
 }
 
-/// Which Library a mounted shell shows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MountLibrary {
-    /// No Library is open; the Resources page holds `resources` loaded Skills that no runtime
-    /// backs (zero leaves it empty).
     Unbacked { resources: usize },
-    /// The Library at this folder, registered through the installed supervisor (see
-    /// [`desktop_app::supervisor::ApplicationSupervisor::install_sandboxed`]).
     Opened(PathBuf),
 }
 
-/// What a mounted window shows before its first draw.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MountPlan {
-    /// The route the shell opens on.
     pub route: Route,
-    /// The Library the shell shows.
     pub library: MountLibrary,
-    /// The appearance the shell applies as it starts, as a saved preference would.
     pub theme: ThemePreference,
-    /// What the frame's Library reads answer instead, whatever the seed.
     pub faults: Vec<desktop_app::verify_faults::ReadFault>,
     /// Discover's catalog lists the sandbox's picks instead of the bundled catalog's.
     pub picks: bool,
-    /// The Project whose page the shell opens on, once its Library is registered.
     pub project: Option<String>,
 }
 
@@ -386,7 +343,6 @@ pub fn open_url(shell: &Entity<KitlingDesktop>, url: String, window: &mut Window
     }
 }
 
-/// The stand-in agent run [`hold_agent_eval_run`] holds the eval lane with, for the frame.
 #[derive(Default)]
 struct HeldAgentRun(Option<runtime::scheduling::eval_lane::EvalAdmission>);
 
@@ -436,35 +392,23 @@ pub fn hold_agent_eval_run(shell: &Entity<KitlingDesktop>, resource_id: Resource
     .detach();
 }
 
-/// Where the person's run [`show_eval_run`] shows goes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SeededRunHarnesses {
-    /// Claude Code on haiku: 3 of 6 trials.
     ClaudeCode,
-    /// Claude Code on haiku and Codex on gpt-5 side by side: 5 of 12 trials.
     ClaudeCodeAndCodex,
 }
 
-/// How the person's run [`show_eval_run`] shows stands.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SeededRunState {
-    /// It goes.
     Going,
-    /// Claude Code hit its usage limit a minute before the pinned clock; the run resumes half
-    /// an hour after it (E7).
     PausedOnLimit,
-    /// A quick check of another skill (`resource_id`) waits behind it (E5, E8).
     Queuing { resource_id: ResourceId },
-    /// It goes as the automatic run after a save, checking the version saved (E11).
     CheckingSave,
-    /// It goes as the automatic run before an update applies, checking the update (E12).
     CheckingUpdate,
-    /// The update's check was stopped: nothing runs, and the update waits for the person.
     CheckStopped,
 }
 
 impl SeededRunState {
-    /// What started the run.
     const fn trigger(&self) -> domain::eval_run::EvalTrigger {
         match self {
             Self::Going | Self::PausedOnLimit | Self::Queuing { .. } => {
@@ -478,7 +422,6 @@ impl SeededRunState {
     }
 }
 
-/// The stand-in admission [`show_eval_run`] holds the eval lane with, for the frame.
 #[derive(Default)]
 struct HeldPersonRun(Option<runtime::scheduling::eval_lane::EvalAdmission>);
 
@@ -567,8 +510,6 @@ pub fn show_eval_run(
     .detach();
 }
 
-/// The quick check [`SeededRunState::Queuing`] queues: one trial of each of four tasks in
-/// Claude Code on haiku, as planned before it starts.
 fn seeded_quick_check() -> desktop_app::eval_runs::LiveRun {
     use engine::eval_estimate::{Parallelism, PlannedGroup, PlannedWork, TrialStats};
     let mut live = desktop_app::eval_runs::LiveRun::new(
@@ -589,8 +530,6 @@ fn seeded_quick_check() -> desktop_app::eval_runs::LiveRun {
     live
 }
 
-/// The run [`show_eval_run`] shows: Commit Message's three cases, two trials each per harness,
-/// started four minutes before the verify clock.
 fn seeded_live_run(
     head: &domain::identifiers::RevisionId,
     harnesses: SeededRunHarnesses,
@@ -687,7 +626,6 @@ fn seeded_live_run(
     Some(live)
 }
 
-/// The steps of the seeded run's failing try: the skill loaded, a command, and the reply.
 fn seeded_failing_steps() -> Vec<engine::eval_trial::TryStep> {
     use domain::eval_run::TryStepKind;
     use engine::eval_trial::TryStep;
@@ -710,8 +648,6 @@ fn seeded_failing_steps() -> Vec<engine::eval_trial::TryStep> {
     ]
 }
 
-/// Reads what opening Settings reads once the Library `shell` shows is open, as opening Settings
-/// from another page does: a frame that opens on Settings came from no other page.
 pub fn settings_opened(shell: &Entity<KitlingDesktop>, window: &mut Window, cx: &mut App) {
     use crate::routes::library::library_session_controller::LibrarySessionEvent;
     let library = shell.read(cx).library.clone();

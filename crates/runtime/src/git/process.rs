@@ -29,22 +29,13 @@ pub const MIN_GIT_VERSION: GitVersion = GitVersion {
     patch: 1,
 };
 
-/// How long `git --version` may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
-/// Most `git --version` output read.
 const MAX_VERSION_BYTES: usize = 4 * 1024;
-/// How often the watchdog looks at the clock, the cancel flag, and the byte cap.
 const POLL: Duration = Duration::from_millis(25);
-/// How often a finished command's exit is checked for.
 const REAP_POLL: Duration = Duration::from_millis(2);
-/// How long stderr may stay open after `git` exits (a lingering child holds it) before the
-/// group is killed, and again after that before the stderr read is abandoned.
 const STDERR_GRACE: Duration = Duration::from_secs(1);
-/// Most stderr kept from one command; the rest is read and dropped.
 const MAX_STDERR_BYTES: usize = 16 * 1024;
 
-/// Variables passed through from the parent environment; every other one (every `GIT_*`
-/// included) is dropped.
 const PASSED_VARIABLES: [&str; 11] = [
     "HOME",
     "PATH",
@@ -59,8 +50,6 @@ const PASSED_VARIABLES: [&str; 11] = [
     "NO_PROXY",
 ];
 
-/// Variables Kitling sets: no prompts from git, a credential manager, or ssh; no lazy fetch from
-/// a promisor remote; pathspecs read literally; messages in English for classification.
 const FIXED_VARIABLES: [(&str, &str); 6] = [
     ("LANG", "C"),
     ("GIT_TERMINAL_PROMPT", "0"),
@@ -120,33 +109,23 @@ const SSH_OPTIONS: &str = "-o ForwardAgent=no -o BatchMode=yes -o ClearAllForwar
                            -o ControlMaster=no -o ControlPath=none -o PermitLocalCommand=no \
                            -o StrictHostKeyChecking=yes";
 
-/// The ssh options an anonymous fetch adds: no ssh configuration file, no agent, no key of any
-/// kind (sources plan, Access: a preview from anything but the app is anonymous).
 const ANONYMOUS_SSH_OPTIONS: &str = "-F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes \
                                      -o IdentityFile=none -o PubkeyAuthentication=no \
                                      -o GSSAPIAuthentication=no -o HostbasedAuthentication=no";
 
-/// Configuration an anonymous fetch adds: every credential helper and extra header the user's
-/// configuration could name is reset (an empty value clears the list), and no empty
-/// Negotiate/Kerberos sign-in is attempted.
 const ANONYMOUS_HARDENING: [&str; 3] = [
     "credential.helper=",
     "http.extraHeader=",
     "http.emptyAuth=false",
 ];
 
-/// The environment an anonymous fetch adds: the user's and the system's git configuration are
-/// not read at all, so no `insteadOf` rewrite, cookie file, client certificate, or helper they
-/// name takes part.
 const ANONYMOUS_VARIABLES: [(&str, &str); 2] = [
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
 ];
 
-/// The ssh command when no `ssh` is installed: an ssh source then fails, nothing else runs.
 const NO_SSH: &str = "/usr/bin/false";
 
-/// A `git` version, `major.minor.patch`.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct GitVersion {
     pub major: u32,
@@ -155,8 +134,6 @@ pub struct GitVersion {
 }
 
 impl GitVersion {
-    /// Reads `git --version` output: `git version 2.49.0`, `git version 2.39.5 (Apple
-    /// Git-154)`, or `git version 2.45.1.windows.1`.
     #[must_use]
     pub fn parse(output: &str) -> Option<Self> {
         let rest = output.trim().strip_prefix("git version ")?;
@@ -178,38 +155,25 @@ impl fmt::Display for GitVersion {
     }
 }
 
-/// The `git` program and how Kitling runs it.
-///
-/// Built once ([`super::Git::locate`]); every command it runs starts from an empty environment
-/// plus [`PASSED_VARIABLES`] and [`FIXED_VARIABLES`], with [`HARDENING`] and the fixed ssh
-/// command, stdin closed, and in its own process group.
 #[derive(Clone, Debug)]
 pub(super) struct GitProgram {
     pub(super) path: PathBuf,
     pub(super) version: GitVersion,
     environment: Vec<(OsString, OsString)>,
-    /// `core.sshCommand`: the absolute `ssh` found once, with [`SSH_OPTIONS`].
     ssh_command: String,
     /// Test fixtures are local repositories; production never allows `file://`.
     allow_file_protocol: bool,
-    /// `Some` runs with none of the user's authority: no git configuration, credential helper,
-    /// extra header, ssh key, or ssh agent, and `HOME` is this empty private folder (so libcurl
-    /// finds no `~/.netrc`).
     anonymous_home: Option<PathBuf>,
-    /// Test fixtures may serve over plain `http` from a local server.
     #[cfg(test)]
     allow_http: bool,
 }
 
-/// What may stop a running command early: the clock, the cancel flag, and a byte cap
-/// (`over` answers whether it is broken, `limit` names it).
 pub(super) struct Guard<'a> {
     pub(super) timeout: Duration,
     pub(super) cancel: &'a AtomicBool,
     pub(super) cap: Option<(&'a (dyn Fn() -> bool + Sync), Limit)>,
 }
 
-/// A command that ran to its end (its exit status may still be a failure).
 pub(super) struct Finished<T> {
     pub(super) value: T,
     pub(super) status: ExitStatus,
@@ -217,8 +181,6 @@ pub(super) struct Finished<T> {
 }
 
 impl GitProgram {
-    /// Finds `git` (and `ssh`, unless `ssh_program` names one) on the `PATH` of `parent`, keeps
-    /// the allowlisted part of `parent`, and checks the version.
     pub(super) fn locate(
         parent: impl IntoIterator<Item = (OsString, OsString)>,
         ssh_program: Option<PathBuf>,
@@ -278,8 +240,6 @@ impl GitProgram {
         }
     }
 
-    /// This program run anonymously with `home` (an empty private folder) as `HOME` (see
-    /// [`Self::anonymous_home`]).
     pub(super) fn anonymous(&self, home: &Path) -> Self {
         Self {
             anonymous_home: Some(home.to_owned()),
@@ -287,7 +247,6 @@ impl GitProgram {
         }
     }
 
-    /// This program admitting plain `http`, for a local test server.
     #[cfg(test)]
     pub(super) fn allowing_http(&self) -> Self {
         Self {
@@ -319,10 +278,6 @@ impl GitProgram {
         })
     }
 
-    /// A `git` command with the hardened environment and configuration, against `repository`
-    /// when given. stdin is null, stdout is discarded, and stderr is captured; callers that read
-    /// stdout or write stdin change those. An anonymous program also drops the user's git
-    /// configuration, credential helpers, extra headers, `~/.netrc`, and every ssh identity.
     pub(super) fn command(&self, repository: Option<&Path>) -> Command {
         let mut command = Command::new(&self.path);
         command
@@ -377,7 +332,6 @@ impl GitProgram {
         command
     }
 
-    /// The names of the passed-through variables, for tests.
     #[cfg(test)]
     pub(super) fn environment_names(&self) -> Vec<String> {
         self.environment
@@ -387,13 +341,6 @@ impl GitProgram {
     }
 }
 
-/// Spawns `command` and runs `work` on it while a watchdog enforces `guard`, killing the whole
-/// process group on a stop; then waits for the process and (briefly) its stderr.
-///
-/// # Errors
-///
-/// Returns [`GitError::Timeout`], [`GitError::Cancelled`], or the cap's
-/// [`GitError::LimitExceeded`] for a stop, and [`GitError::Failed`] when `git` cannot start.
 pub(super) fn run<T>(
     command: &mut Command,
     guard: &Guard<'_>,
@@ -488,9 +435,6 @@ pub(super) fn run<T>(
     })
 }
 
-/// The first `name` in an absolute `PATH` entry that is a regular executable file. Relative
-/// entries (`.`, empty) are skipped: they would make the program depend on the working
-/// directory.
 fn find_program(search: &OsStr, name: &str) -> Option<PathBuf> {
     std::env::split_paths(search)
         .filter(|directory| directory.is_absolute())
@@ -643,8 +587,6 @@ mod tests {
         ));
     }
 
-    /// GitHub answers an anonymous fetch of a missing or private repository with a credential
-    /// request; with prompts off, git reports that it couldn't get a password.
     #[test]
     fn a_refused_password_prompt_is_a_missing_or_private_repository() {
         assert!(matches!(
@@ -672,8 +614,6 @@ mod tests {
         );
     }
 
-    /// A server's error packet (`remote error: …`) neither classifies nor fills the excerpt;
-    /// only git's own "not our ref" wording names a missing commit.
     #[test]
     fn server_error_packets_neither_classify_nor_fill_the_excerpt() {
         let error = classify_failure(

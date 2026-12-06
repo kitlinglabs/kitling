@@ -93,12 +93,9 @@ pub(crate) mod sidebar_surface_policy {
 
 use sidebar_surface_policy::SidebarSurfaceMode;
 
-/// The app window's frame: the shell with the mutation progress bar above it, and the dialog,
-/// sheet, and notification layers.
 pub(crate) struct AppFrame {
     content: Entity<KitlingDesktop>,
     mutation_progress: Entity<MutationProgressView>,
-    /// Remembers a moved or resized window once it settles; set when the window is built.
     _window_bounds: Option<Subscription>,
 }
 
@@ -113,7 +110,6 @@ impl AppFrame {
     }
 }
 
-/// Remembers the window's frame once a move or resize settles, for as long as the frame shows.
 fn save_window_frame_on_move(window: &mut Window, cx: &Context<AppFrame>) -> Subscription {
     let mut debounce = Debounced::default();
     cx.observe_window_bounds(window, move |_, window, cx| {
@@ -158,12 +154,6 @@ impl Render for AppFrame {
     }
 }
 
-/// Opens the main window on the Library at `data_root`: the Library on this Mac, or the folder
-/// `--data-dir` named. `None` only without a home folder, and the window says it couldn't open.
-///
-/// # Errors
-///
-/// Fails when the platform could not open the window.
 pub fn open_main_window(
     data_root: Option<PathBuf>,
     fresh_library: bool,
@@ -223,7 +213,6 @@ pub fn open_main_window(
     Ok(())
 }
 
-/// The smallest window the layout supports.
 const MIN_WINDOW_SIZE: Size<Pixels> = Size {
     width: px(720.),
     height: px(560.),
@@ -232,10 +221,8 @@ const MIN_WINDOW_SIZE: Size<Pixels> = Size {
 /// How long a window must stay put before its frame is saved.
 const WINDOW_FRAME_SAVE_DELAY: Duration = Duration::from_millis(500);
 
-/// The height of the strip along a window's top edge a person drags it by.
 const TITLE_STRIP_HEIGHT: f32 = 28.;
 
-/// The window's frame to remember: its windowed frame, also while it is zoomed or full screen.
 fn window_frame_of(window: &Window) -> WindowFrame {
     let bounds = window.window_bounds().get_bounds();
     WindowFrame {
@@ -246,7 +233,6 @@ fn window_frame_of(window: &Window) -> WindowFrame {
     }
 }
 
-/// Remembers `window`'s frame now, as it closes or the app quits.
 pub(crate) fn remember_window_frame(window: &Window, cx: &mut App) {
     desktop_app::preference_writer::save_window_frame(window_frame_of(window), cx);
 }
@@ -286,7 +272,6 @@ mod window_frame_tests {
         }
     }
 
-    /// A frame on a display that is still connected opens where it was left.
     #[test]
     fn a_saved_frame_on_a_current_display_is_restored() {
         let displays = [
@@ -315,7 +300,6 @@ mod window_frame_tests {
         );
     }
 
-    /// A frame left on a display that is gone, or dragged off every screen, opens centered.
     #[test]
     fn a_saved_offscreen_frame_falls_back_to_centered() {
         let displays = [display(0., 0., 1512., 982.)];

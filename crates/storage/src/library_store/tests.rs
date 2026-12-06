@@ -193,7 +193,6 @@ fn assert_context_touch_failed<T>(result: Result<T, LibraryError>) -> Result<(),
     }
 }
 
-/// Reads one observer checkpoint through the production listing.
 fn observer_cursor(
     store: &LibraryStore,
     harness: &str,

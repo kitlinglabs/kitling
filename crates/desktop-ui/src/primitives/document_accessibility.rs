@@ -31,35 +31,26 @@ pub fn document_accessibility(builder: &mut gpui::A11ySubtreeBuilder<'_>, text: 
     }
 }
 
-/// One block of a document as assistive technology reads it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Block {
     role: Role,
-    /// A heading's level, 1 to 6.
     level: Option<usize>,
-    /// The block's plain text.
     label: String,
-    /// How many blocks with this role, level and text came before this one.
     nth: usize,
 }
 
 impl Block {
-    /// What the block's node id is derived from: unique within the document, and unchanged by
-    /// edits to other blocks.
     fn key(&self) -> (Role, Option<usize>, &str, usize) {
         (self.role, self.level, &self.label, self.nth)
     }
 }
 
-/// How many documents' blocks are kept, so a document drawn again is not parsed again: the
-/// accessibility tree is rebuilt on every frame a client is attached.
 const RECENT_DOCUMENTS: usize = 4;
 
 thread_local! {
     static RECENT: RefCell<VecDeque<(String, Rc<[Block]>)>> = RefCell::default();
 }
 
-/// The blocks of `text`, parsed once while it stays among the recent documents.
 fn blocks_of(text: &str) -> Rc<[Block]> {
     RECENT.with(|recent| {
         let mut recent = recent.borrow_mut();
@@ -75,7 +66,6 @@ fn blocks_of(text: &str) -> Rc<[Block]> {
     })
 }
 
-/// The blocks of `text` in reading order, parsed as GitHub-flavoured Markdown with frontmatter.
 fn document_blocks(text: &str) -> Vec<Block> {
     let mut options = ParseOptions::gfm();
     options.constructs.frontmatter = true;
@@ -92,7 +82,6 @@ fn document_blocks(text: &str) -> Vec<Block> {
     blocks.blocks
 }
 
-/// The blocks found so far, and how often each role, level and text has been seen.
 #[derive(Default)]
 struct Blocks {
     blocks: Vec<Block>,
@@ -100,7 +89,6 @@ struct Blocks {
 }
 
 impl Blocks {
-    /// Adds the blocks in `nodes` and everything they contain.
     fn add(&mut self, nodes: &[Node]) {
         for node in nodes {
             match node {
@@ -144,8 +132,6 @@ impl Blocks {
         }
     }
 
-    /// A list item is named by its paragraphs; a list or code block inside it follows it as
-    /// blocks of their own.
     fn add_list_item(&mut self, children: &[Node]) {
         let label = children
             .iter()
@@ -163,7 +149,6 @@ impl Blocks {
         }
     }
 
-    /// Adds a block, unless it has no text to read.
     fn push(&mut self, role: Role, level: Option<usize>, label: String) {
         if label.is_empty() {
             return;
@@ -180,9 +165,6 @@ impl Blocks {
     }
 }
 
-/// The text a reader sees in `nodes`: emphasis, code spans and links give their text, images
-/// their description; link addresses and raw HTML give nothing. Runs of whitespace, line breaks
-/// included, read as one space.
 fn inline_text(nodes: &[Node]) -> String {
     let mut text = String::new();
     push_inline_text(nodes, &mut text);
@@ -208,7 +190,6 @@ fn push_inline_text(nodes: &[Node], text: &mut String) {
     }
 }
 
-/// `text` with its whitespace collapsed to single spaces and trimmed.
 fn plain(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -229,8 +210,6 @@ mod tests {
         (role, level, label.to_owned())
     }
 
-    /// A table reads cell by cell and an emphasised line as a paragraph, with none of their
-    /// markup: no pipes, asterisks, backticks or link addresses.
     #[test]
     fn tables_and_emphasis_read_without_their_markup() {
         let blocks = read(
@@ -254,7 +233,6 @@ mod tests {
         }
     }
 
-    /// Headings keep their level and read their text without the `#`s.
     #[test]
     fn headings_keep_their_level_and_text() {
         assert_eq!(
@@ -267,7 +245,6 @@ mod tests {
         );
     }
 
-    /// Every list item is a node, a nested one after its parent; a code block reads its code.
     #[test]
     fn list_items_and_code_blocks_are_nodes() {
         assert_eq!(
@@ -282,8 +259,6 @@ mod tests {
         );
     }
 
-    /// Frontmatter is not shown in the preview, so it is not read; plain text reads as
-    /// paragraphs.
     #[test]
     fn frontmatter_is_skipped_and_plain_text_is_paragraphs() {
         assert_eq!(
@@ -299,8 +274,6 @@ mod tests {
         );
     }
 
-    /// Editing one paragraph changes no other block's key; repeated text is told apart by
-    /// its occurrence.
     #[test]
     fn keys_survive_edits_to_other_blocks() {
         let before = document_blocks("# Title\n\nFirst.\n\nSame.\n\nSame.\n\n- item\n");
@@ -347,7 +320,6 @@ mod tests {
 
     type Synthetic = (String, Role, gpui::accesskit::NodeId);
 
-    /// The document's synthetic nodes as label, role and node id, in label order.
     fn synthetic_nodes(cx: &mut gpui::VisualTestContext) -> Vec<Synthetic> {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -376,8 +348,6 @@ mod tests {
         })
     }
 
-    /// The document element carries one named node per block, and editing a paragraph keeps
-    /// the node ids of the blocks around it.
     #[gpui::test]
     fn the_document_node_holds_its_blocks_with_stable_ids(cx: &mut TestAppContext) {
         let (view, cx) = cx.add_window_view(|_, _| Document {

@@ -1,16 +1,14 @@
-//! The copy of Help (docs/library-control-plan.md, Phase 7; wireframes L9–L11): About's What's
+//! The copy of Help: About's What's
 //! new and Help rows, the Report a problem sheet and the issue it opens, the crash notice, and
 //! What's new.
 
 use std::fmt::Write as _;
 
-/// About: the What's new row's title.
 #[must_use]
 pub(crate) fn whats_new_row_title(version: &str) -> String {
     format!("What’s new in {version}")
 }
 
-/// About: the What's new row's description.
 #[must_use]
 pub(crate) fn released_on(released: &str) -> String {
     format!("Released {released}.")
@@ -30,10 +28,8 @@ pub(crate) const SAVING: &str = "Saving";
 pub(crate) const SAVED_TO_DOWNLOADS: &str = "Saved to Downloads.";
 pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
 
-/// The Report a problem sheet.
 pub(crate) const DESCRIPTION_PLACEHOLDER: &str = "What happened, and what did you expect?";
 pub(crate) const DESCRIPTION_LABEL: &str = "What happened";
-/// The diagnostics' disclosure row, and its Preview and Hide as announced.
 pub(crate) const DIAGNOSTICS_INCLUDED: &str = "Diagnostics included";
 pub(crate) const PREVIEW: &str = "Preview";
 pub(crate) const PREVIEW_DIAGNOSTICS: &str = "Preview diagnostics";
@@ -41,13 +37,11 @@ pub(crate) const HIDE_DIAGNOSTICS: &str = "Hide diagnostics";
 pub(crate) const INCLUDE_LOG_LINES: &str = "Include the last 200 log lines";
 pub(crate) const LOG_LINES: &str = "Log lines";
 pub(crate) const NO_LOG_LINES: &str = "No log lines yet.";
-/// The Show and Hide beside "Include the last 200 log lines", as announced.
 pub(crate) const SHOW_LOG_LINES: &str = "Show log lines";
 pub(crate) const HIDE_LOG_LINES: &str = "Hide log lines";
 pub(crate) const READING_LOG_LINES: &str = "Reading the logs";
 pub(crate) const PUBLIC_NOTE: &str =
     "GitHub issues are public. Your skills’ names and contents are never included.";
-/// The footer's way to send the report privately, and what it says once it has.
 pub(crate) const COPY_REPORT: &str = "Copy report";
 pub(crate) const COPIED_REPORT: &str = "Copied";
 pub(crate) const CANCEL: &str = "Cancel";
@@ -56,15 +50,12 @@ pub(crate) const ON_CLIPBOARD: &str = "The report is on your clipboard. Paste it
 pub(crate) const BROWSER_UNAVAILABLE: &str =
     "Kitling couldn’t open your browser. Copy the report instead.";
 
-/// The problem toast: Kitling quit unexpectedly, or a change didn't reach a harness.
 pub(crate) const QUIT_UNEXPECTEDLY: &str = "Kitling quit unexpectedly last time.";
 pub(crate) const REPORT_PROBLEM: &str = "Report problem";
 
-/// The pill atop the sheet that says what it was opened from.
 pub(crate) const UNEXPECTED_QUIT: &str = "Unexpected quit";
 pub(crate) const DELIVERY_ERROR: &str = "Delivery error";
 
-/// What's new.
 #[must_use]
 pub(crate) fn whats_new_title(version: &str) -> String {
     format!("What’s new in Kitling {version}")
@@ -72,37 +63,28 @@ pub(crate) fn whats_new_title(version: &str) -> String {
 pub(crate) const READ_ALL_CHANGES: &str = "Read all changes";
 pub(crate) const DONE: &str = "Done";
 
-/// Where a new issue is opened.
 pub(crate) const NEW_ISSUE_URL: &str = "https://github.com/kitling/releases/issues/new";
 
-/// A release's notes on `kitling/releases`.
 #[must_use]
 pub(crate) fn release_notes_url(version: &str) -> String {
     format!("https://github.com/kitling/releases/releases/tag/v{version}")
 }
 
-/// The longest new-issue link opened; a longer report goes to the clipboard instead. Browsers
-/// and GitHub refuse links much past 8 KB.
 pub(crate) const ISSUE_URL_LIMIT: usize = 7_500;
 
-/// The issue body when the report is too long for a link.
 pub(crate) const PASTE_HERE: &str =
     "The report was too long for a link, so Kitling put it on your clipboard. Paste it here.";
 
 /// What a report says about this Mac and its Library: never a Resource's name or contents.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Diagnostics {
-    /// Kitling's version.
     pub(crate) version: String,
     /// The processor, as macOS names it (`arm64`).
     pub(crate) arch: String,
     pub(crate) macos: Option<String>,
     pub(crate) schema: u32,
-    /// How many Resources and Projects, once the Library's status is read.
     pub(crate) counts: Option<(usize, usize)>,
-    /// The AI harnesses that get the Library, by name, each with its version when known.
     pub(crate) harnesses: Vec<(String, Option<String>)>,
-    /// The newest error or warning in the logs, redacted.
     pub(crate) last_error: Option<String>,
 }
 
@@ -119,7 +101,6 @@ fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// The "Sent with it" block, one line each.
 #[must_use]
 pub(crate) fn diagnostics_lines(diagnostics: &Diagnostics) -> Vec<String> {
     let mut kitling = format!("Kitling {} ({})", diagnostics.version, diagnostics.arch);
@@ -173,8 +154,6 @@ pub(crate) fn diagnostics_summary(diagnostics: &Diagnostics, log_lines: Option<u
     parts.join(", ")
 }
 
-/// The issue's text: what the person wrote, the diagnostics, and (when included) the log
-/// lines, each block fenced so GitHub shows it as written.
 #[must_use]
 pub(crate) fn report_text(
     description: &str,
@@ -208,7 +187,6 @@ pub(crate) fn report_text(
     text
 }
 
-/// The issue's title: the description's first line, cut to 80 characters; empty without one.
 #[must_use]
 pub(crate) fn issue_title(description: &str) -> String {
     const MOST: usize = 80;
@@ -221,16 +199,12 @@ pub(crate) fn issue_title(description: &str) -> String {
     cut
 }
 
-/// The new-issue link Open GitHub issue opens, and what goes on the clipboard first when the
-/// report is too long for it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct IssueLink {
     pub(crate) url: String,
     pub(crate) clipboard: Option<String>,
 }
 
-/// A new issue on `kitling/releases` titled `title`, with `body` in the link; past
-/// [`ISSUE_URL_LIMIT`] bytes the body goes to the clipboard and the issue says to paste it.
 #[must_use]
 pub(crate) fn issue_link(title: &str, body: &str) -> IssueLink {
     let url = |body: &str| {
@@ -253,8 +227,6 @@ pub(crate) fn issue_link(title: &str, body: &str) -> IssueLink {
     }
 }
 
-/// `text` as a URL query value: every byte but the unreserved ones (`A–Z a–z 0–9 - . _ ~`) as
-/// `%XX`.
 fn percent_encoded(text: &str) -> String {
     let mut encoded = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -316,7 +288,6 @@ mod tests {
         );
     }
 
-    /// The collapsed row names versions, whether the last error goes, and how many log lines.
     #[test]
     fn the_diagnostics_summary_says_what_goes() {
         assert_eq!(
@@ -336,7 +307,6 @@ mod tests {
         assert_eq!(diagnostics_summary(&unknown, None), "Kitling 0.2.0");
     }
 
-    /// The description leads, then the fenced diagnostics, then the log lines when included.
     #[test]
     fn the_report_text_fences_what_goes_with_it() {
         let lines = ["Kitling 0.2.0 (arm64)".to_owned()];
@@ -359,8 +329,6 @@ mod tests {
         assert!(issue_title(&long).ends_with('…'));
     }
 
-    /// A short report travels in the link, encoded; a long one goes to the clipboard and the
-    /// issue says to paste it.
     #[test]
     fn a_report_too_long_for_a_link_goes_to_the_clipboard() {
         let short = issue_link("It froze", "a b&c=d\n~é");

@@ -1,5 +1,5 @@
 //! A run's plan and its report: which trials run, which cases get confirm trials, and what the
-//! finished trials count to (docs/evals-plan.md, Runner and Statistics).
+//! finished trials count to.
 //!
 //! The runtime runs the planned trials one at a time and fills an [`EvalRunReport`]; everything
 //! decided from the plan or the report is here, so it is tested without a harness.
@@ -14,33 +14,23 @@ use crate::eval_statistics::{ComparisonKey, Measure, PairedCase, can_still_flip}
 use crate::eval_summary::{ArmCounts, HarnessRun, SkillLoad};
 use crate::eval_trial::TrialEvent;
 
-/// One finished trial.
 #[derive(Clone, Debug)]
 pub struct TrialRecord {
     pub arm: Arm,
     pub harness: HarnessId,
     pub case_id: CaseId,
-    /// 1-based within its (arm, harness, case).
     pub trial_no: u32,
     pub outcome: TrialOutcome,
     pub metrics: TrialMetrics,
-    /// The model the run asked for; `None` when the harness ran on its own default.
     pub model: Option<String>,
-    /// The effort the run asked for; `None` for the harness's or model's own default.
     pub effort: Option<EvalEffort>,
-    /// The model the trial ran on: the one the harness reported, else the one asked for;
-    /// `None` when neither is known.
     pub ran_on: Option<String>,
     pub harness_version: String,
-    /// The case as it ran.
     pub case_digest: CaseDigest,
-    /// The model that judged it, for a model-judged case.
     pub judge_model: Option<String>,
     pub events: Vec<TrialEvent>,
 }
 
-/// What a run produced: the trials it reused from earlier runs first ([`Self::reused`] of
-/// them), then those it ran.
 #[derive(Clone, Debug, Default)]
 pub struct EvalRunReport {
     pub trials: Vec<TrialRecord>,
@@ -54,18 +44,15 @@ pub struct EvalRunReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelRefusal {
     pub harness: HarnessId,
-    /// The model asked for, as the run named it.
     pub model: String,
 }
 
 impl TrialRecord {
-    /// The model results are compared on: the one the trial ran on, else `default`.
     #[must_use]
     pub fn keyed_model(&self) -> String {
         self.ran_on.clone().unwrap_or_else(|| "default".to_owned())
     }
 
-    /// The cell the trial filled.
     #[must_use]
     pub fn cell(&self) -> EvalCell {
         EvalCell {
@@ -78,14 +65,11 @@ impl TrialRecord {
 }
 
 impl EvalRunReport {
-    /// The trials this run ran itself, the reused ones left out.
     #[must_use]
     pub fn ran(&self) -> &[TrialRecord] {
         self.trials.get(self.reused..).unwrap_or_default()
     }
 
-    /// The model a harness refused, when a trial this run ran was refused for its model
-    /// ([`domain::eval_result::InfrastructureReason::UnknownModel`]): the runner stops there.
     #[must_use]
     pub fn model_refusal(&self) -> Option<ModelRefusal> {
         self.ran().iter().find_map(|trial| match &trial.outcome {
@@ -99,7 +83,6 @@ impl EvalRunReport {
         })
     }
 
-    /// Counts per (arm, harness, case).
     #[must_use]
     pub fn counts(&self) -> BTreeMap<(Arm, HarnessId, CaseId), CaseCounts> {
         let mut counts: BTreeMap<(Arm, HarnessId, CaseId), CaseCounts> = BTreeMap::new();
@@ -112,8 +95,6 @@ impl EvalRunReport {
         counts
     }
 
-    /// One counts-only record per Revision arm and harness that ran, made by Kitling
-    /// `kitling_version`.
     #[must_use]
     pub fn results(
         &self,
@@ -153,7 +134,6 @@ impl EvalRunReport {
         records.into_values().collect()
     }
 
-    /// `arm`'s counts and tokens on `harness`, when it ran any trial there.
     #[must_use]
     pub fn arm_counts(&self, arm: &Arm, harness: HarnessId) -> Option<ArmCounts> {
         let mut counts = ArmCounts::default();
@@ -222,47 +202,31 @@ pub fn compared_arms(arms: &[Arm]) -> Option<(&Arm, &Arm)> {
     Some((revisions.next()?, revisions.next()?))
 }
 
-/// One trial a run plans: its arm, harness, case and number. What a stopped run is missing, and
-/// what a run of only some trials runs.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct EvalCell {
     pub arm: Arm,
     pub harness: HarnessId,
     pub case_id: CaseId,
-    /// 1-based within its (arm, harness, case).
     pub trial_no: u32,
 }
 
-/// Which of its planned trials a run runs.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum RunCells {
-    /// Every trial the plan makes.
     #[default]
     All,
-    /// Only these, such as the trials a stopped run is missing (Finish run); a planned trial
-    /// not among them is skipped, and nothing else is added.
     Only(BTreeSet<EvalCell>),
 }
 
-/// How many trials a run gives each planned (arm, harness, case) before any confirm trials
-/// (docs/evals-plan.md, Engine: results 7).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RunDepth {
-    /// One trial per case. The person's quick check runs the head only, with no baseline and
-    /// no run without the skill ([`crate::eval_checks::manual_run`]).
     QuickCheck,
-    /// Two trials per case, plus a third where those two disagree ([`tie_breaks`]).
     Standard,
-    /// Exactly this many per case: an agent's explicit `trials` over MCP, `kitling eval
-    /// --trials`, or Finish run's missing trials.
     Trials(std::num::NonZeroU32),
 }
 
-/// The trial a [`RunDepth::Standard`] run adds where its first two disagree.
 pub const TIE_BREAK_TRIAL: u32 = 3;
 
 impl RunDepth {
-    /// Trials per case in the first pass.
     #[must_use]
     pub const fn first_pass(self) -> u32 {
         match self {
@@ -283,7 +247,6 @@ impl RunDepth {
         }
     }
 
-    /// Whether a case whose first two trials disagree gets a third.
     #[must_use]
     pub const fn breaks_ties(self) -> bool {
         matches!(self, Self::Standard)
@@ -312,20 +275,15 @@ pub fn tie_breaks(report: &EvalRunReport) -> BTreeSet<EvalCell> {
         .collect()
 }
 
-/// One trial to run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PlannedTrial<'a> {
-    /// Index into the run's harnesses.
     pub harness: usize,
-    /// Index into the run's arms.
     pub arm: usize,
     pub case: &'a EvalCase,
-    /// 1-based within its (arm, harness, case).
     pub trial_no: u32,
 }
 
 impl PlannedTrial<'_> {
-    /// The trial as a cell of a run of `arms` on `harnesses`.
     #[must_use]
     pub fn cell(&self, arms: &[Arm], harnesses: &[HarnessId]) -> EvalCell {
         EvalCell {
@@ -337,42 +295,30 @@ impl PlannedTrial<'_> {
     }
 }
 
-/// Which pass of a run a set of trials belongs to: the run strip says "Confirming 2 changed
-/// cases" for the last.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RunPass {
-    /// The trials every case gets ([`RunDepth::first_pass`]).
     First,
-    /// A third trial where a case's first two disagree ([`tie_breaks`]).
     TieBreaks,
-    /// Confirm trials for the cases whose counts moved between two versions ([`changed_cases`]).
     Confirm,
 }
 
-/// How long a run waits on a usage or rate limit whose harness gave no reset time
-/// (docs/evals-plan.md, Engine: time 5).
 pub const LIMIT_WAIT: std::time::Duration = std::time::Duration::from_mins(15);
 
-/// Why a run waits before its next trial (docs/evals-plan.md, E7). The trial that met it isn't
-/// a result: it runs again once the run goes on.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RunPause {
-    /// A harness's usage or rate limit: the run goes on at `resumes_at_ms` (Unix milliseconds),
-    /// the reset the harness gave, else [`LIMIT_WAIT`] after the limit was met.
     UsageLimit {
         harness: HarnessId,
         resumes_at_ms: i64,
     },
-    /// A harness signed out mid-run: the run goes on once it is signed in again.
-    SignedOut { harness: HarnessId },
-    /// The run used `used` tokens, its whole budget (Settings › Evals): it goes on once the
-    /// budget is raised past that.
-    Budget { used: u64 },
+    SignedOut {
+        harness: HarnessId,
+    },
+    Budget {
+        used: u64,
+    },
 }
 
 impl RunPause {
-    /// The pause a trial's `outcome` calls for, met at `now_ms`: a usage limit or a sign-out on
-    /// `harness`; `None` for any other outcome.
     #[must_use]
     pub fn of_outcome(outcome: &TrialOutcome, harness: HarnessId, now_ms: i64) -> Option<Self> {
         let TrialOutcome::Infrastructure { reason } = outcome else {
@@ -400,7 +346,7 @@ impl RunPause {
 /// The trials numbered `first..=last` of every case in every arm on `harnesses`, of those
 /// `cells` includes.
 ///
-/// They interleave case, then trial, then arm, then harness (docs/evals-plan.md, Engine: time
+/// They interleave case, then trial, then arm, then harness (architecture docs, Engine: time
 /// 3), so a run cut short holds each case's versions and harnesses side by side and its partial
 /// results compare like with like. A trigger case never runs without the skill: nothing can
 /// load there, so it says nothing.
@@ -446,7 +392,6 @@ pub fn plan<'a>(
 /// `harnesses` with room for more trials, in a measure (Triggers or Task) whose decision those
 /// trials could still flip ([`crate::eval_statistics::can_still_flip`]). A measure already
 /// decided either way, or one whose cases are too few for any split to count, gets none
-/// (docs/evals-plan.md, Engine: results 7).
 #[must_use]
 pub fn changed_cases<'a>(
     cases: &[&'a EvalCase],
@@ -577,7 +522,6 @@ mod tests {
         }
     }
 
-    /// `passes` passing and `fails` failing trials of `case`.
     fn trials(arm: &Arm, case: &str, passes: u32, fails: u32) -> Vec<TrialRecord> {
         (0..passes)
             .map(|_| trial(arm, HarnessId::ClaudeCode, case, true))

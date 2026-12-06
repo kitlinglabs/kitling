@@ -40,7 +40,6 @@ fn instruction_page_description(context: Option<&InstructionEditorContext>) -> S
     description
 }
 
-/// The page's error state when the instructions' read failed.
 const INSTRUCTIONS_LOAD_FAILED: &str = "Couldn’t load these instructions";
 
 impl SettingsView {
@@ -59,7 +58,6 @@ impl SettingsView {
         )
     }
 
-    /// Choosing between several instruction files for one harness.
     fn render_harness_instruction_picker(
         harness: HarnessId,
         entries: &[GlobalInstructionSummary],
@@ -89,8 +87,6 @@ impl SettingsView {
             }))
     }
 
-    /// The instructions' read failed: what failed and a retry. The read's own error is logged
-    /// where it arrives.
     fn render_harness_instruction_error(cx: &Context<Self>) -> impl IntoElement {
         ErrorState::new(
             "harness-instructions-error",
@@ -185,8 +181,6 @@ impl SettingsView {
 mod tests {
     use super::*;
 
-    /// Shared instructions name the file and every other harness that reads them; a new one,
-    /// with no file yet, says only where it applies.
     #[test]
     fn the_description_names_the_file_and_the_other_harnesses() {
         let shared = InstructionEditorContext {

@@ -18,25 +18,15 @@ use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 
-/// Most scripts one trust grant may record.
 const MAX_TRUSTED_SCRIPTS: usize = 4_096;
 
-/// The reviewed-file columns `project_trust_records` reads.
 const REVIEWED_FILE_COLUMNS: &str =
     "SELECT project_id, resource_id, path, file_digest, executable FROM project_trust_files";
 
-/// Project-scope native sources, by owning Resource. Missing sources count: a Resource adopted
-/// from a Project stays that Project's after its files disappear.
 const PROJECT_SOURCE_RESOURCES_SQL: &str =
     "SELECT DISTINCT resource_id FROM native_sources WHERE scope = 'project'";
 
 impl LibraryStore {
-    /// Returns every Project trust record. With `resource_id`, each record lists only that
-    /// Resource's reviewed files.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the trust rows cannot be read.
     pub fn project_trust_records(
         &self,
         resource_id: Option<&str>,
@@ -49,8 +39,8 @@ impl LibraryStore {
         let mut statement = match resource_id {
             Some(_) => self
                 .connection
-                .prepare(&format!("{REVIEWED_FILE_COLUMNS} WHERE resource_id = ?1")),
-            None => self.connection.prepare(REVIEWED_FILE_COLUMNS),
+                .prepare_cached(&format!("{REVIEWED_FILE_COLUMNS} WHERE resource_id = ?1")),
+            None => self.connection.prepare_cached(REVIEWED_FILE_COLUMNS),
         }
         .map_err(|source| sqlite_error("prepare reviewed Project files", source))?;
         let row = |row: &rusqlite::Row<'_>| {
@@ -82,14 +72,9 @@ impl LibraryStore {
             .collect())
     }
 
-    /// The Projects the user trusts on this machine.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the trust rows cannot be read.
     pub fn trusted_project_ids(&self) -> Result<BTreeSet<String>, LibraryError> {
         self.connection
-            .prepare("SELECT project_id FROM project_trust")
+            .prepare_cached("SELECT project_id FROM project_trust")
             .map_err(|source| sqlite_error("prepare Project trust", source))?
             .query_map([], |row| row.get::<_, String>(0))
             .map_err(|source| sqlite_error("read Project trust", source))?
@@ -97,17 +82,12 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("decode Project trust", source))
     }
 
-    /// Returns the Resources adopted from `project_id` (sources live or missing), in id order.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the source rows cannot be read.
     pub fn project_source_resource_ids(
         &self,
         project_id: &str,
     ) -> Result<Vec<String>, LibraryError> {
         self.connection
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "{PROJECT_SOURCE_RESOURCES_SQL} AND project_id = ?1 ORDER BY resource_id"
             ))
             .map_err(|source| sqlite_error("prepare Project Resources", source))?
@@ -117,16 +97,10 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("decode Project Resources", source))
     }
 
-    /// Returns the indexed metadata of every Resource adopted from any Project, without opening
-    /// canonical files.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when a Resource row cannot be read or decoded.
     pub(super) fn project_source_resources(&self) -> Result<Vec<Resource>, LibraryError> {
         let rows = self
             .connection
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "SELECT id, payload_json FROM resources WHERE id IN ({PROJECT_SOURCE_RESOURCES_SQL})
                  ORDER BY id"
             ))
@@ -179,12 +153,6 @@ impl LibraryStore {
         Some(scripts)
     }
 
-    /// The Projects among `resource`'s sources that withhold it from delivery. Only files a
-    /// trusted Project did not review are examined.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the trust rows cannot be read.
     pub fn withholding_projects(&self, resource: &Resource) -> Result<Vec<String>, LibraryError> {
         if source_project_ids(resource).is_empty() {
             return Ok(Vec::new());
@@ -201,10 +169,6 @@ impl LibraryStore {
     /// Every Project that withholds at least one Resource adopted from it, in one pass over the
     /// Project Resources' indexed metadata. Steady state opens no canonical file: an untrusted
     /// Project withholds without reading, and a trusted one reads only files it did not review.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the trust or Resource rows cannot be read.
     pub(super) fn projects_needing_trust(&self) -> Result<BTreeSet<String>, LibraryError> {
         let trusts = self.project_trust_records(None)?;
         let mut withholding = BTreeSet::new();
@@ -222,10 +186,6 @@ impl LibraryStore {
 
     /// Reads every Resource adopted from `project_id` for review. A Resource whose canonical
     /// files cannot be verified is reported with no scripts, which keeps it withheld.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Resource rows cannot be read.
     pub fn project_resource_reviews(
         &self,
         rules: &dyn DeliveryRules,
@@ -280,12 +240,6 @@ impl LibraryStore {
     /// The grant binds to what was reviewed: inside the write transaction, the Project's
     /// Resources and bundle digests must equal `resources`, every one must be readable, and its
     /// scripts must equal `scripts`. Anything else is a conflict and records nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns a not-found error for an unknown Project, a conflict when the Project's files
-    /// changed or cannot be read, an invalid error for too many scripts, and a storage error
-    /// when the rows cannot be written.
     pub fn trust_project(
         &mut self,
         rules: &dyn DeliveryRules,
@@ -394,14 +348,12 @@ impl LibraryStore {
     }
 }
 
-/// The Resources adopted from `project_id` with their current bundle digests, sorted, read in
-/// the caller's transaction.
 fn project_resource_digests(
     transaction: &rusqlite::Transaction<'_>,
     project_id: &str,
 ) -> Result<Vec<ReviewedResource>, LibraryError> {
     let mut current = transaction
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT id, json_extract(payload_json, '$.bundleDigest') FROM resources
              WHERE id IN ({PROJECT_SOURCE_RESOURCES_SQL} AND project_id = ?1)"
         ))

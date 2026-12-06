@@ -16,10 +16,8 @@ use engine::commands::{CommandResult, LibraryCommand};
 use gpui_verify::app::HookError;
 use std::path::Path;
 
-/// The person's edit: one line added to the end of `SKILL.md`.
 const ADDED_LINE: &str = "\nAlways name the file and line.\n";
 
-/// Sets up `seed` in the Library at `library`, with harness folders under `home`.
 pub(super) fn seed(seed: HarnessEditSeed, library: &Path, home: &Path) -> Result<(), HookError> {
     match seed {
         HarnessEditSeed::TakenIn => {
@@ -61,7 +59,6 @@ pub(super) fn seed(seed: HarnessEditSeed, library: &Path, home: &Path) -> Result
     }
 }
 
-/// The fixture's Code Review.
 fn code_review(library: &Path) -> Result<ResourceId, HookError> {
     Ok(storage::library_store::LibraryStore::open(library)?
         .authoritative_snapshot()?
@@ -73,7 +70,6 @@ fn code_review(library: &Path) -> Result<ResourceId, HookError> {
         .clone())
 }
 
-/// A runtime over the Library at `library` that delivers to `harnesses` under `home`.
 fn open_runtime(
     library: &Path,
     home: &Path,
@@ -100,7 +96,6 @@ fn read(
     Ok(*detail)
 }
 
-/// Delivers `resource_id` to each of `harnesses`' user Targets, and returns their receipts.
 fn deliver(
     library: &Path,
     home: &Path,
@@ -158,7 +153,6 @@ fn deliver(
     Ok(receipts)
 }
 
-/// Rewrites each copy's `SKILL.md` through `change`, as the person does in the harness.
 fn edit(
     receipts: &[InstallationReceipt],
     change: impl Fn(&str) -> String,
@@ -171,7 +165,6 @@ fn edit(
     Ok(())
 }
 
-/// Records `receipts` as modified, as an observation leaves an edited copy once it settled.
 pub(super) fn mark_modified(
     library: &Path,
     receipts: &[InstallationReceipt],
@@ -187,8 +180,6 @@ pub(super) fn mark_modified(
     Ok(())
 }
 
-/// Records the edited copy as the new head ("Edited in <Harness>") and refreshes its receipt,
-/// matching what an observation pass does once a clean edit settles.
 fn record_edited_in_harness(
     library: &Path,
     home: &Path,
@@ -232,8 +223,6 @@ fn record_edited_in_harness(
     Ok(())
 }
 
-/// Backs up each edited copy into Version history and syncs Kitling's head over it (arming the
-/// one-time D1 sync notice).
 fn sync_copies(
     library: &Path,
     home: &Path,

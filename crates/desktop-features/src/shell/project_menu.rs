@@ -7,7 +7,6 @@ use gpui::px;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use std::path::{Path, PathBuf};
 
-/// Adds a Project; the sidebar, the Contexts picker, and ⌘O share it.
 pub(crate) const ADD_PROJECT_LABEL: &str = "Add project…";
 pub(crate) const REMOVE_PROJECT_MENU_LABEL: &str = "Remove project";
 pub(crate) const TEAM_PLUGINS_MENU_LABEL: &str = "Your team's plugins";
@@ -89,16 +88,13 @@ fn compact_workspace_path(path: &str, max_chars: usize) -> String {
     format!("{marker}{}", tail.join("/"))
 }
 
-/// What the project menu offers for the selected Project.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct SelectedProjectMenu {
     /// A Project is selected, so it can be removed.
     pub(crate) can_remove: bool,
-    /// A trusted Project is selected, whose committed plugin settings can be offered.
     pub(crate) offers_team_plugins: bool,
 }
 
-/// The Project page's More menu: the team's plugins for a trusted Project, then Remove.
 pub(crate) fn project_page_menu(menu: PopupMenu, selected: SelectedProjectMenu) -> PopupMenu {
     let mut menu = menu.min_w(px(220.));
     // A trusted Project's committed plugin settings, offered to the user's other agents.
@@ -115,8 +111,6 @@ pub(crate) fn project_page_menu(menu: PopupMenu, selected: SelectedProjectMenu) 
     menu
 }
 
-/// What a Project asks of the user, for its sidebar item's dot and accessible name: its folder
-/// is gone, changes wait in git, or its files have not reached the user's other AI harnesses yet.
 pub(crate) fn project_attention(project: &engine::read_models::ProjectSummary) -> Option<String> {
     if matches!(project.folder, engine::read_models::ProjectFolder::Missing) {
         Some("folder not found".to_owned())
@@ -134,7 +128,6 @@ pub(crate) fn project_attention(project: &engine::read_models::ProjectSummary) -
     }
 }
 
-/// "1 change to commit", "3 changes to commit".
 pub(crate) fn changes_to_commit_label(count: usize) -> String {
     if count == 1 {
         "1 change to commit".to_owned()
@@ -143,7 +136,6 @@ pub(crate) fn changes_to_commit_label(count: usize) -> String {
     }
 }
 
-/// What a waiting change is, by the skill or file it touched: "deploy deleted".
 pub(crate) fn change_line(change: &domain::library::ProjectChange) -> String {
     let path = std::path::Path::new(&change.path);
     // A skill is named by its folder (`…/skills/deploy/SKILL.md`), anything else by its file.
@@ -168,7 +160,6 @@ pub(crate) fn change_line(change: &domain::library::ProjectChange) -> String {
     format!("{} {verb}", domain::trust::visible_text(&name))
 }
 
-/// The selected Project's summary in the Library status, if a Project is selected.
 pub(crate) fn selected_project_summary<'a>(
     selection: &WorkspaceSelection,
     status: Option<&'a engine::read_models::LibraryStatusReadModel>,
@@ -180,7 +171,6 @@ pub(crate) fn selected_project_summary<'a>(
         .find(|project| project.id == selected)
 }
 
-/// What the project menu offers for the selected Project, from the Library status.
 pub(crate) fn selected_project_menu(
     selection: &WorkspaceSelection,
     status: Option<&engine::read_models::LibraryStatusReadModel>,

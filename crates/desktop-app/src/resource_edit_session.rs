@@ -20,7 +20,6 @@ pub mod drafts;
 
 use crate::save_admission::{SaveAdmission, SaveBlocked};
 
-/// The canonical editable fields shared by manual and in-context Resource authoring.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceEditSnapshot {
     name: Arc<str>,
@@ -31,7 +30,6 @@ pub struct ResourceEditSnapshot {
 }
 
 impl ResourceEditSnapshot {
-    /// Creates an editable Resource snapshot without applying canonical validation.
     #[must_use]
     pub fn new(
         name: impl Into<String>,
@@ -54,25 +52,21 @@ impl ResourceEditSnapshot {
         self
     }
 
-    /// Returns the current name text.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Returns the current description text.
     #[must_use]
     pub fn description(&self) -> &str {
         &self.description
     }
 
-    /// Returns the current tags.
     #[must_use]
     pub fn tags(&self) -> &[String] {
         &self.tags
     }
 
-    /// Returns the current Markdown source.
     #[must_use]
     pub fn content(&self) -> &str {
         &self.content
@@ -116,7 +110,6 @@ impl ResourceEditSnapshot {
         .with_invocation_policy(draft.invocation_policy().unwrap_or(current_policy))
     }
 
-    /// Whether this snapshot can be submitted to the canonical save lane; an inexpensive check.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         ResourceName::for_authoring(&self.name).is_ok()
@@ -128,7 +121,6 @@ impl ResourceEditSnapshot {
     }
 }
 
-/// One editable field of a draft.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DraftField {
     Name,
@@ -137,7 +129,6 @@ pub enum DraftField {
     Content,
 }
 
-/// The externally visible save state for the active Resource.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceEditStatus {
     Clean,
@@ -148,7 +139,6 @@ pub enum ResourceEditStatus {
     Conflict,
 }
 
-/// A canonical save request admitted by [`ResourceEditSession::begin_save`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SaveRequest {
     resource_id: ResourceId,
@@ -160,26 +150,22 @@ pub struct SaveRequest {
 }
 
 impl SaveRequest {
-    /// Returns the Resource identity this request belongs to.
     #[must_use]
     pub const fn resource_id(&self) -> &ResourceId {
         &self.resource_id
     }
 
-    /// Returns the optimistic-concurrency head captured for this request.
     #[must_use]
     pub const fn expected_head_revision_id(&self) -> &RevisionId {
         &self.expected_head_revision_id
     }
 
-    /// Returns the immutable snapshot submitted by this request.
     #[must_use]
     pub const fn snapshot(&self) -> &ResourceEditSnapshot {
         &self.snapshot
     }
 }
 
-/// The result reported by the canonical mutation lane.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SaveOutcome {
     Committed {
@@ -190,13 +176,11 @@ pub enum SaveOutcome {
     Failed {
         message: String,
     },
-    /// The Resource head moved underneath the save; the edit needs conflict review.
     Conflict {
         message: String,
     },
 }
 
-/// Admission result for a completion routed back to the active edit session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SaveCompletionAdmission {
     Stale,
@@ -204,7 +188,6 @@ pub enum SaveCompletionAdmission {
     Failed,
 }
 
-/// A verified authoritative update received from a watcher or refresh.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthoritativeResourceUpdate {
     resource_id: ResourceId,
@@ -213,7 +196,6 @@ pub struct AuthoritativeResourceUpdate {
 }
 
 impl AuthoritativeResourceUpdate {
-    /// Creates an authoritative update for one Resource.
     #[must_use]
     pub const fn new(
         resource_id: ResourceId,
@@ -228,7 +210,6 @@ impl AuthoritativeResourceUpdate {
     }
 }
 
-/// Admission result for an authoritative refresh.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuthoritativeUpdateAdmission {
     Ignored,
@@ -266,7 +247,6 @@ pub struct ResourceEditSession {
 }
 
 impl ResourceEditSession {
-    /// Starts an edit session from a verified Resource head.
     #[must_use]
     pub fn new(
         resource_id: ResourceId,
@@ -282,31 +262,26 @@ impl ResourceEditSession {
         }
     }
 
-    /// Returns the active Resource identity.
     #[must_use]
     pub const fn resource_id(&self) -> &ResourceId {
         &self.resource_id
     }
 
-    /// Returns the current edit snapshot, including fields that are not shown by the inspector.
     #[must_use]
     pub const fn current_snapshot(&self) -> &ResourceEditSnapshot {
         self.save.current()
     }
 
-    /// Returns the generation of the active Resource selection.
     #[must_use]
     pub const fn session_id(&self) -> uuid::Uuid {
         self.session_id
     }
 
-    /// Returns the generation of the latest local edit.
     #[must_use]
     pub const fn edit_generation(&self) -> u64 {
         self.edit_generation
     }
 
-    /// Returns whether a delayed operation still belongs to this session and edit.
     #[must_use]
     pub fn accepts_generation(
         &self,
@@ -358,7 +333,6 @@ impl ResourceEditSession {
         Some(snapshot)
     }
 
-    /// Whether a save is in flight.
     #[must_use]
     pub const fn is_saving(&self) -> bool {
         self.save.is_saving()
@@ -396,7 +370,6 @@ impl ResourceEditSession {
         }
     }
 
-    /// Applies the newest local edit and coalesces it behind any in-flight save.
     pub fn edit(&mut self, snapshot: ResourceEditSnapshot) {
         if *self.save.current() != snapshot {
             *self.save.current_mut() = snapshot;
@@ -404,14 +377,11 @@ impl ResourceEditSession {
         }
     }
 
-    /// Records that the current snapshot changed in place. While a save is in flight the edit
-    /// waits behind it as the current snapshot, saved by the completion's follow-up.
     fn record_current_edit(&mut self) {
         self.edit_generation = self.edit_generation.saturating_add(1);
         self.save.clear_error();
     }
 
-    /// Replaces one text field in place when it changed, allocating only the new field value.
     fn edit_text_field(
         &mut self,
         field: fn(&mut ResourceEditSnapshot) -> &mut Arc<str>,
@@ -424,50 +394,41 @@ impl ResourceEditSession {
         }
     }
 
-    /// Edits the name straight from the input text, without an intermediate `String`.
     pub fn edit_name_str(&mut self, value: &str) {
         self.edit_text_field(|snapshot| &mut snapshot.name, value);
     }
 
-    /// Edits the description straight from the input text, without an intermediate `String`.
     pub fn edit_description_str(&mut self, value: &str) {
         self.edit_text_field(|snapshot| &mut snapshot.description, value);
     }
 
-    /// Edits the content straight from the input text, without an intermediate `String`.
     pub fn edit_content_str(&mut self, value: &str) {
         self.edit_text_field(|snapshot| &mut snapshot.content, value);
     }
 
-    /// Returns the last committed (or opened) snapshot: the current version's fields.
     #[must_use]
     pub const fn base_snapshot(&self) -> &ResourceEditSnapshot {
         self.save.base()
     }
 
-    /// Gives up the name edit: the name returns to the current version's. Returns that name.
     pub fn revert_name(&mut self) -> Arc<str> {
         let name = self.save.base().name.clone();
         self.edit_name_str(&name);
         name
     }
 
-    /// Gives up the description edit: it returns to the current version's. Returns it.
     pub fn revert_description(&mut self) -> Arc<str> {
         let description = self.save.base().description.clone();
         self.edit_description_str(&description);
         description
     }
 
-    /// Gives every edit up: the fields return to the current version's. Returns that snapshot.
     pub fn discard_edits(&mut self) -> ResourceEditSnapshot {
         let base = self.save.base().clone();
         self.edit(base.clone());
         base
     }
 
-    /// Whether this session admitted `request`. A save begun by an earlier session, even of the
-    /// same Resource, is not this session's to complete.
     #[must_use]
     pub fn owns(&self, request: &SaveRequest) -> bool {
         self.resource_id == request.resource_id && self.session_id == request.session_id
@@ -481,7 +442,6 @@ impl ResourceEditSession {
         }
     }
 
-    /// Admits one canonical save when the current snapshot is valid and no save is in flight.
     #[must_use]
     pub fn begin_save(&mut self) -> Option<SaveRequest> {
         if !self.save.current().is_valid() || !self.save.is_dirty() {
@@ -557,7 +517,6 @@ impl ResourceEditSession {
         }
     }
 
-    /// Admits a verified external head without overwriting dirty local text.
     pub fn admit_authoritative_update(
         &mut self,
         update: AuthoritativeResourceUpdate,

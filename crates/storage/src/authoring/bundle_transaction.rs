@@ -37,7 +37,6 @@ pub(super) fn commit<I: IdGenerator>(
     commit_with_meta(session, next, resource_id, bundle, origins, ids, Vec::new())
 }
 
-/// [`commit`], inserting the `workspace_meta` rows `meta` in the same publication transaction.
 pub(super) fn commit_with_meta<I: IdGenerator>(
     session: &mut LibraryWriteSession,
     next: &LibrarySnapshot,
@@ -124,8 +123,6 @@ pub(super) fn commit_attempt_publication<I: IdGenerator>(
     )
 }
 
-/// The upstream part of one authoring transaction: baseline capsules staged and swapped before
-/// the canonical bundles, and source rows written in the authority publication.
 pub(super) struct UpstreamCommit<'a> {
     pub(super) capsules: &'a [super::upstream::UpstreamCapsuleWrite<'a>],
     pub(super) rows: Vec<crate::library_store::upstream_sources::UpstreamRowsChange>,
@@ -176,8 +173,6 @@ pub(super) fn commit_authority_with_files<I: IdGenerator>(
     )
 }
 
-/// Revisions read from a Library file, each with its verified bytes, parents before children,
-/// and the head each imported Resource selects.
 pub(super) type ImportedRevisions = (
     Vec<(
         domain::revision::ResourceRevision,
@@ -552,7 +547,6 @@ fn commit_authority_with_changes<I: IdGenerator>(
 
 #[cfg(test)]
 thread_local! {
-    /// The checkpoint at which a test makes the next transaction stop as if the process died.
     pub(super) static CRASH_AFTER: std::cell::Cell<Option<Checkpoint>> =
         const { std::cell::Cell::new(None) };
 }
@@ -562,14 +556,10 @@ const SIMULATED_CRASH: &str = "simulated crash";
 
 #[cfg(test)]
 thread_local! {
-    /// The checkpoint after which a test makes the next transaction's I/O fail (the process lives
-    /// on, so the error path runs recovery).
     pub(super) static FAIL_AFTER: std::cell::Cell<Option<Checkpoint>> =
         const { std::cell::Cell::new(None) };
 }
 
-/// Stops the transaction as if the process died after `phase`'s checkpoint, or fails its next
-/// I/O, when a test asked.
 #[cfg(test)]
 pub(super) fn crash_point(phase: Checkpoint) -> Result<(), AuthoringError> {
     if CRASH_AFTER.with(std::cell::Cell::get) == Some(phase) {

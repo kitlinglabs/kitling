@@ -36,45 +36,30 @@ use crate::{
     inventory::{HarnessEnvironment, supported_harnesses},
 };
 
-/// Stable identity of Codex's local rollout JSONL evidence source, as declared by its spec.
 pub const CODEX_USAGE_SOURCE_ID: &str = "sessions-jsonl-v1";
 
-/// Parser id for Codex rollout JSONL session logs.
 pub const CODEX_ROLLOUT_JSONL_PARSER: &str = "codex-rollout-jsonl";
 
-/// Stable identity of Claude Code's local session JSONL evidence source, as declared by its spec.
 pub const CLAUDE_CODE_USAGE_SOURCE_ID: &str = "projects-jsonl-v1";
 
-/// Parser id for Claude Code session JSONL transcripts.
 pub const CLAUDE_CODE_PROJECTS_JSONL_PARSER: &str = "claude-code-projects-jsonl";
 
-/// Stable identity of Cursor's local agent transcript JSONL evidence source, as declared by its
-/// spec.
 pub const CURSOR_USAGE_SOURCE_ID: &str = "agent-transcripts-jsonl-v1";
 
-/// Parser id for Cursor agent transcript JSONL.
 pub const CURSOR_AGENT_TRANSCRIPTS_JSONL_PARSER: &str = "cursor-agent-transcripts-jsonl";
 
-/// Stable identity of `OpenCode`'s session database evidence source, as declared by its spec.
 pub const OPENCODE_USAGE_SOURCE_ID: &str = "sessions-sqlite-v1";
 
-/// Parser id for `OpenCode`'s session database (`opencode.db`).
 pub const OPENCODE_SQLITE_PARSER: &str = "opencode-sqlite";
 
-/// Stable identity of Pi's local session JSONL evidence source, as declared by its spec.
 pub const PI_USAGE_SOURCE_ID: &str = "sessions-jsonl-v1";
 
-/// Parser id for Pi session JSONL (`<cwd folder>/<session>.jsonl`).
 pub const PI_SESSIONS_JSONL_PARSER: &str = "pi-sessions-jsonl";
 
-/// What a spec's usage parser reads. Specs name it by id (`parser = "codex-rollout-jsonl"`); an
-/// unknown id fails to load.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(try_from = "String")]
 pub enum UsageParser {
-    /// Transcript files below the source folder.
     Transcripts(TranscriptFormat),
-    /// `OpenCode`'s session database in the source folder.
     OpenCodeDatabase,
 }
 
@@ -98,7 +83,6 @@ impl TryFrom<String> for UsageParser {
 }
 
 impl UsageParser {
-    /// The transcript format it reads, if it reads transcripts.
     #[must_use]
     pub const fn transcripts(self) -> Option<TranscriptFormat> {
         match self {
@@ -117,7 +101,6 @@ impl UsageParser {
         }
     }
 
-    /// Whether each load it reads carries the time it happened.
     #[must_use]
     pub const fn times_loads(self) -> bool {
         match self {
@@ -127,7 +110,6 @@ impl UsageParser {
     }
 }
 
-/// Native composite gateway dispatching usage observation to harness-owned strategies.
 #[derive(Clone, Debug)]
 pub struct NativeUsageEvidenceGateway {
     environment: HarnessEnvironment,
@@ -156,7 +138,6 @@ impl NativeUsageEvidenceGateway {
         }
     }
 
-    /// Resolves the evidence directory a spec source names in this environment.
     fn source_root(&self, harness: HarnessId, source: &UsageSourceSpec) -> Option<PathBuf> {
         self.environment
             .root(&spec(harness).id, &source.root)
@@ -185,14 +166,6 @@ impl NativeUsageEvidenceGateway {
     }
 }
 
-/// Observes transcript JSONL session logs below the source's watch root.
-///
-/// A transcript is matched only against the Resources known when it is read, so the cursor
-/// records a digest of the matchable set ([`bindings_digest`]). When a later scan has a
-/// different set (a Resource was adopted, installed, or moved) the history is read again from
-/// the history baseline as a fresh page cycle: the prior high-water mark is dropped and coverage
-/// is `Partial` until that cycle completes. Storage keeps each event and session key once, so
-/// reading a transcript again counts nothing twice.
 #[allow(clippy::too_many_lines)]
 fn observe_transcripts(
     format: TranscriptFormat,
@@ -364,7 +337,6 @@ fn observing_since_ms(scan: &UsageSourceScan) -> i64 {
     )
 }
 
-/// A report's loads, sessions and offers as the observations storage records.
 fn batch_evidence(
     scan: &UsageSourceScan,
     report: &ActivityReport,
@@ -571,25 +543,18 @@ fn observe_opencode(
     }
 }
 
-/// The idempotency key of one session: hex SHA-256 of the source identity and the transcript's
-/// source-relative path, so neither content nor an absolute path leaves the adapter.
 fn session_key(source_id: &UsageSourceId, relative_path: &str) -> String {
     crate::fingerprint::sha256(format!("{}\0{relative_path}", source_id.as_str()))
 }
 
-/// Compact transcript source frontier.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct TranscriptUsageCursor {
     #[serde(default)]
     continuation: Option<ActivityContinuation>,
-    /// [`bindings_digest`] of the Resources the transcripts were last matched against. `None`
-    /// in a cursor written before the digest was recorded.
     #[serde(default)]
     bindings: Option<String>,
 }
 
-/// Hex SHA-256 of everything a scan can match: each Resource's key, native paths, agent names
-/// and Skill names, in key order. It changes exactly when a transcript could match differently.
 fn bindings_digest(resources: &[ActivityResource]) -> String {
     let mut resources = resources.iter().collect::<Vec<_>>();
     resources.sort_by(|left, right| left.resource_key.cmp(&right.resource_key));
@@ -665,9 +630,6 @@ fn unavailable_batch(
     }
 }
 
-/// Builds the Resources a scan may match. When `names_resources` (Claude Code), agents native to
-/// or delivered into `harness` are also matchable by their slug, and every Skill by the names it
-/// is listed under: its slug and the folder names it is delivered in.
 fn activity_resources(
     resources: &[engine::usage::UsageResourceBinding],
     harness: HarnessId,
@@ -784,7 +746,6 @@ mod tests {
     use engine::usage::UsageChangedPath;
     use std::{fs, path::PathBuf};
 
-    /// What the parser a spec names by `id` says, `false` for an unknown id.
     fn records_offered_skills(id: &str) -> bool {
         UsageParser::try_from(id.to_owned()).is_ok_and(UsageParser::records_offered_skills)
     }
@@ -793,7 +754,6 @@ mod tests {
         UsageParser::try_from(id.to_owned()).is_ok_and(UsageParser::times_loads)
     }
 
-    /// The enabled gateway's source for `harness`.
     fn source_for(
         gateway: &NativeUsageEvidenceGateway,
         harness: HarnessId,
@@ -937,8 +897,6 @@ mod tests {
         Ok(())
     }
 
-    /// Pi reports usage: a `/skill:name` block naming a Skill's file is a confirmed load, dated
-    /// by its entry, and its session file is one session that records no offers.
     #[test]
     fn pi_sessions_report_skill_command_loads() -> Result<(), Box<dyn std::error::Error>> {
         let temporary = tempfile::tempdir()?;
@@ -1006,8 +964,6 @@ mod tests {
         Ok(())
     }
 
-    /// Cursor reports usage: a `Read` of a Skill's file in an agent transcript is an inferred
-    /// load, its transcript one session, and nothing records what the session offered.
     #[test]
     fn cursor_transcripts_report_reads_of_skill_files() -> Result<(), Box<dyn std::error::Error>> {
         let temporary = tempfile::tempdir()?;
@@ -1191,8 +1147,6 @@ mod tests {
         Ok(())
     }
 
-    /// A checkpoint written by older Claude Code rules reads the history again, so loads those
-    /// rules missed are found.
     #[test]
     fn older_claude_rules_read_the_history_again() -> Result<(), Box<dyn std::error::Error>> {
         let temporary = tempfile::tempdir()?;
@@ -1502,8 +1456,6 @@ mod tests {
         Ok(())
     }
 
-    /// A Claude Code session's skill listing becomes offers keyed by the session's digest; a
-    /// Kitling plugin's prefix (`kitling:review`) resolves to the Skill named `review`.
     #[test]
     fn claude_code_skill_listings_become_offers_of_the_session()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1568,9 +1520,6 @@ mod tests {
         Ok(())
     }
 
-    /// A Resource added after the transcripts were first scanned still gets its earlier loads.
-    /// The first scan had nothing to match, so the next scan that knows the Resource reads the
-    /// history again; a scan with the same Resources after that reads only what is new.
     #[test]
     fn a_resource_added_after_the_first_scan_gets_its_earlier_loads()
     -> Result<(), Box<dyn std::error::Error>> {

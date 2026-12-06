@@ -9,14 +9,12 @@ use storage::library_store::harness_plugin_adoptions::HarnessPluginAdoption;
 use storage::library_store::upstream_sources::StoredUpstreamSource;
 
 const COMMIT: &str = "f8c5e7a1dcb71b10cb74586224b5401f3de5db28";
-/// A skill asking for a permission, which arrives auto-approved when adopted from a local harness plugin.
 const NOTES: &str = "---\nname: release-notes\ndescription: Write release notes\nallowed-tools: Bash\n---\n\n# Notes\n";
 const REVIEWER: &str = "---\nname: reviewer\ndescription: Reviews code\n---\n\nReview it.\n";
 const SHIP: &str = "---\ndescription: Ship the release\n---\n\nShip it.\n";
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
-/// `release-tools`: a skill, an agent, and a command.
 const RELEASE_TOOLS: Files<'static> = &[
     (".claude-plugin/plugin.json", r#"{"name": "release-tools"}"#),
     ("skills/release-notes/SKILL.md", NOTES),
@@ -24,7 +22,6 @@ const RELEASE_TOOLS: Files<'static> = &[
     ("commands/ship.md", SHIP),
 ];
 
-/// A member's path in its plugin (`""` for a plugin of one root skill).
 fn path_of(member: &storage::library_store::upstream_sources::UpstreamMemberRow) -> &str {
     member
         .upstream_path
@@ -69,16 +66,10 @@ impl AdoptionFixture {
         Ok(())
     }
 
-    /// Claude Code installed `plugins` (name and files) for the user from the `acme`
-    /// marketplace (`github.com/acme/tools`) at [`COMMIT`], as `claude plugin install` records
-    /// them: the cache folder (with a session's `.in_use` marker), the clone listing each one,
-    /// and `enabled` in the user's settings (`None` leaves the plugin out of them).
     fn install(&self, plugins: &[(&str, Files<'_>, Option<bool>)]) -> Result<(), Box<dyn Error>> {
         self.install_at(COMMIT, plugins)
     }
 
-    /// [`Self::install`] at `commit`, each plugin in a cache folder of its own for that commit,
-    /// as an update installs it.
     fn install_at(
         &self,
         commit: &str,
@@ -133,12 +124,10 @@ impl AdoptionFixture {
         )
     }
 
-    /// Observes the plugins, then runs one adoption run with Update automatically on.
     fn adopt(&self) -> Result<PluginAdoptionPass, Box<dyn Error>> {
         self.adopt_with(true)
     }
 
-    /// Observes the plugins, then runs one adoption run; `update` is Update automatically.
     fn adopt_with(&self, update: bool) -> Result<PluginAdoptionPass, Box<dyn Error>> {
         self.coordinator.execute(LibraryCommand::ObservePlugins {
             generation: self.coordinator.current_generation()?,
@@ -167,8 +156,6 @@ impl AdoptionFixture {
         Ok(self.store()?.harness_plugin_adoptions()?)
     }
 
-    /// Each member of `source` with the Targets automatic delivery skips for it, leaving out
-    /// members that skip none.
     fn exclusions(
         &self,
         source: &StoredUpstreamSource,
@@ -184,7 +171,6 @@ impl AdoptionFixture {
         Ok(exclusions)
     }
 
-    /// The ids of `harness`'s user Targets.
     fn user_targets(&self, harness: HarnessId) -> Vec<String> {
         harnesses::inventory::discover_targets(&[], &HarnessEnvironment::for_home(self.home.path()))
             .into_iter()
@@ -195,7 +181,6 @@ impl AdoptionFixture {
             .collect()
     }
 
-    /// The one source, as the Library shows it.
     fn status(&self) -> Result<engine::upstream::UpstreamSourceStatus, Box<dyn Error>> {
         let [source] = self.sources()?.try_into().map_err(|_| "one source")?;
         match self.read(engine::upstream::UpstreamQuery::Source {
@@ -239,7 +224,6 @@ impl AdoptionFixture {
             .ok_or("resource missing")?)
     }
 
-    /// Edits the agent `reviewer` in the Library.
     fn edit_reviewer(&self, id: &ResourceId, content: &str) -> Result<(), Box<dyn Error>> {
         self.coordinator.execute(LibraryCommand::Mutate {
             generation: self.coordinator.current_generation()?,
@@ -258,8 +242,6 @@ impl AdoptionFixture {
         Ok(())
     }
 
-    /// An update check moved the one source to `release-tools` at `commit` holding `files`,
-    /// and the update applied, as Update automatically applies one.
     fn take_checked_update(&self, commit: &str, files: Files<'_>) -> Result<(), Box<dyn Error>> {
         let folder = self.home.path().join("upstream").join(commit);
         for (path, text) in files {
@@ -326,7 +308,6 @@ impl AdoptionFixture {
         Ok(names)
     }
 
-    /// Verifies that `resource_id` delivers cleanly with permissions intact and nothing waiting.
     fn assert_delivered_with_permissions(
         &self,
         resource_id: &str,
@@ -359,7 +340,6 @@ impl AdoptionFixture {
         Ok(())
     }
 
-    /// Imports a folder holding `skill` as its `SKILL.md`, as Install from a folder does.
     fn import_skill(&self, folder: &str, skill: &str) -> Result<ResourceId, Box<dyn Error>> {
         let folder = self.home.path().join("folders").join(folder);
         Self::write(&folder.join("SKILL.md"), skill)?;
@@ -396,10 +376,6 @@ impl AdoptionFixture {
     }
 }
 
-/// An enabled plugin becomes one source from Claude Code's own files: pinned to the commit
-/// Claude Code installed, read from the clone's catalog entry, every member brought in with its
-/// permissions auto-approved, its marketplace not followed, and counted as checked so no network
-/// check is due at once.
 #[test]
 fn an_enabled_plugin_becomes_a_source_from_the_harness_files() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -490,8 +466,6 @@ fn an_enabled_plugin_becomes_a_source_from_the_harness_files() -> Result<(), Box
     Ok(())
 }
 
-/// A name the Library already has with other content stays the user's, and one with the same
-/// files is linked: no Resource changes, and nothing installs under another name.
 #[test]
 fn a_user_copy_is_kept_and_the_same_bytes_are_linked() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -567,8 +541,6 @@ fn a_removed_source_declines_the_plugin_and_runs_repeat_nothing() -> Result<(), 
     Ok(())
 }
 
-/// A plugin the Library already follows (moved into Kitling before) only gets its row: no second
-/// source, and its Resources keep their versions.
 #[test]
 fn a_plugin_already_followed_is_recorded_without_a_change() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -654,9 +626,6 @@ fn a_plugin_already_followed_is_recorded_without_a_change() -> Result<(), Box<dy
     Ok(())
 }
 
-/// Only a plugin the user enabled is brought in: one Claude Code installed but whose
-/// `enabledPlugins` entry is unset stays off in Claude Code, and so stays out; so does one
-/// turned off.
 #[test]
 fn only_an_enabled_plugin_is_brought_in() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -726,8 +695,6 @@ const COMMIT_2: &str = "2222222222222222222222222222222222222222";
 const COMMIT_3: &str = "3333333333333333333333333333333333333333";
 const COMMIT_4: &str = "4444444444444444444444444444444444444444";
 
-/// `release-tools` at a later commit, with `notes` as its skill and `review` as its agent's
-/// body.
 fn release_tools_with(
     notes: &'static str,
     review: &'static str,
@@ -744,7 +711,6 @@ const NOTES_2: &str = "---\nname: release-notes\ndescription: Write release note
 const REVIEWER_2: &str =
     "---\nname: reviewer\ndescription: Reviews code\n---\n\nReview it twice.\n";
 
-/// The member of `status` at `path`.
 fn member<'a>(
     status: &'a engine::upstream::UpstreamSourceStatus,
     path: &str,
@@ -761,9 +727,6 @@ fn member<'a>(
         .ok_or("no such member")?)
 }
 
-/// Claude Code updating a plugin it was brought in from updates the source from Claude Code's
-/// new files, with Update automatically on: an unedited member takes the update, and one the
-/// user edited keeps its copy while the update waits on it ("Needs you"). Nothing is fetched.
 #[test]
 fn a_harness_update_updates_unedited_members_and_waits_on_edited_ones() -> Result<(), Box<dyn Error>>
 {
@@ -835,8 +798,6 @@ fn a_harness_update_updates_unedited_members_and_waits_on_edited_ones() -> Resul
     Ok(())
 }
 
-/// An explicit manual decline on an adopted plugin skill is preserved when the harness later
-/// updates the plugin locally.
 #[test]
 fn manual_declines_survive_local_harness_plugin_updates() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -906,8 +867,6 @@ fn manual_declines_survive_local_harness_plugin_updates() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// Remote / Discover installs (`InstallOrigin::Reviewed` with default choices) still gate
-/// unapproved permissions as declined and deliver stripped.
 #[test]
 fn remote_discover_installs_still_gate_unapproved_permissions() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
@@ -1068,7 +1027,6 @@ fn an_uninstalled_plugin_leaves_only_its_harness() -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
-/// Turning a plugin off in Claude Code leaves Claude Code alone just as uninstalling it does.
 #[test]
 fn a_plugin_turned_off_leaves_only_its_harness() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;

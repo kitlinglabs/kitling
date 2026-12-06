@@ -18,40 +18,31 @@ use crate::process::{for_each_line, kill_and_reap};
 use crate::stamp::Stamp;
 use crate::{EXIT_REGRESSION, cargo_command, failure};
 
-/// How many of the slowest tests a test step reports.
 const SLOWEST: usize = 10;
 
-/// How one step ended.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Outcome {
-    Passed {
-        seconds: f64,
-    },
-    /// Passed earlier on this identical tree.
+    Passed { seconds: f64 },
     Cached,
 }
 
-/// One test's wall time, as nextest reported it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TestTime {
     pub test: String,
     pub seconds: f64,
 }
 
-/// One step's entry in the report.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StepRecord {
     pub name: String,
     pub command: String,
     #[serde(flatten)]
     pub outcome: Outcome,
-    /// The slowest tests (nextest only), slowest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub slowest: Vec<TestTime>,
 }
 
-/// Whether `cargo nextest` is installed.
 #[must_use]
 pub fn detect_runner() -> TestRunner {
     let installed = cargo_command()
@@ -76,11 +67,6 @@ pub fn detect_runner() -> TestRunner {
 /// recorded only while the tree still equals the cache's (`tree` recomputes it). Test steps
 /// run with a throwaway `HOME` under `run_dir`, with the toolchain homes pinned first because
 /// rustup and cargo default to `$HOME`.
-///
-/// # Errors
-///
-/// Returns a [`crate::Failure`] with [`EXIT_REGRESSION`] naming the failed step, or an error
-/// when a step cannot be started or the cache cannot be written.
 pub fn run(
     root: &Path,
     run_dir: &Path,
@@ -136,7 +122,6 @@ pub fn run(
     Ok(records)
 }
 
-/// Runs one step, returning whether it passed and the test times nextest printed.
 fn execute(root: &Path, run_dir: &Path, step: &Step) -> Result<(bool, Vec<TestTime>)> {
     let mut command = cargo_command();
     command
@@ -180,8 +165,6 @@ fn execute(root: &Path, run_dir: &Path, step: &Step) -> Result<(bool, Vec<TestTi
     Ok((status.success(), times))
 }
 
-/// Points `HOME` at a fresh directory inside the run directory, pinning `CARGO_HOME` and
-/// `RUSTUP_HOME` to the real ones first.
 fn isolate_home(command: &mut ProcessCommand, run_dir: &Path) -> Result<()> {
     let real_home = env::var_os("HOME").map(PathBuf::from);
     let toolchain_home = |variable: &str, default: &str| {
@@ -202,8 +185,6 @@ fn isolate_home(command: &mut ProcessCommand, run_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A test's time from one nextest status line, such as
-/// `        PASS [   1.234s] (  3/120) kitling::bin/kitling-desktop presentation::a::tests::b`.
 fn parse_nextest_line(line: &str) -> Option<TestTime> {
     let line = line.trim_start();
     let (status, rest) = line.split_once(' ')?;
@@ -226,7 +207,6 @@ fn parse_nextest_line(line: &str) -> Option<TestTime> {
     })
 }
 
-/// The [`SLOWEST`] longest times, slowest first.
 fn slowest(mut times: Vec<TestTime>) -> Vec<TestTime> {
     times.sort_by(|left, right| right.seconds.total_cmp(&left.seconds));
     times.truncate(SLOWEST);

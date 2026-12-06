@@ -27,7 +27,6 @@ pub struct SettingRow {
 }
 
 impl SettingRow {
-    /// Create a new setting row with a title.
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
@@ -42,21 +41,18 @@ impl SettingRow {
         }
     }
 
-    /// Set the description shown below the title, default is None.
     #[must_use]
     pub fn description(mut self, description: impl IntoElement) -> Self {
         self.description = Some(description.into_any_element());
         self
     }
 
-    /// Set the description a screen reader announces after the title, default is None.
     #[must_use]
     pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
         self.accessibility_description = Some(description.into());
         self
     }
 
-    /// Set the layout of the row, default is [`Axis::Horizontal`].
     #[must_use]
     pub const fn layout(mut self, layout: Axis) -> Self {
         self.layout = layout;
@@ -81,7 +77,6 @@ impl SettingRow {
         self
     }
 
-    /// Set the control of the row, default is None.
     #[must_use]
     pub fn field(mut self, field: impl IntoElement) -> Self {
         self.field = Some(field.into_any_element());

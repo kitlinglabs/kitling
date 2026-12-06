@@ -36,7 +36,6 @@ pub mod upstream_archive;
 pub mod usage;
 pub mod workflow;
 
-/// Parses a test literal into a validated identifier, panicking on an invalid fixture.
 #[cfg(test)]
 pub(crate) fn test_id<T>(value: impl Into<String>) -> T
 where

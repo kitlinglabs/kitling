@@ -61,9 +61,6 @@ pub(crate) fn project_page<'a>(
     page
 }
 
-/// Usage's rows, from an overview read after the Library's `read_at` commits: a Resource being
-/// deleted leaves every list; one being kept or turned off leaves the suggestions, and its
-/// listed row says why.
 pub(crate) fn project_usage<'a>(
     overview: &'a UsageOverview,
     read_at: Option<Commits>,
@@ -130,8 +127,6 @@ pub(crate) fn project_detail(
     }
 }
 
-/// Settings › Sources: each source's members less those being deleted. A source whose last
-/// member is being deleted goes with it, as the Library removes it.
 pub(crate) fn project_sources<'a>(
     sources: &'a [UpstreamSourceStatus],
     pending: &PendingResources,
@@ -166,9 +161,6 @@ pub(crate) fn project_sources<'a>(
     )
 }
 
-/// The tags of the status, for the sidebar's counts and a Tag page's header: a Resource being
-/// deleted leaves every tag it carries (`page`, the list as read, names an Instruction's tags; a
-/// tag left with none goes), and one being turned off or on shows so among a tag's members.
 pub(crate) fn project_tags<'a>(
     tags: &'a [TagSummary],
     page: Option<&ResourcePage>,

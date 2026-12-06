@@ -8,21 +8,16 @@ use gpui::{Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::LibraryMutationUpdate;
 
-/// What the confirmation says stays, so nobody fears for the repository.
 pub(crate) const REMOVE_PROJECT_DETAIL: &str = "Kitling removes the copies it added to this \
 repository and forgets the project on this Mac. The repository's own files stay where they are.";
-/// What a removal that did not happen says.
 const REMOVE_PROJECT_FAILED: &str = "Couldn't remove the project. Try again.";
-/// The confirmation's destructive button.
 pub(crate) const REMOVE_PROJECT_CONFIRM: &str = "Remove project";
 
-/// The confirmation's title for the Project called `name`.
 pub(crate) fn remove_project_title(name: &str) -> String {
     format!("Remove “{name}” from Kitling?")
 }
 
 impl LibrarySessionController {
-    /// Asks before removing the selected Project; does nothing when no Project is selected.
     pub(crate) fn remove_selected_project(&self, window: &mut Window, cx: &mut Context<Self>) {
         let route = self.library_route.read(cx).model();
         let Some(project) = route.workspace_selection.project_id().and_then(|id| {

@@ -875,10 +875,6 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
     Ok(())
 }
 
-/// Kitling's own first-seen time only ever moves earlier: rewriting the harness's file does not
-/// make a Resource new again, and the earliest session that offered it moves it back. Offers
-/// are counted once per session however often a transcript is read, and Clear history removes
-/// them but keeps the first-seen time, a fact about the machine.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn std::error::Error>> {
@@ -1001,8 +997,6 @@ fn usage_session(key: &str, harness: &str, started_at_ms: i64) -> UsageSessionRe
     }
 }
 
-/// The harness used most is the one with the most sessions since the cutoff, the latest session
-/// breaking a tie.
 #[test]
 fn most_used_harness_counts_sessions_since_the_cutoff() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;

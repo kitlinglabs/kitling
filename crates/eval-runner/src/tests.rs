@@ -41,7 +41,6 @@ fn skill() -> Result<Fixture, Box<dyn std::error::Error>> {
     skill_with(&[])
 }
 
-/// The haiku skill with its two trigger cases and `extra` files.
 fn skill_with(extra: &[(&str, &str)]) -> Result<Fixture, Box<dyn std::error::Error>> {
     let folder = TempDir::new()?;
     let root = folder.path().join("haiku-writer");
@@ -72,7 +71,6 @@ fn skill_with(extra: &[(&str, &str)]) -> Result<Fixture, Box<dyn std::error::Err
     Ok(Fixture { folder, skill })
 }
 
-/// A fake `claude` that records its arguments and pid, then runs `body`.
 fn fake_harness(folder: &Path, body: &str) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
     let script = folder.join("fake-claude");
     let record = folder.join("args");
@@ -494,7 +492,6 @@ fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// The haiku skill's two cases as a quick check in `setups`, `workers` at once per harness.
 fn quick_check(fixture: &Fixture, setups: Vec<HarnessSetup>, workers: u32) -> EvalRunRequest {
     EvalRunRequest {
         efforts: BTreeMap::new(),
@@ -544,8 +541,6 @@ fn meeting_harness(
     })
 }
 
-/// Every harness runs at once, and each runs up to its workers at once: trials that only end
-/// when that many run together all end, graded. The run counts its trials once.
 #[test]
 fn harnesses_run_side_by_side_each_with_its_workers() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = skill()?;
@@ -614,7 +609,6 @@ fn harnesses_run_side_by_side_each_with_its_workers() -> Result<(), Box<dyn std:
     Ok(())
 }
 
-/// A standard run gives each case two trials and a third only where those two disagree.
 #[test]
 fn a_standard_run_adds_a_third_trial_only_where_two_disagree()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -728,8 +722,6 @@ fn a_model_the_harness_does_not_know_stops_the_run() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// A stand-in for the runtime's waits: a fixed clock, a budget the test can raise, and every
-/// pause noted and waited out at once (raising the budget past what the run used).
 struct NotedWaits {
     budget: std::sync::atomic::AtomicU64,
     waited: std::sync::Mutex<Vec<RunPause>>,
@@ -775,7 +767,6 @@ impl RunWaits for NotedWaits {
     }
 }
 
-/// A fake harness whose `refused` first calls print `refusal`, and later ones load the skill.
 fn refusing_first(
     fixture: &Fixture,
     refused: usize,
@@ -791,7 +782,6 @@ fn refusing_first(
     fake_harness(fixture.folder.path(), &body)
 }
 
-/// What a run reported, in order: trials started and finished (by case), pauses and resumes.
 fn noted_run(
     request: &EvalRunRequest,
     waits: &dyn RunWaits,
@@ -821,8 +811,6 @@ fn noted_run(
     (report, noted)
 }
 
-/// A usage limit isn't a result: the run pauses until the reset the harness gave, then runs
-/// the refused trial again; it counts once.
 #[test]
 fn a_usage_limit_pauses_the_run_and_runs_the_refused_trial_again()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -884,8 +872,6 @@ fn a_sign_out_pauses_the_run_until_it_is_signed_in() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// The token budget pauses the run before its next trial once its own trials used it; raising
-/// it lets the run go on.
 #[test]
 fn the_token_budget_pauses_the_run_before_its_next_trial() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -937,7 +923,6 @@ fn a_harness_says_whether_it_is_signed_in_by_its_check() -> Result<(), Box<dyn s
     Ok(())
 }
 
-/// Only a trigger trial passes the turn cap; a task trial runs uncapped.
 #[test]
 fn only_a_trigger_trial_caps_its_turns() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = skill_with(&[
@@ -1039,7 +1024,6 @@ fn a_filled_placeholder_is_never_filled_again() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
-/// The chosen effort fills `{effort}`; without one the effort arguments are left out.
 #[test]
 fn the_effort_is_passed_only_when_chosen() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = skill()?;
@@ -1084,8 +1068,6 @@ fn the_effort_is_passed_only_when_chosen() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
-/// A fake ACP agent: answers the handshake as Cursor does, reads the delivered skill, replies,
-/// and ends the turn.
 #[test]
 fn an_acp_trial_runs_the_handshake_and_grades_the_load() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = skill()?;
@@ -1184,14 +1166,12 @@ mod process_supervision {
             .ok()
     }
 
-    /// Kills the process group led by the pid the child recorded, so a stuck call returns.
     fn kill_recorded_group(folder: &TempDir) {
         if let Some(pid) = pid_in(folder).and_then(rustix::process::Pid::from_raw) {
             let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
         }
     }
 
-    /// Whether `pid` is gone: no process, or a zombie its new parent has yet to reap.
     fn gone(pid: i32) -> bool {
         Command::new("ps")
             .args(["-o", "stat=", "-p", &pid.to_string()])
@@ -1202,8 +1182,6 @@ mod process_supervision {
             })
     }
 
-    /// Runs `work` on its own thread for at most [`GUARD`]; on a miss, `unstick` frees it and
-    /// `None` comes back.
     fn within<T: Send>(unstick: impl FnOnce(), work: impl FnOnce() -> T + Send) -> Option<T> {
         std::thread::scope(|scope| {
             let (sender, receiver) = std::sync::mpsc::channel();
@@ -1302,7 +1280,6 @@ mod process_supervision {
         Ok(())
     }
 
-    /// The child writes more than a pipe holds before it reads its first stdin line.
     fn writes_before_reading(folder: &TempDir) -> Command {
         sh(&format!(
             "echo $$ > '{}'; head -c {BIG} /dev/zero | tr '\\0' x; echo; head -n 1 > /dev/null; echo end",
@@ -1609,7 +1586,6 @@ fn the_judge_runs_only_when_every_other_grader_passed() -> Result<(), Box<dyn st
     Ok(())
 }
 
-/// A transcript past the cap keeps what came first, nothing after, and says it was cut.
 #[test]
 fn a_long_transcript_is_cut_without_holes() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = skill()?;
@@ -1659,7 +1635,6 @@ fn a_long_transcript_is_cut_without_holes() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// MCP evals: the fake `claude` keeps a copy of its `--mcp-config` file, then prints `body`.
 fn fake_mcp_harness(folder: &Path, body: &str) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
     let copy = folder.join("mcp-config-copy.json");
     fake_harness(
@@ -1803,8 +1778,6 @@ fn an_mcp_trial_runs_only_in_claude_code() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
-/// What Usage counts as a skill's idle cost: the rendered `SKILL.md`'s `name` and
-/// `description` values (`library-backend` `rendered_listing`).
 fn usage_listing_tokens(entrypoint_path: &str, rendered: &str) -> Option<u64> {
     let listing =
         harnesses::discovery::candidate_metadata::rendered_listing_text(entrypoint_path, rendered);

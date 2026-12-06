@@ -6,12 +6,6 @@ use engine::commands::{CommandResult, LibraryCommand};
 use crate::evals::{EvalError, execute, unexpected};
 use crate::library::LibraryRuntime;
 
-/// Reads the harness with the most sessions started at or after `since_ms` (Unix
-/// milliseconds); `None` when Usage recorded none.
-///
-/// # Errors
-///
-/// Returns why the Library couldn't be read.
 pub fn most_used_harness(
     runtime: &LibraryRuntime,
     since_ms: i64,

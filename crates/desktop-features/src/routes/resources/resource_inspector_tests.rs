@@ -368,9 +368,6 @@ fn closing_detail_clears_input_entities(cx: &mut TestAppContext) {
     .unwrap_or_else(|error| panic!("test window should update: {error}"));
 }
 
-/// The details' header already names the Resource, so a body that opens with that name as its
-/// title does not show it again; any other opening heading stays. The stored content is
-/// untouched.
 #[gpui::test]
 fn preview_leaves_out_an_opening_title_that_repeats_the_name(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();

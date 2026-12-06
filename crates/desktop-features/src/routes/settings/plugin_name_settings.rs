@@ -24,13 +24,10 @@ pub(crate) const NOT_PLAIN: &str =
     "Use lowercase letters, numbers, and dashes, starting with a letter.";
 pub(crate) const TAKEN: &str = "Another skill or plugin in Claude Code already uses that name.";
 
-/// The row's description, with the name in use: "Claude Code shows it before each skill, as in
-/// kitling:review."
 pub(crate) fn plugin_name_description(name: &str) -> String {
     format!("Claude Code shows it before each skill, as in {name}:review.")
 }
 
-/// What a refused name says.
 pub(crate) const fn problem_message(problem: PluginNameProblem) -> &'static str {
     match problem {
         PluginNameProblem::NotPlain => NOT_PLAIN,
@@ -38,12 +35,10 @@ pub(crate) const fn problem_message(problem: PluginNameProblem) -> &'static str 
     }
 }
 
-/// The notice after a save: "Claude Code now shows moonpay:review."
 pub(crate) fn renamed_message(name: &str) -> String {
     format!("Claude Code now shows {name}:review.")
 }
 
-/// The name a typed value stores: `None` (the default) for an empty value or `kitling`.
 pub(crate) fn stored_name(typed: &str) -> Option<String> {
     let typed = typed.trim();
     (!typed.is_empty() && typed != DEFAULT_PLUGIN_NAME).then(|| typed.to_owned())
@@ -66,7 +61,6 @@ pub(crate) fn current_name() -> String {
     runtime::preferences::load_plugin_name().unwrap_or_else(|| DEFAULT_PLUGIN_NAME.to_owned())
 }
 
-/// Checks and stores `name` (`None` for the default).
 pub(crate) fn save_name(name: Option<&str>) -> Result<(), SharedString> {
     if cfg!(any(test, feature = "test-support")) {
         return Ok(());
@@ -84,11 +78,8 @@ pub(crate) fn save_name(name: Option<&str>) -> Result<(), SharedString> {
 }
 
 pub(crate) struct PluginNameSettingsView {
-    /// The name in use.
     in_use: String,
-    /// Built on first render, which has the window an input needs.
     input: Option<Entity<InputState>>,
-    /// Why the last Save was refused.
     error: Option<SharedString>,
     changed: Option<gpui::Subscription>,
 }

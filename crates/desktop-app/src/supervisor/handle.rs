@@ -47,8 +47,6 @@ impl SupervisorHandle {
         });
     }
 
-    /// Delivers to `harness`'s folder as it resolves now, after it changed since the last
-    /// launch: the hold ends and its Targets are reconciled.
     pub fn use_new_harness_folder(&self, harness: HarnessId, cx: &mut App) {
         {
             let mut state = self.state.borrow_mut();
@@ -197,10 +195,6 @@ impl SupervisorHandle {
 
     /// Test-only synchronous registration over the same prepare/open/install steps, for tests
     /// that exercise what a registration serves rather than how it is scheduled.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the Library could not be opened or registered.
     #[cfg(any(test, feature = "test-support"))]
     pub fn register_library_blocking(
         &self,
@@ -229,8 +223,6 @@ impl SupervisorHandle {
             .unwrap_or(Err(SupervisorError::RegistrationLost))
     }
 
-    /// Lets go of a library for the window behind `subscriber`, such as when the user selects a
-    /// different library; it retires once nobody else subscribes to it.
     pub(super) fn unregister_library(&self, library: &LibraryId, subscriber: SubscriberId) {
         self.state
             .borrow_mut()
@@ -241,18 +233,11 @@ impl SupervisorHandle {
         self.state.borrow_mut().unsubscribe(library, subscriber);
     }
 
-    /// Test hook: the next registration fails with `error`, as one refused for a reason the
-    /// window does not show as the Library error page would.
     #[cfg(any(test, feature = "test-support"))]
     pub fn refuse_next_registration_for_test(&self, error: SupervisorError) {
         self.state.borrow_mut().refuse_next_registration = Some(error);
     }
 
-    /// Test hook: fails `key` of `library` with `error` and delivers it, as a failed read would.
-    ///
-    /// # Panics
-    ///
-    /// Panics when `library` is not registered.
     #[cfg(any(test, feature = "test-support"))]
     pub fn fail_query_for_test(
         &self,
@@ -268,8 +253,6 @@ impl SupervisorHandle {
         super::subscriber_delivery::deliver_query_update(&mut state, library, key);
     }
 
-    /// Test hook: invalidates and delivers `library`'s Prompt queries, as a committed Prompt
-    /// change does.
     #[cfg(any(test, feature = "test-support"))]
     pub fn invalidate_prompt_queries_for_test(&self, library: &LibraryId) {
         super::subscriber_delivery::invalidate_prompt_queries(
@@ -278,8 +261,6 @@ impl SupervisorHandle {
         );
     }
 
-    /// Test hook: invalidates and delivers `library`'s Context queries, as a committed Context
-    /// change does.
     #[cfg(any(test, feature = "test-support"))]
     pub fn invalidate_context_queries_for_test(&self, library: &LibraryId) {
         super::subscriber_delivery::invalidate_context_queries(
@@ -288,8 +269,6 @@ impl SupervisorHandle {
         );
     }
 
-    /// Test hook: invalidates and delivers `library`'s Resource queries, as automatic catch-up
-    /// (`explicit` false) or an explicit refresh does.
     #[cfg(any(test, feature = "test-support"))]
     pub fn invalidate_resource_queries_for_test(&self, library: &LibraryId, explicit: bool) {
         self.state
@@ -297,12 +276,6 @@ impl SupervisorHandle {
             .invalidate_resource_queries(library, explicit);
     }
 
-    /// Test hook: takes `library`'s queued maintenance work; whether any of it was a Harness
-    /// reconciliation.
-    ///
-    /// # Panics
-    ///
-    /// Panics when `library` is not registered.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn take_harness_reconciliation_for_test(&self, library: &LibraryId) -> bool {
@@ -334,12 +307,6 @@ impl SupervisorHandle {
             runtime::harness_host::HarnessHost::at_home(home, false, []);
     }
 
-    /// Test hook: the host the `kitling` command and agents reach this process's Libraries
-    /// through, as the socket server hands it a request.
-    ///
-    /// # Panics
-    ///
-    /// Panics when no Library is registered.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn command_line_host_for_test(&self) -> std::sync::Arc<runtime::host::Host> {
@@ -350,7 +317,6 @@ impl SupervisorHandle {
             .unwrap_or_else(|error| panic!("no Library serves the command line: {}", error.message))
     }
 
-    /// Test hook: whether the supervisor checks sources automatically.
     #[cfg(test)]
     pub(crate) fn automatic_source_checks_for_test(&self) -> bool {
         self.state.borrow().automatic_source_checks
@@ -436,10 +402,6 @@ async fn open_and_subscribe(
     }
 }
 
-/// Opens the Library at `root` on the background executor and registers it. The registry holds the
-/// shared task until it settles, so the open completes, and its owner lock is released or handed
-/// to the registration, however many of the registrations awaiting it were dropped; when all
-/// were, it is released.
 fn start_open(
     handle: &SupervisorHandle,
     registry: &mut LibraryRegistry,

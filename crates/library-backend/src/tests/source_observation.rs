@@ -336,7 +336,7 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
         .candidate;
     assert_eq!(candidate.item.status, DiscoveryStatus::Updated);
     assert_eq!(candidate.item.locations.len(), 3);
-    // The adopted baseline (V1) and the discovery fingerprint (legacy encoding) identify the
+    // The adopted baseline and the discovery fingerprint (legacy encoding) identify the
     // same bytes under their own schemes.
     assert!(domain::bundle_digest::bundle_digest_matches(
         &first_snapshot.resources[0].sources[0].adopted_digest,
@@ -386,9 +386,6 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
     Ok(())
 }
 
-/// An edit made in the harness to a tracked copy that held the head is an edit to that version:
-/// observation adopts it as the head, the source takes it as its baseline, and nothing waits for
-/// the user.
 #[test]
 fn observe_sources_adopts_a_native_edit_to_a_copy_holding_the_head() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -1032,7 +1029,6 @@ fn source_inventory_localizes_layout_root_changes() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// Warnings logged while `run` runs on this thread, by message and fields.
 fn warnings_logged(run: impl FnOnce()) -> Vec<String> {
     use tracing_subscriber::layer::SubscriberExt as _;
     #[derive(Clone, Default)]

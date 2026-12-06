@@ -10,25 +10,20 @@
 
 use std::path::PathBuf;
 
-/// The command agents run; the MCP server is its `mcp` subcommand.
+use domain::harness::HarnessId;
+
 pub const CLI_NAME: &str = "kitling";
 /// Where "Install" links the bundled tool. It is on the default macOS shell PATH.
 pub const CLI_LINK_PATH: &str = "/usr/local/bin/kitling";
 
-/// Whether `kitling` can be run from a terminal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CliInstall {
-    /// This app's own bundled `kitling` is installed at this path.
     Installed(PathBuf),
-    /// The `kitling` at this path is another copy of Kitling: a link to another `Kitling.app`,
-    /// or a development build in `~/.cargo/bin`. Reinstalling links this app's copy.
     OtherCopy(PathBuf),
     /// The `kitling` at this path is a file Kitling didn't put there, which installing won't
     /// replace.
     Foreign(PathBuf),
-    /// Not installed, and this app can install its bundled copy.
     NotInstalled,
-    /// Not installed, and this build has no bundled copy to install.
     Unavailable,
 }
 
@@ -45,24 +40,20 @@ pub enum CliInstallError {
     Sandboxed,
 }
 
-/// Whether an AI tool's MCP settings register Kitling's server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum McpConnection {
-    /// Registered for every project.
     Connected,
-    /// Registered only for some projects (Claude Code's default, project-local scope).
     SomeProjects,
     NotConnected,
-    /// The tool runs MCP servers only through an extension that is not installed (Pi's
-    /// `pi-mcp-adapter`).
     NeedsExtension,
-    /// The settings file could not be read or parsed.
     Unknown,
 }
 
 /// The AI tools Kitling shows MCP setup for: every built-in harness that can run MCP servers.
+///
 /// Pi runs them through the `pi-mcp-adapter` extension. The `DeepSeek` harness documents no MCP
-/// setup.
+/// setup. [`McpClient::for_harness`] names every harness, so a new one must decide here whether
+/// Agent access lists it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum McpClient {
     ClaudeCode,
@@ -70,15 +61,25 @@ pub enum McpClient {
     Cursor,
     OpenCode,
     Pi,
+    Gemini,
+    Copilot,
+    Cline,
+    Kiro,
+    Amp,
 }
 
 impl McpClient {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 10] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Cursor,
         Self::OpenCode,
         Self::Pi,
+        Self::Gemini,
+        Self::Copilot,
+        Self::Cline,
+        Self::Kiro,
+        Self::Amp,
     ];
 
     #[must_use]
@@ -89,42 +90,102 @@ impl McpClient {
             Self::Cursor => 2,
             Self::OpenCode => 3,
             Self::Pi => 4,
+            Self::Gemini => 5,
+            Self::Copilot => 6,
+            Self::Cline => 7,
+            Self::Kiro => 8,
+            Self::Amp => 9,
+        }
+    }
+
+    /// The harness this client is.
+    #[must_use]
+    pub const fn harness(self) -> HarnessId {
+        match self {
+            Self::ClaudeCode => HarnessId::ClaudeCode,
+            Self::Codex => HarnessId::Codex,
+            Self::Cursor => HarnessId::Cursor,
+            Self::OpenCode => HarnessId::OpenCode,
+            Self::Pi => HarnessId::Pi,
+            Self::Gemini => HarnessId::Gemini,
+            Self::Copilot => HarnessId::Copilot,
+            Self::Cline => HarnessId::Cline,
+            Self::Kiro => HarnessId::Kiro,
+            Self::Amp => HarnessId::Amp,
+        }
+    }
+
+    /// The client for a harness Kitling can connect to its MCP server, if it is one. Every
+    /// harness is named, without a wildcard, so adding one does not compile until it is decided
+    /// here.
+    #[must_use]
+    pub const fn for_harness(harness: HarnessId) -> Option<Self> {
+        match harness {
+            HarnessId::ClaudeCode => Some(Self::ClaudeCode),
+            HarnessId::Codex => Some(Self::Codex),
+            HarnessId::Cursor => Some(Self::Cursor),
+            HarnessId::OpenCode => Some(Self::OpenCode),
+            HarnessId::Pi => Some(Self::Pi),
+            HarnessId::Gemini => Some(Self::Gemini),
+            HarnessId::Copilot => Some(Self::Copilot),
+            HarnessId::Cline => Some(Self::Cline),
+            HarnessId::Kiro => Some(Self::Kiro),
+            HarnessId::Amp => Some(Self::Amp),
+            HarnessId::DeepSeek | HarnessId::Custom(_) => None,
         }
     }
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::ClaudeCode => "Claude Code",
-            Self::Codex => "Codex",
-            Self::Cursor => "Cursor",
-            Self::OpenCode => "OpenCode",
-            Self::Pi => "Pi",
-        }
+    pub fn label(self) -> &'static str {
+        runtime::harness_catalog::display_name(self.harness())
     }
 
     /// Whether Kitling connects the tool by editing its settings file, which the person can
     /// also open and paste into, rather than by running the tool's own command.
     #[must_use]
     pub const fn uses_settings_file(self) -> bool {
-        matches!(self, Self::Codex | Self::Cursor | Self::Pi)
+        match self {
+            Self::Codex
+            | Self::Cursor
+            | Self::Pi
+            | Self::Gemini
+            | Self::Copilot
+            | Self::Cline
+            | Self::Kiro => true,
+            Self::ClaudeCode | Self::OpenCode | Self::Amp => false,
+        }
+    }
+
+    /// What a person types in this tool to run the Kitling MCP prompt named `prompt`, for a
+    /// tool that runs MCP prompts the same way wherever it is used. Codex, Pi and Cursor's CLI
+    /// cannot run them; Copilot CLI and Amp document no way to; Kiro and Cline run them
+    /// differently in their editor and their CLI.
+    #[must_use]
+    pub fn prompt_command(self, prompt: &str) -> Option<String> {
+        match self {
+            Self::ClaudeCode => Some(format!("/mcp__kitling__{prompt}")),
+            Self::OpenCode => Some(format!("/kitling:{prompt}")),
+            // Without the server's name, unless another command already has the prompt's.
+            Self::Gemini => Some(format!("/{prompt}")),
+            Self::Codex
+            | Self::Cursor
+            | Self::Pi
+            | Self::Copilot
+            | Self::Cline
+            | Self::Kiro
+            | Self::Amp => None,
+        }
     }
 }
 
-/// Why registering Kitling's MCP server with an AI tool failed.
 #[derive(Debug, thiserror::Error)]
 pub enum McpConnectError {
-    /// The tool's command (`claude`, `opencode`) is not on the PATH or in any usual install
-    /// location.
     #[error("the {0} command could not be found")]
     CommandNotFound(&'static str),
-    /// The tool needs an extension, not installed, to run MCP servers; holds how to install it.
     #[error("{0}")]
     NeedsExtension(&'static str),
-    /// The tool's command ran and reported a failure; holds its trimmed output.
     #[error("{0}")]
     CommandFailed(String),
-    /// A settings file could not be read or written.
     #[error("{0}")]
     Io(String),
     /// The process is the verify sandbox, which never runs another program.
@@ -138,40 +199,19 @@ impl From<std::io::Error> for McpConnectError {
     }
 }
 
-/// The programs and settings files agents and sources reach Kitling through. Every method may
-/// block on a process or the filesystem, so call it off the main thread.
 pub trait AgentSetup: Send + Sync {
-    /// Where `kitling` is installed, if anywhere.
     fn cli_install(&self) -> CliInstall;
     /// Links the bundled `kitling` at [`CLI_LINK_PATH`]; macOS asks for administrator rights
     /// when the folder needs them.
-    ///
-    /// # Errors
-    ///
-    /// The link could not be made, or the person cancelled.
     fn install_cli(&self) -> Result<PathBuf, CliInstallError>;
-    /// The settings file `client` reads its MCP servers from.
     fn settings_path(&self, client: McpClient) -> Option<PathBuf>;
-    /// Whether `client`'s settings register Kitling's server.
     fn connection(&self, client: McpClient) -> McpConnection;
-    /// Opens `client`'s settings file in the default editor, creating it first.
-    ///
-    /// # Errors
-    ///
-    /// The file could not be created or the editor started.
     fn open_settings_file(&self, client: McpClient) -> std::io::Result<()>;
-    /// Registers Kitling's MCP server with `client` for every project.
-    ///
-    /// # Errors
-    ///
-    /// The tool's command failed or its settings could not be written.
     fn connect(&self, client: McpClient) -> Result<(), McpConnectError>;
     /// Asks macOS to install the command line tools, which include git.
     fn install_command_line_tools(&self);
 }
 
-/// Reaches nothing: no command is found or linked, no settings file is read or written, and no
-/// program runs.
 pub(crate) struct InertAgentSetup;
 
 impl AgentSetup for InertAgentSetup {
@@ -200,4 +240,22 @@ impl AgentSetup for InertAgentSetup {
     }
 
     fn install_command_line_tools(&self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_harness_that_can_connect_is_a_client_in_catalog_order() {
+        let connectable: Vec<_> = HarnessId::BUILT_IN
+            .into_iter()
+            .filter_map(McpClient::for_harness)
+            .collect();
+        assert_eq!(connectable, McpClient::ALL);
+        for (index, client) in McpClient::ALL.into_iter().enumerate() {
+            assert_eq!(client.index(), index);
+            assert_eq!(McpClient::for_harness(client.harness()), Some(client));
+        }
+    }
 }

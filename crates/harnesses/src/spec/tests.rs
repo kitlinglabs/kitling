@@ -15,7 +15,6 @@ fn builtin_specs() -> Vec<&'static HarnessSpec> {
     HarnessRegistry::built_in().specs().collect()
 }
 
-/// Mirrors the module-level example so the documented format stays valid.
 const MINIMAL: &str = r#"
 id = "example"
 name = "Example"
@@ -258,7 +257,6 @@ fn linked_delivery_pairs_derived_from_specs_match_the_codex_claude_pairing() {
     );
 }
 
-/// Only Codex declares an instruction override file, beside its `[instruction] paths`.
 #[test]
 fn codex_declares_its_user_instruction_override_file() {
     for spec in builtin_specs() {
@@ -490,8 +488,6 @@ fn template_expansion_is_single_pass() {
     assert_eq!(expanded, "{description}/text");
 }
 
-/// Every built-in spec's `[headless]` section parses, and every one keeps a sandbox or answers
-/// permissions itself: no trial argument bypasses a harness's approvals.
 #[test]
 fn headless_sections_never_bypass_approvals() {
     use crate::spec::HeadlessTransport;
@@ -522,7 +518,7 @@ fn headless_sections_never_bypass_approvals() {
 }
 
 /// No trial loads an MCP server, so a trial can never reach Kitling's own server and start evals
-/// of its own (docs/mcp-agent-ux-plan.md, 5.3). Each harness drops them its own way: Claude Code
+/// of its own. Each harness drops them its own way: Claude Code
 /// with `--strict-mcp-config` and no `--mcp-config`; Codex by setting `mcp_servers` empty; Pi
 /// loads MCP only through extensions, which it turns off; an ACP agent (Cursor, `OpenCode`) gets
 /// `mcpServers: []` in `session/new` (`trial::acp`'s handshake test) and a trial `HOME`, so no
@@ -595,7 +591,6 @@ fn every_headless_spec_drops_mcp_servers() {
     );
 }
 
-/// The built-ins' tagged sections read as written: transports, logins and isolated variables.
 #[test]
 fn built_in_headless_sections_read_their_tagged_shapes() {
     use crate::spec::{
@@ -679,7 +674,6 @@ fn built_in_headless_sections_read_their_tagged_shapes() {
     assert_eq!(headless(HarnessId::Pi).model_catalog, None);
 }
 
-/// A valid `[headless]` section for [`MINIMAL`], each rule's test breaking one line of it.
 const HEADLESS: &str = r#"
 [headless]
 command = "example"
@@ -910,7 +904,6 @@ fn a_filled_value_is_never_filled_again() {
     );
 }
 
-/// Every built-in harness that runs headless knows when it isn't logged in.
 #[test]
 fn every_headless_harness_names_its_login_errors() {
     for harness in domain::harness::HarnessId::BUILT_IN {
@@ -927,9 +920,6 @@ fn every_headless_harness_names_its_login_errors() {
     }
 }
 
-/// `skill.user_readers` is exactly the set of other Harnesses whose discovery finds a Skill in
-/// the writer's user skills folder, for every built-in writer: a declared reader exists and reads
-/// it, and no reader is left undeclared.
 #[test]
 fn declared_skill_folder_readers_are_the_harnesses_that_discover_the_folder()
 -> Result<(), Box<dyn std::error::Error>> {

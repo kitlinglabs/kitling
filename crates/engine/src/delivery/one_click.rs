@@ -19,8 +19,6 @@ use crate::install_preview::{
 };
 use crate::upstream::{MemberChoice, ReviewedMember, UpstreamInstallPreview};
 
-/// What the person chose when adding a source. The default allows nothing and answers no name:
-/// every permission is declined, and every taken name takes its automatic choice.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct InstallChoices {
     /// Allow every permission the members ask for; otherwise every one is declined. Either way
@@ -32,13 +30,9 @@ pub struct InstallChoices {
     pub names: BTreeMap<Option<UpstreamPath>, NameAnswer>,
 }
 
-/// The answer to "You already have a skill with this name".
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NameAnswer {
-    /// The person keeps their own Resource: the member is skipped.
     KeepYours,
-    /// The person's Resource becomes this member: it follows the source and takes the incoming
-    /// files as its newest version. Its earlier versions stay, so the person can go back.
     Replace,
 }
 
@@ -48,7 +42,6 @@ pub enum OneClickRefusal {
     /// A member cannot be installed: a source installs whole.
     #[error("{0}")]
     Member(InstallRefusal),
-    /// Every member is skipped (the person kept their own of each): there is nothing to add.
     #[error("Nothing to add")]
     NothingToAdd,
 }
@@ -100,12 +93,6 @@ pub fn one_click_member(
     }
 }
 
-/// Every member of `preview` installed in one click ([`one_click_member`]).
-///
-/// # Errors
-///
-/// Returns [`OneClickRefusal::Member`] for a member that cannot be installed (a source installs
-/// whole), and [`OneClickRefusal::NothingToAdd`] when every member is skipped.
 pub fn one_click_members(
     preview: &UpstreamInstallPreview,
     choices: &InstallChoices,
@@ -130,13 +117,6 @@ pub fn one_click_members(
     Ok(members)
 }
 
-/// Whether `preview` can be added at all, before anyone is asked anything: every member's files
-/// can be installed. A taken name is not a refusal; the Add dialog asks Keep yours or Replace.
-///
-/// # Errors
-///
-/// Returns [`OneClickRefusal::Member`] for the first member that cannot be installed (a source
-/// installs whole).
 pub fn installable(preview: &UpstreamInstallPreview) -> Result<(), OneClickRefusal> {
     preview
         .members
@@ -147,47 +127,36 @@ pub fn installable(preview: &UpstreamInstallPreview) -> Result<(), OneClickRefus
         })
 }
 
-/// One permission the members of a source ask for: a tool field's are one tool each.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AskedPermission {
     /// The capability field and its value as shown. Untrusted text.
     pub permission: Permission,
-    /// How many members ask for it.
     pub members: usize,
 }
 
-/// A member whose name a Library Resource of its kind already has.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemberClash {
     pub upstream_path: Option<UpstreamPath>,
     /// The name both want. Untrusted text.
     pub name: String,
     pub kind: ResourceKind,
-    /// What the person may answer, if anything.
     pub options: ClashOptions,
 }
 
-/// What a member whose name is taken lets the person answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClashOptions {
-    /// The Library's Resource holds the same content everywhere, so the member takes it over
-    /// without asking ([`MemberChoice::automatic`]): nothing of the person's is lost.
     TakesOver,
-    /// Keep yours, or Replace it with this one.
     KeepOrReplace,
     /// Only Keep yours, for the reason given: the Library's Resource cannot become this one.
     KeepYoursOnly(NotReplaceable),
 }
 
-/// What adding a source asks the person before installing.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct InstallQuestions {
-    /// Each distinct permission asked across the members, in the order first asked.
     pub permissions: Vec<AskedPermission>,
     /// How many members have a file whose permissions cannot be read: allowing delivers it as
     /// it is, declining keeps it from harnesses.
     pub unreadable_permissions: usize,
-    /// The members whose name is taken, in member order.
     pub clashes: Vec<MemberClash>,
 }
 
@@ -198,7 +167,6 @@ impl InstallQuestions {
         !self.permissions.is_empty() || self.unreadable_permissions > 0
     }
 
-    /// The clashes the person answers: those not taken over without asking.
     pub fn name_questions(&self) -> impl Iterator<Item = &MemberClash> {
         self.clashes
             .iter()
@@ -259,7 +227,6 @@ pub fn install_questions(preview: &UpstreamInstallPreview) -> InstallQuestions {
     questions
 }
 
-/// What the person may answer for `incoming`, whose name is taken.
 fn clash_options(incoming: &InstallPreview) -> ClashOptions {
     if matches!(
         MemberChoice::automatic(incoming),
@@ -274,8 +241,6 @@ fn clash_options(incoming: &InstallPreview) -> ClashOptions {
     }
 }
 
-/// `permission` as the person is asked about it: a tool field tool by tool, since one value
-/// often lists many (`allowed-tools: "Read, Grep"`) and members overlap; any other field whole.
 fn one_by_one(permission: &Permission) -> Vec<Permission> {
     if !permission.is_tool_field() || permission.entries.is_empty() {
         return vec![permission.clone()];
@@ -351,7 +316,6 @@ mod tests {
         }
     }
 
-    /// `preview` whose name the Library has: linkable with the same files, or replaceable.
     fn taken(mut preview: InstallPreview, same_files: bool) -> InstallPreview {
         preview.name_taken = true;
         preview.linkable = Some(test_id("resource-mine"));
@@ -417,8 +381,6 @@ mod tests {
         assert_eq!(allowed.review.check(&incoming), Ok(()));
     }
 
-    /// Keep yours skips a taken name; a free name answered still installs, and a taken name
-    /// left unanswered is skipped: nothing installs under another name.
     #[test]
     fn keep_yours_skips_only_a_taken_name() {
         let choices = InstallChoices {
@@ -488,7 +450,6 @@ mod tests {
         );
     }
 
-    /// Keeping yours of every member leaves nothing to add, said before anything is submitted.
     #[test]
     fn keeping_every_member_is_nothing_to_add() {
         let choices = InstallChoices {
@@ -528,9 +489,6 @@ mod tests {
         );
     }
 
-    /// A tool field's value is often one comma-separated string per member, and members overlap:
-    /// the questions name each tool once, with how many members ask for it, whatever the
-    /// shortened display value says.
     #[test]
     fn tool_values_are_asked_tool_by_tool() {
         let tools = |entries: &[&str]| {

@@ -60,8 +60,6 @@ fn permissions_ask(capabilities: Capabilities) -> Option<PermissionsAsk> {
     }
 }
 
-/// The files of a bundle whose approval matters, one per file, in file order: the entrypoint
-/// when it has capability fields, and capability files that hold them.
 #[must_use]
 pub fn approvable<'a>(
     kind: ResourceKind,
@@ -86,7 +84,6 @@ pub fn approvable<'a>(
         .collect()
 }
 
-/// The files of `resource`'s verified `bundle` whose approval matters, with current digests.
 #[must_use]
 pub fn approvable_files(resource: &Resource, bundle: &CanonicalBundle) -> Vec<InstallDecision> {
     let files = bundle.files().iter().filter_map(|file| {
@@ -107,11 +104,6 @@ pub fn approvable_files(resource: &Resource, bundle: &CanonicalBundle) -> Vec<In
 ///
 /// Unapproved capability fields are left out; executable files keep their bit. A Resource whose
 /// delivery depends on nothing is returned as it is.
-///
-/// # Errors
-///
-/// Returns [`HarnessError::PermissionsUnreadable`] when unapproved permissions cannot be read
-/// or left out: that file is not delivered as it is.
 pub fn delivery_bundle(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -316,7 +308,6 @@ mod tests {
         Ok(())
     }
 
-    /// A command reaches Claude Code as a skill, so its skill fields wait for approval too.
     #[test]
     fn a_commands_hooks_and_forked_agent_wait_for_approval() -> Result<()> {
         for (command, fields) in [
@@ -434,7 +425,6 @@ mod tests {
     }
 }
 
-/// The Harness specs' delivery rules: the [`DeliveryRules`] adapter.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeDeliveryRules;
 

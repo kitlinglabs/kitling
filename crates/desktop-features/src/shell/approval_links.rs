@@ -21,11 +21,9 @@ use domain::discover_link::DiscoverLink;
 use gpui::{App, Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 
-/// What the notice says when a link names nothing waiting.
 pub(crate) const NOTHING_WAITING: &str =
     "Nothing is waiting for you. This was already decided, or the link is out of date.";
 
-/// What the notice says when a link names a request already answered.
 pub(crate) const ALREADY_DECIDED: &str =
     "This was already decided. Version history shows what changed.";
 
@@ -33,23 +31,17 @@ pub(crate) const ALREADY_DECIDED: &str =
 pub(crate) const NOT_IN_DIRECTORY: &str =
     "Discover doesn't list this. The link may be out of date.";
 
-/// Keys the nothing-waiting notice, so opening several stale links shows it once.
 struct NothingWaitingNotice;
 
-/// Keys the not-in-directory notice, so opening several stale links shows it once.
 pub(crate) struct NotInDirectoryNotice;
 
-/// A link the app opens.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum AppLink {
     Approval(ApprovalLink),
     Discover(DiscoverLink),
-    /// A zip on this Mac, by its path.
     SharedSkill(std::path::PathBuf),
 }
 
-/// The zip a `file://` URL names, or `None` for any other URL. Only a local file URL (no host,
-/// or `localhost`) whose path ends in `.zip` counts; its path is percent-decoded.
 pub(crate) fn shared_skill_path(url: &str) -> Option<std::path::PathBuf> {
     let rest = url.strip_prefix("file://")?;
     let path = rest.strip_prefix("localhost").unwrap_or(rest);
@@ -83,7 +75,6 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// The links among `urls` the app opens; every other URL is logged and dropped.
 pub(crate) fn app_links(urls: Vec<String>) -> Vec<AppLink> {
     urls.into_iter()
         .filter_map(|url| {
@@ -103,8 +94,6 @@ pub(crate) fn app_links(urls: Vec<String>) -> Vec<AppLink> {
         .collect()
 }
 
-/// Opens each link among `urls`, the URLs the platform asked the app to open: the window comes
-/// forward and shows the place the link names.
 pub fn open_urls(urls: Vec<String>, cx: &mut App) {
     for link in app_links(urls) {
         match link {
@@ -118,8 +107,6 @@ pub fn open_urls(urls: Vec<String>, cx: &mut App) {
 }
 
 impl KitlingDesktop {
-    /// Reads where `link`'s decision is made in this window's Library, then shows it
-    /// ([`Self::show_approval_place`]).
     pub(crate) fn open_approval_link(
         &self,
         link: ApprovalLink,
@@ -153,7 +140,6 @@ impl KitlingDesktop {
         picks.update(cx, |picks, cx| picks.open_link(link, sources, cx));
     }
 
-    /// Opens a Discover link held while Setup showed, once it has ended.
     pub(crate) fn release_held_discover_link(
         &mut self,
         window: &mut Window,
@@ -167,7 +153,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Opens the Resource a link's answered request was about, saying it was decided.
     pub(crate) fn show_decided_approval(
         &mut self,
         resource_id: &domain::identifiers::ResourceId,
@@ -185,7 +170,6 @@ impl KitlingDesktop {
         );
     }
 
-    /// Shows where a link's decision is made, or a notice that nothing waits.
     pub(crate) fn show_approval_place(
         &mut self,
         place: &ApprovalPlace,
@@ -237,8 +221,6 @@ mod tests {
         );
     }
 
-    /// Approval and Discover links are opened; another scheme, another kitling:// link, or a
-    /// malformed one is dropped, and the rest of the batch still opens.
     #[test]
     fn only_approval_and_discover_links_are_opened() {
         let links = app_links(vec![

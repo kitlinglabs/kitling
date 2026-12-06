@@ -432,7 +432,6 @@ pub(crate) fn validate_existing_ancestors(root: &Path, path: &Path) -> Result<()
     Ok(())
 }
 
-/// Most links one Project folder may be reached through.
 const MAX_PROJECT_LINK_HOPS: usize = 8;
 
 /// The folder `folder` names below the Project root `project`, with every link on the way
@@ -542,9 +541,6 @@ pub(crate) fn resolve_install_folder(
     resolve_harness_folder(target.harness, Path::new(&target.root_path), folder)
 }
 
-/// `harness`'s folder `folder` of the Project at `project`, resolved by
-/// [`resolve_project_folder`]; refused when reached through a link into another Harness's own
-/// folder of the Project.
 pub(crate) fn resolve_harness_folder(
     harness: domain::harness::HarnessId,
     project: &Path,
@@ -598,8 +594,6 @@ pub(crate) fn project_folder_owner(
         }))
 }
 
-/// The folder below a Project root `harness` delivers `kind` into, when it delivers it into a
-/// folder of its own.
 pub(crate) fn project_kind_folder(
     harness: domain::harness::HarnessId,
     kind: domain::resource::ResourceKind,
@@ -619,7 +613,6 @@ pub(crate) fn project_kind_folder(
         .filter(|parent| !parent.as_os_str().is_empty())
 }
 
-/// The folders below a Project root `harness` delivers Skills, agents, and commands into.
 fn project_folders(harness: domain::harness::HarnessId) -> Vec<PathBuf> {
     [
         domain::resource::ResourceKind::Skill,
@@ -631,8 +624,6 @@ fn project_folders(harness: domain::harness::HarnessId) -> Vec<PathBuf> {
     .collect()
 }
 
-/// The path of a Project Target's artifact `artifact`, its folder resolved by
-/// [`resolve_install_folder`]; a user Target's is returned as it is.
 pub(crate) fn resolve_install_artifact(
     target: &domain::installation::HarnessTarget,
     artifact: &Path,
@@ -646,8 +637,6 @@ pub(crate) fn resolve_install_artifact(
     Ok(resolve_install_folder(target, folder)?.join(name))
 }
 
-/// Refuses a Project Target's artifact `artifact` unless it is reached from the Project root
-/// through no link at all: what a receipt or a linked alias records is the physical path.
 pub(crate) fn validate_unlinked_project_artifact(
     target: &domain::installation::HarnessTarget,
     artifact: &Path,
@@ -713,7 +702,6 @@ pub(crate) fn replace_file_atomically(
     replace_file_atomically_as(root, path, bytes, false, still_expected)
 }
 
-/// [`replace_file_atomically`], with the new file executable (mode `0755`) when `executable`.
 pub(crate) fn replace_file_atomically_as(
     root: &Path,
     path: &Path,
@@ -771,20 +759,14 @@ pub(crate) fn remove_confined_file(root: &Path, path: &Path) -> Result<()> {
     }
 }
 
-/// Why a bounded read of a small regular file failed.
 #[derive(Debug)]
 pub(crate) enum RecordReadError {
-    /// A link, a special file, or a folder.
     NotRegular,
-    /// Larger than the bound.
     TooLarge,
-    /// It could not be read, or changed while it was read: why.
     Unreadable(HarnessError),
 }
 
 impl RecordReadError {
-    /// The harness error for the record at `path`: a wrong shape or size is
-    /// [`HarnessError::TargetShape`]; a failed read keeps its cause.
     pub(crate) fn at(self, path: &Path) -> HarnessError {
         match self {
             Self::NotRegular | Self::TooLarge => HarnessError::TargetShape(path.to_path_buf()),

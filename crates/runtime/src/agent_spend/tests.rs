@@ -40,8 +40,6 @@ const BUDGET: AgentEvalBudget = AgentEvalBudget {
     },
 };
 
-/// Spend late on one local day counts against that day only: a minute past local midnight the
-/// whole budget is back, even though it is still the same day in UTC.
 #[test]
 fn remaining_today_refills_at_local_midnight() -> TestResult {
     let (_folder, runtime) = library()?;
@@ -117,7 +115,6 @@ fn remaining_today_refills_at_local_midnight() -> TestResult {
     Ok(())
 }
 
-/// Only an agent's run is counted against the agents' budget.
 #[test]
 fn spend_is_recorded_only_for_agents() -> TestResult {
     let (_folder, runtime) = library()?;
@@ -143,7 +140,6 @@ fn spend_is_recorded_only_for_agents() -> TestResult {
     Ok(())
 }
 
-/// A skill with no earlier trials is estimated at the documented fallback per trial.
 #[test]
 fn a_skill_without_earlier_runs_is_estimated_at_the_fallback() -> TestResult {
     use domain::eval_suite::{CaseId, TrialKind};
@@ -204,7 +200,6 @@ fn remaining_never_goes_below_zero() {
     );
 }
 
-/// Each way a run can fit or not fit the budget.
 #[test]
 fn the_budget_check_names_the_limit_a_run_goes_over() {
     let left = |tokens, usd_micros| SpendLeft { tokens, usd_micros };
@@ -235,8 +230,6 @@ fn the_budget_check_names_the_limit_a_run_goes_over() {
     }
 }
 
-/// A run over the budget waits for the user with an `eval_budget` entry that says what it needs
-/// and what is left.
 #[test]
 fn an_over_budget_run_waits_for_the_user() {
     let estimate = SpendEstimate::at_fallback(3);

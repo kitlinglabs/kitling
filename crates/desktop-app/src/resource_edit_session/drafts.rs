@@ -13,7 +13,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::ResourceEditSnapshot;
 
-/// Whether the latest local edit is safely stored as a recovery draft.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum DraftPersistence {
     #[default]
@@ -23,25 +22,19 @@ pub enum DraftPersistence {
     Error,
 }
 
-/// The draft request a busy Library could not take.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DraftOperation {
     Save,
     Clear,
 }
 
-/// Why the local draft is not in the state the editor expects. Presenters turn it into copy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DraftFailure {
-    /// The Library could not take the request.
     LibraryBusy(DraftOperation),
-    /// A newer draft generation is already stored.
     NewerDraftSaved,
-    /// A request or validation failure, already described for the person.
     Message(String),
 }
 
-/// One editor's local-draft state: what it shows and the failure behind an `Error`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DraftTracker {
     persistence: DraftPersistence,
@@ -59,7 +52,6 @@ impl DraftTracker {
         self.failure.as_ref()
     }
 
-    /// Records a non-failure state and forgets the previous failure.
     pub fn set(&mut self, persistence: DraftPersistence) {
         debug_assert_ne!(persistence, DraftPersistence::Error, "use `fail`");
         self.persistence = persistence;
@@ -71,8 +63,6 @@ impl DraftTracker {
         self.failure = Some(failure);
     }
 
-    /// Settles the write of draft `generation`. Only that exact generation being stored makes
-    /// the draft clean; an older or newer stored generation means another writer got there.
     pub fn complete_write(
         &mut self,
         result: Result<ResourceDraftWriteOutcome, String>,
@@ -88,7 +78,6 @@ impl DraftTracker {
         }
     }
 
-    /// Settles the removal of the draft.
     pub fn complete_cleanup(&mut self, result: Result<(), String>) {
         match result {
             Ok(()) => self.set(DraftPersistence::Clean),
@@ -108,11 +97,6 @@ pub fn draft_is_compatible(
     draft.resource_id() == resource_id && draft.base_revision_id() == Some(expected_head)
 }
 
-/// A fresh app-owned draft identity, distinct from agent proposal drafts.
-///
-/// # Errors
-///
-/// Returns the validation error of a malformed draft id.
 pub fn new_app_draft_id() -> Result<DraftId, domain::errors::ValidationError> {
     DraftId::try_new(format!(
         "{}{}",
@@ -121,11 +105,6 @@ pub fn new_app_draft_id() -> Result<DraftId, domain::errors::ValidationError> {
     ))
 }
 
-/// Builds the local recovery draft for one edit of a saved Resource.
-///
-/// # Errors
-///
-/// Returns the validation error of a draft field the snapshot cannot hold.
 pub fn build_resource_draft(
     draft_id: DraftId,
     resource_id: ResourceId,

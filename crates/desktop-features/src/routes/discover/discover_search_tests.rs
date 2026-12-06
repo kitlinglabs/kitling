@@ -20,8 +20,6 @@ fn catalogs<'a>(
     }
 }
 
-/// Under Most installs the numbers read in order: a card ranked by installs shows installs, so
-/// no count ever follows a card that only has stars.
 #[test]
 fn the_numbers_shown_follow_the_sort() {
     use crate::routes::discover::discover_presenters::{CardNumber, Stat};
@@ -50,7 +48,6 @@ fn the_numbers_shown_follow_the_sort() {
     );
 }
 
-/// A marketplace read this session whose plugins are named for release work.
 pub(crate) fn release_marketplace() -> Arc<Marketplace> {
     let catalog = r#"{"name": "acme-tools", "plugins": [
             {"name": "release-tools", "description": "Release notes and tags",
@@ -78,7 +75,6 @@ pub(crate) fn release_marketplace() -> Arc<Marketplace> {
     })
 }
 
-/// One repository the directory lists.
 pub(crate) fn repository(owner: &str, name: &str, description: &str) -> DirectoryEntry {
     DirectoryEntry {
         kind: EntryKind::Marketplace,
@@ -105,7 +101,6 @@ pub(crate) fn repository(owner: &str, name: &str, description: &str) -> Director
     }
 }
 
-/// `repositories` as the directory lists them, in order, before ranking.
 fn listed(repositories: Vec<DirectoryEntry>, catalogs: LocalCatalogs<'_>) -> Vec<DiscoverResult> {
     let directory: Vec<Arc<DirectoryEntry>> = repositories.into_iter().map(Arc::new).collect();
     let known = known_owners(catalogs.sources, catalogs.picks);
@@ -121,7 +116,6 @@ fn listed(repositories: Vec<DirectoryEntry>, catalogs: LocalCatalogs<'_>) -> Vec
     .collect()
 }
 
-/// One skill, in `path` of its repository.
 fn skill(owner: &str, repo: &str, path: &str) -> DirectoryEntry {
     DirectoryEntry {
         kind: EntryKind::Skill,
@@ -164,7 +158,6 @@ fn a_skill_is_added_only_by_its_own_folder_or_the_whole_repository() {
     }
 }
 
-/// A Library skill index of `(resource id, name, slug)`.
 pub(crate) fn library_skills(skills: &[(&str, &str, &str)]) -> Vec<engine::upstream::LibrarySkill> {
     skills
         .iter()
@@ -176,9 +169,6 @@ pub(crate) fn library_skills(skills: &[(&str, &str, &str)]) -> Vec<engine::upstr
         .collect()
 }
 
-/// A skill the Library has with no source it follows (adopted from an AI tool's folder) is
-/// found by name: a single skill or a pick of that name, by its slug or its name's, is in the
-/// Library; a repository of skills, or another name, is not.
 #[test]
 fn a_library_skill_without_a_source_is_found_by_name() {
     let id = |value: &str| ResourceId::try_new(value).unwrap_or_else(|error| panic!("{error}"));
@@ -224,8 +214,6 @@ fn a_library_skill_without_a_source_is_found_by_name() {
     assert_eq!(pick_in_library(&SourcesState::default(), &pick), None);
 }
 
-/// A whole-repository row isn't added by one skill of it, only by a source holding it all;
-/// its folder covers a skill inside it.
 #[test]
 fn a_repository_row_is_added_only_by_a_source_holding_all_of_it() {
     let url = "https://github.com/acme/skills";
@@ -247,8 +235,6 @@ fn a_repository_row_is_added_only_by_a_source_holding_all_of_it() {
     );
 }
 
-/// Popular lists by the chosen number, and a marketplace the person opened keeps its row,
-/// while a pick shows only as a pick.
 #[test]
 fn popular_lists_the_directory_in_the_sort_order() {
     let mut low = skill("globex", "skills", "skills/low");
@@ -273,7 +259,6 @@ fn popular_lists_the_directory_in_the_sort_order() {
     assert_eq!(names(&results), ["skills/high", "skills/low", "plugins"]);
 }
 
-/// A pick from the same repository hides only the entry for its own folder.
 #[test]
 fn only_the_picks_own_folder_leaves_the_directory() {
     let mut picks = (*catalog_with_pick()).clone();
@@ -298,8 +283,6 @@ fn only_the_picks_own_folder_leaves_the_directory() {
     assert_eq!(names(&results), ["skills/other"]);
 }
 
-/// A query finds directory repositories by their words, after every other local result,
-/// and one that does not match stays out.
 #[test]
 fn the_directory_is_searched_after_everything_else() {
     let picks = catalog_with_pick();
@@ -320,7 +303,6 @@ fn the_directory_is_searched_after_everything_else() {
     assert_eq!(names.last(), Some(&"release-kit"), "{names:?}");
 }
 
-/// The source `marketplace`'s plugin `plugin` installs as.
 fn plugin_source(marketplace: &Marketplace, plugin: &str) -> UpstreamSourceKind {
     plugin_kind(
         marketplace,
@@ -332,10 +314,6 @@ fn plugin_source(marketplace: &Marketplace, plugin: &str) -> UpstreamSourceKind 
     .unwrap_or_else(|| panic!("fetchable"))
 }
 
-/// Source members, a read marketplace, and its plugins rank together by text relevance over
-/// the fixture catalogs, after the matching picks: a name match first, then identifier,
-/// then description; a plugin the Library has is left out, and nothing matches an empty
-/// query.
 #[test]
 fn local_results_rank_by_text_relevance_over_fixture_catalogs() {
     let picks = catalog(&[
@@ -379,7 +357,6 @@ fn local_results_rank_by_text_relevance_over_fixture_catalogs() {
     assert!(local_results("nothing-like-this", catalogs).is_empty());
 }
 
-/// A source member's result shows what it says it does, and is found by those words.
 #[test]
 fn a_source_member_result_shows_its_description() {
     let mut member = status(None);
@@ -395,10 +372,6 @@ fn a_source_member_result_shows_its_description() {
     assert_eq!(names(&local_results("merged", catalogs)), ["changelog"]);
 }
 
-/// Matching Kitling picks always lead, ranked among themselves, even when another result
-/// matches better (a plugin named for the query against a pick that only describes it);
-/// everything else follows by relevance. A pick's row shows no source line (its marker
-/// does).
 #[test]
 fn matching_picks_always_lead() {
     let mut picks = (*catalog(&[
@@ -430,10 +403,6 @@ fn matching_picks_always_lead() {
     );
 }
 
-/// An owner spelled like one the user already follows, or a harness maker's, is flagged
-/// with the owner it imitates (confusables, `rn` for `m`, a maker's name with a suffix),
-/// and a repository named for a maker it is not from is flagged too; the user's own owner
-/// and unrelated owners are not.
 #[test]
 fn a_lookalike_owner_is_flagged() {
     let sources = [status(None)];
@@ -483,7 +452,6 @@ fn a_lookalike_owner_is_flagged() {
     assert_eq!(remote.flags, owner("anthropics"));
 }
 
-/// The runtime of a scratch Library with no harnesses.
 fn scratch_runtime(
     root: &std::path::Path,
     home: &std::path::Path,
@@ -498,8 +466,6 @@ fn scratch_runtime(
     .unwrap_or_else(|error| panic!("runtime: {error}"))
 }
 
-/// Installs `kind` from a one-skill fixture through the reviewed path (preview, then
-/// `InstallFromUpstream`), as the app does once the user confirms.
 fn install_fixture(
     runtime: &runtime::library::LibraryRuntime,
     kind: &UpstreamSourceKind,
@@ -559,10 +525,6 @@ fn install_fixture(
     );
 }
 
-/// Installing a result records the right source: a repository as a git source at its
-/// root (no branch or folder), a plugin as that marketplace plugin, each driven through a
-/// real install of a fixture into a scratch Library and read back from what storage
-/// recorded; a marketplace or member installs nothing of its own.
 #[test]
 fn installing_a_result_records_the_right_source() {
     let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
@@ -640,8 +602,6 @@ fn catalog_with_pick() -> Arc<Catalog> {
     catalog(&[("release-notes", "Release notes", CatalogCategory::Writing)])
 }
 
-/// A repository the page shows another way is found once: a marketplace read this session
-/// or followed shows as that marketplace, and a pick's repository as the pick.
 #[test]
 fn a_shown_marketplace_or_pick_is_not_repeated_from_the_directory() {
     let picks = catalog_with_pick();
@@ -656,9 +616,6 @@ fn a_shown_marketplace_or_pick_is_not_repeated_from_the_directory() {
     assert_eq!(names(&found), ["other"]);
 }
 
-/// A repository the Library already follows shows "Added" (a git source, a pick
-/// from it, a plugin whose files live there); a marketplace it follows one plugin from
-/// offers Open; anything else offers Install.
 #[test]
 fn a_followed_repository_shows_added_or_open() {
     let picks = catalog_with_pick();
@@ -701,10 +658,6 @@ fn a_followed_repository_shows_added_or_open() {
     assert_eq!(follows(&[remote], "acme", "other"), Follows::No);
 }
 
-/// A plugin whose catalog names the catalog's own repository by another spelling (the
-/// host's case, a trailing `.git`) lives in the marketplace's repository: Open, not
-/// "Added". A plugin source whose catalog moved it away follows neither repository, as
-/// in the marketplace's own list.
 #[test]
 fn a_followed_repository_compares_locations_and_skips_moved_plugins() {
     let catalog = r#"{"name": "acme-tools", "plugins": [

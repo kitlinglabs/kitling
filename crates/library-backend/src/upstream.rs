@@ -50,7 +50,6 @@ use storage::{
     library_store::{file_approvals::now_ms, upstream_sources::StoredUpstreamSource},
 };
 
-/// One member folder of a snapshot, read for install: its preview and the files behind it.
 struct MemberRead {
     upstream_path: Option<UpstreamPath>,
     preview: Result<(InstallPreview, FolderBundle), InstallRefusal>,
@@ -70,8 +69,6 @@ fn review_error(error: &InstallReviewError, source: &str) -> SqliteLibraryBacken
     })
 }
 
-/// The name a member is known by when its frontmatter names nothing: its folder, or for a
-/// source path itself, the last segment of that path or of the repository.
 fn member_folder_name(kind: &UpstreamSourceKind, path: Option<&UpstreamPath>) -> String {
     let leaf = |value: &str| {
         value
@@ -102,7 +99,6 @@ fn member_folder_name(kind: &UpstreamSourceKind, path: Option<&UpstreamPath>) ->
     )
 }
 
-/// The previews of `reads`, as a review is checked against them.
 fn previews<'a>(reads: impl Iterator<Item = &'a MemberRead>) -> Vec<UpstreamMemberPreview> {
     reads
         .map(|read| UpstreamMemberPreview {
@@ -116,8 +112,6 @@ fn previews<'a>(reads: impl Iterator<Item = &'a MemberRead>) -> Vec<UpstreamMemb
         .collect()
 }
 
-/// The outcome of an install or resolve that committed `resources`; `replaced`, the Resources
-/// an install's Replace took over.
 fn committed(
     source_id: UpstreamSourceId,
     resources: &[domain::resource::Resource],
@@ -135,9 +129,6 @@ fn committed(
     })
 }
 
-/// The files of the member at `path` of a snapshot of `kind`, relative to the member: a
-/// plugin's member as its layout reads it (a plugin of one root skill without the plugin's own
-/// components), any other member folder as it is.
 fn member_files(
     kind: &UpstreamSourceKind,
     snapshot: &UpstreamSnapshot,
@@ -151,13 +142,12 @@ fn member_files(
 }
 
 impl SqliteLibraryBackend {
-    /// The kind of the member Resource `resource_id`.
     fn stored_member_kind(
         &self,
         resource_id: &ResourceId,
     ) -> Result<ResourceKind, SqliteLibraryBackendError> {
-        self.with_index_store(|store| store.resource_with_files(resource_id.as_str()))?
-            .map(|(resource, _)| resource.kind)
+        self.with_projection_index_store(|store| store.resource_metadata(resource_id.as_str()))?
+            .map(|resource| resource.kind)
             .ok_or_else(|| {
                 SqliteLibraryBackendError::Index(LibraryError::NotFound(format!(
                     "resource {resource_id} was not found"
@@ -165,7 +155,6 @@ impl SqliteLibraryBackend {
             })
     }
 
-    /// The stored source `source_id`.
     fn stored_source(
         &self,
         source_id: &UpstreamSourceId,
@@ -178,8 +167,6 @@ impl SqliteLibraryBackend {
             })
     }
 
-    /// Reads the member `path` of `snapshot` for install, with its preview against `library`
-    /// ([`Self::preview_library`]): a skill folder, or a plugin's agent or command file.
     fn read_member(
         &self,
         library: &LibrarySnapshot,
@@ -217,8 +204,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// The members a snapshot of `kind` holds, with their kinds: every skill folder of a git
-    /// source or pick; a plugin's skills, agents, and commands (`harnesses::marketplace`).
     fn member_kinds(
         kind: &UpstreamSourceKind,
         snapshot: &UpstreamSnapshot,
@@ -238,9 +223,6 @@ impl SqliteLibraryBackend {
             .collect())
     }
 
-    /// The kind of the stored member at `path` in `snapshot`: as the snapshot lists it, else
-    /// the kind of the Library Resource it is (`stored`), so a member the snapshot no longer
-    /// lists is still read as what it is.
     fn member_kind(
         kinds: &[(Option<UpstreamPath>, ResourceKind)],
         path: Option<&UpstreamPath>,
@@ -252,8 +234,6 @@ impl SqliteLibraryBackend {
             .map_or(stored, |(_, kind)| *kind)
     }
 
-    /// The members among `folders` of a source of `kind` that this Library published itself
-    /// ("Yours"), each with the Resource that published it.
     fn yours(
         &self,
         kind: &UpstreamSourceKind,
@@ -273,8 +253,6 @@ impl SqliteLibraryBackend {
             .collect())
     }
 
-    /// Reads every member of a snapshot for install, leaving out the Library's own published
-    /// skills, which are returned instead.
     fn read_members(
         &self,
         kind: &UpstreamSourceKind,
@@ -315,8 +293,6 @@ impl SqliteLibraryBackend {
         Ok((reads, yours))
     }
 
-    /// What installing `snapshot` as a new source of `kind` would do, into the trusted Project
-    /// `project_id` or user scope.
     pub(super) fn upstream_install_preview(
         &self,
         kind: &UpstreamSourceKind,
@@ -339,7 +315,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Answers one upstream read.
     pub(super) fn upstream_answer(
         &self,
         query: &UpstreamQuery,
@@ -455,8 +430,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// The three-way plan of every member against `snapshot` read as `kind`: the stored kind,
-    /// or one it may relocate to, as the resolve reads it.
     pub(super) fn plan_upstream_update(
         &self,
         source_id: &UpstreamSourceId,
@@ -473,8 +446,6 @@ impl SqliteLibraryBackend {
         self.plan_members(&stored, kind, snapshot)
     }
 
-    /// The plan of every member of `stored` against `snapshot` read as `kind` (another folder
-    /// for Change source folder), with what each side holds that a reviewer must look at.
     fn plan_members(
         &self,
         stored: &StoredUpstreamSource,
@@ -617,8 +588,6 @@ impl SqliteLibraryBackend {
             .collect()
     }
 
-    /// What the Library copy of `resource` and the `incoming` files hold that a reviewer must
-    /// look at, both judged as the Library Resource.
     fn review_sides(
         &self,
         resource: &domain::resource::Resource,
@@ -670,22 +639,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Before an install whose members Replace Resources with harness copies: those copies
-    /// leave their folders, since a Resource that follows a source has one baseline in charge
-    /// (the source's), and a copy left behind would be found and adopted again as another
-    /// Resource. A copy holding files the Library has no revision of (the person edited it in
-    /// their harness folder) is first recorded as the Resource's newest revision, so nothing of
-    /// it is lost; each copy, then one the Library can give back, is removed through a reviewed
-    /// availability removal, as Move into Kitling removes one. Delivery brings the replaced
-    /// Resource back to every harness once it installs.
-    ///
-    /// Nothing runs unless the review would install as it is and every copy of every replaced
-    /// Resource can leave ([`Self::copies_can_leave`]), so a copy that would refuse the install
-    /// refuses it before any other copy has left. Each removal is its own commit, so should one
-    /// still fail, the copies already removed are put back; the returned copies are put back
-    /// by the caller if the install itself then does not go through
-    /// ([`put_back_retired_copies`]), so no Resource is left without both its copies and the
-    /// new files.
     pub(super) fn retire_replaced_copies(
         &mut self,
         library: &engine::ids::LibraryId,
@@ -833,9 +786,6 @@ impl SqliteLibraryBackend {
         }))
     }
 
-    /// Whether every harness copy of `resource_id` holds the Resource as it is now: its own
-    /// files, or what Kitling renders from them for that copy's harness (an older version does
-    /// not count). A copy that is already gone holds nothing to lose.
     pub(super) fn copies_hold_the_resource(
         &self,
         resource_id: &ResourceId,
@@ -853,8 +803,6 @@ impl SqliteLibraryBackend {
         }))
     }
 
-    /// Whether `reviewed` installs `snapshot` of `kind` as it is: the checks the install itself
-    /// makes, read without writing anything.
     fn would_install(
         &self,
         kind: &UpstreamSourceKind,
@@ -877,10 +825,6 @@ impl SqliteLibraryBackend {
         Ok(!members.is_empty() && reviewed.check_members(&previews(members.iter())).is_ok())
     }
 
-    /// Records each harness copy of `resource_id` that holds files the Library has no revision
-    /// of as the Resource's newest revision, adopted from that copy. Only a skill's copy, a
-    /// folder read like any skill folder, is recorded ([`Self::copies_can_leave`] refuses any
-    /// other edited copy first).
     fn record_edited_copies(
         &self,
         resource_id: &ResourceId,
@@ -918,7 +862,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Installs a reviewed snapshot as a new source.
     pub(super) fn install_from_upstream(
         &self,
         kind: &UpstreamSourceKind,
@@ -1023,8 +966,6 @@ impl SqliteLibraryBackend {
         committed(source_id, &resources, replaced)
     }
 
-    /// Adds new members of a source at its own pin, as the user reviewed them: each becomes a
-    /// new Resource that follows the source.
     pub(super) fn add_upstream_members(
         &self,
         source_id: &UpstreamSourceId,
@@ -1116,7 +1057,6 @@ impl SqliteLibraryBackend {
         committed(source_id.clone(), &resources, Vec::new())
     }
 
-    /// Resolves a reviewed update of a whole source.
     pub(super) fn resolve_upstream(
         &self,
         source_id: &UpstreamSourceId,
@@ -1219,7 +1159,6 @@ impl SqliteLibraryBackend {
         committed(source_id.clone(), &resources, Vec::new())
     }
 
-    /// Removes an upstream source; its Resources stay, without updates.
     pub(super) fn remove_upstream_source(
         &self,
         source_id: &UpstreamSourceId,
@@ -1232,8 +1171,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// The trusted Project `project_id`'s Targets that would receive any of `resource_ids`, as
-    /// an install into it lists them.
     fn project_targets(
         &self,
         project_id: &str,
@@ -1258,7 +1195,6 @@ impl SqliteLibraryBackend {
         }))
     }
 
-    /// Pauses or resumes one Resource's updates from its source.
     pub(super) fn set_upstream_updates(
         &self,
         resource_id: &ResourceId,
@@ -1270,7 +1206,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Takes the update one Resource did not take: its source's files at the pin.
     pub(super) fn use_source_version(
         &self,
         resource_id: &ResourceId,
@@ -1283,7 +1218,6 @@ impl SqliteLibraryBackend {
         committed(source_id, resource.as_slice(), Vec::new())
     }
 
-    /// Stops one Resource following its source.
     pub(super) fn stop_upstream_updates(
         &self,
         resource_id: &ResourceId,
@@ -1295,7 +1229,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// The folder of a skill's harness copy: the copy's path, or the folder of its `SKILL.md`.
 pub(super) fn skill_folder(path: &std::path::Path) -> Option<&std::path::Path> {
     if path.is_dir() {
         Some(path)
@@ -1325,15 +1258,11 @@ fn copy_changed(
 /// should the install not go through.
 #[derive(Debug)]
 pub(super) struct RetiredCopy {
-    /// Every file of the copy at its own path, with its bytes and permissions.
     files: Vec<(std::path::PathBuf, Vec<u8>, std::fs::Permissions)>,
-    /// Kitling's receipts for the copy, when Kitling also delivered it, which left with it.
     receipts: Vec<domain::installation::InstallationReceipt>,
 }
 
 impl RetiredCopy {
-    /// Reads the copy at `path`: a skill's whole folder, or any other kind's one file. A link
-    /// or anything else that is not a plain file is refused, since it could not be put back.
     fn read(kind: ResourceKind, path: &std::path::Path) -> std::io::Result<Self> {
         let root = if kind == ResourceKind::Skill {
             skill_folder(path).unwrap_or(path)

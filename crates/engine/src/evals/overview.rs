@@ -1,5 +1,5 @@
 //! The Evals page's read model: one card per listed skill, built from storage's rows and each
-//! skill's head (docs/evals-plan.md, Desktop).
+//! skill's head.
 //!
 //! The desktop reads the rows (each skill's newest trial per (delivered files, harness, case,
 //! trial number), and its newest run), the head Revisions and their baselines; everything
@@ -44,70 +44,48 @@ use crate::eval_summary::{
 use crate::eval_trial::TryStep;
 use crate::upstream::PauseReason;
 
-/// The Evals page's data.
 #[derive(Clone, Debug, Default)]
 pub struct EvalOverview {
     pub skills: Vec<EvalSkillCard>,
-    /// The skills with no eval and no runs, by name: what an eval can be added to.
     pub untested: Vec<UntestedSkill>,
-    /// How often the Library saw each skill loaded before the overview was read; a skill
-    /// with no load in the last 30 days is left out.
     pub loads: BTreeMap<ResourceId, RecentLoads>,
-    /// Every skill's measured trials: what each card's next run is estimated from.
     pub trial_stats: TrialStats,
-    /// What a next run runs on: what each card's reuse and staleness were decided against.
     pub context: RunContext,
 }
 
-/// What a finished run took: from its start to its end, and the tokens its trials used.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunTook {
     pub duration_ms: u64,
     pub tokens: u64,
 }
 
-/// The newest run of a skill's head: how far it got, and what it is missing once it stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LatestRunState {
     pub run_id: EvalRunId,
-    /// `Running`, or `Cancelled`/`Interrupted` for a run that stopped ("Stopped at 7 of 13").
     pub status: EvalRunStatus,
-    /// Trials it recorded.
     pub finished: u32,
-    /// Trials it planned at its start (the first pass).
     pub planned: u32,
     /// The planned trials it never recorded, in plan order: what Finish run runs. Empty
     /// unless it stopped.
     pub missing: Vec<EvalCell>,
-    /// Its head's trigger trials so far ("Triggers 5 of 6 so far").
     pub triggers: CaseCounts,
-    /// Its head's task trials so far ("Task 1 of 1 so far").
     pub tasks: CaseCounts,
 }
 
-/// How many times the Library saw a Resource loaded (`resource_activity_events`) in the 7 and
-/// the 30 days up to a moment: the picker's "Used 41 times this week".
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RecentLoads {
-    /// Loads in the last 7 days.
     pub week: u32,
-    /// Loads in the last 30 days, the week's included.
     pub month: u32,
 }
 
-/// A skill with no `evals/` cases and no runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UntestedSkill {
     pub resource_id: ResourceId,
     pub name: String,
-    /// The head Revision and its version number, which an added eval builds on.
     pub head: Option<(RevisionId, u32)>,
-    /// The head's Quality checks, in [`crate::eval_scoring::QualityCheck::ALL`] order; empty
-    /// when the head wasn't read or isn't a skill.
     pub quality: Vec<QualityResult>,
 }
 
-/// One failing test on one harness: the first try that didn't pass.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalFailure {
     pub case_id: CaseId,
@@ -116,19 +94,14 @@ pub struct EvalFailure {
     pub outcome: TrialOutcome,
 }
 
-/// Which harness ran, as the inspector names it ("Claude Code 2.1.330 · haiku").
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalRanOn {
     pub harness: HarnessId,
     pub version: String,
-    /// The model the trials ran on.
     pub model: String,
-    /// The effort the trials were asked to run at; `None` for the harness's or model's default.
     pub effort: Option<EvalEffort>,
 }
 
-/// A result on one harness that ran on another harness version or model than a run would now:
-/// "Ran on Claude Code 2.1.329, now 2.1.331."
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StaleResult {
     pub harness: HarnessId,
@@ -136,60 +109,39 @@ pub struct StaleResult {
     pub now: RunOn,
 }
 
-/// One skill on the Evals page.
 #[derive(Clone, Debug)]
 pub struct EvalSkillCard {
     pub resource_id: ResourceId,
     pub name: String,
     pub head: Option<(RevisionId, u32)>,
-    /// The baseline: the version before, or the one the person chose with Compare with.
     pub previous: Option<(RevisionId, u32)>,
-    /// Every listed version, newest first, for Compare with.
     pub versions: Vec<(RevisionId, u32)>,
-    /// The person's checks.
     pub checks: EvalChecks,
-    /// Why a waiting update from the skill's source waits, when one does.
     pub update_waiting: Option<PauseReason>,
-    /// Whether any run tested the head.
     pub head_tested: bool,
-    /// The tests the baseline passed every time: what an on-save check runs.
     pub baseline_regression_cases: Vec<CaseId>,
-    /// The tests the head passed every time: what a before-update check runs.
     pub head_regression_cases: Vec<CaseId>,
-    /// Each failing test's tries, beside the baseline's, for the try viewer.
     pub tries: Vec<TryComparison>,
     /// Results committed to the skill's repository (`evals/results/*.json`), never blended
     /// with this Mac's.
     pub repository: Vec<RepositoryResult>,
-    /// The head Revision's cases, as a run plans them.
     pub cases: Vec<CaseShape>,
     /// Each of the head Revision's cases with its prompt, in case order, so the page names a
     /// case by what it asks rather than by its id.
     pub prompts: Vec<(CaseId, String)>,
-    /// The models the head's eval names per harness (`evals/config.toml`).
     pub models: ModelPins,
     /// Why the suite can't be read, when it can't.
     pub suite_error: Option<SuiteError>,
-    /// Whether the skill came from a source; see [`EvalSkill::from_source`].
     pub from_source: bool,
     pub summary: EvalSummary,
     pub quality: Vec<QualityResult>,
-    /// (version, score) oldest first, for the sparkline and the chart.
     pub history: Vec<(u32, u32)>,
     pub ran_on: Vec<EvalRanOn>,
-    /// What the baseline's results ran on, on each harness the head ran: "not compared with
-    /// sonnet runs" when its model differs.
     pub previous_ran_on: Vec<EvalRanOn>,
-    /// When the latest run of the head finished.
     pub ran_at_ms: Option<i64>,
-    /// The first failure per (harness, test), in that order.
     pub failures: Vec<EvalFailure>,
-    /// The agent that started the run that last tested the head (`agent:<name>`), with the
-    /// tokens that run spent; `None` when the user started it or nothing tested the head.
     pub started_by_agent: Option<(String, u64)>,
-    /// What the latest run of the head took.
     pub took: Option<RunTook>,
-    /// The newest run of the head, whatever its status; `None` when none tested it.
     pub latest_run: Option<LatestRunState>,
     /// The waiting update's trials that never finished in the skill's newest run, when that
     /// run was its before-update check ("Update waits: 3 trials timed out.").
@@ -198,27 +150,16 @@ pub struct EvalSkillCard {
     /// newest run, when that run was its before-update check ("1 case v5 passed every time now
     /// fails.").
     pub update_check_failing: Option<u32>,
-    /// What the head delivers (its files without `evals/`), when its files were read.
     pub delivered: Option<DeliveredDigest>,
-    /// What the baseline (`previous`) delivers, when known. The same as `delivered`: there is
-    /// nothing to compare, and a run tests the head alone.
     pub previous_delivered: Option<DeliveredDigest>,
-    /// What each installed harness a run offers would run on for this eval.
     pub run_on: BTreeMap<HarnessId, RunOn>,
-    /// The stored trials a next run reuses ([`crate::eval_reuse::cells_to_run`]).
     pub reusable: Reusable,
-    /// The head's results on a harness version or model other than a run's now.
     pub stale: Vec<StaleResult>,
-    /// The head's cases that failed in its latest result, in case order.
     pub failed_cases: Vec<CaseId>,
-    /// The head's cases that are new or changed since the baseline's, in case order; empty
-    /// when the baseline's cases weren't read.
     pub changed_cases: Vec<CaseId>,
 }
 
 impl EvalSkillCard {
-    /// Whether the head delivers the same files as its baseline (an eval-only save): nothing
-    /// to compare, so a run tests the head alone.
     #[must_use]
     pub fn delivers_as_baseline(&self) -> bool {
         self.delivered.is_some() && self.delivered == self.previous_delivered
@@ -256,7 +197,6 @@ impl EvalSkillCard {
     }
 }
 
-/// One try as the try viewer shows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TryView {
     pub trial_no: u32,
@@ -264,21 +204,16 @@ pub struct TryView {
     pub steps: Vec<TryStep>,
 }
 
-/// A failing test's tries in the current version and in the baseline, side by side.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TryComparison {
     pub case_id: CaseId,
     pub harness: HarnessId,
-    /// The test's prompt, when the suite could be read.
     pub prompt: Option<String>,
-    /// What the test passes on, in words ("Passes when the skill loads."), when the suite
-    /// could be read.
     pub criterion: Option<String>,
     pub current: Vec<TryView>,
     pub baseline: Vec<TryView>,
 }
 
-/// One committed result, as the inspector names it ("v5 tested in the repository: 92").
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryResult {
     pub version: u32,
@@ -286,40 +221,28 @@ pub struct RepositoryResult {
     pub harness_version: String,
     pub model: String,
     pub score: Option<u32>,
-    /// The file it was read from, relative to the skill.
     pub path: String,
     pub ran_at: String,
 }
 
-/// What the desktop read from a skill's head Revision (or its baseline's).
 #[derive(Clone, Debug, Default)]
 pub struct LoadedHead {
-    /// `None` when the head has no `evals/` cases.
     pub suite: Option<EvalSuite>,
     /// Why the head's `evals/` cases can't be read, when they can't; the facts still are.
     pub suite_error: Option<SuiteError>,
-    /// `None` when the head isn't a skill.
     pub facts: Option<RevisionFacts>,
-    /// The results committed in its files, each with the file it came from.
     pub committed: Vec<(String, EvalResultV1)>,
-    /// What it delivers to a harness: its files without `evals/`.
     pub delivered: Option<DeliveredDigest>,
 }
 
-/// Why a skill's head couldn't be read for the overview: a plain sentence to show, and the
-/// reader's own text for a Details disclosure.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SuiteError {
-    /// A plain sentence, ending in a period, that says what is wrong.
     pub message: String,
-    /// The reader's raw error text.
     pub detail: String,
 }
 
-/// A skill's head as read for the overview, or why it couldn't be.
 pub type LoadedSkill = Result<LoadedHead, SuiteError>;
 
-/// The first try that didn't pass, per (harness, test), in that order.
 #[must_use]
 pub fn first_failures<'a>(
     trials: impl IntoIterator<Item = (HarnessId, &'a CaseId, &'a TrialOutcome)>,
@@ -434,9 +357,6 @@ pub fn build_overview(
     }
 }
 
-/// The newest of a skill's `arms` to test `head` (or, when known, what it delivers): its run
-/// is the one the inspector describes (who started it, what it took), with the tokens every
-/// arm of that run still listed spent.
 fn newest_head_arm<'a>(
     arms: &[&'a LatestEvalArm],
     head: &RevisionId,
@@ -523,13 +443,10 @@ fn latest_run_state(
     })
 }
 
-/// How `candidate` did in one run against the run's other version.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunComparison {
     pub verdict: ChangeVerdict,
-    /// The other version the run tested.
     pub baseline: RevisionId,
-    /// The other version's score out of 100, then the candidate's, when both were graded.
     pub scores: Option<(u32, u32)>,
 }
 
@@ -538,6 +455,7 @@ pub struct RunComparison {
 /// Per harness, the candidate's cases are compared with the baseline's under each arm's own
 /// key. `None` when the run tested no other version, or no harness could be compared. Quality
 /// is left out, so a tradeoff is decided from the cases' cost alone.
+#[cfg(test)]
 #[must_use]
 pub fn run_verdict(
     run: &crate::eval_records::EvalRunRecord,
@@ -546,7 +464,6 @@ pub fn run_verdict(
     run_comparison(run, candidate).map(|compared| compared.verdict)
 }
 
-/// [`run_verdict`] with the version it compared against and both scores.
 #[must_use]
 pub fn run_comparison(
     run: &crate::eval_records::EvalRunRecord,
@@ -589,14 +506,10 @@ pub fn run_comparison(
     })
 }
 
-/// One (delivered files, harness)'s newest trials, cell by cell: the newest recorded arm,
-/// which keys them, with when its run finished, and the newest trial of each case and trial
-/// number recorded under that key.
 #[derive(Clone)]
 struct Recorded<'a> {
     newest: &'a EvalArmRecord,
     finished_at_ms: i64,
-    /// By case, then trial number.
     trials: Vec<&'a EvalTrialRecord>,
 }
 
@@ -642,9 +555,6 @@ impl<'a> Recorded<'a> {
         });
     }
 
-    /// Only the trials of the cases as they are now (`digests`; every trial when the suite
-    /// isn't known): a trial of an edited or removed case measured something else. `None` when
-    /// none is left.
     fn current(&self, digests: Option<&BTreeMap<CaseId, CaseDigest>>) -> Option<Self> {
         let Some(digests) = digests else {
             return Some(self.clone());
@@ -661,7 +571,6 @@ impl<'a> Recorded<'a> {
         })
     }
 
-    /// Counts per case, infrastructure failures kept apart.
     fn case_counts(&self) -> BTreeMap<CaseId, CaseCounts> {
         let mut counts: BTreeMap<CaseId, CaseCounts> = BTreeMap::new();
         for trial in &self.trials {
@@ -678,8 +587,6 @@ impl<'a> Recorded<'a> {
     }
 }
 
-/// One skill's newest trials per (delivered files, harness), cell by cell, and what each
-/// tested Revision delivered.
 #[derive(Default)]
 struct LatestArms<'a> {
     by_content: BTreeMap<DeliveredDigest, BTreeMap<HarnessId, Recorded<'a>>>,
@@ -687,7 +594,6 @@ struct LatestArms<'a> {
 }
 
 impl<'a> LatestArms<'a> {
-    /// Adds `latest`'s trials: the newest per cell win.
     fn add(&mut self, latest: &'a LatestEvalArm) {
         if let Arm::Revision(revision) = &latest.arm.arm {
             self.delivered
@@ -705,8 +611,6 @@ impl<'a> LatestArms<'a> {
         }
     }
 
-    /// What `revision` delivers: `known` (read from its files) when given, else what its own
-    /// arms recorded.
     fn delivered_by(
         &self,
         revision: &RevisionId,
@@ -715,7 +619,6 @@ impl<'a> LatestArms<'a> {
         known.or_else(|| self.delivered.get(revision)).cloned()
     }
 
-    /// The newest trials per harness of whatever delivered `delivered`.
     fn content(
         &self,
         delivered: Option<&DeliveredDigest>,
@@ -728,7 +631,6 @@ fn counts(arm: &EvalArmRecord) -> ArmCounts {
     arm_counts(&arm.trials)
 }
 
-/// The counts of `trials`, with whether the skill loaded in each.
 fn arm_counts<'t>(trials: impl IntoIterator<Item = &'t EvalTrialRecord>) -> ArmCounts {
     let mut counts = ArmCounts::default();
     for trial in trials {
@@ -751,7 +653,6 @@ fn key(arm: &EvalArmRecord) -> ComparisonKey {
     }
 }
 
-/// The head's latest runs, read harness by harness.
 #[derive(Default)]
 struct HeadRuns {
     runs: Vec<HarnessRun>,
@@ -763,10 +664,6 @@ struct HeadRuns {
     stale: Vec<StaleResult>,
 }
 
-/// The head's newest trials on each harness (what it delivers: `head`) against the
-/// baseline's (`baseline`; `None` when it delivers the same files or isn't known) and the run
-/// without the skill, only of the cases as they are now (`digests`). A harness whose results
-/// ran on another version or model than a run would now (`run_on`) is stale.
 fn head_runs(
     latest: &LatestArms<'_>,
     head: Option<&DeliveredDigest>,
@@ -849,7 +746,6 @@ fn head_runs(
     read
 }
 
-/// The baseline: an earlier version the person chose, else the one before the head.
 fn baseline_version(
     skill: &EvalSkill,
     versions: &[(RevisionId, u32)],
@@ -870,9 +766,6 @@ fn baseline_version(
         })
 }
 
-/// Each tested version's score, oldest first; the head's point is the summary's own score, so
-/// the chart and the number agree. A version reads the results of whatever delivered what it
-/// delivers (`delivered`).
 fn history(
     skill: &EvalSkill,
     latest: &LatestArms<'_>,
@@ -904,7 +797,6 @@ fn history(
     history
 }
 
-/// The measure each case of `trials` counts toward, by the kind each was recorded as.
 fn trial_measures<'t>(trials: impl IntoIterator<Item = &'t EvalTrialRecord>) -> CaseMeasures {
     trials
         .into_iter()
@@ -912,8 +804,6 @@ fn trial_measures<'t>(trials: impl IntoIterator<Item = &'t EvalTrialRecord>) -> 
         .collect()
 }
 
-/// The tests the latest results of what delivered `delivered` passed every time, on any
-/// harness, sorted.
 fn passed_every_time(latest: &LatestArms<'_>, delivered: Option<&DeliveredDigest>) -> Vec<CaseId> {
     let cases: BTreeSet<CaseId> = latest
         .content(delivered)
@@ -1106,8 +996,6 @@ fn card(
     }
 }
 
-/// The committed results that name one of the skill's listed versions, each case under its
-/// measure in `measures`.
 fn repository_results(
     committed: &[(String, EvalResultV1)],
     versions: &[(RevisionId, u32)],
@@ -1166,8 +1054,6 @@ pub fn case_criterion(case: &domain::eval_suite::EvalCase) -> String {
     line
 }
 
-/// The tries of every test that failed at least once in `arm`, in test order, with the
-/// baseline's.
 fn try_comparisons(
     arm: &Recorded<'_>,
     baseline: Option<&Recorded<'_>>,
@@ -1235,7 +1121,6 @@ mod tests {
         }
     }
 
-    /// What `arm` delivers in these tests: each Revision its own files, named by its id.
     fn delivered(arm: &Arm) -> domain::eval_suite::DeliveredDigest {
         match arm {
             Arm::Revision(revision) => {
@@ -1312,7 +1197,6 @@ mod tests {
         }
     }
 
-    /// A skill with `versions` revisions, newest first, numbered down to 1.
     fn skill(name: &str, versions: &[RevisionId]) -> EvalSkill {
         let count = u32::try_from(versions.len()).unwrap_or_else(|error| panic!("{error}"));
         EvalSkill {
@@ -1334,7 +1218,6 @@ mod tests {
         }
     }
 
-    /// Every arm of `runs`, as storage would list them were each the newest.
     fn arms_of(runs: &[EvalRunRecord]) -> Vec<LatestEvalArm> {
         runs.iter()
             .flat_map(|run| {
@@ -1367,8 +1250,6 @@ mod tests {
         .remove(0)
     }
 
-    /// Six task cases, the fewest a measure's test can call better or worse, each run
-    /// `trials` times passing or not.
     fn six(trials: usize, passed: bool) -> Vec<(&'static str, bool)> {
         ["a", "b", "c", "d", "e", "f"]
             .into_iter()
@@ -1376,8 +1257,6 @@ mod tests {
             .collect()
     }
 
-    /// An attempt's verdict is its cases against the run's other version; a run that tested
-    /// no other version has none.
     #[test]
     fn a_run_verdict_compares_the_candidate_with_the_other_version() {
         let (published, attempt) = (revision('a'), revision('b'));
@@ -1407,8 +1286,6 @@ mod tests {
         assert_eq!(run_verdict(&one, &attempt), Some(ChangeVerdict::TooClose));
     }
 
-    /// A run's comparison names the version the candidate was compared with and both scores,
-    /// the other version's first.
     #[test]
     fn a_run_comparison_names_the_other_version_and_both_scores() {
         let (published, attempt) = (revision('a'), revision('b'));
@@ -1433,8 +1310,6 @@ mod tests {
         assert_eq!(run_comparison(&alone, &attempt), None);
     }
 
-    /// The card names the agent that started the run that tested the head, with what that run
-    /// spent; the user's own runs name no one.
     #[test]
     fn a_card_names_the_agent_that_ran_the_head_and_its_spend() {
         let (old, new) = (revision('a'), revision('b'));
@@ -1822,8 +1697,6 @@ mod tests {
         );
     }
 
-    /// A skill with no eval carries its head's Quality checks, for the picker's suggestions;
-    /// one whose head wasn't read carries none.
     #[test]
     fn an_untested_skill_carries_its_heads_quality() {
         let quality = vec![QualityResult {

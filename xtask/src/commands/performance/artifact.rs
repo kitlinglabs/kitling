@@ -65,7 +65,6 @@ pub struct AppMilestone {
     pub name: String,
     pub phase: String,
     pub elapsed_ns: u64,
-    /// The app's resident memory, on its `resident_memory` sample.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resident_bytes: Option<u64>,
 }
@@ -83,8 +82,6 @@ pub enum EventName {
     ProcessLaunch,
     NativeRecordStarted,
     NativeRecordCompleted,
-    /// The runner stopped the app xctrace launched: completed on SIGTERM, timed out when it
-    /// needed SIGKILL, unavailable when it had already exited.
     NativeAppTerminated,
     NativeSignpostExtractionUnavailable,
 }
@@ -136,7 +133,6 @@ pub struct PerformanceArtifact {
     pub error_category: Option<String>,
 }
 
-/// A run's artifact before any stage has run.
 pub(super) fn new_artifact(
     options: &RunOptions,
     validation: &FixtureValidation,
@@ -163,7 +159,6 @@ pub(super) fn new_artifact(
     })
 }
 
-/// Headless scenarios measure xtask itself; native-startup replaces this with the app's digest.
 fn current_executable_digest() -> Result<String> {
     match env::current_exe() {
         Ok(path) if path.is_file() => digest_file(&path),
@@ -172,7 +167,6 @@ fn current_executable_digest() -> Result<String> {
 }
 
 impl PerformanceArtifact {
-    /// Appends the next diagnostic event of this run.
     pub(super) fn push_event(
         &mut self,
         name: EventName,

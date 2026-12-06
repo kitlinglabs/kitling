@@ -11,17 +11,12 @@ pub mod service;
 
 use service::{SignOutError, SignOutReport};
 
-/// The account projection returned by the hosted API.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AccountSnapshot {
-    /// Stable hosted account identity.
     pub id: String,
-    /// Normalized account email.
     pub email: String,
-    /// Customer-facing display name.
     #[serde(rename = "displayName")]
     pub display_name: String,
-    /// Optional HTTPS avatar URL.
     pub image: Option<String>,
 }
 
@@ -34,13 +29,11 @@ pub struct AccountSnapshot {
 pub struct SecretString(String);
 
 impl SecretString {
-    /// Returns the raw secret for handing to a credential store or request header.
     #[must_use]
     pub fn expose_secret(&self) -> &str {
         &self.0
     }
 
-    /// Returns whether the secret is empty.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -65,36 +58,25 @@ impl std::fmt::Debug for SecretString {
     }
 }
 
-/// OAuth tokens from the desktop sign-in. `Debug` redacts both tokens.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OAuthTokens {
-    /// Opaque bearer for `userinfo`, valid for about an hour.
     pub access_token: SecretString,
-    /// Spent on first use: each refresh returns a new pair, and replaying an old refresh token
-    /// revokes every token issued from it.
     pub refresh_token: SecretString,
-    /// When the access token expires, in seconds since the Unix epoch by this Mac's clock.
     pub expires_at: u64,
 }
 
-/// Which OAuth token a revocation names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OAuthTokenKind {
     Access,
     Refresh,
 }
 
-/// The hosted credential kept in the platform credential store.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Credential {
-    /// A session token, checked with `get-session`: a guest's from anonymous
-    /// sign-in, or a sign-in saved by a build from before OAuth.
     Session(SecretString),
-    /// Tokens from the OAuth desktop sign-in.
     OAuth(OAuthTokens),
 }
 
-/// The stored form of [`Credential::OAuth`]. `kind` keeps it apart from a bare session token.
 #[derive(Deserialize, Serialize)]
 struct StoredOAuth {
     kind: String,
@@ -106,8 +88,6 @@ struct StoredOAuth {
 const STORED_OAUTH_KIND: &str = "oauth";
 
 impl Credential {
-    /// The value written to the credential store. A session token is stored as the bare string
-    /// earlier builds wrote, so their stored values keep loading; OAuth tokens as a JSON object.
     #[must_use]
     pub fn to_stored(&self) -> String {
         match self {
@@ -125,10 +105,6 @@ impl Credential {
 
     /// Reads a stored value. Session tokens never start with `{`, so anything else is a bare
     /// session token, as every build before OAuth stored.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CredentialStoreError::Invalid`] for an empty value or a malformed object.
     pub fn from_stored(stored: &str) -> Result<Self, CredentialStoreError> {
         if stored.is_empty() {
             return Err(CredentialStoreError::Invalid);
@@ -154,7 +130,6 @@ impl Credential {
     }
 }
 
-/// Seconds since the Unix epoch by this Mac's clock.
 #[must_use]
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -162,12 +137,9 @@ pub fn unix_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// Who a hosted credential belongs to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostedIdentity {
-    /// Bounded identity projection. A guest's email is empty: the service's is a placeholder.
     pub snapshot: AccountSnapshot,
-    /// Whether the hosted identity is still an anonymous guest.
     pub is_anonymous: bool,
 }
 
@@ -175,62 +147,43 @@ pub struct HostedIdentity {
 /// [`CredentialStore`] and must not be placed into an [`AccountSession`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthenticatedAccount {
-    /// Bounded identity projection.
     pub snapshot: AccountSnapshot,
-    /// The bearer credential. Its `Debug` output is redacted.
     pub credential: Credential,
-    /// Whether the hosted identity is still an anonymous guest.
     pub is_anonymous: bool,
 }
 
-/// Public failures from the hosted account adapter.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum AccountClientError {
-    /// The network request could not be completed.
     #[error("The account service could not be reached.")]
     Transport,
-    /// The hosted session is no longer accepted.
     #[error("Your hosted session has expired.")]
     Unauthorized,
-    /// The sign-in was cancelled, here or in the browser, before it finished.
     #[error("Sign-in was cancelled.")]
     AuthCanceled,
-    /// The browser did not return to Kitling before the sign-in's deadline.
     #[error("Sign-in timed out. Try again.")]
     AuthTimedOut,
-    /// The browser returned an error, or a code the service would not exchange.
     #[error("Sign-in didn't finish. Try again.")]
     AuthFailed,
-    /// The desktop could not open the system browser or start waiting for sign-in.
     #[error("The browser could not be opened for account authentication.")]
     BrowserUnavailable,
-    /// The service returned an unexpected response shape.
     #[error("The account service returned an invalid response.")]
     InvalidResponse,
-    /// The service is temporarily unavailable.
     #[error("The account service is temporarily unavailable.")]
     ServiceUnavailable,
-    /// The configured account service URL is not HTTPS (or loopback HTTP for development).
     #[error("The account service URL is not a secure HTTPS address.")]
     InsecureServiceUrl,
 }
 
-/// Failures from the platform credential store.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum CredentialStoreError {
-    /// The user cancelled credential-store access.
     #[error("Credential-store access was cancelled.")]
     Canceled,
-    /// The application is not allowed to access the credential.
     #[error("Kitling was denied access to the stored account credential.")]
     AccessDenied,
-    /// The credential store is locked and requires user interaction.
     #[error("Unlock the credential store to continue.")]
     Locked,
-    /// Credential-store access failed for another reason.
     #[error("The platform credential store is unavailable.")]
     Unavailable,
-    /// A stored value was not valid UTF-8 or had an invalid shape.
     #[error("The stored account credential is invalid.")]
     Invalid,
 }
@@ -246,12 +199,10 @@ pub type CancelWaker = std::sync::Arc<dyn Fn() + Send + Sync>;
 #[derive(Default)]
 struct BrowserAuthCancelState {
     cancelled: std::sync::atomic::AtomicBool,
-    /// The waker of the wait in progress, if any.
     wake: std::sync::Mutex<Option<CancelWaker>>,
 }
 
 impl BrowserAuthCancel {
-    /// Raises the flag and wakes a wait in progress.
     pub fn cancel(&self) {
         self.0
             .cancelled
@@ -282,114 +233,48 @@ impl BrowserAuthCancel {
     }
 }
 
-/// Platform-independent bearer credential storage.
 pub trait CredentialStore: Send + Sync {
-    /// Loads the opaque bearer credential, if one exists.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CredentialStoreError`] when the platform store cannot be read.
     fn load(&self) -> Result<Option<String>, CredentialStoreError>;
 
-    /// Stores or replaces the opaque bearer credential.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CredentialStoreError`] when the platform store cannot be written.
     fn save(&self, token: &str) -> Result<(), CredentialStoreError>;
 
-    /// Removes the credential. The local Library remains untouched.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CredentialStoreError`] when the platform store cannot be cleared.
     fn clear(&self) -> Result<(), CredentialStoreError>;
 }
 
-/// Hosted account HTTP adapter.
 pub trait AccountClient: Send + Sync {
-    /// Creates an anonymous hosted guest session.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AccountClientError`] when the hosted service cannot create the guest session.
     fn sign_in_anonymous(&self) -> Result<AuthenticatedAccount, AccountClientError>;
 
-    /// Checks a session token with `get-session`, returning the account and any
-    /// rotated session token.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AccountClientError`] when the request or response is not usable.
     fn current(&self, token: &str) -> Result<AuthenticatedAccount, AccountClientError>;
 
-    /// Ends a session.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AccountClientError`] when the hosted service rejects the request.
     fn sign_out(&self, token: &str) -> Result<(), AccountClientError>;
 
-    /// Trades a refresh token for a new pair. The refresh token is spent whatever the answer.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AccountClientError::Unauthorized`] when the refresh token is no longer
-    /// accepted, or another account error when the service could not be used.
     fn refresh(&self, refresh_token: &SecretString) -> Result<OAuthTokens, AccountClientError>;
 
-    /// Reads who an OAuth access token belongs to.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AccountClientError::Unauthorized`] when the access token is missing, revoked,
-    /// or expired, or another account error when the service could not be used.
     fn userinfo(&self, access_token: &SecretString) -> Result<HostedIdentity, AccountClientError>;
 
-    /// Revokes an OAuth token.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AccountClientError`] when the hosted service rejects the request.
     fn revoke(&self, token: &SecretString, kind: OAuthTokenKind) -> Result<(), AccountClientError>;
 }
 
-/// Safe UI state for the hosted account session: a view of the session's phase.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AccountSessionState {
-    /// The local Library is available, but no hosted session is currently available.
     LocalOnlyGuest,
-    /// A request is in flight for the current generation.
     Loading,
-    /// The local workspace has a reusable anonymous hosted identity.
     AnonymousGuest(AccountSnapshot),
-    /// The account is authenticated.
     SignedIn(AccountSnapshot),
-    /// Local credential deletion is in progress. The identity is retained until it commits.
     SigningOut(AccountSnapshot),
-    /// Local credential deletion failed, so the authenticated identity remains active.
     SignOutFailed {
-        /// The identity whose local credential is still present.
         account: AccountSnapshot,
-        /// The bounded reason local sign-out could not commit.
         error: SignOutError,
     },
 }
 
-/// Monotonic request identity used to ignore stale responses.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct AccountRequestId(u64);
 
-/// Where the session rests with no request in flight. The three local-only phases look alike
-/// (`LocalOnlyGuest`) but admit different things: only `Unrestored` restores, and only `Expired`
-/// asks the person to sign in again.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Settled {
-    /// Nothing has been restored in this process yet.
     Unrestored,
-    /// No hosted session: none stored, the service unavailable, or signed out.
     LocalOnly,
-    /// The stored hosted credential was rejected. It is kept, and the person is asked to sign in.
     Expired,
     AnonymousGuest(AccountSnapshot),
     SignedIn(AccountSnapshot),
@@ -399,8 +284,6 @@ enum Settled {
     },
 }
 
-/// The session's phase: settled, or the one request in flight. A load carries the phase it
-/// returns to when it is abandoned, so a failed or cancelled sign-in keeps the identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum AccountPhase {
     Settled(Settled),
@@ -431,7 +314,6 @@ impl Default for AccountSession {
 }
 
 impl AccountSession {
-    /// Returns the current safe UI state.
     #[must_use]
     pub fn state(&self) -> AccountSessionState {
         match &self.phase {
@@ -457,19 +339,16 @@ impl AccountSession {
         }
     }
 
-    /// Whether a request is in flight; no other account operation is admitted until it ends.
     #[must_use]
     pub const fn request_active(&self) -> bool {
         !matches!(self.phase, AccountPhase::Settled(_))
     }
 
-    /// Whether the stored hosted credential was rejected and nothing has replaced it yet.
     #[must_use]
     pub const fn session_expired(&self) -> bool {
         matches!(self.phase, AccountPhase::Settled(Settled::Expired))
     }
 
-    /// Settles the session as expired, as a restore whose stored credential was rejected does.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn expire_for_test(&mut self) {
         self.phase = AccountPhase::Settled(Settled::Expired);
@@ -480,8 +359,6 @@ impl AccountSession {
         AccountRequestId(self.next_request)
     }
 
-    /// Starts restoring the stored session, once per process and only before anything else
-    /// settled the session.
     pub fn begin_restore(&mut self) -> Option<AccountRequestId> {
         if self.phase != AccountPhase::Settled(Settled::Unrestored) {
             return None;
@@ -489,7 +366,6 @@ impl AccountSession {
         Some(self.begin_load())
     }
 
-    /// Starts a sign-in from any settled phase, which it returns to if abandoned.
     pub fn begin_sign_in(&mut self) -> Option<AccountRequestId> {
         if self.request_active() {
             return None;
@@ -529,7 +405,6 @@ impl AccountSession {
         true
     }
 
-    /// Completes a restore with no hosted session; `expired` when the stored one was rejected.
     pub fn finish_local_only(&mut self, request: AccountRequestId, expired: bool) -> bool {
         if !self.is_loading(request) {
             return false;
@@ -542,7 +417,6 @@ impl AccountSession {
         true
     }
 
-    /// Ends a load that failed or was cancelled: the session returns to where it started.
     pub fn abandon_load(&mut self, request: AccountRequestId) -> bool {
         if !self.is_loading(request) {
             return false;
@@ -598,16 +472,12 @@ impl AccountSession {
     }
 }
 
-/// Whether the browser's sign-in page starts on signing in or on creating an account.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BrowserAuthMode {
-    /// Authenticate an existing account.
     SignIn,
-    /// Create an account through the hosted browser UI.
     SignUp,
 }
 
-/// In-memory account ports shared by the account, session, and Settings tests.
 #[cfg(any(test, feature = "test-support"))]
 pub mod fakes {
     #[cfg(test)]
@@ -639,7 +509,6 @@ pub mod fakes {
         }
     }
 
-    /// An account holding a session token.
     #[must_use]
     pub fn account(token: &str, is_anonymous: bool) -> AuthenticatedAccount {
         AuthenticatedAccount {
@@ -650,7 +519,6 @@ pub mod fakes {
     }
 
     #[cfg(test)]
-    /// OAuth tokens whose access token expires `expires_at` seconds after the Unix epoch.
     pub(crate) fn oauth(access: &str, refresh: &str, expires_at: u64) -> OAuthTokens {
         OAuthTokens {
             access_token: access.into(),
@@ -660,7 +528,6 @@ pub mod fakes {
     }
 
     #[cfg(test)]
-    /// An access token good for another hour.
     pub(crate) fn fresh_oauth(access: &str, refresh: &str) -> OAuthTokens {
         oauth(access, refresh, super::unix_now() + 3600)
     }
@@ -696,7 +563,6 @@ pub mod fakes {
             lock(&self.saved_tokens).len()
         }
 
-        /// The stored credential, decoded.
         pub fn credential(&self) -> Option<Credential> {
             lock(&self.token)
                 .clone()
@@ -730,21 +596,14 @@ pub mod fakes {
     #[cfg(test)]
     pub(crate) struct FakeClient {
         pub(crate) anonymous: Result<AuthenticatedAccount, AccountClientError>,
-        /// Answers stored-session checks.
         pub(crate) current: Result<AuthenticatedAccount, AccountClientError>,
         pub(crate) sign_out: Result<(), AccountClientError>,
         pub(crate) signed_out_tokens: Mutex<Vec<String>>,
-        /// Anonymous sign-ins and stored-session checks served.
         pub(crate) restores: AtomicUsize,
-        /// Answers every refresh.
         pub(crate) refresh: Result<OAuthTokens, AccountClientError>,
-        /// How long each refresh takes, so concurrent callers overlap.
         pub(crate) refresh_delay: Duration,
-        /// Answers `userinfo` calls in order; once empty, every call succeeds as a person.
         pub(crate) userinfo: Mutex<VecDeque<Result<HostedIdentity, AccountClientError>>>,
         pub(crate) revoke: Result<(), AccountClientError>,
-        /// Every OAuth call, in order: `refresh <token>`, `userinfo <token>`,
-        /// `revoke <kind> <token>`.
         pub(crate) oauth_calls: Mutex<Vec<String>>,
     }
 

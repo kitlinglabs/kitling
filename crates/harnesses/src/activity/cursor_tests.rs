@@ -4,9 +4,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
-/// A top-level Cursor agent transcript: `<project>/agent-transcripts/<id>/<id>.jsonl`.
 const SESSION: &str = "Users-me-project/agent-transcripts/1afe4642/1afe4642.jsonl";
-/// A subagent's transcript of the same session.
 const SUBAGENT: &str = "Users-me-project/agent-transcripts/1afe4642/subagents/0b2c.jsonl";
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> HarnessError + '_ {
@@ -72,7 +70,6 @@ fn tool_use(name: &str, input: &Value) -> Value {
     })
 }
 
-/// The date Cursor transcripts are dated by: the file's creation time, else its modification.
 fn file_date_ms(path: &Path) -> Result<i64> {
     let metadata = fs::metadata(path).map_err(io(path))?;
     let time = metadata

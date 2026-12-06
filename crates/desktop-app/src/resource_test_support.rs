@@ -7,11 +7,6 @@ use domain::resource::{
 };
 use engine::read_models::ResourceDetail;
 
-/// A valid Agent Skill `id` at head `revision` whose `SKILL.md` entrypoint holds `content`.
-///
-/// # Panics
-///
-/// Panics when a fixture identifier is invalid.
 #[must_use]
 pub fn test_resource_detail(id: &str, revision: &str, content: &str) -> ResourceDetail {
     let digest = format!("bundle-{revision}");

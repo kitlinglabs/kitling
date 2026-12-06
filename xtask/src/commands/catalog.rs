@@ -84,7 +84,6 @@ pub fn run(command: Command) -> Result<()> {
     }
 }
 
-/// The `upstreamDigest` of the files under `path` in a pick's tarball.
 fn archive_digest(archive: impl std::io::Read, path: Option<&str>) -> Result<String> {
     let path = path
         .map(UpstreamPath::parse)
@@ -98,8 +97,6 @@ fn archive_digest(archive: impl std::io::Read, path: Option<&str>) -> Result<Str
         .to_owned())
 }
 
-/// Reads a private key seed from `path`, refusing one inside the repository at `root` or one
-/// that anyone but its owner can read.
 fn read_key(path: &Path, root: &Path) -> Result<Vec<u8>> {
     let resolved = path
         .canonicalize()

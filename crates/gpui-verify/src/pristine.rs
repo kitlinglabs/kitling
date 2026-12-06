@@ -7,17 +7,11 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The folder, inside the sandbox, holding each frame's data copy and the `HOME` snapshot.
 const FRAMES_DIRECTORY: &str = "frames";
-/// The `HOME` snapshot's folder inside [`FRAMES_DIRECTORY`].
 const HOME_SNAPSHOT: &str = "home-snapshot";
 
 /// Copies `from` into `to` (created if missing), recursively. Symbolic links are copied as
 /// links, never followed, so a copy never reads outside `from`.
-///
-/// # Errors
-///
-/// Fails when a file or folder cannot be read or written.
 pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
@@ -50,11 +44,6 @@ fn copy_link(link: &Path, _target: &Path) -> io::Result<()> {
     ))
 }
 
-/// Empties `dir` (keeping the folder itself), then copies `from` into it.
-///
-/// # Errors
-///
-/// Fails when an entry cannot be removed, read, or written.
 pub fn replace_contents(dir: &Path, from: &Path) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
@@ -67,7 +56,6 @@ pub fn replace_contents(dir: &Path, from: &Path) -> io::Result<()> {
     copy_tree(from, dir)
 }
 
-/// The sandbox's pristine state: the data template and the `HOME` snapshot.
 #[derive(Debug)]
 pub struct Pristine {
     library: PathBuf,
@@ -78,10 +66,6 @@ pub struct Pristine {
 impl Pristine {
     /// Snapshots `home` under `root` (the sandbox) before any frame runs. `library` is the
     /// data template, never opened itself.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the snapshot cannot be written.
     pub fn capture(root: &Path, home: &Path, library: &Path) -> io::Result<Self> {
         let frames = root.join(FRAMES_DIRECTORY);
         if frames.exists() {
@@ -98,10 +82,6 @@ impl Pristine {
     /// Prepares the frame named `name` (one path component, unique within the run): puts `HOME` back as it was before the first frame, and returns a
     /// fresh copy of the data template for this frame alone. Call [`Self::finish`] once the
     /// frame's window is closed.
-    ///
-    /// # Errors
-    ///
-    /// Fails when `HOME` cannot be restored or the data cannot be copied.
     pub fn begin(&self, name: &str) -> io::Result<PathBuf> {
         replace_contents(&self.home, &self.frames.join(HOME_SNAPSHOT))?;
         let library = self.frames.join(name).join("library");
@@ -110,10 +90,6 @@ impl Pristine {
     }
 
     /// Removes the data copy of the frame named `name`, so a long run never fills the disk.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the copy cannot be removed.
     pub fn finish(&self, name: &str) -> io::Result<()> {
         let frame = self.frames.join(name);
         if frame.exists() {
@@ -138,8 +114,6 @@ mod tests {
         std::fs::read_to_string(path).ok()
     }
 
-    /// What a frame writes into its data copy or `HOME` is gone when the next frame begins: the
-    /// next frame gets an untouched data copy and `HOME` as it was before the first frame.
     #[test]
     fn each_frame_starts_from_the_pristine_library_and_home() {
         let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
@@ -180,8 +154,6 @@ mod tests {
         assert!(!first.exists(), "a finished frame's copy is removed");
     }
 
-    /// A frame's data copy is named by the frame, not by how many frames ran before it, so a
-    /// screen that shows the Library's location looks the same however the run is selected.
     #[test]
     fn a_frame_copy_is_named_by_its_frame() {
         let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));

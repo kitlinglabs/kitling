@@ -462,7 +462,6 @@ fn resource_search_index(c: &mut Criterion) {
     group.finish();
 }
 
-/// One native-adoption batch through the coordinator, from a fresh library each iteration.
 fn adoption_batch(c: &mut Criterion) {
     const RESOURCE_COUNT: usize = 129;
     let mut group = c.benchmark_group("adoption_batch/cold_library");
@@ -532,10 +531,6 @@ fn adoption_batch(c: &mut Criterion) {
     group.finish();
 }
 
-/// A Library of [`SOURCE_REMOVAL_LIBRARY`] adopted skills, the first [`SOURCE_REMOVAL_MEMBERS`]
-/// of which also sit in two more harness folders (three native copies each, as a plugin's
-/// members delivered to every harness do), with each member's id. Built below disposable
-/// folders; the returned `TempDir`s keep them alive.
 const SOURCE_REMOVAL_LIBRARY: usize = 250;
 const SOURCE_REMOVAL_MEMBERS: usize = 68;
 
@@ -602,7 +597,6 @@ fn source_removal_fixture() -> (
     (library, home, coordinator, members)
 }
 
-/// The deletion plan of `resource_id` at its current version.
 fn deletion_plan(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resource_id: &domain::identifiers::ResourceId,
@@ -634,9 +628,6 @@ fn deletion_plan(
     plan
 }
 
-/// Remove › Delete N everywhere on a source of [`SOURCE_REMOVAL_MEMBERS`] members in a Library of
-/// [`SOURCE_REMOVAL_LIBRARY`]: each member's plan, then the deletes, one mutation per member
-/// (`one_by_one`) or one run for all (`one_run`, what the Delete sheet submits).
 fn source_removal(c: &mut Criterion) {
     let mut group = c.benchmark_group(format!(
         "source_removal/members_{SOURCE_REMOVAL_MEMBERS}/library_{SOURCE_REMOVAL_LIBRARY}"
@@ -712,11 +703,6 @@ fn source_removal(c: &mut Criterion) {
     group.finish();
 }
 
-/// A Library of [`TURN_OFF_LIBRARY`] Skills, each delivered to one harness, the first
-/// [`TURN_OFF_RESOURCES`] of which are delivered to every harness with its own Skills folder
-/// (the person's Library holds ~4 copies of each Skill it turns off). Built once below `base`
-/// as `template/`; each iteration clones it to `work/` (the paths the Library records), since
-/// the deliveries' own device flushes make building it take far longer than turning it off.
 const TURN_OFF_LIBRARY: usize = 200;
 const TURN_OFF_RESOURCES: usize = 20;
 
@@ -824,8 +810,6 @@ impl TurnOffTemplate {
         }
     }
 
-    /// A fresh clone of the template at `work/`, its files verified once (as an open Library's
-    /// are) so the Turn off measures removals, not the clone's first verification.
     fn fixture(&self) -> LibraryCoordinator<SqliteLibraryBackend> {
         let work = self.base.path().join("work");
         if work.exists() {
@@ -860,8 +844,6 @@ impl TurnOffTemplate {
     }
 }
 
-/// Turn off of [`TURN_OFF_RESOURCES`] Skills in a Library of [`TURN_OFF_LIBRARY`]: one write
-/// that records them off and removes every copy Kitling wrote of each.
 fn turn_off(c: &mut Criterion) {
     let template = TurnOffTemplate::build();
     let mut group = c.benchmark_group(format!(

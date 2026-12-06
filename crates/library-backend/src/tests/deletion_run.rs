@@ -7,8 +7,6 @@ use engine::insights::deletion::ResourceDeletionPlan;
 use engine::mutations::{DeletedResource, DeletionSkip, SkippedDeletion, StoppedDeletion};
 use std::path::{Path, PathBuf};
 
-/// A Library folder, its harness home, its coordinator, and each adopted Resource with its
-/// native folder, by name.
 type AdoptedSkills = (
     tempfile::TempDir,
     tempfile::TempDir,
@@ -16,14 +14,12 @@ type AdoptedSkills = (
     Vec<(domain::resource::Resource, PathBuf)>,
 );
 
-/// How a run ended: what went, what it skipped, and where it stopped.
 type RunOutcome = (
     Vec<DeletedResource>,
     Vec<SkippedDeletion>,
     Option<StoppedDeletion>,
 );
 
-/// A Library adopted from `count` skills in Cursor's folder.
 fn adopted_skills(count: usize) -> Result<AdoptedSkills, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
@@ -62,7 +58,6 @@ fn adopted_skills(count: usize) -> Result<AdoptedSkills, Box<dyn Error>> {
     Ok((library, home, coordinator, resources))
 }
 
-/// Each Resource's deletion plan at its current version.
 fn plans_of(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resources: &[(domain::resource::Resource, PathBuf)],
@@ -86,7 +81,6 @@ fn plans_of(
         .collect()
 }
 
-/// Runs `plans` as one Delete run on a backend `arm` prepares (a failure point, a hook).
 fn run_deletion(
     library: &Path,
     home: &Path,
@@ -106,7 +100,6 @@ fn run_deletion(
     })?)
 }
 
-/// A run that completed: what went, what it skipped, and where it stopped.
 fn completed_run(
     result: Result<CommandResult, Box<dyn Error>>,
 ) -> Result<RunOutcome, Box<dyn Error>> {
@@ -137,7 +130,6 @@ fn crash_run(
     assert!(crashed.is_err(), "the run did not crash: {crashed:?}");
 }
 
-/// The `delete-resource` operations the ledger holds.
 fn deletion_records(
     library: &Path,
 ) -> Result<Vec<storage::library_store::OperationRecord>, Box<dyn Error>> {
@@ -148,8 +140,6 @@ fn deletion_records(
         .collect())
 }
 
-/// Each deletion's state and what recovery inspection recommends for it, read by a backend
-/// opened afresh (as after a restart), by Resource.
 fn recovery_by_resource(
     library: &Path,
     home: &Path,
@@ -210,7 +200,6 @@ fn change_in_quarantine(backend: &SqliteLibraryBackend, folder: PathBuf) {
     });
 }
 
-/// The Resources still in the Library, by id.
 fn library_resources(library: &Path) -> Result<std::collections::BTreeSet<String>, Box<dyn Error>> {
     Ok(load_test_snapshot(library)?
         .resources
@@ -219,8 +208,6 @@ fn library_resources(library: &Path) -> Result<std::collections::BTreeSet<String
         .collect())
 }
 
-/// A deletion run deletes every Resource with its native copy, and each one is recorded as its
-/// own completed deletion, as a lone Delete records it.
 #[test]
 fn a_deletion_run_deletes_each_resource_as_its_own_operation() -> Result<(), Box<dyn Error>> {
     let (library, home, coordinator, resources) = adopted_skills(3)?;
@@ -256,8 +243,6 @@ fn a_deletion_run_deletes_each_resource_as_its_own_operation() -> Result<(), Box
     Ok(())
 }
 
-/// A Resource that changed after its plan was read is skipped, left exactly as it was with its
-/// deletion recorded failed, and the run deletes the others.
 #[test]
 fn a_deletion_run_skips_a_resource_that_changed_after_its_plan() -> Result<(), Box<dyn Error>> {
     let (library, home, coordinator, resources) = adopted_skills(3)?;
@@ -401,7 +386,6 @@ fn an_io_failure_stops_the_run_and_leaves_later_resources_untouched() -> Result<
     Ok(())
 }
 
-/// A run that skips every Resource deletes nothing and fails as one deletion would.
 #[test]
 fn a_deletion_run_that_deletes_nothing_fails_as_one_deletion() -> Result<(), Box<dyn Error>> {
     let (library, home, coordinator, resources) = adopted_skills(2)?;

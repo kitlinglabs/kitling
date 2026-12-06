@@ -20,7 +20,6 @@ use crate::shell::source_notifications::SHOW_UPDATE_ACTION;
 use crate::test_harness::{TempLibrary, open_library, settle_library};
 use desktop_app::navigation::Route;
 
-/// A window's content; its `Root` draws the toasts over it.
 struct Blank;
 
 impl Render for Blank {
@@ -29,7 +28,6 @@ impl Render for Blank {
     }
 }
 
-/// A window under a `Root`, so toasts draw, with the undeliverable handler installed.
 fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx.update(crate::verify::mount::init);
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -40,7 +38,6 @@ fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx
 }
 
-/// Every `A` dispatched from now on.
 fn dispatched<A: gpui::Action + Clone>(cx: &mut VisualTestContext) -> Rc<RefCell<Vec<A>>> {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&seen);
@@ -115,7 +112,6 @@ fn a_deliverable_notification_is_only_posted(cx: &mut TestAppContext) {
     assert_eq!(toast_count(cx), 0);
 }
 
-/// No app identity is the test platform's undeliverable case (a build outside an app bundle).
 #[gpui::test]
 fn an_undeliverable_update_shows_a_toast_whose_show_opens_its_skill(cx: &mut TestAppContext) {
     let source = UpstreamSourceId::try_new("source-1").unwrap_or_else(|error| panic!("{error}"));
@@ -135,7 +131,6 @@ fn an_undeliverable_update_shows_a_toast_whose_show_opens_its_skill(cx: &mut Tes
     assert_eq!(toast_count(cx), 0, "Show closes the toast");
 }
 
-/// The attention notification a Library raises when 1 item comes to need a fix after launch.
 fn attention_notification() -> SystemNotification {
     let status = |attention_count| {
         let mut status = LibraryStatusReadModel::empty(engine::ids::LibraryId::from_u128(1));
@@ -148,7 +143,6 @@ fn attention_notification() -> SystemNotification {
         .unwrap_or_else(|| panic!("a rise into attention raises a notification"))
 }
 
-/// The real shell on Settings, with the undeliverable handler installed.
 fn shell_on_settings(
     cx: &mut TestAppContext,
 ) -> (
@@ -161,7 +155,6 @@ fn shell_on_settings(
     (library, view, cx)
 }
 
-/// [`shell_on_settings`] over `library`.
 fn shell_on_settings_of<'a>(
     cx: &'a mut TestAppContext,
     library: &TempLibrary,
@@ -175,8 +168,6 @@ fn shell_on_settings_of<'a>(
     (view, cx)
 }
 
-/// The toast's Open reaches the shell's own handler (no global listener stands in for it) and
-/// shows Resources. The toast is announced as an alert.
 #[gpui::test]
 fn an_undeliverable_status_notification_shows_a_toast_whose_open_shows_resources(
     cx: &mut TestAppContext,
@@ -201,8 +192,6 @@ fn an_undeliverable_status_notification_shows_a_toast_whose_open_shows_resources
     assert_eq!(toast_count(cx), 0, "Open closes the toast");
 }
 
-/// A status notification raised while Setup shows waits, as the window's other notices do,
-/// and shows once Setup ends.
 #[gpui::test]
 fn a_status_notification_waits_while_setup_shows(cx: &mut TestAppContext) {
     let (_library, view, cx) = shell_on_settings(cx);

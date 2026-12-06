@@ -29,7 +29,6 @@ impl Default for ContentFormat {
 }
 
 impl ContentFormat {
-    /// Infers the supported text syntax from a filename extension.
     #[must_use]
     pub fn from_path(path: &str) -> Self {
         match Path::new(path)
@@ -44,7 +43,6 @@ impl ContentFormat {
         }
     }
 
-    /// Returns the MIME type used by local text storage and export boundaries.
     #[must_use]
     pub const fn media_type(self) -> &'static str {
         match self {
@@ -55,7 +53,6 @@ impl ContentFormat {
     }
 }
 
-/// A bounded summary of one document in a Context Collection.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextDocumentSummary {
@@ -66,7 +63,6 @@ pub struct ContextDocumentSummary {
     pub description: String,
     pub content_format: ContentFormat,
     pub digest: String,
-    /// Approximate tokens the body adds when the Context is loaded.
     pub token_count: u64,
     pub updated_at: String,
 }
@@ -93,7 +89,6 @@ pub struct ContextFile {
     pub recorded_at: String,
 }
 
-/// [`ContextFile`] as serialized, checked by [`ContextFile::try_new`] on the way in.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ContextFileFields {
@@ -121,12 +116,6 @@ impl TryFrom<ContextFileFields> for ContextFile {
 }
 
 impl ContextFile {
-    /// Builds and validates a file reference.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the path is not a canonical relative path or the digest
-    /// or timestamp is malformed.
     pub fn try_new(
         id: ContextFileId,
         collection_id: ContextCollectionId,
@@ -149,31 +138,22 @@ impl ContextFile {
     }
 }
 
-/// Lightweight metadata for one Context Collection page entry.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextCollectionSummary {
     pub id: ContextCollectionId,
     pub title: String,
-    /// The Context's stable address: `ctx-<slug>` in MCP, and the CLI and agent lookup key.
     pub slug: String,
     pub description: String,
-    /// The Project whose folder file references are relative to, if any.
     pub project_id: Option<ProjectId>,
     pub document_count: usize,
     pub file_count: usize,
-    /// Approximate tokens of the notes plus the files as last recorded.
     pub token_count: u64,
     pub created_at: String,
     pub updated_at: String,
 }
 
 impl ContextCollectionSummary {
-    /// Builds and validates a collection summary.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when collection metadata violates the Library invariants.
     #[allow(
         clippy::too_many_arguments,
         reason = "validated constructor: one argument per invariant-checked field"
@@ -226,12 +206,6 @@ pub struct ContextCollection {
 }
 
 impl ContextCollection {
-    /// Builds and validates a collection aggregate.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when collection metadata, document summaries, or file
-    /// references violate the Library's identity, path, text, or timestamp invariants.
     #[allow(
         clippy::too_many_arguments,
         reason = "validated constructor: one argument per invariant-checked field"
@@ -306,7 +280,6 @@ impl ContextCollection {
         })
     }
 
-    /// Approximate tokens of the notes plus the files as last recorded.
     #[must_use]
     pub fn token_count(&self) -> u64 {
         self.documents
@@ -316,7 +289,6 @@ impl ContextCollection {
             .fold(0, u64::saturating_add)
     }
 
-    /// Returns the bounded metadata representation used by collection pages.
     #[must_use]
     pub fn summary(&self) -> ContextCollectionSummary {
         ContextCollectionSummary {
@@ -334,7 +306,6 @@ impl ContextCollection {
     }
 }
 
-/// One validated document body belonging to a Context Collection.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", try_from = "ContextDocumentFields")]
 pub struct ContextDocument {
@@ -346,14 +317,11 @@ pub struct ContextDocument {
     pub content_format: ContentFormat,
     pub body: String,
     pub digest: BundleDigest,
-    /// Approximate tokens of the body, derived from it.
     pub token_count: u64,
     pub created_at: String,
     pub updated_at: String,
 }
 
-/// [`ContextDocument`] as serialized, checked by [`ContextDocument::try_new`] on the way in
-/// (which derives the token count from the body again).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ContextDocumentFields {
@@ -388,10 +356,8 @@ impl TryFrom<ContextDocumentFields> for ContextDocument {
     }
 }
 
-/// Prompt slugs Kitling's own MCP prompts use, so no Prompt can take them.
 pub const RESERVED_PROMPT_SLUGS: [&str; 2] = ["save-context", "save-prompt"];
 
-/// The MCP prompt-name prefix that loads a Context: `ctx-<context slug>`.
 pub const CONTEXT_PROMPT_PREFIX: &str = "ctx-";
 
 /// Whether a Prompt may not use `slug`, because Kitling's built-in prompts or the Context
@@ -401,7 +367,6 @@ pub fn is_reserved_prompt_slug(slug: &str) -> bool {
     RESERVED_PROMPT_SLUGS.contains(&slug) || slug.starts_with(CONTEXT_PROMPT_PREFIX)
 }
 
-/// A bounded list projection for the native Prompt surface.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptSummary {
@@ -414,7 +379,6 @@ pub struct PromptSummary {
     pub updated_at: String,
 }
 
-/// A Kitling-native reusable prompt, separate from the Resource Library and harness targets.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", try_from = "PromptFields")]
 pub struct Prompt {
@@ -429,7 +393,6 @@ pub struct Prompt {
     pub updated_at: String,
 }
 
-/// [`Prompt`] as serialized, checked by [`Prompt::try_new`] on the way in.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PromptFields {
@@ -463,15 +426,8 @@ impl TryFrom<PromptFields> for Prompt {
 }
 
 impl Prompt {
-    /// Maximum UTF-8 body size accepted by the local Prompt store.
     pub const MAX_CONTENT_BYTES: usize = 1_800_000;
 
-    /// Builds and validates a native Prompt aggregate.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when identity, metadata, content, digest, or timestamp invariants
-    /// are invalid.
     #[allow(
         clippy::too_many_arguments,
         reason = "validated constructor: one argument per invariant-checked field"
@@ -513,7 +469,6 @@ impl Prompt {
         })
     }
 
-    /// Returns the list projection without hydrating the body.
     #[must_use]
     pub fn summary(&self) -> PromptSummary {
         PromptSummary {
@@ -529,15 +484,8 @@ impl Prompt {
 }
 
 impl ContextDocument {
-    /// Maximum UTF-8 body size accepted by the desktop context store.
     pub const MAX_BODY_BYTES: usize = 1_800_000;
 
-    /// Builds and validates a document aggregate.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when identity, path, metadata, body size, digest, or timestamp
-    /// invariants are invalid.
     #[allow(
         clippy::too_many_arguments,
         reason = "validated constructor: one argument per invariant-checked field"
@@ -582,7 +530,6 @@ impl ContextDocument {
         })
     }
 
-    /// Returns the metadata projection used in collection list responses.
     #[must_use]
     pub fn summary(&self) -> ContextDocumentSummary {
         ContextDocumentSummary {

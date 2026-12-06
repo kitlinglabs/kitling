@@ -58,9 +58,6 @@ fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
     assert!(fetching, "the old fetch's answer ended the new one");
 }
 
-/// A check of every source runs when the same Library re-opens: it keeps running, a second
-/// check does not start beside it, and its answer applies. A switch to another Library ends
-/// it.
 #[gpui::test]
 fn a_check_running_at_a_reopen_keeps_running_and_its_answer_applies(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -104,9 +101,6 @@ fn a_check_running_at_a_reopen_keeps_running_and_its_answer_applies(cx: &mut gpu
     settle_library(cx);
 }
 
-/// A check of every source ends before its 300 ms, and a second one starts before the first
-/// one's timer fires. Each check shows in the File menu at most once and ends there once, so
-/// once both ended the menu no longer says "Checking Sources".
 #[gpui::test(iterations = 20)]
 fn a_quick_check_of_every_source_leaves_no_count_in_the_file_menu(cx: &mut gpui::TestAppContext) {
     use crate::shell::app_menu::source_checks_running;
@@ -148,8 +142,6 @@ fn a_quick_check_of_every_source_leaves_no_count_in_the_file_menu(cx: &mut gpui:
     );
 }
 
-/// A switch ends Add from Git while a dialog it does not own sits on top: that dialog stays,
-/// and Add from Git's own dialog goes from under it.
 #[gpui::test]
 fn a_switch_closes_a_sheet_under_another_dialog_by_identity(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -185,7 +177,6 @@ fn a_switch_closes_a_sheet_under_another_dialog_by_identity(cx: &mut gpui::TestA
     assert_eq!(dialog_layers(cx), 0);
 }
 
-/// A Change source folder target for `source`.
 fn folder_target(source: &str) -> SourceTarget {
     SourceTarget {
         resource_id: desktop_app::test_id("resource"),
@@ -251,8 +242,6 @@ fn without_git_the_folder_list_fails_rather_than_loading(cx: &mut gpui::TestAppC
     assert_eq!(folder_phase(&view, cx), FolderPhase::Failed);
 }
 
-/// A Library with one plugin source of two Skills, `alpha` and `beta`, installed as the app
-/// installs one; their ids in that order.
 fn library_with_source() -> (TempLibrary, [ResourceId; 2]) {
     use crate::routes::library::library_session_controller::one_click::GitInstall;
     use crate::routes::library::library_session_controller::one_click::tests::{
@@ -324,7 +313,6 @@ fn library_with_source() -> (TempLibrary, [ResourceId; 2]) {
     (library, members)
 }
 
-/// The window's one source, as its sources read it now.
 fn window_source(
     view: &Entity<KitlingDesktop>,
     cx: &VisualTestContext,
@@ -347,7 +335,6 @@ fn member_names(source: &engine::upstream::UpstreamSourceStatus) -> Vec<String> 
     names
 }
 
-/// Submits `mutation` through the window's write path and waits for its answer.
 fn submit_from_window(
     view: &Entity<KitlingDesktop>,
     mutation: engine::mutations::LibraryMutation,
@@ -369,8 +356,6 @@ fn submit_from_window(
     settle_library(cx);
 }
 
-/// A member deleted by the `kitling` command leaves the source in every window, though no
-/// window asked for the delete.
 #[gpui::test]
 fn a_member_the_command_line_deletes_leaves_the_windows_source(cx: &mut gpui::TestAppContext) {
     use protocol::request::{Request, RequestEnvelope};
@@ -423,7 +408,6 @@ fn a_member_the_command_line_deletes_leaves_the_windows_source(cx: &mut gpui::Te
     assert_eq!(member_names(&window_source(&view, cx)), ["beta"]);
 }
 
-/// Evals' before-update check holds a member's updates: the source says so at once.
 #[gpui::test]
 fn a_check_holding_a_members_updates_shows_in_its_source(cx: &mut gpui::TestAppContext) {
     let (library, [alpha, _]) = library_with_source();
@@ -451,7 +435,6 @@ fn a_check_holding_a_members_updates_shows_in_its_source(cx: &mut gpui::TestAppC
     );
 }
 
-/// A member renamed in the Library goes by its new name in its source.
 #[gpui::test]
 fn a_renamed_member_shows_its_new_name_in_its_source(cx: &mut gpui::TestAppContext) {
     let (library, [alpha, _]) = library_with_source();

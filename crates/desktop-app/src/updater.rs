@@ -3,11 +3,8 @@
 use gpui_updater::Version;
 use gpui_updater::{EngineConfig, Release, UpdateSource, Updater, Verification};
 
-/// Where this build's releases come from; the composition root installs it (see
-/// [`crate::host::Host::releases`]).
 pub(crate) type Releases = std::sync::Arc<dyn Fn() -> Box<dyn UpdateSource> + Send + Sync>;
 
-/// The updater for this build, checking `releases`.
 pub fn new(
     source_version: Version,
     releases: &Releases,
@@ -17,8 +14,6 @@ pub fn new(
     Updater::new(releases(), config, cx)
 }
 
-/// The release source of a process with no network (tests, the verify sandbox): every check
-/// fails at once, so nothing is ever downloaded or installed.
 pub(crate) struct SandboxedSource;
 
 impl UpdateSource for SandboxedSource {

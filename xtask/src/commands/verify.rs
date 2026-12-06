@@ -13,7 +13,6 @@ use gpui_verify_xtask::{
 use super::fixtures;
 use crate::support::fs::{copy_tree, repo_root};
 
-/// How Kitling is verified.
 pub const CONFIG: Config = Config {
     package: "kitling",
     features: &["verify"],
@@ -85,12 +84,21 @@ pub const CONFIG: Config = Config {
             },
         ],
     },
-    checks: &[Check {
-        name: "arch",
-        args: &["xtask", "arch"],
-        hint: "make the dependency point inward (docs/ddd-architecture-plan.md); after a fix, \
-               run `cargo xtask arch --prune`",
-    }],
+    checks: &[
+        Check {
+            name: "arch",
+            args: &["xtask", "arch"],
+            hint: "make the dependency point inward (architecture.md); after a fix, \
+                   run `cargo xtask arch --prune`",
+        },
+        Check {
+            name: "skills",
+            args: &["xtask", "skills"],
+            hint: "after a gpui-component bump, run \
+                   `.claude/skills/kitling-gpui/scripts/sync-upstream.sh`; otherwise update the \
+                   skill text named above to the code as it is now",
+        },
+    ],
     // A cold build of this workspace (a new worktree) writes about 30 GB into its `target/`.
     disk: DiskGuard {
         cold_build_min_free_gib: 40,
@@ -114,12 +122,6 @@ pub struct VerifyArgs {
     pub library_copy: super::verify_library_copy::Options,
 }
 
-/// `cargo xtask verify`, or with `--library-copy`, an ad hoc scenario on a copy of a person's
-/// Library.
-///
-/// # Errors
-///
-/// See [`gpui_verify_xtask::run`] and [`super::verify_library_copy::run`].
 pub fn run(args: &VerifyArgs) -> Result<()> {
     match &args.library_copy.library_copy {
         Some(library) => {
@@ -129,11 +131,6 @@ pub fn run(args: &VerifyArgs) -> Result<()> {
     }
 }
 
-/// `cargo xtask verify-stamp`.
-///
-/// # Errors
-///
-/// See [`gpui_verify_xtask::check_stamp`].
 pub fn check_stamp(options: &StampOptions) -> Result<()> {
     gpui_verify_xtask::check_stamp(&CONFIG, &repo_root()?, options)
 }
@@ -192,7 +189,6 @@ mod tests {
         Ok(())
     }
 
-    /// A renamed or moved shared module would silently narrow the tests a change runs.
     #[test]
     fn every_shared_test_path_exists() -> anyhow::Result<()> {
         let root = crate::support::fs::repo_root()?;

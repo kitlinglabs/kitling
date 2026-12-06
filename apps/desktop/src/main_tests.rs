@@ -201,7 +201,6 @@ fn tags_are_trimmed_and_empty_values_are_removed() {
     );
 }
 
-/// Opening the app shows a window; only a login launch with Setup done stays in the menu bar.
 #[cfg(target_os = "macos")]
 #[test]
 fn startup_window_opens_except_for_a_settled_login_launch() {

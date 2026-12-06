@@ -31,14 +31,10 @@ use crate::{
     fingerprint::{TargetArtifactEntry, TargetEntryKind, sha256, target_fingerprint},
 };
 
-/// Safe read-only observation of a tracked native artifact.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetObservation {
-    /// The artifact is absent or contains no entries.
     Missing,
-    /// The artifact exactly matches the reviewed receipt or install plan.
     InSync,
-    /// The artifact exists but differs from the reviewed receipt or install plan.
     Modified,
 }
 
@@ -186,11 +182,6 @@ pub(crate) fn desired_entries(
 ///
 /// The search is limited to the artifact's immediate parent and accepts only the exact UUID-based
 /// sidecar name emitted by this crate. Multiple matching journals are refused as ambiguous.
-///
-/// # Errors
-///
-/// Returns an error for an unsafe target, malformed sidecar, ambiguous transaction set, or failed
-/// recovery.
 pub fn recover_install_transactions(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
@@ -254,10 +245,6 @@ fn recover_install_transactions_with_shared(
 ///
 /// The returned plan distinguishes a safe pre-commit restore/cleanup from a committed cleanup and
 /// from an ambiguous state that must remain untouched for manual review.
-///
-/// # Errors
-///
-/// Returns an error when the reviewed plan, rendered target, or confinement boundary is invalid.
 pub fn inspect_install_recovery(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
@@ -280,12 +267,6 @@ pub fn inspect_install_recovery(
     )
 }
 
-/// Revalidates and materializes one previously inspected install-journal plan.
-///
-/// # Errors
-///
-/// Returns an error when the journal, target fingerprints, or requested plan no longer match the
-/// reviewed state, or when the filesystem cannot complete the safe operation.
 pub fn resolve_install_recovery(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
@@ -406,11 +387,6 @@ pub(crate) fn plan_rendered_install(
     })
 }
 
-/// Produces a preview bound to both the desired render and current target fingerprint.
-///
-/// # Errors
-///
-/// Returns an error for unsafe paths, incompatible target shapes, links, special files, or I/O.
 pub fn plan_install(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
@@ -443,11 +419,6 @@ pub fn plan_install(
     Ok(plan)
 }
 
-/// Plans one newly composed Skill bundle for the named Harnesses.
-///
-/// # Errors
-///
-/// Returns an error when the render conflicts or the target cannot be safely planned.
 pub fn plan_shared_skill_install(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
@@ -476,11 +447,6 @@ fn receipt_matches_target(
     })
 }
 
-/// Inspects a target against a previously reviewed install plan without writing anything.
-///
-/// # Errors
-///
-/// Returns an error when the target or rendered artifact cannot be safely inspected.
 pub fn inspect_install_plan(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
@@ -508,11 +474,6 @@ pub fn inspect_install_plan(
 ///
 /// This is read-only with respect to the native target. Callers must persist the returned receipt
 /// only after the exact target observation succeeds under their library write lock.
-///
-/// # Errors
-///
-/// Returns an error when the plan, rendered bundle, target shape, or observed target bytes no
-/// longer match the reviewed operation.
 pub fn reconstruct_installation_receipt(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
@@ -536,12 +497,13 @@ pub fn reconstruct_installation_receipt(
     let artifact_root = artifact_root(target, &rendered)?;
     validate_shape(&artifact_root, rendered.directory)?;
     let desired = desired_entries(&artifact_root, &rendered)?;
-    if target_fingerprint(&desired) != planned_target_fingerprint(plan) {
+    let desired_fp = target_fingerprint(&desired);
+    if desired_fp != planned_target_fingerprint(plan) {
         return Err(HarnessError::RenderedResourceChanged);
     }
     let current = inspect_artifact(root, &artifact_root)?;
     reject_non_files(&current)?;
-    if target_fingerprint(&current) != target_fingerprint(&desired) {
+    if target_fingerprint(&current) != desired_fp {
         return Err(HarnessError::TargetChanged(artifact_root));
     }
     let mut installation = installation_from_entries(
@@ -550,6 +512,7 @@ pub fn reconstruct_installation_receipt(
         &rendered,
         &desired,
         &current,
+        desired_fp,
         existing,
         installed_at,
     )?;
@@ -559,11 +522,6 @@ pub fn reconstruct_installation_receipt(
     Ok(installation)
 }
 
-/// Inspects a receipt's target artifact without writing or quarantining it.
-///
-/// # Errors
-///
-/// Returns an error when receipt paths or target confinement are unsafe.
 pub fn inspect_installation(
     target: &HarnessTarget,
     installation: &InstallationReceipt,
@@ -609,11 +567,6 @@ fn observe_entries(
     }
 }
 
-/// Re-renders, validates both plan preconditions, then swaps a fully staged artifact into place.
-///
-/// # Errors
-///
-/// Returns an error when either precondition changed or the confined transaction cannot complete.
 pub fn apply_install(
     resource: &domain::resource::Resource,
     bundle: &CanonicalBundle,
@@ -668,30 +621,34 @@ pub fn apply_install(
     }
     validate_shape(&artifact_root, rendered.directory)?;
     let desired = desired_entries(&artifact_root, &rendered)?;
-    if target_fingerprint(&desired) != planned_target_fingerprint(plan) {
+    let desired_fp = target_fingerprint(&desired);
+    if desired_fp != planned_target_fingerprint(plan) {
         return Err(HarnessError::RenderedResourceChanged);
     }
     let current = inspect_artifact(root, &artifact_root)?;
     reject_non_files(&current)?;
-    if target_fingerprint(&current) != plan.expected_target_fingerprint {
+    let current_fp = target_fingerprint(&current);
+    if current_fp != plan.expected_target_fingerprint {
         return Err(HarnessError::TargetChanged(artifact_root));
     }
     // A target already holding the exact render (an identical copy restored without a receipt)
     // is recorded as found rather than swapped for the same bytes.
-    let installed = if target_fingerprint(&current) == target_fingerprint(&desired) {
+    let installed = if current_fp == desired_fp {
         current
     } else {
-        apply_rendered(root, &artifact_root, &rendered, &current)?
+        let installed = apply_rendered(root, &artifact_root, &rendered, &current)?;
+        if target_fingerprint(&installed) != desired_fp {
+            return Err(HarnessError::RenderedResourceChanged);
+        }
+        installed
     };
-    if target_fingerprint(&installed) != target_fingerprint(&desired) {
-        return Err(HarnessError::RenderedResourceChanged);
-    }
     let mut installation = installation_from_entries(
         resource,
         target,
         &rendered,
         &desired,
         &installed,
+        desired_fp,
         existing,
         installed_at,
     )?;
@@ -699,7 +656,7 @@ pub fn apply_install(
         .shared_skill_harnesses
         .clone_from(&plan.shared_skill_harnesses);
     if let Some(previous) = existing.filter(|previous| {
-        !same_folder(Path::new(&previous.artifact_root), &artifact_root)
+        !crate::filesystem::paths_equivalent(Path::new(&previous.artifact_root), &artifact_root)
             && previous.linked_alias.is_none()
             && previous.shared_skill_harnesses.is_empty()
     }) {
@@ -738,16 +695,6 @@ fn keep_out_of_git(
             "could not list Kitling's copy in the repository's info/exclude"
         );
     }
-}
-
-/// Whether two paths name the same folder, as written or once links are followed (a
-/// `~/.claude` that is itself a link names one folder two ways).
-fn same_folder(left: &Path, right: &Path) -> bool {
-    left == right
-        || matches!(
-            (fs::canonicalize(left), fs::canonicalize(right)),
-            (Ok(left), Ok(right)) if left == right
-        )
 }
 
 /// Removes the copy an earlier receipt recorded once the Resource now installs elsewhere, such
@@ -810,12 +757,17 @@ fn verified_noop_receipt(
         .ok_or(HarnessError::RenderedResourceChanged)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal receipt builder taking pre-verified slices and precomputed fingerprint"
+)]
 pub(crate) fn installation_from_entries(
     resource: &domain::resource::Resource,
     target: &HarnessTarget,
     rendered: &TargetArtifact,
     desired: &[TargetArtifactEntry],
     installed: &[TargetArtifactEntry],
+    installed_fingerprint: String,
     existing: Option<&InstallationReceipt>,
     installed_at: &str,
 ) -> Result<InstallationReceipt> {
@@ -860,7 +812,7 @@ pub(crate) fn installation_from_entries(
         target_label: target.label.clone(),
         absolute_path,
         artifact_root: path_string(&artifact_root)?,
-        digest: target_fingerprint(installed),
+        digest: installed_fingerprint,
         files,
         installed_at: installed_at.to_owned(),
         status: InstallationStatus::InSync,
@@ -874,10 +826,6 @@ pub(crate) fn installation_from_entries(
 /// A Project copy's path is given back to git when the copy is gone, and when it stays because
 /// the user changed it (it is theirs, so git sees it again). A removal that failed for any other
 /// reason keeps the path ignored, since the copy is still Kitling's.
-///
-/// # Errors
-///
-/// Returns an error when the receipt does not match, bytes changed, or confined removal fails.
 pub fn remove_installation(
     target: &HarnessTarget,
     installation: &InstallationReceipt,
@@ -900,11 +848,6 @@ pub fn remove_installation(
 /// flushed yet ([`crate::filesystem::flush_quarantines`] flushes each folder of the run once,
 /// then [`remove_quarantined_installation`] finishes each). A linked alias is never quarantined:
 /// its removal unlinks the link alone (the gateway's `remove`).
-///
-/// # Errors
-///
-/// As [`remove_installation`], and for a linked alias or an unsupported Target; the copy is then
-/// where it was.
 pub fn quarantine_installation(
     target: &HarnessTarget,
     installation: &InstallationReceipt,
@@ -923,10 +866,6 @@ pub fn quarantine_installation(
 /// receipt and moved aside within its folder, unflushed
 /// ([`crate::filesystem::flush_quarantines`] flushes each folder of the run once, then
 /// [`remove_quarantined_installation`] finishes each).
-///
-/// # Errors
-///
-/// As [`remove_installation`]; the copy is then where it was.
 pub fn quarantine_copy(
     target: &HarnessTarget,
     installation: &InstallationReceipt,
@@ -944,10 +883,6 @@ pub fn quarantine_copy(
 
 /// [`remove_installation`]'s second half: the copy, quarantined and its folder flushed, is
 /// checked against its receipt again and removed.
-///
-/// # Errors
-///
-/// As [`remove_installation`]; a copy that no longer matches goes back under its own name.
 pub fn remove_quarantined_installation(
     target: &HarnessTarget,
     installation: &InstallationReceipt,
@@ -971,8 +906,6 @@ fn release_unless_still_kitlings(
     }
 }
 
-/// Gives a Project copy's path back to git (its `info/exclude` line goes); nothing for a copy
-/// outside a Project. A failure is logged: the path then stays ignored.
 fn release_project_path(target: &HarnessTarget, installation: &InstallationReceipt) {
     if target.scope != domain::resource::Scope::Project {
         return;
@@ -1024,11 +957,6 @@ fn confined_copy_root(
 ///
 /// It is read within the Target's folders: what a changed copy the person confirmed deleting is
 /// checked against before it goes to the Trash ([`trash_changed_copy`]).
-///
-/// # Errors
-///
-/// Returns an error when the receipt does not match its Target, the copy escapes its folders or
-/// holds anything but regular files, or it cannot be read.
 pub fn changed_copy_fingerprint(
     target: &HarnessTarget,
     installation: &InstallationReceipt,
@@ -1045,12 +973,6 @@ pub fn changed_copy_fingerprint(
 /// [`changed_copy_fingerprint`]): the changed bytes the person confirmed deleting. This is the
 /// second verification a removal makes; a copy that changed again stays where it is, and one
 /// already gone needs nothing. A Project copy's path is given back to git once the copy left.
-///
-/// # Errors
-///
-/// Returns an error when the receipt does not match its Target, the copy escapes its folders,
-/// it changed again ([`HarnessError::TargetChanged`]), or `move_to_trash` fails. The copy then
-/// stays where it is.
 pub fn trash_changed_copy(
     target: &HarnessTarget,
     installation: &InstallationReceipt,
@@ -1079,10 +1001,6 @@ pub fn trash_changed_copy(
 
 /// The copy `installation` accounts for, reviewed for removal: only a byte-for-byte clean
 /// receipt is removed, after an atomic quarantine and second verification.
-///
-/// # Errors
-///
-/// Returns an error when the receipt does not match its Target or its files escape the copy.
 fn reviewed_installation(
     target: &HarnessTarget,
     installation: &InstallationReceipt,

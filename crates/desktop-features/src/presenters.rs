@@ -9,7 +9,6 @@ use runtime::errors::RequestQueue;
 use runtime::errors::SupervisorError;
 use runtime::outcomes::{CreatedResourceDelivery, LibraryMutationError};
 
-/// Customer copy for a Library mutation the window session could not submit.
 pub(crate) const fn submission_error_message(
     error: desktop_app::library_session::LibraryMutationSubmissionError,
 ) -> &'static str {
@@ -23,8 +22,6 @@ pub(crate) const fn submission_error_message(
     }
 }
 
-/// Customer copy for a local recovery draft that is not where the editor expects it. Both
-/// Resource editors show it.
 pub(crate) fn draft_failure_message(
     failure: &desktop_app::resource_edit_session::drafts::DraftFailure,
 ) -> String {
@@ -43,12 +40,6 @@ pub(crate) fn draft_failure_message(
     }
 }
 
-/// Customer copy for a queued Library request that did not produce its value.
-///
-/// Technical detail stays in logs; only storage and content failures, whose detail names the
-/// file or record involved, surface it. The busy copy is for actions (save, delete, restore):
-/// every read (the routes, search, version comparisons, copies) retries a busy Library quietly
-/// (`busy_backoff`) and draws its own failure copy.
 pub(crate) fn request_error_message(error: &RequestError) -> String {
     tracing::debug!(%error, "library request failed");
     match error {
@@ -74,7 +65,6 @@ pub(crate) fn request_error_message(error: &RequestError) -> String {
     }
 }
 
-/// Customer copy for a custom Harness spec file that was skipped at startup.
 pub(crate) fn harness_spec_warning(
     rejected: &engine::harness_catalog::RejectedHarnessSpec,
 ) -> gpui::SharedString {
@@ -99,9 +89,6 @@ pub(crate) fn harness_spec_warning(
     .into()
 }
 
-/// The folder line on a harness's Settings row: where Kitling delivers for it and where that
-/// came from, `~/.codex (default)` or `~/work/codex (from CODEX_HOME)`. Nothing before
-/// detection resolved a folder.
 pub(crate) fn harness_folder_line(
     harness: HarnessId,
     read_model: &engine::harness_catalog::HarnessConfigurationReadModel,
@@ -117,9 +104,6 @@ pub(crate) fn harness_folder_line(
     ))
 }
 
-/// "2 broken links in ~/.pi/agent/skills" for each folder under `harness`'s folder where the
-/// last check skipped broken links, with the folder to show in Finder. `folders` holds each
-/// folder (as `display` spells it) and its count.
 pub(crate) fn broken_link_lines(
     harness: HarnessId,
     read_model: &engine::harness_catalog::HarnessConfigurationReadModel,
@@ -150,8 +134,6 @@ pub(crate) fn broken_link_lines(
         .collect()
 }
 
-/// The title and message of the question on a harness folder that changed since the last
-/// launch (decision 3 of docs/native-release-test-plan.md).
 pub(crate) fn root_change_notice(
     change: &engine::harness_catalog::TargetRootChange,
 ) -> (String, String) {
@@ -166,10 +148,6 @@ pub(crate) fn root_change_notice(
     )
 }
 
-/// The muted line on a reader harness's Settings row when it reads a skills folder Kitling
-/// writes for another harness that is on: a turned-off reader still reads those skills, so
-/// turning it off visibly does not stop them, and a skills-only reader that is on gets them
-/// there, with no copy of its own. Nothing for a full harness that is on, or one not installed.
 pub(crate) fn still_gets_skills_line(
     harness: HarnessId,
     catalog: &engine::harness_catalog::HarnessCatalog,
@@ -185,30 +163,32 @@ pub(crate) fn still_gets_skills_line(
     if !reader.detected || (reader.enabled && !harness.is_skills_only()) {
         return None;
     }
-    catalog.harnesses.iter().find_map(|writer| {
-        let shared = writer.shared_skill_folder.as_ref()?;
-        (writer.harness != harness
-            && shared.readers.contains(&harness)
-            && state(writer.harness).is_some_and(|state| state.active))
-        .then(|| {
-            if reader.enabled {
-                format!(
-                    "Also reads {} (shared with {}).",
-                    shared.folder, writer.display_name
-                )
-            } else {
-                format!(
-                    "Reads {} (shared with {}) — toggle on to manage directly.",
-                    shared.folder, writer.display_name
-                )
-            }
+    // Every active writer whose folder this harness reads: Claude Code's and Codex's can both
+    // reach one reader.
+    let folders: Vec<String> = catalog
+        .harnesses
+        .iter()
+        .filter_map(|writer| {
+            let shared = writer.shared_skill_folder.as_ref()?;
+            (writer.harness != harness
+                && shared.readers.contains(&harness)
+                && state(writer.harness).is_some_and(|state| state.active))
+            .then(|| format!("{} (shared with {})", shared.folder, writer.display_name))
         })
+        .collect();
+    if folders.is_empty() {
+        return None;
+    }
+    let folders = crate::routes::usage::usage_presenters::join_names(
+        &folders.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    Some(if reader.enabled {
+        format!("Also reads {folders}.")
+    } else {
+        format!("Reads {folders} — toggle on to manage directly.")
     })
 }
 
-/// Customer copy for a preference that could not be loaded or saved.
-///
-/// Load and save failures already describe the store that failed, so their detail is shown.
 pub(crate) fn preference_error_message(error: &PreferenceError) -> String {
     match error {
         PreferenceError::Load(detail) | PreferenceError::Save(detail) => detail.clone(),
@@ -224,10 +204,8 @@ pub(crate) fn preference_error_message(error: &PreferenceError) -> String {
     }
 }
 
-/// Why a change asked for while the Library re-opens was not sent.
 pub(crate) const LIBRARY_REOPENING: &str = "Your Library is reopening. Try again in a moment.";
 
-/// Customer copy for a supervisor, query, or content failure.
 pub(crate) fn supervisor_error_message(error: &SupervisorError) -> String {
     match error {
         SupervisorError::Request(error) => request_error_message(error),
@@ -281,17 +259,13 @@ pub(crate) fn operation_failure_message(action: &str) -> String {
     format!("Couldn’t {action}. Try again.")
 }
 
-/// Why the Library refused to save a Resource, in the place the editor shows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceSaveFailure {
-    /// Another Resource of the same kind already has the name: shown on the name field.
     NameTaken(String),
-    /// Any other refusal: shown once, for the whole editor.
     Other(String),
 }
 
 impl ResourceSaveFailure {
-    /// The copy, wherever it is shown.
     pub(crate) fn message(&self) -> &str {
         match self {
             Self::NameTaken(message) | Self::Other(message) => message,
@@ -299,9 +273,6 @@ impl ResourceSaveFailure {
     }
 }
 
-/// Customer copy for a Resource save the Library refused. A taken name (the typed refusal the
-/// mutation lane carries, [`LibraryMutationError::taken_name`]) names the clash, so the person
-/// knows to rename; anything else keeps the generic copy and logs the detail.
 pub(crate) fn resource_save_failure(
     error: &LibraryMutationError,
     kind: Option<domain::resource::ResourceKind>,
@@ -324,7 +295,6 @@ pub(crate) fn resource_save_failure(
     ResourceSaveFailure::Other(user_operation_error("save this item", error))
 }
 
-/// Customer copy explaining why automatic Library refresh is not running.
 pub(crate) const fn library_watch_error_message(error: LibraryWatchStatusError) -> &'static str {
     match error {
         LibraryWatchStatusError::MissingLibraryPath => {
@@ -355,7 +325,6 @@ pub fn source_scan_last_checked_label(timestamp: &str) -> String {
     format!("Last checked {}", display_scan_timestamp(timestamp))
 }
 
-/// Reads an RFC 3339 timestamp, or the UTC form `display_scan_timestamp` writes.
 fn parse_scan_timestamp(timestamp: &str) -> Option<DateTime<Local>> {
     if let Ok(parsed) = DateTime::parse_from_rfc3339(timestamp) {
         return Some(parsed.with_timezone(&Local));
@@ -370,8 +339,6 @@ pub(crate) fn display_settings_scan_timestamp(timestamp: &str) -> String {
     settings_scan_timestamp_at(timestamp, Local::now())
 }
 
-/// The "Last checked …" status label with its timestamp in the friendly settings form, for
-/// accessible labels and tooltips. Labels that carry no timestamp pass through unchanged.
 pub(crate) fn settings_last_checked_label(status: &str) -> String {
     status.strip_prefix("Last checked ").map_or_else(
         || status.to_owned(),
@@ -384,7 +351,6 @@ pub(crate) fn settings_last_checked_label(status: &str) -> String {
     )
 }
 
-/// [`display_settings_scan_timestamp`] as seen at `now`.
 fn settings_scan_timestamp_at(timestamp: &str, now: DateTime<Local>) -> String {
     let Some(local) = parse_scan_timestamp(timestamp) else {
         return display_scan_timestamp(timestamp);
@@ -400,7 +366,18 @@ fn settings_scan_timestamp_at(timestamp: &str, now: DateTime<Local>) -> String {
     }
 }
 
-/// "6.2k tokens" style size label for an approximate token count.
+pub(crate) fn grouped_count(count: u64) -> String {
+    let digits = count.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
 pub(crate) fn token_label(count: u64) -> String {
     #[allow(
         clippy::cast_precision_loss,
@@ -432,16 +409,11 @@ pub(crate) fn actor_display(actor: &str) -> String {
     }
 }
 
-/// The create's confirmation when every active Harness that supports the Resource already
-/// loads it from an enabled plugin, so Kitling added no copy of its own.
 pub(crate) const CREATED_PROVIDED_BY_PLUGIN: &str =
     "Created. Your AI harnesses load it from a plugin.";
-/// A create whose delivery waits for Kitling's first check of harness plugins.
 pub(crate) const CREATED_AWAITING_PLUGIN_CHECK: &str =
     "Created. It reaches your AI harnesses once Kitling has checked their plugins.";
 
-/// Customer copy for create-time Harness delivery evidence. `None` means every eligible Harness
-/// received the Resource and no warning is needed.
 pub(crate) fn created_resource_delivery_warning(
     delivery: &CreatedResourceDelivery,
 ) -> Option<String> {
@@ -519,9 +491,6 @@ mod tests {
         );
     }
 
-    /// Broken links the last check skipped are counted on the row of the harness whose folder
-    /// holds them, by folder; another harness's folder, or one that only starts the same, is
-    /// not its.
     #[test]
     fn broken_links_are_counted_under_their_harness() {
         use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
@@ -637,6 +606,54 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_of_two_active_writers_folders_names_both() {
+        use engine::harness_catalog::{
+            DeviceHarnessState, HarnessCatalog, HarnessCatalogEntry, HarnessConfigurationReadModel,
+            SharedSkillFolder,
+        };
+        let writer = |harness, display_name, folder: &str| HarnessCatalogEntry {
+            harness,
+            display_name,
+            install_url: None,
+            kinds: Vec::new(),
+            shared_skill_folder: Some(SharedSkillFolder {
+                folder: folder.into(),
+                readers: vec![HarnessId::Cursor],
+            }),
+        };
+        let catalog = HarnessCatalog {
+            harnesses: vec![
+                writer(HarnessId::ClaudeCode, "Claude Code", "~/.claude/skills"),
+                writer(HarnessId::Codex, "Codex", "~/.agents/skills"),
+            ],
+            rejected: Vec::new(),
+        };
+        let state = |harness, enabled| DeviceHarnessState {
+            harness,
+            detected: true,
+            enabled,
+            active: enabled,
+            folder: None,
+            folder_from_env: None,
+        };
+        let read_model = HarnessConfigurationReadModel {
+            confirmed: true,
+            harnesses: vec![
+                state(HarnessId::ClaudeCode, true),
+                state(HarnessId::Codex, true),
+                state(HarnessId::Cursor, false),
+            ],
+        };
+        assert_eq!(
+            still_gets_skills_line(HarnessId::Cursor, &catalog, &read_model).as_deref(),
+            Some(
+                "Reads ~/.claude/skills (shared with Claude Code) and ~/.agents/skills \
+                 (shared with Codex) — toggle on to manage directly."
+            )
+        );
+    }
+
+    #[test]
     fn a_taken_name_names_the_clash_and_other_refusals_stay_generic() {
         use domain::resource::ResourceKind;
         let taken = LibraryMutationError::name_taken(domain::resource::ResourceNameTaken {
@@ -708,9 +725,6 @@ mod tests {
         );
     }
 
-    /// A scan from today reads "Today at …", an earlier one names its date. Settings also reads
-    /// the timestamp back out of the "Last checked …" status label, which has already been
-    /// through `display_scan_timestamp`, so both forms are checked against a fixed clock.
     #[test]
     fn settings_scan_timestamp_names_today_or_the_date() {
         use chrono::TimeZone as _;

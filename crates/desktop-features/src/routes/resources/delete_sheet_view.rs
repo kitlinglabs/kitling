@@ -1,4 +1,4 @@
-//! The Delete sheet's body and buttons (docs/library-clarity-plan.md, Phase 2): one sentence
+//! The Delete sheet's body and buttons: one sentence
 //! naming where a delete removes from, the folders under it, what stops it, and Cancel beside
 //! the kind's Delete or Check again. Focus starts on Cancel.
 
@@ -21,7 +21,6 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
 };
 
-/// The route's handlers, called from the sheet's buttons.
 type Action = fn(&ResourceRoute, &mut Window, &mut Context<ResourceRoute>);
 
 fn on(
@@ -34,7 +33,6 @@ fn on(
     }
 }
 
-/// Which part of the sheet a view draws.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Part {
     Body,
@@ -108,8 +106,6 @@ impl DeleteSheetView {
             .into_any_element()
     }
 
-    /// One folder: its path, who reads it, and, when it stops the delete, why and Show in
-    /// Finder.
     fn folder(
         id: &'static str,
         index: usize,
@@ -173,7 +169,6 @@ impl DeleteSheetView {
             .into_any_element()
     }
 
-    /// `rows` as a list; `blocking` rows offer Show in Finder.
     fn folder_list(id: &'static str, rows: &[FolderRow], blocking: bool, cx: &App) -> AnyElement {
         v_flex()
             .id(id)

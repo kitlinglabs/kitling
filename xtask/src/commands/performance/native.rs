@@ -27,11 +27,8 @@ use crate::{
 };
 
 const NATIVE_RECORD_GRACE_MS: u64 = 30_000;
-/// How long an interrupted xctrace gets to finalize its trace before the runner kills it.
 const NATIVE_INTERRUPT_GRACE: Duration = Duration::from_secs(15);
-/// How long the launched app gets to exit on SIGTERM before the runner kills it.
 const NATIVE_APP_TERMINATE_GRACE: Duration = Duration::from_secs(5);
-/// How long a killed app gets to leave the process list.
 const NATIVE_APP_KILL_GRACE: Duration = Duration::from_secs(1);
 const NATIVE_APP_POLL: Duration = Duration::from_millis(50);
 const NATIVE_RECORD_POLL: Duration = Duration::from_millis(25);
@@ -159,7 +156,6 @@ fn native_target(
     })
 }
 
-/// Records the trace and imports the app ledger; returns why the run failed, if it did.
 fn record_native_trace(
     artifact: &mut PerformanceArtifact,
     options: &RunOptions,
@@ -226,7 +222,6 @@ fn record_native_trace(
     Ok(None)
 }
 
-/// Adds the app's milestone ledger to the artifact, or an event saying why there is none.
 fn import_app_ledger(artifact: &mut PerformanceArtifact, ledger: &Path, run_started: Instant) {
     let status = match read_app_ledger(ledger) {
         Ok(Some(milestones)) => {
@@ -247,7 +242,6 @@ fn import_app_ledger(artifact: &mut PerformanceArtifact, ledger: &Path, run_star
     );
 }
 
-/// Why a finished xctrace recording is not a usable result, or `None` when it is.
 fn native_record_failure(
     end: &RecordEnd,
     terminal_milestone_seen: bool,
@@ -392,20 +386,15 @@ fn native_record_completed(status: ExitStatus, trace: &Path) -> bool {
         && (status.success() || status.code() == Some(NATIVE_RECORD_TIME_LIMIT_EXIT_CODE))
 }
 
-/// How a bounded xctrace recording ended.
 #[derive(Debug)]
 enum RecordEnd {
-    /// xctrace exited on its own before the deadline.
     Exited(ExitStatus),
-    /// The deadline passed and the runner stopped xctrace.
     TimedOut,
 }
 
-/// A finished xctrace recording as the runner observed it.
 #[derive(Debug)]
 struct NativeRecord {
     end: RecordEnd,
-    /// The app's ledger reported the terminal content-frame milestone while xctrace ran.
     terminal_milestone_seen: bool,
 }
 
@@ -437,12 +426,6 @@ fn wait_for_native_record(
     }
 }
 
-/// Stops a recording that outlived its deadline.
-///
-/// xctrace stops recording and finalizes the trace on SIGINT (as on Ctrl-C), which a kill would
-/// prevent; `xcrun` execs xctrace, so the child is xctrace itself. A recording still running
-/// `grace` after the interrupt is killed. The run is a timeout either way, so a failure to
-/// signal or reap the child is a warning, not an error.
 fn stop_native_record(child: &mut Child, grace: Duration) {
     if let Err(error) = kill_process(Pid::from_child(child), Signal::INT) {
         eprintln!("perf: could not interrupt xctrace: {error}");
@@ -483,21 +466,16 @@ fn app_ledger_has_terminal_milestone(path: &Path) -> bool {
     })
 }
 
-/// How the app xctrace launched was stopped after its recording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AppTermination {
     /// No process carried the run's ledger path: the app had exited, or never started.
     NotRunning,
-    /// The app exited on SIGTERM.
     Terminated,
-    /// The app outlived SIGTERM's grace and was killed.
     Killed,
-    /// Processes could not be listed, or the app outlived SIGKILL.
     Failed,
 }
 
 impl AppTermination {
-    /// The `native_app_terminated` event status: a kill is a SIGTERM grace that timed out.
     const fn event_status(self) -> EventStatus {
         match self {
             Self::NotRunning => EventStatus::Unavailable,
@@ -514,7 +492,6 @@ impl AppTermination {
 /// sends SIGTERM, then SIGKILL after `grace`: by [`Self::terminate`] once the recording ends, or
 /// on drop when the run fails first.
 struct LaunchedApp {
-    /// `--performance-output <ledger>`, as the app's argv ends.
     marker: String,
     grace: Duration,
     terminated: bool,
@@ -549,8 +526,6 @@ impl LaunchedApp {
         }
     }
 
-    /// Polls until no process carries the ledger path. A process that exited but is not yet
-    /// reaped lists without its arguments, so it no longer counts.
     fn wait_until_gone(&self, grace: Duration) -> bool {
         let deadline = Instant::now() + grace;
         loop {
@@ -564,7 +539,6 @@ impl LaunchedApp {
         }
     }
 
-    /// Every other process whose argv carries the ledger path.
     fn running(&self) -> Result<Vec<Pid>> {
         let output = ProcessCommand::new("ps")
             .args(["-axww", "-o", "pid=", "-o", "args="])
@@ -882,8 +856,6 @@ mod tests {
         Ok(())
     }
 
-    /// A stand-in for the launched app: a shell, not a child that execs away, whose argv ends
-    /// with the run's ledger path as the app's does. `prelude` runs before it reports ready.
     #[cfg(unix)]
     fn launch_app_stand_in(ledger: &Path, prelude: &str) -> Result<Child> {
         use std::io::{BufRead, BufReader};

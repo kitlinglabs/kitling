@@ -53,7 +53,6 @@ use gpui_component::{
     v_flex,
 };
 
-/// One place in the sheet's place menu, checked when the install goes there.
 fn place_item(
     label: String,
     checked: bool,
@@ -70,9 +69,6 @@ fn place_item(
         })
 }
 
-/// A Target's line in "Where it goes": its label, and for a Target whose skills folder is a
-/// link to another harness's ("Shared · Claude Code · reads Codex's folder") that it gets that
-/// harness's one copy.
 pub(crate) fn preview_target_label(target: &PreviewTarget) -> String {
     let label = visible_text(&target.label);
     match target.reads_folder_of {
@@ -81,7 +77,6 @@ pub(crate) fn preview_target_label(target: &PreviewTarget) -> String {
     }
 }
 
-/// "reads Codex's folder": a Target that gets `owner`'s one copy through its own folder.
 pub(crate) fn reads_folder_text(owner: domain::harness::HarnessId) -> String {
     format!(
         "reads {}'s folder",
@@ -89,8 +84,6 @@ pub(crate) fn reads_folder_text(owner: domain::harness::HarnessId) -> String {
     )
 }
 
-/// "Where it goes": one checkbox per Target that receives what is installed, checked unless
-/// the user deselected it, and `none_line` once none is.
 pub(crate) fn targets_section(
     id: &'static str,
     targets: &[PreviewTarget],
@@ -123,10 +116,8 @@ pub(crate) fn targets_section(
     InstallSheetView::section(WHERE_IT_GOES, lines, cx)
 }
 
-/// The key context that binds ⌘Return to [`ConfirmInstall`].
 pub(crate) const INSTALL_CONTEXT: &str = "InstallSheet";
 
-/// The sheet body: observes the sheet state and reports choices to the session controller.
 pub(crate) struct InstallSheetView {
     sheet: Entity<InstallSheet>,
     controller: WeakEntity<LibrarySessionController>,
@@ -233,7 +224,6 @@ impl InstallSheetView {
             .into_any_element()
     }
 
-    /// One file and its question.
     fn decision(
         &self,
         index: usize,
@@ -267,7 +257,6 @@ impl InstallSheetView {
             .into_any_element()
     }
 
-    /// One line and the control that changes it.
     fn summary_row(
         id: &'static str,
         line: String,
@@ -292,7 +281,6 @@ impl InstallSheetView {
             .into_any_element()
     }
 
-    /// The harnesses receiving the install, each once, in the order the Targets list them.
     fn receiving(&self, preview: &InstallPreview, cx: &App) -> Vec<HarnessId> {
         let sheet = self.sheet.read(cx);
         let mut harnesses = Vec::new();
@@ -304,8 +292,6 @@ impl InstallSheetView {
         harnesses
     }
 
-    /// Where it goes: "Adds to Claude Code and Codex" with Change, which opens a checkbox per
-    /// Target in place.
     fn adds(&self, preview: &InstallPreview, busy: bool, cx: &Context<Self>) -> Vec<AnyElement> {
         let sheet = self.sheet.read(cx);
         let open = sheet.targets_open();
@@ -412,7 +398,6 @@ impl InstallSheetView {
             .into_any_element()
     }
 
-    /// The empty state or refusal in plain words.
     fn refused(refusal: &engine::install_preview::InstallRefusal, cx: &App) -> Vec<AnyElement> {
         let line = refusal_line(refusal);
         vec![
@@ -422,8 +407,6 @@ impl InstallSheetView {
         ]
     }
 
-    /// The muted source address, then where the install goes. While Projects exist and the
-    /// sheet is not answering a command-line request, the place is a menu that changes it.
     fn source_header(&self, subject: &SheetSubject, cx: &Context<Self>) -> AnyElement {
         let address = div()
             .min_w_0()
@@ -500,8 +483,6 @@ impl InstallSheetView {
             .into_any_element()
     }
 
-    /// A taken name: the same files say so; other files ask Keep both or Replace yours, neither
-    /// chosen, before Install is enabled.
     fn name_clash(
         &self,
         preview: &InstallPreview,
@@ -587,8 +568,6 @@ impl InstallSheetView {
         )
     }
 
-    /// The last decision changed nothing: why, with Retry unless no retry can change it. The
-    /// person's own Install or Approve failed, so it is an alert, named by why.
     fn failed_line(
         &self,
         subject: &SheetSubject,
@@ -781,12 +760,9 @@ impl Render for InstallSheetView {
     }
 }
 
-/// The sheet's footer, outside the part that scrolls: what still needs answering, Cancel, and the
-/// primary. Its own view, so ⌘Return works with focus on its buttons too.
 pub(crate) struct InstallSheetFooter {
     sheet: Entity<InstallSheet>,
     controller: WeakEntity<LibrarySessionController>,
-    /// The primary, so ⌘Return works with focus on it.
     primary: FocusHandle,
     _observe: Subscription,
 }
@@ -895,7 +871,6 @@ mod tests {
     use desktop_ui::primitives::button::binding_keystroke;
     use gpui::AsKeystroke as _;
 
-    /// Installing takes ⌘Return; no binding installs on a bare Return.
     #[gpui::test]
     #[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
     fn install_takes_command_return_never_a_bare_return(cx: &mut gpui::TestAppContext) {
@@ -919,7 +894,6 @@ mod tests {
         });
     }
 
-    /// An install that changed nothing interrupts as an alert, named by why it failed.
     #[gpui::test]
     fn a_failed_install_is_an_alert_named_by_why(cx: &mut gpui::TestAppContext) {
         use crate::routes::library::install_sheet::tests::{preview, question};

@@ -327,8 +327,6 @@ fn metadata_commit_publishes_authority_only() -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-/// Rewrites a canonical file in place with same-size bytes and restores its modification time,
-/// so only a full re-read (not the stat-keyed verification cache) can notice the change.
 fn tamper_preserving_stat(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Write as _;
     let metadata = fs::metadata(path)?;
@@ -399,9 +397,6 @@ fn writes_do_not_rehydrate_unrelated_resources() -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-/// The Library's name and description are the one source of truth for a Skill's frontmatter:
-/// an edit of either rewrites `SKILL.md`, keeps every other key, and an editor that sends only
-/// the body keeps the frontmatter it hid.
 #[test]
 fn editing_the_description_rewrites_skill_frontmatter() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;

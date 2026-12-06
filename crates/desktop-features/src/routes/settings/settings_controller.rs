@@ -75,14 +75,14 @@ impl SettingsView {
         };
         let (admission, receiver) = operation.into_parts();
         let ticket = self.mutation_state.update(cx, MutationState::begin);
+        let mutation_state = self.mutation_state.downgrade();
         cx.spawn_in(window, async move |view, cx| {
             let result = receiver
                 .recv()
                 .await
                 .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+            let _ = mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
             let _ = view.update_in(cx, |this, window, cx| {
-                this.mutation_state
-                    .update(cx, |state, cx| state.finish(ticket, cx));
                 if !this.library.read(cx).session().same_library(admission) {
                     return;
                 }
@@ -171,7 +171,6 @@ mod tests {
         });
     }
 
-    /// How many notices the window shows.
     fn notice_count(cx: &mut gpui::VisualTestContext) -> usize {
         cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
     }
@@ -186,8 +185,6 @@ mod tests {
         });
     }
 
-    /// Calibrates the tests below: the answer says the history is cleared and that summaries are
-    /// refreshing.
     #[gpui::test]
     fn clearing_activity_with_no_reopen_gives_both_notices(cx: &mut gpui::TestAppContext) {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -197,7 +194,6 @@ mod tests {
         assert_eq!(notice_count(cx), 2);
     }
 
-    /// The history was cleared, so the person hears so across a re-open.
     #[gpui::test]
     fn clearing_activity_answered_after_a_reopen_says_so(cx: &mut gpui::TestAppContext) {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -249,7 +245,6 @@ mod tests {
         assert_eq!(notice_count(cx), 1);
     }
 
-    /// A clear of the old Library answers after a switch: nothing of it shows in the new one.
     #[gpui::test]
     fn clearing_activity_answered_after_a_switch_does_not_reach_the_new_library(
         cx: &mut gpui::TestAppContext,

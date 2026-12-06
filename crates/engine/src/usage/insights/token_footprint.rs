@@ -4,47 +4,33 @@ use domain::resource::ResourceKind;
 
 use crate::target_application::TargetArtifactDraft;
 
-/// Pinned local reference tokenizer identity.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TokenizerProfile {
-    /// Stable profile name.
     pub name: &'static str,
-    /// Increment when the local algorithm changes.
     pub version: u32,
 }
 
-/// The deterministic tokenizer used for v1 estimates.
 pub const REFERENCE_TOKENIZER: TokenizerProfile = TokenizerProfile {
     name: "comfy-reference",
     version: 1,
 };
 
-/// Version of the rendered-artifact contract used by the estimator.
 pub const RENDERER_CONTRACT_VERSION: u32 = 1;
 
-/// Token counts for one fully rendered Target artifact.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TokenFootprint {
-    /// Tokens in the explicit primary/entrypoint file.
     pub instruction_tokens: u64,
-    /// Tokens in other textual files in the rendered artifact.
     pub supporting_text_tokens: u64,
-    /// Primary plus supporting textual tokens.
     pub full_bundle_tokens: u64,
     /// Number of binary/non-text files intentionally excluded.
     pub excluded_file_count: u32,
-    /// Tokenizer identity used for this result.
     pub tokenizer: TokenizerProfile,
-    /// Renderer contract identity used for this result.
     pub renderer_contract_version: u32,
 }
 
-/// What a harness loads every session for one rendered artifact (its idle cost).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ListingFootprint {
-    /// Estimated tokens of the listing.
     pub listing_tokens: u64,
-    /// Characters of the listing, for a harness's listing budget.
     pub listing_chars: u64,
 }
 
@@ -70,25 +56,18 @@ pub fn estimate_listing_footprint(
     })
 }
 
-/// Why a rendered token footprint could not be calculated.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TokenEstimateError {
-    /// A Target artifact contained no files.
     #[error("rendered artifact has no files")]
     EmptyArtifact,
-    /// The caller did not identify a primary rendered file.
     #[error("rendered artifact has no primary file")]
     EmptyPrimaryPath,
-    /// The primary path did not match exactly one rendered file.
     #[error("primary file was not found: {0}")]
     PrimaryNotFound(String),
-    /// The primary path matched more than one rendered file.
     #[error("primary file is ambiguous: {0}")]
     PrimaryAmbiguous(String),
-    /// The primary file was not valid UTF-8 text.
     #[error("primary file is not UTF-8 text: {0}")]
     PrimaryNotText(String),
-    /// A count exceeded the bounded integer representation.
     #[error("token count overflowed")]
     TokenCountOverflow,
 }
@@ -100,11 +79,6 @@ pub enum TokenEstimateError {
 /// rendered entrypoint. The estimator counts textual supporting files as potential readable
 /// context and excludes binary files. The result is a local reference estimate, not provider
 /// billing or whole-conversation usage.
-///
-/// # Errors
-///
-/// Returns [`TokenEstimateError`] when the artifact is empty, the explicit primary file is not
-/// uniquely present, the primary file is not text, or a bounded count overflows.
 pub fn estimate_target_artifact_tokens(
     draft: &TargetArtifactDraft,
 ) -> Result<TokenFootprint, TokenEstimateError> {

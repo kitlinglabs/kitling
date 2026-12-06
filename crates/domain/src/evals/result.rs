@@ -1,5 +1,4 @@
 //! What a trial produced, and the portable, counts-only record of a run
-//! (docs/evals-plan.md, Model and Teams decisions 2–3).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -13,17 +12,13 @@ use crate::eval_suite::{CaseId, EvalEffort, SuiteDigest};
 use crate::harness::HarnessId;
 use crate::identifiers::RevisionId;
 
-/// What is delivered into a trial's home.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Arm {
-    /// One Revision of the skill under test.
     Revision(RevisionId),
-    /// Nothing: the baseline that uplift is measured against.
     NoSkill,
 }
 
 impl Arm {
-    /// The stored form: the revision id, or `no-skill`.
     #[must_use]
     pub fn wire_value(&self) -> &str {
         match self {
@@ -32,11 +27,6 @@ impl Arm {
         }
     }
 
-    /// Parses the stored form.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an invalid revision id.
     pub fn parse(value: &str) -> Result<Self, ValidationError> {
         if value == "no-skill" {
             Ok(Self::NoSkill)
@@ -52,17 +42,13 @@ impl Arm {
     }
 }
 
-/// One grader a trial failed, in plain words.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GraderFailure {
-    /// The check, as [`super::suite::Grader::describe`] words it.
     pub check: String,
-    /// What happened instead.
     pub observed: String,
 }
 
-/// Why a trial says nothing about the skill: the harness, its login or Kitling broke.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     tag = "kind",
@@ -70,31 +56,38 @@ pub struct GraderFailure {
     rename_all_fields = "camelCase"
 )]
 pub enum InfrastructureReason {
-    /// The harness's command isn't installed, or is older than its spec's `min_version`.
-    HarnessMissing { detail: String },
-    /// The harness says it isn't logged in.
+    HarnessMissing {
+        detail: String,
+    },
     NotLoggedIn,
     /// A usage or rate limit refused the trial; `resets_at_ms` is when it resets (Unix
     /// milliseconds), when the harness said. A run pauses on it instead of keeping the trial.
-    UsageLimit { resets_at_ms: Option<i64> },
+    UsageLimit {
+        resets_at_ms: Option<i64>,
+    },
     /// The harness doesn't know the model the trial asked for; `message` is what it said.
-    UnknownModel { message: String },
-    /// No event before the timeout.
-    TimedOut { seconds: u64 },
-    /// The harness exited non-zero before any turn ended.
+    UnknownModel {
+        message: String,
+    },
+    TimedOut {
+        seconds: u64,
+    },
     Crashed {
         exit_code: Option<i32>,
         detail: String,
     },
-    /// The harness reported an error event.
-    HarnessError { message: String },
-    /// Kitling couldn't prepare the trial (home, delivery, stand-ins).
-    Setup { detail: String },
-    /// The user stopped the run.
+    HarnessError {
+        message: String,
+    },
+    Setup {
+        detail: String,
+    },
     Cancelled,
     /// A model judge gave no verdict (it couldn't tell, or didn't run) and no other grader
     /// failed, so the trial can't be graded.
-    NotJudged { criterion: String },
+    NotJudged {
+        criterion: String,
+    },
 }
 
 impl fmt::Display for InfrastructureReason {
@@ -121,7 +114,6 @@ impl fmt::Display for InfrastructureReason {
     }
 }
 
-/// How one trial ended.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     tag = "outcome",
@@ -130,17 +122,11 @@ impl fmt::Display for InfrastructureReason {
 )]
 pub enum TrialOutcome {
     Pass,
-    Fail {
-        failed: Vec<GraderFailure>,
-    },
-    /// Counts neither for nor against the skill, and stays out of every denominator.
-    Infrastructure {
-        reason: InfrastructureReason,
-    },
+    Fail { failed: Vec<GraderFailure> },
+    Infrastructure { reason: InfrastructureReason },
 }
 
 impl TrialOutcome {
-    /// The stored outcome word: `pass`, `fail` or `infrastructure`.
     #[must_use]
     pub const fn wire_value(&self) -> &'static str {
         match self {
@@ -169,9 +155,7 @@ pub struct TrialMetrics {
     rename_all_fields = "camelCase"
 )]
 pub enum Provenance {
-    /// Run by this app on this machine.
     ThisMac,
-    /// A results file committed to a repository.
     Repository { path: String },
 }
 
@@ -183,7 +167,6 @@ pub enum Provenance {
 #[serde(rename_all = "camelCase", try_from = "CaseCountsWire")]
 pub struct CaseCounts {
     passes: u32,
-    /// Graded trials: passes plus failures.
     tries: u32,
     infrastructure: u32,
 }
@@ -206,11 +189,6 @@ impl TryFrom<CaseCountsWire> for CaseCounts {
 }
 
 impl CaseCounts {
-    /// Counts from their parts.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when `passes` exceeds `tries`.
     pub fn try_new(passes: u32, tries: u32, infrastructure: u32) -> Result<Self, ValidationError> {
         if passes > tries {
             return Err(ValidationError::new(
@@ -225,31 +203,26 @@ impl CaseCounts {
         })
     }
 
-    /// Graded trials that passed.
     #[must_use]
     pub const fn passes(self) -> u32 {
         self.passes
     }
 
-    /// Graded trials: passes plus failures.
     #[must_use]
     pub const fn tries(self) -> u32 {
         self.tries
     }
 
-    /// Graded trials that failed.
     #[must_use]
     pub const fn failures(self) -> u32 {
         self.tries - self.passes
     }
 
-    /// Trials that say nothing about the skill.
     #[must_use]
     pub const fn infrastructure(self) -> u32 {
         self.infrastructure
     }
 
-    /// Adds one trial's outcome.
     pub const fn record(&mut self, outcome: &TrialOutcome) {
         match outcome {
             TrialOutcome::Pass => {
@@ -261,7 +234,6 @@ impl CaseCounts {
         }
     }
 
-    /// Whether every graded trial passed and at least one was graded: pass^k.
     #[must_use]
     pub const fn passed_every_time(self) -> bool {
         self.tries > 0 && self.passes == self.tries
@@ -280,15 +252,12 @@ pub struct EvalResultV1 {
     pub harness: HarnessId,
     pub harness_version: String,
     pub model: String,
-    /// The effort the trials were asked to run at; `None` (the harness's default) is left out of
-    /// the JSON and the canonical encoding, so records without one keep their id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<EvalEffort>,
     pub kitling_version: String,
     pub cases: BTreeMap<CaseId, CaseCounts>,
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// RFC 3339 UTC.
     pub ran_at: String,
     pub provenance: Provenance,
 }
@@ -297,13 +266,11 @@ impl EvalResultV1 {
     /// The schema tag written into every encoding.
     pub const SCHEMA: &'static str = "kitling.eval-result/1";
 
-    /// The record's content identity: `sha256:<hex>` of its canonical encoding.
     #[must_use]
     pub fn id(&self) -> String {
         format!("sha256:{}", sha256_hex(self.canonical().encode()))
     }
 
-    /// The canonical JSON: every key present, keys sorted, integers only.
     #[must_use]
     pub fn canonical(&self) -> CanonicalValue {
         let provenance = match &self.provenance {
@@ -368,11 +335,6 @@ impl EvalResultV1 {
         encoding
     }
 
-    /// Reads a record written by [`Self::canonical`] or `serde_json`, refusing unknown fields.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for malformed JSON or a field outside the schema.
     pub fn from_json(text: &str) -> Result<Self, ValidationError> {
         let invalid =
             |error: serde_json::Error| ValidationError::new(error.to_string(), "evalResult");

@@ -33,15 +33,10 @@ use engine::{
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// What one observation did with the edits it found.
 #[derive(Debug, Default)]
 pub(super) struct EditPass {
-    /// Whether any edit became a Resource's new head.
     pub(super) adopted: bool,
-    /// Whether any differing copy was backed up into Version history and synced over with head.
     pub(super) synced: bool,
-    /// Delivered copies newly edited that are still settling: their receipts stay as they
-    /// were, so the edit is found again once it has been quiet.
     pub(super) settling: Vec<InstallationId>,
     /// Delivered copies that were synced over with head during this observation: their reviewed
     /// pre-sync `Modified` status must not be persisted over the refreshed `InSync` receipt.
@@ -49,17 +44,12 @@ pub(super) struct EditPass {
     /// Tracked sources that were synced over with head during this observation: their pre-sync
     /// observed digests must not overwrite the refreshed baseline.
     pub(super) synced_sources: Vec<String>,
-    /// When to look at the settling copies again.
     pub(super) settling_edits: Option<SettlingEdits>,
 }
 
-/// A copy of a Resource one observation found edited.
 #[derive(Clone, Copy, Debug)]
 enum EditedCopy<'a> {
-    /// A copy Kitling delivered, its receipt as observation reviewed it.
     Delivered(&'a InstallationReceipt),
-    /// A copy Kitling adopted the Resource from, tracked as this source (the first of those
-    /// at its location).
     Tracked(&'a NativeSourceRef),
 }
 
@@ -72,30 +62,13 @@ impl EditedCopy<'_> {
     }
 }
 
-/// The edit to adopt as a Resource's new head ([`fast_forward`]).
 struct FastForward<'a> {
-    /// The copy the new head is adopted from.
     source: EditedCopy<'a>,
-    /// Its files.
     files: CopyFiles,
-    /// Each edited tracked location, as its first source, with the copy's bundle digest as
-    /// discovery reads it: it becomes the baseline of every source at that location.
     tracked: Vec<(&'a NativeSourceRef, String)>,
 }
 
 impl SqliteLibraryBackend {
-    /// Takes in the edits this observation found: the delivered copies it reviewed as newly
-    /// edited, the ones already waiting for the user (reviewed again, since what they wait on
-    /// may have changed: a Project trusted, agent writes turned on, a copy fixed), and the
-    /// tracked sources whose copy held the head.
-    ///
-    /// A delivered copy settles first ([`crate::edit_flow::EditFlow::settle`]); while any copy
-    /// of a Resource settles, nothing of it is taken in and the newly edited ones keep their
-    /// receipts, so the next observation finds them again. Once quiet, the copies are reviewed
-    /// (`crate::edit_review`): the edit becomes the new head, adopted from that copy and
-    /// installed over every copy holding it so their receipts read in sync; the rest ask and are
-    /// persisted `Modified`. A tracked edit is a fast-forward ([`fast_forward`]). A failure is
-    /// logged and leaves the copies as reviewed.
     #[allow(clippy::too_many_lines)]
     pub(super) fn adopt_edited_copies(
         &mut self,
@@ -388,8 +361,6 @@ impl SqliteLibraryBackend {
         pass
     }
 
-    /// Saves and overwrites every auto-syncable hold in `holds`. Leaves residual holds
-    /// (`UntrustedProject` D6 and `Unreadable` D7) untouched as `Modified`.
     #[allow(clippy::too_many_arguments)]
     fn sync_review_holds(
         &mut self,
@@ -509,7 +480,7 @@ impl SqliteLibraryBackend {
             }
         }
         for group in locations {
-            // Never touch untrusted Project sources (D6), committed files, symlinks, or
+            // Never touch untrusted Project sources, committed files, symlinks, or
             // harness-managed folders.
             if group.iter().any(|source| {
                 (source.scope == Scope::Project
@@ -578,8 +549,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Makes `files`, the reviewed edit of `source`'s copy, the head of `resource` ("Edited in
-    /// <harness>"), then installs it over each copy in `taken` so their receipts read in sync.
     #[allow(clippy::too_many_arguments)]
     fn adopt_reviewed_edit(
         &mut self,
@@ -616,10 +585,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Makes `edit`'s copy the head of `resource` (as Use the copy's version does), then makes
-    /// every other copy holding the same edit Kitling's again: the new head is installed over
-    /// each delivered one in `receipts`, and every source at each edited tracked location takes
-    /// the copy there as its baseline.
     fn adopt_edit(
         &mut self,
         library: &LibraryId,
@@ -695,8 +660,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// Whether a tracked copy of `resource` is the user's own: the bytes last read there (this
-/// observation's, else the recorded ones) are not its baseline.
 pub(super) fn holds_own_copy(resource: &Resource, observed: &[ObservedSourceCopy]) -> bool {
     resource.sources.iter().any(|source| {
         source.status != SourceStatus::Missing
@@ -835,9 +798,6 @@ fn fast_forward<'a>(
     })
 }
 
-/// Whether a file `files` adds to or changes from `resource`'s head is a script (executable,
-/// named like one, or starting with `#!`) or raises a permission question (`crate::RULES`),
-/// which only the user may answer.
 fn raises_question(resource: &Resource, files: &CopyFiles) -> bool {
     let edited = files
         .files
@@ -865,8 +825,6 @@ fn raises_question(resource: &Resource, files: &CopyFiles) -> bool {
         .is_empty()
 }
 
-/// Whether `receipt` delivered `resource`'s head as it is: exactly its files, each with the
-/// same path, digest, and executable bit.
 fn delivered_verbatim(resource: &Resource, receipt: &InstallationReceipt) -> bool {
     receipt.files.len() == resource.files.len()
         && receipt.files.iter().all(|delivered| {

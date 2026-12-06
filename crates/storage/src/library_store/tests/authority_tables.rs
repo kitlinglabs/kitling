@@ -75,7 +75,6 @@ fn authority_publication_applies_changed_and_removed_rows() -> Result<(), Box<dy
     Ok(())
 }
 
-/// A snapshot with one row in every authority section, all referring to `resource`.
 fn authority_snapshot(resource: &Resource) -> Result<LibrarySnapshot, serde_json::Error> {
     serde_json::from_value(serde_json::json!({
         "schemaVersion": CURRENT_PORTABLE_PACKAGE_VERSION,

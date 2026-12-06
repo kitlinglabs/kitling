@@ -9,42 +9,29 @@ use domain::harness::HarnessId;
 use domain::upstream::{CommitId, UpstreamSourceKind};
 use rusqlite::params;
 
-/// One harness plugin Kitling brought in, or found already followed by a source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HarnessPluginAdoption {
     pub harness: HarnessId,
     /// The plugin's id in the harness (`release-tools@acme`): untrusted text.
     pub plugin_id: String,
-    /// The repository its marketplace was added from (`github.com/acme/tools`).
     pub repository: String,
-    /// The source that follows the plugin; `None` once that source was removed (declined).
     pub source_id: Option<String>,
-    /// The plugin's commit the harness had installed when last seen.
     pub harness_commit: Option<CommitId>,
-    /// Whether the plugin was installed and enabled when last seen.
     pub present: bool,
 }
 
-/// A marketplace plugin source the Library follows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FollowedPlugin {
     pub source_id: String,
-    /// The identity of its catalog's repository (`github.com/acme/tools`).
     pub repository: String,
-    /// The plugin's name in that catalog.
     pub plugin: String,
 }
 
 impl LibraryStore {
-    /// Every harness plugin adoption, by harness and plugin id.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a row that cannot be read back.
     pub fn harness_plugin_adoptions(&self) -> Result<Vec<HarnessPluginAdoption>, LibraryError> {
         let rows = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT harness, plugin_id, repository, source_id, harness_commit, present
                  FROM harness_plugin_adoptions ORDER BY harness, plugin_id",
             )
@@ -87,10 +74,6 @@ impl LibraryStore {
     /// Records `adoption` unless its harness already has a row for that plugin, which is kept
     /// as it is (a declined plugin stays declined). Returns whether it was recorded. A source
     /// removed since the caller read it records the plugin as declined.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn record_harness_plugin_adoption(
         &self,
         adoption: &HarnessPluginAdoption,
@@ -115,12 +98,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("record a harness plugin adoption", source))
     }
 
-    /// Records whether the harness plugin `plugin_id` of `harness` was installed and enabled
-    /// when last seen. Returns whether a row changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn record_harness_plugin_present(
         &self,
         harness: HarnessId,
@@ -137,12 +114,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("record a harness plugin's presence", source))
     }
 
-    /// Records `commit` as the commit of `plugin_id` its harness installed, which the source
-    /// that follows it is at.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn record_harness_plugin_commit(
         &self,
         harness: HarnessId,
@@ -159,15 +130,10 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("record a harness plugin's commit", source))
     }
 
-    /// Every marketplace plugin source the Library follows, oldest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or an invalid-data error for a source that cannot be read back.
     pub fn followed_plugins(&self) -> Result<Vec<FollowedPlugin>, LibraryError> {
         let rows = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT source_id, kind_json FROM upstream_sources WHERE kind = 'marketplace'
                  ORDER BY added_at_ms, source_id",
             )

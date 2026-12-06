@@ -1,5 +1,5 @@
 //! Settings → Agent access, the "Eval budget" panel: tokens and optional dollars per run and per day
-//! (docs/mcp-agent-ux-plan.md, 5.4). Shown while "Agents can run evals" is on.
+//!. Shown while "Agents can run evals" is on.
 //!
 //! Each row saves when Return is pressed in one of its fields or focus leaves it. A value that
 //! doesn't parse, or a day smaller than one run, is not saved and says why under its row; the
@@ -33,7 +33,6 @@ use gpui_component::{
 };
 use runtime::preferences::{AgentEvalBudget, SpendLimit};
 
-/// One budget row: per run or per day.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BudgetRow {
     PerRun,
@@ -62,7 +61,6 @@ impl BudgetRow {
     }
 }
 
-/// The budget `typed` (tokens, dollars) in `row` makes of `budget`, or why it can't.
 pub(crate) fn typed_budget(
     budget: AgentEvalBudget,
     row: BudgetRow,
@@ -78,7 +76,6 @@ pub(crate) fn typed_budget(
     Ok(budget)
 }
 
-/// A row's two fields.
 struct Fields {
     tokens: Entity<InputState>,
     dollars: Entity<InputState>,
@@ -86,17 +83,11 @@ struct Fields {
 
 pub(crate) struct AgentEvalBudgetView {
     settings_route: Entity<SettingsRoute>,
-    /// Built on first render, which has the window an input needs.
     fields: Option<[Fields; 2]>,
-    /// The budget the fields were last filled from.
     shown: AgentEvalBudget,
-    /// Why each row's last save was refused.
     errors: [Option<SharedString>; 2],
-    /// What each row's fields held when its save was refused (tokens, dollars).
     refused: [Option<(String, String)>; 2],
-    /// The open Library, whose spend ledger says what agents spent today.
     library: Option<Entity<LibrarySessionController>>,
-    /// Tokens every agent's runs spent today, once read.
     spent_today: Option<u64>,
     spend_read: Option<gpui::Task<()>>,
     subscriptions: Vec<Subscription>,
@@ -112,8 +103,6 @@ const fn index(row: BudgetRow) -> usize {
 }
 
 impl AgentEvalBudgetView {
-    /// The panel for `settings_route`'s budget; with `library`, it also says what agents spent
-    /// today.
     pub(crate) fn new(
         settings_route: Entity<SettingsRoute>,
         library: Option<Entity<LibrarySessionController>>,
@@ -151,7 +140,6 @@ impl AgentEvalBudgetView {
         view
     }
 
-    /// Reads what agents spent today from the open Library; nothing shows without one.
     fn read_spent_today(&mut self, cx: &Context<Self>) {
         let Some(handle) = self
             .library
@@ -225,7 +213,6 @@ impl AgentEvalBudgetView {
         self.fields = Some(fields);
     }
 
-    /// Fills every field from `budget`.
     fn show(&mut self, budget: AgentEvalBudget, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = budget;
         if let Some(fields) = &self.fields {
@@ -242,7 +229,6 @@ impl AgentEvalBudgetView {
         cx.notify();
     }
 
-    /// What `row`'s fields hold now (tokens, dollars).
     fn typed(&self, row: BudgetRow, cx: &Context<Self>) -> Option<(String, String)> {
         self.fields.as_ref().map(|fields| {
             let fields = &fields[index(row)];
@@ -263,7 +249,6 @@ impl AgentEvalBudgetView {
         }
     }
 
-    /// Saves `row` from its fields, or says why it can't.
     fn save(&mut self, row: BudgetRow, window: &mut Window, cx: &mut Context<Self>) {
         let Some((tokens, dollars)) = self.typed(row, cx) else {
             return;
@@ -462,8 +447,6 @@ mod view_tests {
         cx.run_until_parked();
     }
 
-    /// A valid row is saved with the rest of the eval settings and shown as stored; an invalid
-    /// one is not saved and says why under its row until the user types again.
     #[gpui::test]
     fn saving_a_row_stores_the_budget_or_says_why_not(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
@@ -524,8 +507,6 @@ mod keyboard_tests {
     use super::*;
     use desktop_app::account_session::AccountRuntime;
 
-    /// Return in a field saves its row from the keyboard; a refused value's error stays shown
-    /// after the input's own change notice, until the user edits the field.
     #[gpui::test]
     fn return_saves_the_row_and_its_error_stays_until_an_edit(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);

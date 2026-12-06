@@ -33,17 +33,12 @@ use runtime::outcomes::{CreatedResourceDelivery, LibraryMutationError, LibraryMu
 
 use super::controller::{CreateResourceContext, submit_resource_mutation};
 
-/// A save the editor admitted and is about to submit.
 struct AdmittedSave {
     request: AuthoringSaveRequest,
-    /// The mutation that writes it: the request's own, or a new harness instruction file.
     mutation: LibraryMutation,
     create_context: Option<CreateResourceContext>,
-    /// The editor edits a harness's instructions, which close without showing a Resource.
     instructions: bool,
-    /// The head an update replaces, which the saved notice's Undo restores.
     previous_head: Option<domain::identifiers::RevisionId>,
-    /// The saved name and kind, to name a clash the Library refuses.
     name: String,
     kind: ResourceKind,
 }
@@ -54,7 +49,6 @@ impl AdmittedSave {
     }
 }
 
-/// What a committed save closes the editor with.
 struct SavedResource {
     resource_id: ResourceId,
     read_model: std::sync::Arc<LibraryStatusReadModel>,
@@ -62,7 +56,6 @@ struct SavedResource {
 }
 
 impl ResourceEditorController {
-    /// Saves the open editor, or, when none is open, the inspector's inline edit.
     pub(crate) fn save_resource(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.intent(cx).is_none() && self.resource_route.read(cx).edit_session().is_some() {
             self.resource_route
@@ -78,7 +71,6 @@ impl ResourceEditorController {
         }
     }
 
-    /// Starts a save when the editor can save now, or shows why it cannot.
     fn admit_save(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AdmittedSave> {
         if self.library.read(cx).session().subscription().is_none() {
             self.update_state(cx, |route| {
@@ -168,8 +160,6 @@ impl ResourceEditorController {
         })
     }
 
-    /// Submits an admitted save and, when it commits, clears its recovery draft before
-    /// completing it.
     fn submit_save(&self, save: AdmittedSave, window: &Window, cx: &mut Context<Self>) {
         let (admission, receiver) =
             match submit_resource_mutation(&self.library, save.mutation.clone(), cx) {
@@ -246,8 +236,6 @@ impl ResourceEditorController {
         .detach();
     }
 
-    /// Applies a submitted save's result: a commit advances or closes the editor, anything
-    /// else is recorded as a failure.
     fn complete_save(
         &mut self,
         save: AdmittedSave,
@@ -360,8 +348,6 @@ impl ResourceEditorController {
         );
     }
 
-    /// The save committed while newer edits kept arriving: stay in the editor on the saved
-    /// Resource.
     fn keep_editing_saved(
         &self,
         resource_id: &ResourceId,
@@ -385,8 +371,6 @@ impl ResourceEditorController {
         window.push_notification(Notification::info("Saved. Newer edits remain."), cx);
     }
 
-    /// Closes the editor on a committed save, reports how delivery went, and asks the shell
-    /// to show the saved Resource.
     fn close_saved_editor(
         &mut self,
         create_context: Option<&CreateResourceContext>,
@@ -434,8 +418,6 @@ impl ResourceEditorController {
         });
     }
 
-    /// Moves a refused save's message onto the name field, whose name another Resource has,
-    /// and focuses it for the rename.
     fn show_name_taken(&self, message: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let name_input = self.state.read(cx).name.clone();
         self.update_state(cx, |route| {
@@ -445,8 +427,6 @@ impl ResourceEditorController {
         name_input.read(cx).focus_handle(cx).focus(window, cx);
     }
 
-    /// Settles a Resource mutation the Library did not commit: records the failure on the editor
-    /// and, for a create, reopens the create dialog the save closed.
     fn reject_resource_save(
         &mut self,
         creates_resource: bool,

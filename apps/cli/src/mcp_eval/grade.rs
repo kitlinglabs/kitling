@@ -1,5 +1,5 @@
 //! Grading an MCP trial: a read-only case by its final answer, a write case by the Library state
-//! it left, read back through `kitling.cli/1` (docs/mcp-agent-ux-plan.md, Phase 3).
+//! it left, read back through `kitling.cli/1`.
 
 use domain::resource::ResourceKind;
 use protocol::request::Request;
@@ -8,18 +8,11 @@ use serde_json::Value;
 use super::sandbox::SandboxLibrary;
 use super::suite::StateCheck;
 
-/// Whether `answer` is `expected`. Only surrounding whitespace and backticks are ignored, so a
-/// case measures finding the answer, not Markdown habits.
 #[must_use]
 pub fn answer_matches(expected: &str, answer: &str) -> bool {
     answer.trim().trim_matches('`').trim() == expected
 }
 
-/// Every check against the Library; `Err` names the first that failed and what was there.
-///
-/// # Errors
-///
-/// Returns the failed check in plain words, or the read that couldn't be made.
 pub fn check_state(library: &SandboxLibrary, checks: &[StateCheck]) -> Result<(), String> {
     for check in checks {
         match check {
@@ -102,7 +95,6 @@ fn strings_at(value: &Value, key: &str) -> Vec<String> {
         })
 }
 
-/// Every entry of a list operation, page by page.
 pub(super) fn all_entries(
     library: &SandboxLibrary,
     page: impl Fn(usize) -> Request,
@@ -126,7 +118,6 @@ pub(super) fn all_entries(
     }
 }
 
-/// The harness ids the Resource with `id` is installed for, as `resource_list` reports them.
 pub(super) fn installed_for(
     library: &SandboxLibrary,
     kind: ResourceKind,

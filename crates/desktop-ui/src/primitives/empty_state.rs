@@ -10,10 +10,6 @@ use gpui_component::{
     empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle},
 };
 
-/// `empty` inside an observed element with `id`, `role` and `label`, so verify's queries and
-/// the alert-beside-empty-state rule find it. The wrapper takes `Empty`'s own outer layout
-/// (full width, flexible, shrinkable column) and the caller's `style`, so it sits where the
-/// `Empty` did; the `Empty` fills it.
 pub(crate) fn announced_empty(
     id: ElementId,
     role: Role,

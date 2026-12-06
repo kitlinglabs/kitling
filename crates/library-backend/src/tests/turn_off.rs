@@ -5,10 +5,8 @@
 use super::*;
 use engine::mutations::TurnedOffResource;
 
-/// The Library, its home, the Skills delivered and how many copies were written.
 type DeliveredSkills = (tempfile::TempDir, tempfile::TempDir, Vec<ResourceId>, usize);
 
-/// Two Skills, each delivered to every user Target with its own Skills folder (two or more).
 fn delivered_skills() -> Result<DeliveredSkills, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
@@ -60,7 +58,6 @@ fn delivered_skills() -> Result<DeliveredSkills, Box<dyn Error>> {
     Ok((library, home, ids, targets.len() * resources.len()))
 }
 
-/// Turns `resource_ids` off with a backend failing at `point` (if any).
 fn turn_off(
     library: &Path,
     home: &Path,
@@ -95,7 +92,6 @@ fn turn_off(
     Ok(turned_off)
 }
 
-/// The receipts of `resource_ids` still in the Library, and their copies still on disk.
 fn receipts_and_copies(
     library: &Path,
     resource_ids: &[ResourceId],
@@ -112,7 +108,6 @@ fn receipts_and_copies(
     Ok((receipts, copies))
 }
 
-/// The `remove-availability` operations in `state`.
 fn removals_in(
     library: &Path,
     state: OperationLedgerState,
@@ -151,10 +146,6 @@ fn a_turn_off_removes_every_copy_each_as_its_own_removal() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// A run that stops after its copies left but before its publication leaves every removal of
-/// the run for recovery, each read as a lone removal stopped at the same point: the copy gone
-/// and its receipt still there, so recovery asks for review. A run that stops after its
-/// publication leaves each removal provably done. Off stands either way.
 #[test]
 fn a_turn_off_run_stopped_part_way_leaves_each_removal_recoverable() -> Result<(), Box<dyn Error>> {
     let (library, home, resource_ids, copies) = delivered_skills()?;

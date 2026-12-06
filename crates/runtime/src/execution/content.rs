@@ -19,9 +19,7 @@ use library_backend::SqliteLibraryBackend;
 use std::sync::{MutexGuard, PoisonError};
 
 pub enum ContentOutcome {
-    /// Publishes through the Prompt query admission.
     PromptCommand(Result<PromptCommandResult, SupervisorError>),
-    /// Publishes through the Context query admission.
     ContextCommand(Result<ContextCommandResult, SupervisorError>),
     PromptMutation {
         result_sender: Responder<PromptMutationOutcome, SupervisorError>,

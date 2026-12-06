@@ -1,4 +1,4 @@
-//! Turn off (docs/library-control-plan.md, Phase 2): once the Resources are recorded off, all
+//! Turn off: once the Resources are recorded off, all
 //! in one step, every copy Kitling wrote of each leaves its harness folder through the
 //! receipt-checked removal `RemoveAvailability` uses, each journaled as its own availability
 //! removal. A copy changed in the harness, one Kitling cannot check, and the user's own copy
@@ -33,14 +33,9 @@ use engine::operation::OperationContext;
 use harnesses::filesystem::QuarantinedArtifact;
 use storage::LibraryError;
 
-/// The most copies one run removes and publishes. Each removal's history entry is its
-/// evidence for recovery, so every entry of a run must still be in the bounded history
-/// ([`storage::library_store::MAX_HISTORY_ROWS`]) when its removal's checkpoint is recorded.
 const MAX_REMOVALS_PER_RUN: usize = 64;
 const _: () = assert!(MAX_REMOVALS_PER_RUN < storage::library_store::MAX_HISTORY_ROWS);
 
-/// A copy of an Off Resource a run removes: its receipt alone accounts for it, and the review
-/// under the run's write session found it as Kitling wrote it (or already gone).
 struct OffRemoval {
     resource_name: String,
     receipt: InstallationReceipt,
@@ -48,8 +43,6 @@ struct OffRemoval {
     plan: AvailabilityRemovalPlan,
 }
 
-/// A removal of a run past its external-effect checkpoint: its copy quarantined (as nothing for
-/// a copy already gone) and waiting for its folder's flush.
 struct StartedRemoval {
     step: OperationContext,
     removal: OffRemoval,
@@ -57,8 +50,6 @@ struct StartedRemoval {
 }
 
 impl SqliteLibraryBackend {
-    /// [`LibraryMutation::TurnOff`]: records every Resource it can turn off as off, then removes
-    /// the copies Kitling wrote of each and reports, per Resource, what stayed.
     pub(super) fn turn_off(
         &mut self,
         library: &LibraryId,
@@ -92,10 +83,6 @@ impl SqliteLibraryBackend {
         }))
     }
 
-    /// Removes the copies Kitling wrote of the Off `resource_ids`, linked aliases first, and
-    /// returns how many went of each. A removal that fails leaves its copy where it is (or
-    /// leaves its operation for recovery once its copy was touched), reported with the rest;
-    /// Off itself stands.
     fn remove_copies_of_off(
         &self,
         resource_ids: &[ResourceId],
@@ -124,8 +111,6 @@ impl SqliteLibraryBackend {
         Ok(removed)
     }
 
-    /// Removes the linked aliases among the copies Kitling wrote of the Off `resource_id`, one
-    /// `RemoveAvailability` each, and returns how many went.
     fn remove_linked_aliases_of_off(
         &self,
         resource_id: &ResourceId,
@@ -153,9 +138,6 @@ impl SqliteLibraryBackend {
         Ok(removed)
     }
 
-    /// The next linked alias Kitling wrote of `resource_id` that its receipt alone accounts for
-    /// and that is still what Kitling wrote, as a reviewed removal, skipping receipts already
-    /// `tried`.
     fn next_alias_removal(
         &self,
         resource_id: &ResourceId,
@@ -419,9 +401,6 @@ impl SqliteLibraryBackend {
             .collect()
     }
 
-    /// The one publication of a run: every receipt in `gone` leaves the Library, each with its
-    /// removal's history entry, the Resources as they are. Checked as a lone removal's
-    /// publication is: each Resource still at the reviewed version and each receipt unchanged.
     fn publish_removal_run(
         &self,
         gone: &[(OperationContext, OffRemoval)],
@@ -484,8 +463,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Records that the run removal `step` failed with `error`: failed outright before its
-    /// copy was touched, for recovery after.
     fn fail_removal(&self, step: &OperationContext, error: &SqliteLibraryBackendError) {
         tracing::warn!(
             %error,
@@ -494,8 +471,6 @@ impl SqliteLibraryBackend {
         self.fail_operation_ledger(step.ledger_id(), &error.to_string());
     }
 
-    /// The copies of `resource_id` still in harness folders: a receipt Turn off could not remove
-    /// (changed in the harness, or out of reach), and each present copy of the user's own.
     fn copies_left(
         &self,
         resource_id: &ResourceId,

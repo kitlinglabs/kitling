@@ -39,7 +39,6 @@ pub fn import_slug(snapshot: &LibrarySnapshot, name: &str, kind: ResourceKind) -
         .map(|slug| slug.to_string())
 }
 
-/// A read skill folder to import.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFolder {
     pub name: String,
@@ -49,12 +48,9 @@ pub struct ImportedFolder {
     pub format: RepresentationFormat,
     pub entrypoint_path: String,
     pub files: Vec<AdoptedResourceFile>,
-    /// The folder's name, recorded as the revision's origin.
     pub folder_name: String,
 }
 
-/// A folder checked against its review: the bundle it commits and the fields of the Resource it
-/// becomes. Folder import and upstream install share it.
 pub(super) struct CheckedFolder {
     pub(super) bundle: Vec<BundleContent>,
     pub(super) manifest: Vec<ResourceFile>,
@@ -70,13 +66,6 @@ pub(super) struct CheckedFolder {
 }
 
 impl ImportedFolder {
-    /// Validates the folder and builds its bundle. `expected_digest` is the bundle digest the
-    /// user reviewed; files that no longer match it are refused.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an invalid bundle and a conflict when the files no longer
-    /// match the review.
     pub(super) fn check(
         self,
         expected_digest: &BundleDigest,
@@ -114,15 +103,6 @@ impl CheckedFolder {
         self.kind
     }
 
-    /// The transition that makes `resource` this folder: the folder's files, format, and
-    /// entrypoint become its bundle, recorded as its newest revision, while its identity, name,
-    /// and earlier revisions stay. Any Resource of this kind qualifies, whatever its format or
-    /// entrypoint: delivery renders the new bundle for every harness.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for a Resource of another kind, or when the bundle is
-    /// invalid.
     pub(super) fn replacing(
         &self,
         resource: &Resource,
@@ -145,12 +125,6 @@ impl CheckedFolder {
         )?)
     }
 
-    /// The new Resource this folder becomes, under the first free slug of `snapshot` (a name
-    /// already in use takes `name-2`).
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the Resource cannot be built.
     pub(super) fn new_resource(
         &self,
         snapshot: &LibrarySnapshot,
@@ -189,11 +163,6 @@ where
     /// Imports one read folder as a new Resource. A name already in use takes the first free
     /// slug (`name-2`). `expected_digest` is the bundle digest the user reviewed; files that no
     /// longer match it are refused.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an invalid bundle, a conflict when the files no longer
-    /// match the review, and a lock, recovery, or persistence error otherwise.
     pub fn import_folder(
         &self,
         data_root: &Path,
@@ -240,12 +209,6 @@ where
     /// Resource whose name it has. Its files, format, and entrypoint are the folder's; its name,
     /// identity, sources, and earlier versions stay, so Undo can put the version before back.
     /// `expected_digest` is the bundle digest the user reviewed.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an invalid bundle or a Resource of another kind, a not
-    /// found error when the Resource is gone, a conflict when the files no longer match the
-    /// review, and a lock, recovery, or persistence error otherwise.
     pub fn replace_with_folder(
         &self,
         data_root: &Path,

@@ -8,24 +8,18 @@ use domain::identifiers::CanonicalRelativePath;
 use domain::prompt_context::ContextDocument;
 use domain::tokens::approximate_tokens;
 
-/// Above this many tokens, an import asks before it saves.
 pub const LARGE_IMPORT_TOKENS: u64 = 200_000;
 
-/// Why a file in the folder was left out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkipReason {
-    /// Hidden, or ignored by the folder's `.gitignore`.
     Ignored,
-    /// Not UTF-8 text.
     NotText,
-    /// Larger than one note may be.
     TooLarge,
     /// A name that cannot be a note path.
     BadName,
 }
 
 impl SkipReason {
-    /// Plain words for the reason, for a summary of what was left out.
     #[must_use]
     pub const fn describe(self) -> &'static str {
         match self {
@@ -37,16 +31,11 @@ impl SkipReason {
     }
 }
 
-/// What reading a folder found: the text files, in path order, and the files left out.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FolderImport {
-    /// Each text file as a note at its path inside the folder.
     pub notes: Vec<NoteChange>,
-    /// Paths of skipped files with why. Ignored files are counted, not listed.
     pub skipped: Vec<(String, SkipReason)>,
-    /// How many hidden or ignored entries were left out.
     pub ignored_count: usize,
-    /// Approximate tokens of every note.
     pub token_count: u64,
 }
 
@@ -58,12 +47,6 @@ impl FolderImport {
     }
 }
 
-/// Reads every text file under `folder`, skipping hidden files, files the folder's `.gitignore`
-/// ignores, binary files, and files too large for a note.
-///
-/// # Errors
-///
-/// Returns the walk's error when `folder` cannot be read.
 pub fn read_folder(folder: &Path) -> Result<FolderImport, std::io::Error> {
     if !folder.is_dir() {
         return Err(std::io::Error::new(
@@ -131,7 +114,6 @@ pub fn read_folder(folder: &Path) -> Result<FolderImport, std::io::Error> {
     Ok(import)
 }
 
-/// `folder` relative to `root` as a canonical path, when `folder` is inside `root`.
 #[must_use]
 pub fn relative_inside(root: &Path, folder: &Path) -> Option<String> {
     let root = root.canonicalize().ok()?;

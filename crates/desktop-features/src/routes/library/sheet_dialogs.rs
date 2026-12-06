@@ -4,7 +4,6 @@
 
 use gpui::FocusHandle;
 
-/// A sheet the Library session shows as a dialog.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Sheet {
     AddFromGit,
@@ -12,43 +11,32 @@ pub(crate) enum Sheet {
     SourceFolder,
     ProjectTrust,
     PluginPicker,
-    /// The questions adding a source asks before it installs.
     InstallQuestions,
-    /// Share on a Skill: Export a copy, or Add to a marketplace.
     Share,
-    /// The changed-there dialog: Replace with yours.
     Replace,
-    /// Delete of Resources, naming where it removes from.
     Delete,
-    /// How a queue of plugins ended, when some couldn't come over.
     QueueSummary,
-    /// The one-time review of copies an older Kitling made by mistake.
     NumberedCopies,
 }
 
-/// The session's open sheets, in the order they opened.
 #[derive(Default)]
 pub(crate) struct SheetDialogs {
     open: Vec<(Sheet, FocusHandle)>,
 }
 
 impl SheetDialogs {
-    /// `sheet` opened its dialog, whose focus handle is `dialog`.
     pub(crate) fn opened(&mut self, sheet: Sheet, dialog: FocusHandle) {
         self.open.push((sheet, dialog));
     }
 
-    /// Whether any of the session's sheets has its dialog open.
     pub(crate) const fn any_open(&self) -> bool {
         !self.open.is_empty()
     }
 
-    /// The open sheets, last opened first.
     pub(crate) fn open_top_first(&self) -> Vec<Sheet> {
         self.open.iter().rev().map(|(sheet, _)| *sheet).collect()
     }
 
-    /// `sheet`'s dialog, if it is open.
     #[cfg(test)]
     pub(crate) fn dialog(&self, sheet: Sheet) -> Option<&FocusHandle> {
         self.open
@@ -58,13 +46,11 @@ impl SheetDialogs {
             .map(|(_, dialog)| dialog)
     }
 
-    /// `sheet`'s dialog, which its caller closes now; it is no longer open.
     pub(crate) fn take(&mut self, sheet: Sheet) -> Option<FocusHandle> {
         let index = self.open.iter().rposition(|(open, _)| *open == sheet)?;
         Some(self.open.remove(index).1)
     }
 
-    /// The dialog `dialog` closed: it is forgotten.
     pub(crate) fn forget(&mut self, dialog: &FocusHandle) {
         self.open.retain(|(_, open)| open != dialog);
     }

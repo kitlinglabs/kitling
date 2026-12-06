@@ -57,8 +57,6 @@ fn tries(id: &str, harness: HarnessId) -> TryComparison {
     }
 }
 
-/// A skill that ran in Claude Code and Codex, where only Codex failed `asks`; the tries list
-/// both harnesses' tries of `asks`, Claude Code's first.
 fn two_harness_skill() -> EvalSkillCard {
     let mut card = card(
         summary(
@@ -114,7 +112,6 @@ fn resource(name: &str) -> ResourceId {
     ResourceId::try_new(name).unwrap_or_else(|error| panic!("{error:?}: valid"))
 }
 
-/// Three tested skills, listed alpha, beta, gamma.
 fn three_skills() -> EvalOverview {
     let tested = || {
         card(
@@ -147,8 +144,6 @@ fn page(view: &Entity<EvalsView>, cx: &VisualTestContext) -> Rc<EvalsPage> {
     })
 }
 
-/// See a try opens the tries of the harness that failed, not the first harness's tries of a
-/// test with the same name.
 #[gpui::test]
 fn see_a_try_opens_the_failing_harness_s_tries(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -176,8 +171,6 @@ fn see_a_try_opens_the_failing_harness_s_tries(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A read keeps the selection while its skill is still listed and moves it to the first row
-/// when it is gone; the page shows the selected skill.
 #[gpui::test]
 fn a_read_keeps_the_selection_or_moves_it_to_the_first_row(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -215,8 +208,6 @@ fn a_read_keeps_the_selection_or_moves_it_to_the_first_row(cx: &mut gpui::TestAp
     );
 }
 
-/// Opening a listed skill's sheet selects that skill, so the page behind the sheet is the
-/// skill it is for.
 #[gpui::test]
 fn opening_a_sheet_selects_its_skill(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = crate::test_harness::root_shell_window(cx);
@@ -237,8 +228,6 @@ fn opening_a_sheet_selects_its_skill(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// More actions → Add eval in the Library opens the Evals page on that skill, so the page
-/// behind its sheet is the skill the sheet is for.
 #[gpui::test]
 fn add_eval_from_the_library_selects_its_skill(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = crate::test_harness::root_shell_window(cx);
@@ -256,7 +245,6 @@ fn add_eval_from_the_library_selects_its_skill(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Saves a setup (Claude Code on sonnet) without touching any store.
 fn set_up(cx: &mut VisualTestContext) {
     use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
     let sonnet = EvalModel::new("sonnet").unwrap_or_else(|error| panic!("{error}"));
@@ -280,8 +268,6 @@ fn setup_view(view: &Entity<EvalsView>, cx: &VisualTestContext) -> Option<Entity
     })
 }
 
-/// Before evals are set up the page is Set up evals; Add eval from the Library waits for it,
-/// and its sheet opens once Save and continue saved a setup.
 #[gpui::test]
 fn add_eval_from_the_library_sets_up_evals_first(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = crate::test_harness::root_shell_window(cx);
@@ -345,8 +331,6 @@ fn add_eval_from_the_library_sets_up_evals_first(cx: &mut gpui::TestAppContext) 
     assert!(view.read_with(cx, |view, _| view.sheet().is_some()));
 }
 
-/// Switching a check on before evals are set up shows Set up evals and holds the check; saving
-/// writes it.
 #[gpui::test]
 fn a_check_switched_on_before_setup_waits_for_it(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -370,7 +354,6 @@ fn a_check_switched_on_before_setup_waits_for_it(cx: &mut gpui::TestAppContext) 
     );
 }
 
-/// Cancelling a sheet opened from the Library goes back to the Library, where the person was.
 #[gpui::test]
 fn cancelling_add_eval_from_the_library_goes_back(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = crate::test_harness::root_shell_window(cx);
@@ -390,7 +373,6 @@ fn cancelling_add_eval_from_the_library_goes_back(cx: &mut gpui::TestAppContext)
     assert_eq!(route, Route::Resources);
 }
 
-/// A stale read's answer changes nothing.
 #[gpui::test]
 fn a_stale_read_is_ignored(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -406,7 +388,6 @@ fn a_stale_read_is_ignored(cx: &mut gpui::TestAppContext) {
     assert!(Rc::ptr_eq(&shown, &page(&view, cx)));
 }
 
-/// ↑ and ↓ move the selection a row at a time and stop at either end of the list.
 #[gpui::test]
 fn select_by_stays_inside_the_list(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -427,7 +408,6 @@ fn select_by_stays_inside_the_list(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// ← and → move between a test's tries and stop at its first and last.
 #[gpui::test]
 fn move_try_stays_inside_the_test_s_tries(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
@@ -509,7 +489,6 @@ fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A Library that records each run it is asked to start and starts none.
 pub(in crate::routes::evals) struct StartRecorder(
     pub(in crate::routes::evals) Rc<std::cell::RefCell<Vec<engine::eval_checks::EvalRunStart>>>,
 );
@@ -559,7 +538,6 @@ impl desktop_app::eval_runs::EvalLibrary for StartRecorder {
     }
 }
 
-/// A view following runs that `library` starts (and records), showing `overview`.
 fn recording_view(
     overview: EvalOverview,
     cx: &mut gpui::TestAppContext,
@@ -594,8 +572,6 @@ fn popover_open(view: &Entity<EvalsView>, cx: &VisualTestContext) -> bool {
     view.read_with(cx, |view, _| view.run_popover.is_some())
 }
 
-/// A stopped run shows how far it got, and Finish run opens the popover set to exactly the
-/// trials it is missing.
 #[gpui::test]
 fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
     use crate::routes::evals::evals_presenters::tests::{stopped, stopped_cells};
@@ -644,8 +620,6 @@ fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Run standard under a quick check opens the Run popover set to Standard; it starts nothing
-/// alone.
 #[gpui::test]
 fn run_standard_opens_the_popover_set_to_standard(cx: &mut gpui::TestAppContext) {
     use crate::routes::evals::run_popover::Depth;
@@ -667,8 +641,6 @@ fn run_standard_opens_the_popover_set_to_standard(cx: &mut gpui::TestAppContext)
     assert!(started.borrow().is_empty(), "nothing started");
 }
 
-/// Run eval and ⌘R open the Run popover with focus in it; Cancel and Esc close it; none of
-/// them starts a run. Options with no cases aren't offered.
 #[gpui::test]
 fn run_eval_opens_the_popover_and_starts_nothing_alone(cx: &mut gpui::TestAppContext) {
     let tested = card(summary(Some(86), None, Vec::new()), true);
@@ -709,8 +681,6 @@ fn run_eval_opens_the_popover_and_starts_nothing_alone(cx: &mut gpui::TestAppCon
     assert!(started.borrow().is_empty(), "nothing started");
 }
 
-/// Run N trials (or Return) starts what the popover says: the depth, cases, harnesses and
-/// this run's model.
 #[gpui::test]
 fn run_n_trials_starts_the_chosen_run(cx: &mut gpui::TestAppContext) {
     use crate::routes::evals::run_popover::{CaseChoice, Depth};
@@ -764,8 +734,6 @@ fn run_n_trials_starts_the_chosen_run(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// See a trial on a failure that landed while the run goes opens that trial's steps, listed
-/// after the result's own tries.
 #[gpui::test]
 fn see_a_trial_opens_a_failure_while_the_run_goes(cx: &mut gpui::TestAppContext) {
     use crate::routes::evals::run_strip::tests::{live_run, shown};
@@ -863,8 +831,6 @@ impl desktop_app::eval_harnesses::HarnessProbe for NeverAnswers {
     }
 }
 
-/// What Set up evals shows: the form's harnesses with whether each is ticked, its model and
-/// version; `None` while it waits on its first probe.
 fn setup_rows(
     setup: &Entity<EvalSetupView>,
     cx: &VisualTestContext,
@@ -947,7 +913,6 @@ fn set_up_evals_shows_what_it_knows_before_the_probe_answers(cx: &mut gpui::Test
     );
 }
 
-/// A skill with no eval yet, which the picker offers.
 fn untested(name: &str) -> engine::eval_overview::UntestedSkill {
     engine::eval_overview::UntestedSkill {
         resource_id: resource(name),
@@ -961,8 +926,6 @@ fn untested(name: &str) -> engine::eval_overview::UntestedSkill {
     }
 }
 
-/// No skill has an eval: the page is Kit's command palette. Typing narrows it without
-/// redrawing the page (the palette holds the query), and Return opens the highlighted skill.
 #[gpui::test]
 fn typing_in_the_picker_redraws_only_the_picker(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = crate::test_harness::root_shell_window(cx);
@@ -998,8 +961,6 @@ fn typing_in_the_picker_redraws_only_the_picker(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// The list is virtual: a Library of many tested skills builds only the rows in view, and
-/// moving the selection past them scrolls the selected row into view.
 #[gpui::test]
 fn the_list_builds_only_the_rows_in_view(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);

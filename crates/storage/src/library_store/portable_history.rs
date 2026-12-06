@@ -14,18 +14,14 @@ use rusqlite::{Transaction, params};
 use std::collections::HashMap;
 use std::path::Path;
 
-/// One published revision as a Library file carries it: the revision with its stored origin, and
-/// its verified bytes.
 #[derive(Clone, Debug)]
 pub(crate) struct ExportedRevision {
     pub(crate) revision: ResourceRevision,
     pub(crate) files: Vec<(ResourceFile, Vec<u8>)>,
 }
 
-/// A Library file's history: its revisions in publication order and the head of each Resource.
 pub(crate) type ExportedHistory = (Vec<ExportedRevision>, Vec<(ResourceId, RevisionId)>);
 
-/// Imported revisions, parents before children, and the head of each imported Resource.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ImportedHistory {
     revisions: Vec<ResourceRevision>,
@@ -33,14 +29,6 @@ pub(crate) struct ImportedHistory {
 }
 
 impl LibraryStore {
-    /// Every published revision, Resource by Resource in publication order (so parents come
-    /// before their children), each with its stored origin and verified bytes, and the head of
-    /// every Resource, written so they name no machine (see [`without_machine_paths`]).
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage, decode, or digest error when a revision or its pinned bytes cannot be
-    /// read.
     pub(crate) fn exported_history(
         &self,
         projects: &[Project],
@@ -53,7 +41,7 @@ impl LibraryStore {
     fn stored_history(&self) -> Result<Vec<ExportedRevision>, LibraryError> {
         let rows = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT revision.revision_id, revision.origin_json
                  FROM resource_revisions AS revision
                  WHERE NOT EXISTS (SELECT 1 FROM unpublished_revisions AS attempt
@@ -89,15 +77,12 @@ impl LibraryStore {
             .collect()
     }
 
-    /// The head of every Resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, or a validation error for a malformed stored identity.
     pub(crate) fn resource_heads(&self) -> Result<Vec<(ResourceId, RevisionId)>, LibraryError> {
         let rows = self
             .connection
-            .prepare("SELECT resource_id, revision_id FROM resource_heads ORDER BY resource_id")
+            .prepare_cached(
+                "SELECT resource_id, revision_id FROM resource_heads ORDER BY resource_id",
+            )
             .and_then(|mut statement| {
                 statement
                     .query_map([], |row| {
@@ -118,12 +103,6 @@ impl LibraryStore {
             .collect()
     }
 
-    /// Pins every imported revision's bytes and returns the publication that inserts the
-    /// revisions as they are and selects `heads`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation or filesystem error when a revision's bytes cannot be pinned.
     pub(crate) fn prepare_imported_history(
         &self,
         revisions: Vec<(ResourceRevision, CanonicalBundle)>,
@@ -240,8 +219,6 @@ pub(crate) fn without_machine_paths(
     Ok((portable, heads))
 }
 
-/// Inserts the imported revisions in order and selects each imported Resource's head. A Resource
-/// that already has a head refuses the import: it only goes into a new Library.
 pub(super) fn insert_imported_history(
     transaction: &Transaction<'_>,
     imported: &ImportedHistory,

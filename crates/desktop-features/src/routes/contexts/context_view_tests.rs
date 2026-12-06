@@ -232,8 +232,6 @@ fn file_rows_show_the_status_the_render_found(cx: &mut TestAppContext) {
     });
 }
 
-/// Render reads the rows built when the open Context last changed, so a keystroke in the note
-/// editor, which re-renders the view, does not sort them again.
 #[gpui::test]
 fn rows_are_built_once_per_change_of_the_open_context(cx: &mut TestAppContext) {
     let (view, _, window) = build(cx);
@@ -258,15 +256,19 @@ fn rows_are_built_once_per_change_of_the_open_context(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn the_load_command_names_the_context_prompt() {
+fn the_load_command_names_the_context_prompt_in_each_harness() {
+    use desktop_app::agent_setup::McpClient;
     assert_eq!(
-        load_command("prompts-work"),
-        "/mcp__kitling__ctx-prompts-work"
+        load_command(McpClient::ClaudeCode, "prompts-work").as_deref(),
+        Some("/mcp__kitling__ctx-prompts-work")
     );
+    assert_eq!(
+        load_command(McpClient::OpenCode, "prompts-work").as_deref(),
+        Some("/kitling:ctx-prompts-work")
+    );
+    assert_eq!(load_command(McpClient::Codex, "prompts-work"), None);
 }
 
-/// A Library holding the "Work" Context with `notes` (path, body), opened in a window showing
-/// Contexts.
 fn open_work_context<'a>(
     cx: &'a mut TestAppContext,
     library: &crate::test_harness::TempLibrary,
@@ -306,7 +308,6 @@ fn document_id(context: &ContextCollection, path: &str) -> String {
         )
 }
 
-/// A note row is a focusable control: Enter and Space open the note, as a click does.
 #[gpui::test]
 fn note_rows_open_their_note_from_the_keyboard(cx: &mut TestAppContext) {
     let library = crate::test_harness::TempLibrary::new()
@@ -349,9 +350,6 @@ fn note_rows_open_their_note_from_the_keyboard(cx: &mut TestAppContext) {
     }
 }
 
-/// The open Context's list row shows the total its header shows (the loaded size, which
-/// includes what loading adds around the notes), and every bare size names itself as tokens.
-/// The header's two copy actions copy different things and say which.
 #[gpui::test]
 fn sizes_agree_with_the_header_and_say_they_are_tokens(cx: &mut TestAppContext) {
     let library = crate::test_harness::TempLibrary::new()
@@ -405,7 +403,6 @@ fn sizes_agree_with_the_header_and_say_they_are_tokens(cx: &mut TestAppContext) 
     });
 }
 
-/// The "Work" Context with one note, opened with that note in the editor and edited, in a shell.
 fn open_edited_note<'a>(
     cx: &'a mut TestAppContext,
     library: &crate::test_harness::TempLibrary,
@@ -466,8 +463,6 @@ fn reopen_shell(
         .update(cx, |library, cx| library.open_library(window, cx));
 }
 
-/// The save committed across a re-open, and its answer says so: the baseline moves, so the next
-/// save does not conflict with the save before it.
 #[gpui::test]
 fn a_note_save_answered_after_a_reopen_moves_the_baseline(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -503,7 +498,6 @@ fn a_note_save_answered_after_a_reopen_moves_the_baseline(cx: &mut TestAppContex
     });
 }
 
-/// Text typed behind a save in flight is not what committed: it stays, unsaved, across a re-open.
 #[gpui::test]
 fn text_typed_behind_a_note_save_stays_dirty_after_a_reopen(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -532,7 +526,6 @@ fn text_typed_behind_a_note_save_stays_dirty_after_a_reopen(cx: &mut TestAppCont
     });
 }
 
-/// A save of the old Library answers after a switch: the new Library's editor is not touched.
 #[gpui::test]
 fn a_note_save_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -691,7 +684,6 @@ fn a_context_mutation_answered_after_a_reopen_applies(cx: &mut TestAppContext) {
     });
 }
 
-/// A mutation of the old Library answers after a switch: the new Library's page is not touched.
 #[gpui::test]
 fn a_context_mutation_answered_after_a_switch_does_not_reach_the_new_library(
     cx: &mut TestAppContext,
@@ -729,8 +721,6 @@ fn a_context_mutation_answered_after_a_switch_does_not_reach_the_new_library(
     });
 }
 
-/// Deleting the open Context committed across a re-open. Its row goes too, so the page does not
-/// open the deleted Context again as the first one listed.
 #[gpui::test]
 fn a_context_deleted_across_a_reopen_stays_gone(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -764,8 +754,6 @@ fn a_context_deleted_across_a_reopen_stays_gone(cx: &mut TestAppContext) {
     });
 }
 
-/// Deleting the open Context while the list's re-read fails: the kept rows still name it, but
-/// it is neither listed nor opened again, and the other Context opens in its place.
 #[gpui::test]
 fn a_context_deleted_while_the_list_fails_to_refresh_stays_gone(cx: &mut TestAppContext) {
     let library =
@@ -824,8 +812,6 @@ fn a_context_deleted_while_the_list_fails_to_refresh_stays_gone(cx: &mut TestApp
     );
 }
 
-/// Back onto a history entry naming a Context deleted since: Contexts shows without it, as an
-/// entry naming no Context would, and the entry is rewritten to what the view shows.
 #[gpui::test]
 fn history_never_reopens_a_deleted_context(cx: &mut TestAppContext) {
     let library =
@@ -971,7 +957,6 @@ fn history_never_reopens_a_context_deleted_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(entry, shown, "the history and the view disagree");
 }
 
-/// Steps the shell's history Back or Forward, as cmd-[ and cmd-] do.
 fn step_history(
     shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
     back: bool,
@@ -987,7 +972,6 @@ fn step_history(
     cx.run_until_parked();
 }
 
-/// The Context and note the history's current entry names, beside those the view has open.
 fn history_and_view_context(
     shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
     view: &Entity<ContextView>,
@@ -1007,8 +991,6 @@ fn history_and_view_context(
     })
 }
 
-/// Back from an edited note keeps the draft and leaves without asking; Forward returns to it,
-/// still unsaved.
 #[gpui::test]
 fn back_from_an_edited_note_keeps_the_draft(cx: &mut TestAppContext) {
     use crate::test_harness::TempLibrary;
@@ -1041,8 +1023,6 @@ fn back_from_an_edited_note_keeps_the_draft(cx: &mut TestAppContext) {
     assert_eq!(entry, shown, "the history and the view disagree");
 }
 
-/// Back while the note saves keeps the save: it stays in flight and its answer moves the
-/// baseline.
 #[gpui::test]
 fn back_during_a_note_save_keeps_the_save(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -1109,8 +1089,6 @@ fn a_text_dialog_saved_after_a_switch_does_not_reach_the_new_library(cx: &mut Te
     settle_library(cx);
 }
 
-/// Copy waiting on the Context's render across a re-open: the render went with the old
-/// subscription, so the attach renders again and the copy still happens, once.
 #[gpui::test]
 fn a_context_copy_waiting_at_a_reopen_still_copies(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -1193,8 +1171,6 @@ fn a_context_change_refused_while_detached_says_so(cx: &mut TestAppContext) {
     settle_library(cx);
 }
 
-/// A Context found by global search opens on Contexts with that Context shown, from another
-/// route.
 #[gpui::test]
 fn a_context_chosen_in_global_search_opens_on_contexts(cx: &mut TestAppContext) {
     use crate::routes::search::global_search_route::GlobalSearchTarget;
@@ -1230,8 +1206,6 @@ fn a_context_chosen_in_global_search_opens_on_contexts(cx: &mut TestAppContext) 
     );
 }
 
-/// Each header copy action confirms on its own button: copying the command leaves the
-/// context's copy icon as it was.
 #[gpui::test]
 fn copying_the_command_confirms_on_the_command_button(cx: &mut TestAppContext) {
     let library = crate::test_harness::TempLibrary::new()
@@ -1254,7 +1228,6 @@ fn copying_the_command_confirms_on_the_command_button(cx: &mut TestAppContext) {
     });
 }
 
-/// New note → Save opens the new note with the keyboard in it, ready to write.
 #[gpui::test]
 fn a_new_note_takes_the_keyboard(cx: &mut TestAppContext) {
     let library = crate::test_harness::TempLibrary::new()
@@ -1329,8 +1302,6 @@ fn tab_leaves_the_note_editor_without_editing_it(cx: &mut TestAppContext) {
 use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault, VerifyFaults};
 use std::time::Duration;
 
-/// Whether the element with `id` is painted in the window's next frame.
-/// Whether the list draws any Context row.
 fn any_context_row(cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| {
         window.refresh();
@@ -1350,7 +1321,6 @@ fn drawn(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) -> bool {
     })
 }
 
-/// Makes the Library's reads answer `faults` from now on, as a verify scenario does.
 fn fault(faults: &[ReadFault], cx: &TestAppContext) {
     cx.update(|cx| VerifyFaults::install(cx, faults));
 }
@@ -1363,7 +1333,6 @@ fn page_fault(answer: FaultAnswer) -> ReadFault {
     ReadFault::content(ContentRead::ContextCollections, answer)
 }
 
-/// Clicks the painted element with `id`.
 fn click(id: &'static str, cx: &mut VisualTestContext) {
     let center = cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1372,8 +1341,6 @@ fn click(id: &'static str, cx: &mut VisualTestContext) {
     cx.simulate_click(center, gpui::Modifiers::default());
 }
 
-/// The first read fails with nothing loaded: the error and its retry, never "No contexts yet"
-/// with an alert above it.
 #[gpui::test]
 fn a_first_load_failure_is_never_an_empty_state(cx: &mut TestAppContext) {
     let library =
@@ -1400,7 +1367,6 @@ fn a_first_load_failure_is_never_an_empty_state(cx: &mut TestAppContext) {
     });
 }
 
-/// Try again clears the error at once and shows the read running.
 #[gpui::test]
 fn retrying_the_contexts_clears_the_error(cx: &mut TestAppContext) {
     let library =
@@ -1418,8 +1384,6 @@ fn retrying_the_contexts_clears_the_error(cx: &mut TestAppContext) {
     assert!(drawn("contexts-loading", cx), "and shows the read running");
 }
 
-/// A re-read that fails keeps the Contexts listed and says so above them, with a retry; no
-/// full-page error and no alert.
 #[gpui::test]
 fn a_failed_refresh_keeps_the_contexts(cx: &mut TestAppContext) {
     let library =
@@ -1467,7 +1431,6 @@ fn a_failed_refresh_keeps_the_contexts(cx: &mut TestAppContext) {
     });
 }
 
-/// Nothing that says the read failed, or that there is nothing to read, is drawn.
 fn assert_quiet(cx: &mut VisualTestContext, step: usize) {
     for id in [
         "contexts-load-error",
@@ -1480,8 +1443,6 @@ fn assert_quiet(cx: &mut VisualTestContext, step: usize) {
     }
 }
 
-/// A busy Library is retried quietly, with a growing pause, until the Contexts load; nothing
-/// says it failed, or that there are none, while it does.
 #[gpui::test]
 fn busy_contexts_are_retried_quietly_until_they_load(cx: &mut TestAppContext) {
     let library =
@@ -1496,7 +1457,6 @@ fn busy_contexts_are_retried_quietly_until_they_load(cx: &mut TestAppContext) {
     assert!(any_context_row(cx), "the Contexts load");
 }
 
-/// A Library still busy after every quiet retry is a failure after all, with Try again.
 #[gpui::test]
 fn contexts_busy_past_every_retry_become_an_error(cx: &mut TestAppContext) {
     let library =
@@ -1548,8 +1508,6 @@ fn a_context_that_fails_to_open_offers_a_retry(cx: &mut TestAppContext) {
     assert!(!drawn("context-load-error", cx));
 }
 
-/// Advances the clock through `steps` pauses of 100 ms, checking after each that nothing says
-/// a read failed.
 fn advance_quietly(steps: usize, cx: &mut VisualTestContext) {
     for step in 0..steps {
         for id in [
@@ -1564,7 +1522,6 @@ fn advance_quietly(steps: usize, cx: &mut VisualTestContext) {
     }
 }
 
-/// Advances the clock past every quiet retry.
 fn advance_past_every_retry(cx: &mut VisualTestContext) {
     for pause in crate::busy_backoff::BUSY_BACKOFF {
         cx.executor().advance_clock(pause);
@@ -1572,7 +1529,6 @@ fn advance_past_every_retry(cx: &mut VisualTestContext) {
     }
 }
 
-/// Re-reads every Context query of the shell's Library, as a change made elsewhere does.
 fn invalidate_contexts(view: &Entity<ContextView>, cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         let library = view.read(cx).collections.request_handle().map_or_else(
@@ -1586,8 +1542,6 @@ fn invalidate_contexts(view: &Entity<ContextView>, cx: &mut VisualTestContext) {
     crate::test_harness::settle_library(cx);
 }
 
-/// A Context the Library is too busy to read yet opens once it has room; nothing says it
-/// failed while it waits.
 #[gpui::test]
 fn a_busy_context_opens_once_the_library_has_room(cx: &mut TestAppContext) {
     let library =
@@ -1606,7 +1560,6 @@ fn a_busy_context_opens_once_the_library_has_room(cx: &mut TestAppContext) {
     });
 }
 
-/// A Context still busy after every quiet retry failed to open, with Try again.
 #[gpui::test]
 fn a_context_busy_past_every_retry_fails_to_open(cx: &mut TestAppContext) {
     let library =
@@ -1674,8 +1627,6 @@ fn a_failed_re_read_keeps_the_open_context(cx: &mut TestAppContext) {
     assert!(!drawn("context-refresh-failed", cx), "the retry read it");
 }
 
-/// A note the Library is too busy to read yet opens once it has room; one still busy after
-/// every retry says it couldn’t open, in plain words.
 #[gpui::test]
 fn a_busy_note_opens_quietly_or_fails_in_plain_words(cx: &mut TestAppContext) {
     let library =
@@ -1725,8 +1676,6 @@ fn a_busy_note_opens_quietly_or_fails_in_plain_words(cx: &mut TestAppContext) {
     assert_eq!(NOTE_OPEN_FAILED, "Couldn’t open this note.");
 }
 
-/// Copy waits out a busy Library and copies once it has room; one still busy after every
-/// retry ends the copy and says so in plain words.
 #[gpui::test]
 fn a_busy_context_copy_copies_quietly_or_fails_in_plain_words(cx: &mut TestAppContext) {
     let library =

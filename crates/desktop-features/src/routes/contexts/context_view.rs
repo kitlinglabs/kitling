@@ -22,6 +22,7 @@ use crate::routes::library::library_session_controller::{
 };
 use crate::routes::paged_query_collection::{PageUpdate, PagedQueryCollection};
 use crate::routes::resource_editor::controller::confirm_discard_changes;
+use desktop_app::agent_setup::McpClient;
 use desktop_app::content_authoring::{AuthoringCompletion, ContextAuthoringSession};
 use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::paged_collection::PageAcceptance;
@@ -30,48 +31,35 @@ use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::primitives::window_drag::WindowDrag;
 
-/// The key context of the focused Context list, which binds list navigation to the shared
-/// selection actions.
 pub(crate) const CONTEXT_LIST_CONTEXT: &str = "ContextList";
 
 const CONTEXT_PAGE_SIZE: usize = 128;
 
-/// How save messages name a note.
 const NOTE_NOUN: AuthoredNoun = AuthoredNoun {
     item: "note",
     access: "Context",
 };
 
-/// A note's read failed, or stayed busy past every quiet retry.
 pub(crate) const NOTE_OPEN_FAILED: &str = "Couldn’t open this note.";
-/// The open note's re-read failed; the note stays as it was.
 pub(crate) const NOTE_REFRESH_FAILED: &str = "Couldn’t refresh this note.";
-/// Copy's read of the Context failed, or stayed busy past every quiet retry.
 pub(crate) const CONTEXT_COPY_FAILED: &str = "Couldn’t copy this context.";
 
-/// The MCP prompt that loads the Context with `slug`, as a harness's slash command.
-pub(crate) fn load_command(slug: &str) -> String {
-    format!(
-        "/mcp__kitling__{}{slug}",
+/// What a person types in `client` to load the Context `slug`, served as a Kitling MCP prompt.
+pub(crate) fn load_command(client: McpClient, slug: &str) -> Option<String> {
+    client.prompt_command(&format!(
+        "{}{slug}",
         domain::prompt_context::CONTEXT_PROMPT_PREFIX
-    )
+    ))
 }
 
-/// The plain words that load the Context titled `title` in any harness connected to Kitling;
-/// only Claude Code runs [`load_command`].
 pub(crate) fn load_words(title: &str) -> String {
     format!("Load my Kitling context ‘{title}’")
 }
 
-/// What to ask an agent to save the current session as a Context. Plain words, not a slash
-/// command: every harness with Kitling connected can act on it with Kitling's save tools, and
-/// each harness writes MCP prompts its own way.
 pub(crate) const SAVE_CONTEXT_REQUEST: &str = "Save this session as a Kitling context";
 
-/// What comes before [`SAVE_CONTEXT_REQUEST`] in the empty state; it names no harness.
 pub(crate) const SAVE_CONTEXT_LEAD: &str = "End a good AI session by asking";
 
-/// One note row of the open Context.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NoteRow {
     pub(crate) path: String,
@@ -80,7 +68,6 @@ pub(crate) struct NoteRow {
     pub(crate) token_count: u64,
 }
 
-/// One file row of the open Context.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct FileRow {
     pub(crate) path: String,
@@ -89,30 +76,20 @@ pub(crate) struct FileRow {
     pub(crate) status: Option<domain::prompt_context::ContextFileStatus>,
 }
 
-/// How the chosen Context's read failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum DetailFailure {
-    /// Nothing of it was shown: the pane says it couldn't open.
     Load,
-    /// A re-read failed: the Context stays shown, saying it couldn't refresh.
     Refresh,
 }
 
-/// A header button that copies, so its check shows on that button only.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Copied {
-    /// The Context as it loads into a session.
     Context,
-    /// The slash command that loads it.
     Command,
 }
 
-/// A change the Contexts page made on its own that the shell follows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ContextViewEvent {
-    /// The page changed which Context it has open without a navigation: one deleted elsewhere
-    /// (another window, an agent) closed, or the first listed opened beside an empty pane. The
-    /// shell rewrites the current history entry to name what the page shows.
     OpenChanged,
 }
 
@@ -127,14 +104,11 @@ pub struct ContextView {
     document_body: Entity<TextareaState>,
     panel_sizes: Entity<gpui_component::resizable::ResizableState>,
     list_scroll: UniformListScrollHandle,
-    /// Lets the toolbar row, which takes the window titlebar's place, drag the window.
     pub(super) window_drag: WindowDrag,
     list_focus_handle: FocusHandle,
     list_focus_index: Option<usize>,
     collections: PagedQueryCollection<ContextCollectionPage>,
-    /// Indexes of the loaded Contexts the current workspace shows.
     visible: Vec<usize>,
-    /// The window's workspace and the registered projects, followed from the Library route.
     workspace: WorkspaceSelection,
     projects: Vec<Project>,
     selected_collection_id: Option<String>,
@@ -142,20 +116,13 @@ pub struct ContextView {
     /// elsewhere. A re-read that fails keeps rows naming them, so they are left out of the list
     /// rather than listed or opened again.
     deleted_collections: HashSet<String>,
-    /// Side by side, or one pane at a time in a narrow window; the shell sets it.
     pane_layout: PaneLayout,
-    /// The pane a one-pane layout shows.
     stacked_pane: StackedPane,
-    /// The open Context with its notes and files.
     detail: Option<Arc<ContextCollection>>,
-    /// Whether the chosen Context's read failed, and whether any of it was shown then.
     detail_failure: Option<DetailFailure>,
-    /// The quiet retries of the chosen Context's read, of Copy's render, and of the note's
-    /// read, each while the Library answers busy.
     detail_busy: BusyRetry,
     copy_busy: BusyRetry,
     document_busy: BusyRetry,
-    /// The open Context rendered for loading: its size and its files' status.
     rendered: Option<Arc<RenderedContext>>,
     /// The open Context's note rows, sorted by path; rebuilt only when `detail` changes, so a
     /// render (one per keystroke in the note editor) reads them as they are.
@@ -165,25 +132,21 @@ pub struct ContextView {
     file_rows: Vec<FileRow>,
     selected_document_id: Option<String>,
     authoring: ContextAuthoringSession,
-    /// Whether a Context mutation is in flight.
     mutating: bool,
-    /// Editor, navigation, and mutation messages; the collection keeps its own load error.
     error: Option<SharedString>,
     save_task: Option<Task<()>>,
     mutation_task: Option<Task<()>>,
-    /// The query of the note open in the editor.
     document_key: Option<LibraryQueryKey>,
-    /// Copy the open Context once its render arrives.
     pending_copy: bool,
-    /// The header copy button that shows a check, until the timer clears it.
     copied: Option<(Copied, Task<()>)>,
     import_task: Option<Task<()>>,
+    /// The harnesses whose load command the page offers, the first on the toolbar.
+    prompt_clients: Vec<McpClient>,
+    harness_read: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ContextView {
-    /// Applies a query the Library published: the Context list, the open Context, its render,
-    /// or the open note.
     fn receive_context_query(
         &mut self,
         key: &LibraryQueryKey,
@@ -281,10 +244,10 @@ impl ContextView {
         }
     }
 
-    /// Builds the view and its inputs over the window's Library session and Library route. The
-    /// shell builds it on the first visit to Contexts, often after the Library attached, so it
-    /// starts from the session's current data root and request handle; later changes arrive as
-    /// [`LibrarySessionEvent`]s.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one constructor naming every piece of the view's state"
+    )]
     pub(crate) fn new(
         library: &Entity<LibrarySessionController>,
         library_route: &Entity<LibraryRoute>,
@@ -385,6 +348,8 @@ impl ContextView {
             pending_copy: false,
             copied: None,
             import_task: None,
+            prompt_clients: crate::features::agent_facts::prompt_clients(None),
+            harness_read: None,
             _subscriptions: vec![
                 library_subscription,
                 route_subscription,
@@ -412,9 +377,6 @@ impl ContextView {
         cx.notify();
     }
 
-    /// Follows the Library session's request handle. A save or change in flight still answers
-    /// after a re-open, and only its answer says what happened; a switch already dropped it in
-    /// [`Self::set_data_root`].
     fn reconnect_contexts(
         &mut self,
         request_handle: Option<LibraryRequestHandle>,
@@ -447,9 +409,6 @@ impl ContextView {
         )
     }
 
-    /// Restores a history entry. An editor holding unsaved edits, a save, or a change keeps them
-    /// and the Context it has open: Back and Forward keep a draft and leave, and the shell
-    /// records what the view kept.
     pub(crate) fn restore_navigation_state(
         &mut self,
         query: &str,
@@ -489,6 +448,26 @@ impl ContextView {
         cx.notify();
     }
 
+    pub(crate) fn refresh_harness_connection(&mut self, cx: &Context<Self>) {
+        let read = crate::features::agent_facts::read_facts(cx);
+        self.harness_read = Some(cx.spawn(async move |view, cx| {
+            let facts = read.await;
+            let _ = view.update(cx, |view, cx| {
+                view.prompt_clients = crate::features::agent_facts::prompt_clients(Some(&facts));
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The harness the toolbar's load command is for: the first connected one that runs MCP
+    /// prompts, else the first that can.
+    pub(super) fn load_client(&self) -> McpClient {
+        self.prompt_clients
+            .first()
+            .copied()
+            .unwrap_or(McpClient::ClaudeCode)
+    }
+
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.data_root.is_none() {
             self.collections.clear();
@@ -507,14 +486,11 @@ impl ContextView {
         self.apply_collection_update(update, cx);
     }
 
-    /// Asks again for the Contexts whose read failed: the error's Try again.
     pub(super) fn retry_collections(&mut self, cx: &mut Context<Self>) {
         let update = self.collections.retry();
         self.apply_collection_update(update, cx);
     }
 
-    /// Reads the chosen Context again after its read or re-read failed: the pane's, or the
-    /// refresh status's, Try again.
     pub(super) fn retry_detail(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.selected_collection_id.clone() {
             self.detail_failure = None;
@@ -524,8 +500,6 @@ impl ContextView {
         }
     }
 
-    /// The chosen Context could not be read: with nothing of it shown the pane says so; a
-    /// re-read that failed keeps the Context and says so above it.
     const fn fail_detail(&mut self) {
         self.detail_failure = Some(if self.detail.is_none() {
             DetailFailure::Load
@@ -534,15 +508,12 @@ impl ContextView {
         });
     }
 
-    /// Asks for the Context `id`, waiting out a queue that refuses it.
     fn read_detail(&mut self, id: &str, handle: &LibraryRequestHandle, cx: &Context<Self>) {
         if !handle.request_context_collection(id.to_owned()) {
             self.detail_busy(id, cx);
         }
     }
 
-    /// The Library was busy for the chosen Context `id`: it is asked again after the next
-    /// pause of the backoff, still loading; past the last, the read failed.
     fn detail_busy(&mut self, id: &str, cx: &Context<Self>) {
         let id = id.to_owned();
         let retried = self.detail_busy.schedule(cx, move |view, cx| {
@@ -559,7 +530,6 @@ impl ContextView {
         }
     }
 
-    /// Asks for the note `id`, waiting out a queue that refuses it.
     fn read_document(&mut self, id: &str, cx: &Context<Self>) {
         let Some(handle) = self.collections.request_handle() else {
             return;
@@ -569,8 +539,6 @@ impl ContextView {
         }
     }
 
-    /// The Library was busy for the chosen note `id`: it is asked again after the next pause
-    /// of the backoff; past the last, the read failed.
     fn document_busy(&mut self, id: &str, cx: &Context<Self>) {
         let id = id.to_owned();
         let retried = self.document_busy.schedule(cx, {
@@ -588,8 +556,6 @@ impl ContextView {
         }
     }
 
-    /// The note `id` could not be read: it could not open, or, when it is the one open, could
-    /// not refresh.
     fn fail_document(&mut self, id: &str) {
         let open = self
             .authoring
@@ -605,8 +571,6 @@ impl ContextView {
         );
     }
 
-    /// Copy's render was answered busy, or refused: asked again after the next pause of the
-    /// backoff while the copy waits; past the last, the copy failed.
     pub(super) fn copy_busy_or_fail(&mut self, cx: &mut Context<Self>) {
         if !self.pending_copy {
             return;
@@ -632,7 +596,6 @@ impl ContextView {
         }
     }
 
-    /// Copy's render failed: the copy ends, so no later render copies unasked, and says so.
     fn fail_copy(&mut self, cx: &mut Context<Self>) {
         self.pending_copy = false;
         self.error = Some(CONTEXT_COPY_FAILED.into());
@@ -644,8 +607,6 @@ impl ContextView {
         self.open_first_collection_if_none(window, cx);
     }
 
-    /// Re-derives the rows from the Contexts a paging call accepted, and waits out a busy
-    /// Library before asking again.
     fn apply_collection_update(&mut self, update: PageUpdate, cx: &mut Context<Self>) {
         self.collections.follow_busy_retry(
             update,
@@ -666,8 +627,6 @@ impl ContextView {
         }
     }
 
-    /// Recomputes which loaded Contexts the workspace shows: every one across projects, and in a
-    /// project its own Contexts and those with no project.
     fn project_rows(&mut self) {
         let project = match &self.workspace {
             WorkspaceSelection::GlobalVault => None,
@@ -700,7 +659,6 @@ impl ContextView {
         }
     }
 
-    /// The loaded Contexts the workspace shows, in list order.
     pub(crate) fn visible_collections(
         &self,
     ) -> impl Iterator<Item = &domain::prompt_context::ContextCollectionSummary> {
@@ -709,7 +667,6 @@ impl ContextView {
             .filter_map(|index| self.collections.entries().get(*index))
     }
 
-    /// The listed Context at `index`, without walking the ones before it.
     pub(crate) fn visible_collection(
         &self,
         index: usize,
@@ -742,12 +699,10 @@ impl ContextView {
         }
     }
 
-    /// Whether a Context mutation, page read, or import is in flight.
     const fn is_loading(&self) -> bool {
         self.mutating || self.collections.is_loading() || self.import_task.is_some()
     }
 
-    /// Asks for the chosen Context and its render, which sizes it and its files.
     fn request_detail(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(handle) = self.collections.request_handle().cloned() else {
             return;
@@ -758,7 +713,6 @@ impl ContextView {
         }
     }
 
-    /// Opens a Context the person chose, and in a one-pane layout shows it in place of the list.
     pub(crate) fn open_collection(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
         self.select_collection(id, window, cx);
         // After the select, whose close of the previous Context returns to the list.
@@ -766,7 +720,6 @@ impl ContextView {
         cx.notify();
     }
 
-    /// Shows a Context's notes and files, from the cache when it holds them.
     pub(crate) fn select_collection(&mut self, id: &str, _window: &Window, cx: &mut Context<Self>) {
         if self.selected_collection_id.as_deref() == Some(id) {
             return;
@@ -799,8 +752,6 @@ impl ContextView {
         cx.notify();
     }
 
-    /// Closes the Context `id`, which no longer exists, and leaves it out of the list: a re-read
-    /// that fails keeps rows naming it, and an entry naming it restores as one naming none.
     fn forget_deleted_collection(&mut self, id: String) {
         self.close_collection();
         self.deleted_collections.insert(id);
@@ -837,7 +788,6 @@ impl ContextView {
         self.show_document(id, window, cx);
     }
 
-    /// Opens a note from the cache when it holds a copy and asks the Library for a fresh one.
     fn show_document(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(request_handle) = self.collections.request_handle().cloned() else {
             return;
@@ -871,7 +821,6 @@ impl ContextView {
         cx.notify();
     }
 
-    /// Shows a loaded note in the editor.
     fn accept_document(
         &mut self,
         document: ContextDocument,
@@ -887,7 +836,6 @@ impl ContextView {
         self.error = None;
     }
 
-    /// Follows the shell's layout for the content column.
     pub(crate) fn set_pane_layout(&mut self, layout: PaneLayout, cx: &mut Context<Self>) {
         if self.pane_layout != layout {
             self.pane_layout = layout;
@@ -895,8 +843,6 @@ impl ContextView {
         }
     }
 
-    /// A one-pane layout's back control: shows the list with the open Context kept, and puts
-    /// keyboard focus in the list.
     fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stacked_pane = StackedPane::List;
         self.list_focus_handle.focus(window, cx);
@@ -910,12 +856,10 @@ impl ContextView {
         )
     }
 
-    /// Whether a note has unsaved edits.
     pub(crate) fn has_unsaved_changes(&self) -> bool {
         self.authoring.is_dirty()
     }
 
-    /// Saves the edited note.
     pub(crate) fn save(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.save_document(window, cx);
     }
@@ -969,7 +913,6 @@ impl ContextView {
         }));
     }
 
-    /// Reloads the open Context and the list after its notes or files changed.
     fn refresh_open_collection(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.selected_collection_id.clone() {
             self.request_detail(&id, cx);
@@ -999,7 +942,6 @@ impl ContextView {
         true
     }
 
-    /// Throws away a note's unsaved edits after confirmation.
     fn discard_note_changes(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.authoring.is_saving() || !self.authoring.is_dirty() {
             return;
@@ -1095,7 +1037,6 @@ impl ContextView {
         });
     }
 
-    /// Moves the open Context to `project`, or out of any project.
     fn set_project(&mut self, project: Option<String>, window: &Window, cx: &mut Context<Self>) {
         let Some(collection) = self.detail.clone() else {
             return;
@@ -1116,7 +1057,6 @@ impl ContextView {
         );
     }
 
-    /// The folder of the open Context's project, when it has one that is registered.
     fn project_root(&self) -> Option<PathBuf> {
         let project = self.detail.as_ref()?.project_id.as_ref()?;
         self.projects
@@ -1125,7 +1065,6 @@ impl ContextView {
             .map(|project| PathBuf::from(&project.path))
     }
 
-    /// The open Context's project's name, or a note that it is gone.
     fn project_label(&self) -> Option<String> {
         let project = self.detail.as_ref()?.project_id.as_ref()?;
         Some(
@@ -1143,19 +1082,16 @@ impl ContextView {
 impl EventEmitter<ContextViewEvent> for ContextView {}
 
 impl ContextView {
-    /// Replaces the open Context's notes and files and rebuilds their rows.
     pub(super) fn set_detail(&mut self, detail: Option<Arc<ContextCollection>>) {
         self.detail = detail;
         self.rebuild_rows();
     }
 
-    /// Replaces the open Context's render and rebuilds the rows that show its file status.
     pub(super) fn set_rendered(&mut self, rendered: Option<Arc<RenderedContext>>) {
         self.rendered = rendered;
         self.rebuild_rows();
     }
 
-    /// Rebuilds the note and file rows from `detail` and `rendered`, sorted by path.
     fn rebuild_rows(&mut self) {
         let (documents, files) = self.detail.as_ref().map_or((&[][..], &[][..]), |detail| {
             (detail.documents.as_slice(), detail.files.as_slice())
@@ -1191,12 +1127,10 @@ impl ContextView {
             .sort_by(|left, right| left.path.cmp(&right.path));
     }
 
-    /// The note rows of the open Context.
     pub(crate) fn note_rows(&self) -> &[NoteRow] {
         &self.note_rows
     }
 
-    /// The file rows of the open Context, with their status.
     pub(crate) fn file_rows(&self) -> &[FileRow] {
         &self.file_rows
     }

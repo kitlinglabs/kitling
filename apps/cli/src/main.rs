@@ -72,7 +72,7 @@ fn run(cli: Cli) -> i32 {
         explicit_library,
     };
     if let Verb::Mcp(arguments) = &cli.command {
-        // The launch, not the client, names the agent (docs/mcp-agent-ux-plan.md, Phase 7).
+        // The launch, not the client, names the agent.
         let agent = match arguments.agent.as_deref() {
             None => None,
             Some(name) => match engine::operation::Actor::agent(name) {
@@ -152,7 +152,6 @@ fn policy_change_refusal(
     )
 }
 
-/// Asks the person at the terminal to type the new policy name to confirm it.
 fn confirmed_at_terminal(policy: AgentWritePolicy) -> bool {
     use std::io::{BufRead as _, Write as _};
     let mut stderr = std::io::stderr();

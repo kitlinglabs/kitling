@@ -13,8 +13,6 @@ use std::sync::Arc;
 
 const SKILL: &str = "---\nname: release-notes\ndescription: Writes release notes.\nallowed-tools: Bash(git push:*)\n---\n# Notes\n";
 
-/// The plugin `name` of `github.com/acme/plugins`, holding one skill with a script and a
-/// permission field.
 fn plugin(name: &str) -> (UpstreamSourceKind, UpstreamSnapshot) {
     plugin_with(
         name,
@@ -29,8 +27,6 @@ fn plugin(name: &str) -> (UpstreamSourceKind, UpstreamSnapshot) {
     )
 }
 
-/// The plugin `name` of `github.com/acme/plugins`, holding `files` (path, content,
-/// executable) beside its manifest.
 pub(crate) fn plugin_with(
     name: &str,
     files: &[(&str, &str, bool)],
@@ -70,12 +66,10 @@ pub(crate) fn plugin_with(
     (kind, snapshot)
 }
 
-/// The plugin `name` previewed by `library` itself, as a fetch would hand it over.
 pub(crate) fn plugin_preview(library: &TempLibrary, name: &str) -> runtime::sources::GitPreview {
     preview_of(library, plugin(name))
 }
 
-/// `plugin` previewed by `library` itself, as a fetch would hand it over.
 pub(crate) fn preview_of(
     library: &TempLibrary,
     plugin: (UpstreamSourceKind, UpstreamSnapshot),
@@ -161,9 +155,6 @@ fn one_click_submits_the_previewed_commit_with_permissions_declined() {
     }
 }
 
-/// The real case: each skill of a plugin lists its tools in one comma-separated
-/// `allowed-tools` string, longer than the shortened display value, and the skills overlap.
-/// The dialog counts and names each distinct tool once, by its server.
 #[test]
 fn comma_separated_tools_are_counted_once_each() {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -417,7 +408,6 @@ fn git_reads_keep_try_again() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Adding a source: the dialog that asks, driven through the whole shell on a real Library.
 mod asking {
     use super::super::{GitInstall, InstallEnd, Replaced, nothing_after};
     use super::{plugin_preview, plugin_with, preview_of};
@@ -435,7 +425,6 @@ mod asking {
         }
     }
 
-    /// The skill `review` a plugin brings, with other files than the Library's own.
     const THEIRS: &str = "---\nname: review\ndescription: Theirs.\n---\n# Theirs\n";
 
     fn install(
@@ -470,7 +459,6 @@ mod asking {
         settle_library(cx);
     }
 
-    /// Whether the dialog that asks is open.
     fn asking(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> bool {
         view.read_with(cx, |view, cx| {
             view.library
@@ -515,7 +503,6 @@ mod asking {
         settle_library(cx);
     }
 
-    /// How many notifications the window shows.
     fn notices(cx: &mut VisualTestContext) -> usize {
         cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
     }
@@ -536,7 +523,6 @@ mod asking {
             .ok_or_else(|| format!("no Resource named {name}").into())
     }
 
-    /// Whether any Resource's permissions wait on it after the install.
     fn waiting(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> bool {
         view.read_with(cx, |view, cx| {
             view.library
@@ -547,9 +533,6 @@ mod asking {
         })
     }
 
-    /// The dialog that asks stands still once it is open. Its entrance animation runs on real
-    /// time, and a test window redraws between a click's press and release, so a dialog still
-    /// sliding moves out from under the click on a busy machine and the click is lost.
     #[gpui::test]
     fn the_dialog_that_asks_stands_still_while_it_is_clicked(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -572,7 +555,6 @@ mod asking {
         })());
     }
 
-    /// A source with no permission and no taken name installs in one click: no dialog.
     #[gpui::test]
     fn a_source_that_asks_nothing_installs_at_once(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -596,7 +578,6 @@ mod asking {
         })());
     }
 
-    /// Allow on: the permission field is delivered, and nothing waits on the skill.
     #[gpui::test]
     fn allow_delivers_the_permissions_and_nothing_waits(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -645,8 +626,6 @@ mod asking {
         })());
     }
 
-    /// Allow off: the skill installs without its permissions and nothing waits; its page offers
-    /// Allow, which delivers them, and the line goes.
     #[gpui::test]
     fn allow_off_installs_without_and_the_resource_page_allows_later(
         cx: &mut gpui::TestAppContext,
@@ -738,9 +717,6 @@ mod asking {
         })());
     }
 
-    /// A dialog with many taken names and tools, taller than a small window, keeps Add and
-    /// Cancel in view: they sit in the dialog's footer, inside the window and the dialog, while
-    /// the questions scroll.
     #[gpui::test]
     fn many_questions_keep_add_and_cancel_in_view(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -806,7 +782,6 @@ mod asking {
         })());
     }
 
-    /// A Library with its own `review`, and a plugin bringing another `review`.
     fn clashing(
         library: &TempLibrary,
     ) -> Result<(ResourceId, runtime::sources::GitPreview), Box<dyn std::error::Error>> {
@@ -818,9 +793,6 @@ mod asking {
         Ok((mine, git))
     }
 
-    /// Replace replaces the Library's own: the same Resource keeps the name and now holds the
-    /// incoming files as its newest version, and no clash is left. The notification says what
-    /// was replaced.
     #[gpui::test]
     fn replace_replaces_the_skill_with_the_incoming_files(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -863,8 +835,6 @@ mod asking {
         })());
     }
 
-    /// Installs `git` over the Library's own `review`, answering Replace, and returns who it
-    /// replaced.
     fn replace_mine(
         view: &Entity<KitlingDesktop>,
         git: runtime::sources::GitPreview,
@@ -888,7 +858,6 @@ mod asking {
         }
     }
 
-    /// Runs Undo replace on `replaced` and returns how it ended.
     fn undo(
         view: &Entity<KitlingDesktop>,
         replaced: Vec<Replaced>,
@@ -921,7 +890,6 @@ mod asking {
             .ok_or_else(|| "no such Resource".into())
     }
 
-    /// Opens `resource_id`'s details.
     fn select(view: &Entity<KitlingDesktop>, resource_id: &ResourceId, cx: &mut VisualTestContext) {
         let collection = view.read_with(cx, crate::test_harness::collection_pane);
         collection.update(cx, |_, cx| {
@@ -934,7 +902,6 @@ mod asking {
         settle_library(cx);
     }
 
-    /// How `resource_id` takes its source's updates, as the window last read its sources.
     fn updates_of(
         view: &Entity<KitlingDesktop>,
         resource_id: &ResourceId,
@@ -950,7 +917,6 @@ mod asking {
         })
     }
 
-    /// Shows `resource_id` as taking its source's updates as `updates`, over the real read.
     fn show_updates(
         view: &Entity<KitlingDesktop>,
         resource_id: &ResourceId,
@@ -972,7 +938,6 @@ mod asking {
         cx.run_until_parked();
     }
 
-    /// Whether the shown Resource's name heading holds keyboard focus.
     fn heading_focused(cx: &mut VisualTestContext) -> bool {
         cx.update(|window, cx| {
             window.refresh();
@@ -981,9 +946,6 @@ mod asking {
         })
     }
 
-    /// Replace says the version it replaced and the one it made, both read inside the install;
-    /// Undo replace puts back exactly that version, and only while the install's version is
-    /// still current: a later change stays, and Undo says the skill changed since.
     #[gpui::test]
     fn undo_replace_after_a_later_change_leaves_it(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -1013,8 +975,6 @@ mod asking {
         })());
     }
 
-    /// "review updated from acme/plugins" offers Undo, which puts back the version captured
-    /// when the update applied and pauses the skill's updates.
     #[gpui::test]
     fn undo_of_an_automatic_update_restores_the_captured_version_and_pauses(
         cx: &mut gpui::TestAppContext,
@@ -1068,8 +1028,6 @@ mod asking {
         })());
     }
 
-    /// The banner's Resume updates resumes the skill's updates: the banner goes and focus moves
-    /// to the details heading.
     #[gpui::test]
     fn resume_updates_on_the_banner_resumes_them(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -1096,8 +1054,6 @@ mod asking {
         })());
     }
 
-    /// The banner's Use update takes the source's version over the person's edit: the banner
-    /// goes and focus moves to the details heading.
     #[gpui::test]
     fn use_update_on_the_banner_takes_the_source_version(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -1129,9 +1085,6 @@ mod asking {
         })());
     }
 
-    /// Setup's installs say how they ended on the source's row: no notification (one would
-    /// lead out of Setup). Replace ends as installed with the skill it replaced, and Undo
-    /// replace puts the person's own version back.
     #[gpui::test]
     fn setup_installs_end_in_place_and_undo_replace_puts_yours_back(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -1204,7 +1157,6 @@ mod asking {
         })());
     }
 
-    /// Closing the questions during Setup ends as cancelled, with no notification.
     #[gpui::test]
     fn a_setup_install_closed_is_said_in_place(cx: &mut gpui::TestAppContext) {
         check((|| {
@@ -1276,8 +1228,6 @@ mod asking {
         })());
     }
 
-    /// Keep yours (the default): the Library's own stays as it was, nothing installs under a
-    /// derived name, and with nothing else to add nothing is added.
     #[gpui::test]
     fn keep_yours_leaves_the_library_as_it_was(cx: &mut gpui::TestAppContext) {
         check((|| {

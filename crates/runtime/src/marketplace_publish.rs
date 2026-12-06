@@ -1,5 +1,5 @@
 //! Publishing a Skill into the user's local clone of a marketplace repository, and the
-//! publications that remember it (docs/marketplace-publishing-plan.md, Runtime and supervisor).
+//! publications that remember it.
 //!
 //! - [`candidates`]: the clones the Add to a marketplace sheet offers, most recent first, read
 //!   from what the Library already knows (publications, Projects added or suggested, followed
@@ -38,43 +38,30 @@ use crate::marketplace_follows::followed_marketplaces;
 use crate::project_suggestions::ProjectSuggestion;
 use crate::sources::{read_upstream, unexpected};
 
-/// Why a folder is offered as a place to publish.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CandidateReason {
-    /// The Library already published a Skill there.
     Published,
-    /// A Project (added, or suggested from agent history) whose root has a plugin catalog.
     HasCatalog,
-    /// A Project whose `origin` is the repository of a marketplace the Library follows.
     FollowsMarketplace,
 }
 
-/// What the sheet can do with a candidate folder.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CandidateStatus {
-    /// A marketplace Kitling can add to (a bundle, or a plugin per folder).
     Marketplace,
-    /// No plugin catalog yet: "isn't a marketplace yet", with Make it a marketplace ([`create`]).
     NotAMarketplaceYet,
-    /// No plugin catalog, and the repository has other code: a disabled row ("add it as a
-    /// Project instead").
     HasOtherCode,
     /// A catalog Kitling can't add to, or a folder it can't read: a disabled row, with why.
     Unsupported(String),
 }
 
-/// A folder the Add to a marketplace sheet offers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Candidate {
     pub path: PathBuf,
-    /// The folder's name, which names the marketplace ("team-plugins").
     pub name: String,
     pub reason: CandidateReason,
     pub status: CandidateStatus,
 }
 
-/// What the sheet can do with the folder at `root`, read from its catalogs (and, without one,
-/// whether it may be made a marketplace).
 fn candidate_status(root: &Path) -> CandidateStatus {
     match layout_of(root) {
         Ok(Layout::Bundle { .. } | Layout::PluginPerFolder { .. }) => CandidateStatus::Marketplace,
@@ -88,12 +75,9 @@ fn candidate_status(root: &Path) -> CandidateStatus {
     }
 }
 
-/// Where a publish writes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Destination {
-    /// One of the [`candidates`]: refused when it is no longer one.
     Candidate(PathBuf),
-    /// A folder the user chose in the folder picker (Choose another folder).
     Chosen(PathBuf),
 }
 
@@ -105,16 +89,12 @@ impl Destination {
     }
 }
 
-/// What a publish did.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Published {
-    /// The publication as recorded.
     pub publication: Publication,
-    /// The files written, absolute; empty when the clone already held the Skill as it is.
     pub written: Vec<PathBuf>,
 }
 
-/// A publication and its state now.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PublicationStatus {
     pub publication: Publication,
@@ -126,32 +106,24 @@ pub struct PublicationStatus {
 /// be recorded).
 #[derive(Debug, thiserror::Error)]
 pub enum PublishFailure {
-    /// Only a Skill is published.
     #[error("Only a skill can be shared to a marketplace.")]
     NotASkill,
-    /// The destination is not a folder the sheet offers any more, and was not chosen.
     #[error("{} is not a marketplace Kitling offers here", .0.display())]
     NotACandidate(PathBuf),
-    /// The folder may not be made a marketplace: it is a repository with other code.
     #[error(
         "This repo has other code. To share skills with people working in it, add it as a \
          Project instead."
     )]
     HasOtherCode,
-    /// The Skill's folder there differs from what Kitling last published: the user decides
-    /// (Replace with yours).
     #[error("{} was changed in the marketplace", .0.display())]
     ChangedThere(PathBuf),
-    /// The marketplace layer refused or failed.
     #[error(transparent)]
     Publish(PublishError),
-    /// The Library failed.
     #[error("{0}")]
     Library(String),
 }
 
 impl PublishFailure {
-    /// Why the marketplace's catalog is not one Kitling can add to, when that is the refusal.
     #[must_use]
     pub fn unsupported_reason(&self) -> Option<&str> {
         match self {
@@ -234,11 +206,6 @@ pub fn candidates_from(
         .collect()
 }
 
-/// Every publication, newest first.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn publications(runtime: &LibraryRuntime) -> Result<Vec<Publication>, CommandFailure> {
     match read_upstream(runtime, UpstreamQuery::Publications)? {
         UpstreamAnswer::Publications(publications) => Ok(publications),
@@ -250,10 +217,6 @@ pub fn publications(runtime: &LibraryRuntime) -> Result<Vec<Publication>, Comman
 ///
 /// They come from the Library's publications, its Projects and the `suggested` ones (newest
 /// first), and its followed marketplaces. No disk scan.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn candidates(
     runtime: &LibraryRuntime,
     suggested: &[ProjectSuggestion],
@@ -274,7 +237,6 @@ pub fn candidates(
     ))
 }
 
-/// The Skill `resource_id`, its head Revision, and that Revision's files.
 fn head(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -335,14 +297,12 @@ fn record(runtime: &LibraryRuntime, write: PublicationWrite) -> Result<(), Comma
     }
 }
 
-/// Who made the clone a marketplace, for the publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Made {
     ByKitling,
     Already,
 }
 
-/// Writes the Skill's head into the marketplace at `root` and records the publication.
 fn publish_into(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -422,12 +382,6 @@ fn checked_root(path: &Path) -> Result<&Path, PublishFailure> {
 /// `suggested`); a [`Destination::Chosen`] folder is the user's own choice. A folder changed
 /// outside Kitling (or someone else's Skill of that name) is replaced only with
 /// [`OnChangedThere::Replace`].
-///
-/// # Errors
-///
-/// Returns why nothing was published: not a Skill, not a candidate, a folder with no catalog
-/// ([`PublishError::NotAMarketplace`]: [`create`] makes it one), [`PublishFailure::ChangedThere`],
-/// or the marketplace layer's refusal.
 pub fn publish(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -452,11 +406,6 @@ pub fn publish(
 /// Skills and the usual repository files, may be made one (`can_make_marketplace`). The
 /// marketplace and its plugin take the folder's name; its owner is the clone's
 /// `git config user.name`, or the folder's name.
-///
-/// # Errors
-///
-/// Returns [`PublishFailure::HasOtherCode`], [`PublishError::AlreadyAMarketplace`] for a folder
-/// with a catalog, and anything [`publish`] returns.
 pub fn create(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -486,8 +435,6 @@ pub fn create(
     Ok(published)
 }
 
-/// The state of `publication` now, for a Skill whose head is `head_revision`: reads the folder's
-/// digest and `git status` of it (read-only).
 #[must_use]
 pub fn state_of(publication: &Publication, head_revision: &RevisionId) -> PublicationState {
     let folder = publication.clone_path.join(&publication.skill_path);
@@ -499,12 +446,6 @@ pub fn state_of(publication: &Publication, head_revision: &RevisionId) -> Public
     publication_state(publication, head_revision, digest.as_ref(), waiting)
 }
 
-/// Every publication of the Skill `resource_id`, newest first, with its state now. Read when
-/// the Skill's details open and after each publish; nothing polls git.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn state(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -528,10 +469,6 @@ pub fn state(
 
 /// Forgets one publication (its folder is gone and the user removed the row). The clone is
 /// never touched.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
 pub fn forget(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -565,11 +502,6 @@ pub fn status_of(folder: &Path) -> CandidateStatus {
 ///
 /// A folder that is not a marketplace yet lists what Make it a marketplace writes: the bundle's
 /// manifests and the Skill's files.
-///
-/// # Errors
-///
-/// Returns what [`publish`] would refuse: not a Skill, a layout Kitling can't add to, a folder
-/// changed there (with [`OnChangedThere::Refuse`]), or the marketplace layer's refusal.
 pub fn preview(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -616,18 +548,12 @@ pub fn preview(
         .collect())
 }
 
-/// The archive Export a copy saves: one zip.
 pub const EXPORT_EXTENSION: &str = "zip";
 
 /// Export a copy: saves the Skill's current files at `destination` as one zip.
 ///
 /// The zip holds the Skill's folder (`<slug>/SKILL.md`, …), each file with its executable
 /// bit. The file appears only once it is complete; a file already there is replaced.
-///
-/// # Errors
-///
-/// Returns [`PublishFailure::NotASkill`], and [`PublishFailure::Library`] when the Skill cannot
-/// be read or the file cannot be written (nothing is left behind).
 pub fn export_copy(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -643,7 +569,6 @@ pub fn export_copy(
     .map_err(|error| PublishFailure::Library(format!("couldn't save the copy: {error}")))
 }
 
-/// Writes `files` under the folder `slug` into `file` as a zip.
 fn pack_skill(slug: &str, files: &[SkillFile], file: &mut std::fs::File) -> std::io::Result<()> {
     use std::io::Write as _;
     use zip::{CompressionMethod, write::SimpleFileOptions};
@@ -665,7 +590,6 @@ fn pack_skill(slug: &str, files: &[SkillFile], file: &mut std::fs::File) -> std:
     Ok(())
 }
 
-/// A Revision's files as the marketplace layer writes them, text or not.
 fn skill_files(files: Vec<RevisionFile>) -> Vec<SkillFile> {
     files
         .into_iter()
@@ -684,10 +608,7 @@ fn skill_files(files: Vec<RevisionFile>) -> Vec<SkillFile> {
 ///
 /// This is the current menu item until the Share sheet replaces it. A folder with no catalog is
 /// made a marketplace first when it may be made one. Returns the files written.
-///
-/// # Errors
-///
-/// Why nothing was published, in words for the app.
+#[cfg(test)]
 pub fn share_to_folder(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,

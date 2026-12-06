@@ -25,7 +25,6 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
 
-/// Why a frame could not run. The frame is reported with status `error`.
 #[derive(Debug, thiserror::Error)]
 enum FrameError {
     #[error(transparent)]
@@ -55,7 +54,6 @@ enum FrameError {
     },
 }
 
-/// Why the selection could not be read. Exits with the usage code.
 #[derive(Debug, thiserror::Error)]
 enum SelectionError {
     #[error("reading {path:?}: {source}")]
@@ -244,7 +242,6 @@ fn run<A: VerifyApp>(options: &RunOptions, schema: &'static str, program: &str) 
     summary.exit_code()
 }
 
-/// One scenario × theme × width.
 struct Frame<'a, R, S, F> {
     scenario: &'a Scenario<R, S, F>,
     appearance: crate::scenario::Appearance,
@@ -252,17 +249,14 @@ struct Frame<'a, R, S, F> {
     shots: Shots,
     sandbox: &'a Sandbox,
     pristine: &'a Pristine,
-    /// The screenshot [`Frame::capture`] took, still to be written.
     pending_shot: Cell<Option<PendingShot>>,
 }
 
-/// A screenshot and where to write it.
 struct PendingShot {
     path: PathBuf,
     image: RgbaImage,
 }
 
-/// A reported frame, waiting for its screenshot to be written before its line is printed.
 struct Reported {
     line: ResultLine,
     shot: Option<PendingShot>,
@@ -301,9 +295,6 @@ fn fail(line: &mut ResultLine, error: &FrameError) {
     });
 }
 
-/// Whether the window got the size the frame asked for. Verify windows opt out of being fitted
-/// to the screen; if a platform shrinks one anyway (a CI runner's 1024x768 display), the frame
-/// is an error naming the display, not a page of viewport rule failures.
 fn window_fits(requested: Size<Pixels>, actual: Size<Pixels>) -> Result<(), FrameError> {
     let differs = |asked: Pixels, got: Pixels| (asked.as_f32() - got.as_f32()).abs() >= 0.5;
     if differs(requested.width, actual.width) || differs(requested.height, actual.height) {
@@ -314,13 +305,10 @@ fn window_fits(requested: Size<Pixels>, actual: Size<Pixels>) -> Result<(), Fram
 }
 
 impl<R, S, F> Frame<'_, R, S, F> {
-    /// The frame's name ([`crate::scenario::ScenarioId::frame_name`]).
     fn name(&self) -> String {
         self.scenario.id.frame_name(self.appearance, self.width)
     }
 
-    /// Runs the frame and reports it as a result line, with the window's scale factor when the
-    /// frame ran.
     fn report<A: VerifyApp<Route = R, Seed = S, Fault = F>>(
         &self,
         cx: &mut VisualTestAppContext,
@@ -341,8 +329,6 @@ impl<R, S, F> Frame<'_, R, S, F> {
         }
     }
 
-    /// Mounts, settles, checks, and captures the frame into `line`, then closes its window.
-    /// Returns the window's scale factor.
     fn check<A: VerifyApp<Route = R, Seed = S, Fault = F>>(
         &self,
         cx: &mut VisualTestAppContext,
@@ -446,7 +432,6 @@ impl<R, S, F> Frame<'_, R, S, F> {
     }
 }
 
-/// `<os>-<version>/<chip>/<scale>x`: what decides whether two runs' pixels are comparable.
 fn fingerprint(scale_factor: Option<f32>) -> String {
     let scale = scale_factor.map_or_else(|| "unknown".to_owned(), |scale| format!("{scale}x"));
     let (os, chip) = machine();
@@ -512,7 +497,6 @@ fn command_output(program: &str, args: &[&str]) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// Lowercase, with every run of characters other than letters, digits, and `.` as one `-`.
 fn slug(value: Option<&str>) -> String {
     let Some(value) = value else {
         return "unknown".to_owned();
@@ -563,8 +547,6 @@ mod tests {
         Ok(())
     }
 
-    /// A window the display shrank (a 1024x768 CI runner) is one error naming the sizes, not a
-    /// pass and not a list of viewport rule failures.
     #[test]
     fn a_window_smaller_than_asked_for_makes_its_frame_an_error() {
         let requested = gpui::size(gpui::px(1280.), gpui::px(800.));

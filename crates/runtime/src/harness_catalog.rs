@@ -7,7 +7,6 @@ use domain::resource::ResourceKind;
 use engine::harness_catalog::{HarnessCatalog, HarnessCatalogEntry, RejectedHarnessSpec};
 use harnesses::spec::{SpecError, registry::HarnessRegistry};
 
-/// Every known Harness and every custom spec file that was skipped.
 #[must_use]
 pub fn current() -> HarnessCatalog {
     let registry = HarnessRegistry::current();
@@ -27,25 +26,28 @@ pub fn current() -> HarnessCatalog {
     }
 }
 
-/// The display name a Harness's spec declares; an unknown Harness shows its id.
 #[must_use]
 pub fn display_name(harness: HarnessId) -> &'static str {
     harnesses::spec::display_name(harness)
 }
 
-/// The page a Harness's spec links to for installing it; `None` when it names none.
 #[must_use]
 pub fn install_url(harness: HarnessId) -> Option<&'static str> {
     harnesses::spec::install_url(harness)
 }
 
-/// Every known Harness: built-ins first, then custom specs in load order.
+/// What a person types in `harness` to run the delivered Skill `slug` by hand, `plugin` being
+/// Kitling's plugin name; `None` when its model alone chooses Skills.
+#[must_use]
+pub fn skill_command(harness: HarnessId, slug: &str, plugin: &str) -> Option<String> {
+    harnesses::spec::skill_command(harness, slug, plugin)
+}
+
 #[must_use]
 pub fn harnesses() -> Vec<HarnessId> {
     harnesses::inventory::supported_harnesses()
 }
 
-/// Whether `harness` can receive Resources of `kind`.
 #[must_use]
 pub fn supports_kind(harness: HarnessId, kind: ResourceKind) -> bool {
     harnesses::adapter::supports_resource_kind(harness, kind)

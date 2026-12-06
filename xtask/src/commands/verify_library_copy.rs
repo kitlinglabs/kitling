@@ -28,11 +28,8 @@ use storage::library_copy::{
 use super::verify::CONFIG;
 use crate::support::fs::repo_root;
 
-/// The sandbox file the runner reads to find the copy (`verify_app_library_copy.rs`).
 const MANIFEST: &str = "library-copy.json";
-/// Written last into a finished snapshot.
 const SNAPSHOT_DONE: &str = "snapshot.json";
-/// Symlinks followed into further harness folders before the snapshot gives up.
 const MAX_LINKS: usize = 10_000;
 
 /// `--library-copy` and its options, beside `cargo xtask verify`'s own.
@@ -59,7 +56,6 @@ pub struct Options {
     pub fresh_snapshot: bool,
 }
 
-/// What [`MANIFEST`] tells the runner.
 #[derive(Debug, Serialize)]
 struct Manifest<'a> {
     real_home: &'a Path,
@@ -67,7 +63,6 @@ struct Manifest<'a> {
     ledger: &'a Path,
 }
 
-/// What a snapshot holds, in [`SNAPSHOT_DONE`].
 #[derive(Debug, Deserialize, Serialize)]
 struct Snapshot {
     library: PathBuf,
@@ -77,12 +72,6 @@ struct Snapshot {
     linked: usize,
 }
 
-/// Runs `options.adhoc` on copies of `library`.
-///
-/// # Errors
-///
-/// Usage `2` (no scenario, an unreadable Library, or a copy the scan refused), a failed frame
-/// `4`, and the runner's own failures.
 pub fn run(options: &VerifyOptions, copy: &Options, library: &Path) -> Result<()> {
     let root = repo_root()?;
     let adhoc = options
@@ -182,8 +171,6 @@ pub fn run(options: &VerifyOptions, copy: &Options, library: &Path) -> Result<()
     Ok(())
 }
 
-/// Snapshots `library` and the harness paths it names under `real_home` into `snapshot`.
-/// Only reads both: the database through the online backup, everything else through clones.
 fn take_snapshot(library: &Path, real_home: &Path, snapshot: &Path) -> Result<()> {
     eprintln!("verify: snapshotting {}", library.display());
     if snapshot.exists() {
@@ -288,12 +275,6 @@ fn take_snapshot(library: &Path, real_home: &Path, snapshot: &Path) -> Result<()
     Ok(())
 }
 
-/// Clones `snapshot` into `sandbox`, points the copy at it, and scans it. Returns the sandbox's
-/// canonical path.
-///
-/// # Errors
-///
-/// Exit `2` when the scan finds any place outside the sandbox: the runner never starts.
 fn prepare_sandbox(
     snapshot: &Path,
     sandbox: &Path,
@@ -374,7 +355,6 @@ fn has_extension(name: &str, extension: &str) -> bool {
         .is_some_and(|found| found.eq_ignore_ascii_case(extension))
 }
 
-/// Takes the snapshot when asked or missing, and checks it is of `library`.
 fn ensure_snapshot(fresh: bool, library: &Path, real_home: &Path, snapshot: &Path) -> Result<()> {
     if fresh || !snapshot.join(SNAPSHOT_DONE).is_file() {
         take_snapshot(library, real_home, snapshot)?;
@@ -399,7 +379,6 @@ fn ensure_snapshot(fresh: bool, library: &Path, real_home: &Path, snapshot: &Pat
     Ok(())
 }
 
-/// Removes a finished run's copy: it is large and the person's. Its shots and ledger stay.
 fn remove_copy(sandbox: &Path) -> Result<()> {
     for folder in ["home", "data", "frames"] {
         let path = sandbox.join(folder);
@@ -412,11 +391,6 @@ fn remove_copy(sandbox: &Path) -> Result<()> {
 }
 
 /// Clones `from` (a file, folder, or link, never followed) to `to`, whose parent is made.
-///
-/// # Errors
-///
-/// `to` already exists or lies under a symlink (a copied link still names the person's own
-/// folder, so writing through it would write there), or `cp` failed.
 fn clone(from: &Path, to: &Path) -> Result<()> {
     if let Some(link) = link_on_the_way(to) {
         anyhow::bail!(
@@ -446,8 +420,6 @@ fn clone(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// [`clone`] for a harness path, skipped (and said so) when `to` lies under a copied link or
-/// is already there. Returns whether it cloned.
 fn clone_or_skip(from: &Path, to: &Path) -> Result<bool> {
     if let Some(link) = link_on_the_way(to) {
         eprintln!(
@@ -471,7 +443,6 @@ fn link_on_the_way(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Every path under `root`, links not followed.
 fn walk(root: &Path) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -494,7 +465,6 @@ fn symlinks_under(root: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// `path` with `.` and `..` resolved without reading the disk.
 fn lexical(path: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
     for component in path.components() {
@@ -509,7 +479,6 @@ fn lexical(path: &Path) -> PathBuf {
     resolved
 }
 
-/// One run: the frame's result and its ledger's timings.
 #[derive(Debug, Serialize)]
 struct Run {
     number: usize,
@@ -517,33 +486,21 @@ struct Run {
     timings: Timings,
 }
 
-/// The timings one run's performance ledger gives (milliseconds).
 #[derive(Debug, Default, Serialize)]
 struct Timings {
-    /// `resource_mutation_submitted` events: one per mutation a window submitted.
     submitted: usize,
     /// First `delete_sheet_requested` → the next `delete_sheet_ready` (every member of the
     /// Delete sheet answered, so Delete can be pressed).
     click_to_sheet_ready_ms: Option<f64>,
-    /// First submission → the next `change_shown` (a frame drew the change's result).
     click_to_result_ms: Option<f64>,
-    /// First submission → the last write's `resource_mutation_end`.
     click_to_committed_ms: Option<f64>,
-    /// Last `resource_mutation_end` → the next `sources_current`.
     committed_to_sources_ms: Option<f64>,
-    /// Last `resource_mutation_end` → the next `page_accepted` (the Library page read again
-    /// after the write, taken in by a window).
     committed_to_page_ms: Option<f64>,
-    /// `resource_mutation` intervals (the write lane's work per mutation).
     writes: Span,
-    /// From one write's end to the next's start.
     gaps: Span,
-    /// The other timed steps: `mutation_commit`, `attention_recount`,
-    /// `source_references_after_commit`, `mutation_publication`.
     steps: BTreeMap<String, Span>,
 }
 
-/// Count, total, median, and slowest of some durations (milliseconds).
 #[derive(Debug, Default, Serialize)]
 struct Span {
     count: usize,
@@ -572,7 +529,6 @@ struct LedgerLine {
     elapsed_ns: u64,
 }
 
-/// Timed steps reported besides the writes.
 const STEPS: [&str; 4] = [
     "mutation_commit",
     "attention_recount",
@@ -678,7 +634,6 @@ fn median(values: &[f64]) -> Option<f64> {
     }
 }
 
-/// One measure across the runs.
 #[derive(Debug, Serialize)]
 struct Spread {
     median_ms: Option<f64>,
@@ -697,7 +652,6 @@ impl Spread {
     }
 }
 
-/// Every measure across the runs, by name.
 #[derive(Debug, Serialize)]
 struct Summary(BTreeMap<String, Spread>);
 
@@ -744,7 +698,6 @@ impl Summary {
     }
 }
 
-/// `target/verify/library-copy-<time>/report.json`.
 #[derive(Debug, Serialize)]
 struct Report {
     scenario: PathBuf,

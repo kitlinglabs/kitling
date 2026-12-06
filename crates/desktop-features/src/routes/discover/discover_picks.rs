@@ -35,7 +35,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// `first` then each of `then` not already among them, so a reason shows once.
 pub(crate) fn merged_flags(first: &[CatalogFlag], then: &[CatalogFlag]) -> Vec<CatalogFlag> {
     let mut flags = first.to_vec();
     for flag in then {
@@ -46,68 +45,49 @@ pub(crate) fn merged_flags(first: &[CatalogFlag], then: &[CatalogFlag]) -> Vec<C
     flags
 }
 
-/// Most marketplaces kept for search this session (the latest read win).
 pub(crate) const MAX_SEEN_MARKETPLACES: usize = 16;
 
-/// Most cards a short list shows, and how many more each Show more reveals: four rows of the
-/// three-column grid, whole rows at two columns or one too.
 pub(crate) const MAX_CARDS: usize = 12;
 
-/// Cards Popular shows, and how many more each Show more reveals (design spec S7c): seven rows.
 pub(crate) const POPULAR_ROWS: usize = 21;
 
-/// Work that shows a spinner only once it has run for 300 ms (design spec States): a refresh of
-/// the picks.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Pending {
-    /// 300 ms passed: the spinner shows.
     pub(crate) spinner: bool,
 }
 
-/// How the last refresh of the picks went.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum PicksRefresh {
-    /// No refresh is running and the last one (if any) worked.
     #[default]
     Idle,
-    /// A refresh is running; the picks shown stay.
     Refreshing(Pending),
-    /// The host could not be reached: the picks shown are saved or bundled ones.
     Offline,
-    /// The host answered with an error, or (before any catalog was read) the picks could not
-    /// be read at all; Retry asks again.
     Failed,
 }
 
-/// What the page shows.
 #[derive(Clone, Debug, Default)]
 enum Scope {
-    /// The Kitling picks of one category.
     #[default]
     Picks,
     /// A marketplace's plugins, `limit` of them as cards; Escape returns to the search `back` (the
     /// words that opened it), else to the picks.
     Marketplace {
         marketplace: Arc<Marketplace>,
-        /// The flags of the result that opened it (a lookalike owner), shown in its header
-        /// and on its plugins.
         flags: Vec<CatalogFlag>,
         limit: usize,
         back: Option<String>,
     },
-    /// The results for `query`, `limit` of them shown.
-    Search { query: String, limit: usize },
-    /// A bundle's skills, `limit` of them.
+    Search {
+        query: String,
+        limit: usize,
+    },
     Bundle {
         bundle: Arc<Bundle>,
-        /// The flags of the row that opened it, carried to Install all's sheet.
         flags: Vec<CatalogFlag>,
         limit: usize,
     },
 }
 
-/// Where Discover is, for the app's history: the page shown and any detail open on it. A search
-/// holds its words, so going back returns to them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct DiscoverLocation {
     scope: LocationScope,
@@ -131,7 +111,6 @@ enum LocationScope {
 }
 
 impl DiscoverLocation {
-    /// The page's lists, with nothing open.
     pub(crate) const fn lists() -> Self {
         Self {
             scope: LocationScope::Lists,
@@ -157,33 +136,24 @@ impl DiscoverLocation {
 /// no longer drawn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DiscoverFocus {
-    /// A marketplace was just opened: its first plugin card, else the page.
     Marketplace,
-    /// The page went back to the picks or a search: the first card or result, else ⟳ or the
-    /// search field.
     Picks,
-    /// Show more revealed cards or results: the first of them, by position among those shown.
     Item(usize),
-    /// Show more revealed picks above Popular: the first of them, by position among the picks.
     Pick(usize),
     /// The search field (Escape left the search).
     Search,
 }
 
-/// The pick or plugin whose detail is shown in place of the cards.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Selected<'a> {
     Pick(&'a CatalogEntry),
     Plugin(&'a Arc<Marketplace>, &'a CatalogPlugin),
 }
 
-/// The fetch of Install on a repository result, named by its cancel flag: only its answer ends
-/// Install's busy state, and the page sets the flag once it lets go of it.
 #[derive(Clone, Debug)]
 pub(crate) struct ResultFetch(Arc<AtomicBool>);
 
 impl ResultFetch {
-    /// The flag the fetch watches.
     pub(crate) fn flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.0)
     }
@@ -197,24 +167,20 @@ impl PartialEq for ResultFetch {
 
 impl Eq for ResultFetch {}
 
-/// The key Install on the pick `id` is busy under while it installs.
 pub(crate) fn pick_install_key(id: &str) -> String {
     format!("pick:{id}")
 }
 
-/// The key Install on the plugin `name` is busy under while it installs.
 pub(crate) fn plugin_install_key(name: &str) -> String {
     format!("plugin:{name}")
 }
 
-/// Install on a repository result: its repository being fetched, or why it could not be.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ResultInstall {
-    /// The result `key` is being fetched and installed by `fetch` (a repository, or a pick's or
-    /// plugin's [`pick_install_key`] or [`plugin_install_key`]); its Install shows busy.
-    Fetching { key: String, fetch: ResultFetch },
-    /// The fetch for the result `key` failed: `message` (at most eight words) and its one
-    /// recovery, inline on the result's detail.
+    Fetching {
+        key: String,
+        fetch: ResultFetch,
+    },
     Failed {
         key: String,
         message: String,
@@ -222,101 +188,67 @@ pub(crate) enum ResultInstall {
     },
 }
 
-/// A skill's instructions on its detail.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum InstructionsState {
     Loading,
     Loaded(Arc<Instructions>),
-    /// They could not be read; Retry reads them again.
     Failed,
 }
 
-/// How many skills' instructions are kept. A long session's browsing starts again past this.
 const MAX_INSTRUCTIONS_KEPT: usize = 64;
 
-/// The Discover page's state entity.
 #[derive(Default)]
 pub(crate) struct DiscoverPicks {
-    /// `None` until the catalog is first read (skeleton cards meanwhile).
     catalog: Option<Arc<Catalog>>,
     refresh: PicksRefresh,
-    /// What has been read of the skills opened this session, by result key.
     instructions: HashMap<String, InstructionsState>,
     category: CatalogCategory,
-    /// How many picks of the category Show more revealed beyond the first [`MAX_CARDS`].
     extra_picks: usize,
     scope: Scope,
-    /// The key of the card (a pick's or plugin's name) or result whose detail is shown.
     selected: Option<String>,
     focus: Option<DiscoverFocus>,
     started: bool,
-    /// The directory's entries: Popular, and searched with the rest.
     directory: Vec<Arc<DirectoryEntry>>,
     sort: PopularSort,
-    /// How many rows Show more revealed beyond the first [`POPULAR_ROWS`].
     extra_popular: usize,
-    /// The harnesses this user has: fit and Copy command speak only of them.
     harnesses: Vec<HarnessId>,
-    /// The plugin whose install commands were just copied.
     copied: Option<String>,
-    /// Marketplaces read this session, newest first, searched with the picks.
     seen_marketplaces: Vec<Arc<Marketplace>>,
-    /// The catalogs of the Library's own marketplace sources, read from the git cache.
     followed_marketplaces: Vec<Arc<Marketplace>>,
-    /// Whether the followed catalogs were read (or are being read) for this Library.
     followed_read: bool,
-    /// Install on a repository result, while it fetches or after it failed.
     install: Option<ResultInstall>,
-    /// Whether the scoped marketplace is followed, and its new plugins: read by the Library
-    /// controller each time a marketplace is shown.
     follow: FollowState,
-    /// Which kind of results a search shows.
     filter: ResultFilter,
-    /// Counts the changes to what the page's results are computed from: the scope (a search's
-    /// words, a bundle), the sort, the catalog, the directory, and the marketplaces.
     results_revision: u64,
-    /// A Discover link opened before the directory was read, waiting for it.
     pending_link: Option<PendingLink>,
 }
 
-/// A Discover link waiting for the directory, with the window's sources when it was opened: the
-/// owners they name are known, so a lookalike of one is flagged.
 struct PendingLink {
     link: DiscoverLink,
     sources: Vec<UpstreamSourceStatus>,
 }
 
-/// A Discover link named nothing the directory lists: the page stays as it was.
 pub(crate) struct DiscoverLinkMissed;
 
 impl EventEmitter<DiscoverLinkMissed> for DiscoverPicks {}
 
-/// The follow state of the marketplace a page shows.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum FollowState {
-    /// Not read for the marketplace shown.
     #[default]
     Unknown,
-    /// Being read for the marketplace with this key.
     Reading(String),
-    /// Read for the marketplace with this key.
     Known(MarketplaceFollow),
 }
 
-/// Whether a marketplace is followed, and which of its plugins are new to the user.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MarketplaceFollow {
     pub(crate) key: String,
     pub(crate) following: bool,
-    /// Plugin names, kept while the page shows the marketplace though recorded as seen.
     pub(crate) new_plugins: std::collections::BTreeSet<String>,
-    /// A Follow or Unfollow in flight, which disables the button.
     pub(crate) saving: bool,
 }
 
 impl DiscoverPicks {
-    /// The scoped marketplace when its follow state has not been read yet, marking it as being
-    /// read; `None` when there is nothing to read.
     pub(crate) fn begin_follow_read(&mut self) -> Option<Arc<Marketplace>> {
         let marketplace = self.marketplace()?;
         let key = engine::marketplace_follow::marketplace_key(&marketplace.source);
@@ -331,10 +263,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// Records the follow state read for a marketplace. [`Self::follow`] answers only while that
-    /// marketplace is the one shown.
-    /// The marketplace's new plugins move to the front of its list, so they show on the first
-    /// page whatever the catalog's order.
     pub(crate) fn set_follow(&mut self, follow: MarketplaceFollow, cx: &mut Context<Self>) {
         if !follow.new_plugins.is_empty()
             && let Scope::Marketplace { marketplace, .. } = &mut self.scope
@@ -352,13 +280,11 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// Forgets the follow state, so the next notification reads it again (after a failure).
     pub(crate) fn forget_follow(&mut self, cx: &mut Context<Self>) {
         self.follow = FollowState::Unknown;
         cx.notify();
     }
 
-    /// The scoped marketplace's follow state, once read.
     pub(crate) fn follow(&self) -> Option<&MarketplaceFollow> {
         let marketplace = self.marketplace()?;
         match &self.follow {
@@ -372,7 +298,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// Marks a Follow or Unfollow in flight, or finished with `following`.
     pub(crate) fn follow_saving(&mut self, following: Option<bool>, cx: &mut Context<Self>) {
         if let FollowState::Known(known) = &mut self.follow {
             match following {
@@ -386,13 +311,11 @@ impl DiscoverPicks {
         }
     }
 
-    /// Whether `plugin` of the scoped marketplace is new to the user.
     pub(crate) fn is_new_plugin(&self, plugin: &str) -> bool {
         self.follow()
             .is_some_and(|follow| follow.new_plugins.contains(plugin))
     }
 
-    /// Marks the first load as started; `false` when it already was.
     pub(crate) const fn begin_first_load(&mut self) -> bool {
         if self.started {
             return false;
@@ -410,7 +333,6 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// Whether the catalog was read at least once.
     pub(crate) const fn loaded(&self) -> bool {
         self.catalog.is_some()
     }
@@ -423,12 +345,10 @@ impl DiscoverPicks {
         self.category
     }
 
-    /// Where focus goes now, once.
     pub(crate) const fn take_focus(&mut self) -> Option<DiscoverFocus> {
         self.focus.take()
     }
 
-    /// Changes whenever the results would: the view recomputes them only then.
     pub(crate) const fn results_revision(&self) -> u64 {
         self.results_revision
     }
@@ -437,8 +357,6 @@ impl DiscoverPicks {
         self.results_revision = self.results_revision.wrapping_add(1);
     }
 
-    /// Shows the catalog read offline (saved or bundled). The directory arrives first, so a
-    /// Discover link waiting for it opens now.
     pub(crate) fn receive_catalog(&mut self, catalog: Arc<Catalog>, cx: &mut Context<Self>) {
         self.catalog = Some(catalog);
         self.results_changed();
@@ -446,8 +364,6 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// Starts a refresh; `false` while one runs. Its spinner waits for
-    /// [`Self::show_refresh_spinner`].
     pub(crate) fn begin_refresh(&mut self, cx: &mut Context<Self>) -> bool {
         if matches!(self.refresh, PicksRefresh::Refreshing(_)) {
             return false;
@@ -457,7 +373,6 @@ impl DiscoverPicks {
         true
     }
 
-    /// The refresh still runs after 300 ms: show its spinner.
     pub(crate) fn show_refresh_spinner(&mut self, cx: &mut Context<Self>) {
         if let PicksRefresh::Refreshing(pending) = &mut self.refresh
             && !pending.spinner
@@ -467,7 +382,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// Accepts a refresh: the newer catalog, or why there is none (the picks shown stay).
     pub(crate) fn receive_refresh(
         &mut self,
         result: Result<Arc<Catalog>, RefreshFailure>,
@@ -498,8 +412,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// The picks of the chosen category shown as cards, in catalog order: [`MAX_CARDS`] until
-    /// Show more.
     pub(crate) fn picks(&self) -> Vec<&CatalogEntry> {
         self.catalog.as_deref().map_or_default(|catalog| {
             catalog
@@ -509,7 +421,6 @@ impl DiscoverPicks {
         })
     }
 
-    /// How many picks of the chosen category Show more would still reveal.
     pub(crate) fn more_picks(&self) -> usize {
         self.catalog.as_deref().map_or(0, |catalog| {
             catalog
@@ -519,25 +430,20 @@ impl DiscoverPicks {
         })
     }
 
-    /// Whether the catalog was read and lists no pick at all, so categories have nothing to
-    /// filter.
     pub(crate) fn catalog_empty(&self) -> bool {
         self.catalog
             .as_deref()
             .is_some_and(|catalog| catalog.entries.is_empty())
     }
 
-    /// Whether the page shows Popular now: under the picks, whenever the directory lists anything.
     pub(crate) const fn popular(&self) -> bool {
         matches!(self.scope, Scope::Picks) && !self.directory.is_empty()
     }
 
-    /// Whether the page lists results: a search, Popular, or a bundle.
     pub(crate) const fn listing(&self) -> bool {
         self.searching() || self.popular() || self.bundle().is_some()
     }
 
-    /// The bundle the page is scoped to.
     pub(crate) const fn bundle(&self) -> Option<&Arc<Bundle>> {
         match &self.scope {
             Scope::Bundle { bundle, .. } => Some(bundle),
@@ -545,7 +451,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// The flags of the row that opened the bundle.
     pub(crate) fn bundle_flags(&self) -> &[CatalogFlag] {
         match &self.scope {
             Scope::Bundle { flags, .. } => flags,
@@ -553,7 +458,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// Opens a bundle's skills from its Popular row; focus moves to them.
     pub(crate) fn open_bundle(
         &mut self,
         bundle: Arc<Bundle>,
@@ -572,13 +476,10 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// The instructions of the result `key`, if they have been asked for.
     pub(crate) fn instructions(&self, key: &str) -> Option<&InstructionsState> {
         self.instructions.get(key)
     }
 
-    /// Marks the result `key`'s instructions as loading. `false` if they are loading or read, so
-    /// each is fetched once; a failed read can be tried again.
     pub(crate) fn begin_instructions(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         if matches!(
             self.instructions.get(key),
@@ -596,7 +497,6 @@ impl DiscoverPicks {
         true
     }
 
-    /// The result `key`'s instructions were read, or could not be.
     pub(crate) fn receive_instructions(
         &mut self,
         key: &str,
@@ -612,7 +512,6 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// Back from a bundle, to Popular. Nothing happens outside one.
     pub(crate) fn leave_bundle(&mut self, cx: &mut Context<Self>) {
         if self.bundle().is_some() {
             self.scope = Scope::Picks;
@@ -628,7 +527,6 @@ impl DiscoverPicks {
         self.sort
     }
 
-    /// Orders Popular, from its first rows again.
     pub(crate) fn select_sort(&mut self, sort: PopularSort, cx: &mut Context<Self>) {
         if self.sort != sort {
             self.sort = sort;
@@ -638,7 +536,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// The pick or plugin whose detail is shown.
     pub(crate) fn selected(&self) -> Option<Selected<'_>> {
         let key = self.selected.as_deref()?;
         match &self.scope {
@@ -659,9 +556,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// Scopes the page to `marketplace` (Add from Git found one, or a search result opened it),
-    /// with the `flags` of the result that opened it: its plugins replace the picks or results,
-    /// and focus moves to them. It is kept for search for the rest of the session.
     pub(crate) fn show_marketplace(
         &mut self,
         marketplace: Arc<Marketplace>,
@@ -710,8 +604,6 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// The window switched Library: nothing read for the old one stays (its marketplaces, its
-    /// open marketplace or result, an install from it).
     pub(crate) fn switch_library(&mut self, cx: &mut Context<Self>) {
         self.leave_marketplace(cx);
         self.leave_bundle(cx);
@@ -728,7 +620,6 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// The marketplace the page is scoped to.
     pub(crate) const fn marketplace(&self) -> Option<&Arc<Marketplace>> {
         match &self.scope {
             Scope::Marketplace { marketplace, .. } => Some(marketplace),
@@ -736,8 +627,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// The flags the scoped marketplace's header shows, each once: what its catalog's name
-    /// claims, and the flags of the result that opened it.
     pub(crate) fn marketplace_flags(&self) -> Vec<CatalogFlag> {
         match &self.scope {
             Scope::Marketplace {
@@ -747,8 +636,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// The flags a plugin of the scoped marketplace shows, each once:
-    /// its own, and those of the result that opened the marketplace.
     pub(crate) fn plugin_flags(&self, plugin: &CatalogPlugin) -> Vec<CatalogFlag> {
         match &self.scope {
             Scope::Marketplace { flags, .. } => merged_flags(&plugin.flags, flags),
@@ -756,7 +643,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// The plugins shown as cards, in catalog order: [`MAX_CARDS`] until Show more.
     pub(crate) fn plugins(&self) -> &[CatalogPlugin] {
         match &self.scope {
             Scope::Marketplace {
@@ -769,15 +655,12 @@ impl DiscoverPicks {
         }
     }
 
-    /// How many of the marketplace's plugins Show more would still reveal.
     pub(crate) fn more_plugins(&self) -> usize {
         self.marketplace().map_or(0, |marketplace| {
             marketplace.catalog.plugins.len() - self.plugins().len()
         })
     }
 
-    /// Shows up to [`MAX_CARDS`] more plugins or results (`shown` of them show now); focus
-    /// moves to the first one revealed.
     pub(crate) fn show_more(&mut self, shown: usize, cx: &mut Context<Self>) {
         if self.marketplace().is_some() && self.more_plugins() == 0 {
             return;
@@ -805,8 +688,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// Shows up to [`MAX_CARDS`] more picks (`shown` of them show now), above Popular or alone;
-    /// focus moves to the first one revealed.
     pub(crate) fn show_more_picks(&mut self, shown: usize, cx: &mut Context<Self>) {
         if self.more_picks() > 0 {
             self.extra_picks = shown;
@@ -815,7 +696,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// How many plugins or results show now.
     pub(crate) const fn limit(&self) -> usize {
         match &self.scope {
             Scope::Marketplace { limit, .. }
@@ -826,8 +706,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// The keys of the cards shown now: plugins when scoped to a marketplace, picks on the
-    /// picks, none while searching.
     pub(crate) fn shown(&self) -> Vec<String> {
         match self.scope {
             Scope::Picks => self
@@ -844,12 +722,10 @@ impl DiscoverPicks {
         }
     }
 
-    /// The key of the card or result whose detail is shown.
     pub(crate) fn selected_key(&self) -> Option<&str> {
         self.selected.as_deref()
     }
 
-    /// Whether a pick's, plugin's, or search result's detail is shown.
     pub(crate) fn detail_shown(&self) -> bool {
         if self.listing() {
             self.selected.is_some()
@@ -858,7 +734,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// Shows one card's or result's detail in place of the cards or results.
     pub(crate) fn open_detail(&mut self, key: String, cx: &mut Context<Self>) {
         self.selected = Some(key);
         cx.notify();
@@ -909,17 +784,13 @@ impl DiscoverPicks {
         }
     }
 
-    /// Returns to the cards or results.
     pub(crate) fn close_detail(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
         cx.notify();
     }
 
-    // -----------------------------------------------------------------------------------------
     // Search (design spec S7b)
-    // -----------------------------------------------------------------------------------------
 
-    /// Where the page is now, for the app's history.
     pub(crate) fn location(&self) -> DiscoverLocation {
         DiscoverLocation {
             scope: match &self.scope {
@@ -944,7 +815,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// Returns to a place in history.
     pub(crate) fn restore_location(&mut self, location: &DiscoverLocation, cx: &mut Context<Self>) {
         self.scope = match &location.scope {
             LocationScope::Lists => Scope::Picks,
@@ -975,12 +845,10 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// Back to the page's list, from however deep (Discover chosen again in the sidebar).
     pub(crate) fn return_to_list(&mut self, cx: &mut Context<Self>) {
         self.restore_location(&DiscoverLocation::lists(), cx);
     }
 
-    /// The search's words; empty outside a search.
     pub(crate) fn query(&self) -> &str {
         match &self.scope {
             Scope::Search { query, .. } => query,
@@ -988,12 +856,10 @@ impl DiscoverPicks {
         }
     }
 
-    /// Which kind of results a search shows.
     pub(crate) const fn filter(&self) -> ResultFilter {
         self.filter
     }
 
-    /// Shows only `filter`'s kind of results, from the first of them.
     pub(crate) fn select_filter(&mut self, filter: ResultFilter, cx: &mut Context<Self>) {
         if self.filter == filter {
             return;
@@ -1011,10 +877,6 @@ impl DiscoverPicks {
         matches!(self.scope, Scope::Search { .. })
     }
 
-    /// The search field changed: typed words start (or replace) a search, which forgets its open
-    /// result and how many results showed; no words go back to the picks. Words typed in a
-    /// marketplace or a bundle leave it for the search; the field emptied there (as it is when
-    /// one opens) leaves it be. Emptying the field shows every kind of result again.
     pub(crate) fn set_query(&mut self, query: &str, cx: &mut Context<Self>) {
         let normalised = query.split_whitespace().collect::<Vec<_>>().join(" ");
         let scoped = matches!(self.scope, Scope::Marketplace { .. } | Scope::Bundle { .. });
@@ -1046,8 +908,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// The marketplaces a search looks through: those read this session, then the Library's
-    /// own, each once.
     pub(crate) fn marketplaces(&self) -> Vec<Arc<Marketplace>> {
         let mut marketplaces: Vec<Arc<Marketplace>> = Vec::new();
         for marketplace in self
@@ -1066,7 +926,6 @@ impl DiscoverPicks {
         marketplaces
     }
 
-    /// Starts reading the Library's own marketplace catalogs; `false` when they were read.
     pub(crate) const fn begin_followed_read(&mut self) -> bool {
         if self.followed_read {
             return false;
@@ -1075,7 +934,6 @@ impl DiscoverPicks {
         true
     }
 
-    /// The Library's own marketplace catalogs, read from the git cache.
     pub(crate) fn receive_followed(
         &mut self,
         marketplaces: Vec<Arc<Marketplace>>,
@@ -1086,12 +944,10 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// The harnesses this user has.
     pub(crate) fn harnesses(&self) -> &[HarnessId] {
         &self.harnesses
     }
 
-    /// Takes the harnesses this user has now.
     pub(crate) fn set_harnesses(&mut self, harnesses: Vec<HarnessId>, cx: &mut Context<Self>) {
         if self.harnesses != harnesses {
             self.harnesses = harnesses;
@@ -1099,23 +955,19 @@ impl DiscoverPicks {
         }
     }
 
-    /// Whether `plugin`'s install commands were just copied.
     pub(crate) fn copied(&self, plugin: &str) -> bool {
         self.copied.as_deref() == Some(plugin)
     }
 
-    /// `plugin`'s install commands were copied: its button says so.
     pub(crate) fn mark_copied(&mut self, plugin: &str, cx: &mut Context<Self>) {
         self.copied = Some(plugin.to_owned());
         cx.notify();
     }
 
-    /// The directory's entries.
     pub(crate) fn directory(&self) -> &[Arc<DirectoryEntry>] {
         &self.directory
     }
 
-    /// Takes the directory's entries.
     pub(crate) fn receive_directory(
         &mut self,
         directory: Vec<Arc<DirectoryEntry>>,
@@ -1126,27 +978,20 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// The picks catalog, if read.
     pub(crate) fn catalog(&self) -> Option<&Catalog> {
         self.catalog.as_deref()
     }
 
-    /// The picks catalog, shared, for a search ranked off the main thread.
     pub(crate) fn shared_catalog(&self) -> Option<Arc<Catalog>> {
         self.catalog.clone()
     }
 
-    // -----------------------------------------------------------------------------------------
     // Install on a repository result
-    // -----------------------------------------------------------------------------------------
 
-    /// Install on a repository result, while it fetches or after it failed.
     pub(crate) const fn install(&self) -> Option<&ResultInstall> {
         self.install.as_ref()
     }
 
-    /// Starts fetching the result `key`'s repository: the fetch, or `None` while another fetch
-    /// runs.
     pub(crate) fn begin_install(
         &mut self,
         key: &str,
@@ -1164,12 +1009,10 @@ impl DiscoverPicks {
         Some(fetch)
     }
 
-    /// Whether `fetch` is the fetch Install waits on.
     pub(crate) fn is_installing(&self, fetch: &ResultFetch) -> bool {
         matches!(&self.install, Some(ResultInstall::Fetching { fetch: current, .. }) if current == fetch)
     }
 
-    /// `fetch` ended: the preview or the marketplace opened.
     pub(crate) fn install_ended(&mut self, fetch: &ResultFetch, cx: &mut Context<Self>) {
         if self.is_installing(fetch) {
             self.install = None;
@@ -1177,7 +1020,6 @@ impl DiscoverPicks {
         }
     }
 
-    /// `fetch` failed: why, inline on its result's detail, with one recovery.
     pub(crate) fn install_failed(
         &mut self,
         fetch: &ResultFetch,
@@ -1203,7 +1045,6 @@ impl DiscoverPicks {
         cx.notify();
     }
 
-    /// The page let go of Install: a fetch in flight is stopped, and its answer is dropped.
     fn drop_install(&mut self) {
         if let Some(ResultInstall::Fetching { fetch, .. }) = self.install.take() {
             fetch.0.store(true, Ordering::Relaxed);
@@ -1217,7 +1058,6 @@ pub(crate) mod tests {
     use domain::upstream::UpstreamName;
     use gpui::{AppContext as _, TestAppContext};
 
-    /// One catalog entry for desktop tests, the one shared fixture.
     pub(crate) fn entry(id: &str, name: &str, category: CatalogCategory) -> CatalogEntry {
         serde_json::from_value::<CatalogEntry>(serde_json::json!({
             "id": id,
@@ -1249,7 +1089,6 @@ pub(crate) mod tests {
         UpstreamName::parse(value).unwrap_or_else(|error| panic!("name: {error}"))
     }
 
-    /// A directory of `entries` (kind, owner, repository, name, installs), as a release carries.
     fn directory(entries: &[(&str, &str, &str, &str, u64)]) -> Vec<Arc<DirectoryEntry>> {
         let entries: Vec<serde_json::Value> = entries
             .iter()
@@ -1280,7 +1119,6 @@ pub(crate) mod tests {
         DiscoverLink::new(owner, repository, skill).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// Loads `directory` and an empty catalog, as the first visit to Discover does.
     fn load(
         picks: &mut DiscoverPicks,
         directory: Vec<Arc<DirectoryEntry>>,
@@ -1290,8 +1128,6 @@ pub(crate) mod tests {
         picks.receive_catalog(catalog(&[]), cx);
     }
 
-    /// A link opened before Discover was ever shown waits for the directory, then opens the
-    /// skill's page among its repository's skills, exactly as a click on Popular would.
     #[gpui::test]
     fn a_link_waits_for_the_directory_then_opens_its_skill(cx: &mut TestAppContext) {
         let picks = cx.new(|_| DiscoverPicks::default());
@@ -1329,9 +1165,6 @@ pub(crate) mod tests {
         });
     }
 
-    /// Once the directory is read, a link opens at once: a repository of its own opens its page
-    /// from Popular, and one of several skills opens their list, flagged as a click on its row
-    /// would be when its owner imitates a maker's.
     #[gpui::test]
     fn a_link_opens_the_page_popular_opens(cx: &mut TestAppContext) {
         let maker = engine::marketplace::MAKER_OWNERS[0];
@@ -1444,8 +1277,6 @@ pub(crate) mod tests {
         });
     }
 
-    /// Past a page of picks, Show more reveals the rest and moves focus to the first of them;
-    /// another category starts from one page again.
     #[gpui::test]
     fn show_more_reveals_every_pick_of_a_category(cx: &mut TestAppContext) {
         let ids: Vec<String> = (0..MAX_CARDS + 2)
@@ -1492,7 +1323,6 @@ pub(crate) mod tests {
         });
     }
 
-    /// A marketplace with `count` plugins, all from folders of its repository.
     pub(crate) fn marketplace(count: usize) -> Arc<Marketplace> {
         let plugins = (0..count)
             .map(|index| format!(r#"{{"name": "tool-{index}", "source": "./plugins/{index}"}}"#))
@@ -1517,8 +1347,6 @@ pub(crate) mod tests {
         })
     }
 
-    /// A marketplace's follow state is read once per marketplace shown, answers only while that
-    /// marketplace is shown, and marks its new plugins; a Follow in flight is marked saving.
     #[gpui::test]
     fn a_marketplace_follow_state_is_read_once_and_marks_new_plugins(cx: &mut TestAppContext) {
         let picks = cx.new(|_| DiscoverPicks::default());
@@ -1569,9 +1397,6 @@ pub(crate) mod tests {
         });
     }
 
-    /// Opening a marketplace asks for focus on its plugins, shows `MAX_CARDS` cards with Show
-    /// more for the rest, and leaving it resets its detail state and asks for focus on the
-    /// picks.
     #[gpui::test]
     fn a_marketplace_shows_a_page_of_plugins_at_a_time_and_moves_focus(cx: &mut TestAppContext) {
         let picks = cx.new(|_| DiscoverPicks::default());
@@ -1603,8 +1428,6 @@ pub(crate) mod tests {
         });
     }
 
-    /// A marketplace opened from a search goes back to that search; switching Library forgets
-    /// the old Library's marketplaces, its open result, and an install from it.
     #[gpui::test]
     fn back_from_a_marketplace_returns_to_its_search_and_a_switch_forgets(cx: &mut TestAppContext) {
         let picks = cx.new(|_| DiscoverPicks::default());

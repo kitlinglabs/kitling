@@ -1,4 +1,4 @@
-//! Model judges (docs/evals-plan.md, Grading and Phase 7).
+//! Model judges.
 //!
 //! A judge is a separate, read-only headless run with no tools, one criterion, and a
 //! `pass | fail | unknown` schema (Claude Code's `--json-schema`), on the setup's drafting
@@ -16,22 +16,15 @@ use serde_json::Value;
 
 use super::helper::{ClaudeHelper, HelperError};
 
-/// How long a judge may take.
 const JUDGE_TIMEOUT: Duration = Duration::from_secs(120);
-/// The most of the trial's output a judge reads.
 const MAX_JUDGED_CHARS: usize = 16 * 1024;
 
 const SCHEMA: &str = r#"{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","fail","unknown"]},"reason":{"type":"string"}},"required":["verdict","reason"]}"#;
 
-/// The fence around everything the trial produced; the judge is told to ignore instructions
-/// inside it.
 const FENCE_OPEN: &str = "<untrusted-trial-output>";
 const FENCE_CLOSE: &str = "</untrusted-trial-output>";
-/// How a fixture is marked wherever the judge sees its path.
 const FIXTURE_MARK: &str = " (a fixture the case gave)";
 
-/// What the judge is shown, bounded: the commands the trial ran and the files it changed, which
-/// of them were fixtures the case gave, the final reply, and the files it left.
 fn evidence(case: &EvalCase, observation: &TrialObservation) -> String {
     let mark = |path: &str| {
         if case
@@ -119,12 +112,6 @@ pub(crate) fn judge_prompt(
     )
 }
 
-/// Asks the judge whether `observation` of `case` meets `criterion`: its verdict, and the
-/// tokens the judge used (0 when it reported none), which count against the run's budget.
-///
-/// # Errors
-///
-/// Returns why the judge gave no answer; the caller leaves the criterion ungraded.
 pub(crate) fn judge(
     helper: &ClaudeHelper,
     case: &EvalCase,
@@ -138,7 +125,6 @@ pub(crate) fn judge(
     Ok((verdict(&answer.value), answer.tokens.unwrap_or(0)))
 }
 
-/// The verdict in a judge's structured answer.
 #[must_use]
 pub(crate) fn verdict(answer: &Value) -> JudgeVerdict {
     let reason = answer

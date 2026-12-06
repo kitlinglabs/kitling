@@ -29,7 +29,6 @@ use gpui_component::{
     command::{CommandItem, CommandState},
 };
 
-/// A source's row once its search failed, or stayed busy past every quiet retry.
 pub(crate) const RESOURCE_SEARCH_FAILED: &str = "Couldn’t search resources";
 pub(crate) const PROMPT_SEARCH_FAILED: &str = "Couldn’t search prompts";
 pub(crate) const CONTEXT_SEARCH_FAILED: &str = "Couldn’t search contexts";
@@ -41,12 +40,9 @@ pub enum GlobalSearchTarget {
     Context(domain::identifiers::ContextCollectionId),
 }
 
-/// One search result with its display strings, built once when a source page is accepted so
-/// rendering a palette row only clones shared strings.
 pub struct GlobalSearchEntry {
     pub target: GlobalSearchTarget,
     pub name: SharedString,
-    /// The one-line description, or the kind label when the result has no description.
     pub detail: SharedString,
     pub kind: Option<domain::resource::ResourceKind>,
 }
@@ -78,35 +74,24 @@ impl GlobalSearchEntry {
     }
 }
 
-/// What the route reports: the Library answers a changed query and a close, and the shell opens
-/// a confirmed result, which may switch routes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GlobalSearchRouteEvent {
-    /// The query needs its pages: it settled after typing, the route opened, or a source retried.
     QueryChanged,
-    /// The palette closed; the Library route's paging resumes.
     Closed,
-    /// A confirmed result to open.
     OpenTarget(GlobalSearchTarget),
-    /// Nothing in the Library matched: look for the query in Discover instead.
     SearchDiscover(String),
 }
 
 impl gpui::EventEmitter<GlobalSearchRouteEvent> for GlobalSearchRoute {}
 
-/// Whether the palette is open, and whether its query still waits out the debounce.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum Palette {
     #[default]
     Closed,
-    /// A changed query waits out the debounce before it asks the sources.
     Debouncing,
-    /// The query has been handed to the sources, or the palette just opened.
     Settled,
 }
 
-/// Enter pressed while the typed query had no results yet: the first result opens once the
-/// query is answered, so typing and pressing Enter at once acts on what was typed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum PendingOpen {
     #[default]
@@ -114,25 +99,19 @@ enum PendingOpen {
     FirstResult,
 }
 
-/// Where one source's answer for the palette's query stands.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 enum SourceStatus {
-    /// Nothing asked for the current query.
     #[default]
     Unasked,
     Loading,
     Ready,
-    /// The source failed; a page it held stays shown.
     Failed(SharedString),
 }
 
-/// One source (Resources, Prompts, or Contexts): the query it was asked under, which is the identity an
-/// answer must carry, the page it holds, and where it stands.
 struct Source<P> {
     key: Option<LibraryQueryKey>,
     page: Option<Arc<P>>,
     status: SourceStatus,
-    /// The quiet retries of a busy answer for the query; a new query starts them again.
     busy: BusyRetry,
 }
 
@@ -148,7 +127,6 @@ impl<P> Default for Source<P> {
 }
 
 impl<P> Source<P> {
-    /// Asks under `key`, showing what the store already holds for it.
     fn ask(&mut self, key: LibraryQueryKey, held: Option<QuerySnapshot<Arc<P>>>) {
         self.key = Some(key);
         self.status = SourceStatus::Loading;
@@ -161,14 +139,10 @@ impl<P> Source<P> {
         }
     }
 
-    /// Whether an answer under `key` is this source's.
     fn answered_by(&self, key: &LibraryQueryKey) -> bool {
         self.key.as_ref() == Some(key)
     }
 
-    /// Takes what the store holds for this source's key. A busy answer stays loading while it
-    /// is asked again quietly ([`Self::busy`]); another error, which is logged, fails the source
-    /// with `failure`.
     fn observe(
         &mut self,
         snapshot: QuerySnapshot<Arc<P>>,
@@ -187,9 +161,6 @@ impl<P> Source<P> {
         };
     }
 
-    /// The Library was busy for this source's query, or its queue refused the ask: the source
-    /// stays loading and the query is asked again after the next pause of the backoff. Past the
-    /// last, the source failed with `failure`.
     fn busy(&mut self, failure: &'static str, cx: &Context<GlobalSearchRoute>) {
         if self.busy.schedule(cx, |_, cx| {
             cx.emit(GlobalSearchRouteEvent::QueryChanged);
@@ -224,24 +195,17 @@ pub struct GlobalSearchRoute {
     /// opens, so a window that never searches never builds its input.
     command: Option<Entity<CommandState>>,
     palette: Palette,
-    /// The query the current results answer. The palette also reports a query it was reset
-    /// to, which is not a change when the route already answers it.
     applied_query: SharedString,
     resources: Source<ResourcePage>,
     prompts: Source<engine::prompts::PromptPage>,
     contexts: Source<ContextCollectionPage>,
-    /// Resource results, then Prompt results, then Context results, rebuilt whenever a page
-    /// changes.
     results: Rc<[GlobalSearchEntry]>,
-    /// The palette rows for [`Self::results`], built with them: the palette reinstalls its
-    /// items on every render, and the same items keep their measured rows.
     items: Rc<[CommandItem]>,
     pending_open: PendingOpen,
     query_debounce: Debounced,
 }
 
 impl GlobalSearchRoute {
-    /// Takes a Prompt or Context page that answers the palette's query.
     pub(crate) fn receive_query_update(
         &mut self,
         key: &LibraryQueryKey,
@@ -287,8 +251,6 @@ impl GlobalSearchRoute {
         }
     }
 
-    /// Takes what the store holds for a content source asked under `key`; `Some(true)` when the
-    /// source should be asked again.
     fn accept_content_snapshot<P: CollectionPage<Request = ContentPageRequest>>(
         source: &mut Source<P>,
         key: &LibraryQueryKey,
@@ -337,8 +299,6 @@ impl GlobalSearchRoute {
         cx.notify();
     }
 
-    /// Enter in the palette while the typed query has no results yet: remembers it, and
-    /// returns whether it did (the palette then has nothing to confirm itself).
     pub(crate) fn confirm_before_results(&mut self, cx: &App) -> bool {
         if !self.searching(cx) || !self.results.is_empty() {
             return false;
@@ -347,7 +307,6 @@ impl GlobalSearchRoute {
         true
     }
 
-    /// Opens the first result for a pending Enter once every source has answered the query.
     fn open_pending(&mut self, cx: &mut Context<Self>) {
         if self.pending_open == PendingOpen::Nothing || self.searching(cx) {
             return;
@@ -358,8 +317,6 @@ impl GlobalSearchRoute {
         }
     }
 
-    /// Answers the palette's report of a changed query: the previous query's results are
-    /// discarded at once, and the new pages are requested once typing settles.
     pub(crate) fn query_changed(&mut self, cx: &mut Context<Self>) {
         let query = self.palette_query(cx);
         if !self.is_active() || query == self.applied_query {
@@ -381,20 +338,17 @@ impl GlobalSearchRoute {
         self.palette_query(cx).to_string()
     }
 
-    /// The palette's query; empty until the palette is first built.
     fn palette_query(&self, cx: &App) -> SharedString {
         self.command
             .as_ref()
             .map_or_default(|command| command.read(cx).query(cx))
     }
 
-    /// Whether the palette has been built, which waits for its first opening.
     #[cfg(test)]
     pub(crate) const fn palette_built(&self) -> bool {
         self.command.is_some()
     }
 
-    /// The palette's state, built on first use.
     fn command(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<CommandState> {
         self.command
             .get_or_insert_with(|| cx.new(|cx| CommandState::new(window, cx)))
@@ -428,23 +382,18 @@ impl GlobalSearchRoute {
         self.palette != Palette::Closed
     }
 
-    /// The Resource source's failure, shown in its row.
     pub(crate) const fn resource_failure(&self) -> Option<&SharedString> {
         self.resources.failure()
     }
 
-    /// The Prompt source's failure, shown in its row.
     pub(crate) const fn prompt_failure(&self) -> Option<&SharedString> {
         self.prompts.failure()
     }
 
-    /// The Context source's failure, shown in its row.
     pub(crate) const fn context_failure(&self) -> Option<&SharedString> {
         self.contexts.failure()
     }
 
-    /// Opens, or reopens for another Library, on the palette's current query with no results
-    /// yet; the caller requests the pages that answer it.
     pub fn open(&mut self, cx: &App) {
         self.palette = Palette::Settled;
         self.applied_query = self.palette_query(cx);
@@ -458,7 +407,6 @@ impl GlobalSearchRoute {
         self.clear_results();
     }
 
-    /// Opens the palette in a dialog on an empty query, or focuses the open one's field.
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_active() {
             self.focus_input(window, cx);
@@ -498,7 +446,6 @@ impl GlobalSearchRoute {
         }
     }
 
-    /// Closes the open palette and gives the Library route its paging back.
     pub(crate) fn dismiss(&mut self, cx: &mut Context<Self>) {
         if !self.is_active() {
             return;
@@ -508,7 +455,6 @@ impl GlobalSearchRoute {
         cx.emit(GlobalSearchRouteEvent::Closed);
     }
 
-    /// Forgets every source's answer; an answer to an earlier ask no longer matches any.
     fn clear_results(&mut self) {
         self.resources = Source::default();
         self.prompts = Source::default();
@@ -541,14 +487,11 @@ impl GlobalSearchRoute {
         self.rebuild_results();
     }
 
-    /// The Library's queue refused the Resource source's ask: busy, asked again quietly.
     pub(crate) fn resource_ask_refused(&mut self, cx: &mut Context<Self>) {
         self.resources.busy(RESOURCE_SEARCH_FAILED, cx);
         cx.notify();
     }
 
-    /// A failed source's Try again: every source is asked again, with its quiet retries
-    /// counted from zero.
     pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
         self.resources.busy.reset();
         self.prompts.busy.reset();
@@ -564,7 +507,6 @@ impl GlobalSearchRoute {
         .then_some(self.results.len())
     }
 
-    /// Every current result.
     #[cfg(test)]
     pub fn results(&self) -> Rc<[GlobalSearchEntry]> {
         Rc::clone(&self.results)
@@ -574,7 +516,6 @@ impl GlobalSearchRoute {
         self.results.get(index)
     }
 
-    /// The palette rows for every current result, in order.
     pub(crate) fn items(&self) -> Rc<[CommandItem]> {
         Rc::clone(&self.items)
     }
@@ -670,8 +611,6 @@ impl GlobalSearchRoute {
         cx.notify();
     }
 
-    /// Asks a content source for `request`, showing a clean cached page at once and keeping the
-    /// page it held until the answer arrives. `false` when the Library's queue refused the ask.
     fn ask_content<P: CollectionPage<Request = ContentPageRequest>>(
         source: &mut Source<P>,
         handle: &LibraryRequestHandle,
@@ -723,9 +662,6 @@ fn ranked(entries: impl Iterator<Item = GlobalSearchEntry>, query: &str) -> Vec<
     entries
 }
 
-/// How well `name` answers a lowercase `query`, best first: the name itself, a name that starts
-/// with it, a word of the name that starts with it, the name containing it, and last a match
-/// found only in the description or tags. An empty query ranks everything alike.
 fn name_match_rank(name: &str, query: &str) -> u8 {
     if query.is_empty() {
         return 0;

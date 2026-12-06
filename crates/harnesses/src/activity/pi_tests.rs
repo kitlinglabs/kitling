@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
-/// A Pi session: `<cwd folder>/<timestamp>_<id>.jsonl`.
 const SESSION: &str =
     "--Users-me-project--/2026-11-20T10-00-00-000Z_019e5b5c-f198-7131-9ce9-da33467ca42c.jsonl";
 const STARTED: &str = "2026-11-20T10:00:00.000Z";
@@ -280,8 +279,6 @@ fn read_and_bash_tool_calls_naming_a_registered_path_are_inferred() -> Result<()
     Ok(())
 }
 
-/// Branches share one file: each entry, on whichever branch, is one load, and reading the
-/// file again (or after more is appended) counts nothing twice.
 #[test]
 fn branched_entries_count_once_across_rescans_and_appends() -> Result<()> {
     let temporary = temporary()?;
@@ -328,7 +325,6 @@ fn branched_entries_count_once_across_rescans_and_appends() -> Result<()> {
     Ok(())
 }
 
-/// A version 1 file has no entry ids; its evidence and session still count.
 #[test]
 fn a_version_one_session_without_entry_ids_still_reports_loads() -> Result<()> {
     let temporary = temporary()?;

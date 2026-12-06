@@ -351,8 +351,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Giving up on an interrupted linked Replace puts the reviewed file it moved aside back,
-    /// when nothing is at the alias. Details that can no longer be read leave nothing to restore.
     fn restore_interrupted_replacement(
         &self,
         details: &serde_json::Value,

@@ -104,7 +104,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Removes one user copy through a reviewed availability removal; `true` once it is gone.
     fn move_copy(
         &mut self,
         library: &LibraryId,
@@ -125,11 +124,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// The reviewed removal of one user copy, or `None` unless it is still exactly what Kitling
-    /// adopted. A copy Kitling also delivered (its artifact holds receipts, all of this
-    /// Resource's and in sync) leaves with its receipts; any other receipt sharing its files
-    /// keeps it. Another harness reading the same folder (such as a compatible `skills` folder)
-    /// loses the copy too and gets Kitling's own through delivery.
     pub(super) fn native_copy_removal(
         &self,
         resource_id: &ResourceId,
@@ -168,9 +162,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// Each `(Resource, copy)` that may move on its own: the copy is in a former Kitling plugin
-/// folder of a harness that installs this kind into Kitling's plugin, and the plugin's copy there
-/// is in sync.
 fn copies_to_move<'a>(
     environment: &HarnessEnvironment,
     resources: &'a [Resource],
@@ -203,9 +194,6 @@ fn is_movable_copy(
         && has_in_sync_plugin_copy(environment, resource, source, receipts)
 }
 
-/// Whether `source` is a live copy in a user folder of a harness that installs `resource`'s
-/// kind into Kitling's plugin, outside the plugin, that is no link the person made and in no
-/// folder the harness manages itself.
 fn is_beside_plugin(
     environment: &HarnessEnvironment,
     resource: &Resource,
@@ -222,7 +210,6 @@ fn is_beside_plugin(
             .is_ok_and(|metadata| metadata.file_type().is_symlink())
 }
 
-/// Whether the plugin's copy of `resource` beside `source` is in sync.
 fn has_in_sync_plugin_copy(
     environment: &HarnessEnvironment,
     resource: &Resource,

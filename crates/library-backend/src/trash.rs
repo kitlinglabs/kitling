@@ -8,17 +8,13 @@ use std::path::{Path, PathBuf};
 
 use harnesses::inventory::HarnessEnvironment;
 
-/// Most numbered names tried for one item in a [`Trash::Folder`] before giving up.
 const MAX_FOLDER_NAMES: u32 = 10_000;
 
-/// The Trash a backend moves changed copies to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Trash {
     /// The person's own Trash (`NSFileManager` on macOS, so no Finder automation prompt). There
     /// is none on other platforms, so a move there fails and the copy stays.
     System,
-    /// A folder standing in for the Trash: tests, and a hermetic harness home such as the verify
-    /// sandbox's. Items keep their name, numbered when one is taken (`sheets`, `sheets 2`).
     Folder(PathBuf),
 }
 
@@ -31,7 +27,6 @@ impl Trash {
             .map_or(Self::System, Self::Folder)
     }
 
-    /// Whether a move can succeed here at all; checked before a deletion touches anything.
     pub(crate) const fn is_available(&self) -> bool {
         match self {
             Self::System => cfg!(target_os = "macos"),
@@ -39,7 +34,6 @@ impl Trash {
         }
     }
 
-    /// Moves the file or folder at `path` into the Trash. On failure it stays where it was.
     pub(crate) fn move_item(&self, path: &Path) -> io::Result<()> {
         match self {
             Self::System => move_to_system_trash(path),
@@ -70,7 +64,6 @@ fn move_to_system_trash(_path: &Path) -> io::Result<()> {
     ))
 }
 
-/// Moves `path` into `folder` under its own name, or the first numbered one that is free.
 fn move_into_folder(folder: &Path, path: &Path) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| {
         io::Error::new(
@@ -96,8 +89,6 @@ fn move_into_folder(folder: &Path, path: &Path) -> io::Result<()> {
     ))
 }
 
-/// `name` as the `number`th item of that name: itself first, then `name 2`; a file keeps its
-/// extension last (`notes 2.md`).
 fn numbered_name(name: &std::ffi::OsStr, number: u32, file: bool) -> OsString {
     if number == 1 {
         return name.to_owned();

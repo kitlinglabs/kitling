@@ -20,7 +20,6 @@ fn candidate(name: &str, status: CandidateStatus) -> Candidate {
     }
 }
 
-/// The sheet's copy, pinned once (docs/testing.md): what each step says and its actions.
 #[test]
 fn the_sheet_says_what_happens_in_plain_words() {
     assert_eq!(share_title("ui-ux-review"), "Share ui-ux-review");
@@ -139,7 +138,6 @@ fn candidates_fill_the_sheet_and_select_the_first_that_can_be_chosen(cx: &mut Te
     });
 }
 
-/// A chosen folder joins the list once, as the user's choice, and is selected when it can be.
 #[gpui::test]
 fn a_chosen_folder_joins_the_list_once(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| ShareSheet::default());
@@ -168,8 +166,6 @@ fn a_chosen_folder_joins_the_list_once(cx: &mut TestAppContext) {
     });
 }
 
-/// A publish runs once at a time; its error stays in the sheet, a changed folder leaves the
-/// asking to the dialog, and success is the Done step.
 #[gpui::test]
 fn a_publish_ends_on_done_or_says_why_in_the_sheet(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| ShareSheet::default());

@@ -8,6 +8,7 @@ name = "Cline"
 install_url = "https://docs.cline.bot/getting-started/installing-cline"
 skills_only = true
 kinds = ["skill"]
+skill_command = "/{slug}"
 
 [roots.config]
 default = ["~/.cline"]

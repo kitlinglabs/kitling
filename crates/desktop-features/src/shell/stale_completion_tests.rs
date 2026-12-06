@@ -13,7 +13,6 @@ fn reopen(view: &mut KitlingDesktop, window: &mut Window, cx: &mut Context<Kitli
         .update(cx, |library, cx| library.open_library(window, cx));
 }
 
-/// The editor sheet open on the selected Resource.
 fn open_sheet(
     view: &Entity<KitlingDesktop>,
     cx: &mut VisualTestContext,
@@ -54,7 +53,6 @@ fn sheet_content(state: &Entity<ResourceEditorState>, cx: &VisualTestContext) ->
     state.read_with(cx, |state, cx| state.current_draft(cx).content)
 }
 
-/// How many Resources the shown status counts.
 fn shown_resource_count(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Option<usize> {
     view.read_with(cx, |view, cx| {
         view.library_route
@@ -66,7 +64,6 @@ fn shown_resource_count(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -
     })
 }
 
-/// How many notices the window shows.
 fn notice_count(cx: &mut VisualTestContext) -> usize {
     cx.update(|window, cx| window.notifications(cx).len())
 }
@@ -80,7 +77,6 @@ fn selected_resource(
     })
 }
 
-/// Fails if the window still counts a mutation in flight, which would stop it closing or quitting.
 fn assert_not_busy(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) {
     assert!(
         !view.read_with(cx, |view, cx| view.mutation_state.read(cx).is_busy()),
@@ -90,8 +86,6 @@ fn assert_not_busy(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) {
 
 // Item 1: the editor sheet.
 
-/// The save committed, and the answer says so: the editor takes the commit, its recovery draft
-/// goes, and it closes as after any save.
 #[gpui::test]
 fn a_save_answered_after_a_reopen_commits_and_clears_its_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -135,8 +129,6 @@ fn a_save_answered_after_a_reopen_commits_and_clears_its_draft(cx: &mut gpui::Te
     })());
 }
 
-/// A re-open leaves the window detached until the Library attaches again. A save answering then
-/// has no live request handle, and still clears its recovery draft.
 #[gpui::test]
 fn a_save_answered_while_detached_clears_its_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -159,8 +151,6 @@ fn a_save_answered_while_detached_clears_its_draft(cx: &mut gpui::TestAppContext
     })());
 }
 
-/// The head moved first, so the save answers with a conflict: the editor reports it and keeps the
-/// person's text and draft.
 #[gpui::test]
 fn a_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
     cx: &mut gpui::TestAppContext,
@@ -195,7 +185,6 @@ fn a_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
     })());
 }
 
-/// Text typed behind a save in flight is not what committed: it stays, dirty.
 #[gpui::test]
 fn text_typed_behind_a_save_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -223,7 +212,6 @@ fn text_typed_behind_a_save_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppCon
     })());
 }
 
-/// A dirty sheet with nothing in flight simply survives a re-open.
 #[gpui::test]
 fn a_dirty_sheet_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -238,8 +226,6 @@ fn a_dirty_sheet_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// The window left the save's Library: a new editor there is not the one that saved, and the old
-/// Library's status is not shown.
 #[gpui::test]
 fn a_save_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -270,9 +256,6 @@ fn a_save_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpui::
     })());
 }
 
-/// Switches at each step of a save in turn, from submission to its answer, the cleanup of its
-/// recovery draft included. Whichever step the switch lands on, nothing reaches the new Library.
-/// Split into [`STEP_SHARDS`](crate::test_harness::STEP_SHARDS) tests by step.
 mod a_switch_at_any_step_of_a_save_does_not_reach_the_new_library {
     #[gpui::test]
     fn steps_0_mod_4(cx: &mut gpui::TestAppContext) {
@@ -295,8 +278,6 @@ mod a_switch_at_any_step_of_a_save_does_not_reach_the_new_library {
     }
 }
 
-/// One shard of [`a_switch_at_any_step_of_a_save_does_not_reach_the_new_library`]: switches
-/// after each step [`crate::test_harness::shard_steps`] gives shard `first`.
 fn switch_at_each_step_of_a_save(first: usize, cx: &mut gpui::TestAppContext) {
     check((|| {
         for steps in crate::test_harness::shard_steps(first, 2_000) {
@@ -342,7 +323,6 @@ fn switch_at_each_step_of_a_save(first: usize, cx: &mut gpui::TestAppContext) {
 
 // Item 2: Use this version.
 
-/// The restore committed: the history leaves pending, so the next restore is not refused.
 #[gpui::test]
 fn a_restore_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -393,7 +373,6 @@ fn a_restore_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A restore of the old Library answers after the switch: nothing of it is shown in the new one.
 #[gpui::test]
 fn a_restore_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -422,7 +401,6 @@ fn a_restore_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpu
 
 // Item 5: the work committed, and the epoch moved before its answer.
 
-/// A folder a project can be named after, holding one skill of its own.
 fn project_folder(
     root: &tempfile::TempDir,
 ) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
@@ -436,13 +414,10 @@ fn project_folder(
     Ok(project)
 }
 
-/// How many source scans the window received.
 fn source_refreshes(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> usize {
     view.read_with(cx, |view, cx| view.library.read(cx).source_refreshes())
 }
 
-/// The added project's page is shown, and a source scan arrived after `before` scans, so the
-/// project's files were read.
 fn assert_project_shown_and_scanned(
     view: &Entity<KitlingDesktop>,
     before: usize,
@@ -467,7 +442,6 @@ fn assert_project_shown_and_scanned(
     );
 }
 
-/// A Library, a folder holding a file to import, that file, the shell, and its Resource editor.
 type ImportFixture<'a> = (
     TempLibrary,
     tempfile::TempDir,
@@ -489,7 +463,6 @@ fn import_fixture(
     Ok((library, source, path, view, editor, cx))
 }
 
-/// The import's answer applies in full: listed, selected, and noticed.
 #[gpui::test]
 fn an_import_answered_after_a_reopen_is_listed(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -516,8 +489,6 @@ fn an_import_answered_after_a_reopen_is_listed(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A re-open leaves the window detached until the Library attaches again. An import answering
-/// then still selects, and the page the attach loads keeps that selection.
 #[gpui::test]
 fn an_import_answered_while_detached_stays_selected(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -544,7 +515,6 @@ fn an_import_answered_while_detached_stays_selected(cx: &mut gpui::TestAppContex
     })());
 }
 
-/// The import failed: the person hears so, whatever the epoch did meanwhile.
 #[gpui::test]
 fn an_import_refused_after_a_reopen_says_so(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -566,7 +536,6 @@ fn an_import_refused_after_a_reopen_says_so(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// An import of the old Library answers after a switch: nothing of it shows in the new one.
 #[gpui::test]
 fn an_import_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -589,8 +558,6 @@ fn an_import_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpu
     })());
 }
 
-/// Calibrates the tests below: with no re-open, the add commits, lists, opens the project's
-/// page, and a source scan follows.
 #[gpui::test]
 fn a_project_added_with_no_reopen_is_listed_and_selected(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -618,7 +585,6 @@ fn a_project_added_with_no_reopen_is_listed_and_selected(cx: &mut gpui::TestAppC
     })());
 }
 
-/// Whatever a re-open misses, the project catalog shows what the add committed.
 #[gpui::test]
 fn a_project_added_before_a_reopen_answers_is_listed(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -651,8 +617,6 @@ fn a_project_added_before_a_reopen_answers_is_listed(cx: &mut gpui::TestAppConte
     })());
 }
 
-/// Adding a project also opens its page and scans its files. Only the add's answer starts those,
-/// and a re-open does not.
 #[gpui::test]
 fn a_project_added_before_a_reopen_is_still_shown_and_scanned(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -677,8 +641,6 @@ fn a_project_added_before_a_reopen_is_still_shown_and_scanned(cx: &mut gpui::Tes
     })());
 }
 
-/// The add answers while the window is detached, so its source scan has no subscription to go
-/// over. The attach that follows asks for it.
 #[gpui::test]
 fn a_project_added_while_detached_is_still_shown_and_scanned(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -707,8 +669,6 @@ fn a_project_added_while_detached_is_still_shown_and_scanned(cx: &mut gpui::Test
     })());
 }
 
-/// The add answered, and the re-open drops its source scan still waiting for the debounce. The
-/// attach that follows asks for it again.
 #[gpui::test]
 fn a_project_added_just_before_a_reopen_is_still_shown_and_scanned(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -741,7 +701,6 @@ fn a_project_added_just_before_a_reopen_is_still_shown_and_scanned(cx: &mut gpui
 
 // Item 6: the inspector's inline save.
 
-/// The inline save committed: the inspector takes the commit and its recovery draft goes.
 #[gpui::test]
 fn an_inline_save_answered_after_a_reopen_commits_and_clears_its_draft(
     cx: &mut gpui::TestAppContext,
@@ -779,8 +738,6 @@ fn an_inline_save_answered_after_a_reopen_commits_and_clears_its_draft(
     })());
 }
 
-/// A re-open leaves the window detached until the Library attaches again. An inline save
-/// answering then has no live request handle, and still clears its recovery draft.
 #[gpui::test]
 fn an_inline_save_answered_while_detached_clears_its_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -804,7 +761,6 @@ fn an_inline_save_answered_while_detached_clears_its_draft(cx: &mut gpui::TestAp
     })());
 }
 
-/// The head moved first, so the inline save answers with a conflict: the text stays.
 #[gpui::test]
 fn an_inline_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
     cx: &mut gpui::TestAppContext,
@@ -834,7 +790,6 @@ fn an_inline_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
     })());
 }
 
-/// Text typed behind an inline save is not what committed: it stays, unsaved.
 #[gpui::test]
 fn text_typed_behind_an_inline_save_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -873,7 +828,6 @@ fn text_typed_behind_an_inline_save_stays_dirty_after_a_reopen(cx: &mut gpui::Te
     })());
 }
 
-/// A dirty inspector with nothing in flight survives a re-open with its text.
 #[gpui::test]
 fn a_dirty_inspector_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -887,7 +841,6 @@ fn a_dirty_inspector_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// An inline save of the old Library answers after a switch: the new Library's status stands.
 #[gpui::test]
 fn an_inline_save_answered_after_a_switch_does_not_reach_the_new_library(
     cx: &mut gpui::TestAppContext,

@@ -20,8 +20,6 @@ struct CopyFixture {
 }
 
 impl CopyFixture {
-    /// A Library `code-review` Skill created in Kitling and the user's own copy at `copy`
-    /// (relative to the home) holding `content`. Nothing is adopted yet.
     fn new(copy: &str, content: &str) -> Result<Self, Box<dyn Error>> {
         let library = tempdir()?;
         let home = tempdir()?;
@@ -58,7 +56,6 @@ impl CopyFixture {
         Ok(snapshot.resources[0].clone())
     }
 
-    /// Observes every Harness and adopts what it found, as the desktop's refresh does.
     fn scan_and_adopt(&self) -> Result<Vec<domain::discovery::DiscoveryCandidate>, Box<dyn Error>> {
         let CommandResult::SourceRefresh { result, .. } =
             self.coordinator.execute(LibraryCommand::ObserveSources {
@@ -82,8 +79,6 @@ impl CopyFixture {
         Ok(candidates)
     }
 
-    /// Plans every Target of the Resource as automatic Harness reconciliation does and applies
-    /// each plan it would apply.
     fn deliver_automatically(&self) -> Result<usize, Box<dyn Error>> {
         let mut snapshot = load_test_snapshot(self.library.path())?;
         apply_harness_inventory(&mut snapshot, &self.environment);
@@ -134,7 +129,6 @@ impl CopyFixture {
         Ok(String::from_utf8(entrypoint.content.clone())?)
     }
 
-    /// The user Targets where the user's own copy wins over Kitling's plugin copy.
     fn own_copy_targets(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut snapshot = load_test_snapshot(self.library.path())?;
         apply_harness_inventory(&mut snapshot, &self.environment);
@@ -201,7 +195,6 @@ const EDITED_SKILL: &str =
     "---\nname: code-review\ndescription: Library review\n---\n\n# Library review, edited";
 
 impl CopyFixture {
-    /// Saves `content` as the Library's next version, as the editor does.
     fn edit_library(&self, content: &str) -> Result<(), Box<dyn Error>> {
         let resource = self.resource()?;
         self.coordinator.execute(LibraryCommand::Mutate {
@@ -260,9 +253,6 @@ fn codex_copy_fixture(skill: &str) -> Result<CopyFixture, Box<dyn Error>> {
     Ok(fixture)
 }
 
-/// A copy that differs from the Library only by a harness's invocation keys is Kitling's to
-/// update: after a Library edit, automatic delivery writes the edit there and nothing is listed
-/// as taken.
 #[cfg(unix)]
 #[test]
 fn a_copy_differing_only_by_invocation_keys_is_updated_after_an_edit() -> Result<(), Box<dyn Error>>
@@ -379,9 +369,6 @@ fn a_joined_copy_edited_again_is_saved_and_synced() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// Asserts that taking over a copy left the head and published revision count unchanged, added
-/// no `Restored` row, and recorded exactly one saved-copy revision on `head_before` holding
-/// `expected_content`.
 fn assert_one_saved_copy(
     library: &Path,
     resource_id: &ResourceId,
@@ -438,9 +425,6 @@ fn assert_one_saved_copy(
     Ok(())
 }
 
-/// Use Kitling's version saves the user's copy as a saved copy, leaves the Library's head
-/// unchanged without adding a `Restored` row, and writes the Library's version over the copy,
-/// which is then Kitling's to update.
 #[cfg(unix)]
 #[test]
 fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result<(), Box<dyn Error>>
@@ -492,7 +476,6 @@ fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result
     Ok(())
 }
 
-/// Keep theirs: automatic delivery skips the excluded Target and leaves its copy untouched.
 #[cfg(unix)]
 #[test]
 fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
@@ -531,8 +514,6 @@ fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Syncing on the user's own copy beside Kitling's plugin keeps it as a saved copy
-/// and moves it into the plugin: the plugin's copy holds the Library's version and theirs goes.
 #[cfg(unix)]
 #[test]
 fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(), Box<dyn Error>> {
@@ -581,9 +562,6 @@ fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(),
     Ok(())
 }
 
-/// The user's own copy of a Command is one file (`OpenCode`'s `commands/fix-lint.md`), not a
-/// folder. Use Kitling's version keeps that file as a version, writes the Library's version over
-/// it, and the copy stops being listed as theirs; the files beside it are left alone.
 #[cfg(unix)]
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -699,8 +677,6 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Plans `resource_id` at `target` as automatic Harness reconciliation does and applies the plan
-/// when it would; whether it did.
 fn deliver_automatically_to(
     library: &Path,
     environment: &HarnessEnvironment,
@@ -742,7 +718,6 @@ fn deliver_automatically_to(
     Ok(true)
 }
 
-/// A Library and home with Claude Code chosen, and the coordinator over them.
 type ClaudeLibrary = (
     tempfile::TempDir,
     tempfile::TempDir,
@@ -750,8 +725,6 @@ type ClaudeLibrary = (
     LibraryCoordinator<SqliteLibraryBackend>,
 );
 
-/// The Skill `fix-lint` (holding `skill`) and a Command of the same name, created in a Library
-/// with Claude Code chosen and its plugins checked. Nothing is delivered yet.
 fn command_and_skill_of_one_name(skill: &str) -> Result<ClaudeLibrary, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
@@ -929,8 +902,6 @@ fn copies_of_one_command_in_each_tools_format_are_all_kitlings() -> Result<(), B
     Ok(())
 }
 
-/// The Codex prompt holds the body alone, so only its text differs from the Library; it is not
-/// a residual taken copy, and automatic sync saves it into Version history before overwriting.
 #[cfg(unix)]
 #[test]
 fn a_codex_prompt_with_other_text_differs_from_library_and_is_not_residual()

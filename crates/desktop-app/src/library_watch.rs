@@ -14,55 +14,32 @@ use async_channel::Receiver;
 use engine::{library_runtime::SourceRefreshRequest, usage::ActivityScanRequest};
 use runtime::harness_host::HarnessHost;
 
-/// Why a watch could not be started or rearmed, as the adapter worded it.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{0}")]
 pub struct LibraryWatchError(pub String);
 
-/// What one Library's watch observes.
 pub struct WatchRoots<'a> {
     pub root: &'a std::path::Path,
     pub sources: &'a [PathBuf],
     pub plugins: &'a [PathBuf],
-    /// The Harnesses whose folders the watch observes.
     pub host: &'a HarnessHost,
 }
 
-/// Starts Library watches.
 pub trait LibraryWatcher: Send + Sync {
-    /// Starts watching `roots`. `Ok(None)` means the Library is watched manually: no watch loop
-    /// runs, and a test or the verify runner delivers batches itself.
-    ///
-    /// # Errors
-    ///
-    /// The adapter could not start watching.
     fn start(
         &self,
         roots: &WatchRoots<'_>,
     ) -> Result<Option<Box<dyn LibraryWatch>>, LibraryWatchError>;
 }
 
-/// A running watch. Every method that touches the filesystem runs off the foreground.
 pub trait LibraryWatch: Send {
-    /// Wakes once messages are waiting.
     fn receiver(&self) -> Receiver<()>;
-    /// Takes the waiting messages.
     fn drain_messages(&self) -> Vec<WatchMessage>;
-    /// Replans and reapplies every watch. Events between the stop and the restart are lost, so
-    /// a rearm is followed by [`LibraryWatch::catch_up_invalidation`].
-    ///
-    /// # Errors
-    ///
-    /// Some watch could not be applied.
     fn rearm(&mut self) -> Result<(), LibraryWatchError>;
-    /// Full observation work that covers events lost while watches were replaced.
     fn catch_up_invalidation(&self) -> WatchInvalidation;
-    /// The roots that appeared or disappeared since the previous poll.
     fn poll_presence(&mut self) -> Option<WatchInvalidation>;
 }
 
-/// Watches nothing: every Library is watched manually. The default when the composition root
-/// installed no watcher (tests), and the verify sandbox's.
 pub struct ManualWatcher;
 
 impl LibraryWatcher for ManualWatcher {
@@ -80,8 +57,6 @@ pub enum WatchMessage {
     Error(String),
 }
 
-/// Watch messages waiting for their consumer: the latest continuity error and one coalesced
-/// invalidation, so any number of events between wake-ups drain as at most two messages.
 #[derive(Debug, Default)]
 pub struct PendingWatch {
     trigger: Option<WatchInvalidation>,
@@ -89,8 +64,6 @@ pub struct PendingWatch {
 }
 
 impl PendingWatch {
-    /// Merges `message`: an error replaces the previous one, an event coalesces with the pending
-    /// invalidation.
     pub fn merge(&mut self, message: WatchMessage) {
         match message {
             WatchMessage::Error(error) => self.error = Some(error),
@@ -101,7 +74,6 @@ impl PendingWatch {
         }
     }
 
-    /// Takes every pending message, the error first.
     pub fn take_messages(&mut self) -> Vec<WatchMessage> {
         let mut messages = Vec::with_capacity(2);
         if let Some(error) = self.error.take() {
@@ -153,8 +125,6 @@ impl PresencePollSchedule {
         self.next
     }
 
-    /// Whether a presence poll should run at `now`. A due check re-arms the next deadline
-    /// whether or not it polls.
     pub fn take_due(&mut self, now: Instant, energy_constrained: bool) -> bool {
         if now < self.next {
             return false;
@@ -174,8 +144,6 @@ pub struct WatchInvalidation {
     /// observation (stamp-cached, so cheap when nothing it reads changed) follows, never a source
     /// scan.
     pub plugins: bool,
-    /// A plugin root itself appeared, vanished, or was replaced: the native watches are re-armed
-    /// so its later changes are seen.
     pub plugin_root_changed: bool,
 }
 
@@ -187,8 +155,6 @@ pub struct LibraryWatchChange {
     pub rescan: bool,
 }
 
-/// An engine observation request plus whether a watched root itself appeared, disappeared, or
-/// moved, which also requires re-arming the native watches.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RootedRequest<R> {
     pub root_changed: bool,
@@ -374,8 +340,6 @@ fn merge_rooted<R>(
     }
 }
 
-/// The invalidations native watch events produce, for tests of what the supervisor does with
-/// them (the native classification itself is `infrastructure::library_watch`'s to test).
 #[cfg(test)]
 pub(crate) mod fixtures {
     use std::path::{Path, PathBuf};
@@ -384,7 +348,6 @@ pub(crate) mod fixtures {
 
     use super::{LibraryWatchChange, RootedRequest, WatchInvalidation};
 
-    /// A write to the canonical files of Resource `id`.
     pub fn canonical_write(id: &str) -> WatchInvalidation {
         WatchInvalidation {
             library: Some(LibraryWatchChange {
@@ -396,7 +359,6 @@ pub(crate) mod fixtures {
         }
     }
 
-    /// The Library root itself replaced.
     pub fn library_root_replaced() -> WatchInvalidation {
         WatchInvalidation {
             library: Some(LibraryWatchChange {
@@ -408,8 +370,6 @@ pub(crate) mod fixtures {
         }
     }
 
-    /// A change under the source root `root`; `edited` lists the files whose content changed
-    /// (a create, remove, or unknown event names none).
     pub fn source_change(root: &Path, edited: &[PathBuf]) -> WatchInvalidation {
         WatchInvalidation {
             sources: Some(RootedRequest {
@@ -420,7 +380,6 @@ pub(crate) mod fixtures {
         }
     }
 
-    /// A change inside a plugin root (a record or settings file, or the plugin cache).
     pub fn plugin_record_change() -> WatchInvalidation {
         WatchInvalidation {
             plugins: true,

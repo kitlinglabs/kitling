@@ -55,15 +55,10 @@ use runtime::discovery::{DirectoryEntry, EntryKind, PopularSort, instructions_ur
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// What opening a result's card or row does.
 type OpenResult = Rc<dyn Fn(&mut DiscoverView, &mut Window, &mut Context<DiscoverView>)>;
 
-/// A result detail's control and source address.
 type DetailParts = (AnyElement, Option<SourceAddress>);
 
-/// Whether a repository's Install button leads its detail page as Primary, or is demoted to
-/// Neutral when its instructions could not be loaded ("Read its instructions before you install
-/// it.").
 const fn repository_detail_install_role(instructions: Option<&InstructionsState>) -> ButtonRole {
     match instructions {
         Some(InstructionsState::Failed) => ButtonRole::Neutral,
@@ -71,7 +66,6 @@ const fn repository_detail_install_role(instructions: Option<&InstructionsState>
     }
 }
 
-/// What Install on a repository result asks for.
 fn repository_install(result: &DiscoverResult, repository: &DirectoryEntry) -> RepositoryInstall {
     RepositoryInstall {
         key: result.key.clone(),
@@ -81,8 +75,6 @@ fn repository_install(result: &DiscoverResult, repository: &DirectoryEntry) -> R
 }
 
 impl DiscoverView {
-    /// A card's text: its title, who made it or what it is, the line under them, its number,
-    /// and its spoken name. On Popular or in a bundle the number is the one the list sorts by.
     fn row_text(&self, result: &DiscoverResult, cx: &Context<Self>) -> RowText {
         let picks = self.picks.read(cx);
         let sort = picks.sort();
@@ -142,8 +134,6 @@ impl DiscoverView {
         }
     }
 
-    /// A result's name on its page and its crumb: a repository goes by owner/repository, as on
-    /// its card, since "skills" alone says nothing.
     pub(super) fn result_name(result: &DiscoverResult) -> String {
         match &result.kind {
             ResultKind::Repository(repository) => popular_title(repository),
@@ -151,20 +141,21 @@ impl DiscoverView {
         }
     }
 
-    /// Whether a repository result stands for several things, so its card opens a page rather
-    /// than installing: a marketplace, or a repository of skills.
-    fn is_collection(
-        &self,
+    fn is_collection_with_follow(
         result: &DiscoverResult,
         repository: &DirectoryEntry,
-        cx: &Context<Self>,
+        follow: Follows,
     ) -> bool {
-        repository.kind == EntryKind::Repository || self.shows_plugins(result, repository, cx)
+        repository.kind == EntryKind::Repository || Self::shows_plugins_with_follow(result, follow)
     }
 
-    /// A card's one action: Install for one skill, the chevron of a card that opens a page of
-    /// several (busy while a marketplace is fetched), or "Added".
-    fn result_control(&self, id: &str, result: &DiscoverResult, cx: &Context<Self>) -> AnyElement {
+    fn result_control(
+        &self,
+        id: &str,
+        result: &DiscoverResult,
+        repository_follow: Option<Follows>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         match &result.kind {
             ResultKind::Pick(entry) => self.pick_control(entry, id, ButtonRole::Neutral, cx),
             ResultKind::Plugin(plugin) => plugin
@@ -187,9 +178,10 @@ impl DiscoverView {
             ResultKind::Marketplace(_) | ResultKind::Bundle(_) => Self::chevron(cx),
             ResultKind::Member => Self::added(id),
             ResultKind::Repository(entry) => {
-                if self.repository_follow(entry, cx) == Follows::Added {
+                let follow = repository_follow.unwrap_or_else(|| self.repository_follow(entry, cx));
+                if follow == Follows::Added {
                     Self::added(id)
-                } else if self.is_collection(result, entry, cx) {
+                } else if Self::is_collection_with_follow(result, entry, follow) {
                     let fetching = matches!(
                         self.picks.read(cx).install(),
                         Some(ResultInstall::Fetching { key, .. }) if *key == result.key
@@ -206,7 +198,6 @@ impl DiscoverView {
         }
     }
 
-    /// How the Library already holds this repository.
     fn repository_follow(&self, repository: &DirectoryEntry, cx: &Context<Self>) -> Follows {
         follows_repository(
             self.sources.read(cx).statuses(),
@@ -215,20 +206,19 @@ impl DiscoverView {
         )
     }
 
-    /// Whether this repository's action shows plugins to choose from, rather than installing.
+    fn shows_plugins_with_follow(result: &DiscoverResult, follow: Follows) -> bool {
+        result.is_marketplace() || follow == Follows::Marketplace
+    }
+
     fn shows_plugins(
         &self,
         result: &DiscoverResult,
         repository: &DirectoryEntry,
         cx: &Context<Self>,
     ) -> bool {
-        result.is_marketplace() || self.repository_follow(repository, cx) == Follows::Marketplace
+        Self::shows_plugins_with_follow(result, self.repository_follow(repository, cx))
     }
 
-    /// What a result's card or row shows besides its text, and what opening it does: a bundle
-    /// opens its page, a marketplace its plugins (a listed one is fetched first), anything else
-    /// its own page. A failed install says why in place of its line, and its recovery takes the
-    /// action's place.
     fn result_parts(
         &self,
         result: &DiscoverResult,
@@ -245,14 +235,14 @@ impl DiscoverView {
             _ => None,
         };
         let leading = flag_pills(&id, &result.flags);
+        let repo_follow = match &result.kind {
+            ResultKind::Repository(entry) => Some(self.repository_follow(entry, cx)),
+            _ => None,
+        };
         // Once the Library has it, "Added" is the answer, whatever an earlier try said.
-        let install = match &result.kind {
-            ResultKind::Repository(entry)
-                if self.repository_follow(entry, cx) == Follows::Added =>
-            {
-                None
-            }
-            ResultKind::Repository(entry) => Some(repository_install(result, entry)),
+        let install = match (&result.kind, repo_follow) {
+            (ResultKind::Repository(_), Some(Follows::Added)) => None,
+            (ResultKind::Repository(entry), _) => Some(repository_install(result, entry)),
             _ => None,
         };
         let (below, action) = match install
@@ -260,8 +250,14 @@ impl DiscoverView {
             .and_then(|install| self.install_failure_parts(install, cx))
         {
             Some((status, Some(recovery))) => (Some(status), Some(recovery)),
-            Some((status, None)) => (Some(status), Some(self.result_control(&id, result, cx))),
-            None => (None, Some(self.result_control(&id, result, cx))),
+            Some((status, None)) => (
+                Some(status),
+                Some(self.result_control(&id, result, repo_follow, cx)),
+            ),
+            None => (
+                None,
+                Some(self.result_control(&id, result, repo_follow, cx)),
+            ),
         };
         let mut text = self.row_text(result, cx);
         if let Some(fit) = &fit {
@@ -287,7 +283,9 @@ impl DiscoverView {
                 })
             }
             ResultKind::Repository(entry)
-                if install.is_some() && self.shows_plugins(result, entry, cx) =>
+                if install.is_some()
+                    && repo_follow
+                        .is_some_and(|follow| Self::shows_plugins_with_follow(result, follow)) =>
             {
                 let install = repository_install(result, entry);
                 Rc::new(move |_, _, cx| {
@@ -310,7 +308,6 @@ impl DiscoverView {
         )
     }
 
-    /// One card of Popular or a search.
     pub(super) fn result_row(&self, result: &DiscoverResult, cx: &Context<Self>) -> AnyElement {
         let (text, parts, open) = self.result_parts(result, cx);
         self.list_row(
@@ -323,7 +320,6 @@ impl DiscoverView {
         )
     }
 
-    /// One row of a collection's list.
     pub(super) fn result_item(
         &self,
         result: &DiscoverResult,
@@ -342,7 +338,6 @@ impl DiscoverView {
         )
     }
 
-    /// The search's heading, which counts its results, and the filter by kind at the far side.
     fn results_header(&self, count: usize, cx: &Context<Self>) -> AnyElement {
         let picks = self.picks.read(cx);
         let heading = results_heading(count, picks.query());
@@ -386,10 +381,6 @@ impl DiscoverView {
             .into_any_element()
     }
 
-    /// The search results in place of the lists, [`MAX_CARDS`] at a time under a heading that
-    /// counts them, beside the filter by kind: the matching picks first, then the rest, each
-    /// group captioned with whether Kitling reviewed it. With none, a message in the middle of
-    /// the page and Clear search; with none of a kind, Show all results.
     pub(super) fn results_content(
         &self,
         results: &[DiscoverResult],
@@ -487,7 +478,6 @@ impl DiscoverView {
         content
     }
 
-    /// A marketplace result's detail parts: Show plugins (Discover scoped to it) and its address.
     fn marketplace_parts(
         result: &DiscoverResult,
         marketplace: &Arc<runtime::sources::Marketplace>,
@@ -513,11 +503,6 @@ impl DiscoverView {
         )
     }
 
-    /// A repository result's control, on its card or detail: Install (busy while its repository is
-    /// fetched), Show plugins on the detail of a marketplace or one the Library follows a plugin
-    /// from, or "Added". A skill whose name a Skill of the Library has shows "In your Library"
-    /// on its card, and Open in Library before a neutral Install on its page.
-    /// The sheet opens straight from either, and Cancel returns there.
     fn repository_control(
         &self,
         result: &DiscoverResult,
@@ -607,7 +592,6 @@ impl DiscoverView {
         }
     }
 
-    /// Why Install on this result failed, inline, with its one recovery beside it.
     pub(super) fn install_failure(
         &self,
         install: &RepositoryInstall,
@@ -625,8 +609,6 @@ impl DiscoverView {
         )
     }
 
-    /// Why Install on this result failed, as an alert (the person's own Install did not
-    /// happen), and its one recovery, if any.
     fn install_failure_parts(
         &self,
         install: &RepositoryInstall,
@@ -669,7 +651,6 @@ impl DiscoverView {
         ))
     }
 
-    /// A repository result's detail parts: its control and its address.
     fn repository_parts(
         &self,
         result: &DiscoverResult,
@@ -686,8 +667,6 @@ impl DiscoverView {
         )
     }
 
-    /// Asks for the instructions of the result `key`, when it is a skill that has them to read and
-    /// they are not already here.
     pub(super) fn read_instructions(&mut self, key: &str, cx: &mut Context<Self>) {
         let results = self.results(cx);
         let Some(entry) = results
@@ -814,9 +793,6 @@ impl DiscoverView {
         )
     }
 
-    /// A search result's page: its name and who made it, the description verbatim, its
-    /// instructions; at the side its Install (or its state) with flags and where it goes, the
-    /// trust note, its facts, and its source.
     pub(super) fn result_detail(
         &self,
         result: &DiscoverResult,

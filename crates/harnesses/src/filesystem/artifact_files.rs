@@ -17,7 +17,6 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// Publishes one final-path alias without replacing any existing directory entry.
 pub(crate) fn create_symlink_alias(
     root: &Path,
     alias: &Path,
@@ -96,11 +95,6 @@ pub(crate) fn validate_shape(artifact_root: &Path, directory: bool) -> Result<()
     Ok(())
 }
 
-/// Chooses the mode for a staged file.
-///
-/// New files get the historical `0644`/`0755`. When a file replaces an existing one, its
-/// permission bits are preserved (so a user's stricter `0600` survives an update) and only the
-/// execute bits are adjusted to the rendered flag.
 pub(super) const fn file_mode(previous: Option<u32>, executable: bool) -> u32 {
     let Some(previous) = previous else {
         return if executable { 0o755 } else { 0o644 };

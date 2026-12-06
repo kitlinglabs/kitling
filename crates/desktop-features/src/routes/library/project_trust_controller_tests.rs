@@ -4,7 +4,6 @@ use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{TempLibrary, open_library, settle_library};
 use gpui::{Entity, VisualTestContext};
 
-/// A project in a Library, selected, with its trust sheet ready to grant.
 fn ready_trust(
     cx: &mut gpui::TestAppContext,
 ) -> (
@@ -62,8 +61,6 @@ fn grant(view: &KitlingDesktop, window: &mut gpui::Window, cx: &mut gpui::App) {
     });
 }
 
-/// The grant committed across a re-open: the sheet closes as after any grant, and no dialog
-/// stays that nothing can close.
 #[gpui::test]
 fn a_trust_grant_answered_after_a_reopen_closes_the_sheet(cx: &mut gpui::TestAppContext) {
     let (_library, _root, view, cx) = ready_trust(cx);
@@ -81,8 +78,6 @@ fn a_trust_grant_answered_after_a_reopen_closes_the_sheet(cx: &mut gpui::TestApp
     assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
 }
 
-/// The grant's Library is gone from the window. The sheet ends and closes, offering no Retry
-/// that would send the old grant to the new Library, and the new catalog stays its own.
 #[gpui::test]
 fn a_trust_grant_answered_after_a_switch_does_not_reach_the_new_library(
     cx: &mut gpui::TestAppContext,
@@ -111,7 +106,6 @@ fn a_trust_grant_answered_after_a_switch_does_not_reach_the_new_library(
 
 // A switch and the sheets: nothing of the old Library is asked over the new one.
 
-/// What a Project's project id and name are in its sheet, once it is `Ready`.
 fn shown_project(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> TrustProjectRef {
     view.read_with(cx, |view, cx| {
         view.library
@@ -123,7 +117,6 @@ fn shown_project(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Trust
     })
 }
 
-/// Whether the open Library's status says `project` is trusted, read again from the Library.
 fn trusted_after_reopening(
     view: &Entity<KitlingDesktop>,
     project: &str,
@@ -150,7 +143,6 @@ fn has_dialog(cx: &mut VisualTestContext) -> bool {
     cx.update(gpui_component::WindowExt::has_active_dialog)
 }
 
-/// What pressing Trust in the sheet does, whatever the sheet still shows.
 fn press_trust(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, window, cx| {
         view.library
@@ -159,8 +151,6 @@ fn press_trust(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     settle_library(cx);
 }
 
-/// Adds a project holding `.claude/skills/deploy` with a script to `library` and adopts it, the
-/// way a source scan does, against a fixture home. Returns the project's reference.
 fn adopt_project_with_a_script(
     library: &TempLibrary,
     folder: &std::path::Path,
@@ -230,8 +220,6 @@ fn adopt_project_with_a_script(
     })
 }
 
-/// A Library with a project that needs trust. Its page's review opens the sheet for real once,
-/// and the sheet is dismissed.
 fn project_that_needs_trust(
     cx: &mut gpui::TestAppContext,
 ) -> (
@@ -274,16 +262,12 @@ fn project_that_needs_trust(
     (library, root, view, project, cx)
 }
 
-/// A Project's page opens the copy sheet from its banner's review, and Not now closes it with
-/// nothing copied.
 #[gpui::test]
 fn a_projects_page_opens_its_copy_sheet_and_not_now_closes_it(cx: &mut gpui::TestAppContext) {
     let (_library, _root, view, _project, cx) = project_that_needs_trust(cx);
     assert_eq!(phase(&view, cx), ProjectTrustPhase::Closed);
 }
 
-/// The twin holds the same Library and project ids, so a grant reaching it would really land.
-/// However the dialog is still pressed, nothing is granted.
 #[gpui::test]
 fn a_sheet_open_at_a_switch_to_a_twin_grants_nothing(cx: &mut gpui::TestAppContext) {
     let (library, _root, view, cx) = ready_trust(cx);
@@ -303,7 +287,6 @@ fn a_sheet_open_at_a_switch_to_a_twin_grants_nothing(cx: &mut gpui::TestAppConte
     assert!(!has_dialog(cx), "the old Library's sheet stayed open");
 }
 
-/// The new Library has no such project. No sheet stays, and no failure line with its Retry.
 #[gpui::test]
 fn a_sheet_open_at_a_switch_leaves_no_failure_line(cx: &mut gpui::TestAppContext) {
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -322,8 +305,6 @@ fn a_sheet_open_at_a_switch_leaves_no_failure_line(cx: &mut gpui::TestAppContext
     assert!(!has_dialog(cx), "the old Library's sheet stayed open");
 }
 
-/// The old Library's read answers while the twin's sheet loads the project with the same id:
-/// only the twin's own read can fill it.
 #[gpui::test]
 fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui::TestAppContext) {
     let (library, _root, view, cx) = ready_trust(cx);
@@ -351,7 +332,6 @@ fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui:
     );
 }
 
-/// A re-open is the same Library: its read still answers.
 #[gpui::test]
 fn a_read_answered_after_a_reopen_still_fills_the_sheet(cx: &mut gpui::TestAppContext) {
     let (_library, _root, view, cx) = ready_trust(cx);
@@ -371,8 +351,6 @@ fn a_read_answered_after_a_reopen_still_fills_the_sheet(cx: &mut gpui::TestAppCo
     );
 }
 
-/// The old Library's grant answers while the new Library's own grant is in flight: only that
-/// grant's answer ends its sheet.
 #[gpui::test]
 fn an_old_grant_does_not_end_the_new_librarys_grant(cx: &mut gpui::TestAppContext) {
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -411,8 +389,6 @@ fn an_old_grant_does_not_end_the_new_librarys_grant(cx: &mut gpui::TestAppContex
     );
 }
 
-/// `close_dialog` pops the top: a sheet opened over something else takes only its own dialog
-/// with it, and two sheets open together both go.
 #[gpui::test]
 fn a_switch_closes_only_the_dialogs_of_the_sheets_it_ends(cx: &mut gpui::TestAppContext) {
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -441,7 +417,6 @@ fn a_switch_closes_only_the_dialogs_of_the_sheets_it_ends(cx: &mut gpui::TestApp
     );
 }
 
-/// Two sheets can be open at once, since a quiet check or a fetch opens one unasked.
 #[gpui::test]
 fn a_switch_closes_every_sheet_it_ends(cx: &mut gpui::TestAppContext) {
     let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
@@ -460,7 +435,6 @@ fn a_switch_closes_every_sheet_it_ends(cx: &mut gpui::TestAppContext) {
     assert!(!has_dialog(cx), "a sheet of the old Library stayed open");
 }
 
-/// Add from Git and Change source folder hold the old Library's data too, and close with it.
 #[gpui::test]
 fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::TestAppContext) {
     use crate::routes::library::source_folder::SourceTarget;

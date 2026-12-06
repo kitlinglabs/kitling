@@ -21,7 +21,6 @@ use storage::library_location::resolve_library_location;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// Fixed test seeds. Test keys only: production keys are generated and kept offline.
 const PRIMARY_TEST_SEED: [u8; 32] = [0x11; 32];
 const BACKUP_TEST_SEED: [u8; 32] = [0x22; 32];
 const STRANGER_TEST_SEED: [u8; 32] = [0x33; 32];
@@ -44,7 +43,6 @@ fn commit(fill: char) -> String {
     fill.to_string().repeat(40)
 }
 
-/// The files of the pick at one version, as the archive holds them under `skills/notes`.
 fn pick_files(content: &str) -> Vec<UpstreamFile> {
     vec![UpstreamFile {
         path: "SKILL.md".into(),
@@ -62,7 +60,6 @@ fn digest_of(fill: char, content: &str) -> Result<String, Box<dyn std::error::Er
     )
 }
 
-/// A catalog listing the pick at `fill` with `digest`, or no pick at all.
 fn catalog_json(sequence: u64, pick: Option<(char, &str)>) -> String {
     let entries = pick.map_or_else(Vec::new, |(fill, digest)| {
         vec![serde_json::json!({
@@ -86,7 +83,6 @@ fn signed(payload: &str, seed: &[u8; 32]) -> Result<Vec<u8>, Box<dyn std::error:
     Ok(sign_catalog(payload, seed)?)
 }
 
-/// A GitHub-style tarball of the repository at one commit.
 fn tarball(fill: char, files: &[(&str, &[u8], Option<&str>)]) -> Result<Vec<u8>, std::io::Error> {
     let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
     let root = format!("skills-{}", commit(fill));
@@ -114,7 +110,6 @@ fn archive_at(fill: char) -> String {
     )
 }
 
-/// Serves fixed bytes per URL and records every request; anything else is offline.
 #[derive(Default)]
 struct FakeTransport {
     responses: Mutex<HashMap<String, Vec<u8>>>,
@@ -162,7 +157,6 @@ fn config(bundled: Vec<u8>, directory: Option<PathBuf>) -> CatalogConfig {
     }
 }
 
-/// Every source the Library holds.
 fn sources_of(runtime: &LibraryRuntime) -> Result<Vec<UpstreamSource>, Box<dyn std::error::Error>> {
     Ok(crate::sources::source_statuses(runtime)?
         .into_iter()
@@ -175,7 +169,6 @@ struct Library {
     runtime: LibraryRuntime,
 }
 
-/// What an update check of every installed source finds in `catalog`: (installed, offered).
 fn offered(
     library: &Library,
     catalog: &KitlingCatalog,
@@ -218,8 +211,6 @@ fn library() -> Result<Library, Box<dyn std::error::Error>> {
     })
 }
 
-/// The reviewed install of a pick, the way the Install sheet builds it: download, preview, and
-/// answer every decision (none for this pick).
 fn reviewed_install(
     library: &Library,
     transport: &dyn CatalogTransport,
@@ -263,8 +254,6 @@ fn reviewed_install(
     ))
 }
 
-/// Renames every installed skill still called "release-notes", as the user could, so another
-/// pick holding it installs under its own name.
 fn rename_installed(library: &Library) -> Result<(), Box<dyn std::error::Error>> {
     use engine::commands::CommandResult;
     for status in crate::sources::source_statuses(&library.runtime)? {
@@ -322,7 +311,6 @@ fn install(
     Ok(())
 }
 
-/// A transport serving the pick's archive at `a` (version 1) and `b` (version 2).
 fn repository() -> Result<FakeTransport, Box<dyn std::error::Error>> {
     let transport = FakeTransport::default();
     for (fill, content) in [('a', NOTES_V1), ('b', NOTES_V2)] {
@@ -392,8 +380,6 @@ fn a_catalog_with_no_keys_never_fetches() -> TestResult {
     Ok(())
 }
 
-/// A release needs both keys, a real https host, and a bundled catalog those keys accept that
-/// lists at least one pick.
 #[test]
 fn a_release_needs_keys_a_real_host_and_signed_picks() -> TestResult {
     let digest = digest_of('a', NOTES_V1)?;
@@ -490,9 +476,6 @@ fn a_badly_signed_or_older_catalog_is_ignored() -> TestResult {
     Ok(())
 }
 
-/// A catalog over the size cap is refused unread and ignored, like a badly signed one (the
-/// host answered; what it sent is not a catalog Kitling accepts): the current catalog stays,
-/// and no refresh failure shows.
 #[test]
 fn an_oversized_catalog_is_refused() -> TestResult {
     let digest = digest_of('a', NOTES_V1)?;
@@ -505,7 +488,6 @@ fn an_oversized_catalog_is_refused() -> TestResult {
     Ok(())
 }
 
-/// [`read_capped`] reads everything up to its cap and refuses anything longer.
 #[test]
 fn read_capped_refuses_more_than_its_cap() -> TestResult {
     assert_eq!(read_capped(&b"abc"[..], 3)?, b"abc");
@@ -695,13 +677,9 @@ fn installing_a_pick_twice_is_refused_as_already_added() -> TestResult {
     Ok(())
 }
 
-/// Environment for [`child_installs_a_pick`]: the marker a fake `git` writes if it ever runs.
 const GIT_MARKER_ENV: &str = "KITLING_TEST_GIT_MARKER";
-/// Environment for [`child_installs_a_pick`]: run `git` first (the negative control).
 const RUN_GIT_ENV: &str = "KITLING_TEST_RUN_GIT";
 
-/// Runs [`child_installs_a_pick`] in a child test process whose `PATH` holds only a fake `git`
-/// that writes `marker` with shell builtins; returns whether the child passed.
 fn run_child_with_fake_git(
     bin: &Path,
     marker: &Path,
@@ -760,7 +738,6 @@ fn installing_a_pick_never_starts_git() -> TestResult {
     Ok(())
 }
 
-/// Run by [`installing_a_pick_never_starts_git`] with only a fake `git` on `PATH`.
 #[test]
 #[ignore = "run by installing_a_pick_never_starts_git with a fake git on PATH"]
 fn child_installs_a_pick() -> TestResult {
@@ -962,8 +939,6 @@ fn a_moved_pick_is_offered_then_skipped_or_taken() -> TestResult {
     Ok(())
 }
 
-/// A Kitling pick updates automatically like any source (approvals plan, Open question 2):
-/// once the catalog moves its pin and a check offers it, the daily pass applies it.
 #[test]
 fn a_pick_update_applies_automatically() -> TestResult {
     use crate::git::sources::Caller;
@@ -1025,8 +1000,6 @@ fn a_pick_update_applies_automatically() -> TestResult {
     Ok(())
 }
 
-/// A one-shot HTTP server on loopback: answers the first request with `response` and keeps the
-/// raw request it received.
 struct Server {
     port: u16,
     request: std::thread::JoinHandle<String>,
@@ -1068,8 +1041,6 @@ fn http(status: &str, headers: &[(&str, String)], body: &str) -> String {
     response
 }
 
-/// Over the real HTTP stack (a loopback server, plain HTTP so no certificate is needed; the rest
-/// is the production transport): a request names Kitling and carries nothing credential-shaped.
 #[test]
 fn the_transport_sends_no_credentials() -> TestResult {
     let server = serve(http("200 OK", &[], "catalog"))?;
@@ -1118,7 +1089,6 @@ fn the_transport_never_follows_a_redirect() -> TestResult {
     Ok(())
 }
 
-/// The production transport refuses anything but `https://` before connecting.
 #[test]
 fn the_production_transport_refuses_plain_http() {
     let refused =

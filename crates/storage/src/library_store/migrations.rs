@@ -25,11 +25,8 @@ use std::path::Path;
 /// development build and is never upgraded.
 pub(super) const FIRST_RELEASED_SCHEMA_VERSION: u32 = 31;
 
-/// Upgrades a Library by one version inside the upgrade's transaction.
 pub(super) type MigrationStep = fn(&Connection) -> Result<(), LibraryError>;
 
-/// `MIGRATIONS[i]` upgrades a Library from `FIRST_RELEASED_SCHEMA_VERSION + i` to the next
-/// version.
 pub(super) const MIGRATIONS: &[MigrationStep] = &[
     upgrade_31_to_32,
     upgrade_32_to_33,
@@ -140,9 +137,6 @@ fn upgrade_31_to_32(connection: &Connection) -> Result<(), LibraryError> {
         .map_err(|source| sqlite_error("upgrade the Library from version 31 to 32", source))
 }
 
-/// 32 → 33. Adds `harness_plugin_adoptions`, the harness plugins Kitling brought into the
-/// Library on its own. It starts empty: the first adoption pass records a row for each source an
-/// earlier Move into Kitling already follows.
 fn upgrade_32_to_33(connection: &Connection) -> Result<(), LibraryError> {
     connection
         .execute_batch(
@@ -164,9 +158,6 @@ fn upgrade_32_to_33(connection: &Connection) -> Result<(), LibraryError> {
         .map_err(|source| sqlite_error("upgrade the Library from version 32 to 33", source))
 }
 
-/// 33 → 34. Adds `saved_copy_revisions` for harness copies saved into Version history before
-/// Kitling writes its own version over them, plus the triggers that keep a saved copy from
-/// becoming a Resource's head. Starts empty.
 fn upgrade_33_to_34(connection: &Connection) -> Result<(), LibraryError> {
     connection
         .execute_batch(
@@ -196,12 +187,6 @@ fn upgrade_33_to_34(connection: &Connection) -> Result<(), LibraryError> {
         .map_err(|source| sqlite_error("upgrade the Library from version 33 to 34", source))
 }
 
-/// 34 → 35. Promotes auto-declined permission rows for currently-present locally adopted harness
-/// plugins (`harness_plugin_adoptions` with `present = 1`) from `file_declines` to
-/// `file_approvals`. Earlier builds brought local harness plugins in with every permission
-/// declined; only declines recorded alongside the source install or a Resource revision (within
-/// five seconds) are promoted, so explicit later manual declines and remote/Discover declines
-/// stay untouched.
 fn upgrade_34_to_35(connection: &Connection) -> Result<(), LibraryError> {
     connection
         .execute_batch(
@@ -252,8 +237,6 @@ const _: () = assert!(
     "add one migration step for every schema version after the first release"
 );
 
-/// The copy of the database taken before an upgrade, next to it in the data root. Each upgrade
-/// replaces the previous copy.
 pub(super) const UPGRADE_BACKUP_FILE: &str = "workspace.before-upgrade.db";
 
 /// Reports whether a stored schema marker names a released version this build can upgrade.
@@ -263,7 +246,6 @@ pub(super) fn is_upgradable_schema_marker(marker: &str) -> bool {
     })
 }
 
-/// Upgrades the Library to [`DATABASE_SCHEMA_VERSION`] with this build's [`MIGRATIONS`].
 pub(super) fn upgrade_library(
     connection: &mut Connection,
     backup_path: &Path,
@@ -383,7 +365,6 @@ fn set_foreign_keys(connection: &Connection, enabled: bool) -> Result<(), Librar
         .map_err(|source| sqlite_error("set library foreign keys for upgrade", source))
 }
 
-/// Returns the first row that names a missing parent, as `(table, parent table)`.
 pub(super) fn foreign_key_violation(
     connection: &Connection,
 ) -> Result<Option<(String, String)>, LibraryError> {

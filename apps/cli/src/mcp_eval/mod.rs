@@ -1,4 +1,4 @@
-//! `kitling eval mcp <suite>`: the MCP eval suite (docs/mcp-agent-ux-plan.md, Phase 3).
+//! `kitling eval mcp <suite>`: the MCP eval suite.
 //!
 //! Every trial starts from a fresh sandbox: an empty HOME and Library, seeded from the suite's
 //! `library.json` through `kitling.cli/1`. Claude Code then answers the case prompt headless with
@@ -38,43 +38,34 @@ use suite::{McpCase, McpGrader, McpSuite};
 /// The report's schema tag.
 pub const REPORT_SCHEMA: &str = "kitling.mcp-eval-report/1";
 
-/// One trial, measured. Counts only.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrialReport {
-    /// `pass`, `fail` or `infrastructure`.
     pub outcome: &'static str,
-    /// Calls to the Kitling server's tools.
     pub tool_calls: u32,
-    /// Of those, the ones that returned an error.
     pub tool_errors: u32,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub wall_ms: u64,
 }
 
-/// One case over its trials.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaseReport {
     pub id: CaseId,
     pub split: CaseSplit,
-    /// `answer` or `state`.
     pub grader: &'static str,
     pub counts: CaseCounts,
     pub trials: Vec<TrialReport>,
 }
 
-/// A whole run: what ran it, and every case.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpEvalReport {
     pub schema: &'static str,
     pub harness: &'static str,
     pub harness_version: String,
-    /// The `--model` asked for, else what the harness reported, else `default`.
     pub model: String,
-    /// The `--effort` asked for; absent for the harness's default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     pub kitling_version: &'static str,
@@ -83,20 +74,16 @@ pub struct McpEvalReport {
     pub cases: Vec<CaseReport>,
 }
 
-/// What a run needs besides the suite.
 pub struct RunOptions<'a> {
     pub trials: u32,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub timeout: Duration,
     pub budget_usd: Option<&'a str>,
-    /// The `kitling` binary the trials' server runs.
     pub kitling: &'a Path,
-    /// Where sandboxes and trial folders are made.
     pub scratch: &'a Path,
 }
 
-/// Runs `kitling eval mcp`; returns the exit code.
 pub fn run(arguments: &McpEvalArgs, json: bool) -> i32 {
     let suite = match suite::read(&arguments.suite) {
         Ok(suite) => suite,
@@ -159,8 +146,6 @@ pub fn run(arguments: &McpEvalArgs, json: bool) -> i32 {
     0
 }
 
-/// The cases `--split` and `--case` select, in suite order.
-/// The binary the trials' server runs: `--server`, else this one.
 fn server_binary(arguments: &McpEvalArgs) -> std::io::Result<std::path::PathBuf> {
     arguments
         .server
@@ -181,7 +166,6 @@ fn select<'s>(suite: &'s McpSuite, arguments: &McpEvalArgs) -> Vec<&'s McpCase> 
         .collect()
 }
 
-/// Runs every case `options.trials` times, one trial at a time (they share one rate limit).
 #[must_use]
 pub fn run_suite(
     suite: &McpSuite,
@@ -240,7 +224,6 @@ pub fn run_suite(
     }
 }
 
-/// One trial in a fresh sandbox: seed, run, grade, delete. Why it failed goes to stderr.
 fn run_one(
     suite: &McpSuite,
     case: &McpCase,
@@ -338,7 +321,6 @@ fn run_one(
     (outcome, trial, run.model)
 }
 
-/// A failed grade, worded for stderr.
 fn failed(observed: String) -> TrialOutcome {
     TrialOutcome::Fail {
         failed: vec![domain::eval_result::GraderFailure {
@@ -348,7 +330,6 @@ fn failed(observed: String) -> TrialOutcome {
     }
 }
 
-/// The report as a table on stdout.
 fn text_report(report: &McpEvalReport) -> String {
     use std::fmt::Write as _;
     let mut text = String::new();
@@ -402,7 +383,6 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    /// `--server` names the binary the trials' server runs; without it, this binary serves.
     #[test]
     fn the_server_binary_is_this_one_unless_named() -> TestResult {
         use crate::args::{Cli, EvalSuite, Verb};
@@ -494,7 +474,6 @@ mod tests {
         ResourceKind::Skill,
     ];
 
-    /// The seed is read back as the answer cases expect: each computed answer is the case's.
     #[test]
     fn the_shipped_seed_builds_the_library_the_answer_cases_expect() -> TestResult {
         let suite = shipped()?;
@@ -600,7 +579,6 @@ mod tests {
         Ok(())
     }
 
-    /// Every write case fails on the fresh seed and passes once its change is made.
     #[test]
     fn write_cases_fail_on_the_seed_and_pass_once_the_change_is_made() -> TestResult {
         let suite = shipped()?;

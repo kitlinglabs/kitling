@@ -28,14 +28,12 @@ struct DiscoveredBundlePath {
     size: u64,
 }
 
-/// A bundle refused by the shared entry checks, with the entry that refused it.
 #[derive(Debug)]
 pub(crate) struct Refused {
     pub(crate) refusal: BundleRefusal,
     pub(crate) path: PathBuf,
 }
 
-/// A bundle-level skip; the path stays out of the displayed message (see `DiscoveryDiagnostic`).
 fn skipped(kind: DiscoveryDiagnosticKind, path: &Path) -> DiscoveryDiagnostic {
     DiscoveryDiagnostic::new(kind).at(path)
 }
@@ -47,8 +45,6 @@ pub(super) fn read_bundle(
     read_bundle_with_limits(root, diagnostics, BundleLimits::STANDARD)
 }
 
-/// Reads a discovered bundle, reporting every skipped entry and refusal as a diagnostic. A
-/// refused bundle reads as empty.
 pub(super) fn read_bundle_with_limits(
     root: &Path,
     diagnostics: &mut Vec<DiscoveryDiagnostic>,
@@ -101,12 +97,6 @@ fn entry_path(root: &Path, relative: &str) -> PathBuf {
     }
 }
 
-/// Reads the bundle at `root` (a file or a folder) through the shared entry checks. Skipped
-/// entries are left in `checks`; a refusal names the entry that caused it.
-///
-/// # Errors
-///
-/// Returns an I/O error when the tree cannot be walked or a file changes while it is read.
 pub(crate) fn read_checked_bundle(
     root: &Path,
     checks: &mut EntryChecks,

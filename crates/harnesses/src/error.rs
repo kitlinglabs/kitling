@@ -15,12 +15,8 @@ pub enum HarnessError {
     TooManyLinks(PathBuf),
     #[error("a link leads into another harness's folder of the Project: {0}")]
     SharedTargetFolder(PathBuf),
-    /// A Project Target whose folder is another harness's own folder, reached through a link,
-    /// would read a copy rendered differently from its own.
     #[error("{reader} reads {owner}'s folder, but needs a different format")]
     SharedFolderFormat { reader: String, owner: String },
-    /// A Project Target whose folder is another harness's own folder gets the Resource through
-    /// that harness's copy, which is not there.
     #[error("{reader} reads {owner}'s folder, so add it to {owner} first")]
     SharedFolderOwnerMissing { reader: String, owner: String },
     #[error("special files are not allowed in target paths: {0}")]
@@ -67,9 +63,6 @@ pub enum HarnessError {
     },
     #[error("the target changed after the plan was created: {0}")]
     TargetChanged(PathBuf),
-    /// A global instruction file already holds content Kitling did not write for this
-    /// Instruction (the user's own file, or another Instruction's copy), so nothing is written
-    /// there automatically.
     #[error("{} already has other content", path.display())]
     InstructionFileTaken { path: PathBuf },
     /// The path holds files git tracks in a Project's repository, and the version to write is

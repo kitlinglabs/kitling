@@ -1,4 +1,4 @@
-//! A trial's normalized events (docs/evals-plan.md, `TrialEvent`): the plumbing every transport
+//! A trial's normalized events: the plumbing every transport
 //! shares, and the print-mode parsers.
 //!
 //! [`EventSink`] holds the rules every transport follows: one skill load per trial, every text
@@ -18,15 +18,11 @@ use crate::activity::claude_collector::skill_base_directory;
 use crate::activity::path_matcher::path_boundary;
 use crate::spec::PrintFormat;
 
-/// The longest text kept from one event, in characters, so a chatty trial stays bounded.
 pub const MAX_EVENT_CHARS: usize = 8 * 1024;
 
-/// The skill a trial delivered: its name and the folder it was delivered to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillUnderTest {
-    /// The skill's slug.
     pub name: String,
-    /// The delivered skill folder in the trial home.
     pub folder: PathBuf,
 }
 
@@ -41,7 +37,6 @@ pub struct TrialRoots {
 }
 
 impl TrialRoots {
-    /// The roots for `workspace` and the delivered skill (`None` in the no-skill arm).
     #[must_use]
     pub fn new(workspace: &Path, skill: Option<&SkillUnderTest>) -> Self {
         let skill_folder = skill.map(|skill| skill.folder.clone());
@@ -53,7 +48,6 @@ impl TrialRoots {
         }
     }
 
-    /// The workspace, as given.
     #[must_use]
     pub fn workspace(&self) -> &Path {
         &self.workspace
@@ -67,7 +61,6 @@ impl TrialRoots {
         plain_absolute(path) && resolve(path).starts_with(&self.workspace_canonical)
     }
 
-    /// Whether `path` is the delivered skill folder or inside it.
     #[must_use]
     pub fn names_skill(&self, path: &Path) -> bool {
         plain_absolute(path)
@@ -77,8 +70,6 @@ impl TrialRoots {
                 .any(|folder| path.starts_with(folder))
     }
 
-    /// Whether free `text` (a command line, a marker) names the delivered skill folder at a
-    /// path boundary.
     #[must_use]
     pub fn mentions_skill(&self, text: &str) -> bool {
         [&self.skill_folder, &self.skill_canonical]
@@ -98,7 +89,6 @@ impl TrialRoots {
             })
     }
 
-    /// `path` relative to the workspace when it is inside it, else unchanged.
     #[must_use]
     pub fn relative(&self, path: &str) -> String {
         [&self.workspace, &self.workspace_canonical]
@@ -112,13 +102,10 @@ impl TrialRoots {
     }
 }
 
-/// Absolute, with no `..` component.
 fn plain_absolute(path: &Path) -> bool {
     path.is_absolute() && !path.components().any(|part| part == Component::ParentDir)
 }
 
-/// `path` with symlinks resolved: its nearest existing ancestor canonicalized, then the rest of
-/// its components appended as given.
 fn resolve(path: &Path) -> PathBuf {
     let mut rest = Vec::new();
     let mut current = path;
@@ -139,8 +126,6 @@ fn resolve(path: &Path) -> PathBuf {
     }
 }
 
-/// Where a transport's events go: the one place a trial's events are made, so every transport
-/// reports one load per trial, bounded text and workspace-relative paths.
 #[derive(Debug)]
 pub struct EventSink {
     roots: TrialRoots,
@@ -151,7 +136,6 @@ pub struct EventSink {
 }
 
 impl EventSink {
-    /// A sink for a trial in `workspace` with `skill` delivered (`None` in the no-skill arm).
     #[must_use]
     pub fn new(workspace: &Path, skill: Option<SkillUnderTest>) -> Self {
         Self {
@@ -162,19 +146,16 @@ impl EventSink {
         }
     }
 
-    /// The trial's workspace and skill folder, for path checks.
     #[must_use]
     pub const fn roots(&self) -> &TrialRoots {
         &self.roots
     }
 
-    /// The skill's slug, `None` in the no-skill arm.
     #[must_use]
     pub fn skill_name(&self) -> Option<&str> {
         self.skill.as_deref()
     }
 
-    /// The events since the last take.
     pub fn take(&mut self) -> Vec<TrialEvent> {
         std::mem::take(&mut self.events)
     }
@@ -192,7 +173,6 @@ impl EventSink {
         }
     }
 
-    /// The skill loaded when `text` (a command line, a path) names its folder.
     pub fn load_if_mentioned(&mut self, text: &str, confidence: ActivityConfidence) {
         if self.roots.mentions_skill(text) {
             self.load(confidence);
@@ -219,7 +199,6 @@ impl EventSink {
         });
     }
 
-    /// The agent wrote `path`, kept relative to the workspace when it is inside it.
     pub fn file_written(&mut self, path: &str) {
         self.events.push(TrialEvent::FileWritten {
             path: bounded(&self.roots.relative(path), MAX_EVENT_CHARS),
@@ -239,7 +218,6 @@ impl EventSink {
         });
     }
 
-    /// Tokens model message `message_id` used so far ([`TrialEvent::MessageUsage`]).
     pub fn message_usage(&mut self, message_id: &str, input_tokens: u64, output_tokens: u64) {
         self.events.push(TrialEvent::MessageUsage {
             message_id: message_id.to_owned(),
@@ -258,25 +236,21 @@ impl EventSink {
         });
     }
 
-    /// A usage or rate limit refused the turn, resetting at `resets_at_ms` when the harness said.
     pub fn limit_reached(&mut self, resets_at_ms: Option<i64>) {
         self.events.push(TrialEvent::LimitReached { resets_at_ms });
     }
 }
 
-/// The string at `key` in `value`, or `""`.
 #[must_use]
 pub fn str_at<'v>(value: &'v Value, key: &str) -> &'v str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The count at `key` in `value`, or 0.
 #[must_use]
 pub fn u64_at(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// Claude Code's `usage` as (input, output) tokens: input counts cache writes and reads too.
 fn claude_tokens(usage: &Value) -> (u64, u64) {
     (
         u64_at(usage, "input_tokens")
@@ -286,8 +260,6 @@ fn claude_tokens(usage: &Value) -> (u64, u64) {
     )
 }
 
-/// When a Claude Code limit resets, in Unix milliseconds, from a `rate_limit_info` object
-/// (`resetsAt` is Unix seconds).
 fn claude_resets_at(info: Option<&Value>) -> Option<i64> {
     info?
         .get("resetsAt")
@@ -324,7 +296,6 @@ pub fn codex_retry_at<Tz: chrono::TimeZone>(
     Some(at.timestamp_millis())
 }
 
-/// A Claude Code `Bash` call waiting for its result.
 #[derive(Debug)]
 struct PendingCommand {
     tool_use_id: String,
@@ -341,7 +312,6 @@ pub struct PrintParser {
 }
 
 impl PrintParser {
-    /// A parser for `format` reporting into `sink`.
     #[must_use]
     pub const fn new(format: PrintFormat, sink: EventSink) -> Self {
         Self {
@@ -490,9 +460,6 @@ impl PrintParser {
         }
     }
 
-    /// Pi's `--mode json` events: assistant messages carry text and tool calls, finished tool
-    /// executions carry their arguments, and `agent_end` ends the reply (a `turn_end` follows
-    /// every tool round, so it only reports usage).
     fn pi(&mut self, value: &Value) {
         match value.get("type").and_then(Value::as_str) {
             Some("session") => self.sink.started(None),
@@ -628,8 +595,6 @@ impl PrintParser {
         }
     }
 
-    /// A Codex error; a limit's ("… usage limit … try again at 3:04 PM.") also says when the
-    /// limit resets.
     fn codex_error(&mut self, message: &str) {
         if message.to_lowercase().contains("limit")
             && let Some(resets_at_ms) = codex_retry_at(message, &chrono::Local::now())
@@ -645,7 +610,6 @@ impl TrialTransport for PrintParser {
         Vec::new()
     }
 
-    /// The events in one line of output; an unreadable line yields none.
     fn on_line(&mut self, line: &str) -> Step {
         if let Ok(value) = serde_json::from_str::<Value>(line.trim()) {
             match self.format {
@@ -693,7 +657,6 @@ mod tests {
             .collect()
     }
 
-    /// Recorded from Claude Code 2.1.330 with the skill delivered into a trial home (Phase 0).
     const CLAUDE_LOAD: &[&str] = &[
         r#"{"type":"system","subtype":"init","model":"claude-haiku-4-5","skills":["kitling:haiku-writer"]}"#,
         r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"kitling:haiku-writer","args":"autumn rain"}}]}}"#,
@@ -818,8 +781,6 @@ mod tests {
         assert_eq!(codex_retry_at("try again at noon", &at(10, 0)), None);
     }
 
-    /// Shaped like Claude Code 2.1.330's stream-json: one message's usage repeated on each of
-    /// its content blocks, growing, then a second message.
     const CLAUDE_TWO_MESSAGES: &[&str] = &[
         r#"{"type":"system","subtype":"init","model":"claude-haiku-4-5"}"#,
         r#"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"Let me look."}],"usage":{"input_tokens":3,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":1}}}"#,
@@ -869,7 +830,6 @@ mod tests {
         );
     }
 
-    /// Recorded from codex-cli 0.144.5 with the skill delivered into a trial `CODEX_HOME`.
     #[test]
     fn codex_reading_skill_md_is_an_inferred_load() {
         let codex_skill = SkillUnderTest {
@@ -924,7 +884,6 @@ mod tests {
         }
     }
 
-    /// The error lines recorded from pi 0.78.1 without a login, and tool events in its format.
     #[test]
     fn pi_json_reports_reads_of_the_skill_and_a_missing_login() {
         let pi_skill = SkillUnderTest {

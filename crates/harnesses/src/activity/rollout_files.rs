@@ -250,14 +250,12 @@ pub fn collect_claude_candidates(
     Ok((files, budget.truncated))
 }
 
-/// The modification time a transcript must reach to hold a record at or after `since_ms`.
 fn modified_cutoff(since_ms: Option<i64>) -> Option<std::time::SystemTime> {
     since_ms
         .and_then(|since| u64::try_from(since).ok())
         .map(|since| std::time::UNIX_EPOCH + std::time::Duration::from_millis(since))
 }
 
-/// Whether `path` is a JSONL file last modified at or after `cutoff`.
 fn is_recent_jsonl(
     path: &Path,
     metadata: &fs::Metadata,
@@ -268,11 +266,6 @@ fn is_recent_jsonl(
         && cutoff.is_none_or(|cutoff| metadata.modified().is_ok_and(|modified| modified >= cutoff))
 }
 
-/// Collects Cursor agent transcripts: `<project>/agent-transcripts/<id>/<id>.jsonl` and
-/// `<project>/agent-transcripts/<id>/subagents/<agent>.jsonl`, newest relative path first.
-///
-/// The projects folder holds other per-project data too, so only those two layouts are read.
-/// As for Claude Code, a transcript last modified before `since_ms` is skipped.
 pub(super) fn collect_cursor_candidates(
     root: &Path,
     max_directory_entries: usize,

@@ -1,11 +1,9 @@
-/// A Context change (not a save) admitted for the active Library.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContentOperationToken {
     library: u64,
     request: u64,
 }
 
-/// The Library an editor is bound to, held by a step that outlives a modal question.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContentLibrary(u64);
 
@@ -23,9 +21,6 @@ pub(crate) enum ContentSaveCompletion {
     NewerEdits,
 }
 
-/// The editor's save lane: idle, or the one save in flight. Only that save's answer is
-/// admitted; reopening the editor or a new Library returns the lane to `Idle`, so an older
-/// save's answer is stale.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum SaveLane {
     #[default]
@@ -33,7 +28,6 @@ enum SaveLane {
     Saving(ContentSaveToken),
 }
 
-/// Admission state shared by content editors backed by one active Library.
 #[derive(Default)]
 pub(crate) struct ContentEditorSession {
     library_generation: u64,
@@ -69,7 +63,6 @@ impl ContentEditorSession {
         token.library == self.library_generation && token.request == self.mutation_generation
     }
 
-    /// A new edit begins: the save in flight, if any, is no longer this editor's.
     pub(crate) const fn reset_editor(&mut self) {
         self.save = SaveLane::Idle;
         self.edit_generation = 0;
@@ -104,7 +97,6 @@ impl ContentEditorSession {
         }
     }
 
-    /// Ends the save in flight when `token` is it.
     pub(crate) fn reject_save(&mut self, token: ContentSaveToken) -> bool {
         if !self.accepts_save(token) {
             return false;

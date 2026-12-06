@@ -52,7 +52,6 @@ struct PiMessage<'a> {
     content: PiContent<'a>,
 }
 
-/// Message content: an array of blocks, a plain string (a user message), or anything else.
 #[derive(Debug, Default, Deserialize)]
 #[serde(untagged)]
 enum PiContent<'a> {
@@ -78,7 +77,6 @@ struct PiBlock<'a> {
     arguments: PiToolArguments<'a>,
 }
 
-/// A tool call's arguments: an object, or anything else, which names no path.
 #[derive(Debug, Default, Deserialize)]
 #[serde(untagged)]
 enum PiToolArguments<'a> {
@@ -142,7 +140,6 @@ impl<'scan> RecordInterpreter<'scan> for PiSessionCollector<'scan, '_> {
 }
 
 impl PiSessionCollector<'_, '_> {
-    /// A `/skill:name` load: the message's first text starts with Pi's `<skill …>` block.
     fn append_skill_block(
         &mut self,
         record_id: &str,
@@ -244,9 +241,6 @@ impl PiSessionCollector<'_, '_> {
     }
 }
 
-/// The `location` of the `<skill name="…" location="…">` block a `/skill:name` load starts its
-/// message with; `None` for any other text. Skill names hold no quotes, so the location runs from
-/// the first `" location="` to the line's closing `">`.
 fn skill_block_location(text: &str) -> Option<&str> {
     let first_line = text.lines().next()?;
     let rest = first_line.strip_prefix(SKILL_BLOCK_PREFIX)?;
@@ -256,7 +250,6 @@ fn skill_block_location(text: &str) -> Option<&str> {
         .filter(|location| !location.is_empty())
 }
 
-/// Keeps the strongest outcome of several appends from one record.
 const fn merge(current: AppendOutcome, next: AppendOutcome) -> AppendOutcome {
     match (current, next) {
         (AppendOutcome::LimitReached, _) | (_, AppendOutcome::LimitReached) => {
@@ -267,10 +260,8 @@ const fn merge(current: AppendOutcome, next: AppendOutcome) -> AppendOutcome {
     }
 }
 
-/// Path components of a Pi session transcript: `<cwd folder>/<session>.jsonl`.
 pub(super) const PI_SESSION_DEPTH: usize = 2;
 
-/// Whether `relative_path` is a Pi session transcript.
 pub(super) fn is_pi_session(relative_path: &str) -> bool {
     let path = std::path::Path::new(relative_path);
     path.components().count() == PI_SESSION_DEPTH

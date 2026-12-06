@@ -450,7 +450,6 @@ fn noncontiguous_pages_do_not_create_a_false_prefix() {
     assert!(snapshot.data.is_none());
 }
 
-/// Merges `second` into `first` and reads it back as the requested second page.
 fn assert_contiguous_pages_merge<P>(first: &P, second: &P, second_request: &P::Request)
 where
     P: CollectionPage + PartialEq + std::fmt::Debug,
@@ -515,38 +514,6 @@ fn content_pages_merge_into_retained_prefixes() {
         &collection_page(0),
         &collection_page(2),
         &ContentPageRequest::new(2, 2, "query"),
-    );
-
-    let document = |index| domain::prompt_context::ContextDocumentSummary {
-        id: crate::test_id(format!("document-{index}")),
-        collection_id: crate::test_id("collection"),
-        relative_path: format!("document-{index}.md"),
-        name: format!("Document {index}"),
-        description: String::new(),
-        content_format: domain::prompt_context::ContentFormat::Markdown,
-        digest: format!("digest-{index}"),
-        token_count: 0,
-        updated_at: String::new(),
-    };
-    let document_page = |offset: usize| ContextDocumentPage {
-        collection_id: "collection".into(),
-        offset,
-        limit: 2,
-        query: "query".into(),
-        total_count: 4,
-        entries: vec![document(offset), document(offset + 1)],
-    };
-    assert_contiguous_pages_merge(
-        &document_page(0),
-        &document_page(2),
-        &ContextDocumentPageRequest::new("collection", 2, 2, "query"),
-    );
-    assert!(
-        page_for_request(
-            Arc::new(document_page(0)),
-            &ContextDocumentPageRequest::new("collection", 0, 2, "other"),
-        )
-        .is_none()
     );
 }
 

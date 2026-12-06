@@ -29,7 +29,6 @@ struct Scratch {
     home: tempfile::TempDir,
     _folders: tempfile::TempDir,
     resource_id: ResourceId,
-    /// Where Cursor reads the delivered skill.
     delivered: std::path::PathBuf,
 }
 
@@ -112,7 +111,6 @@ impl Scratch {
         })
     }
 
-    /// Opens the shell on this Library, its Harnesses read from the scratch home.
     fn open<'a>(
         &self,
         cx: &'a mut gpui::TestAppContext,
@@ -130,8 +128,6 @@ impl Scratch {
     }
 }
 
-/// Delivers `resource_id` to Cursor's user skills folder, as the app delivers an install, and
-/// returns where it landed.
 fn deliver_to_cursor(
     coordinator: &engine::coordinator::LibraryCoordinator<library_backend::SqliteLibraryBackend>,
     resource_id: &ResourceId,
@@ -188,7 +184,6 @@ fn deliver_to_cursor(
         .ok_or_else(|| "the skill was not delivered".into())
 }
 
-/// Whether the last frame drew an element with `id` anywhere in its path.
 fn drawn(cx: &mut VisualTestContext, id: &str) -> bool {
     cx.update(|window, cx| {
         window.refresh();
@@ -200,7 +195,6 @@ fn drawn(cx: &mut VisualTestContext, id: &str) -> bool {
     })
 }
 
-/// Opens `resource_id`'s page from the collection.
 fn select(view: &Entity<KitlingDesktop>, resource_id: &ResourceId, cx: &mut VisualTestContext) {
     let collection = view.read_with(cx, crate::test_harness::collection_pane);
     collection.update(cx, |_, cx| {
@@ -213,7 +207,6 @@ fn select(view: &Entity<KitlingDesktop>, resource_id: &ResourceId, cx: &mut Visu
     settle_library(cx);
 }
 
-/// Draws the window and clicks the control `id`.
 fn click(cx: &mut VisualTestContext, id: &SharedString) {
     let bounds = cx.update(|window, cx| {
         window.refresh();
@@ -224,7 +217,6 @@ fn click(cx: &mut VisualTestContext, id: &SharedString) {
     settle_library(cx);
 }
 
-/// The label of the element `id`, after a frame.
 fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     cx.update(|window, cx| {
         window.refresh();
@@ -235,7 +227,6 @@ fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     })
 }
 
-/// How many notifications the window shows.
 fn notice_count(cx: &mut VisualTestContext) -> usize {
     cx.update(|window, cx| window.notifications(cx).len())
 }
@@ -304,8 +295,6 @@ fn dont_allow_on_waiting_permissions_records_a_decline(cx: &mut gpui::TestAppCon
 const RELEASE_NOTES: &str = "---\nname: release-notes\ndescription: Writes release notes.\n---\n# Release notes\n\nBe brief.\n";
 const RELEASE_NOTES_WITH_TOOLS: &str = "---\nname: release-notes\ndescription: Writes release notes.\nallowed-tools: Bash(git push:*), WebFetch\n---\n# Release notes\n\nBe brief, then push.\n";
 
-/// A Library with `release-notes`, which Claude changed adding two tools: the rest of the change
-/// applied, the tools wait as a request on the skill.
 fn agent_widened() -> Result<(TempLibrary, ResourceId), Box<dyn std::error::Error>> {
     use engine::commands::{CommandResult, LibraryCommand};
     use engine::mutations::LibraryMutation;
@@ -358,7 +347,6 @@ fn content(
         .clone())
 }
 
-/// The requests waiting in `library`, as the app reads them.
 fn requests(
     library: &TempLibrary,
 ) -> Result<Vec<domain::content_proposal::ContentProposal>, Box<dyn std::error::Error>> {
@@ -382,9 +370,6 @@ fn permission_requests(library: &TempLibrary) -> Result<usize, Box<dyn std::erro
         .count())
 }
 
-/// Tools an agent added wait on the skill: "Wants more tools" on its row and a banner naming the
-/// agent and the tools, saying the rest of its change already applied. Allow makes the tools
-/// part of the skill; the request goes.
 #[gpui::test]
 fn tools_an_agent_added_wait_on_the_skill_and_allow_applies_them(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -422,8 +407,6 @@ fn tools_an_agent_added_wait_on_the_skill_and_allow_applies_them(cx: &mut gpui::
     })());
 }
 
-/// Whether the shown Resource's name heading holds keyboard focus, where a banner's button
-/// hands it once the banner goes.
 fn heading_focused(cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| {
         window.refresh();
@@ -451,9 +434,6 @@ fn dont_allow_drops_the_tools_an_agent_added(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// A source an agent proposed arrives as a notification ("Claude wants to add acme/skills as a
-/// source", with Review) and stays listed in Settings › Sources with Review and Dismiss until
-/// answered. Dismiss removes it.
 #[gpui::test]
 fn a_proposed_source_is_announced_and_listed_in_settings(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -541,7 +521,6 @@ fn a_trust_request_is_listed_in_agent_settings(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Opens `link` as the app does for a `kitling://approval/…` URL, and lets it resolve.
 fn open_link(
     view: &Entity<KitlingDesktop>,
     link: domain::approval_link::ApprovalLink,
@@ -553,7 +532,6 @@ fn open_link(
     settle_library(cx);
 }
 
-/// Where the window is: its route, Settings page, and shown Resource.
 fn location(
     view: &Entity<KitlingDesktop>,
     cx: &VisualTestContext,
@@ -561,8 +539,6 @@ fn location(
     view.read_with(cx, KitlingDesktop::navigation_location)
 }
 
-/// A link to tools an agent asked for opens that skill's details, where its banner asks; the
-/// link itself answers nothing.
 #[gpui::test]
 fn an_approval_link_opens_the_skill_whose_tools_wait(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -686,7 +662,6 @@ fn a_model_invocation_link_opens_the_skill_until_it_is_allowed(cx: &mut gpui::Te
     })());
 }
 
-/// A link to an eval run over the budget opens Settings › Agent access, where the budget is.
 #[gpui::test]
 fn the_eval_budget_link_opens_agent_settings(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));

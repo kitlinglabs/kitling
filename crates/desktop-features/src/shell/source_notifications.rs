@@ -8,8 +8,6 @@ use gpui::{App, SystemNotification};
 use crate::routes::library::source_presenters;
 use desktop_app::supervisor::sources::{SourceNotice, SourceNotifier};
 
-/// Installs the notifier that shows the supervisor's source notices as system notifications
-/// (in-window toasts where those are unavailable).
 pub fn install(cx: &mut App) {
     cx.set_global(SourceNotifier(std::rc::Rc::new(|notice, cx| {
         crate::shell::notifications::show(notification(notice), cx);
@@ -23,18 +21,14 @@ fn notification(notice: &SourceNotice) -> SystemNotification {
     }
 }
 
-/// The id of a daily update notification's Show button, which shows the source's skill.
 pub(crate) const SHOW_UPDATE_ACTION: &str = "kitling.notification.update";
 
-/// Whether a system notification's tag is a daily update's: activating it shows the skill.
 pub(crate) fn is_update_notification(tag: &str) -> bool {
     tag.starts_with(UPDATE_NOTIFICATION_PREFIX)
 }
 
-/// The tag prefix of a daily update's notification; the source id follows it.
 const UPDATE_NOTIFICATION_PREFIX: &str = "kitling-update-";
 
-/// The source a daily update's notification names, so its Show opens that source's skill.
 pub(crate) fn update_notification_source(tag: &str) -> Option<UpstreamSourceId> {
     tag.strip_prefix(UPDATE_NOTIFICATION_PREFIX)
         .and_then(|id| UpstreamSourceId::try_new(id.to_owned()).ok())
@@ -62,8 +56,6 @@ pub(crate) fn update_notification(
     }
 }
 
-/// The notification for new plugins in a followed marketplace: "New plugins" and "acme/plugins:
-/// deploy, lint", naming at most three, then how many more.
 pub(crate) fn new_plugins_notification(
     offer: &runtime::marketplace_follows::NewPlugins,
 ) -> SystemNotification {
@@ -79,10 +71,8 @@ pub(crate) fn new_plugins_notification(
     }
 }
 
-/// The title of a new-plugins notification.
 pub(crate) const NEW_PLUGINS: &str = "New plugins";
 
-/// "acme/plugins: deploy, lint" or "acme/plugins: a, b, c and 2 more". Every name is remote text.
 pub(crate) fn new_plugins_body(identity: &str, names: &[String]) -> String {
     const SHOWN: usize = 3;
     let shown = names

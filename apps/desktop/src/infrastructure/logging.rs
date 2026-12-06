@@ -19,17 +19,14 @@ use tracing_subscriber::{
 
 const DEFAULT_FILTER: &str = "kitling=info,engine=info,runtime=info,storage=info,harnesses=info";
 const FILE_BYTES: u64 = 8 * 1024 * 1024;
-/// The current file and its rotated copies (`kitling.log`, `.1` to `.3`).
 pub(crate) const FILE_COUNT: usize = 4;
 const RECORD_BYTES: usize = 64 * 1024;
 /// Records one callsite writes with the same fields within [`REPEAT_WINDOW`] before the rest
 /// are counted instead of written.
 const REPEAT_LIMIT: usize = 10;
 const REPEAT_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
-/// Distinct repeating records tracked at once; past it, windows that ended are forgotten.
 const REPEAT_KEYS: usize = 1024;
 
-/// Keep routine terminal output short; the file layer retains the current span.
 struct ConsoleFormat;
 
 impl<S, N> FormatEvent<S, N> for ConsoleFormat
@@ -97,7 +94,6 @@ impl Drop for LoggingGuard {
     }
 }
 
-/// Where the log files are: `KITLING_LOG_DIR`, else `~/Library/Logs/Kitling`.
 pub(crate) fn log_directory() -> Option<PathBuf> {
     std::env::var_os("KITLING_LOG_DIR")
         .map(PathBuf::from)
@@ -106,8 +102,6 @@ pub(crate) fn log_directory() -> Option<PathBuf> {
         })
 }
 
-/// Starts capture; the first record names `session_id`, which the session marker
-/// (`session_marker`) also holds, so a session that didn't quit cleanly can find its lines.
 pub(crate) fn initialize(session_id: &str) -> LoggingGuard {
     let (filter, from_env) = match EnvFilter::try_from_default_env() {
         Ok(filter) => (filter, true),
@@ -215,9 +209,6 @@ fn full_span_context(
         || max_level.is_none_or(|level| level >= tracing_subscriber::filter::LevelFilter::DEBUG)
 }
 
-/// The file layer's repeat limiter: each callsite writes a record with the same fields at most
-/// [`REPEAT_LIMIT`] times per [`REPEAT_WINDOW`]; the rest are counted, and the next record from
-/// that callsite after the window ends is preceded by one "suppressed N similar records" line.
 struct RepeatLimit<W> {
     writer: W,
     clock: Box<dyn Fn() -> std::time::Instant + Send + Sync>,
@@ -248,8 +239,6 @@ impl<W> RepeatLimit<W> {
         }
     }
 
-    /// Whether this record is written, and how many like it the window that just ended held
-    /// back.
     fn admit(
         &self,
         key: (tracing::callsite::Identifier, u64),
@@ -469,7 +458,6 @@ impl RotatingLog {
         self.directory.join(log_file_name(index))
     }
 
-    /// Appends one record. `CaptureWriter`, the only production writer, already bounded it.
     fn write_record(&mut self, record: &[u8]) -> io::Result<()> {
         let length = record.len() as u64;
         if self.bytes > 0 && self.bytes.saturating_add(length) > self.limit {
@@ -481,8 +469,6 @@ impl RotatingLog {
     }
 }
 
-/// The name of log file `index`: `kitling.log`, then its rotated copies `kitling.log.1` (the
-/// newest) to `kitling.log.3`.
 pub(crate) fn log_file_name(index: usize) -> String {
     if index == 0 {
         "kitling.log".to_owned()

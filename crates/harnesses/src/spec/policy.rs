@@ -59,7 +59,6 @@ pub struct SupplementalFile<'a> {
 
 const DEFAULT_AGENT_NOTE: &str = "Rendered as a native custom-agent definition.";
 
-/// Expands resource placeholders in a spec template.
 fn expand_for(template: &str, resource: &Resource) -> String {
     resolve::expand(template, &|name| match name {
         "slug" => resource.slug.to_string(),
@@ -134,15 +133,12 @@ impl HarnessSpec {
         self.root(environment, name).map(Path::to_path_buf)
     }
 
-    /// The folder of Kitling's own plugin, when the spec declares one and `config` resolves.
     #[must_use]
     pub(crate) fn plugin_folder(&self, environment: &HarnessEnvironment) -> Option<PathBuf> {
         let plugin = self.active_plugin(environment)?;
         Some(self.configuration_root(environment)?.join(&plugin.path))
     }
 
-    /// Kitling's own plugin as `environment` names it: the spec's, or a sibling folder under
-    /// the name the user chose.
     #[must_use]
     pub(crate) fn active_plugin(
         &self,
@@ -214,7 +210,6 @@ impl HarnessSpec {
         self.resolve_root_refs(environment, &self.user.watch)
     }
 
-    /// Returns the primary user target's root and install roots.
     #[cfg(test)]
     pub(crate) fn user_target(
         &self,
@@ -387,15 +382,12 @@ impl HarnessSpec {
         exact_target_match || discovery_target_match
     }
 
-    /// Whether `path` lies in Kitling's own plugin folder of this harness in `environment`.
     #[must_use]
     pub fn is_in_plugin(&self, environment: &HarnessEnvironment, path: &Path) -> bool {
         self.plugin_folder(environment)
             .is_some_and(|folder| path.starts_with(folder))
     }
 
-    /// Whether `kind` installs into Kitling's own plugin folder at `scope`
-    /// (`[user.plugin]`).
     #[must_use]
     pub fn installs_into_plugin(&self, scope: Scope, kind: ResourceKind) -> bool {
         scope == Scope::User
@@ -413,9 +405,6 @@ impl HarnessSpec {
             .any(|directory| root.join(directory).is_dir())
     }
 
-    /// Where a Project Target installs each kind: the Project folder, for every supported kind
-    /// that declares a Project path (a skills-only harness with no Project folder of its own
-    /// gets none).
     #[must_use]
     pub(crate) fn project_install_roots(&self, root: &Path) -> ResourceInstallRoots {
         let root = root.to_string_lossy().into_owned();
@@ -460,8 +449,6 @@ impl HarnessSpec {
         })
     }
 
-    /// The other Harnesses that read this Harness's skills folder in `scope` (spec
-    /// `skill.user_readers`; Project folders declare none).
     #[must_use]
     pub(crate) fn skill_folder_readers(&self, scope: Scope) -> Vec<HarnessId> {
         match (scope, &self.skill) {
@@ -470,9 +457,6 @@ impl HarnessSpec {
         }
     }
 
-    /// Every user skills folder the harness reads or writes in `environment`, whether or not it
-    /// is on this Mac: each discovery root's skills folders and the folder each user Target
-    /// installs Skills into.
     #[must_use]
     pub(crate) fn user_skill_folders(&self, environment: &HarnessEnvironment) -> Vec<PathBuf> {
         let mut folders = Vec::new();
@@ -687,9 +671,6 @@ impl HarnessSpec {
             .into_bytes()
     }
 
-    /// Whether a command without a model-invocation field may be run by the model: true when the
-    /// spec maps model invocation and writes no value for "allowed", so a missing field means
-    /// allowed.
     #[must_use]
     pub(crate) fn default_command_model_invocation(&self) -> bool {
         self.invocation
@@ -698,8 +679,6 @@ impl HarnessSpec {
             .is_some_and(|model| model.allowed.is_none())
     }
 
-    /// Reads the model-invocation default a native skill bundle declares through a supplemental
-    /// file; harnesses without such a file allow model invocation.
     #[must_use]
     pub(crate) fn default_skill_model_invocation(&self, files: &[DiscoveryFile]) -> bool {
         let Some((supplemental, key)) = self.skill.as_ref().and_then(|skill| {
@@ -729,7 +708,6 @@ impl HarnessSpec {
             .unwrap_or(true)
     }
 
-    /// Returns whether a resource is already in this harness's native agent format.
     #[must_use]
     pub(crate) fn is_native_agent_format(&self, format: RepresentationFormat) -> bool {
         self.agent
@@ -759,7 +737,6 @@ impl HarnessSpec {
         })
     }
 
-    /// The format of this harness's own command files, when it has any.
     #[must_use]
     pub(crate) fn native_command_format(&self) -> Option<RepresentationFormat> {
         self.command

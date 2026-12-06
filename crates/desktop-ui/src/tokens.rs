@@ -7,17 +7,13 @@
 use gpui::{Pixels, StyleRefinement, Styled as _, px};
 use gpui_component::Theme;
 
-/// Two-line rows of the list view: the name and one muted description line.
 pub const RESOURCE_ROW_HEIGHT: f32 = 52.;
-/// One-line rows of the compact list view.
 pub const RESOURCE_COMPACT_ROW_HEIGHT: f32 = 36.;
 pub const RESOURCE_GRID_COLUMNS_U16: u16 = 3;
 pub const RESOURCE_GRID_COLUMNS: usize = RESOURCE_GRID_COLUMNS_U16 as usize;
 pub const RESOURCE_GRID_ROW_HEIGHT: f32 = 132.;
 pub const RESOURCE_GRID_CARD_HEIGHT: f32 = 116.;
-/// The window's top row: the titlebar strips and the toolbars that take their place.
 pub const WINDOW_TOOLBAR_HEIGHT: f32 = 44.;
-/// A pane header meets the window's top edge, so it is as tall as the titlebar.
 pub const RESOURCE_PANEL_HEADER_HEIGHT: f32 = WINDOW_TOOLBAR_HEIGHT;
 pub const RESOURCE_LIST_MIN_WIDTH: f32 = 180.;
 pub const RESOURCE_LIST_MAX_WIDTH: f32 = 520.;
@@ -27,7 +23,6 @@ pub const RESOURCE_LIST_MAX_WIDTH: f32 = 520.;
 /// Keep these values beside the semantic spacing and control tokens so every
 /// component reads geometry from one source of truth.
 pub const SIDEBAR_EXPANDED_WIDTH: f32 = 272.;
-/// Width below which the Library enters its automatic compact layout.
 pub const LIBRARY_COMPACT_WIDTH: f32 = 760.;
 pub const SIDEBAR_ROW_HEIGHT: f32 = 36.;
 
@@ -35,9 +30,7 @@ pub const SIDEBAR_ROW_HEIGHT: f32 = 36.;
 pub struct SidebarMeasurements {
     pub expanded_width: f32,
     pub offcanvas_width: f32,
-    /// Gap between controls of one titlebar group, such as Back and Forward.
     pub titlebar_control_gap: f32,
-    /// Gap between titlebar groups, such as the sidebar toggle and the history controls.
     pub titlebar_group_gap: f32,
 }
 
@@ -69,7 +62,6 @@ impl SidebarMeasurements {
     }
 }
 
-/// Kitling panel geometry for a `gpui_component::group_box::GroupBox` content area.
 #[must_use]
 pub fn panel_content_style(theme: &Theme) -> StyleRefinement {
     StyleRefinement::default()

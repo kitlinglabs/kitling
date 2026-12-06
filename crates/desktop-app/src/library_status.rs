@@ -7,11 +7,9 @@ use crate::library_session::{LibraryOpen, LibraryWatchStatus, LibraryWatchStatus
 pub enum LibraryDataErrorKind {
     Items,
     Refresh,
-    /// The Library stopped serving after an internal error: nothing to try again.
     Unusable,
 }
 
-/// Whether a watch error has something to try again; an unusable Library has not.
 #[must_use]
 pub const fn library_watch_needs_retry(status: &LibraryWatchStatus) -> bool {
     matches!(status, LibraryWatchStatus::Error(error)

@@ -8,16 +8,12 @@ use engine::marketplace::NotImported;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The plugin manifests only a harness's plugin carries, so their presence at a source path
-/// makes it a plugin: Claude Code's, then Codex's, then Cursor's.
 pub const HARNESS_PLUGIN_MANIFESTS: [&str; 3] = [
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
     ".cursor-plugin/plugin.json",
 ];
 
-/// Plugin manifests, in the order they are read: the harnesses', then the portable root
-/// manifest Codex also reads.
 pub(crate) const PLUGIN_MANIFESTS: [&str; 4] = [
     HARNESS_PLUGIN_MANIFESTS[0],
     HARNESS_PLUGIN_MANIFESTS[1],
@@ -48,7 +44,6 @@ const COMPONENT_FILES: [&str; 6] = [
     ".app.json",
 ];
 
-/// Manifest (or catalog entry) fields that declare a part Kitling does not import.
 const DECLARED_PARTS: [(&str, NotImported); 7] = [
     ("hooks", NotImported::Hooks),
     ("mcpServers", NotImported::McpServers),
@@ -59,17 +54,12 @@ const DECLARED_PARTS: [(&str, NotImported); 7] = [
     ("apps", NotImported::Apps),
 ];
 
-/// What a plugin's files hold.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PluginContents {
-    /// Skills, agents, and commands, in path order: a skill folder, or an agent or command
-    /// file (`None` is the plugin folder itself, a plugin that is one skill).
     pub members: Vec<(Option<UpstreamPath>, ResourceKind)>,
     pub not_imported: Vec<NotImported>,
 }
 
-/// The parts a manifest or catalog entry `value` declares that Kitling does not import, in
-/// order.
 pub(super) fn declared_parts(value: &Value) -> Vec<NotImported> {
     DECLARED_PARTS
         .iter()
@@ -78,7 +68,6 @@ pub(super) fn declared_parts(value: &Value) -> Vec<NotImported> {
         .collect()
 }
 
-/// The component paths a manifest field names (`"./x"` or a list of them).
 fn manifest_paths(value: Option<&Value>) -> Result<Vec<Option<UpstreamPath>>, CatalogError> {
     let paths: Vec<&str> = match value {
         Some(Value::String(path)) => vec![path.as_str()],
@@ -120,8 +109,6 @@ fn is_markdown(path: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
-/// The plugin's manifest and the catalog entry's definition, read as one: a field the
-/// definition names wins, then the manifest's own, then its Codex extension.
 struct Manifest {
     definition: Value,
     manifest: Value,
@@ -157,8 +144,6 @@ impl Manifest {
     }
 }
 
-/// Skill folders under each of `roots`: each a skill folder or a folder of skill folders, and a
-/// skill folder holds its own subfolders (a folder of skills does not also count).
 fn skill_folders(files: &[UpstreamFile], roots: &[UpstreamPath]) -> Vec<UpstreamPath> {
     let mut found = Vec::new();
     for root in roots {
@@ -191,7 +176,6 @@ fn skill_folders(files: &[UpstreamFile], roots: &[UpstreamPath]) -> Vec<Upstream
     found
 }
 
-/// Agent files: the manifest's Markdown files, else every Markdown file under `agents/`.
 fn agent_files(
     files: &[UpstreamFile],
     manifest: &Manifest,
@@ -212,8 +196,6 @@ fn agent_files(
     })
 }
 
-/// Command files: the manifest's files and folders (or its map's `source` files), else the
-/// Markdown files directly in `commands/`; and whether any command is written inline.
 fn command_files(
     files: &[UpstreamFile],
     manifest: &Manifest,
@@ -252,7 +234,6 @@ fn command_files(
     Ok((found, inline))
 }
 
-/// The parts of the plugin Kitling does not import, from its files and manifest.
 fn not_imported(files: &[UpstreamFile], manifest: &Manifest, inline: bool) -> Vec<NotImported> {
     let has = |path: &str| files.iter().any(|file| file.path == path);
     let has_under = |folder: &str| files.iter().any(|file| is_under(&file.path, folder));
@@ -291,11 +272,6 @@ fn not_imported(files: &[UpstreamFile], manifest: &Manifest, inline: bool) -> Ve
 /// That is its skills, agents, and commands, and the parts that are Not imported. `definition`
 /// is the member fields of a catalog entry that defines its plugin (`strict: false`), which win
 /// over the manifest's.
-///
-/// # Errors
-///
-/// Refuses a manifest over [`super::MAX_CATALOG_BYTES`], one that is not JSON, and a component
-/// path that does not start with `./` or leaves the plugin folder.
 pub fn plugin_contents(
     files: &[UpstreamFile],
     definition: Option<&str>,
@@ -362,8 +338,6 @@ pub fn member_files(snapshot: &UpstreamSnapshot, path: Option<&UpstreamPath>) ->
     plugin_member_files(&snapshot.files, path)
 }
 
-/// The files of the plugin member at `path` among a plugin's `files`, relative to the member
-/// (see [`member_files`]).
 pub(crate) fn plugin_member_files(
     files: &[UpstreamFile],
     path: Option<&UpstreamPath>,

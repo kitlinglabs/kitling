@@ -31,18 +31,12 @@ use super::{
 };
 use crate::fingerprint::sha256;
 
-/// The database file in `OpenCode`'s data folder. Other release channels name it
-/// `opencode-<channel>.db`, and `OPENCODE_DB` can move it; neither is followed.
 pub const OPENCODE_DATABASE_FILE: &str = "opencode.db";
 
-/// How long a read waits for `OpenCode`'s write lock before the scan reports the source
-/// unreadable and is retried.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Bounds for one database scan.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OpenCodeLimits {
-    /// Most rows read from each table; a scan that reaches it resumes where it stopped.
     pub max_rows: u32,
 }
 
@@ -52,21 +46,12 @@ impl Default for OpenCodeLimits {
     }
 }
 
-/// One database scan.
 #[derive(Debug)]
 pub struct OpenCodeScan {
-    /// Loads and sessions read. Sessions are keyed `session/<id>`; offers are always empty.
     pub report: ActivityReport,
-    /// When the scan stopped at [`OpenCodeLimits::max_rows`], the time the next scan reads from.
     pub resume_from_ms: Option<i64>,
 }
 
-/// Reads the sessions and loads `OpenCode` recorded at or after `since_ms`.
-///
-/// # Errors
-///
-/// Returns the SQLite error when the database cannot be opened read-only, is locked past the
-/// busy timeout, or lacks the session tables (an `OpenCode` release older than the one read).
 pub fn observe_opencode_database(
     database: &Path,
     resources: &[ActivityResource],
@@ -88,7 +73,6 @@ pub fn observe_opencode_database(
     Ok(scan.finish())
 }
 
-/// Top-level sessions started at or after `since`.
 fn read_sessions(
     connection: &Connection,
     since: i64,
@@ -118,7 +102,6 @@ fn read_sessions(
     Ok(())
 }
 
-/// Completed `skill` and `read` tool calls updated at or after `since`.
 fn read_tool_parts<'resources>(
     connection: &Connection,
     since: i64,
@@ -203,7 +186,6 @@ fn read_tool_parts<'resources>(
     Ok(())
 }
 
-/// Skills the user invoked, updated at or after `since`.
 fn read_skill_messages(
     connection: &Connection,
     since: i64,
@@ -288,8 +270,6 @@ impl Scan {
         }
     }
 
-    /// A table read that filled its bound resumes from its last row's time; the earliest such
-    /// time over the tables is where the next scan starts.
     fn bounded(&mut self, read: u32, last_ms: Option<i64>, limits: OpenCodeLimits) {
         if read >= limits.max_rows
             && let Some(last_ms) = last_ms

@@ -3,24 +3,13 @@
 use gpui::{App, StatefulInteractiveElement, Styled, prelude::FluentBuilder};
 use gpui_component::ActiveTheme as _;
 
-/// The resting fill of an unselected surface.
 #[derive(Clone, Copy)]
 pub enum SurfaceFill {
-    /// `secondary`: a tile raised off the surface around it.
     Raised,
-    /// The window `background`: a card that sits flush on the page.
     Flush,
 }
 
-/// Kitling's selectable surface style, for any stateful interactive element.
 pub trait SelectableSurface: StatefulInteractiveElement + Styled + FluentBuilder + Sized {
-    /// Styles the element as a selectable surface: theme corners and border, `list_active`
-    /// when selected, list hover and press feedback while it can still be selected, and the
-    /// `ring` border when it has keyboard-visible focus. A disabled surface is dimmed and has
-    /// no pointer or hover feedback.
-    ///
-    /// Style only: the caller owns the role, name, selected semantics, and activation. Apply
-    /// border or text color refinements after this.
     #[must_use]
     fn selectable_surface(
         self,

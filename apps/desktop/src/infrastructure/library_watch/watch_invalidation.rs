@@ -183,8 +183,6 @@ pub struct ActivityWatchRoot {
     pub path: PathBuf,
 }
 
-/// Whether `event` is of a kind that can create, remove, or rename the path it names, as opposed
-/// to editing its content or metadata in place.
 const fn replaces_root(event: &Event) -> bool {
     matches!(
         event.kind,

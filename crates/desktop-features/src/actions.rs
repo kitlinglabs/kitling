@@ -1,5 +1,7 @@
 //! GPUI actions shared by the desktop presentation layer.
 
+#![allow(clippy::derive_partial_eq_without_eq)]
+
 gpui::actions!(
     kitling,
     [
@@ -78,14 +80,10 @@ gpui::actions!(
     ]
 );
 
-/// Show on a daily update's system notification: opens the details of the skill the source's
-/// update waits on.
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = kitling, no_json)]
 pub(crate) struct ShowUpdatedSource(pub(crate) domain::identifiers::UpstreamSourceId);
 
-/// Opens a skill's Version history: an Undo found the skill changed since the change it would
-/// undo, so the person goes back from there instead.
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = kitling, no_json)]
 pub(crate) struct ShowVersionHistory(pub(crate) domain::identifiers::ResourceId);

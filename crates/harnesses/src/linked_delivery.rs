@@ -39,11 +39,6 @@ use link_paths::{
     relative_link_text, render_skill_delivery, skill_entries_match,
 };
 
-/// Creates the link identity for one verified regular owner receipt.
-///
-/// # Errors
-///
-/// Returns an error when the targets, rendered bytes, or owner receipt are incompatible.
 pub fn link_from_owner(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -77,17 +72,18 @@ pub fn link_from_owner(
     let observed = inspect_artifact(&owner_target.install_root(resource.kind), &owner)?;
     let owner_digest = if resource.kind == ResourceKind::Instruction {
         let content = intended_content(resource, bundle, target)?;
+        let content_digest = sha256(&content);
         if content != intended_content(resource, bundle, owner_target)?
             || owner_receipt.files.len() != 1
-            || owner_receipt.files[0].digest != sha256(&content)
+            || owner_receipt.files[0].digest != content_digest
             || owner_receipt.files[0].absolute_path != owner.to_string_lossy()
             || observed.len() != 1
             || observed[0].kind != TargetEntryKind::File
-            || observed[0].digest != sha256(&content)
+            || observed[0].digest != content_digest
         {
             return Err(HarnessError::RenderedResourceChanged);
         }
-        sha256(content)
+        content_digest
     } else {
         let renderings = (|| {
             Ok::<_, HarnessError>((
@@ -115,26 +111,24 @@ pub fn link_from_owner(
             ))
         })();
         let (owner_rendered, alias_rendered, shared) = match renderings {
-            // Phase 8's rule: two harnesses share one copy only when one rendering serves both.
             Err(
                 HarnessError::IncompatibleSharedSource { .. }
                 | HarnessError::RenderedResourceChanged,
             ) if through_folder => return Err(shared_folder_format(target, owner_target)),
             renderings => renderings?,
         };
-        if through_folder
-            && (shared.files != owner_rendered.files || shared.files != alias_rendered.files)
-        {
-            return Err(shared_folder_format(target, owner_target));
+        if shared.files != owner_rendered.files || shared.files != alias_rendered.files {
+            return Err(if through_folder {
+                shared_folder_format(target, owner_target)
+            } else {
+                HarnessError::RenderedResourceChanged
+            });
         }
-        if shared.files != owner_rendered.files
-            || shared.files != alias_rendered.files
-            || !skill_entries_match(&owner, &observed, &shared)
-            || owner_receipt.digest != target_fingerprint(&observed)
-        {
+        let observed_fp = target_fingerprint(&observed);
+        if !skill_entries_match(&owner, &observed, &shared) || owner_receipt.digest != observed_fp {
             return Err(HarnessError::RenderedResourceChanged);
         }
-        target_fingerprint(&observed)
+        observed_fp
     };
     Ok(LinkedAlias {
         resource_kind: resource.kind,
@@ -158,11 +152,6 @@ pub fn link_from_owner(
 /// that Harness's own folder (Claude Code's `.claude/skills -> ../.agents/skills` reads
 /// Codex's). The two share one copy, which belongs to the owner. `None` for a user Target, or a
 /// folder reached through no link or through a link anywhere else.
-///
-/// # Errors
-///
-/// Returns an error when the folder's links cannot be followed inside the Project (two
-/// folders linked to each other, or a link leaving it).
 pub fn project_folder_owner(
     target: &HarnessTarget,
     kind: ResourceKind,
@@ -183,10 +172,6 @@ pub fn project_folder_owner(
     .map(|(owner, _)| owner))
 }
 
-/// Whether the Project Target `target` reads `owner_target`'s copy through its own folder (see
-/// [`project_folder_owner`]); refused with its plain reason when the two harnesses could not
-/// share that copy: only a Skill is shared, between harnesses Phase 8 links
-/// ([`linked_delivery_eligible`]).
 fn reads_owner_folder(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -222,10 +207,6 @@ fn shared_folder_format(target: &HarnessTarget, owner_target: &HarnessTarget) ->
 ///
 /// The owner receipt will use the reviewed owner plan ID; apply must verify the
 /// published receipt against this provisional identity before writing the link.
-///
-/// # Errors
-///
-/// Returns an error for incompatible content, occupied paths, or unsafe roots.
 #[allow(clippy::too_many_lines)]
 pub fn plan_pending_link(
     resource: &Resource,
@@ -382,11 +363,6 @@ pub fn plan_pending_link(
     })
 }
 
-/// Plans a final-path link without following or replacing an unowned destination.
-///
-/// # Errors
-///
-/// Returns an error when the target or owner changed or the destination is unsafe.
 pub fn plan_linked_delivery(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -403,10 +379,6 @@ pub fn plan_linked_delivery(
 /// The regular file at the alias path holding exactly `replaced_digest` is given up for the
 /// link, as a plain Replace writes over it. The plan's Restore change is bound to that digest,
 /// so apply replaces nothing else.
-///
-/// # Errors
-///
-/// Returns an error when the target or owner changed, or the file no longer holds those bytes.
 pub fn plan_linked_replacement(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -527,9 +499,6 @@ fn plan_link(
     })
 }
 
-/// Plans a Target that reads its owner's copy through its own Project folder (`alias`, already
-/// verified to lead to the owner's verified copy): nothing is written, and the plan records the
-/// receipt that says so. A receipt already saying exactly this needs no change.
 fn plan_through_folder(
     resource: &Resource,
     target: &HarnessTarget,
@@ -583,11 +552,6 @@ fn plan_through_folder(
     })
 }
 
-/// Publishes a reviewed link, or adopts an already-verified one, and writes its receipt.
-///
-/// # Errors
-///
-/// Returns an error when the target, owner, or reviewed link changed since planning.
 pub fn apply_linked_delivery(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -665,8 +629,6 @@ pub fn apply_linked_delivery(
     )
 }
 
-/// The digest of the regular instruction file at `alias` that `plan` reviewed for Replace: a
-/// first link's Restore change bound to exactly the file there now.
 fn reviewed_replacement<'plan>(
     resource: &Resource,
     plan: &'plan InstallPlan,
@@ -679,8 +641,6 @@ fn reviewed_replacement<'plan>(
     planned_replacement(resource, plan, alias).filter(|digest| *digest == current[0].digest)
 }
 
-/// The digest of the instruction file `plan` gives up for Replace at `alias`: its first link's
-/// Restore change.
 fn planned_replacement<'plan>(
     resource: &Resource,
     plan: &'plan InstallPlan,
@@ -728,10 +688,6 @@ fn interrupted_replacement<'plan>(
 ///
 /// The alias is empty and the quarantine holds exactly the reviewed bytes. Recovery finishes
 /// such a Replace with [`finish_interrupted_replacement`].
-///
-/// # Errors
-///
-/// Returns an error when the owner or the paths can no longer be verified.
 pub fn replacement_awaits_link(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -751,11 +707,6 @@ pub fn replacement_awaits_link(
 /// Makes the reviewed link if the alias is still empty, then deletes the quarantined file once
 /// the link is verified and the file still holds exactly the reviewed bytes (which the Library
 /// keeps, as Replace requires). Anything else is left untouched.
-///
-/// # Errors
-///
-/// Returns an error when the owner or the paths can no longer be verified, or the filesystem
-/// cannot make the link or delete the file.
 pub fn finish_interrupted_replacement(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -793,10 +744,6 @@ pub fn finish_interrupted_replacement(
 ///
 /// Needs no owner: the alias is the path the plan's Restore change names. The file is put back
 /// only while nothing is at the alias and it holds exactly the reviewed bytes.
-///
-/// # Errors
-///
-/// Returns an error when the paths escape the Target or the filesystem cannot restore the file.
 pub fn restore_interrupted_replacement(
     resource: &Resource,
     target: &HarnessTarget,
@@ -830,11 +777,6 @@ pub fn restore_interrupted_replacement(
     )
 }
 
-/// Reconstructs a receipt only after the planned alias and owner are verified.
-///
-/// # Errors
-///
-/// Returns an error when the linked installation differs from the recorded plan.
 pub fn reconstruct_linked_receipt(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -864,11 +806,6 @@ pub fn reconstruct_linked_receipt(
     )
 }
 
-/// Observes a reviewed link plan without mutating the alias or owner.
-///
-/// # Errors
-///
-/// Returns an error when the owner or reviewed link can no longer be verified.
 pub fn inspect_linked_install_plan(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -906,11 +843,6 @@ pub fn inspect_linked_install_plan(
     }
 }
 
-/// Observes a linked installation, re-confining its owner before trusting it.
-///
-/// # Errors
-///
-/// Returns an error when the receipt does not belong to the target or the alias is unsafe.
 pub fn inspect_linked_installation(
     target: &HarnessTarget,
     environment: &HarnessEnvironment,
@@ -989,11 +921,6 @@ fn inspect_through_folder(
     })
 }
 
-/// Removes a verified linked alias without touching its owner.
-///
-/// # Errors
-///
-/// Returns an error unless the alias and owner are exactly as recorded.
 pub fn remove_linked_installation(
     target: &HarnessTarget,
     environment: &HarnessEnvironment,
@@ -1013,11 +940,6 @@ pub fn remove_linked_installation(
 /// The caller moves that copy to the Trash itself: the link must still lead to the recorded
 /// owner, but the owner's content is not checked. A Target reading the copy through its own
 /// Project folder owns no link, so nothing is removed for it.
-///
-/// # Errors
-///
-/// Returns an error when the receipt does not match its Target or is not a linked alias, or the
-/// link no longer leads to the recorded owner.
 pub fn remove_link_to_changed_copy(
     target: &HarnessTarget,
     receipt: &InstallationReceipt,
@@ -1336,8 +1258,6 @@ mod tests {
         Ok(())
     }
 
-    /// A first linked delivery whose alias already holds the user's own instruction file is
-    /// refused as a taken file, and nothing is written.
     #[test]
     fn a_pending_link_over_a_taken_instruction_file_is_refused() -> TestResult {
         let fixture = fixture(ResourceKind::Instruction)?;
@@ -1464,8 +1384,6 @@ mod tests {
         Ok(())
     }
 
-    /// A Project Target's linked receipt whose folder now leads out of the Project is refused
-    /// for inspection and removal, and the link there is left alone.
     #[test]
     fn a_project_linked_receipt_reached_through_a_link_out_is_refused() -> TestResult {
         let root = TempDir::new()?;

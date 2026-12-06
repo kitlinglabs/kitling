@@ -1,4 +1,4 @@
-//! One eval trial's side of a harness (docs/evals-plan.md, Runner).
+//! One eval trial's side of a harness.
 //!
 //! The skill is delivered into a temporary home, and a transport talks to the harness and turns
 //! its output into normalized [`TrialEvent`]s.
@@ -23,34 +23,24 @@ use crate::spec::HeadlessTransport;
 use acp::AcpClient;
 use events::{EventSink, PrintParser, SkillUnderTest};
 
-/// Reads one variable of the app's environment. `Sync`, so a run's trials in several harnesses
-/// read it from their own threads.
 pub type Env<'a> = &'a (dyn Fn(&str) -> Option<OsString> + Sync);
 
-/// Whether the harness should run on after a line.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Next {
     #[default]
     Continue,
-    /// The transport has what it needs: the turn ended or failed.
     Stop,
 }
 
-/// What a transport made of one line of the harness's output.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Step {
-    /// Events for grading.
     pub events: Vec<TrialEvent>,
-    /// Lines to write to the harness's stdin.
     pub send: Vec<String>,
     pub next: Next,
 }
 
-/// A trial's conversation with one harness, a line at a time.
 pub trait TrialTransport {
-    /// Lines to write before the harness says anything (ACP's `initialize`); none in print mode.
     fn start(&mut self) -> Vec<String>;
-    /// Handles one line of the harness's output.
     fn on_line(&mut self, line: &str) -> Step;
 }
 

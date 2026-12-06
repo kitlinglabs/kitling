@@ -22,7 +22,6 @@ pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
     sync_file(&File::open(path)?)
 }
 
-/// Synchronize every newly created directory, children before their parents.
 pub(crate) fn sync_directory_tree(path: &Path) -> io::Result<()> {
     for entry in fs::read_dir(path)? {
         let entry = entry?;
@@ -40,7 +39,6 @@ pub(crate) fn sync_directory_tree(path: &Path) -> io::Result<()> {
     sync_directory(path)
 }
 
-/// Complete previously submitted file and directory writes before authority is published.
 pub(crate) fn full_sync_directory(path: &Path) -> io::Result<()> {
     let directory = File::open(path)?;
     if relaxed_device_flush() {
@@ -71,7 +69,6 @@ const fn relaxed_device_flush() -> bool {
 
 #[cfg(test)]
 mod tests {
-    /// Guards the suite's speed: cargo must hand tests the relaxed switch (`.cargo/config.toml`).
     #[test]
     fn tests_run_with_relaxed_device_flushes() {
         assert!(super::relaxed_device_flush());

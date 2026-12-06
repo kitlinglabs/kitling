@@ -3,6 +3,7 @@ id = "opencode"
 name = "OpenCode"
 install_url = "https://opencode.ai/docs"
 kinds = ["skill", "agent", "command", "instruction"]
+skill_command = "@{slug}"
 
 [roots.config]
 env = "OPENCODE_CONFIG_DIR"

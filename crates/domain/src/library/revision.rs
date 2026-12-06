@@ -54,7 +54,6 @@ pub struct RevisionContent {
     pub tombstone: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<DeviceId>,
-    /// Ordered parent identities.
     pub parents: RevisionParents,
 }
 
@@ -71,56 +70,34 @@ pub struct RevisionContent {
     deny_unknown_fields
 )]
 pub enum RevisionOrigin {
-    /// Saved or created in the Kitling editor.
     EditedInKitling,
-    /// Adopted from an edit made outside Kitling at a native source path.
     AdoptedFromSource {
-        /// The native path the adopted bytes were read from, in its portable form (just the
-        /// file name for an import). Revisions written earlier may hold the absolute path.
         path: String,
     },
-    /// A copy Kitling delivered to a harness, edited there and taken in as the next version
-    /// (docs/library-control-plan.md, Phase 5): the version history says "Edited in
-    /// <harness>". Like every origin it is display metadata, so it travels with the history.
     EditedInHarness {
-        /// The harness whose copy was edited.
         harness: HarnessId,
-        /// The copy's folder or file, in its portable form (`~/…`, or relative to a Project).
         path: String,
     },
     /// A harness copy Kitling saved into Version history before writing its own version over it:
     /// never the head, never pruned, and machine-local (excluded from portable export).
     SavedFromHarness {
-        /// The harness whose copy was saved.
         harness: HarnessId,
-        /// The copy's folder or file, in its portable form (`~/…`, or relative to a Project).
         path: String,
     },
-    /// Produced by resolving a conflict between Kitling and a native source.
     Merged,
-    /// Restores the content of an earlier revision of the same Resource.
     Restored {
-        /// The earlier revision whose content was restored.
         from_revision_id: RevisionId,
     },
-    /// Received from a remote Library through sync.
     ReceivedFromSync {
-        /// The remote Library or sync scope the revision arrived from.
         library: String,
     },
-    /// Received from an upstream source when the user resolved an update or installed it.
     ReceivedFromUpstream {
         /// What the upstream source is shown as in lists: owner/repository, never a
         /// self-declared name. Display text, like every origin.
         source: String,
-        /// The commit the source was pinned to.
         commit: String,
     },
-    /// Written by an agent through the command line or MCP: applied at once, so the user can
-    /// see who changed it and go back.
     ChangedByAgent {
-        /// The agent's name from its `agent:<name>` actor, such as `claude-code`. Self-declared
-        /// by the agent: display text, shown through [`agent_display_name`].
         agent: String,
     },
     /// Saved by an agent as an attempt (`save` with `publish: false`): a version that is not the
@@ -128,15 +105,11 @@ pub enum RevisionOrigin {
     /// is published; storage reads a published attempt as [`Self::ChangedByAgent`], so history
     /// says "Changed by" for what went live and "Tried by" only for what did not.
     TriedByAgent {
-        /// The agent's name from its `agent:<name>` actor; display text, as for
-        /// [`Self::ChangedByAgent`].
         agent: String,
     },
 }
 
 impl RevisionOrigin {
-    /// How a revision with this origin reads once it is the published version: an agent's
-    /// attempt reads as its change, every other origin as itself.
     #[must_use]
     pub fn published(self) -> Self {
         match self {
@@ -183,17 +156,14 @@ pub fn agent_display_name(agent: &str) -> String {
 /// Every variant leaves the Resource head untouched.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RestoreRevisionError {
-    /// The Resource head moved after the caller observed it.
     #[error("Resource {resource_id} head is {actual}, not the expected {expected}")]
     StaleHead {
         resource_id: ResourceId,
         expected: RevisionId,
         actual: RevisionId,
     },
-    /// The requested revision does not exist.
     #[error("revision {revision_id} was not found")]
     RevisionNotFound { revision_id: RevisionId },
-    /// The requested revision belongs to another Resource.
     #[error("revision {revision_id} does not belong to Resource {resource_id}")]
     WrongResource {
         resource_id: ResourceId,
@@ -205,10 +175,8 @@ pub enum RestoreRevisionError {
     /// An unsaved draft exists; it must be saved or discarded first.
     #[error("Resource {resource_id} has an unsaved draft")]
     DraftPending { resource_id: ResourceId },
-    /// The requested revision is already the Resource head.
     #[error("revision {revision_id} is already the current version")]
     AlreadyCurrent { revision_id: RevisionId },
-    /// The requested revision has a different Resource kind than the current head.
     #[error("revision {revision_id} has a different Resource kind")]
     KindChanged { revision_id: RevisionId },
 }
@@ -231,18 +199,10 @@ pub struct ResourceRevision {
     /// Whether this revision is an attempt that was never published (display metadata, like
     /// `origin`: outside the identity and outside serialization).
     unpublished: bool,
-    /// Whether this revision is a harness copy saved before syncing (display metadata, like
-    /// `origin` and `unpublished`: outside the identity and outside serialization).
     saved_copy: bool,
 }
 
 impl ResourceRevision {
-    /// Seals new revision content with a freshly computed V1 identity.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the content has no device identity or an invalid parent
-    /// topology.
     pub fn seal(content: RevisionContent) -> Result<Self, ValidationError> {
         let revision_id = RevisionHashV1::from_content(&content)?.revision_id();
         Ok(Self {
@@ -254,12 +214,6 @@ impl ResourceRevision {
         })
     }
 
-    /// Binds stored or remote content to a declared identity after recomputing it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the identity has an unknown shape, the content cannot be
-    /// hashed, or the recomputed identity differs.
     pub fn verify(
         revision_id: RevisionId,
         content: RevisionContent,
@@ -286,20 +240,17 @@ impl ResourceRevision {
         })
     }
 
-    /// Attaches display-only origin metadata; identity and content are unchanged.
     #[must_use]
     pub fn with_origin(mut self, origin: Option<RevisionOrigin>) -> Self {
         self.origin = origin;
         self
     }
 
-    /// Returns where this revision came from, or `None` for revisions recorded before origins.
     #[must_use]
     pub const fn origin(&self) -> Option<&RevisionOrigin> {
         self.origin.as_ref()
     }
 
-    /// Marks whether this revision is an unpublished attempt; identity and content are unchanged.
     #[must_use]
     pub const fn with_unpublished(mut self, unpublished: bool) -> Self {
         self.unpublished = unpublished;
@@ -313,8 +264,6 @@ impl ResourceRevision {
         self.unpublished
     }
 
-    /// Marks whether this revision is a harness copy saved before syncing; identity and content
-    /// are unchanged.
     #[must_use]
     pub const fn with_saved_copy(mut self, saved_copy: bool) -> Self {
         self.saved_copy = saved_copy;
@@ -328,19 +277,16 @@ impl ResourceRevision {
         self.saved_copy
     }
 
-    /// Returns the verified revision identity.
     #[must_use]
     pub const fn revision_id(&self) -> &RevisionId {
         &self.revision_id
     }
 
-    /// Returns the sealed content.
     #[must_use]
     pub const fn content(&self) -> &RevisionContent {
         &self.content
     }
 
-    /// Splits the revision into its identity and content.
     #[must_use]
     pub fn into_parts(self) -> (RevisionId, RevisionContent) {
         (self.revision_id, self.content)
@@ -389,11 +335,6 @@ pub struct RevisionRecord {
 }
 
 impl RevisionRecord {
-    /// Verifies the record's declared identity against its content.
-    ///
-    /// # Errors
-    ///
-    /// Returns the verification error described by [`ResourceRevision::verify`].
     pub fn verify(self) -> Result<ResourceRevision, ValidationError> {
         ResourceRevision::verify(self.revision_id, self.content)
     }
@@ -504,12 +445,6 @@ impl RevisionHashV1 {
     /// Schema tag embedded in every V1 identity document.
     pub const SCHEMA: &'static str = "kitling.revision.v1";
 
-    /// Builds the V1 identity input from revision content.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the content has no device identity or an invalid parent
-    /// topology.
     pub fn from_content(content: &RevisionContent) -> Result<Self, ValidationError> {
         let device_id = require_device_id(content)?;
         content.parents.validate_for_revision(content.tombstone)?;
@@ -561,13 +496,11 @@ impl RevisionHashV1 {
         Ok(Self { document })
     }
 
-    /// Returns the exact canonical bytes that are hashed.
     #[must_use]
     pub fn canonical_json(&self) -> String {
         self.document.encode()
     }
 
-    /// Returns the `sha256:`-prefixed identity of the canonical encoding.
     #[must_use]
     pub fn revision_id(&self) -> RevisionId {
         RevisionId::from_trusted(format!(

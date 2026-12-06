@@ -2,19 +2,16 @@
 
 use sha2::{Digest as _, Sha256};
 
-/// Returns the lowercase hex SHA-256 of `bytes`.
 #[must_use]
 pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
     finalize_hex(Sha256::new_with_prefix(bytes))
 }
 
-/// Finishes an incremental SHA-256 as lowercase hex.
 #[must_use]
 pub fn finalize_hex(hasher: Sha256) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-/// Lowercase hex of `bytes`.
 #[must_use]
 pub fn encode_hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -24,8 +21,6 @@ pub fn encode_hex(bytes: &[u8]) -> String {
     })
 }
 
-/// The bytes of lowercase or uppercase hex, or `None` when it holds anything else (a sign, a
-/// space, or an odd length).
 #[must_use]
 pub fn decode_hex(value: &str) -> Option<Vec<u8>> {
     if !value.len().is_multiple_of(2) || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {

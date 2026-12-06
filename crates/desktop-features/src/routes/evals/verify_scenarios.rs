@@ -21,34 +21,27 @@ fn native(role: gpui::Role, name: &str) -> Query {
     Query::role(RoleName::Native(role)).named(name)
 }
 
-/// A model in an open model picker's list.
 fn option(name: &str) -> Query {
     Query::role(RoleName::Option).named(name)
 }
 
-/// An effort in an open model picker's effort row.
 fn effort(name: &str) -> Query {
     Query::role(RoleName::Radio).named(name)
 }
 
-/// A skill row in the Add eval picker, named by the skill.
 fn skill(name: &str) -> Query {
     native(gpui::Role::ListBoxOption, name)
 }
 
-/// The fixture's Evals page with Test Plan's sheet open from the header's Add eval, drafted
-/// with the sandbox's cases (five, five and three).
 fn test_plan_sheet(id: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Evals, id, fixture())?
         .act(Act::Click(button("Add eval")))
         .act(Act::Click(skill("Test Plan"))))
 }
 
-/// The sheet's drafting scenarios: the drafted cases in one list, drafting, a failed draft,
-/// writing your own, and a task without its Passes when.
 fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
-        // Review (E4): one list whose sections are named by their grader, no tabs; the tasks
+        // Review: one list whose sections are named by their grader, no tabs; the tasks
         // (Passes when, Files) sit further down the list; the footer offers Save and Save and
         // run quick check.
         test_plan_sheet("sheet-review")?
@@ -74,7 +67,7 @@ fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             )))
             .expect(Expectation::Present(button("Save 13 cases")))
             .expect(Expectation::Present(button("Save and run quick check"))),
-        // Drafting (E3), 24 s in: the elapsed time (shown; the line keeps its steady name so a
+        // Drafting, 24 s in: the elapsed time (shown; the line keeps its steady name so a
         // screen reader announces it once), how long it usually takes on the drafting model,
         // Write your own cases, Cancel, and no Save.
         test_plan_sheet("sheet-drafting")?
@@ -140,8 +133,6 @@ fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// The sheet once its eval is saved: the cases it opens with, what the next run takes, and the
-/// eval's own harnesses and models.
 fn saved_sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // Saved, the skill has cases: Edit eval opens them as they are, with nothing to save yet.
@@ -212,8 +203,6 @@ fn saved_sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// API Design (v2, its cases on Claude Code 2.1.330 and haiku, stopped at 7 of 13) with its
-/// Run popover open.
 fn run_popover(id: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Evals, id, fixture())?
         .act(Act::Click(
@@ -223,8 +212,6 @@ fn run_popover(id: &str) -> Result<Scenario, InvalidScenarioId> {
         .act(Act::Click(button("Run eval"))))
 }
 
-/// The Run popover (E5): its rows and estimate, another model for this run only, and nothing
-/// to run; and the stale result Run again opens it from.
 fn run_popover_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // Run eval opens the popover anchored to it, on standard (the skill has a result).
@@ -291,7 +278,6 @@ fn run_popover_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// The Evals route's scenarios.
 #[expect(clippy::too_many_lines, reason = "one flat list of scenarios")]
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
@@ -354,7 +340,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Label))
                     .named("v1 · Claude Code (Haiku 5.5) · Took 3 min · 166k tokens"),
             )),
-        // A quick check's result (E9): labelled as one, its counts with no score tile, the note
+        // A quick check's result: labelled as one, its counts with no score tile, the note
         // that it can change, Run standard with its cost, and what it took. Its row sits in
         // Quick checks.
         Scenario::new(ScenarioRoute::Evals, "finished-quick", Seed::EvalsQuickCheck)?
@@ -406,7 +392,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))
             .expect(Expectation::Present(button("Go back to v2")))
             .expect(Expectation::Present(button("Keep v3"))),
-        // An update whose before-update check couldn't finish (E12): it waits for the person,
+        // An update whose before-update check couldn't finish: it waits for the person,
         // says how many trials timed out and why that holds it, with Run check again and Use
         // the update anyway.
         Scenario::new(
@@ -440,7 +426,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(button("Run check again")))
         .expect(Expectation::Present(button("Use the update anyway"))),
         // An update whose before-update check moved a case down without a certain answer
-        // (E12): it waits for the person, with See cases and Use the update anyway.
+        //: it waits for the person, with See cases and Use the update anyway.
         Scenario::new(
             ScenarioRoute::Evals,
             "update-too-close",
@@ -456,14 +442,13 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(button("See cases")))
         .expect(Expectation::Present(button("Use the update anyway"))),
         // Kitling's own run after a save says which version it checks and how long is left
-        // (E11).
         Scenario::new(ScenarioRoute::Evals, "check-running", Seed::EvalsCheckRunning)?
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
                     .named("Commit Message, Checking v1 · 4 min left"),
             )),
         // Automatic runs live in Edit eval, not on the page. Turning one on asks once what each
-        // run does and costs (E11). API Design's version has cases, so the ask says what each
+        // run does and costs. API Design's version has cases, so the ask says what each
         // run takes.
         Scenario::new(ScenarioRoute::Evals, "automatic-run-on", fixture())?
             .act(Act::Click(
@@ -686,7 +671,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::name(
             "Evals, a run is going, about 4 minutes left",
         ))),
-        // A run paused on Claude Code's usage limit (E7): where it stopped and why, when it
+        // A run paused on Claude Code's usage limit: where it stopped and why, when it
         // resumes, its counts so far, and Stop run; its row says it waits.
         Scenario::new(ScenarioRoute::Evals, "paused", Seed::EvalsPaused)?
             .act(Act::Click(
@@ -752,8 +737,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     .collect())
 }
 
-/// Set up evals (E1): the form before evals are set up, its model picker, a missing model, and
-/// no AI harness that can run evals.
 fn setup_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let claude_code = || Query::role(RoleName::Checkbox).named("Claude Code");
     Ok(vec![
@@ -814,7 +797,7 @@ fn setup_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Seed::EvalsNoHarness,
         )?
         .expect(Expectation::Present(Query::name(
-            "No AI harness that can run evals is installed. Evals run in Claude Code or Codex.",
+            crate::routes::evals::eval_setup::no_harness(),
         )))
         .expect(Expectation::Present(button("Check again"))),
     ])

@@ -29,7 +29,6 @@ const HEADER_PREFIX: &str = "--- ";
 const DIGEST_HEX_LEN: usize = 24;
 const CONTEXT_LINES: usize = 2;
 
-/// One `--- <id>` case of the dump.
 struct Case<'a> {
     id: &'a str,
     text: String,
@@ -69,9 +68,6 @@ fn digest(text: &str) -> String {
     hex
 }
 
-/// Representative group of a rendering case id `<label>/<policy>[/<config>]/<harness>`: the kind
-/// named by the fixture label prefix plus the harness. Shared-skill cases form one group; static
-/// and environment cases are digest-only.
 fn representative_group(id: &str) -> Option<String> {
     if id.starts_with("static/") || id.starts_with("env-") {
         return None;
@@ -160,7 +156,6 @@ fn matches_expected(expected: &Expected, text: &str) -> bool {
     }
 }
 
-/// Minimal LCS line diff printing changed lines with a little context.
 fn line_diff(expected: &str, actual: &str) -> String {
     let left = expected.lines().collect::<Vec<_>>();
     let right = actual.lines().collect::<Vec<_>>();
@@ -208,7 +203,6 @@ fn line_diff(expected: &str, actual: &str) -> String {
     diff
 }
 
-/// Compares the dump with the golden, or rewrites the golden when `KITLING_UPDATE_GOLDEN` is set.
 pub(super) fn check(path: &str, output: &str) {
     let cases = split_cases(output);
     let existing = fs::read_to_string(path).unwrap_or_default();

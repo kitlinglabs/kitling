@@ -43,14 +43,11 @@ pub(crate) fn inspect_install_journal(
         })
 }
 
-/// What recovery positively observed of one interrupted operation, whatever its kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Observed {
     /// The operation's durable result is visible.
     Done,
-    /// Nothing the operation would change has changed since it was reviewed.
     Untouched,
-    /// Anything else: partial, changed since review, unreadable, or a journal awaiting a choice.
     Unclear,
 }
 
@@ -102,7 +99,6 @@ impl RemovalKind {
 #[serde(rename_all = "camelCase")]
 struct RemovalEvidence {
     mutation: RemovalKind,
-    /// The evidence format, [`REMOVAL_EVIDENCE_VERSION`].
     version: u8,
     resource_id: String,
     expected_bundle_digest: String,
@@ -130,8 +126,6 @@ enum RemovalState {
     Clean,
     Missing,
     Modified,
-    /// A changed copy the person confirmed deleting: it goes to the Trash, so once it is gone it
-    /// counts as removed.
     ConfirmedChanged,
     Blocked,
 }
@@ -228,9 +222,6 @@ pub(super) fn removal_ledger_details(
     encode_removal_evidence(&evidence).map(Some)
 }
 
-/// The ledger kind and details of one Resource's deletion, as a
-/// [`engine::mutations::LibraryMutation::DeleteResource`] records it: a deletion run records
-/// each of its Resources the same way, so recovery reads each as one deletion.
 pub(super) fn deletion_ledger_details(
     plan: &engine::insights::deletion::ResourceDeletionPlan,
 ) -> Result<(&'static str, String), SqliteLibraryBackendError> {
@@ -368,9 +359,6 @@ pub(super) fn removal_inspection(
     Ok(inspection)
 }
 
-/// Positive evidence that the removal's metadata publication committed. Both removals publish
-/// only after every reviewed native artifact (and alias) was removed or moved to the Trash, so
-/// the publication proves the whole removal. Caller holds the write session.
 fn removal_committed(
     backend: &super::SqliteLibraryBackend,
     record: &storage::library_store::OperationRecord,

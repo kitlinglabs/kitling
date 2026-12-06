@@ -4,38 +4,26 @@
 use crate::config::Check;
 use crate::scope::{PackageTests, Scope};
 
-/// How much the gates check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateLevel {
-    /// The default: lint and test what the change reaches (see [`crate::scope`]).
     Changed,
-    /// `--full`: the whole workspace, for CI and before merging.
     Full,
 }
 
-/// What runs the tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestRunner {
-    /// `cargo nextest run`: one process per test, parallel across binaries, filtersets.
     Nextest,
-    /// `cargo test` with name filters, when nextest is not installed.
     Cargo,
 }
 
-/// What a step checks, which decides how it runs and what to do when it fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepKind {
     Format,
     Clippy,
-    /// An app-specific [`Check`]; the hint is its own.
-    Check {
-        hint: &'static str,
-    },
-    /// Runs with a throwaway `HOME`; nextest's per-test times are collected.
+    Check { hint: &'static str },
     Test(TestRunner),
 }
 
-/// One gate step: `cargo <args>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub name: String,
@@ -52,7 +40,6 @@ impl Step {
         }
     }
 
-    /// What to do when it fails.
     #[must_use]
     pub const fn hint(&self) -> &'static str {
         match self.kind {
@@ -63,7 +50,6 @@ impl Step {
         }
     }
 
-    /// The command line, for logs: `cargo clippy --workspace …`.
     #[must_use]
     pub fn command(&self) -> String {
         format!("cargo {}", self.args.join(" "))
@@ -146,9 +132,6 @@ fn clippy(name: &str, scope: &[&str]) -> Step {
     Step::new(name, StepKind::Clippy, &args)
 }
 
-/// The selected tests: one nextest run with a filterset, or `cargo test` runs (one for the
-/// packages tested in full, one per module-filtered package, since name filters apply to every
-/// package in an invocation).
 fn test_steps(
     tests: &std::collections::BTreeMap<String, PackageTests>,
     runner: TestRunner,
@@ -200,8 +183,6 @@ fn test_steps(
     }
 }
 
-/// A nextest filterset narrowing module-scoped packages to their modules, or `None` when every
-/// selected package runs in full.
 fn filterset(tests: &std::collections::BTreeMap<String, PackageTests>) -> Option<String> {
     if tests
         .values()

@@ -1,4 +1,4 @@
-//! Settings › Evals (E13): Set up evals' form in Settings mode ("New evals run on", "Drafting
+//! Settings › Evals: Set up evals' form in Settings mode ("New evals run on", "Drafting
 //! and judging"), then Runs: trials at once per harness and the token budget per run. Every
 //! change saves at once through [`preference_writer::set_eval_setup`]; its words are
 //! [`super::evals_settings`]'s and Set up evals'.
@@ -35,15 +35,12 @@ pub(crate) struct EvalsSettingsView {
     setup: Entity<EvalSetupView>,
     trials_at_once: TrialsAtOnce,
     budget: Option<NonZeroU64>,
-    /// Built on first render, which has the window an input needs, with its subscription.
     budget_field: Option<(Entity<InputState>, Subscription)>,
-    /// Why the typed budget wasn't saved, and what was typed then.
     budget_problem: Option<(&'static str, String)>,
     _setup_changed: Subscription,
 }
 
 impl EvalsSettingsView {
-    /// The page, starting from the saved setup (or Set up evals' defaults before there is one).
     pub(crate) fn new(
         request_handle: Option<LibraryRequestHandle>,
         cx: &mut Context<Self>,
@@ -65,8 +62,6 @@ impl EvalsSettingsView {
         view
     }
 
-    /// Back on the page: it starts again from the saved setup, as a first visit does, with
-    /// the Library's request handle as it is now.
     pub(crate) fn reload_saved(
         &mut self,
         request_handle: Option<LibraryRequestHandle>,
@@ -117,7 +112,6 @@ impl EvalsSettingsView {
         cx.notify();
     }
 
-    /// Trials at once, per harness: chosen from its menu.
     pub(crate) fn set_trials_at_once(
         &mut self,
         trials_at_once: TrialsAtOnce,
@@ -162,7 +156,6 @@ impl EvalsSettingsView {
         self.budget_field = Some((field, subscription));
     }
 
-    /// Saves the typed budget, or says why it can't; a saved one shows as stored ("500k").
     pub(crate) fn save_budget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.budget_field.as_ref().map(|(field, _)| field.clone()) else {
             return;

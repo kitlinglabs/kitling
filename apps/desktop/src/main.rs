@@ -1,4 +1,3 @@
-#![allow(clippy::derive_partial_eq_without_eq)] // Generated GPUI actions cannot derive `Eq`.
 #![allow(clippy::redundant_pub_crate)] // `pub(crate)` documents sibling APIs in this private binary module graph.
 
 // The desktop binary is the DDD composition root. The domain model lives in `crates/domain` and
@@ -59,14 +58,12 @@ use desktop_features::shell::app_menu::install_menus;
 use desktop_features::shell::app_window::open_main_window;
 use desktop_features::shell::menu_bar::MenuBarHost;
 
-/// Why a startup argument could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 enum StartupArgumentError {
     #[error("{0} requires a path")]
     MissingPath(&'static str),
 }
 
-/// Reads the path given to `flag` as `flag <path>` or `flag=<path>`; an empty path is an error.
 fn flag_path(
     args: impl IntoIterator<Item = OsString>,
     flag: &'static str,
@@ -91,7 +88,6 @@ fn flag_path(
     Ok(None)
 }
 
-/// Applies the startup precedence without hiding an invalid explicit argument.
 fn data_root_or_fallback(
     explicit: std::result::Result<Option<PathBuf>, StartupArgumentError>,
     fallback: Option<PathBuf>,
@@ -99,27 +95,20 @@ fn data_root_or_fallback(
     Ok(explicit?.or(fallback))
 }
 
-/// Who started the process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Launch {
-    /// The person opened the app.
     ByPerson,
-    /// The login `LaunchAgent` started it.
     AtLogin,
 }
 
-/// What decides whether the first window opens as the process starts.
 #[derive(Clone, Copy, Debug)]
 struct StartupWindow {
     launch: Launch,
     menu_bar_ready: bool,
-    /// Setup has not reached Done or Set up later, or the Library is new.
     setup_pending: bool,
     diagnostics: bool,
 }
 
-/// A person opening the app gets a window; only a login launch with Setup done stays in the
-/// menu bar. Without a working status item there is no other way in, so the window opens.
 const fn opens_window_at_startup(startup: StartupWindow) -> bool {
     !cfg!(target_os = "macos")
         || !startup.menu_bar_ready
@@ -335,8 +324,6 @@ fn main() {
     });
 }
 
-/// The production adapters behind every application port; `preferences` is the store the
-/// preferences were read from at startup.
 fn production_host(
     preferences: std::sync::Arc<dyn desktop_app::preferences::PreferenceStore>,
 ) -> desktop_app::host::Host {
@@ -364,7 +351,6 @@ fn production_host(
     }
 }
 
-/// Parses a test literal into a validated identifier, panicking on an invalid fixture.
 #[cfg(test)]
 pub(crate) fn test_id<T>(value: impl Into<String>) -> T
 where

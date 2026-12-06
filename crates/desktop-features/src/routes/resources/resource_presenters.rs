@@ -352,8 +352,8 @@ pub(crate) fn installation_facts(
 }
 
 /// One file on disk that holds a copy of the Resource, with every AI harness that reads it. Several
-/// tools share one file when they read each other's folders (Cursor reads `~/.claude`), so the
-/// inspector lists files rather than tool and path pairs.
+/// tools share one file when they read each other's folders (Cursor reads `~/.claude`), so a
+/// copy that needs attention is named once, with every tool that reads it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ResourceLocation {
     /// The installed path, with the home folder shortened to `~`; a skill names its folder.
@@ -369,7 +369,7 @@ pub(crate) struct ResourceLocation {
 }
 
 /// The installation facts regrouped by file, in first-seen order of the display-sorted facts.
-pub(crate) fn resource_locations(facts: &[InstallationFact]) -> Vec<ResourceLocation> {
+fn resource_locations(facts: &[InstallationFact]) -> Vec<ResourceLocation> {
     let mut locations: Vec<ResourceLocation> = Vec::new();
     for fact in facts {
         // A skill source may name its folder or its SKILL.md; both are the one skill.
@@ -395,17 +395,14 @@ pub(crate) fn resource_locations(facts: &[InstallationFact]) -> Vec<ResourceLoca
     locations
 }
 
-/// The disclosure label for the locations list: "1 location" or "5 locations", with the place
-/// when every copy shares one.
-/// How many files need attention that no line already names: an edited copy at a user Target
-/// is named on its taken copy line (`taken_targets`, the Targets those lines name), and the
-/// exception line names the copies its own state describes in its harness. The strip shows the
-/// rest as "N need attention".
-pub(crate) fn unnamed_attention(
+/// The files that need attention and that no line already names, one line each: an edited
+/// copy at a user Target is named on its taken copy line (`taken_targets`, the Targets those
+/// lines name), and the exception line names the copies its own state describes in its harness.
+pub(crate) fn attention_locations(
     facts: &[InstallationFact],
     taken_targets: &[String],
     exception: Option<&DeliveryException>,
-) -> usize {
+) -> Vec<ResourceLocation> {
     let named = |fact: &InstallationFact| {
         let on_taken_line = fact
             .target_id
@@ -413,9 +410,8 @@ pub(crate) fn unnamed_attention(
             .is_some_and(|target_id| taken_targets.iter().any(|taken| taken == target_id));
         on_taken_line || exception.is_some_and(|exception| exception_names(exception, fact))
     };
-    let locations = resource_locations(facts);
-    locations
-        .iter()
+    resource_locations(facts)
+        .into_iter()
         .filter(|location| location.status.is_some())
         .filter(|location| {
             facts
@@ -428,7 +424,45 @@ pub(crate) fn unnamed_attention(
                 })
                 .any(|fact| !named(fact))
         })
-        .count()
+        .collect()
+}
+
+/// The files an AI harness ships and manages itself (Codex's `skills/.system`).
+pub(crate) fn built_in_locations(facts: &[InstallationFact]) -> Vec<ResourceLocation> {
+    resource_locations(facts)
+        .into_iter()
+        .filter(|location| location.built_in)
+        .collect()
+}
+
+/// The tools that read `location`, as one name list: "Claude Code, Cursor".
+fn location_tools(location: &ResourceLocation) -> String {
+    location
+        .harnesses
+        .iter()
+        .map(|harness| runtime::harness_catalog::display_name(*harness))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// "Codex: Missing", or "Codex · kitling: Missing" for a Project's copy: a file that needs
+/// attention, by the tools that read it.
+pub(crate) fn attention_text(location: &ResourceLocation) -> String {
+    let status = location.status.unwrap_or_default();
+    let tools = location_tools(location);
+    if location.place == "All projects" {
+        format!("{tools}: {status}")
+    } else {
+        format!("{tools} · {}: {status}", location.place)
+    }
+}
+
+/// "Codex ships its own copy; edits there may be replaced": a built-in copy.
+pub(crate) fn built_in_text(location: &ResourceLocation) -> String {
+    format!(
+        "{} ships its own copy; edits there may be replaced",
+        location_tools(location)
+    )
 }
 
 /// Whether the exception line describes `fact`: a copy in its harness in the state it names.
@@ -441,19 +475,6 @@ fn exception_names(exception: &DeliveryException, fact: &InstallationFact) -> bo
         installation_status_label(InstallationStatus::Blocked),
     ];
     fact.harness == *harness && fact.status.is_some_and(|status| statuses.contains(&status))
-}
-
-pub(crate) fn resource_locations_label(locations: &[ResourceLocation]) -> String {
-    let count = match locations.len() {
-        1 => "1 location".to_owned(),
-        count => format!("{count} locations"),
-    };
-    match locations.split_first() {
-        Some((first, rest)) if rest.iter().all(|location| location.place == first.place) => {
-            format!("{count} · {}", first.place)
-        }
-        _ => count,
-    }
 }
 
 pub(crate) const fn installation_status_label(status: InstallationStatus) -> &'static str {

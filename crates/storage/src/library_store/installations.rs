@@ -52,7 +52,6 @@ macro_rules! upsert_installation_sql {
     };
 }
 
-/// The receipt fields no query reads, stored as `installations.extra_json`.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReceiptExtra {
@@ -67,12 +66,6 @@ struct ReceiptExtra {
 }
 
 impl LibraryStore {
-    /// The installation receipts recorded for one Resource, at most one per Target, ordered by
-    /// Target id.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the receipt rows cannot be read or decoded.
     pub fn installations_for_resource(
         &self,
         resource_id: &str,
@@ -90,7 +83,6 @@ impl LibraryStore {
     }
 }
 
-/// Every stored receipt, ordered by Resource and Target.
 pub(super) fn read_installations(
     connection: &Connection,
 ) -> Result<Vec<InstallationReceipt>, LibraryError> {
@@ -106,7 +98,6 @@ pub(super) fn read_installations(
         .map_err(|source| sqlite_error("read installation receipts", source))
 }
 
-/// Whether a receipt is stored for `resource_id` in `target_id`.
 pub(super) fn installation_exists(
     connection: &Connection,
     resource_id: &str,
@@ -136,11 +127,6 @@ pub(super) fn record_installation(
     )
 }
 
-/// Writes `receipts` by id and deletes every stored receipt not among them.
-///
-/// Stale receipts are deleted first, so a receipt that replaces another for the same Resource
-/// and Target under a new id does not collide with it. Two receipts in `receipts` for one
-/// Resource and Target are refused by the table's key.
 pub(super) fn replace_installations(
     transaction: &Transaction<'_>,
     receipts: &[InstallationReceipt],

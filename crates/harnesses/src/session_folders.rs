@@ -28,36 +28,24 @@ use crate::activity::rollout_files::{open_rollout_file, root_identity};
 use crate::inventory::{HarnessEnvironment, supported_harnesses};
 use crate::spec::spec;
 
-/// How far back sessions count by default: a repository last used a month ago is still one the
-/// user works in.
 pub const DEFAULT_SESSION_WINDOW: Duration = Duration::from_hours(30 * 24);
 
-/// One folder an agent ran a session in.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecentSessionFolder {
-    /// The session's working folder, as the agent recorded it.
     pub path: PathBuf,
-    /// When the newest session read there was last written.
     pub last_used: SystemTime,
-    /// The agent whose history named it.
     pub harness: HarnessId,
 }
 
-/// Bounds for one read of the session history.
 #[allow(
     clippy::struct_field_names,
     reason = "`max_*` names match the activity scan's limit vocabulary"
 )]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionFolderLimits {
-    /// Most session files opened, across every agent.
     pub max_files: usize,
-    /// Most bytes read from the start of one file. A session's folder is recorded in its first
-    /// records (Claude Code's at about 4 KiB, Codex's in its first line).
     pub max_bytes_per_file: u64,
-    /// Most bytes read across every file.
     pub max_total_bytes: u64,
-    /// Most directory entries examined per agent while finding session files.
     pub max_directory_entries: usize,
 }
 
@@ -72,7 +60,6 @@ impl Default for SessionFolderLimits {
     }
 }
 
-/// What is left of a read's file and byte budget.
 struct ReadBudget {
     files: usize,
     bytes: u64,
@@ -100,7 +87,6 @@ impl ReadBudget {
     }
 }
 
-/// The folders agents ran sessions in since `since`, newest first, each once.
 #[must_use]
 pub fn recent_session_folders(
     environment: &HarnessEnvironment,
@@ -177,8 +163,6 @@ fn with_modified(files: Vec<PathBuf>) -> Vec<(PathBuf, SystemTime)> {
         .collect()
 }
 
-/// The newest session transcript of each Claude Code project folder (subagent transcripts
-/// repeat their session's folder), newest first: one read per folder is enough to learn it.
 fn newest_per_folder(root: &Path, files: Vec<PathBuf>) -> Vec<(PathBuf, SystemTime)> {
     let mut newest = BTreeMap::<PathBuf, (PathBuf, SystemTime)>::new();
     for (path, modified) in with_modified(files) {
@@ -195,7 +179,6 @@ fn newest_per_folder(root: &Path, files: Vec<PathBuf>) -> Vec<(PathBuf, SystemTi
     sessions
 }
 
-/// `folders` newest first, each path once at its newest use.
 fn newest_first_once(mut folders: Vec<RecentSessionFolder>) -> Vec<RecentSessionFolder> {
     folders.sort_by_key(|folder| std::cmp::Reverse(folder.last_used));
     let mut seen = std::collections::BTreeSet::new();
@@ -203,11 +186,6 @@ fn newest_first_once(mut folders: Vec<RecentSessionFolder>) -> Vec<RecentSession
     folders
 }
 
-/// The first absolute `"cwd"` value in a session file's first bytes.
-///
-/// Codex's first record carries the session's instructions and runs to tens of KiB, so a
-/// bounded prefix can cut it short: the key is found in the raw bytes and only its value is
-/// parsed. Inside a JSON string a quote is escaped (`\"cwd\"`), so a raw `"cwd"` is always a key.
 fn session_cwd(prefix: &[u8]) -> Option<PathBuf> {
     const KEY: &[u8] = b"\"cwd\"";
     let mut rest = prefix;
@@ -237,7 +215,6 @@ mod tests {
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
-    /// A Claude Code session in `projects/<folder>/<session>.jsonl` whose records name `cwd`.
     fn claude_session(home: &Path, folder: &str, session: &str, cwd: &Path) -> TestResult {
         let directory = home.join(".claude/projects").join(folder);
         fs::create_dir_all(&directory)?;
@@ -253,8 +230,6 @@ mod tests {
         Ok(())
     }
 
-    /// A Codex rollout whose first line is a `session_meta` naming `cwd`, after `padding` bytes
-    /// of instructions, as Codex's first record carries them.
     fn codex_rollout(home: &Path, name: &str, cwd: &Path, padding: usize) -> TestResult {
         let directory = codex_day(home);
         fs::create_dir_all(&directory)?;
@@ -273,8 +248,6 @@ mod tests {
         Ok(())
     }
 
-    /// Today's Codex sessions folder: Codex dates its folders, and older days fall outside the
-    /// window.
     fn codex_day(home: &Path) -> PathBuf {
         home.join(".codex/sessions")
             .join(chrono::Utc::now().format("%Y/%m/%d").to_string())
@@ -355,8 +328,6 @@ mod tests {
         Ok(())
     }
 
-    /// A `cwd` past the per-file limit is not read, and a malformed or folderless file is
-    /// skipped without stopping the others.
     #[test]
     fn unreadable_and_oversized_files_are_skipped() -> TestResult {
         let home = tempfile::tempdir()?;
@@ -388,7 +359,6 @@ mod tests {
         Ok(())
     }
 
-    /// The file budget stops the read: with room for one file, only the newest is opened.
     #[test]
     fn the_file_budget_bounds_the_read() -> TestResult {
         let home = tempfile::tempdir()?;

@@ -43,10 +43,8 @@ use gpui_component::{
 };
 use runtime::harness_catalog::harnesses as supported_harnesses;
 
-/// The selection bar keeps the toolbar's height, so the list does not jump when it replaces it.
 const SELECTION_BAR_HEIGHT: f32 = 45.;
 
-/// The two filter properties a query chip can express.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceFilterProperty {
     Resource,
@@ -131,14 +129,12 @@ pub(super) fn harness_filter_label(
     )
 }
 
-/// The Library views in switcher order.
 const RESOURCE_LAYOUTS: [LibraryCollectionView; 3] = [
     LibraryCollectionView::List,
     LibraryCollectionView::CompactList,
     LibraryCollectionView::Grid,
 ];
 
-/// An icon-only layout tab: its accessible name is also its tooltip.
 fn resource_layout_tab(label: &'static str, icon: Icon) -> Tab {
     Tab::new()
         .icon(icon)
@@ -227,7 +223,6 @@ fn resource_kind_menu(
     })
 }
 
-/// Filters › Tag: each tag with how many carry it, then Untagged.
 fn resource_tag_menu(
     menu: PopupMenu,
     tags: &[engine::read_models::TagSummary],
@@ -348,16 +343,17 @@ fn resource_property_menu(
 }
 
 impl ResourceCollectionView {
-    /// Filters, which adds a Resource or Harness filter; `disabled` while there is nothing
-    /// to filter.
     fn render_add_resource_filter(&self, disabled: bool, cx: &Context<Self>) -> gpui::AnyElement {
         let emit = CollectionEmitter::new(cx);
-        let route = self.library_route.clone();
+        let route = self.library_route.downgrade();
         resource_filter_button("add-resource-filter", "Filters", cx)
             .icon(IconName::Plus)
             .disabled(disabled)
             .tooltip("Add a Resource, Harness, Tag or Off filter")
             .dropdown_menu(move |menu, window, cx| {
+                let Some(route) = route.upgrade() else {
+                    return menu;
+                };
                 resource_property_menu(menu, None, &route, &emit, window, cx)
             })
             .into_any_element()
@@ -371,11 +367,14 @@ impl ResourceCollectionView {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let emit = CollectionEmitter::new(cx);
-        let route = self.library_route.clone();
+        let route = self.library_route.downgrade();
         resource_filter_button(id, property.label(), cx)
             .icon(icon)
             .accessibility_label(format!("Change {} filter property", property.label()))
             .dropdown_menu(move |menu, window, cx| {
+                let Some(route) = route.upgrade() else {
+                    return menu;
+                };
                 resource_property_menu(menu, Some(property), &route, &emit, window, cx)
             })
             .into_any_element()
@@ -446,7 +445,6 @@ impl ResourceCollectionView {
         .into_any_element()
     }
 
-    /// The Tag filter's chip, "Tag is review" or "Untagged", and a remove button.
     fn render_tag_filter(filter: &ResourceTagFilter, cx: &Context<Self>) -> gpui::AnyElement {
         let emit = CollectionEmitter::new(cx);
         let label = tag_filter_label(filter);
@@ -474,7 +472,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// The Source filter's chip, "Source is rust-skills", and a remove button.
     fn render_source_filter(name: &str, cx: &Context<Self>) -> gpui::AnyElement {
         let emit = CollectionEmitter::new(cx);
         let label = source_filter_label(name);
@@ -507,7 +504,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// The Off filter's chip: its name and a remove button.
     fn render_off_filter(cx: &Context<Self>) -> gpui::AnyElement {
         Self::render_flag_filter(
             "resource-off-filter-chip",
@@ -519,8 +515,6 @@ impl ResourceCollectionView {
         )
     }
 
-    /// A filter that is on or off, with no property or operator: its icon and name, then a
-    /// remove button that sends `remove`.
     fn render_flag_filter(
         id: &'static str,
         label: &'static str,
@@ -559,9 +553,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// The harness filter. "Is", as the sidebar sets it, reads as one short chip, the harness
-    /// and a remove button, whose menu still offers "Not available in"; "is not" keeps the full
-    /// property and operator chip.
     fn render_resource_harness_filter(
         &self,
         harness: HarnessId,
@@ -646,9 +637,6 @@ impl ResourceCollectionView {
         .into_any_element()
     }
 
-    /// The sort control, named in its menu's words. An activity sort names its period
-    /// ("Recently used · 30 days"), chosen in the same menu below the sorts; any other sort
-    /// has no period. `disabled` while there is nothing to sort.
     fn render_resource_sort_filter(
         selected: ResourceSort,
         period: ActivityWindow,
@@ -770,8 +758,6 @@ impl ResourceCollectionView {
         .into_any_element()
     }
 
-    /// List · Compact · Grid, a segmented tab bar: one Tab stop, arrow keys move the selection.
-    /// It shows only while the collection is alone, where every view fits.
     fn render_layout_switcher(
         selected_collection_view: LibraryCollectionView,
         view: WeakEntity<Self>,
@@ -807,10 +793,6 @@ impl ResourceCollectionView {
             })
     }
 
-    /// The toolbar above the collection. While the Library holds nothing (`library_is_empty`,
-    /// not a search or filter that matched nothing), Filters and Sort have nothing to act on and
-    /// are disabled, and the view switcher, at the row's end, is left out; search and New
-    /// resource stay.
     pub(super) fn render_resource_results_header(
         &self,
         presentation: ResourceListPresentation,
@@ -902,7 +884,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// The active filters' chips, then Filters, which adds one. Every kind needs no chip.
     fn render_filter_chips(
         &self,
         library_is_empty: bool,
@@ -943,9 +924,6 @@ impl ResourceCollectionView {
             .child(self.render_add_resource_filter(library_is_empty, cx))
     }
 
-    /// Select, which starts choosing several Resources. Where the collection is not alone
-    /// (compact, or beside the details) it is an icon, as search is beside the details, so the
-    /// toolbar stays one row; its accessible name is "Select" either way.
     fn render_select_button(
         presentation: ResourceListPresentation,
         cx: &Context<Self>,
@@ -964,8 +942,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// The bar that replaces the toolbar while several Resources are selected: the count and
-    /// Select all on the left, Turn off, Delete and Done on the right.
     pub(super) fn render_selection_bar(
         &self,
         many: &ManySelection,
@@ -1068,7 +1044,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// The collapsed filter field: an icon that opens the field with focus in it.
     fn render_search_toggle(search: &Entity<InputState>, cx: &Context<Self>) -> gpui::AnyElement {
         let view = cx.weak_entity();
         let search = search.clone();
@@ -1089,7 +1064,6 @@ impl ResourceCollectionView {
     }
 }
 
-/// Sorted by use while nothing on the page was used in the period, the list is in name order.
 fn nothing_used(route: &LibraryRoute, sort: ResourceSort) -> bool {
     resource_sort_uses_activity(sort)
         && crate::routes::library::library_route::project_library_route_resources(route)
@@ -1103,7 +1077,6 @@ fn nothing_used(route: &LibraryRoute, sort: ResourceSort) -> bool {
             })
 }
 
-/// The activity period as the sort control names it.
 const fn activity_period_short_label(period: ActivityWindow) -> &'static str {
     match period {
         ActivityWindow::Days7 => "7 days",
@@ -1113,8 +1086,6 @@ const fn activity_period_short_label(period: ActivityWindow) -> &'static str {
     }
 }
 
-/// The Library filter field. It narrows only the Resource list, so it sits in the list's own
-/// header; the title bar keeps the Library-wide search palette.
 fn library_search_field(search: &Entity<InputState>, cx: &App) -> gpui::AnyElement {
     search_field("resource-search-control", search, "Search resources", cx)
         // Grows into the row's free width, so a wrapped row starts flush with the result count

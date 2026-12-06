@@ -1,0 +1,164 @@
+{
+  "regenerate": "KITLING_UPDATE_GOLDEN=1 cargo test -p desktop-features harness_manifest",
+  "harnesses": [
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "installUrl": "https://code.claude.com/docs/en/quickstart",
+      "kinds": [
+        "skill",
+        "agent",
+        "command",
+        "instruction"
+      ],
+      "skillsOnly": false,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/claude-code.svg",
+        "monochrome": false
+      }
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "installUrl": "https://developers.openai.com/codex/cli",
+      "kinds": [
+        "skill",
+        "agent",
+        "command",
+        "instruction"
+      ],
+      "skillsOnly": false,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/codex-dark.svg",
+        "monochrome": true
+      }
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "installUrl": "https://cursor.com/download",
+      "kinds": [
+        "skill",
+        "agent",
+        "command",
+        "instruction"
+      ],
+      "skillsOnly": false,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/cursor-dark.svg",
+        "monochrome": true
+      }
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "installUrl": "https://opencode.ai/docs",
+      "kinds": [
+        "skill",
+        "agent",
+        "command",
+        "instruction"
+      ],
+      "skillsOnly": false,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/opencode.svg",
+        "monochrome": true
+      }
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "installUrl": "https://github.com/deepseek-ai/deepseek-harness",
+      "kinds": [
+        "skill",
+        "command",
+        "instruction"
+      ],
+      "skillsOnly": false,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/deepseek.svg",
+        "monochrome": false
+      }
+    },
+    {
+      "id": "pi",
+      "name": "Pi",
+      "installUrl": "https://pi.dev/docs/latest/quickstart",
+      "kinds": [
+        "skill",
+        "command",
+        "instruction"
+      ],
+      "skillsOnly": false,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/pi.svg",
+        "monochrome": true
+      }
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "installUrl": "https://geminicli.com/docs/get-started/installation/",
+      "kinds": [
+        "skill"
+      ],
+      "skillsOnly": true,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/gemini.svg",
+        "monochrome": false
+      }
+    },
+    {
+      "id": "copilot",
+      "name": "GitHub Copilot",
+      "installUrl": "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+      "kinds": [
+        "skill"
+      ],
+      "skillsOnly": true,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/copilot.svg",
+        "monochrome": true
+      }
+    },
+    {
+      "id": "cline",
+      "name": "Cline",
+      "installUrl": "https://docs.cline.bot/getting-started/installing-cline",
+      "kinds": [
+        "skill"
+      ],
+      "skillsOnly": true,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/cline.svg",
+        "monochrome": true
+      }
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro",
+      "installUrl": "https://kiro.dev/downloads/",
+      "kinds": [
+        "skill"
+      ],
+      "skillsOnly": true,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/kiro.svg",
+        "monochrome": true
+      }
+    },
+    {
+      "id": "amp",
+      "name": "Amp",
+      "installUrl": "https://ampcode.com/docs",
+      "kinds": [
+        "skill"
+      ],
+      "skillsOnly": true,
+      "mark": {
+        "path": "apps/desktop/assets/harnesses/amp.svg",
+        "monochrome": true
+      }
+    }
+  ]
+}

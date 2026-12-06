@@ -11,14 +11,10 @@ use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::settings::help_presenters::{QUIT_UNEXPECTEDLY, REPORT_PROBLEM};
 use crate::routes::settings::report_problem_sheet::{self, ReportTrigger};
 
-/// Keys the unexpected-quit toast, so a window shows one and every window can remove it.
 pub(crate) struct UnexpectedQuitToast;
 
-/// Keys the delivery error toast: a newer error replaces the one showing.
 struct DeliveryErrorToast;
 
-/// "Kitling quit unexpectedly last time." Reporting or dismissing it ends the notice in every
-/// window.
 pub(crate) fn show_unexpected_quit(
     crash: UncleanExit,
     route: &Entity<LibraryRoute>,
@@ -35,7 +31,6 @@ pub(crate) fn show_unexpected_quit(
     window.push_notification(toast, cx);
 }
 
-/// A delivery choice that changed nothing, saying why in `message`.
 pub(crate) fn show_delivery_error(
     message: impl Into<SharedString>,
     route: &Entity<LibraryRoute>,
@@ -47,8 +42,6 @@ pub(crate) fn show_delivery_error(
     window.push_notification(toast, cx);
 }
 
-/// The toast for `trigger`, saying `message`, with Report problem and a dismiss button beside
-/// it. Report problem opens the sheet for the Library `route` shows, then closes the toast.
 fn problem_toast(
     trigger: ReportTrigger,
     message: impl Into<SharedString>,
@@ -57,7 +50,8 @@ fn problem_toast(
     let message = message.into();
     let route = route.downgrade();
     let label = SharedString::from(format!("{REPORT_PROBLEM}: {message}"));
-    // An action keeps it until dismissed.
+    // An action keeps it until dismissed; explicit placement ensures bottom-right even when the
+    // theme's default notification placement has not been configured.
     Notification::warning(message)
         .placement(Anchor::BottomRight)
         .close_button_inline()

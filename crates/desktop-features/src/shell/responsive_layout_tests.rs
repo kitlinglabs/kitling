@@ -32,7 +32,6 @@ fn toggle_sidebar(cx: &mut VisualTestContext) {
     settle_library(cx);
 }
 
-/// Whether the last frame painted an element with `id`.
 fn painted(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) -> bool {
     let id = id.into();
     cx.update(|window, cx| {
@@ -42,7 +41,6 @@ fn painted(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) -> bool {
     })
 }
 
-/// Clicks the centre of the painted element `id`.
 fn click(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) {
     let id = id.into();
     let bounds = cx.update(|window, cx| {
@@ -54,7 +52,6 @@ fn click(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) {
     settle_library(cx);
 }
 
-/// The frame rules the verify runner checks: every control is named and lies in the window.
 fn frame_rule_failures(cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|window, cx| {
         window.refresh();
@@ -67,8 +64,6 @@ fn frame_rule_failures(cx: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
-/// A 720 px window hides the primary sidebar, which would take over a third of it; the toggle
-/// still shows it, and each width keeps the choice made at it.
 #[gpui::test]
 fn a_narrow_window_hides_the_primary_sidebar_until_asked(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
@@ -127,8 +122,6 @@ fn the_library_toolbar_is_one_row_at_720_px(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Grid is a choice whenever the switcher shows: a 720 px window has no details panel open, so
-/// it is neither disabled nor explained by one.
 #[gpui::test]
 fn grid_view_is_available_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
     let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
@@ -151,7 +144,6 @@ fn grid_view_is_available_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
     assert_ne!(grid.disabled(), Some(true), "Grid is not disabled");
 }
 
-/// Tab reaches the Library toolbar in the order it is drawn: Filters, then the search field.
 #[gpui::test]
 fn tab_reaches_filters_before_the_search_field(cx: &mut gpui::TestAppContext) {
     let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
@@ -191,8 +183,6 @@ fn tab_reaches_filters_before_the_search_field(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// A keyboard-focused sidebar item draws the focus ring inside its own bounds, where nothing
-/// clips it.
 #[gpui::test]
 fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppContext) {
     let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
@@ -238,7 +228,6 @@ fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppCon
     );
 }
 
-/// The Harnesses page's plugin-name field and Save, under Advanced, fit a 720 px window.
 #[gpui::test]
 fn the_plugin_name_save_button_fits_a_narrow_window(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
@@ -268,7 +257,6 @@ fn the_plugin_name_save_button_fits_a_narrow_window(cx: &mut gpui::TestAppContex
     );
 }
 
-/// Opens `library` on Prompts at 720 px.
 fn narrow_prompts<'a>(
     cx: &'a mut gpui::TestAppContext,
     library: &TempLibrary,
@@ -311,7 +299,6 @@ fn a_narrow_prompts_window_shows_the_list_or_the_editor(cx: &mut gpui::TestAppCo
     assert!(painted("prompt-list", cx), "Back shows the list");
 }
 
-/// The audit's repro: the first prompt of an empty Library opens in an editor that fits.
 #[gpui::test]
 fn a_narrow_window_fits_a_new_prompt(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
@@ -347,9 +334,6 @@ fn a_narrow_prompt_editor_goes_back_from_the_keyboard(cx: &mut gpui::TestAppCont
     assert!(!painted("back-to-prompts", cx));
 }
 
-/// A new prompt is the list's selected first row while it is written: "New prompt" until it
-/// has a name, then its typed name, marked unsaved. Beside the editor at 1280 px, and in the
-/// list Back shows at 720 px.
 #[gpui::test]
 fn a_new_prompt_is_the_lists_selected_row(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
@@ -385,7 +369,6 @@ fn a_new_prompt_is_the_lists_selected_row(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// A 720 px window shows the Context list or the open Context, with Back to the list.
 #[gpui::test]
 fn a_narrow_contexts_window_shows_the_list_or_the_context(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
@@ -424,9 +407,6 @@ fn a_narrow_contexts_window_shows_the_list_or_the_context(cx: &mut gpui::TestApp
     assert!(painted("context-list", cx), "Back shows the list");
 }
 
-/// Resources, Prompts, Contexts, and Discover put their toolbar in the window's top row: beside
-/// the sidebar's titlebar controls at 1280 px, with no empty band above it, and directly under
-/// the titlebar controls once a 720 px window hides the sidebar.
 #[gpui::test]
 fn collection_toolbars_take_the_top_row(cx: &mut gpui::TestAppContext) {
     use crate::actions::{ShowDiscover, ShowResources};

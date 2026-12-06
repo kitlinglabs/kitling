@@ -12,7 +12,6 @@ use crate::account::{
     CredentialStoreError, HostedIdentity, OAuthTokenKind, OAuthTokens, unix_now,
 };
 
-/// An access token this close to expiring is refreshed before it is used.
 const REFRESH_MARGIN_SECS: u64 = 60;
 
 /// Serializes every refresh and sign-out in this process. A refresh token is spent on first use
@@ -20,7 +19,6 @@ const REFRESH_MARGIN_SECS: u64 = 60;
 /// one, and a sign-out must not race a refresh that would store tokens again.
 static CREDENTIAL_ROTATION: Mutex<()> = Mutex::new(());
 
-/// Non-fatal failures observed after local sign-out committed.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SignOutReport {
     credential_load_error: Option<CredentialStoreError>,
@@ -28,13 +26,11 @@ pub struct SignOutReport {
 }
 
 impl SignOutReport {
-    /// Returns a credential read error that prevented remote token revocation.
     #[must_use]
     pub const fn credential_load_error(&self) -> Option<&CredentialStoreError> {
         self.credential_load_error.as_ref()
     }
 
-    /// Returns a hosted revocation error. Local credential deletion still committed.
     #[must_use]
     pub const fn remote_error(&self) -> Option<&AccountClientError> {
         self.remote_error.as_ref()
@@ -51,7 +47,6 @@ pub struct SignOutError {
 }
 
 impl SignOutError {
-    /// Creates a bounded failure while retaining non-secret diagnostic context.
     #[must_use]
     pub const fn new(
         clear_error: CredentialStoreError,
@@ -65,30 +60,22 @@ impl SignOutError {
         }
     }
 
-    /// Returns the local error that prevented sign-out from committing.
     #[must_use]
     pub const fn clear_error(&self) -> &CredentialStoreError {
         &self.clear
     }
 
-    /// Returns an earlier credential read error, when present.
     #[must_use]
     pub const fn credential_load_error(&self) -> Option<&CredentialStoreError> {
         self.credential_load.as_ref()
     }
 
-    /// Returns a hosted revocation error, when present.
     #[must_use]
     pub const fn remote_error(&self) -> Option<&AccountClientError> {
         self.remote.as_ref()
     }
 }
 
-/// Stores a successful hosted authentication result before exposing it to session state.
-///
-/// # Errors
-///
-/// Returns the credential-store failure without converting it into a hosted protocol error.
 pub fn store_account<C: CredentialStore + ?Sized>(
     account: AuthenticatedAccount,
     credential_store: &C,
@@ -97,10 +84,8 @@ pub fn store_account<C: CredentialStore + ?Sized>(
     Ok(account)
 }
 
-/// Outcome of restoring the hosted session at startup.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RestoredSession {
-    /// A stored credential was accepted.
     Account(AuthenticatedAccount),
     /// The stored credential was rejected by the hosted service. It is retained (never silently
     /// replaced by a new guest identity) so the host can ask the person to sign in again.
@@ -108,15 +93,9 @@ pub enum RestoredSession {
     /// No credential is stored: the person has no account here, or signed out. A launch never
     /// creates a hosted guest, so they stay local until a feature needs an account.
     NoAccount,
-    /// The hosted service could not be used; the local Library remains usable.
     Unavailable,
 }
 
-/// Loads the stored credential, then restores the session it names; see [`restore_credential`].
-///
-/// # Errors
-///
-/// Returns the credential-store error when a credential cannot be loaded, read, or rotated.
 pub fn restore_session<C, S>(
     client: &C,
     credential_store: &S,
@@ -139,11 +118,6 @@ where
 /// silently downgraded. A rotated token that cannot be stored is an error for a signed-in
 /// account; a guest keeps its session for this run without one, since a guest has nothing to
 /// act on.
-///
-/// # Errors
-///
-/// Returns the credential-store error when a signed-in account's rotated credential cannot be
-/// stored.
 pub fn restore_credential<C, S>(
     client: &C,
     credential_store: &S,
@@ -178,10 +152,6 @@ where
 
 /// Reads and decodes the stored credential. On macOS this is a Keychain read, which can wait
 /// on a system dialog for as long as the person leaves it open.
-///
-/// # Errors
-///
-/// Returns the credential-store error when the credential cannot be read or decoded.
 pub fn load_credential<S: CredentialStore + ?Sized>(
     credential_store: &S,
 ) -> Result<Option<Credential>, CredentialStoreError> {
@@ -191,11 +161,8 @@ pub fn load_credential<S: CredentialStore + ?Sized>(
         .transpose()
 }
 
-/// Where a refresh left the restore.
 enum Refreshed {
-    /// Use these tokens; they are already stored.
     Tokens(OAuthTokens),
-    /// The restore ends here.
     Ended(RestoredSession),
 }
 
@@ -286,10 +253,6 @@ where
 /// Revocation is best effort: the local credential is cleared whatever the service answers, and
 /// local deletion is the commit point. A hosted failure is therefore returned in the successful
 /// report and must not put the local session back into a signed-in state.
-///
-/// # Errors
-///
-/// Returns [`SignOutError`] only when local credential deletion fails.
 pub fn sign_out<C, S>(client: &C, credential_store: &S) -> Result<SignOutReport, SignOutError>
 where
     C: AccountClient + ?Sized,
@@ -549,7 +512,6 @@ mod tests {
         assert!(restored.is_anonymous);
     }
 
-    /// Wraps a [`FakeClient`] and records what the store held each time `userinfo` was called.
     struct StoreWatchingClient {
         inner: FakeClient,
         store: Arc<FakeCredentials>,

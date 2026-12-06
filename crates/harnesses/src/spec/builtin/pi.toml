@@ -6,6 +6,7 @@ id = "pi"
 name = "Pi"
 install_url = "https://pi.dev/docs/latest/quickstart"
 kinds = ["skill", "command", "instruction"]
+skill_command = "/skill:{slug}"
 
 [roots.config]
 env = "PI_CODING_AGENT_DIR"

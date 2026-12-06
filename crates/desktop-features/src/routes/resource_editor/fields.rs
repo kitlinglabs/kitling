@@ -66,8 +66,6 @@ pub(super) fn tags_tab_navigation(
     )
 }
 
-/// Frames an editor input for the create dialog. Callers turn off the input's own appearance
-/// (and give a flexible multi-line input full height) when `create_dialog` is set.
 pub(super) fn render_editor_input(
     id: &'static str,
     focus_handle: &gpui::FocusHandle,
@@ -278,7 +276,6 @@ pub(super) fn render_create_options(
         .into_any_element()
 }
 
-/// The Preview / Markdown tabs. Version history lives in the inspector, not the sheet.
 #[derive(IntoElement)]
 pub(super) struct EditorSurfaceTabs {
     pub(super) view: Entity<ResourceEditorController>,
@@ -329,7 +326,6 @@ pub(super) const fn draft_status(
     }
 }
 
-/// The sheet's draft and conflict badges.
 #[derive(IntoElement)]
 pub(super) struct EditorStatuses {
     draft: (&'static str, StatusTone),
@@ -366,8 +362,6 @@ impl RenderOnce for EditorStatuses {
     }
 }
 
-/// The form above the content: the status badges and heading in the sheet; the type, name,
-/// description, and tags; and the create options in the create dialog.
 #[derive(IntoElement)]
 pub(super) struct EditorFields {
     pub(super) view: Entity<ResourceEditorController>,
@@ -448,8 +442,6 @@ fn details_heading(cx: &App) -> impl IntoElement {
         )
 }
 
-/// The name, with the command Claude Code calls a new Resource by under it (`invocation`, set
-/// only in the create dialog) unless the name's message takes its place.
 fn name_field(
     editor: &ResourceEditorState,
     create_dialog: bool,
@@ -550,8 +542,6 @@ fn tags_field(
     )
 }
 
-/// A labelled editor field: a `form::field` with element `id`, named by `label`, described by
-/// `helper`, and showing `error` as an alert below the input.
 fn editor_field(
     id: &'static str,
     label: &'static str,

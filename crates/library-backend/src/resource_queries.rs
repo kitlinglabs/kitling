@@ -16,8 +16,6 @@ use harnesses::{
 };
 use storage::library_store::LibraryReadModel;
 
-/// `projects` with the committed files in each available Project's agent folders that differ
-/// from git, read-only, one `git status` per Project.
 fn with_changes_to_commit(
     mut projects: Vec<engine::read_models::ProjectSummary>,
 ) -> Vec<engine::read_models::ProjectSummary> {
@@ -112,7 +110,6 @@ pub(crate) fn compact_read_model(
     }
 }
 
-/// The Targets an install can write to now: the available user and Project Targets.
 fn available_targets(
     projects: &[engine::read_models::ProjectSummary],
     harness_environment: &HarnessEnvironment,

@@ -9,7 +9,6 @@ use gpui_component::{
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
 };
 
-/// The key context of a focused button that claims its activation keys.
 const ACTIVATION_CONTEXT: &str = "ButtonActivation";
 
 /// Binds Enter and Space to `NoAction` in a claiming button's key context.
@@ -24,14 +23,7 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
-/// Lets a Kit `Button` keep Enter and Space when an ancestor binds them.
 pub trait ClaimActivationKeys: Sized {
-    /// Sets whether Enter and Space activate the focused button even when an ancestor key
-    /// context binds those keys (a list that opens its selected row on Enter, say).
-    ///
-    /// By default an ancestor binding wins, so a dialog's Enter can confirm it while one of its
-    /// buttons has focus. Claiming gives the button its own key context ([`init`] binds the
-    /// keys there), which replaces a key context set on the button itself.
     #[must_use]
     fn claim_activation_keys(self, claim: bool) -> Self;
 }
@@ -56,7 +48,6 @@ impl ClaimActivationKeys for Button {
     }
 }
 
-/// The one height for buttons and segmented choices, so controls in a row line up.
 pub const CONTROL_HEIGHT: f32 = 28.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,8 +57,6 @@ pub enum ButtonRole {
     Destructive,
 }
 
-/// Use theme-owned corners and colors, with one compact desktop control height.
-/// Icon-only toolbar buttons use the same square hit area as labeled controls.
 pub fn button(id: impl Into<ElementId>, role: ButtonRole) -> Button {
     let button = compact(id);
     match role {
@@ -126,7 +115,6 @@ pub fn tag_button(id: impl Into<ElementId>) -> Button {
         .px_2()
 }
 
-/// A tag pill's height: one `text_xs` line and its 2 px padding.
 const TAG_HEIGHT: f32 = 20.;
 
 fn compact(id: impl Into<ElementId>) -> Button {
@@ -138,9 +126,7 @@ fn compact(id: impl Into<ElementId>) -> Button {
 
 /// The refresh glyph for `Icon::empty().path(..)`: gpui-component's default names have none.
 pub const REFRESH_ICON_PATH: &str = "ui/refresh-cw.svg";
-/// The download glyph for `Icon::empty().path(..)`, before an install count.
 pub const DOWNLOAD_ICON_PATH: &str = "ui/download.svg";
-/// The GitHub mark for `Icon::empty().path(..)`, on links to a GitHub page.
 pub const GITHUB_ICON_PATH: &str = "ui/github.svg";
 
 /// An icon-only toolbar button whose accessible name and tooltip are the same `label`.
@@ -178,25 +164,32 @@ pub fn binding_keystroke(action: &dyn Action, context: &str, cx: &App) -> Option
     Some(binding.keystrokes().first()?.as_keystroke().clone())
 }
 
-/// The `aria-keyshortcuts` value of [`binding_keystroke`]; `None` when nothing binds the action.
 pub fn keyshortcut(action: &dyn Action, context: &str, cx: &App) -> Option<SharedString> {
     let keystroke = binding_keystroke(action, context, cx)?;
     let modifiers = keystroke.modifiers;
-    let mut parts: Vec<String> = [
+    let mut shortcut = String::with_capacity(24);
+    for (held, name) in [
         (modifiers.platform, "Command"),
         (modifiers.control, "Control"),
         (modifiers.alt, "Alt"),
         (modifiers.shift, "Shift"),
-    ]
-    .into_iter()
-    .filter(|(held, _)| *held)
-    .map(|(_, name)| name.to_owned())
-    .collect();
+    ] {
+        if held {
+            if !shortcut.is_empty() {
+                shortcut.push('+');
+            }
+            shortcut.push_str(name);
+        }
+    }
+    if !shortcut.is_empty() {
+        shortcut.push('+');
+    }
     let mut key = keystroke.key.chars();
-    parts.push(key.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(key).collect()
-    }));
-    Some(parts.join("+").into())
+    if let Some(first) = key.next() {
+        shortcut.extend(first.to_uppercase());
+        shortcut.push_str(key.as_str());
+    }
+    Some(shortcut.into())
 }
 
 #[cfg(test)]

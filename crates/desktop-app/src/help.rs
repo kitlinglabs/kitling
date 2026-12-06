@@ -1,4 +1,4 @@
-//! Help (docs/library-control-plan.md, Phase 7): what a problem report reads from the logs,
+//! Help: what a problem report reads from the logs,
 //! Save logs, the notice after Kitling quit unexpectedly, and when What's new shows.
 //!
 //! The log files and the Downloads folder are reached only through [`HelpFiles`], which the
@@ -9,40 +9,24 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, Global};
 
-/// How many log lines a problem report can include.
 pub const REPORT_LOG_LINES: usize = 200;
 
-/// How many days of logs Save logs keeps.
 pub const SAVED_LOG_DAYS: u32 = 3;
 
-/// The message of the record that starts every session's logs, with its `session_id`
-/// (`apps/desktop/src/infrastructure/logging.rs` writes it).
 pub const SESSION_START_MESSAGE: &str = "Kitling logging initialized";
 
-/// The logs, the Downloads folder, and this Mac's version.
 pub trait HelpFiles: Send + Sync {
-    /// The last `limit` log lines, oldest first, as written; with `session`, only the lines
-    /// that session wrote.
     fn log_lines(&self, session: Option<&str>, limit: usize) -> Vec<String>;
-    /// Saves the logs of the last [`SAVED_LOG_DAYS`] days, each line through [`redact`], as
-    /// `Kitling-logs-<today>.zip` in Downloads, and returns where it went.
-    ///
-    /// # Errors
-    ///
-    /// Why nothing was saved, as a sentence for the person.
     fn save_logs(&self, today: chrono::NaiveDate) -> Result<PathBuf, String>;
     /// This Mac's macOS version, such as "26.1".
     fn system_version(&self) -> Option<String>;
-    /// The person's home folder, which reports and saved logs spell as `~`.
     fn home(&self) -> Option<PathBuf>;
-    /// Shows `path` selected in Finder (Save logs' zip).
     fn show_in_finder(&self, path: &Path);
 }
 
 /// Reads and writes nothing: there are no logs, and Save logs says it can't save here.
 pub struct InertHelpFiles;
 
-/// What [`InertHelpFiles`] answers Save logs with.
 pub const SAVE_LOGS_UNAVAILABLE: &str = "Saving logs isn’t available here.";
 
 impl HelpFiles for InertHelpFiles {
@@ -68,7 +52,6 @@ impl HelpFiles for InertHelpFiles {
 /// A session that didn't quit cleanly: it started and never reached the end of shutdown.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UncleanExit {
-    /// The session's id, as its first log record carries it.
     pub session_id: String,
 }
 
@@ -83,18 +66,15 @@ pub struct CrashNotice(Option<UncleanExit>);
 impl Global for CrashNotice {}
 
 impl CrashNotice {
-    /// Installs `previous` as the session to tell the person about.
     pub fn install(previous: Option<UncleanExit>, cx: &mut App) {
         cx.set_global(Self(previous));
     }
 
-    /// The session the notice is about, while it shows.
     #[must_use]
     pub fn pending(cx: &App) -> Option<UncleanExit> {
         cx.try_global::<Self>().and_then(|notice| notice.0.clone())
     }
 
-    /// Dismissed, or reported: no window shows it again.
     pub fn dismiss(cx: &mut App) {
         if Self::pending(cx).is_some() {
             cx.global_mut::<Self>().0 = None;
@@ -102,16 +82,10 @@ impl CrashNotice {
     }
 }
 
-/// Whether What's new shows as a window opens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WhatsNewAtLaunch {
-    /// The first window since an update to a version with notes: show them, and remember the
-    /// version as seen.
     Show,
-    /// Remember the version as seen without showing anything: a first install, or an update to
-    /// a version with no notes.
     Record,
-    /// This version was seen already.
     Nothing,
 }
 
@@ -127,8 +101,6 @@ pub fn whats_new_at_launch(seen: Option<&str>, current: &str, has_notes: bool) -
     }
 }
 
-/// The lines `session` wrote: from the record that started it to the next session's start.
-/// Empty when its start isn't among `lines`.
 #[must_use]
 pub fn session_lines<'a>(lines: &'a [String], session: &str) -> &'a [String] {
     let starts = |line: &String| line.contains(SESSION_START_MESSAGE);
@@ -160,8 +132,6 @@ pub fn redact(text: &str, home: Option<&Path>) -> String {
     redact_secrets(&text)
 }
 
-/// `text` with every `home` path spelled from `~`. A longer name that only starts like it
-/// (`/Users/sam` in `/Users/samuel`) is left alone.
 fn shorten_home(text: &str, home: &str) -> String {
     let home = home.trim_end_matches('/');
     let mut out = String::with_capacity(text.len());
@@ -180,7 +150,6 @@ fn shorten_home(text: &str, home: &str) -> String {
     out
 }
 
-/// Field names whose values are secrets; a name that ends in one (`access_token`) counts.
 const SECRET_KEYS: [&str; 6] = [
     "authorization",
     "password",
@@ -190,7 +159,6 @@ const SECRET_KEYS: [&str; 6] = [
     "token",
 ];
 
-/// Prefixes of GitHub's tokens.
 const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
 
 fn redact_secrets(text: &str) -> String {
@@ -226,8 +194,6 @@ fn value_end(lower: &str, start: usize) -> usize {
         .map_or(lower.len(), |end| start + end)
 }
 
-/// The byte range of a secret starting at `index` of `lower` (the text in ASCII lowercase,
-/// so its byte offsets are the text's), if one does.
 fn secret_at(lower: &str, index: usize) -> Option<(usize, usize)> {
     let here = &lower[index..];
     let after_word = index == 0
@@ -282,8 +248,6 @@ fn secret_at(lower: &str, index: usize) -> Option<(usize, usize)> {
     (end > position + scheme && &lower[position..end] != "***").then_some((position, end))
 }
 
-/// One log line as a report shows it: a JSON record reads `time LEVEL target: message
-/// key=value …`; anything else as written.
 #[must_use]
 pub fn readable_log_line(raw: &str) -> String {
     let Ok(serde_json::Value::Object(record)) = serde_json::from_str::<serde_json::Value>(raw)
@@ -320,8 +284,6 @@ pub fn readable_log_line(raw: &str) -> String {
     line
 }
 
-/// The newest error or warning among `lines` (JSON records): its message, then its `error`
-/// field when it has one.
 #[must_use]
 pub fn last_problem(lines: &[String]) -> Option<String> {
     lines.iter().rev().find_map(|raw| {
@@ -345,8 +307,6 @@ pub fn last_problem(lines: &[String]) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// Home is spelled `~` only where the path is home itself; every kind of secret is
-    /// replaced, and the text around it is kept.
     #[test]
     fn redaction_shortens_home_and_removes_secrets() {
         let home = Some(Path::new("/Users/sam"));
@@ -388,8 +348,6 @@ mod tests {
         }
     }
 
-    /// A session's lines run from its start record to the next session's start; an unknown
-    /// session has none.
     #[test]
     fn a_sessions_lines_end_where_the_next_session_starts() {
         let start = |id: &str| {
@@ -409,8 +367,6 @@ mod tests {
         assert!(session_lines(&lines, "z").is_empty());
     }
 
-    /// Shown once after an update to a version with notes; a first install, or a version with
-    /// none, is only recorded; the same version again does nothing.
     #[test]
     fn whats_new_shows_once_after_an_update_and_never_on_a_first_install() {
         let cases = [
@@ -428,8 +384,6 @@ mod tests {
         }
     }
 
-    /// A JSON record reads as one line of text; the newest error or warning is the last
-    /// problem, with its error.
     #[test]
     fn log_records_read_as_text_and_the_last_problem_is_found() {
         let warn = r#"{"timestamp":"2026-11-30T10:00:00Z","level":"WARN","fields":{"message":"failed to read a harness folder","error":"permission denied","harness":"codex"},"target":"kitling::harnesses"}"#;

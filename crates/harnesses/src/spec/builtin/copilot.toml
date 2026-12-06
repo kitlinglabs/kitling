@@ -7,6 +7,7 @@ name = "GitHub Copilot"
 install_url = "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli"
 skills_only = true
 kinds = ["skill"]
+skill_command = "/{slug}"
 
 [roots.config]
 default = ["~/.copilot"]

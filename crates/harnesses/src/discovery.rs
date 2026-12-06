@@ -5,7 +5,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     ops::Bound,
     path::{Path, PathBuf},
     sync::Arc,
@@ -41,7 +41,6 @@ use scan::{scan_project_harness, scan_user_harness};
 struct DirtyPaths(BTreeSet<PathBuf>);
 
 impl DirtyPaths {
-    /// Records each hint under its given spelling and, when it resolves, its canonical path.
     fn new(hints: &[PathBuf]) -> Self {
         Self(
             hints
@@ -51,7 +50,6 @@ impl DirtyPaths {
         )
     }
 
-    /// Returns whether a dirty path equals, contains, or lies below `path`.
     fn touches(&self, path: &Path) -> bool {
         // Path ordering is component-wise, so `path`'s descendants sort directly after it.
         path.ancestors().any(|ancestor| self.0.contains(ancestor))
@@ -64,7 +62,7 @@ impl DirtyPaths {
 }
 
 struct DiscoveryReuse<'a> {
-    locations: HashMap<PathBuf, Vec<(&'a DiscoveryCandidate, &'a DiscoveryLocation)>>,
+    locations: BTreeMap<PathBuf, Vec<(&'a DiscoveryCandidate, &'a DiscoveryLocation)>>,
     dirty_paths: DirtyPaths,
     bundles_read: usize,
     bundles_reused: usize,
@@ -73,16 +71,12 @@ struct DiscoveryReuse<'a> {
     surface_entries_inspected: usize,
 }
 
-/// The item diagnostic of a bundle whose last observation stands in for one that couldn't be read.
 const RETAINED_BUNDLE_DIAGNOSTIC: &str =
     "Couldn't read this bundle just now; showing what was last read.";
 
 impl<'a> DiscoveryReuse<'a> {
-    /// Indexes `previous` by location. Locations of a Harness and scope that `previous` could
-    /// not scan are left out: what it reported there is not an observation of the files. Other
-    /// diagnostics (a broken link, a skipped folder) are re-reported by the walk itself.
     fn new(previous: Option<&'a DiscoveryScan>, dirty_paths: &'a [PathBuf]) -> Self {
-        let mut locations: HashMap<PathBuf, Vec<_>> = HashMap::new();
+        let mut locations: BTreeMap<PathBuf, Vec<_>> = BTreeMap::new();
         if let Some(previous) = previous {
             let unavailable = previous
                 .report
@@ -120,7 +114,6 @@ impl<'a> DiscoveryReuse<'a> {
         }
     }
 
-    /// The previous observation at `root` for this origin and format, if there is one.
     fn previous(
         &self,
         root: &Path,
@@ -139,7 +132,6 @@ impl<'a> DiscoveryReuse<'a> {
             })
     }
 
-    /// The previous observation at `root`, when nothing has touched it since and it was clean.
     fn candidate(
         &mut self,
         root: &Path,
@@ -197,7 +189,6 @@ impl<'a> DiscoveryReuse<'a> {
     }
 }
 
-/// `candidate` as observed at `location` alone.
 fn carried_over(
     candidate: &DiscoveryCandidate,
     location: &DiscoveryLocation,
@@ -240,11 +231,6 @@ fn carried_over(
     }
 }
 
-/// Rechecks source hints across all Harnesses, preserving Adapter-owned coalescing.
-/// `None` forces byte verification of all discovered bundles.
-///
-/// # Errors
-/// Returns a harness I/O error when a Harness directory cannot be read.
 pub fn refresh_native_resources(
     environment: &HarnessEnvironment,
     projects: &[Project],
@@ -257,11 +243,6 @@ pub fn refresh_native_resources(
     Ok(scan)
 }
 
-/// Reobserves invalidated bundles while retaining verified read-only observations elsewhere.
-/// `None` bypasses reuse. Callers must use it when watcher continuity or layout identity changes.
-///
-/// # Errors
-/// Returns a harness I/O error when a Harness directory cannot be read.
 pub fn refresh_native_resources_for_harness(
     environment: &HarnessEnvironment,
     projects: &[Project],
@@ -279,10 +260,6 @@ pub fn refresh_native_resources_for_harness(
 ///
 /// Missing harness directories are normal and produce no candidates. Invalid or blocked
 /// candidates remain in the report so the UI can explain why they need review.
-///
-/// # Errors
-///
-/// Returns a harness I/O error when a supported directory cannot be read.
 pub fn discover_native_resources(
     environment: &HarnessEnvironment,
     projects: &[Project],
@@ -299,12 +276,6 @@ pub fn discover_native_resources(
     ))
 }
 
-/// Scans exactly one Harness's roots. Aggregate discovery is the only path that coalesces
-/// candidates across harnesses.
-///
-/// # Errors
-///
-/// Returns a harness I/O error when a Harness directory cannot be read.
 pub fn discover_native_resources_for_harness(
     environment: &HarnessEnvironment,
     projects: &[Project],
@@ -336,10 +307,6 @@ pub fn merge_native_resource_scans(
     finish_scan(candidates, diagnostics, excluded_surfaces)
 }
 
-/// Normalizes and coalesces candidates, then publishes them with their report.
-///
-/// Items are copied into the report once, after coalescing, so the report mirrors the final
-/// candidates.
 fn finish_scan(
     mut candidates: Vec<DiscoveryCandidate>,
     diagnostics: Vec<DiscoveryDiagnostic>,
@@ -362,7 +329,6 @@ fn finish_scan(
     }
 }
 
-/// [`project_discovery_watch_roots_for_harnesses`] over every supported Harness.
 #[cfg(test)]
 pub(crate) fn project_discovery_watch_roots(projects: &[Project]) -> Vec<PathBuf> {
     project_discovery_watch_roots_for_harnesses(projects, supported_harnesses())
@@ -470,6 +436,17 @@ fn discover_with_reuse(
     let mut diagnostics = Vec::new();
     let mut excluded_surfaces = Vec::new();
 
+    let managed = environment.harness_managed_folders();
+    let readable_projects: Vec<(&Project, PathBuf)> = projects
+        .iter()
+        .filter_map(|project| {
+            let root = PathBuf::from(&project.path);
+            // A Project folder that is gone or unreadable (macOS privacy settings) is reported
+            // on the Project's page, not as a discovery failure.
+            (root.is_dir() && std::fs::read_dir(&root).is_ok()).then_some((project, root))
+        })
+        .collect();
+
     for harness in harnesses {
         for root in environment.user_discovery_roots(harness) {
             if let Err(error) = scan_user_harness(
@@ -477,6 +454,7 @@ fn discover_with_reuse(
                 &mut candidates,
                 &mut diagnostics,
                 environment,
+                &managed,
                 harness,
                 &root,
             ) {
@@ -489,22 +467,16 @@ fn discover_with_reuse(
                 );
             }
         }
-        for project in projects {
-            let root = PathBuf::from(&project.path);
-            // A Project folder that is gone, or that Kitling may not list (macOS privacy
-            // settings), is said on the Project's own page, not as a failed check.
-            if !root.is_dir() || std::fs::read_dir(&root).is_err() {
-                continue;
-            }
+        for (project, root) in &readable_projects {
             if let Err(error) = scan_project_harness(
                 reuse,
                 &mut candidates,
                 &mut diagnostics,
                 harness,
-                &root,
+                root,
                 &project.id,
             ) {
-                diagnostics.push(discovery_unavailable(harness, Scope::Project).at(&root));
+                diagnostics.push(discovery_unavailable(harness, Scope::Project).at(root));
                 tracing::warn!(
                     harness = %crate::spec::display_name(harness),
                     project_id = %project.id,
@@ -523,9 +495,6 @@ fn discover_with_reuse(
     finish_scan(candidates, diagnostics, excluded_surfaces)
 }
 
-/// Records whether git tracks each Project location (the team's) or not (the person's own),
-/// asking git once per Project for every location found there. A location is the team's when
-/// either its own path or the folder it leads to is.
 fn classify_project_ownership(candidates: &mut [DiscoveryCandidate], projects: &[Project]) {
     for project in projects {
         let mut locations = candidates

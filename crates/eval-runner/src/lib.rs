@@ -1,4 +1,4 @@
-//! Running harnesses headless for eval trials (docs/evals-plan.md, Runner).
+//! Running harnesses headless for eval trials.
 //!
 //! Each harness is driven by data, its spec's `[headless]` section, and one transport
 //! (`harnesses::trial::TrialTransport`, print mode or ACP) turns its output into one normalized

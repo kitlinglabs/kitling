@@ -13,23 +13,16 @@ use domain::{
     trust::{ApprovalKind, FileApproval, TrustFlag},
 };
 
-/// The line a preview with no flags shows. Never "safe", "verified", or "no issues".
 pub const CLEAN_PREVIEW_NOTE: &str = "No flags. Flags are hints. Read what you install.";
-/// The honesty line every preview's details show.
 pub const FLAGS_ARE_HINTS: &str = "Flags are hints. Read what you install.";
-/// The footer every install sheet shows.
 pub const HARNESSES_CAN_RUN: &str = "Harnesses can read and run these.";
-/// What a preview without a licence says.
 pub const NO_LICENCE: &str = "No licence";
 
-/// Where an install comes from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InstallSource {
-    /// A local folder holding one skill.
     Folder { path: String },
 }
 
-/// One file the install brings.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreviewFile {
     pub path: String,
@@ -38,7 +31,6 @@ pub struct PreviewFile {
     pub digest: String,
 }
 
-/// Why an entry of the source was left out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkippedKind {
     Link,
@@ -46,14 +38,12 @@ pub enum SkippedKind {
     VersionControl,
 }
 
-/// One entry of the source that is not installed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreviewSkipped {
     pub path: String,
     pub kind: SkippedKind,
 }
 
-/// One Target that receives the Resource unless the user deselects it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreviewTarget {
     pub target_id: String,
@@ -64,7 +54,6 @@ pub struct PreviewTarget {
     pub reads_folder_of: Option<HarnessId>,
 }
 
-/// One capability field a file asks for, with its value, for a plain sentence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Permission {
     pub field: String,
@@ -77,18 +66,14 @@ pub struct Permission {
 }
 
 impl Permission {
-    /// Whether the values are tools an agent runs without asking (`allowed-tools`, `tools`),
-    /// which are asked about tool by tool.
     #[must_use]
     pub fn is_tool_field(&self) -> bool {
         matches!(self.field.as_str(), "allowed-tools" | "tools")
     }
 }
 
-/// What a file's permissions ask for.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PermissionsAsk {
-    /// These capability fields.
     Fields(Vec<Permission>),
     /// Its permissions cannot be read; without approval it is not delivered.
     Unreadable,
@@ -100,12 +85,10 @@ pub enum PermissionsAsk {
 pub struct InstallDecision {
     pub path: String,
     pub digest: String,
-    /// The file holds capability fields.
     pub permissions: Option<PermissionsAsk>,
 }
 
 impl InstallDecision {
-    /// The approval answering this file's permissions question, when it has one.
     #[must_use]
     pub fn permissions_approval(&self) -> Option<FileApproval> {
         self.permissions.as_ref().map(|_| FileApproval {
@@ -115,22 +98,18 @@ impl InstallDecision {
         })
     }
 
-    /// Every approval this file's decision asks about.
     #[must_use]
     pub fn approvals(&self) -> Vec<FileApproval> {
         self.permissions_approval().into_iter().collect()
     }
 }
 
-/// The files of one Resource that wait for the user's approval, for review on its page.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApprovalReview {
     pub resource_id: domain::identifiers::ResourceId,
     /// Display name. Untrusted text.
     pub name: String,
-    /// The bundle the decisions were read from.
     pub bundle_digest: BundleDigest,
-    /// One per file with unapproved permissions.
     pub decisions: Vec<InstallDecision>,
 }
 
@@ -142,20 +121,15 @@ pub struct WaitingResource {
     /// Display name. Untrusted text.
     pub name: String,
     pub kind: ResourceKind,
-    /// One per file with a permissions question that is neither allowed nor declined at its
-    /// current digest.
     pub decisions: Vec<InstallDecision>,
 }
 
-/// Every Resource in the Library whose files' permissions wait for the user.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WaitingApprovals {
-    /// One entry per Resource whose files wait, in Resource id order.
     pub resources: Vec<WaitingResource>,
 }
 
 impl WaitingApprovals {
-    /// How many Resources wait.
     #[must_use]
     pub const fn count(&self) -> usize {
         self.resources.len()
@@ -165,9 +139,7 @@ impl WaitingApprovals {
 /// Why a source cannot be previewed for install, when the reason is the source itself.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InstallRefusal {
-    /// The source holds no skill.
     NothingToInstall,
-    /// The source breaks a bundle rule; the message says which.
     Refused(String),
 }
 
@@ -180,11 +152,8 @@ impl std::fmt::Display for InstallRefusal {
     }
 }
 
-/// What the empty state says.
 pub const NOTHING_TO_INSTALL: &str = "Nothing to install here";
 
-/// The typed refusal of an install into a Project that is not trusted on this machine: a
-/// failure's detail holds `project_untrusted:`.
 pub const PROJECT_UNTRUSTED: &str = "project_untrusted";
 
 /// The typed refusal of an install answering a command-line request in another scope.
@@ -200,13 +169,9 @@ pub const REQUEST_SCOPE: &str = "request_scope";
 /// <change>:`; [`copy_changed_detail`] writes it and [`copy_changed_of`] reads it back.
 pub const COPY_CHANGED: &str = "copy_changed";
 
-/// Why a replaced Resource's harness copy could not leave its folder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CopyChange {
-    /// It holds changes made in the harness (or is the person's own link): another try after
-    /// the copy is back in step may succeed.
     Edited,
-    /// It sits where Kitling may not change it, such as a folder the harness manages itself.
     Managed,
 }
 
@@ -219,7 +184,6 @@ impl CopyChange {
     }
 }
 
-/// The detail of a [`COPY_CHANGED`] conflict over `resource_id`'s copy in `harness`.
 #[must_use]
 pub fn copy_changed_detail(
     harness: HarnessId,
@@ -233,8 +197,6 @@ pub fn copy_changed_detail(
     )
 }
 
-/// The harness, Resource id and change a failure's `detail` names, when it is a
-/// [`COPY_CHANGED`] conflict.
 #[must_use]
 pub fn copy_changed_of(
     detail: &str,
@@ -254,19 +216,14 @@ pub fn copy_changed_of(
     ))
 }
 
-/// What installing from a source would do, for review.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstallPreview {
-    /// Where the files come from, for one line of a sheet: the folder path, or an upstream
-    /// source's identity and member folder.
     pub address: String,
-    /// The commit an upstream preview was read at; `None` for a folder.
     pub commit: Option<String>,
     pub kind: ResourceKind,
     pub name: String,
     /// Verbatim from the source: untrusted text, never rendered as Markdown.
     pub description: String,
-    /// A Resource of this kind already has this name.
     pub name_taken: bool,
     /// That Resource, when it may follow a source with its own files kept (its entrypoint sits
     /// where the member's does, an agent or command is in the member's format, and it has no
@@ -283,24 +240,17 @@ pub struct InstallPreview {
     /// delivers them to that harness. A one-click install then takes it over without asking,
     /// since nothing of the person's is lost.
     pub same_files: bool,
-    /// For a taken name, the name Keep both installs under: the first free `<slug>-2`,
-    /// `<slug>-3`, … of its kind, derived as the import derives it. `None` for a free name.
     pub keep_both_slug: Option<String>,
-    /// The digest an install must match.
     pub bundle_digest: BundleDigest,
     pub files: Vec<PreviewFile>,
     pub skipped: Vec<PreviewSkipped>,
     /// Active Targets that would receive the Resource: the Project's when it installs into one,
     /// otherwise user scope. Deselecting all keeps it in the Library.
     pub targets: Vec<PreviewTarget>,
-    /// The Project it installs into, by name (the S2 header); `None` for user scope.
     pub project_name: Option<String>,
-    /// The Project it was previewed for, by id; `None` for user scope. The install submits
-    /// exactly this scope ([`ReviewedInstall::project_id`]).
     pub project_id: Option<String>,
     pub flags: Vec<TrustFlag>,
     pub decisions: Vec<InstallDecision>,
-    /// The licence the source names, or `None` for no licence.
     pub licence: Option<String>,
 }
 
@@ -320,7 +270,6 @@ pub enum NotReplaceable {
 }
 
 impl InstallPreview {
-    /// The Resource Replace may make this member, if any.
     #[must_use]
     pub fn replaceable_id(&self) -> Option<&domain::identifiers::ResourceId> {
         self.replaceable
@@ -328,7 +277,6 @@ impl InstallPreview {
             .and_then(|replaceable| replaceable.as_ref().ok())
     }
 
-    /// The one-line flag summary: the clean note when nothing was flagged.
     #[must_use]
     pub fn flag_summary(&self) -> String {
         match self.flags.len() {
@@ -339,55 +287,34 @@ impl InstallPreview {
     }
 }
 
-/// What the user reviewed and decided, carried by the install.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReviewedInstall {
-    /// The previewed bundle digest; install refuses a source that no longer matches.
     pub bundle_digest: Option<BundleDigest>,
-    /// Decision rows answered Allow.
     pub allowed: Vec<FileApproval>,
     /// Decision rows answered Don't allow.
     pub declined: Vec<FileApproval>,
-    /// Targets the user deselected.
     pub excluded_target_ids: Vec<String>,
-    /// The command-line trust request this install answers; it is consumed with the grant.
     pub request_id: Option<String>,
-    /// The scope the preview was read for ([`InstallPreview::project_id`]); install refuses a
-    /// preview of another scope.
     pub project_id: Option<String>,
 }
 
-/// Why a reviewed install does not match its preview.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum InstallReviewError {
-    /// The source changed since it was reviewed. Nothing is installed.
     #[error("Source changed. Nothing installed.")]
     SourceChanged,
-    /// An answer names a file that is not a decision row, or answers one row twice.
     #[error("an answer does not match the review: {0}")]
     UnknownAnswer(String),
-    /// A new source's member has a name the Library already uses, and no choice was made.
     #[error("{0} already exists: link, rename, or skip it")]
     NameTaken(String),
-    /// A choice that does not fit the member: a link or rename for a name that is free, or a
-    /// choice on an update.
     #[error("the choice for {0} does not fit")]
     UnknownChoice(String),
-    /// Every member was skipped.
     #[error("Nothing to install here")]
     NothingChosen,
-    /// The install names another scope than the one previewed. Nothing is installed.
     #[error("Previewed for another scope. Nothing installed.")]
     ScopeChanged,
 }
 
 impl ReviewedInstall {
-    /// Whether these answers belong to `preview`: the same digest and scope, and each answer
-    /// a decision row of it, answered once. A row left unanswered waits for approval.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first mismatch.
     pub fn check(&self, preview: &InstallPreview) -> Result<(), InstallReviewError> {
         if self.bundle_digest.as_ref() != Some(&preview.bundle_digest) {
             return Err(InstallReviewError::SourceChanged);
@@ -414,8 +341,6 @@ impl ReviewedInstall {
 mod tests {
     use super::*;
 
-    /// A copy-changed conflict's detail names the harness, the Resource and why, read back
-    /// whole through the backend's prefix; any other detail names nothing.
     #[test]
     fn a_copy_changed_detail_reads_back_its_harness_and_resource() {
         let resource_id = domain::identifiers::ResourceId::try_new("resource-1")

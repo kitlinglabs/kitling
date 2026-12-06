@@ -1,5 +1,5 @@
 //! Drives the Install sheet (design spec S2) for a skill folder, and a command-line trust request
-//! (S2c), which reopens it bound to what it asked for: an install, or the permission review of a
+//!, which reopens it bound to what it asked for: an install, or the permission review of a
 //! Resource's waiting files. Reads run off the foreground; the decision is submitted
 //! through the write FIFO as the app, never optimistically. Every other install is one click
 //! (`one_click_install.rs`).
@@ -65,7 +65,6 @@ fn confirm_mutation(confirm: SheetConfirm) -> LibraryMutation {
     }
 }
 
-/// Whether a mutation outcome is an install, Replace yours, or approval the sheet asked for.
 const fn installed(outcome: &MutationOutcome) -> bool {
     matches!(
         outcome,
@@ -73,7 +72,6 @@ const fn installed(outcome: &MutationOutcome) -> bool {
     )
 }
 
-/// Where zips are unpacked while the sheet shows them, under Kitling's support folder.
 fn archives_directory() -> Option<std::path::PathBuf> {
     runtime::preferences::support_directory()
         .map(|support| runtime::opened_archives::archives_directory(&support))
@@ -114,7 +112,6 @@ fn trust_request_opening(id: &str, request: &str) -> Option<(SheetSource, TrustR
 }
 
 impl LibrarySessionController {
-    /// Opens the Install sheet for the skill folder at `path`.
     pub(crate) fn open_install_sheet(
         &self,
         path: &Path,
@@ -125,9 +122,6 @@ impl LibrarySessionController {
         self.open_sheet(&source, None, window, cx);
     }
 
-    /// Opens the Install sheet for the shared skill (`.zip`) at `path`: the Import picker, a
-    /// file dropped on the window, and a zip opened from Finder all land here. It only opens
-    /// the sheet; nothing installs until the user presses Install.
     pub(crate) fn open_archive_sheet(
         &mut self,
         path: &Path,
@@ -158,9 +152,6 @@ impl LibrarySessionController {
         self.open_sheet(&source, None, window, cx);
     }
 
-    /// Opens a command-line trust request (Review on its notification or its row in Settings ›
-    /// Agents): the install or permission review it
-    /// asked for, re-read now and bound to what the command line reviewed.
     pub(crate) fn open_trust_request(
         &self,
         proposal: &ContentProposal,
@@ -195,8 +186,6 @@ impl LibrarySessionController {
         self.open_install_dialog(window, cx);
     }
 
-    /// The user chose where the install goes in the sheet: the source is read again for it, so
-    /// the sheet shows exactly what would land there.
     pub(crate) fn choose_install_place(
         &mut self,
         place: InstallPlace,
@@ -211,7 +200,6 @@ impl LibrarySessionController {
         self.retry_install(window, cx);
     }
 
-    /// "Try again" after the source could not be read.
     pub(crate) fn retry_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = self.install_sheet.read(cx).source() else {
             return;
@@ -243,7 +231,6 @@ impl LibrarySessionController {
             .map(ToOwned::to_owned)
     }
 
-    /// Reads `source` for the sheet's read `token`; only that read's answer fills the sheet.
     fn read_sheet(
         &self,
         source: &SheetSource,
@@ -307,8 +294,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Unpacks the zip at `path` off the foreground for the sheet's read `token`, then reads
-    /// the folder it unpacked to. A zip that breaks a rule is a refusal the sheet words.
     fn open_archive(&self, path: &str, token: &ReadToken, window: &Window, cx: &mut Context<Self>) {
         let Some(directory) = archives_directory() else {
             self.refuse_read(token, "Kitling has no support folder", cx);
@@ -353,7 +338,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// The sheet's read of `source` could not start, for `reason`.
     fn refuse_read(&self, token: &ReadToken, reason: &str, cx: &mut Context<Self>) {
         self.install_sheet.update(cx, |sheet, cx| {
             sheet.receive(token, Err(ReadFailure::Failed(reason.to_owned())), cx);
@@ -402,19 +386,16 @@ impl LibrarySessionController {
         !self.install_sheet.read(cx).is_shown()
     }
 
-    /// Closes the sheet unless a decision is in flight.
     fn close_install_sheet(&self, cx: &mut Context<Self>) {
         self.install_sheet.update(cx, InstallSheet::close);
     }
 
-    /// "Cancel": closes the sheet; nothing changes. A command-line request keeps waiting.
     pub(crate) fn dismiss_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.cancel_install(cx) {
             self.close_sheet(Sheet::Install, window, cx);
         }
     }
 
-    /// "Decline" on a command-line request: removes it without running anything.
     pub(crate) fn decline_trust_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self
             .install_sheet
@@ -429,8 +410,6 @@ impl LibrarySessionController {
         self.dismiss_proposal(id, cx);
     }
 
-    /// Submits the decision for exactly what the sheet shows and the answers given. The sheet
-    /// stays busy until the mutation answers.
     pub(crate) fn confirm_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(confirm) = self.install_sheet.update(cx, InstallSheet::begin_confirm) else {
             return;
@@ -517,14 +496,12 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Replace yours committed: "Code Review replaced", with Undo replace.
     fn notify_replaced(replaced: Replaced, window: &mut Window, cx: &mut Context<Self>) {
         let notification = Notification::success(replaced_line(&replaced.name));
         let notification = Self::with_undo_replace(notification, vec![replaced], cx);
         window.push_notification(notification, cx);
     }
 
-    /// Lets automatic delivery reach a Target the user deselected at install again.
     pub(crate) fn include_target(
         &self,
         resource_id: ResourceId,
@@ -542,15 +519,11 @@ impl LibrarySessionController {
         );
     }
 
-    /// Dismisses the one-time automatic-sync notice (D1) so it never shows again.
+    /// Dismisses the one-time automatic-sync notice so it never shows again.
     pub(crate) fn dismiss_auto_sync_notice(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.submit_target_choice(LibraryMutation::DismissAutoSyncNotice, window, cx);
     }
 
-    /// Submits the user's delivery choice for one Target of one Resource (Send, a taken
-    /// instruction file's Replace or Keep, or a residual `NameInUse` copy's Keep theirs).
-    /// The detail shows the outcome when it is read again; a choice that changed nothing says
-    /// why in the problem toast, with Report problem.
     pub(crate) fn submit_target_choice(
         &self,
         mutation: LibraryMutation,
@@ -585,8 +558,6 @@ impl LibrarySessionController {
     }
 }
 
-/// The engine's refusal in plain words: nothing to install stays as it is, and a bundle rule
-/// broken (the engine's own text, logged) becomes one plain line.
 pub(super) fn plain_refusal(refusal: InstallRefusal) -> InstallRefusal {
     match refusal {
         InstallRefusal::NothingToInstall => InstallRefusal::NothingToInstall,
@@ -597,8 +568,6 @@ pub(super) fn plain_refusal(refusal: InstallRefusal) -> InstallRefusal {
     }
 }
 
-/// What Replace yours replaced, from its outcome: the skill named `name`, with the version it
-/// had and the one it got, for Undo replace. `None` for any other install.
 fn replaced_by(outcome: &MutationOutcome, name: Option<&str>) -> Option<Replaced> {
     let (
         Some(name),

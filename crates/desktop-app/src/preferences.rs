@@ -40,63 +40,31 @@ impl ThemePreference {
     }
 }
 
-/// The appearance and display preferences of this device, stored as `key=value` lines in one
-/// file.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AppearancePreferences {
     pub theme: ThemePreference,
 }
 
-/// Where preferences are stored. Loads report an unreadable store as the defaults plus a
-/// message; every method may touch the filesystem.
 pub trait PreferenceStore: Send + Sync {
     fn load_appearance(&self) -> (AppearancePreferences, Option<String>);
-    /// # Errors
-    /// The message to show when the appearance could not be saved.
     fn save_appearance(&self, preferences: AppearancePreferences) -> Result<(), String>;
     fn load_agent_write_policy(&self) -> AgentWritePolicy;
-    /// # Errors
-    /// The message to show when the policy could not be saved.
     fn save_agent_write_policy(&self, policy: AgentWritePolicy) -> Result<(), String>;
-    /// "Agents can run evals", "Agents can read eval transcripts" and the budget.
     fn load_agent_eval_settings(&self) -> AgentEvalSettings;
-    /// # Errors
-    /// The message to show when the settings could not be saved.
     fn save_agent_eval_settings(&self, settings: AgentEvalSettings) -> Result<(), String>;
     /// Set up evals; `None` when evals aren't set up (no file, or one that can't be read).
     fn load_eval_setup(&self) -> Option<EvalSetup>;
-    /// # Errors
-    /// The message to show when the setup could not be saved.
     fn save_eval_setup(&self, setup: &EvalSetup) -> Result<(), String>;
-    /// "Update automatically" as stored.
     fn load_daily_update_checks(&self) -> bool;
-    /// # Errors
-    /// The message to show when the choice could not be saved.
     fn save_daily_update_checks(&self, enabled: bool) -> Result<(), String>;
     fn load_setup(&self) -> (SetupPreferences, Option<String>);
-    /// # Errors
-    /// The message to show when the setup preferences could not be saved.
     fn save_setup(&self, preferences: SetupPreferences) -> Result<(), String>;
-    /// The folders the user asked not to be suggested as Projects again.
     fn load_dismissed_project_suggestions(&self) -> Vec<PathBuf>;
-    /// # Errors
-    /// The message to show when the list could not be saved.
     fn save_dismissed_project_suggestions(&self, paths: &[PathBuf]) -> Result<(), String>;
-    /// The main window's last frame, if one was saved and still reads.
     fn load_window_frame(&self) -> Option<WindowFrame>;
-    /// # Errors
-    /// The message to log when the frame could not be saved.
     fn save_window_frame(&self, frame: WindowFrame) -> Result<(), String>;
-    /// The Kitling version whose What's new was last seen; `None` when none was recorded.
     fn load_whats_new_seen(&self) -> Option<String>;
-    /// # Errors
-    /// The message to log when the version could not be saved.
     fn save_whats_new_seen(&self, version: &str) -> Result<(), String>;
-    /// Makes the login item match `enabled`.
-    ///
-    /// # Errors
-    ///
-    /// The message to show when the login item could not be changed.
     fn reconcile_launch_at_login(&self, enabled: bool) -> Result<(), String>;
 }
 

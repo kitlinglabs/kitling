@@ -608,8 +608,6 @@ fn codexs_skills_folder_is_shared_with_its_declared_readers() {
     assert_eq!(shared_skill_folder(HarnessId::Gemini), None);
 }
 
-/// A skills-only harness gets a user Target for Skills alone, and a Project Target only where
-/// it has a Project folder of its own: Amp's are Codex's and Claude Code's.
 #[test]
 fn skills_only_harnesses_take_skills_and_only_their_own_project_folders()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -651,8 +649,6 @@ fn skills_only_harnesses_take_skills_and_only_their_own_project_folders()
     Ok(())
 }
 
-/// A folder a harness reads skills from or writes them to belongs to it, installed or not; any
-/// other folder in the home belongs to none.
 #[test]
 fn a_skill_folder_belongs_to_the_first_harness_that_reads_or_writes_it() {
     let home = Path::new("/home/person");

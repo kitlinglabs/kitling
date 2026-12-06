@@ -88,5 +88,4 @@ pub mod sources;
 /// The schema identifier carried by every message of this protocol.
 pub const SCHEMA: &str = "kitling.cli/1";
 
-/// The protocol versions this crate implements.
 pub const PROTOCOL_VERSION: u32 = 1;

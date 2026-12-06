@@ -23,7 +23,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// The only install record format this reader knows.
 const RECORDS_VERSION: u64 = 2;
 
 pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<PluginRecords> {
@@ -91,8 +90,6 @@ fn install(id: &PluginId, record: &Value) -> Option<RecordedInstall> {
     })
 }
 
-/// Each marketplace's local clone as `known_marketplaces.json` records it (`installLocation`),
-/// not checked yet.
 fn marketplace_clones(value: &Value) -> BTreeMap<String, PathBuf> {
     let Value::Object(marketplaces) = value else {
         return BTreeMap::new();
@@ -106,8 +103,6 @@ fn marketplace_clones(value: &Value) -> BTreeMap<String, PathBuf> {
         .collect()
 }
 
-/// Each marketplace's repository identity, from a `known_marketplaces.json` object or a
-/// settings file's `extraKnownMarketplaces`, which share one shape.
 fn marketplace_repositories(value: &Value) -> BTreeMap<String, String> {
     let Value::Object(marketplaces) = value else {
         return BTreeMap::new();
@@ -129,8 +124,6 @@ fn marketplace_repositories(value: &Value) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// A settings file's `enabledPlugins`: `None` when the file is not a JSON object; entries that
-/// are not a plugin id with a boolean are left out.
 fn enabled_plugins(bytes: &[u8]) -> Option<Enablement> {
     let Value::Object(settings) = serde_json::from_slice::<Value>(bytes).ok()? else {
         return None;
@@ -138,8 +131,6 @@ fn enabled_plugins(bytes: &[u8]) -> Option<Enablement> {
     Some(enablement(&settings))
 }
 
-/// A settings object's `enabledPlugins`, leaving out entries that are not a plugin id with a
-/// boolean.
 fn enablement(settings: &serde_json::Map<String, Value>) -> Enablement {
     settings
         .get("enabledPlugins")
@@ -150,9 +141,6 @@ fn enablement(settings: &serde_json::Map<String, Value>) -> Enablement {
         .collect()
 }
 
-/// The team plugins a Project's committed `.claude/settings.json` enables: each enabled plugin
-/// whose marketplace the same file declares in `extraKnownMarketplaces` from a git or GitHub
-/// repository, sorted by name. A file that is not a JSON object names none.
 pub(super) fn team_plugins(bytes: &[u8]) -> Vec<super::TeamPlugin> {
     let Ok(Value::Object(settings)) = serde_json::from_slice::<Value>(bytes) else {
         return Vec::new();

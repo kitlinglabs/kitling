@@ -90,8 +90,6 @@ fn agent_write_policy_is_persisted_by_the_background_writer(cx: &mut TestAppCont
     });
 }
 
-/// Turning "Agents can run evals" on saves the switches and budget together through the
-/// background writer; a failed save keeps the desired value and reports the failure.
 #[gpui::test]
 fn agent_eval_settings_are_persisted_by_the_background_writer(cx: &mut TestAppContext) {
     use desktop_app::preference_writer::{current_agent_evals, set_agent_evals_with};

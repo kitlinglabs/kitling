@@ -1,4 +1,4 @@
-//! What agents' eval runs spend, against the user's budget (docs/mcp-agent-ux-plan.md, 5.4).
+//! What agents' eval runs spend, against the user's budget.
 //!
 //! Settings → Agents keeps a budget per run and per local day ([`AgentEvalBudget`]), in tokens
 //! and, optionally, US dollars. Every agent-started run records its running totals in the
@@ -11,7 +11,7 @@
 //!
 //! A run's cost is not known before it runs. The plan counts its first pass per harness, model
 //! and kind of trial with its judge calls (`EvalRunPlan::work`), and the engine's run estimate
-//! (`engine::eval_estimate::estimate`, docs/evals-plan.md, "Estimating time and tokens") turns
+//! (`engine::eval_estimate::estimate`, architecture docs, "Estimating time and tokens") turns
 //! that into tokens from the skill's measured trials, else the Library's, else
 //! [`FALLBACK_TOKENS_PER_TRIAL`] per trial and judge call (deliberately high, so an unmeasured
 //! run errs towards asking the user). The budget takes the estimate's own figure, before an
@@ -37,20 +37,16 @@ use crate::evals::{EvalError, execute, read_trial_stats, unexpected};
 use crate::library::LibraryRuntime;
 use crate::preferences::{AgentEvalBudget, SpendLimit};
 
-/// Micro-dollars in one cent.
 const MICROS_PER_CENT: u64 = 10_000;
 
-/// The local calendar day of `now`, `YYYY-MM-DD`: the key of the spend ledger.
 #[must_use]
 pub fn spend_day<Tz: TimeZone>(now: &DateTime<Tz>) -> String {
     now.date_naive().format("%Y-%m-%d").to_string()
 }
 
-/// What is left of a limit: tokens, and micro-dollars when the limit has a dollar part.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpendLeft {
     pub tokens: u64,
-    /// `None` when the limit has no dollar part.
     pub usd_micros: Option<u64>,
 }
 
@@ -67,11 +63,6 @@ pub fn remaining(limit: SpendLimit, spent: AgentEvalSpend) -> SpendLeft {
     }
 }
 
-/// What every agent-started run spent on `now`'s local day.
-///
-/// # Errors
-///
-/// Returns [`EvalError::Library`] when the ledger cannot be read.
 pub fn spent_today<Tz: TimeZone>(
     runtime: &LibraryRuntime,
     now: &DateTime<Tz>,
@@ -86,11 +77,6 @@ pub fn spent_today<Tz: TimeZone>(
     }
 }
 
-/// The day's budget less what every agent-started run spent on `now`'s local day.
-///
-/// # Errors
-///
-/// Returns [`EvalError::Library`] when the ledger cannot be read.
 pub fn remaining_today<Tz: TimeZone>(
     runtime: &LibraryRuntime,
     budget: &AgentEvalBudget,
@@ -99,13 +85,6 @@ pub fn remaining_today<Tz: TimeZone>(
     spent_today(runtime, now).map(|spent| remaining(budget.per_day, spent))
 }
 
-/// Records what `actor`'s run `run_id` has spent so far on `now`'s local day, replacing what it
-/// recorded before that day.
-///
-/// # Errors
-///
-/// Returns [`EvalError::Library`] when the actor is not an agent or the ledger refuses the
-/// entry.
 pub fn record_spend<Tz: TimeZone>(
     runtime: &LibraryRuntime,
     actor: &Actor,
@@ -129,20 +108,15 @@ pub fn record_spend<Tz: TimeZone>(
     }
 }
 
-/// What a run is expected to spend (see the module docs).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpendEstimate {
-    /// The plan's first-pass trials.
     pub trials: usize,
-    /// The tokens of the whole first pass, judge calls included: the estimate's own figure,
-    /// before an unmeasured part widens it to a range.
     pub tokens: u64,
     /// Whether any of it came from measured trials rather than [`FALLBACK_TOKENS_PER_TRIAL`].
     pub from_earlier_runs: bool,
 }
 
 impl SpendEstimate {
-    /// What `estimate` spends, at its own figure (the low end of its range).
     #[must_use]
     pub fn of(estimate: &RunEstimate) -> Self {
         Self {
@@ -152,7 +126,6 @@ impl SpendEstimate {
         }
     }
 
-    /// `trials` trials at [`FALLBACK_TOKENS_PER_TRIAL`]: a run nothing measured.
     #[must_use]
     pub fn at_fallback(trials: usize) -> Self {
         Self {
@@ -164,7 +137,6 @@ impl SpendEstimate {
         }
     }
 
-    /// The tokens per first-pass trial, rounded up; 0 for a run of no trials.
     #[must_use]
     pub fn tokens_per_trial(&self) -> u64 {
         match u64::try_from(self.trials) {
@@ -174,12 +146,6 @@ impl SpendEstimate {
     }
 }
 
-/// Estimates `work`, a run of `resource_id`, from every skill's measured trials, with
-/// `parallelism` trials at once (the run's own: [`crate::evals::EvalRunPlan`]'s request).
-///
-/// # Errors
-///
-/// Returns [`EvalError::Library`] when the trials cannot be read.
 pub fn estimate(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -190,7 +156,6 @@ pub fn estimate(
     Ok(run_estimate(work, &stats, resource_id, parallelism))
 }
 
-/// Which limit a run would go over.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BudgetLimit {
     PerRun,
@@ -198,7 +163,6 @@ pub enum BudgetLimit {
 }
 
 impl BudgetLimit {
-    /// The wire spelling: `per_run` or `per_day`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -208,7 +172,6 @@ impl BudgetLimit {
     }
 }
 
-/// A run that does not fit the budget, and what is left today.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OverBudget {
     pub limit: BudgetLimit,
@@ -217,7 +180,6 @@ pub struct OverBudget {
 }
 
 impl OverBudget {
-    /// What the refusal says to the agent.
     #[must_use]
     pub fn message(&self) -> String {
         let estimate = self.estimate.tokens;
@@ -235,7 +197,6 @@ impl OverBudget {
         }
     }
 
-    /// The `waiting_for_you` entry the refusal carries, of kind `eval_budget`.
     #[must_use]
     pub fn waiting_for_you(&self) -> protocol::response::WaitingDto {
         protocol::response::WaitingDto::EvalBudget {
@@ -250,12 +211,6 @@ impl OverBudget {
     }
 }
 
-/// Whether a run estimated at `estimate` fits: within the budget per run, within the tokens left
-/// today, and with dollars left today when the day has a dollar limit.
-///
-/// # Errors
-///
-/// Returns [`OverBudget`] naming the limit the run would go over.
 pub fn check_budget(
     budget: &AgentEvalBudget,
     remaining_today: SpendLeft,
@@ -278,7 +233,6 @@ pub fn check_budget(
     })
 }
 
-/// Micro-dollars as dollars and cents, rounded down to the cent: `"4.20"`.
 #[must_use]
 pub fn usd_text(micros: u64) -> String {
     let cents = micros / MICROS_PER_CENT;

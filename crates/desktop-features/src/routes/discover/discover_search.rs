@@ -19,8 +19,8 @@
 //!   an owner that imitates one the user already follows or a harness maker's
 //!   (`lookalike_owner`), or a repository named for a maker it is not from.
 //! - **Install** goes through the existing reviewed path: a pick or plugin opens the Install
-//!   sheet (S2); a repository is fetched anonymously and previewed in S2 (or, for a
-//!   marketplace, opens Discover scoped to it); a marketplace opens its scope.
+//!   sheet; a repository is fetched anonymously and previewed (or, for a marketplace, opens
+//!   Discover scoped to it); a marketplace opens its scope.
 
 use crate::routes::discover::discover_presenters::{
     bundle_line, bundle_number, plugin_kind, sort_number, top_skill_installs,
@@ -41,46 +41,29 @@ use runtime::discovery::{
 use runtime::sources::Marketplace;
 use std::sync::Arc;
 
-/// What a result is, and so what Install does.
 #[derive(Clone, Debug)]
 pub(crate) enum ResultKind {
-    /// A Kitling pick: Install installs it in one click.
     Pick(Box<CatalogEntry>),
-    /// A plugin of a marketplace read this session or followed, not installed: Install installs
-    /// it in one click.
     Plugin(PluginRef),
-    /// A marketplace read this session or followed: Open shows Discover scoped to it.
     Marketplace(Arc<Marketplace>),
-    /// A Resource the Library already follows from a source.
     Member,
-    /// A public repository from the directory: Install fetches it anonymously and installs it.
     Repository(Arc<DirectoryEntry>),
-    /// Several skills of one repository, a Popular row: Open shows them.
     Bundle(Arc<Bundle>),
 }
 
-/// One search result, its text sanitised for display.
 #[derive(Clone, Debug)]
 pub(crate) struct DiscoverResult {
-    /// Unique among the results; names its row's controls.
     pub(crate) key: String,
     pub(crate) name: String,
-    /// The line under the name: owner/repository, the result's identity; empty for a pick,
-    /// whose row shows the "Kitling pick" marker instead (its source is under Show details).
     pub(crate) identity: String,
     /// Verbatim, sanitised; never rendered as Markdown.
     pub(crate) description: String,
-    /// What its names claim, and an owner that imitates a known one.
     pub(crate) flags: Vec<CatalogFlag>,
-    /// On Popular, the best skill's installs of an entry that stands for its skills.
     pub(crate) top_installs: Option<u64>,
     pub(crate) kind: ResultKind,
 }
 
 impl DiscoverResult {
-    /// The source installing this result records; `None` for one that installs nothing itself
-    /// (a marketplace opens its plugins; a member is already in the Library), or a plugin
-    /// Kitling does not fetch.
     #[cfg(test)]
     pub(crate) fn source_kind(&self) -> Option<UpstreamSourceKind> {
         match &self.kind {
@@ -96,8 +79,6 @@ impl DiscoverResult {
     }
 }
 
-/// The owners a lookalike is measured against: every owner the Library follows a source from
-/// (a marketplace's own repository included), and the harness makers'.
 pub(crate) fn known_owners(
     sources: &[UpstreamSourceStatus],
     catalog: Option<&Catalog>,
@@ -125,8 +106,6 @@ pub(crate) fn known_owners(
     owners
 }
 
-/// The flags of the repository `identity` (owner/repository): an owner imitating one among
-/// `known`, and a repository named for a harness maker it is not from.
 pub(crate) fn owner_flags(identity: &str, known: &[String]) -> Vec<CatalogFlag> {
     let Some((owner, repository)) = identity.split_once('/') else {
         return Vec::new();
@@ -143,7 +122,6 @@ pub(crate) fn owner_flags(identity: &str, known: &[String]) -> Vec<CatalogFlag> 
     flags
 }
 
-/// Which kind of results a search shows: all of them, one skill each, or what stands for several.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ResultFilter {
     #[default]
@@ -153,7 +131,6 @@ pub(crate) enum ResultFilter {
 }
 
 impl ResultFilter {
-    /// The filters, in the order the control shows them.
     pub(crate) const ALL: [Self; 3] = [Self::All, Self::Skills, Self::Collections];
 
     pub(crate) const fn label(self) -> &'static str {
@@ -164,7 +141,6 @@ impl ResultFilter {
         }
     }
 
-    /// What "No … match" calls this kind.
     pub(crate) const fn noun(self) -> &'static str {
         match self {
             Self::All | Self::Skills => "skills",
@@ -172,7 +148,6 @@ impl ResultFilter {
         }
     }
 
-    /// Whether `result` is of this kind.
     pub(crate) fn keeps(self, result: &DiscoverResult) -> bool {
         match self {
             Self::All => true,
@@ -182,24 +157,19 @@ impl ResultFilter {
     }
 }
 
-/// What a local search looks through.
 #[derive(Clone, Copy)]
 pub(crate) struct LocalCatalogs<'a> {
     pub(crate) picks: Option<&'a Catalog>,
     pub(crate) sources: &'a [UpstreamSourceStatus],
-    /// Marketplaces read this session (Add from Git, Open marketplace) and the Library's own.
     pub(crate) marketplaces: &'a [Arc<Marketplace>],
-    /// The directory's repositories.
     pub(crate) directory: &'a [Arc<DirectoryEntry>],
 }
 
-/// One result before ranking, with the text its fields rank on.
 struct Candidate {
     result: DiscoverResult,
     fields: [String; 4],
 }
 
-/// The picks, as candidates.
 fn pick_candidates(catalog: Option<&Catalog>) -> impl Iterator<Item = Candidate> + '_ {
     catalog
         .map_or_default(|catalog| catalog.entries.as_slice())
@@ -223,8 +193,6 @@ fn pick_candidates(catalog: Option<&Catalog>) -> impl Iterator<Item = Candidate>
         })
 }
 
-/// The members of the Library's git and plugin sources (a pick is found as a pick, with
-/// "Added").
 fn member_candidates(sources: &[UpstreamSourceStatus]) -> impl Iterator<Item = Candidate> + '_ {
     sources
         .iter()
@@ -256,8 +224,6 @@ fn member_candidates(sources: &[UpstreamSourceStatus]) -> impl Iterator<Item = C
         })
 }
 
-/// A marketplace (its catalog's name, its repository under it), then its plugins the Library
-/// does not have.
 fn marketplace_candidates(
     marketplace: &Arc<Marketplace>,
     sources: &[UpstreamSourceStatus],
@@ -322,7 +288,6 @@ fn marketplace_candidates(
     candidates
 }
 
-/// `candidates` that match `query`, best first.
 fn ranked(query: &TextQuery, candidates: Vec<Candidate>) -> impl Iterator<Item = DiscoverResult> {
     let fields: Vec<[&str; 4]> = candidates
         .iter()
@@ -336,8 +301,6 @@ fn ranked(query: &TextQuery, candidates: Vec<Candidate>) -> impl Iterator<Item =
 }
 
 impl DiscoverResult {
-    /// Whether this result stands for several things: a marketplace, a bundle, or a repository
-    /// of skills.
     pub(crate) fn is_collection(&self) -> bool {
         match &self.kind {
             ResultKind::Marketplace(_) | ResultKind::Bundle(_) => true,
@@ -346,7 +309,6 @@ impl DiscoverResult {
         }
     }
 
-    /// Whether this result is a marketplace: Open shows its plugins, and a pill says so.
     pub(crate) fn is_marketplace(&self) -> bool {
         match &self.kind {
             ResultKind::Marketplace(_) => true,
@@ -356,8 +318,6 @@ impl DiscoverResult {
     }
 }
 
-/// Whether a directory entry is the same thing as a pick: its repository for a marketplace, else
-/// its folder too.
 fn is_pick(picks: Option<&Catalog>, entry: &DirectoryEntry) -> bool {
     let identity = entry.source.url.identity();
     picks
@@ -369,8 +329,6 @@ fn is_pick(picks: Option<&Catalog>, entry: &DirectoryEntry) -> bool {
         })
 }
 
-/// The directory's entries as candidates, in their order, each with its owner's flags. An entry
-/// the page already shows another way is left out: a pick, or a marketplace read or followed.
 fn directory_candidates(catalogs: LocalCatalogs<'_>, known: &[String]) -> Vec<Candidate> {
     catalogs
         .directory
@@ -399,8 +357,6 @@ fn directory_candidates(catalogs: LocalCatalogs<'_>, known: &[String]) -> Vec<Ca
         .collect()
 }
 
-/// One directory entry as a result, with its owner's flags.
-/// The key of a directory entry's result: its row's, and its page's when open.
 pub(crate) fn directory_result_key(entry: &DirectoryEntry) -> String {
     format!("repository-{}", entry.key())
 }
@@ -418,7 +374,6 @@ fn directory_result(entry: &Arc<DirectoryEntry>, known: &[String]) -> DiscoverRe
     }
 }
 
-/// The skills of an open bundle, most installed first.
 pub(crate) fn bundle_results(bundle: &Bundle, catalogs: LocalCatalogs<'_>) -> Vec<DiscoverResult> {
     let known = known_owners(catalogs.sources, catalogs.picks);
     bundle
@@ -428,8 +383,6 @@ pub(crate) fn bundle_results(bundle: &Bundle, catalogs: LocalCatalogs<'_>) -> Ve
         .collect()
 }
 
-/// Popular's rows, in `sort`'s order, one per repository. A pick is left out, shown above as a pick;
-/// a marketplace the person opened stays, since Popular has no other row for it.
 pub(crate) fn popular_results(
     catalogs: LocalCatalogs<'_>,
     sort: PopularSort,
@@ -467,7 +420,6 @@ pub(crate) fn popular_results(
         .collect()
 }
 
-/// The number a Popular or bundle card shows: the one its list sorts by.
 pub(crate) fn popular_number(
     result: &DiscoverResult,
     sort: PopularSort,
@@ -484,9 +436,6 @@ pub(crate) fn popular_number(
     }
 }
 
-/// The results for `query`: matching picks first, ranked among themselves; then source members,
-/// marketplaces, and their plugins not installed, ranked together by relevance; then the
-/// directory's repositories. All local: nothing typed leaves the Mac.
 pub(crate) fn local_results(query: &str, catalogs: LocalCatalogs<'_>) -> Vec<DiscoverResult> {
     let query = TextQuery::parse(query);
     if query.is_empty() {
@@ -507,14 +456,10 @@ pub(crate) fn local_results(query: &str, catalogs: LocalCatalogs<'_>) -> Vec<Dis
         .collect()
 }
 
-/// Whether, and how, the Library already follows a repository result's repository.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Follows {
-    /// Not at all: Install.
     No,
-    /// A git source, a pick, or a plugin lives in it: "Added".
     Added,
-    /// It is a marketplace the Library follows a plugin from: Open (its other plugins).
     Marketplace,
 }
 
@@ -581,8 +526,6 @@ pub(crate) fn follows_repository(
     follows
 }
 
-/// The Library's Skill the pick `entry` is by name (its name, else its id), for a pick no source
-/// of the Library holds: a skill adopted from an AI tool's folder or written here has none.
 pub(crate) fn pick_in_library<'a>(
     sources: &'a SourcesState,
     entry: &CatalogEntry,
@@ -592,8 +535,6 @@ pub(crate) fn pick_in_library<'a>(
         .or_else(|| sources.library_skill(entry.id.as_str()))
 }
 
-/// The Library's Skill the directory entry `repository` is by name: only a single skill has
-/// one, since a repository or marketplace holds several.
 pub(crate) fn skill_in_library<'a>(
     sources: &'a SourcesState,
     repository: &DirectoryEntry,

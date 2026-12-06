@@ -23,18 +23,14 @@ use std::time::Duration;
 pub(crate) const MAX_RECONCILIATION_READ_RETRIES: u8 = 3;
 
 pub enum ReconciliationOutcome {
-    /// One Resource was reconciled; `next` continues the pass.
     Step {
         next: Option<HarnessReconciliationRequest>,
     },
-    /// A transient read failure or a stale read; the same position is retried after `delay`.
     Retry {
         request: HarnessReconciliationRequest,
         delay: Duration,
     },
-    /// A queued automatic install ran; the pass resumes after `target_id`.
     AutomaticMutation {
-        /// Boxed: a mutation update is far larger than the other variants.
         update: Box<LibraryMutationUpdate>,
         resume: HarnessReconciliationRequest,
         target_id: String,
@@ -42,8 +38,6 @@ pub enum ReconciliationOutcome {
 }
 
 impl ReconciliationOutcome {
-    /// The lane that ran the work this settles: a step, or its retry, on the maintenance lane;
-    /// an automatic install on the write lane.
     #[must_use]
     pub const fn lane(&self) -> LibraryExecutionClass {
         match self {
@@ -61,19 +55,12 @@ fn reconciliation_retry_delay(attempt: u8) -> Duration {
     Duration::from_millis(250_u64 << attempt.min(4))
 }
 
-/// How long a stale read waits before reading again: only long enough for the write that
-/// overlapped it to settle.
 const STALE_READ_DELAY: Duration = Duration::from_millis(50);
 
-/// What one read of a reconciliation step answered.
 #[derive(Debug)]
 pub(crate) enum ReadAnswer<T> {
-    /// No write began or settled during the read.
     Current(T),
-    /// A write began or settled during the read. The same position reads again (see
-    /// [`reconciliation_read_stale`]): skipping it would leave its change unreconciled.
     Stale,
-    /// The Library is closing, so the pass ends.
     Cancelled,
 }
 
@@ -90,12 +77,8 @@ impl<T> ReadAnswer<T> {
     }
 }
 
-/// Stale reads in a row at one position that read again after [`STALE_READ_DELAY`]. Past them,
-/// a Library written without pause falls back to the transient budget's backoff, then skips.
 const MAX_STALE_READS: u8 = 8;
 
-/// Reads the same position again after a stale read, at most [`MAX_STALE_READS`] times in a row
-/// before it counts as a transient failure.
 pub(crate) fn reconciliation_read_stale(
     request: &HarnessReconciliationRequest,
     skip_to: Option<HarnessReconciliationRequest>,
@@ -116,10 +99,6 @@ pub(crate) fn reconciliation_read_stale(
     })
 }
 
-/// The Harness reconciliation a committed mutation implies ([`MutationEffects::reconcile`]), if
-/// any.
-///
-/// [`MutationEffects::reconcile`]: engine::mutation_effects::MutationEffects::reconcile
 pub(crate) fn reconciliation_for_mutation(
     outcome: &MutationOutcome,
 ) -> Option<HarnessReconciliationRequest> {
@@ -248,7 +227,6 @@ pub(crate) fn execute_harness_reconciliation(
 enum ReconcileTargetOutcome {
     Continue,
     Stop,
-    /// A write overlapped the plan; the Resource plans again.
     Stale,
     Queued,
 }
@@ -435,8 +413,6 @@ fn is_source_changed_error(
     )
 }
 
-/// Whether `error` is [`harnesses::error::HarnessError::PermissionsUnreadable`], an expected
-/// user-gated state where the Resource is held back until the user approves its permissions.
 fn is_permissions_unreadable_error(
     error: &CoordinatorError<library_backend::SqliteLibraryBackendError>,
 ) -> bool {
@@ -446,8 +422,6 @@ fn is_permissions_unreadable_error(
     )
 }
 
-/// Enqueues an automatic backup-and-sync (`SyncCopies`) for `target`, saving the differing
-/// copy into Version history before writing Kitling's version over it.
 fn enqueue_sync_copy(
     detail: &ResourceDetail,
     target: &HarnessTarget,
@@ -473,8 +447,6 @@ fn enqueue_sync_copy(
     }
 }
 
-/// Names why automatic delivery left an instruction file alone: it holds content Kitling did
-/// not write for this Instruction, and the Resource detail offers Replace and Keep.
 pub(super) fn log_instruction_file_taken(
     path: &str,
     resource_id: &ResourceId,
@@ -491,8 +463,6 @@ pub(super) fn log_instruction_file_taken(
 
 type ReconciliationStep = (ResourceId, Option<HarnessReconciliationRequest>);
 
-/// Returns the Resource at the request's position, reading the next id batch when the cursor's
-/// pending batch is empty, together with the continuation past it.
 pub(crate) fn reconciliation_resource(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     request: &mut HarnessReconciliationRequest,
@@ -564,7 +534,6 @@ pub(crate) fn reconciliation_resource_detail(
     })
 }
 
-/// Targets of `request` whose harness is active and can take `detail`'s kind.
 fn requested_targets<'a>(
     detail: &'a ResourceDetail,
     request: &'a HarnessReconciliationRequest,
@@ -583,8 +552,6 @@ fn requested_targets<'a>(
     })
 }
 
-/// Whether another active Target already delivers `detail` into a folder `target`'s harness
-/// reads, so `target` takes no copy of its own (decision 1 of docs/native-release-test-plan.md).
 fn served_through_a_reader(
     detail: &ResourceDetail,
     target: &HarnessTarget,
@@ -598,8 +565,6 @@ fn served_through_a_reader(
     )
 }
 
-/// Targets that hold a copy Kitling delivered but now step aside for a reader's folder: the
-/// copy is redundant and leaves through the deletion plan. A copy the user changed stays.
 fn redundant_reader_copies(
     detail: &ResourceDetail,
     request: &HarnessReconciliationRequest,
@@ -617,8 +582,6 @@ fn redundant_reader_copies(
         .collect()
 }
 
-/// Queues the removal of Kitling's own copy at `target` when the deletion plan can remove it on
-/// its own: Kitling's receipt alone accounts for it and it is still exactly what Kitling wrote.
 fn remove_redundant_copy(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     detail: &ResourceDetail,
@@ -709,7 +672,6 @@ pub(crate) fn execute_automatic_harness_mutation(
     })
 }
 
-/// Where an automatic Harness pass resumes after its queued install failed.
 #[must_use]
 pub fn resume_after_automatic_failure(
     error: &LibraryMutationError,
@@ -727,7 +689,6 @@ pub fn resume_after_automatic_failure(
     resume.after_automatic_target(target_id)
 }
 
-/// Queues the continuation of an automatic Harness pass.
 pub fn continue_reconciliation(scheduler: &LibraryScheduler, next: HarnessReconciliationRequest) {
     log_rejected_admission(
         scheduler.enqueue_harness_reconciliation_request(next),

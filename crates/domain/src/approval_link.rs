@@ -8,42 +8,31 @@
 
 use crate::identifiers::ResourceId;
 
-/// The URL scheme the Kitling app registers.
 pub const SCHEME: &str = "kitling";
 
-/// The host every approval link uses.
 const HOST: &str = "approval";
 
-/// The longest id a link carries after its kind, as for stored identifiers.
 const MAX_ID_LEN: usize = 128;
 
-/// One decision a link opens.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ApprovalLink {
-    /// Tools an agent's change asked for, waiting as the stored request with this id.
     Permissions(String),
     /// A skill the model won't use on its own until the user allows it.
     ModelInvocation(ResourceId),
-    /// An agent's eval run over the user's eval budget.
     EvalBudget,
 }
 
-/// Why a URL is not an approval link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ApprovalLinkError {
-    /// The URL is not a `kitling://` URL.
     #[error("not a kitling:// link")]
     NotKitling,
-    /// A `kitling://` URL that names something other than an approval.
     #[error("not a kitling://approval/ link")]
     NotAnApproval,
-    /// An approval link whose id is not one this app knows, or not one plain segment.
     #[error("the approval link's id is malformed")]
     Malformed,
 }
 
 impl ApprovalLink {
-    /// The id after `kitling://approval/`: the kind, then `.` and what it is about.
     #[must_use]
     pub fn id(&self) -> String {
         match self {
@@ -53,7 +42,6 @@ impl ApprovalLink {
         }
     }
 
-    /// The link: `kitling://approval/<id>`.
     #[must_use]
     pub fn url(&self) -> String {
         format!("{SCHEME}://{HOST}/{}", self.id())
@@ -61,10 +49,6 @@ impl ApprovalLink {
 
     /// Reads a link. Only the scheme is case-insensitive; nothing is percent-decoded, and a
     /// query, fragment, or more than one path segment is refused rather than ignored.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ApprovalLinkError`] for any URL that is not exactly an approval link.
     pub fn parse(url: &str) -> Result<Self, ApprovalLinkError> {
         let rest = url
             .split_once("://")

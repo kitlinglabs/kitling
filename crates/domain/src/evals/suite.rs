@@ -1,5 +1,5 @@
 //! A skill's eval suite: the cases in its Revision's `evals/` folder and the suite digest that
-//! decides which results can be compared (docs/evals-plan.md, Model).
+//! decides which results can be compared.
 //!
 //! A suite is read from a Revision's files, so changing a case is a new Revision. Results are
 //! comparable only when they share a [`SuiteDigest`]; the digest is the SHA-256 of the cases'
@@ -22,10 +22,8 @@ pub const EVALS_FOLDER: &str = "evals";
 /// digest always covers every case.
 pub const MAX_CASES: usize = 200;
 
-/// The longest prompt a case may carry, in bytes.
 pub const MAX_PROMPT_BYTES: usize = 32 * 1024;
 
-/// Whether `relative_path` (a bundle path with `/` separators) lies inside the `evals/` folder.
 #[must_use]
 pub fn is_eval_path(relative_path: &str) -> bool {
     relative_path
@@ -37,11 +35,9 @@ pub fn is_eval_path(relative_path: &str) -> bool {
 ///
 /// An unpublished version (an agent's attempt) carries the cases of the version it was tried
 /// on: the cases are the exam, and an attempt that rewrote them would grade itself
-/// (docs/mcp-agent-ux-plan.md, 5.3).
 pub const ATTEMPT_CHANGES_EVALS: &str = "an unpublished version can't change the eval cases in \
     evals/; change them with eval_suite_save, which keeps held-out cases the user's";
 
-/// Whether `after` holds other `evals/` files than `before`: one added, removed or changed.
 #[must_use]
 pub fn evals_changed<'a>(
     before: impl IntoIterator<Item = (&'a str, &'a [u8])>,
@@ -58,22 +54,13 @@ pub fn evals_changed<'a>(
     evals(before) != evals(after)
 }
 
-/// A case's stable identity: its folder name, kept across Revisions so a case keeps its history
-/// when its text changes.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CaseId(String);
 
 impl CaseId {
-    /// The longest case id, in bytes.
     pub const MAX_LEN: usize = 96;
 
-    /// Validates a case id: lowercase ASCII letters, digits, `-` and `_`, starting with a letter
-    /// or digit, so it is always a safe single path component.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an empty, overlong or unsafe id.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         let valid = !value.is_empty()
@@ -97,12 +84,6 @@ impl CaseId {
         }
     }
 
-    /// Derives a case id from free text (an imported row's id or prompt), lowercasing it and
-    /// replacing every other character with `-`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when nothing usable is left.
     pub fn slugify(text: &str) -> Result<Self, ValidationError> {
         let mut slug = String::new();
         for character in text.chars().flat_map(char::to_lowercase) {
@@ -118,7 +99,6 @@ impl CaseId {
         Self::try_new(slug.trim_end_matches('-').to_owned())
     }
 
-    /// The id as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -145,17 +125,11 @@ impl fmt::Display for CaseId {
     }
 }
 
-/// The SHA-256 of a suite's canonical encoding, as `sha256:<hex>`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
 pub struct SuiteDigest(String);
 
 impl SuiteDigest {
-    /// Wraps a stored digest, checking its shape.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error unless the value is `sha256:` and 64 lowercase hex digits.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         if is_sha256(&value) {
@@ -168,20 +142,17 @@ impl SuiteDigest {
         }
     }
 
-    /// The digest as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
-    /// The first eight hex digits, for display.
     #[must_use]
     pub fn short(&self) -> &str {
         self.0.get(7..15).unwrap_or(&self.0)
     }
 }
 
-/// Whether `value` is `sha256:` and 64 lowercase hex digits.
 fn is_sha256(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
@@ -191,18 +162,11 @@ fn is_sha256(value: &str) -> bool {
     })
 }
 
-/// The SHA-256 of one case's canonical encoding ([`EvalCase::digest`]), as `sha256:<hex>`:
-/// half of what a stored trial's result is reused under (with [`DeliveredDigest`]).
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
 pub struct CaseDigest(String);
 
 impl CaseDigest {
-    /// Wraps a stored digest, checking its shape.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error unless the value is `sha256:` and 64 lowercase hex digits.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         if is_sha256(&value) {
@@ -215,7 +179,6 @@ impl CaseDigest {
         }
     }
 
-    /// The digest as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -239,11 +202,6 @@ impl fmt::Display for CaseDigest {
 pub struct DeliveredDigest(String);
 
 impl DeliveredDigest {
-    /// Wraps a stored digest, checking its shape.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error unless the value is `sha256:` and 64 lowercase hex digits.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         if is_sha256(&value) {
@@ -256,7 +214,6 @@ impl DeliveredDigest {
         }
     }
 
-    /// The arm without the skill: nothing is delivered, the same for every skill and version.
     #[must_use]
     pub fn nothing() -> Self {
         Self::of(
@@ -268,8 +225,6 @@ impl DeliveredDigest {
         )
     }
 
-    /// What delivering `resource` with `files` (each relative path, executable bit and bytes)
-    /// puts in a trial home. Files under `evals/` are left out, as delivery leaves them out.
     #[must_use]
     pub fn of_skill<'a>(
         resource: &crate::resource::ResourceFields,
@@ -335,7 +290,6 @@ impl DeliveredDigest {
         Self(format!("sha256:{}", sha256_hex(encoding)))
     }
 
-    /// The digest as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -369,8 +323,6 @@ string_enum!(TrialKind {
 });
 
 impl TrialKind {
-    /// What a trial of `case` is, for timing and token estimates: each kind takes its own
-    /// time.
     #[must_use]
     pub const fn of(case: &EvalCase) -> Self {
         match case.kind {
@@ -413,11 +365,6 @@ pub struct RegexPattern {
 }
 
 impl RegexPattern {
-    /// Compiles `source`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error naming the pattern when it isn't a valid regular expression.
     pub fn try_new(source: impl Into<String>) -> Result<Self, ValidationError> {
         let source = source.into();
         match regex::Regex::new(&source) {
@@ -429,13 +376,11 @@ impl RegexPattern {
         }
     }
 
-    /// The pattern as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.source
     }
 
-    /// Whether the pattern matches anywhere in `text`.
     #[must_use]
     pub fn is_match(&self, text: &str) -> bool {
         self.regex.is_match(text)
@@ -470,12 +415,6 @@ impl From<RegexPattern> for String {
 pub struct WorkspacePath(String);
 
 impl WorkspacePath {
-    /// Validates a workspace-relative path: `/`-separated, no empty, `.` or `..` component, and
-    /// not absolute.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for a path that could leave the workspace.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         let valid = !value.is_empty()
@@ -496,7 +435,6 @@ impl WorkspacePath {
         }
     }
 
-    /// The path as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -517,7 +455,6 @@ impl From<WorkspacePath> for String {
     }
 }
 
-/// One deterministic check of what a task trial did or left behind.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     tag = "type",
@@ -525,31 +462,32 @@ impl From<WorkspacePath> for String {
     rename_all_fields = "camelCase"
 )]
 pub enum Grader {
-    /// The skill loaded (or didn't). In a two-arm run it is an indicator beside the score.
-    SkillLoaded { expect: TriggerExpectation },
-    /// A command ran whose command line `pattern` matches, or, with no pattern, any command.
-    CommandRan { pattern: Option<RegexPattern> },
-    /// A file exists in the workspace after the trial.
-    FileExists { path: WorkspacePath },
-    /// A regular expression over the last message, the workspace files or the whole trace.
+    SkillLoaded {
+        expect: TriggerExpectation,
+    },
+    CommandRan {
+        pattern: Option<RegexPattern>,
+    },
+    FileExists {
+        path: WorkspacePath,
+    },
     Regex {
         target: RegexTarget,
         pattern: RegexPattern,
         expect: MatchExpectation,
     },
-    /// A stand-in tool was called, optionally with arguments (joined by spaces) containing
-    /// `pattern` as a plain substring, not a regular expression.
     StandInCalled {
         tool: String,
         pattern: Option<String>,
     },
-    /// A model judges one criterion, pass or fail (Phase 7). Its result is labelled
+    /// A model judges one criterion, pass or fail. Its result is labelled
     /// "model-judged", and never gates a check until its verdicts have been labelled.
-    Judge { criterion: String },
+    Judge {
+        criterion: String,
+    },
 }
 
 impl Grader {
-    /// The grader in plain words, as a failure names it ("`report.md` exists").
     #[must_use]
     pub fn describe(&self) -> String {
         match self {
@@ -635,32 +573,24 @@ impl Grader {
     }
 }
 
-/// What a case grades.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CaseKind {
-    /// Graded only on whether the skill loaded; the trial stops once that's known.
     Trigger { expect: TriggerExpectation },
-    /// Graded on what the trial did and left behind.
     Task { graders: Vec<Grader> },
 }
 
-/// A file copied into the trial workspace before the harness starts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CaseFixture {
     pub path: WorkspacePath,
     pub content: Vec<u8>,
 }
 
-/// A logging stand-in put first on the trial's `PATH` in place of a real CLI.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StandIn {
-    /// The command name, a plain file name such as `gh`.
     pub tool: String,
-    /// Printed to stdout on every call.
     pub reply: Vec<u8>,
 }
 
-/// One case of a suite.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalCase {
     pub id: CaseId,
@@ -682,7 +612,6 @@ impl EvalCase {
         )
     }
 
-    /// How many model-judged graders grade a trial of this case: one judge call each.
     #[must_use]
     pub fn judge_calls(&self) -> u32 {
         match &self.kind {
@@ -697,7 +626,6 @@ impl EvalCase {
         }
     }
 
-    /// The trigger expectation a trigger case grades.
     #[must_use]
     pub const fn trigger(&self) -> Option<TriggerExpectation> {
         match self.kind {
@@ -783,15 +711,8 @@ impl EvalCase {
 pub struct EvalEffort(String);
 
 impl EvalEffort {
-    /// The longest effort word, in bytes.
     pub const MAX_BYTES: usize = 32;
 
-    /// Checks `word` is one effort word.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when `word` is empty, longer than [`Self::MAX_BYTES`], or holds
-    /// anything but lowercase ASCII letters, digits, `-` and `_`.
     pub fn new(word: impl Into<String>) -> Result<Self, ValidationError> {
         let word = word.into();
         let valid = !word.is_empty()
@@ -809,13 +730,11 @@ impl EvalEffort {
         }
     }
 
-    /// The word passed to the harness.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
-    /// The level as shown to a person: "High", "Extra high"; an unknown word as it is.
     #[must_use]
     pub fn label(&self) -> &str {
         match self.0.as_str() {
@@ -852,8 +771,6 @@ impl fmt::Display for EvalEffort {
     }
 }
 
-/// The model and effort one harness runs on, chosen together by one layer (this run, the eval,
-/// Set up evals): either may be absent, for the harness's (or model's) own default.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ModelChoice {
     pub model: Option<String>,
@@ -872,37 +789,31 @@ pub struct ModelPins {
 }
 
 impl ModelPins {
-    /// Pins `model` for `harness`.
     pub fn pin(&mut self, harness: HarnessId, model: impl Into<String>) {
         self.models
             .insert(harness.wire_value().to_owned(), model.into());
     }
 
-    /// Pins `effort` for `harness`.
     pub fn pin_effort(&mut self, harness: HarnessId, effort: EvalEffort) {
         self.efforts.insert(harness.wire_value().to_owned(), effort);
     }
 
-    /// The pinned model for `harness`, if the suite names one.
     #[must_use]
     pub fn model_for(&self, harness: HarnessId) -> Option<&str> {
         self.models.get(harness.wire_value()).map(String::as_str)
     }
 
-    /// The pinned effort for `harness`, if the suite names one.
     #[must_use]
     pub fn effort_for(&self, harness: HarnessId) -> Option<&EvalEffort> {
         self.efforts.get(harness.wire_value())
     }
 
-    /// Whether `harness` has a model or an effort pinned: the pins choose its model and effort.
     #[must_use]
     pub fn chooses(&self, harness: HarnessId) -> bool {
         self.models.contains_key(harness.wire_value())
             || self.efforts.contains_key(harness.wire_value())
     }
 
-    /// The model and effort pinned for `harness`, when the pins choose it ([`Self::chooses`]).
     #[must_use]
     pub fn choice_for(&self, harness: HarnessId) -> Option<ModelChoice> {
         self.chooses(harness).then(|| ModelChoice {
@@ -911,14 +822,11 @@ impl ModelPins {
         })
     }
 
-    /// Whether no harness has a pin.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.models.is_empty() && self.efforts.is_empty()
     }
 
-    /// Each pinned harness with its model, in wire-name order; a pin naming no known harness
-    /// is skipped (the reader refuses those).
     pub fn pinned(&self) -> impl Iterator<Item = (HarnessId, &str)> {
         self.models.iter().filter_map(|(harness, model)| {
             HarnessId::parse(harness)
@@ -927,7 +835,6 @@ impl ModelPins {
         })
     }
 
-    /// Each harness with a pinned effort, in wire-name order.
     pub fn pinned_efforts(&self) -> impl Iterator<Item = (HarnessId, &EvalEffort)> {
         self.efforts.iter().filter_map(|(harness, effort)| {
             HarnessId::parse(harness)
@@ -980,7 +887,6 @@ impl ModelPins {
     }
 }
 
-/// One skill's cases, read from its Revision's `evals/` folder.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalSuite {
     cases: Vec<EvalCase>,
@@ -989,11 +895,6 @@ pub struct EvalSuite {
 }
 
 impl EvalSuite {
-    /// Builds a suite from cases in any order; they are kept sorted by id.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when there are no cases, too many, or two share an id.
     pub fn new(mut cases: Vec<EvalCase>, pins: ModelPins) -> Result<Self, ValidationError> {
         if cases.is_empty() {
             return Err(ValidationError::new("The suite has no cases", "evals"));
@@ -1037,13 +938,11 @@ impl EvalSuite {
         })
     }
 
-    /// The cases, sorted by id.
     #[must_use]
     pub fn cases(&self) -> &[EvalCase] {
         &self.cases
     }
 
-    /// The case with `id`.
     #[must_use]
     pub fn case(&self, id: &CaseId) -> Option<&EvalCase> {
         self.cases
@@ -1052,13 +951,11 @@ impl EvalSuite {
             .map(|index| &self.cases[index])
     }
 
-    /// The models the suite pins.
     #[must_use]
     pub const fn pins(&self) -> &ModelPins {
         &self.pins
     }
 
-    /// The digest results must share to be compared.
     #[must_use]
     pub const fn digest(&self) -> &SuiteDigest {
         &self.digest

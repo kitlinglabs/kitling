@@ -18,7 +18,6 @@ pub(super) fn ensure_unique_slug(
     ensure_unique_slug_except(snapshot, slug, kind, &[except_id])
 }
 
-/// Like [`ensure_unique_slug`], ignoring every Resource in `except`.
 pub(super) fn ensure_unique_slug_except(
     snapshot: &LibrarySnapshot,
     slug: &ResourceSlug,
@@ -41,10 +40,6 @@ pub(super) fn ensure_unique_slug_except(
         })
 }
 
-/// The slug a Resource named `name` takes: `slug` when no other Resource of `kind` holds it. When
-/// `slug` was cut to the 64-byte limit, a longer name may hold it while naming something else, so
-/// the first free `-2`, `-3`, … suffix tells them apart; an uncut slug that is taken refuses with
-/// [`ResourceNameTaken`].
 pub(super) fn free_invocation_slug(
     snapshot: &LibrarySnapshot,
     slug: ResourceSlug,
@@ -81,12 +76,9 @@ pub(super) fn validate_description(value: &str) -> Result<String, AuthoringError
     Ok(value.to_owned())
 }
 
-/// What a created Skill that loads on its own must have: a description, which is how a harness
-/// decides when to load it. Without one it would load on a meaningless match.
 pub(super) const INVOCABLE_DESCRIPTION_REQUIRED: &str =
     "A skill that loads on its own needs a description";
 
-/// Refuses a Skill that allows automatic invocation with an empty (trimmed) `description`.
 pub(super) fn ensure_invocable_description(
     kind: ResourceKind,
     invocation_policy: InvocationPolicy,

@@ -15,15 +15,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
 
-/// A route a scenario can open on. Its [`Route::name`] is the route part of registry ids and,
-/// by convention, its serde name in ad hoc JSON.
 pub trait Route: Clone + fmt::Debug + PartialEq + Serialize + DeserializeOwned {
-    /// The route's name: non-empty lowercase ASCII letters, digits, `-`, or `_`.
     fn name(&self) -> &str;
 }
 
-/// What an app's seed type must support: an app describes the state a frame starts from with
-/// any serde type, such as an enum of fixtures.
 pub trait Seed: Clone + fmt::Debug + PartialEq + Serialize + DeserializeOwned {}
 
 impl<T: Clone + fmt::Debug + PartialEq + Serialize + DeserializeOwned> Seed for T {}
@@ -37,17 +32,13 @@ pub trait Fault: Clone + fmt::Debug + PartialEq + Serialize + DeserializeOwned {
 
 impl<T: Clone + fmt::Debug + PartialEq + Serialize + DeserializeOwned> Fault for T {}
 
-/// The fault type of an app that injects none: a scenario that lists a fault is rejected.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum NoFault {}
 
-/// A scenario id: `route/state`, each part non-empty lowercase ASCII letters, digits, `-`, or
-/// `_`. Screenshots are named after it.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ScenarioId(String);
 
-/// Why a string is not a [`ScenarioId`].
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error(
     "scenario id {0:?} must be `route/state`: two non-empty parts of lowercase letters, digits, \
@@ -81,13 +72,11 @@ impl From<ScenarioId> for String {
 }
 
 impl ScenarioId {
-    /// The id as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
-    /// The file-name stem for this scenario's screenshots: the id with `/` as `-`.
     #[must_use]
     pub fn file_stem(&self) -> String {
         self.0.replace('/', "-")
@@ -113,40 +102,24 @@ impl fmt::Display for ScenarioId {
     }
 }
 
-/// One scenario: a route in a seeded state, with the app's faults, driven by acts, then checked
-/// on every theme and width.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[serde(bound(deserialize = "R: Route, S: Seed, F: Fault"))]
 pub struct Scenario<R, S, F = NoFault> {
-    /// `route/state`, unique in the registry.
     pub id: ScenarioId,
-    /// The route the app opens on.
     pub route: R,
-    /// What the app holds before the first frame.
     pub seed: S,
-    /// What the app makes go wrong while the frame runs, whatever the seed.
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<F>,
-    /// Interactions, in order, each followed by a settle.
     #[serde(default)]
     pub acts: Vec<Act>,
-    /// Checks on the settled frame after the last act.
     #[serde(default)]
     pub expect: Vec<Expectation>,
-    /// The widths the scenario runs at; empty runs it at every width the run asks for. For a
-    /// state only one width shows, such as a sidebar a compact window hides.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub widths: Vec<WidthClass>,
 }
 
 impl<R: Route, S: Seed, F: Fault> Scenario<R, S, F> {
-    /// A registry scenario `route/state` on `route` with `seed`, with no faults, acts, or
-    /// expectations yet; the id's route part is always the route's name.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidScenarioId`] when `state` (or the route's name) is not a valid id part.
     pub fn new(route: R, state: &str, seed: S) -> Result<Self, InvalidScenarioId> {
         Ok(Self {
             id: ScenarioId::try_from(format!("{}/{state}", route.name()))?,
@@ -159,34 +132,29 @@ impl<R: Route, S: Seed, F: Fault> Scenario<R, S, F> {
         })
     }
 
-    /// Runs the scenario only at `width`.
     #[must_use]
     pub fn only_at(mut self, width: WidthClass) -> Self {
         self.widths = vec![width];
         self
     }
 
-    /// Whether the scenario runs at `width`.
     #[must_use]
     pub fn runs_at(&self, width: WidthClass) -> bool {
         self.widths.is_empty() || self.widths.contains(&width)
     }
 
-    /// Adds a fault.
     #[must_use]
     pub fn fault(mut self, fault: F) -> Self {
         self.faults.push(fault);
         self
     }
 
-    /// Adds an act.
     #[must_use]
     pub fn act(mut self, act: Act) -> Self {
         self.acts.push(act);
         self
     }
 
-    /// Adds an expectation.
     #[must_use]
     pub fn expect(mut self, expectation: Expectation) -> Self {
         self.expect.push(expectation);
@@ -194,26 +162,18 @@ impl<R: Route, S: Seed, F: Fault> Scenario<R, S, F> {
     }
 }
 
-/// One interaction. Each runs to completion and the frame settles before the next.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Act {
-    /// Presses and releases the left mouse button at the center of the one matching control.
     Click(Query),
-    /// Moves keyboard focus to the one matching control with Tab, then presses and releases
-    /// Enter (a button clicks on the release).
     Activate(Query),
-    /// Clicks the one matching control, then types `text` one character at a time.
-    Type { target: Query, text: String },
+    Type {
+        target: Query,
+        text: String,
+    },
     /// Presses keystrokes, space-separated in GPUI's syntax (`enter`, `cmd-k`, `shift-tab`).
     Key(KeySequence),
-    /// Lets this many milliseconds of test time pass with no input, as a person waiting: the
-    /// clock advances in [`crate::driver::QUIET_PERIOD`] steps, settling after each, so a chain
-    /// of timers (a retry after a backoff, then another) fires in order.
     WaitMs(u64),
-    /// Turns the mouse wheel over the window's largest painted scroll area
-    /// (`Role::ScrollView`), one step at a time, until the one matching control is painted
-    /// wholly inside the viewport, as a person scrolls a long page to a control below it.
     ScrollTo(Query),
 }
 
@@ -232,7 +192,6 @@ impl Act {
 #[serde(try_from = "String", into = "String")]
 pub struct KeySequence(String);
 
-/// Why a string is not a [`KeySequence`].
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum InvalidKeySequence {
     #[error("a key act needs at least one keystroke")]
@@ -265,7 +224,6 @@ impl From<KeySequence> for String {
 }
 
 impl KeySequence {
-    /// The keystrokes, in order.
     #[must_use]
     pub fn keystrokes(&self) -> Vec<gpui::Keystroke> {
         self.0
@@ -276,33 +234,21 @@ impl KeySequence {
             .collect()
     }
 
-    /// The sequence as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// A check on the settled frame, or for [`Expectation::Never`], on every frame drawn. Queries
-/// match painted nodes only.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expectation {
-    /// At least one node matches.
     Present(Query),
-    /// No node matches.
     Absent(Query),
-    /// No node matches on any frame drawn while the scenario runs: every settle round before,
-    /// during, and after each act, not only the last frame. It catches a state that flashes
-    /// past.
     Never(Query),
-    /// Exactly one node matches and it holds keyboard focus.
     Focused(Query),
-    /// Exactly one node matches and it is disabled.
     Disabled(Query),
-    /// Exactly one node matches and it is selected (the current item of its set).
     Selected(Query),
-    /// Exactly `count` nodes match.
     Count { query: Query, count: usize },
 }
 
@@ -341,10 +287,8 @@ pub enum Appearance {
 }
 
 impl Appearance {
-    /// Both, in report order.
     pub const ALL: [Self; 2] = [Self::Light, Self::Dark];
 
-    /// The name used on the command line, in reports, and in screenshot names.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -353,29 +297,22 @@ impl Appearance {
         }
     }
 
-    /// Parses a command-line name.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|value| value.as_str() == name)
     }
 }
 
-/// A window width class. The app picks each class's size
-/// ([`crate::app::VerifyApp::window_size`]); [`WidthClass::default_size`] is the default.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WidthClass {
-    /// A narrow window, usually the app's minimum width.
     Compact,
-    /// A typical desktop window.
     Regular,
 }
 
 impl WidthClass {
-    /// Both, in report order.
     pub const ALL: [Self; 2] = [Self::Compact, Self::Regular];
 
-    /// The name used on the command line, in reports, and in screenshot names.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -384,13 +321,11 @@ impl WidthClass {
         }
     }
 
-    /// Parses a command-line name.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|value| value.as_str() == name)
     }
 
-    /// The default content size in logical pixels: 720x800 compact, 1280x800 regular.
     #[must_use]
     pub const fn default_size(self) -> Size<Pixels> {
         match self {
@@ -400,7 +335,6 @@ impl WidthClass {
     }
 }
 
-/// The scenarios whose id matches any of `globs`; every scenario when `globs` is empty.
 #[must_use]
 pub fn select<R, S, F>(
     scenarios: Vec<Scenario<R, S, F>>,
@@ -419,8 +353,6 @@ pub fn select<R, S, F>(
         .collect()
 }
 
-/// Whether `id` matches `glob`, where `*` matches any run of characters (including `/`) and
-/// every other character matches itself.
 #[must_use]
 pub fn glob_matches(glob: &str, id: &str) -> bool {
     let mut parts = glob.split('*');
@@ -444,7 +376,6 @@ pub fn glob_matches(glob: &str, id: &str) -> bool {
     rest.len() >= last.len() && rest.ends_with(last)
 }
 
-/// Why a scenario registry is invalid.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum InvalidRegistry {
     #[error("{0} is registered twice")]
@@ -462,10 +393,6 @@ pub enum InvalidRegistry {
 ///
 /// Ids are unique, each starts with its route's name, and every [`Act::keys`] literal is valid GPUI keystroke syntax. Call it from a
 /// test over the app's registry; the runner also calls it before running anything.
-///
-/// # Errors
-///
-/// Returns the first [`InvalidRegistry`] found.
 pub fn validate_registry<R: Route, S, F>(
     scenarios: &[Scenario<R, S, F>],
 ) -> Result<(), InvalidRegistry> {
@@ -677,7 +604,6 @@ mod tests {
         Ok(())
     }
 
-    /// An app's own fault type, as an app names what its reads answer.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case", deny_unknown_fields)]
     struct TestFault {

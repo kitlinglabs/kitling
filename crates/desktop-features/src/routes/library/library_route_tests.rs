@@ -416,8 +416,6 @@ fn continuation_replaces_with_authoritative_prefix_and_preserves_identity() {
     );
 }
 
-/// A grid card shows up to two lines of description: a long one wraps to a second line and
-/// stops there, while a short one keeps a single line.
 #[gpui::test]
 fn grid_cards_show_two_lines_of_description(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{ShellFrame, mount, settle};

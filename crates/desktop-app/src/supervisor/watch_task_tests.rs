@@ -4,8 +4,6 @@ use crate::library_watch::fixtures::{
 };
 use engine::library_runtime::SourceRefreshRequest;
 
-/// A write to a harness plugin record asks only for the plugin observation: no source scan,
-/// no indexed refresh, and no watch re-arm.
 #[test]
 fn a_plugin_record_write_enqueues_a_plugin_observation_and_no_source_scan() {
     let messages = [
@@ -30,7 +28,6 @@ fn a_plugin_record_write_enqueues_a_plugin_observation_and_no_source_scan() {
     assert!(scheduler.take_next_maintenance().is_none());
 }
 
-/// Usage activity alone is held for its debounce: no subscriber is woken for the batch.
 #[gpui::test]
 fn an_activity_only_batch_wakes_no_subscriber(cx: &gpui::TestAppContext) {
     use crate::library_watch::RootedRequest;
@@ -68,8 +65,6 @@ fn an_activity_only_batch_wakes_no_subscriber(cx: &gpui::TestAppContext) {
     );
 }
 
-/// A plugin root that appears or vanishes re-arms the native watches and still asks for the
-/// plugin observation, so later changes to it are seen.
 #[test]
 fn a_plugin_root_presence_change_rearms_and_enqueues_a_plugin_observation() {
     let invalidation = coalesce_watch_messages(&[WatchMessage::Event(WatchInvalidation {
@@ -161,8 +156,6 @@ fn source_invalidation_does_not_admit_unrelated_usage_work() {
     assert!(scheduler.take_next_maintenance().is_none());
 }
 
-/// A watch loop over the delivery registry, whose one subscriber is a Library window, after this
-/// process committed a mutation of the Resource `own` at the returned instant.
 fn watch_after_own_write() -> (
     WatchLoop,
     std::rc::Rc<RefCell<LibraryRegistry>>,
@@ -193,7 +186,6 @@ fn watch_after_own_write() -> (
     (watch, state, mailbox, written)
 }
 
-/// The watcher's report of canonical writes to each of `resource_ids`.
 fn canonical_writes(resource_ids: &[&str]) -> Vec<WatchMessage> {
     resource_ids
         .iter()
@@ -216,8 +208,6 @@ fn assert_processed_in_full(
     ));
 }
 
-/// The watcher reporting the app's own just-settled write repeats what the mutation's
-/// settlement already published: no subscriber wakes and nothing is reconciled.
 #[gpui::test]
 fn an_own_write_echo_wakes_no_subscriber_and_enqueues_no_reconcile(cx: &gpui::TestAppContext) {
     let (mut watch, _state, mailbox, written) = watch_after_own_write();
@@ -234,7 +224,6 @@ fn an_own_write_echo_wakes_no_subscriber_and_enqueues_no_reconcile(cx: &gpui::Te
     assert!(watch.scheduler.take_next_maintenance().is_none());
 }
 
-/// The rest of a batch still counts when its Library part is the app's own write.
 #[gpui::test]
 fn an_own_write_echo_keeps_the_source_part_of_its_batch(cx: &gpui::TestAppContext) {
     let (mut watch, _state, mailbox, written) = watch_after_own_write();
@@ -312,7 +301,6 @@ fn a_root_change_alongside_an_own_write_is_processed_in_full(cx: &gpui::TestAppC
     assert_processed_in_full(&watch, &mailbox);
 }
 
-/// Settling a committed mutation is what marks its Resource as the app's own write.
 #[gpui::test]
 fn a_committed_mutation_marks_its_resource_as_an_own_write(cx: &gpui::TestAppContext) {
     use crate::supervisor::subscriber_delivery::settle_resource_change;
@@ -366,8 +354,6 @@ fn a_committed_mutation_marks_its_resource_as_an_own_write(cx: &gpui::TestAppCon
     assert!(watch.scheduler.take_next_maintenance().is_none());
 }
 
-/// The watcher reporting files inside a harness folder this process just delivered to repeats
-/// what the delivery already published: no source scan follows and no subscriber wakes.
 #[gpui::test]
 fn an_own_harness_write_echo_drops_the_source_part(cx: &gpui::TestAppContext) {
     let home = tempfile::tempdir().unwrap_or_else(|error| panic!("temporary home: {error}"));
@@ -412,8 +398,6 @@ fn an_own_harness_write_echo_drops_the_source_part(cx: &gpui::TestAppContext) {
     ));
 }
 
-/// While a Harness reconciliation is queued, source changes are held, and one trailing
-/// observation of all of them follows once they go quiet.
 #[gpui::test]
 fn source_changes_during_a_reconciliation_release_one_trailing_observation(
     cx: &gpui::TestAppContext,

@@ -34,7 +34,6 @@ fn saved(cx: &mut VisualTestContext) -> Option<EvalSetup> {
     cx.update(|_, cx| preference_writer::current_eval_setup(cx).0)
 }
 
-/// The page over Claude Code 2.1.330 and Codex 0.98, drawn once so its fields exist.
 fn open(cx: &mut gpui::TestAppContext) -> (Entity<EvalsSettingsView>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -67,7 +66,6 @@ fn type_budget(view: &Entity<EvalsSettingsView>, typed: &str, cx: &mut VisualTes
     cx.run_until_parked();
 }
 
-/// The trials at once, budget, and setup a page opened again shows.
 fn reopened(cx: &mut VisualTestContext) -> (TrialsAtOnce, Option<NonZeroU64>, Option<EvalSetup>) {
     let again = cx.update(|window, cx| {
         let again = cx.new(|cx| EvalsSettingsView::new(None, cx));
@@ -186,8 +184,6 @@ fn settings_save_through_the_writer_and_open_as_saved(cx: &mut gpui::TestAppCont
     );
 }
 
-/// Settings keeps the page across visits: shown again, it drops a budget that didn't read and
-/// starts from the saved setup, as a page built afresh does.
 #[gpui::test]
 fn a_page_shown_again_starts_from_the_saved_setup(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {

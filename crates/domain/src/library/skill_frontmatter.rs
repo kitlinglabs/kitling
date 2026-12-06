@@ -26,8 +26,6 @@ pub fn split_skill_frontmatter(content: &str) -> Option<(Vec<String>, String)> {
     Some((header, body))
 }
 
-/// [`split_skill_frontmatter`] with the body exactly as written: every byte after the closing
-/// `---` line.
 fn split_frontmatter_verbatim(content: &str) -> Option<(Vec<String>, &str)> {
     let content = content.trim_start_matches('\u{feff}').trim_start();
     let mut lines = content.split_inclusive('\n');
@@ -49,8 +47,6 @@ fn split_frontmatter_verbatim(content: &str) -> Option<(Vec<String>, &str)> {
     None
 }
 
-/// The non-empty `description` that `content`'s own frontmatter declares, decoded as discovery
-/// reads it (a quoted, plain, block, or folded scalar).
 #[must_use]
 pub fn frontmatter_description(content: &str) -> Option<String> {
     let (header, _) = split_frontmatter_verbatim(content)?;
@@ -110,7 +106,6 @@ where
     result.trim().to_owned()
 }
 
-/// Whether `header` holds `field` (spelled with its colon, `name:`) with a non-empty value.
 #[must_use]
 pub fn frontmatter_field_present(header: &[String], field: &str) -> bool {
     header.iter().any(|line| {
@@ -120,7 +115,6 @@ pub fn frontmatter_field_present(header: &[String], field: &str) -> bool {
     })
 }
 
-/// Sets, replaces, or (with `None`) removes one frontmatter header line.
 pub fn set_frontmatter_field(header: &mut Vec<String>, field: &str, value: Option<&str>) {
     let existing = header
         .iter()
@@ -135,8 +129,6 @@ pub fn set_frontmatter_field(header: &mut Vec<String>, field: &str, value: Optio
     }
 }
 
-/// The body an editor shows for a Skill entrypoint: the text after its frontmatter, without
-/// the blank lines that separate the two. An entrypoint without frontmatter is all body.
 #[must_use]
 pub fn skill_body(content: &str) -> String {
     match split_skill_frontmatter(content) {
@@ -145,8 +137,6 @@ pub fn skill_body(content: &str) -> String {
     }
 }
 
-/// What a Resource's body editor shows of its entrypoint: a Skill's body without the
-/// frontmatter its name and description fields own, any other kind's whole entrypoint.
 #[must_use]
 pub fn editable_entrypoint(resource: &crate::resource::Resource) -> String {
     if resource.kind == crate::resource::ResourceKind::Skill {
@@ -197,8 +187,6 @@ pub fn with_skill_identity(
     format!("---\n{}\n---\n{tail}", rebuilt.join("\n"))
 }
 
-/// Sets top-level `field` to `value`, dropping the indented lines a block or folded value
-/// continued on, or appends it when absent.
 fn replace_top_level_field(header: &mut Vec<String>, field: &str, value: &str) {
     let line = format!("{field}: {value}");
     let Some(index) = header.iter().position(|line| {
@@ -386,8 +374,6 @@ mod tests {
         );
     }
 
-    /// Rebuilding the frontmatter adds no blank line before the body: a whole entrypoint keeps
-    /// its body's bytes, and a body alone takes the separation its previous entrypoint had.
     #[test]
     fn rebuilding_keeps_the_body_where_it_was() {
         assert_eq!(

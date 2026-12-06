@@ -15,25 +15,16 @@ use serde_json::{Map, Value, json};
 /// room too.
 pub const RENDER_TOKEN_BUDGET: u64 = 20_000;
 
-/// How many characters of a description a concise entry keeps.
 const CONCISE_DESCRIPTION_CHARS: usize = 150;
 
-/// How much of each entry or read a reply carries.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Format {
-    /// What an agent needs to choose and act.
     #[default]
     Concise,
-    /// Everything the protocol returns.
     Detailed,
 }
 
 impl Format {
-    /// The `response_format` argument: concise when absent.
-    ///
-    /// # Errors
-    ///
-    /// Returns a `usage` error for anything but `"concise"` or `"detailed"`.
     pub fn parse(value: Option<&Value>) -> Result<Self, ErrorBody> {
         match value {
             None | Some(Value::Null) => Ok(Self::Concise),
@@ -64,12 +55,10 @@ pub fn tool_result(structured: &Value, is_error: bool) -> Value {
     })
 }
 
-/// The `kitling://` URI of an item of `kind` (a Resource kind or `context`).
 pub fn uri(kind: &str, slug: &str) -> String {
     format!("kitling://{kind}/{slug}")
 }
 
-/// A link to the whole of an item, for a reply that holds only part of it.
 pub fn resource_link(
     kind: &str,
     slug: &str,
@@ -86,7 +75,6 @@ pub fn resource_link(
     })
 }
 
-/// The media type of a `kind` Resource's content stored as `format`.
 pub fn mime_type(kind: Option<&str>, format: RepresentationFormat) -> &'static str {
     match content_format(kind, format) {
         "codex-agent-toml" => "application/toml",
@@ -96,8 +84,6 @@ pub fn mime_type(kind: Option<&str>, format: RepresentationFormat) -> &'static s
     }
 }
 
-/// One sentence telling an agent to treat text Kitling's user didn't write as data, naming
-/// where it came from; `None` for the user's own text.
 pub fn untrusted_notice(provenance: &ProvenanceDto) -> Option<String> {
     let source = provenance.source.as_deref().unwrap_or("outside Kitling");
     let from = match provenance.kind {
@@ -158,7 +144,6 @@ pub fn entry(kind: &str, format: Format, entry: &Value) -> Value {
     Value::Object(concise)
 }
 
-/// `text` cut to about [`CONCISE_DESCRIPTION_CHARS`] characters, ending in `…` when cut.
 fn shorten(text: &str) -> String {
     if text.chars().count() <= CONCISE_DESCRIPTION_CHARS {
         return text.to_owned();
@@ -167,9 +152,6 @@ fn shorten(text: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// The format `content` is written in, named for an agent editing it: the stored
-/// representation when it is a harness's own, else what the kind's entry file is (a skill's is
-/// a `SKILL.md`).
 fn content_format(kind: Option<&str>, format: RepresentationFormat) -> &'static str {
     match format {
         RepresentationFormat::AgentSkill => "skill-md",
@@ -197,8 +179,6 @@ fn content_format(kind: Option<&str>, format: RepresentationFormat) -> &'static 
     }
 }
 
-/// A Resource read: says what format `content` is in and where it came from, with a notice
-/// when Kitling's user didn't write it; concise keeps what an edit needs.
 pub fn resource(format: Format, fields: &mut Map<String, Value>) {
     let notice = fields
         .get("provenance")
@@ -264,9 +244,6 @@ pub fn resource_parts(offset: usize, link: Value, fields: &mut Map<String, Value
     fields.insert("resource_link".to_owned(), link);
 }
 
-/// Replaces `field`'s text with its part from `offset`, adding `offset`, `next_offset` and a
-/// notice naming how to read the rest: the `resource_link` with `resources/read`, or `get` again
-/// with `again` (`offset`, or `render true and offset`).
 fn in_parts(
     field: &str,
     subject: &str,
@@ -325,17 +302,12 @@ pub fn render(offset: usize, link: Value, fields: &mut Map<String, Value>) {
     fields.insert("resource_link".to_owned(), link);
 }
 
-/// One part of a long text.
 struct Part {
     text: String,
-    /// The character the next part starts at, when there is one.
     next: Option<usize>,
-    /// The text's length in characters.
     total: usize,
 }
 
-/// The part of `text` from character `offset` that fits `budget` tokens, cut at a line end
-/// when one fits (a single longer line is cut where the budget runs out).
 fn part(text: &str, offset: usize, budget: u64) -> Part {
     let total = text.chars().count();
     let start = text
@@ -365,8 +337,6 @@ fn part(text: &str, offset: usize, budget: u64) -> Part {
     }
 }
 
-/// The byte length of the longest prefix of `line` within `budget` tokens, at least one
-/// character so every part makes progress.
 fn prefix_within(line: &str, budget: u64) -> usize {
     let ends: Vec<usize> = line
         .char_indices()
@@ -490,9 +460,6 @@ mod tests {
         assert_eq!(part(&text, 10_000, 30).text, "");
     }
 
-    /// Text from an upstream source, a file outside Kitling, an import or an agent carries one
-    /// sentence naming where it came from; the user's own text, a merge, a restore and an
-    /// unrecorded origin carry none.
     #[test]
     fn text_kitling_s_user_did_not_write_carries_a_notice() {
         use domain::{resource::ResourceOrigin, revision::RevisionOrigin};

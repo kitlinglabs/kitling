@@ -21,7 +21,6 @@ fn targets(route: &super::GlobalSearchRoute) -> Vec<super::GlobalSearchTarget> {
         .collect()
 }
 
-/// Types `query` into the palette's field and reports it as the palette's `on_query` does.
 fn type_query(
     route: &gpui::Entity<super::GlobalSearchRoute>,
     query: &str,
@@ -36,8 +35,6 @@ fn type_query(
     });
 }
 
-/// Both sources of a query answer after the query changed: neither answer is shown, and the
-/// new query's answers are.
 #[gpui::test]
 fn search_answers_for_a_changed_query_are_not_shown(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{TempLibrary, open_library, settle_library};
@@ -85,8 +82,6 @@ fn search_answers_for_a_changed_query_are_not_shown(cx: &mut gpui::TestAppContex
     assert!(!route.read_with(cx, super::GlobalSearchRoute::searching));
 }
 
-/// Opens the palette on a Library holding "Alpha skill" and "Alpha prompt", installs `faults`
-/// for the reads that follow, and types "Alpha"; returns the route and the window.
 fn search_alpha_with_faults<'a>(
     cx: &'a mut gpui::TestAppContext,
     library: &crate::test_harness::TempLibrary,
@@ -119,7 +114,6 @@ fn alpha_library() -> crate::test_harness::TempLibrary {
     library
 }
 
-/// The Resource and Prompt sources' failures, as their rows show them.
 fn source_failures(
     route: &gpui::Entity<super::GlobalSearchRoute>,
     cx: &gpui::VisualTestContext,
@@ -132,8 +126,6 @@ fn source_failures(
     })
 }
 
-/// Sources the Library answers busy are asked again quietly: no failure shows while they
-/// retry, and their results do once the Library has room.
 #[gpui::test]
 fn busy_search_sources_are_asked_again_quietly_until_they_answer(cx: &mut gpui::TestAppContext) {
     use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault};
@@ -168,8 +160,6 @@ fn busy_search_sources_are_asked_again_quietly_until_they_answer(cx: &mut gpui::
     assert!(!route.read_with(cx, super::GlobalSearchRoute::searching));
 }
 
-/// Sources still busy after every quiet retry fail, in plain words: no raw error and no
-/// "try again in a moment" (the row has its own Try again).
 #[gpui::test]
 fn search_sources_busy_past_every_retry_fail_in_plain_words(cx: &mut gpui::TestAppContext) {
     use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault};
@@ -628,7 +618,6 @@ fn names_that_answer_the_query_rank_first() {
     assert_eq!(super::name_match_rank("anything", ""), 0);
 }
 
-/// Contexts list after Resources and Prompts, and a Context without a description says so.
 #[gpui::test]
 fn contexts_list_last_and_name_their_kind(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();

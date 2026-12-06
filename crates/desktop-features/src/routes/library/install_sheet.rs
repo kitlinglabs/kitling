@@ -1,5 +1,5 @@
 //! The Install sheet's state (design spec S2), for the trust decisions that still open a sheet:
-//! importing a skill folder, and a command-line trust request (S2c), which reopens an install or
+//! importing a skill folder, and a command-line trust request, which reopens an install or
 //! the review of a Resource's waiting files bound to what the command line asked for. Every
 //! other install is one click.
 //!
@@ -21,33 +21,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// One answer to one question about a file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InstallAnswer {
     Allow,
     DontAllow,
 }
 
-/// Whether `path` names a zip: a shared skill the Install sheet opens
-/// ([`SheetSource::Archive`]).
 pub(crate) fn is_zip(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
 }
 
-/// What the sheet reads.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SheetSource {
-    /// A skill folder to install.
     Folder(String),
-    /// A shared skill (`.zip`) to install: unpacked into a private folder first, then read as
-    /// one ([`InstallSheet::hold_archive`]).
     Archive { path: String },
-    /// A Resource whose files wait for approval.
     Resource(ResourceId),
 }
 
-/// What the sheet shows once read.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SheetSubject {
     Install(Box<InstallPreview>),
@@ -55,7 +46,6 @@ pub(crate) enum SheetSubject {
 }
 
 impl SheetSubject {
-    /// One row per file that needs decisions.
     pub(crate) fn decisions(&self) -> &[InstallDecision] {
         match self {
             Self::Install(preview) => &preview.decisions,
@@ -63,7 +53,6 @@ impl SheetSubject {
         }
     }
 
-    /// The install preview, for an install of a folder.
     pub(crate) fn install_preview(&self) -> Option<&InstallPreview> {
         match self {
             Self::Install(preview) => Some(preview),
@@ -79,87 +68,63 @@ impl SheetSubject {
     }
 }
 
-/// A command-line trust request the sheet answers, with what it asked for.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct TrustRequestRef {
-    /// The `trust` proposal's id; the grant consumes it.
     pub(crate) id: String,
-    /// The digest the command line reviewed; the grant binds to it.
     pub(crate) digest: Option<BundleDigest>,
-    /// The command line's answers, shown for review.
     pub(crate) allowed: Vec<FileApproval>,
     pub(crate) declined: Vec<FileApproval>,
-    /// Targets the command line deselected.
     pub(crate) excluded_target_ids: Vec<String>,
 }
 
-/// Where the sheet is in its flow.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum InstallPhase {
-    /// Nothing is shown.
     #[default]
     Closed,
     Loading(SheetSource),
-    /// The source could not be read (offline, or another failure); Retry reads it again.
     Failed {
         source: SheetSource,
         failure: ReadFailure,
     },
-    /// The source itself holds nothing to install, or breaks a bundle rule. No retry.
     Refused {
         source: SheetSource,
         refusal: InstallRefusal,
     },
-    /// Read and shown, with what the last confirm (or the read after a conflict) left to say.
     Ready {
         subject: SheetSubject,
         outcome: ConfirmOutcome,
     },
-    /// The decision was submitted and has not answered.
     Busy(SheetSubject),
 }
 
-/// What a shown sheet says about its last confirm. One at a time: each new confirm clears it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ConfirmOutcome {
-    /// Nothing to say: not confirmed yet.
     #[default]
     Clean,
-    /// The decision changed nothing; Retry may succeed.
     Failed,
-    /// Refused for a reason no retry changes; the line says why, without Retry.
     Refused(&'static str),
-    /// The source changed since it was shown, and was read again.
     SourceChanged,
 }
 
 impl ConfirmOutcome {
-    /// Whether the failure line shows (with Retry unless refused).
     pub(crate) const fn failed(self) -> bool {
         matches!(self, Self::Failed | Self::Refused(_))
     }
 }
 
-/// The answer to "You already have a skill named …": neither is preselected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ClashAnswer {
-    /// Install as a new skill under the next free name (`code-review-2`).
     KeepBoth,
-    /// A new version of the Library's skill, which Undo takes back.
     ReplaceYours,
 }
 
-/// What a taken name asks of the sheet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NameClash {
-    /// The Library's skill of this name holds these very files: nothing to install.
     SameFiles,
-    /// Another skill has the name: Keep both, or Replace yours when `replaceable`.
     Taken { replaceable: bool },
 }
 
 impl NameClash {
-    /// The clash `preview` shows, if its name is taken.
     pub(crate) fn of(preview: &InstallPreview) -> Option<Self> {
         if !preview.name_taken {
             return None;
@@ -195,20 +160,17 @@ impl ReadToken {
     }
 }
 
-/// The sheet's current read, and whether it reads the source again after a conflict.
 #[derive(Default)]
 struct SheetRead {
     token: ReadToken,
     after_conflict: bool,
 }
 
-/// What the sheet's primary action submits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SheetConfirm {
     Install {
         path: String,
         reviewed: ReviewedInstall,
-        /// Replace yours: the Library skill that takes these files as its newest version.
         replace: Option<ResourceId>,
     },
     Approve {
@@ -218,17 +180,12 @@ pub(crate) enum SheetConfirm {
     },
 }
 
-/// A part of the sheet closed until asked for.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum SheetSection {
-    /// Show details.
     Details,
-    /// Where it goes, open for changing.
     Targets,
 }
 
-/// Where an install lands when the user chose it in the sheet: every project (user scope) or
-/// one Project. Unchosen, the install follows the page it was started from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum InstallPlace {
     AllProjects,
@@ -236,7 +193,6 @@ pub(crate) enum InstallPlace {
 }
 
 impl InstallPlace {
-    /// The Project an install into this place targets; `None` for every project.
     pub(crate) fn project_id(&self) -> Option<&str> {
         match self {
             Self::AllProjects => None,
@@ -245,28 +201,20 @@ impl InstallPlace {
     }
 }
 
-/// The Install sheet's state entity.
 #[derive(Default)]
 pub(crate) struct InstallSheet {
-    /// The place chosen in this sheet, if the user changed it.
     chosen_place: Option<InstallPlace>,
     phase: InstallPhase,
     answers: BTreeMap<FileApproval, InstallAnswer>,
-    /// Targets the user deselected.
     excluded: BTreeSet<String>,
-    /// The parts of the sheet opened for a closer look.
     open: BTreeSet<SheetSection>,
     request: Option<TrustRequestRef>,
-    /// The read in flight, or the last one; a new one per read.
     read: SheetRead,
-    /// The answer to a taken name, once chosen.
     clash: Option<ClashAnswer>,
-    /// The zip the sheet shows, unpacked; its folder goes when the sheet lets go of it.
     opened: Option<runtime::opened_archives::OpenedArchive>,
 }
 
 impl InstallSheet {
-    /// The sheet's current read.
     #[cfg(test)]
     pub(crate) fn read_token(&self) -> ReadToken {
         self.read.token.clone()
@@ -279,7 +227,6 @@ impl InstallSheet {
         }
     }
 
-    /// The decision in flight ends with `outcome`: the sheet shows it again with its answers.
     fn confirm_ended(&mut self, outcome: ConfirmOutcome, cx: &mut Context<Self>) {
         if let InstallPhase::Busy(subject) = std::mem::take(&mut self.phase) {
             self.phase = InstallPhase::Ready { subject, outcome };
@@ -295,7 +242,6 @@ impl InstallSheet {
         self.open.contains(&SheetSection::Details)
     }
 
-    /// Opens `section`, or closes it.
     fn toggle(&mut self, section: SheetSection, cx: &mut Context<Self>) {
         if !self.open.remove(&section) {
             self.open.insert(section);
@@ -307,7 +253,6 @@ impl InstallSheet {
         matches!(self.outcome(), ConfirmOutcome::SourceChanged)
     }
 
-    /// The command-line request the sheet answers, if any.
     pub(crate) const fn request(&self) -> Option<&TrustRequestRef> {
         self.request.as_ref()
     }
@@ -316,7 +261,6 @@ impl InstallSheet {
         !matches!(self.phase, InstallPhase::Closed)
     }
 
-    /// What the sheet reads, to read it again.
     pub(crate) fn source(&self) -> Option<SheetSource> {
         match &self.phase {
             InstallPhase::Closed | InstallPhase::Refused { .. } => None,
@@ -349,17 +293,14 @@ impl InstallSheet {
         self.toggle(SheetSection::Targets, cx);
     }
 
-    /// The answer to one question.
     pub(crate) fn answer(&self, question: &FileApproval) -> Option<InstallAnswer> {
         self.answers.get(question).copied()
     }
 
-    /// Whether `target_id` will receive the install.
     pub(crate) fn receives(&self, target_id: &str) -> bool {
         !self.excluded.contains(target_id)
     }
 
-    /// Every question to answer.
     pub(crate) fn questions(&self) -> Vec<FileApproval> {
         match &self.phase {
             InstallPhase::Ready { subject, .. } | InstallPhase::Busy(subject) => subject
@@ -380,7 +321,6 @@ impl InstallSheet {
         }
     }
 
-    /// How many questions are still unanswered, a taken name's among them.
     pub(crate) fn unanswered(&self) -> usize {
         let clash =
             matches!(self.name_clash(), Some(NameClash::Taken { .. })) && self.clash.is_none();
@@ -391,7 +331,6 @@ impl InstallSheet {
             + usize::from(clash)
     }
 
-    /// What the shown install's taken name asks, if anything.
     pub(crate) fn name_clash(&self) -> Option<NameClash> {
         match &self.phase {
             InstallPhase::Ready { subject, .. } | InstallPhase::Busy(subject) => {
@@ -401,7 +340,6 @@ impl InstallSheet {
         }
     }
 
-    /// The answer to a taken name, once chosen.
     pub(crate) const fn clash_answer(&self) -> Option<ClashAnswer> {
         self.clash
     }
@@ -419,7 +357,6 @@ impl InstallSheet {
         }
     }
 
-    /// The name of the skill the sheet installs, while it is shown or installing.
     pub(crate) fn name_of_install(&self) -> Option<String> {
         match &self.phase {
             InstallPhase::Ready { subject, .. } | InstallPhase::Busy(subject) => subject
@@ -429,7 +366,6 @@ impl InstallSheet {
         }
     }
 
-    /// The zip the sheet shows, if it shows one: its file name, for "From Code Review.zip".
     pub(crate) fn archive_name(&self) -> Option<String> {
         self.opened.as_ref().map(|opened| {
             opened
@@ -439,8 +375,6 @@ impl InstallSheet {
         })
     }
 
-    /// Holds the zip `read` unpacked, while `read` is still the sheet's read of it: the sheet
-    /// then reads its folder. Returns whether it was held; an unheld one is removed at once.
     pub(crate) fn hold_archive(
         &mut self,
         read: &ReadToken,
@@ -453,7 +387,6 @@ impl InstallSheet {
         true
     }
 
-    /// Whether the files changed since the command line reviewed them.
     pub(crate) fn request_is_stale(&self) -> bool {
         let Some(digest) = self
             .request
@@ -465,8 +398,6 @@ impl InstallSheet {
         matches!(&self.phase, InstallPhase::Ready { subject, .. } if subject.digest() != digest)
     }
 
-    /// Whether the primary action is enabled: a read subject with something to decide, every
-    /// question answered, and (for a request) the same files the command line reviewed.
     pub(crate) fn can_confirm(&self) -> bool {
         let InstallPhase::Ready { subject, .. } = &self.phase else {
             return false;
@@ -478,14 +409,10 @@ impl InstallSheet {
         has_something && self.unanswered() == 0 && !self.request_is_stale()
     }
 
-    /// Starts reading `source`, stopping the read before it. A command-line request brings
-    /// its own answers, shown again. The token names this read to its answer.
-    /// The place the user chose in this sheet, if any.
     pub(crate) const fn chosen_place(&self) -> Option<&InstallPlace> {
         self.chosen_place.as_ref()
     }
 
-    /// Installs into `place`; the caller reads the source again for it.
     pub(crate) fn choose_place(&mut self, place: InstallPlace) {
         self.chosen_place = Some(place);
     }
@@ -527,7 +454,6 @@ impl InstallSheet {
         self.read.token.clone()
     }
 
-    /// Shows `subject`, already read.
     #[cfg(test)]
     pub(crate) fn show(&mut self, subject: SheetSubject, cx: &mut Context<Self>) {
         self.clash = None;
@@ -544,8 +470,6 @@ impl InstallSheet {
         cx.notify();
     }
 
-    /// Accepts the answer of `read`, the sheet's read in flight; any other read's answer
-    /// changes nothing.
     pub(crate) fn receive(
         &mut self,
         read: &ReadToken,
@@ -590,7 +514,6 @@ impl InstallSheet {
         cx.notify();
     }
 
-    /// Answers one question.
     pub(crate) fn set_answer(
         &mut self,
         question: FileApproval,
@@ -604,7 +527,6 @@ impl InstallSheet {
         }
     }
 
-    /// Selects or deselects one Target; deselecting all keeps the install in the Library only.
     pub(crate) fn toggle_target(&mut self, target_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.phase, InstallPhase::Ready { .. }) {
             return;
@@ -626,8 +548,6 @@ impl InstallSheet {
             .collect()
     }
 
-    /// Starts the decision bound to what was shown and the answers given. `None` until it can
-    /// be confirmed.
     pub(crate) fn begin_confirm(&mut self, cx: &mut Context<Self>) -> Option<SheetConfirm> {
         if !self.can_confirm() {
             return None;
@@ -666,19 +586,14 @@ impl InstallSheet {
         Some(confirm)
     }
 
-    /// The install was refused for `line`, which no retry changes: the sheet stays with its
-    /// answers and says why, without Retry.
     pub(crate) fn confirm_refused(&mut self, line: &'static str, cx: &mut Context<Self>) {
         self.confirm_ended(ConfirmOutcome::Refused(line), cx);
     }
 
-    /// The decision changed nothing; the sheet stays with its answers.
     pub(crate) fn confirm_failed(&mut self, cx: &mut Context<Self>) {
         self.confirm_ended(ConfirmOutcome::Failed, cx);
     }
 
-    /// The source changed since it was shown: the sheet reads it again and says why. Returns
-    /// what to read, and the read's token.
     pub(crate) fn source_changed_since_review(
         &mut self,
         cx: &mut Context<Self>,
@@ -690,7 +605,6 @@ impl InstallSheet {
         Some((source, read))
     }
 
-    /// Closes the sheet, stopping a read in flight; refused while a decision is in flight.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         if matches!(self.phase, InstallPhase::Busy(_)) {
             return;
@@ -700,8 +614,6 @@ impl InstallSheet {
         cx.notify();
     }
 
-    /// The decision committed, or the sheet's Library left the window: the sheet ends, whatever
-    /// it holds, stopping a read in flight.
     pub(crate) fn finished(&mut self, cx: &mut Context<Self>) {
         self.read.token.cancel();
         *self = Self::default();

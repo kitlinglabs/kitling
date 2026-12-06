@@ -342,7 +342,6 @@ fn hostile_descriptions_cannot_inject_frontmatter_keys()
     Ok(())
 }
 
-/// A bundle holding only the Resource's entrypoint.
 fn entrypoint_bundle(
     resource: &Resource,
 ) -> std::result::Result<CanonicalBundle, Box<dyn std::error::Error>> {
@@ -356,7 +355,6 @@ fn entrypoint_bundle(
     ])?)
 }
 
-/// One invocation-policy rendering expectation.
 struct PolicyCase {
     name: &'static str,
     kind: ResourceKind,
@@ -589,10 +587,6 @@ fn instruction_rendering_is_standalone_and_harness_specific()
     Ok(())
 }
 
-/// Rendering reads frontmatter by the lenient boundary it always had, so delivered bytes do not
-/// change for existing files. Each expectation is the `sources` branch's output: a padded or
-/// indented `---`, CRLF, a BOM and leading blank lines all still read as frontmatter; a later
-/// `---` rule or one in a code block stays in the body.
 #[test]
 fn rendering_keeps_the_previous_frontmatter_boundary() {
     let description =
@@ -647,7 +641,6 @@ fn rendering_keeps_the_previous_frontmatter_boundary() {
     }
 }
 
-/// A Claude Code command discovered at `commands/standup.md`, with no frontmatter.
 fn discovered_claude_command(
     config: &std::path::Path,
 ) -> std::result::Result<Resource, Box<dyn std::error::Error>> {
@@ -729,8 +722,6 @@ fn a_command_discovered_in_claude_code_is_delivered_in_place_not_as_a_second_ski
     Ok(())
 }
 
-/// Claude Code maps commands to skills, but the conversion adds only frontmatter: the body is
-/// carried over as it is, with no generated `# <name>` heading.
 #[test]
 fn a_command_mapped_to_a_skill_keeps_its_body_unchanged()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -752,8 +743,6 @@ fn a_command_mapped_to_a_skill_keeps_its_body_unchanged()
     Ok(())
 }
 
-/// A Claude Code command kept at `commands/standup.md` holding `content`, with `policy`, and the
-/// Claude Code Target rooted at `config`. The file on disk is the discovered source.
 fn in_place_command(
     config: &std::path::Path,
     content: &str,
@@ -779,9 +768,6 @@ fn rendered_in_place(
     Ok(String::from_utf8(rendered.files[0].content.clone())?)
 }
 
-/// Discovery reads a Claude command with no policy fields as allowing model invocation, since
-/// Claude Code treats a missing `disable-model-invocation` as allowed; denying it or setting
-/// user invocation is a change.
 const ALLOW_MODEL: InvocationPolicy = InvocationPolicy {
     allow_model_invocation: true,
     user: InvocationSetting::Inherit,
@@ -792,8 +778,6 @@ const ALLOW_USER: InvocationPolicy = InvocationPolicy {
     user: InvocationSetting::Allow,
 };
 
-/// A header in an unusual order, with blank lines and a comment, and a body with trailing
-/// blank lines and indentation that a reformatting renderer would trim.
 const UNUSUAL_HEADER: &str = "---\r\nallowed-tools: Bash(git log:*)\r\n\r\n# kept comment\r\n\
      argument-hint: [since]\r\ndescription:   Standup notes\r\n---\r\n\r\n\
      \x20 Summarise yesterday's commits.\r\n\r\n\r\n";
@@ -930,8 +914,6 @@ fn changing_the_policy_of_a_command_kept_in_place_sets_only_the_policy_field()
     Ok(())
 }
 
-/// Discovery reads the header after a BOM, leading whitespace and any leading HTML comments, so
-/// a policy change edits that header and keeps the comments, BOM and line endings as they are.
 #[test]
 fn a_command_kept_in_place_with_leading_comments_edits_the_header_after_them()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -987,9 +969,6 @@ fn opencode_command(content: &str) -> std::result::Result<Resource, Box<dyn std:
     Ok(Resource::try_from_fields(fields)?)
 }
 
-/// A Command in a command format Kitling writes reaches another Harness with its body alone
-/// when its header holds only what Kitling writes there (the description and invocation
-/// keys); any other header is kept as content.
 #[test]
 fn a_command_in_another_harnesss_format_is_delivered_with_its_body_only()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -1031,8 +1010,6 @@ fn a_command_in_another_harnesss_format_is_delivered_with_its_body_only()
     Ok(())
 }
 
-/// A Command's copy holds what delivery writes for its Harness apart from the invocation keys,
-/// only at the file delivery names.
 #[test]
 fn a_command_copy_holds_what_delivery_writes_for_its_harness()
 -> std::result::Result<(), Box<dyn std::error::Error>> {

@@ -68,9 +68,6 @@ mod tests {
         }
     }
 
-    /// Kitling's `choice` wiring: each option is named and checked from its arguments, and a
-    /// disabled option is skipped by keyboard navigation without ever being selected. The
-    /// group's roving focus itself is `gpui_base::RadioGroup`'s.
     #[gpui::test]
     fn choices_are_named_and_keyboard_selection_skips_disabled_options(
         cx: &mut gpui::TestAppContext,

@@ -5,8 +5,6 @@ use crate::routes::discover::discover_search::tests::repository;
 use gpui::TestAppContext;
 use runtime::discovery::DirectoryEntry;
 
-/// The suggestions come from the directory Discover already read off the foreground, so the
-/// page does not parse it again.
 #[gpui::test]
 fn suggestions_reuse_the_directory_discover_read(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
@@ -98,7 +96,6 @@ fn label(cx: &mut gpui::VisualTestContext, id: impl Into<gpui::ElementId>) -> Op
     })
 }
 
-/// A typed source that failed offers Remove beside Try again; Remove takes it off the list.
 #[gpui::test]
 fn a_failed_row_can_be_removed(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);

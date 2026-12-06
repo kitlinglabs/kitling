@@ -21,8 +21,6 @@ use harnesses::trust_flags::{FlagFile, FlagSubject, trust_flags};
 use serde::Deserialize;
 use yaml_rust2::YamlLoader;
 
-/// Kinds that existed before the plan. Their benign hits are only recorded; any other kind must
-/// raise nothing on the benign corpus.
 const PRE_PLAN_KINDS: [TrustFlagKind; 12] = [
     TrustFlagKind::Executable,
     TrustFlagKind::Script,
@@ -47,14 +45,12 @@ fn corpus(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// One bundle file, read from disk with its executable bit.
 struct OwnedFile {
     path: String,
     content: Vec<u8>,
     executable: bool,
 }
 
-/// A fixture folder's files, in path order, without its `expected.toml`.
 fn bundle_files(root: &Path) -> Vec<OwnedFile> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<OwnedFile>) {
         for entry in
@@ -91,7 +87,6 @@ fn bundle_files(root: &Path) -> Vec<OwnedFile> {
     files
 }
 
-/// `name` and `description` from the entrypoint's frontmatter.
 fn frontmatter(entrypoint: &[u8]) -> (Option<String>, String) {
     let text = std::str::from_utf8(entrypoint).unwrap_or_default();
     let Some(rest) = text.strip_prefix("---\n") else {
@@ -113,7 +108,6 @@ fn frontmatter(entrypoint: &[u8]) -> (Option<String>, String) {
     )
 }
 
-/// The flags of the skill folder at `root`, judged against `library_names`.
 fn flags_of(root: &Path, library_names: &[String]) -> Vec<TrustFlag> {
     let files = bundle_files(root);
     let entrypoint = files
@@ -143,7 +137,6 @@ fn flags_of(root: &Path, library_names: &[String]) -> Vec<TrustFlag> {
     trust_flags(&subject, &borrowed)
 }
 
-/// Fixture folders of a corpus, in name order.
 fn fixtures(name: &str) -> Vec<PathBuf> {
     let mut folders = fs::read_dir(corpus(name))
         .unwrap_or_else(|error| panic!("corpus folder is readable: {error}"))
@@ -165,7 +158,6 @@ fn kind_name(kind: TrustFlagKind) -> String {
         .to_owned()
 }
 
-/// One flag as a comparable line: `kind path[:line][ detail]`.
 fn describe(kind: &str, path: &str, line: Option<u32>, detail: Option<&str>) -> String {
     let mut text = format!("{kind} {path}");
     if let Some(line) = line {
@@ -188,8 +180,6 @@ struct Expected {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExpectedFlag {
-    /// Kebab-case kind, as on the wire. A string, so a fixture may name a kind a later phase
-    /// adds.
     kind: String,
     path: String,
     line: Option<u32>,
@@ -314,8 +304,6 @@ fn the_benign_corpus_matches_its_snapshot() {
     );
 }
 
-/// A synthetic bundle of 2 MiB: Markdown with code blocks, commands, links and tables, the
-/// shapes the detectors look at, and no matches that stop a detector early.
 fn synthetic_bundle() -> Vec<OwnedFile> {
     const FILE_BYTES: usize = 128 * 1024;
     const BLOCK: &str = "## Step\n\
@@ -343,7 +331,6 @@ fn synthetic_bundle() -> Vec<OwnedFile> {
         .collect()
 }
 
-/// Scanning stays cheap enough to run on every install and update review.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing is measured in release builds only")]
 fn a_two_mebibyte_bundle_scans_in_under_fifty_milliseconds() {

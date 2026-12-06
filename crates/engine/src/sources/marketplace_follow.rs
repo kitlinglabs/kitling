@@ -9,18 +9,13 @@ use std::collections::BTreeSet;
 
 use domain::upstream::{CommitId, ProposedSource};
 
-/// One followed marketplace and what its catalog listed at the last read.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FollowedMarketplace {
-    /// The marketplace repository and root.
     pub catalog: ProposedSource,
     pub followed_at_ms: i64,
-    /// The commit the catalog was last read at; `None` before the first read.
     pub catalog_commit: Option<CommitId>,
     /// The plugin names the catalog listed at that read. Untrusted names.
     pub catalog_plugins: BTreeSet<String>,
-    /// The plugin names the user has been shown; `None` until the first read, which sees every
-    /// plugin listed then (following offers only what is added afterwards).
     pub seen_plugins: Option<BTreeSet<String>>,
     pub checked_at_ms: Option<i64>,
     pub notified_at_ms: Option<i64>,
@@ -37,7 +32,6 @@ impl FollowedMarketplace {
         }
     }
 
-    /// Whether the user may be notified about this marketplace at `now_ms`: at most once a day.
     #[must_use]
     pub const fn may_notify(&self, now_ms: i64) -> bool {
         match self.notified_at_ms {
@@ -46,7 +40,6 @@ impl FollowedMarketplace {
         }
     }
 
-    /// The names of the plugins `sources` installed from this marketplace.
     #[must_use]
     pub fn installed_from<'a>(
         &self,
@@ -64,8 +57,6 @@ impl FollowedMarketplace {
             .collect()
     }
 
-    /// The plugins the catalog lists that the user has not seen, by name, leaving out `installed`
-    /// (the plugins of this marketplace the Library already has).
     #[must_use]
     pub fn new_plugins<'a>(&'a self, installed: &BTreeSet<&str>) -> Vec<&'a str> {
         let Some(seen) = &self.seen_plugins else {
@@ -79,39 +70,33 @@ impl FollowedMarketplace {
     }
 }
 
-/// One change to the followed marketplaces.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MarketplaceFollowWrite {
-    /// The user follows `catalog` at `at_ms`. `read` is the catalog as the user saw it (its
-    /// commit and plugin names), which counts as seen; `None` when it was not read, such as when
-    /// installing a plugin follows its marketplace, so the first check sees what it lists.
-    /// Following one already followed changes nothing.
     Follow {
         catalog: ProposedSource,
         at_ms: i64,
         read: Option<(CommitId, BTreeSet<String>)>,
     },
-    /// The user stops following `catalog`. Nothing installed changes.
-    Unfollow { catalog: ProposedSource },
-    /// The catalog was read at `commit` at `at_ms` and lists `plugins`. The first read also
-    /// marks every listed plugin seen. A read of a marketplace no longer followed is dropped.
+    Unfollow {
+        catalog: ProposedSource,
+    },
     Checked {
         catalog: ProposedSource,
         at_ms: i64,
         commit: CommitId,
         plugins: BTreeSet<String>,
     },
-    /// The user was shown `plugins` (opening the marketplace in Discover).
     Seen {
         catalog: ProposedSource,
         plugins: BTreeSet<String>,
     },
-    /// The user was notified about the marketplace's new plugins at `at_ms`.
-    Notified { catalog: ProposedSource, at_ms: i64 },
+    Notified {
+        catalog: ProposedSource,
+        at_ms: i64,
+    },
 }
 
 impl MarketplaceFollowWrite {
-    /// The marketplace the write is about.
     #[must_use]
     pub const fn catalog(&self) -> &ProposedSource {
         match self {
@@ -123,8 +108,6 @@ impl MarketplaceFollowWrite {
         }
     }
 
-    /// Whether this write is the user's own decision (following, unfollowing, being shown a
-    /// marketplace), which the engine accepts only from the app.
     #[must_use]
     pub const fn is_users_decision(&self) -> bool {
         matches!(
@@ -134,8 +117,6 @@ impl MarketplaceFollowWrite {
     }
 }
 
-/// The key a followed marketplace is stored under: its repository identity and root folder, so
-/// one repository and root is one follow however the URL is spelled or which branch it names.
 #[must_use]
 pub fn marketplace_key(catalog: &ProposedSource) -> String {
     catalog.path.as_ref().map_or_else(

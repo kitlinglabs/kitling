@@ -50,8 +50,6 @@ fn initial_resource_page_state_tracks_the_current_library_open() {
     assert!(!session.has_received_initial_resource_page());
 }
 
-/// Every registration result moves the open: a failure the error page does not show still
-/// leaves Refresh registering again, and an unusable Library refreshes nothing.
 #[test]
 fn every_registration_result_has_a_transition() {
     let mut open = LibraryOpen::default();

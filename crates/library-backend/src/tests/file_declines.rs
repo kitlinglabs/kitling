@@ -10,7 +10,6 @@ use domain::trust::{ApprovalKind, FileApproval};
 use engine::install_preview::{InstallDecision, WaitingApprovals};
 use engine::operation::Actor;
 
-/// The declines recorded for one Resource.
 fn declines(
     fixture: &Fixture,
     resource_id: &ResourceId,
@@ -53,8 +52,6 @@ fn waiting(fixture: &Fixture) -> Result<WaitingApprovals, Box<dyn Error>> {
     Ok(*approvals)
 }
 
-/// Installs the folder (a script and permission fields) from the command line, which may not
-/// answer for the user: its question is left waiting. Returns the Resource and its questions.
 fn install_waiting(fixture: &Fixture) -> Result<(ResourceId, Vec<FileApproval>), Box<dyn Error>> {
     let folder = write_folder(fixture, SKILL_WITH_TOOLS)?;
     let preview = preview(fixture, &folder)?;
@@ -88,7 +85,6 @@ fn question(
         .ok_or("no such question")?)
 }
 
-/// An agent edit of the entrypoint, which changes its digest.
 fn agent_edit(fixture: &Fixture, resource_id: &ResourceId) -> Result<(), Box<dyn Error>> {
     let current = detail(fixture, resource_id)?;
     fixture.coordinator.execute_as(
@@ -250,7 +246,6 @@ fn an_installs_declined_answers_are_remembered() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A command-line install may decline nothing for the user: its answers are not remembered.
 #[test]
 fn a_command_line_install_records_no_declines() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -313,9 +308,6 @@ fn the_query_lists_one_entry_per_waiting_resource() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// The Resource read model lists the permissions declined at its current digests, which is
-/// what Allow on its page approves: approving exactly those delivers the fields and clears the
-/// list. A decline of other bytes is not listed.
 #[test]
 fn the_detail_lists_declined_permissions_until_they_are_allowed() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

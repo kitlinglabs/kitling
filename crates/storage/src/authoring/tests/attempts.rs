@@ -1,4 +1,4 @@
-//! Attempts: an agent's unpublished versions (docs/mcp-agent-ux-plan.md, 5.1).
+//! Attempts: an agent's unpublished versions.
 
 use super::*;
 use domain::lineage::{AuthoredDigest, Precondition};
@@ -6,7 +6,6 @@ use domain::revision::RevisionOrigin;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// A clock that reads one instant per call, so each attempt gets its own `created_at`.
 struct Ticks(RefCell<VecDeque<&'static str>>);
 
 impl Clock for Ticks {
@@ -26,7 +25,6 @@ fn ticking(ids: &[&str], times: &[&'static str]) -> ResourceAuthoring<SequenceId
     )
 }
 
-/// A skill "Review" whose content is `# Review\n`, created at the first tick.
 fn review(
     root: &Path,
     service: &ResourceAuthoring<SequenceIds, Ticks>,

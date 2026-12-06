@@ -9,7 +9,6 @@ use gpui_component::{
     spinner::Spinner,
 };
 
-/// What the refresh is doing.
 enum State {
     Updating,
     Failed { retry: Box<Button> },
@@ -28,7 +27,6 @@ pub struct RefreshStatus {
 }
 
 impl RefreshStatus {
-    /// A refresh running: a spinner and `label` followed by an ellipsis, announced as `label`.
     pub fn updating(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
@@ -37,8 +35,6 @@ impl RefreshStatus {
         }
     }
 
-    /// A refresh that failed: `message` and the caller's `retry` (a plain `Button` with its id,
-    /// label, and click handler). The status sizes and colours the button to match the message.
     pub fn failed(
         id: impl Into<ElementId>,
         message: impl Into<SharedString>,

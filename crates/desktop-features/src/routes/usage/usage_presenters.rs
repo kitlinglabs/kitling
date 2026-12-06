@@ -2,6 +2,7 @@
 //! overview into copy, so the renderer only lays it out.
 
 use crate::features::relative_time::{AgoStyle, ago};
+use crate::presenters::grouped_count as grouped;
 use crate::routes::resources::resource_presenters::{resource_kind_label, turn_off_label};
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
@@ -18,29 +19,21 @@ use engine::usage::UsageSupport;
 use runtime::harness_catalog::display_name;
 use std::fmt::Write as _;
 
-/// The period the page opens on.
 pub(crate) const DEFAULT_PERIOD: ActivityWindow = ActivityWindow::Days30;
-/// The periods the page offers, in the segmented control's order.
 pub(crate) const PERIODS: [ActivityWindow; 3] = [
     ActivityWindow::Days7,
     ActivityWindow::Days30,
     ActivityWindow::Days90,
 ];
-/// The skill list's fill, in percent, from which its meter is drawn as a warning.
 pub(crate) const LISTING_WARNING_PERCENT: u64 = 85;
 
 pub(crate) const PAGE_TITLE: &str = "Usage";
 pub(crate) const LOADING: &str = "Loading usage";
 pub(crate) const UPDATING: &str = "Updating";
-/// A refresh failed while the last answer still shows, where "Updating…" sits.
 pub(crate) const REFRESH_FAILED: &str = "Couldn’t refresh";
-/// The full-page error's title when the first read fails; its button says Try again.
 pub(crate) const LOAD_FAILED: &str = "Couldn’t load usage";
-/// The full-page error's one line: a failed read changed nothing.
 pub(crate) const LOAD_FAILED_DESCRIPTION: &str = "Nothing in your Library changed.";
 pub(crate) const TRIM_HEADING: &str = "What you can trim";
-/// The section's heading while no harness reports usage: it shows what each item costs when
-/// used, which needs no sessions, and promises nothing to trim.
 pub(crate) const COST_HEADING: &str = "What each one costs";
 pub(crate) const COST_DESCRIPTION: &str = "Tokens each one adds when it’s used";
 pub(crate) const TRIM_DESCRIPTION: &str =
@@ -49,13 +42,10 @@ pub(crate) const EVERY_SESSION_COLUMN: &str = "Every session";
 pub(crate) const LAST_USED_COLUMN: &str = "Last used";
 pub(crate) const NAME_COLUMN: &str = "Name";
 pub(crate) const TYPE_COLUMN: &str = "Type";
-/// The trim table's ⋯ column, named for screen readers only.
 pub(crate) const ACTIONS_COLUMN: &str = "Actions";
 pub(crate) const INSTRUCTIONS_DESCRIPTION: &str = "Applied in full at the start of every session";
-/// The trim list's per-use column: its numbers are tokens, as each cell's words say.
 pub(crate) const EACH_USE_COLUMN: &str = "Tokens each use";
 pub(crate) const LENGTH_COLUMN: &str = "Length";
-/// An unknown size, in a number column.
 pub(crate) const UNKNOWN_SIZE: &str = "—";
 pub(crate) const UNREPORTED: &str = "Usage not reported";
 pub(crate) const INSTRUCTIONS: &str = "Instructions";
@@ -66,7 +56,6 @@ pub(crate) const NOT_USED_HINT: &str =
     "A skill can go unused when its description doesn’t match how you ask.";
 pub(crate) const EDIT_DESCRIPTION: &str = "Edit description";
 pub(crate) const SHOW_FEWER: &str = "Show fewer";
-/// What you can trim rows shown before Show all.
 pub(crate) const TRIM_ROWS_SHOWN: usize = 8;
 pub(crate) const TRY_AGAIN: &str = "Try again";
 pub(crate) const SELECT_ALL: &str = "Select all";
@@ -86,7 +75,6 @@ pub(crate) const fn period_label(window: ActivityWindow) -> &'static str {
     }
 }
 
-/// A token count as the page prints it: "4,180" below 100,000, then "289k" and "1.2M".
 pub(crate) fn token_count(count: u64) -> String {
     match count {
         0..=99_999 => grouped(count),
@@ -102,7 +90,6 @@ pub(crate) fn token_count(count: u64) -> String {
     }
 }
 
-/// "4,180 tokens", "1 token".
 pub(crate) fn tokens_label(count: u64) -> String {
     if count == 1 {
         "1 token".to_owned()
@@ -111,7 +98,6 @@ pub(crate) fn tokens_label(count: u64) -> String {
     }
 }
 
-/// A count as the headline prints it: "640", "2k", "15.5k", then as [`token_count`] from 100k.
 pub(crate) fn short_count(count: u64) -> String {
     match count {
         0..=999 => count.to_string(),
@@ -127,7 +113,6 @@ pub(crate) fn short_count(count: u64) -> String {
     }
 }
 
-/// "15.4k–15.6k", or one number when both ends read the same.
 pub(crate) fn range_label(low: u64, high: u64) -> String {
     let (low, high) = (short_count(low), short_count(high));
     if low == high {
@@ -137,27 +122,10 @@ pub(crate) fn range_label(low: u64, high: u64) -> String {
     }
 }
 
-/// `count` with thousands separators.
-fn grouped(count: u64) -> String {
-    let digits = count.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
-/// Which way a harness's idle context moved over the period.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ChangeDirection {
-    /// It loads less than at the window start: drawn in the success colour.
     Fewer,
-    /// Unchanged: muted.
     Same,
-    /// It loads more: muted, since growth isn't an error.
     More,
 }
 
@@ -165,14 +133,11 @@ pub(crate) enum ChangeDirection {
 /// screen reader announces instead of the arrow and colour.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ContextChange {
-    /// "↓ 180".
     pub(crate) label: String,
-    /// "180 fewer tokens than 30 days ago".
     pub(crate) description: String,
     pub(crate) direction: ChangeDirection,
 }
 
-/// "30 days ago", or the start of the history for all time.
 const fn period_start(period: ActivityWindow) -> &'static str {
     match period {
         ActivityWindow::Days7 => "7 days ago",
@@ -224,12 +189,9 @@ pub(crate) fn change_line(
     })
 }
 
-/// The skill list's meter: how full it is and whether that is a warning.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ListingMeter {
-    /// "92% full".
     pub(crate) label: String,
-    /// The bar's fill, 0 to 1.
     pub(crate) fraction: f32,
     pub(crate) warning: bool,
 }
@@ -249,7 +211,6 @@ pub(crate) fn listing_meter(budget: ListingBudget) -> ListingMeter {
     }
 }
 
-/// What a harness loads at session start, in the bar's order.
 const fn part_tokens(context: &HarnessContext) -> [u64; 3] {
     [
         context.instruction_tokens,
@@ -259,14 +220,12 @@ const fn part_tokens(context: &HarnessContext) -> [u64; 3] {
 }
 
 const PART_LABELS: [&str; 3] = [INSTRUCTIONS, SKILL_LIST, AGENTS];
-/// How the headline names each part, and the verb that agrees with it.
 const PART_SUBJECTS: [(&str, &str); 3] = [
     ("Your instructions", "are"),
     ("Your skill list", "is"),
     ("Your agents", "are"),
 ];
 
-/// The harnesses that load anything at session start; the rest have nothing to show.
 fn loading_harnesses(harnesses: &[HarnessContext]) -> Vec<&HarnessContext> {
     harnesses
         .iter()
@@ -274,7 +233,6 @@ fn loading_harnesses(harnesses: &[HarnessContext]) -> Vec<&HarnessContext> {
         .collect()
 }
 
-/// The harness that loads the most, the first of equals.
 fn largest_harness<'a>(loading: &[&'a HarnessContext]) -> Option<&'a HarnessContext> {
     loading.iter().copied().reduce(|largest, context| {
         if context.idle_tokens > largest.idle_tokens {
@@ -285,7 +243,6 @@ fn largest_harness<'a>(loading: &[&'a HarnessContext]) -> Option<&'a HarnessCont
     })
 }
 
-/// The index of the part that loads the most, the first of equals.
 fn largest_part(context: &HarnessContext) -> usize {
     let parts = part_tokens(context);
     (0..parts.len()).fold(0, |largest, index| {
@@ -297,7 +254,6 @@ fn largest_part(context: &HarnessContext) -> usize {
     })
 }
 
-/// A skill list at or past [`LISTING_WARNING_PERCENT`], the fullest first.
 fn fullest_listing(harnesses: &[HarnessContext]) -> Option<(&HarnessContext, ListingMeter)> {
     harnesses
         .iter()
@@ -311,7 +267,6 @@ fn fullest_listing(harnesses: &[HarnessContext]) -> Option<(&HarnessContext, Lis
         .map(|(context, budget)| (context, listing_meter(budget)))
 }
 
-/// The part of session start a Resource's listing is in, as an index into [`part_tokens`].
 const fn part_of(kind: ResourceKind) -> usize {
     match kind {
         ResourceKind::Instruction => 0,
@@ -337,18 +292,13 @@ fn suggested_tokens(context: &HarnessContext, candidates: &[UsageRow]) -> [u64; 
     [0, 1, 2].map(|index| parts[index].min(whole[index]))
 }
 
-/// The page's first answer: what loads before you type that could go, or what loads the most.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Headline {
-    /// "61 skills you haven’t used in the last 30 days load in every session".
     pub(crate) title: String,
-    /// "Deleting them frees up to 6.1k tokens in every session".
     pub(crate) detail: String,
-    /// A skill list near its limit: drawn in the warning colour.
     pub(crate) warning: bool,
 }
 
-/// "skill"/"skills", "agent"/"agents", or "resource"/"resources" for a mix.
 fn candidates_noun(candidates: &[UsageRow], count: usize) -> String {
     let noun = match candidates.first().map(|row| row.kind) {
         Some(kind) if candidates.iter().all(|row| row.kind == kind) => {
@@ -359,9 +309,6 @@ fn candidates_noun(candidates: &[UsageRow], count: usize) -> String {
     if count == 1 { noun } else { format!("{noun}s") }
 }
 
-/// The headline: a skill list near its limit first; then the suggested deletions and what
-/// deleting them frees; else the part of the context that loads the most in the harness that
-/// loads the most. `None` when nothing loads.
 pub(crate) fn headline(overview: &UsageOverview) -> Option<Headline> {
     let harnesses = overview.harnesses.as_slice();
     let loading = loading_harnesses(harnesses);
@@ -429,49 +376,31 @@ pub(crate) fn headline(overview: &UsageOverview) -> Option<Headline> {
     })
 }
 
-/// The legend's name for the suggested deletions within a part.
 pub(crate) const SUGGESTED_PART: &str = "Suggested to delete";
 
-/// One stretch of a harness's bar: a part, or the suggested deletions within it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BarSegment {
-    /// Instructions, skill list or Agents, as an index into the parts: its colour.
     pub(crate) part: usize,
-    /// The suggested deletions within the part: drawn lighter.
     pub(crate) suggested: bool,
     pub(crate) tokens: u64,
-    /// Its share of the harness's bar, 0 to 1.
     pub(crate) fraction: f32,
-    /// "15.2k", printed inside the stretch when it is wide enough to hold it.
     pub(crate) label: Option<String>,
-    /// Its part and tokens in words, and for the skill list how full it is: its tooltip.
     pub(crate) tip: String,
 }
 
-/// The least share of the longest bar a stretch needs to print its tokens inside: about 40px
-/// of the page's bar track, room for "15.2k".
 const LABELLED_SHARE: f32 = 0.08;
 
-/// One harness's bar of what loads at session start.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HarnessBar {
     pub(crate) harness: HarnessId,
     pub(crate) name: &'static str,
-    /// "18.9k".
     pub(crate) total: String,
-    /// The bar's length against the harness that loads the most, 0 to 1: every bar is on one
-    /// scale.
     pub(crate) fraction: f32,
     pub(crate) segments: Vec<BarSegment>,
-    /// Since the period began, when the harness has a baseline then.
     pub(crate) change: Option<ContextChange>,
-    /// The bar in words: "Cursor, 19,200 tokens: Instructions 2,025, Skill list 15,563 (about
-    /// 410 suggested to delete), Agents 1,612", then its skill list's fill and its change when
-    /// known.
     pub(crate) label: String,
 }
 
-/// One legend entry: a part, or the suggested deletions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct LegendEntry {
     pub(crate) part: usize,
@@ -553,12 +482,9 @@ fn harness_bar(
     }
 }
 
-/// Under the headline: one bar per harness on one scale, the largest first, each part's tokens
-/// printed in its stretch.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ContextSummary {
     pub(crate) bars: Vec<HarnessBar>,
-    /// What the bars' colours mean: the parts drawn, then the suggested deletions when any.
     pub(crate) legend: Vec<LegendEntry>,
 }
 
@@ -596,36 +522,24 @@ pub(crate) fn context_summary(overview: &UsageOverview) -> Option<ContextSummary
     Some(ContextSummary { bars, legend })
 }
 
-/// An Instruction's length against [`INSTRUCTION_LINES_GUIDANCE`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LinesMeter {
-    /// The bar's fill, 0 to 1: full at the guidance and past it.
     pub(crate) fraction: f32,
-    /// Past the guidance: drawn in the warning colour.
     pub(crate) over: bool,
 }
 
-/// One Instruction, on one table row.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct InstructionRow {
     pub(crate) resource_id: ResourceId,
     pub(crate) name: String,
-    /// "Claude Code and Codex": the harnesses that load it.
     pub(crate) harnesses: String,
-    /// `None` when its length is unknown.
     pub(crate) lines: Option<LinesMeter>,
-    /// "117 / 200 lines"; `None` when its length is unknown.
     pub(crate) length: Option<String>,
-    /// What it adds to every session: "1,764".
     pub(crate) tokens: String,
-    /// The row in words, for its accessible name.
     pub(crate) label: String,
-    /// The row's verdict and per-harness evidence, for its tooltip.
     pub(crate) evidence: String,
 }
 
-/// Instructions: each one's idle cost, the harnesses that load it, and its length against the
-/// guidance.
 pub(crate) fn instruction_rows(rows: &[UsageRow], now_ms: i64) -> Vec<InstructionRow> {
     rows.iter()
         .map(|row| {
@@ -665,8 +579,6 @@ pub(crate) fn instruction_rows(rows: &[UsageRow], now_ms: i64) -> Vec<Instructio
         .collect()
 }
 
-/// "117 of 200 lines", and past the guidance "264 lines, guidance is under 200": the length in
-/// words, for a row's accessible name.
 pub(crate) fn lines_label(lines: u64) -> String {
     if lines > INSTRUCTION_LINES_GUIDANCE {
         format!(
@@ -678,10 +590,6 @@ pub(crate) fn lines_label(lines: u64) -> String {
     }
 }
 
-/// What a listed row's Use column says: a rate against the sessions it had ("1 in 17
-/// sessions", "Every session"), the count when the sessions are too few for a rate, or how many
-/// sessions it went unused in, naming the harness when that is the evidence it is likely
-/// unused.
 fn usage_text(row: &UsageRow) -> String {
     match &row.verdict {
         UsageVerdict::Used { loads, .. } => {
@@ -739,7 +647,6 @@ fn usage_text(row: &UsageRow) -> String {
     }
 }
 
-/// The most sessions a reporting harness offered the row in: the denominator its verdict used.
 fn most_offered(row: &UsageRow) -> Option<u64> {
     row.evidence
         .harnesses
@@ -751,8 +658,6 @@ fn most_offered(row: &UsageRow) -> Option<u64> {
         .max()
 }
 
-/// A suggested copy's second line, under its name: which copy was used instead. Other rows say
-/// everything in their columns.
 fn trim_note(row: &UsageRow) -> Option<String> {
     match &row.verdict {
         UsageVerdict::Candidate(DeletionCandidate::CopyOf { used_origin, .. }) => Some(format!(
@@ -763,20 +668,13 @@ fn trim_note(row: &UsageRow) -> Option<String> {
     }
 }
 
-/// A row's detail cell: short, since its column names what it counts, and the words a screen
-/// reader says instead.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct TrimDetail {
-    /// "Never", "35 days ago", "1 in 4", "2 of 197", "148", "Not reported".
     text: String,
-    /// The harness a count is from, drawn as its icon before it: Likely unused names the harness
-    /// whose sessions show no use.
     harness: Option<HarnessId>,
-    /// "last used 35 days ago", "1 in 4 sessions", "No uses in 148 Claude Code sessions".
     spoken: String,
 }
 
-/// The group `row` is in.
 fn group_of(row: &UsageRow) -> TrimGroupKind {
     TrimGroupKind::ALL
         .into_iter()
@@ -784,9 +682,6 @@ fn group_of(row: &UsageRow) -> TrimGroupKind {
         .unwrap_or(TrimGroupKind::TooEarly)
 }
 
-/// A row's detail, as its group's column counts it: when a suggested row was last used, how
-/// many sessions a used row was used in, how many sessions of one harness show no use, or how
-/// many sessions offered a row too early to tell.
 fn trim_detail(row: &UsageRow, now_ms: i64) -> TrimDetail {
     let plain = |text: String| TrimDetail {
         text,
@@ -840,7 +735,6 @@ fn trim_detail(row: &UsageRow, now_ms: i64) -> TrimDetail {
     }
 }
 
-/// `text` with its first letter upper case.
 fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -848,7 +742,6 @@ fn capitalised(text: &str) -> String {
     })
 }
 
-/// Loads in the window: the verdict's count, else the reporting harnesses' sum.
 fn loads(row: &UsageRow) -> u64 {
     match row.verdict {
         UsageVerdict::Used { loads, .. } => loads,
@@ -903,10 +796,6 @@ pub(crate) const fn held_back_label(held: HeldBack) -> &'static str {
     }
 }
 
-/// "Claude Code: used 3 times in 140 sessions. `OpenCode` doesn’t report usage." A harness that
-/// loaded nothing says how many sessions offered the Resource and how that is known:
-/// "Claude Code: offered in 140 sessions, not used." from a list the harness recorded, "Codex:
-/// in its folder for 45 sessions, not used." from when Kitling first saw it there.
 pub(crate) fn evidence_text(evidence: &UsageEvidence) -> String {
     evidence
         .harnesses
@@ -942,7 +831,6 @@ pub(crate) fn evidence_text(evidence: &UsageEvidence) -> String {
         .join(" ")
 }
 
-/// "offered in 140 sessions, not used", or "in its folder for 45 sessions, not used".
 fn unused_phrase(offered: OfferedSessions) -> String {
     match offered.grade {
         OfferGrade::Recorded if offered.sessions == 0 => {
@@ -984,11 +872,6 @@ pub(crate) const fn coverage_suffix(coverage: ActivityCoverageStatus) -> &'stati
     }
 }
 
-/// "Based on Claude Code and Codex sessions on this Mac. Skills count the sessions that listed
-/// them; anything else counts the sessions since Kitling first saw it. `OpenCode` doesn’t report
-/// usage." It names which reporting harnesses record the Skills each session offered, since the
-/// rest are judged from when Kitling first saw a Resource. `None` when no harness reports usage:
-/// the page says so in its notice instead.
 pub(crate) fn footnote(harnesses: &[HarnessContext]) -> Option<String> {
     let (reporting, unreported): (Vec<_>, Vec<_>) = harnesses
         .iter()
@@ -1033,7 +916,6 @@ pub(crate) fn footnote(harnesses: &[HarnessContext]) -> Option<String> {
     })
 }
 
-/// Names in running text: "A", "A and B", "A, B and C".
 pub(crate) fn join_names(names: &[&str]) -> String {
     match names.split_last() {
         None => String::new(),
@@ -1042,12 +924,9 @@ pub(crate) fn join_names(names: &[&str]) -> String {
     }
 }
 
-/// A page-wide note shown above the sections that still have data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UsageNotice {
-    /// No harness reports usage.
     Unavailable,
-    /// Every reporting harness saw fewer than [`MIN_SESSIONS_FOR_VERDICT`] sessions.
     NotEnoughHistory,
 }
 
@@ -1096,13 +975,9 @@ pub(crate) const fn origin_label(origin: ResourceOrigin) -> &'static str {
     }
 }
 
-/// The shape of a used row's use over the period.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Trend {
-    /// Its loads in equal slices of the period, oldest first, each against the tallest, 0 to 1.
     Bars(Vec<f32>),
-    /// Nothing to draw: unused, too little evidence, or loads without their own times. The
-    /// detail column says it in words.
     None,
 }
 
@@ -1124,26 +999,19 @@ impl TrimColumn {
     }
 }
 
-/// Which of What you can trim's optional columns show.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TrimColumns {
-    /// Every session: a listing size, with its bar.
     pub(crate) every_session: TrimColumn,
-    /// The detail column: when last used, why too early, or how often used. Hidden when no
-    /// row's use is reported, which the page's notice and the group's description already say
-    /// once.
     pub(crate) usage: TrimColumn,
 }
 
 impl TrimColumns {
-    /// Every column shows.
     #[cfg(test)]
     pub(crate) const ALL: Self = Self {
         every_session: TrimColumn::Shown,
         usage: TrimColumn::Shown,
     };
 
-    /// The columns `rows` have something in.
     fn for_rows<'a>(rows: impl IntoIterator<Item = &'a UsageRow> + Clone) -> Self {
         Self {
             every_session: TrimColumn::when(
@@ -1154,58 +1022,35 @@ impl TrimColumns {
     }
 }
 
-/// One row of What you can trim: what it costs every session, how often it's used, and what one
-/// use loads.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TrimRow {
     pub(crate) resource_id: ResourceId,
     pub(crate) name: String,
-    /// "Skill", in the Type column beside its icon.
     pub(crate) kind: &'static str,
     pub(crate) resource_kind: ResourceKind,
-    /// Under the name, on a suggested copy only: "same name as the one from Git source".
     pub(crate) note: Option<String>,
-    /// Suggested for deletion: Keep and the selection apply to it, and its Use stands out.
     pub(crate) candidate: bool,
-    /// Tokens listed every session: "759", or [`UNKNOWN_SIZE`].
     pub(crate) listing: String,
     pub(crate) idle_tokens: u64,
-    /// The listing bar's length against the largest listing on the list, 0 to 1.
     pub(crate) fraction: f32,
-    /// The detail column, short since its group's column name says what it counts: "Never",
-    /// "35 days ago", "1 in 4", "2 of 197", "148", "Not reported".
     pub(crate) detail: String,
-    /// The harness the detail counts sessions of, drawn as its icon: Likely unused only.
     pub(crate) detail_harness: Option<HarnessId>,
     pub(crate) trend: Trend,
-    /// The trend in words, for its tooltip: "9 uses in the last 30 days, oldest first: 0, 1,
-    /// …". `None` with nothing drawn.
     pub(crate) trend_label: Option<String>,
-    /// Tokens one use loads: "2,939", or [`UNKNOWN_SIZE`].
     pub(crate) each_use: String,
-    /// The same as a number for sorting; 0 when unknown.
     pub(crate) each_use_tokens: u64,
-    /// The name cell's accessible name: the name, then its note.
     pub(crate) label: String,
-    /// The detail cell in words: "last used 35 days ago", "1 in 4 sessions, fading".
     pub(crate) detail_label: String,
-    /// The Every session cell in words: "759 tokens every session".
     pub(crate) listing_label: String,
-    /// The Each use cell in words: "2,939 tokens each use".
     pub(crate) each_use_label: String,
-    /// The row's verdict and per-harness evidence, for its tooltip.
     pub(crate) evidence: String,
-    /// The menu's edit item: "Edit description" for what a harness picks by its description,
-    /// "Edit" for an Instruction.
     pub(crate) edit: &'static str,
     /// The menu's item above Delete: "Turn off", or "Turn on" for a row held back because it
     /// is off; `None` for an Instruction, which is never off.
     pub(crate) turn_off: Option<&'static str>,
-    /// Whether the row's Resource is off.
     pub(crate) off: bool,
 }
 
-/// "in the last 30 days", or "so far" for all time.
 fn period_phrase(period: ActivityWindow) -> String {
     match period {
         ActivityWindow::Lifetime => "so far".to_owned(),
@@ -1213,7 +1058,6 @@ fn period_phrase(period: ActivityWindow) -> String {
     }
 }
 
-/// One row; each cell carries its own words for a screen reader.
 pub(crate) fn trim_row(
     row: &UsageRow,
     largest_idle_tokens: u64,
@@ -1301,8 +1145,6 @@ pub(crate) fn trim_row(
     }
 }
 
-/// The groups of What you can trim, in the order they show: what to act on and what has evidence
-/// first, what has too little to go on last.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum TrimGroupKind {
     Suggested,
@@ -1313,7 +1155,6 @@ pub(crate) enum TrimGroupKind {
 }
 
 impl TrimGroupKind {
-    /// Every group, in the order they show.
     pub(crate) const ALL: [Self; 5] = [
         Self::Suggested,
         Self::Used,
@@ -1332,7 +1173,6 @@ impl TrimGroupKind {
         }
     }
 
-    /// For element ids: "likely-unused".
     pub(crate) const fn slug(self) -> &'static str {
         match self {
             Self::Suggested => "suggested",
@@ -1343,7 +1183,6 @@ impl TrimGroupKind {
         }
     }
 
-    /// The detail column's name in this group.
     pub(crate) const fn detail_column(self) -> &'static str {
         match self {
             Self::Suggested => LAST_USED_COLUMN,
@@ -1367,54 +1206,38 @@ impl TrimGroupKind {
     }
 }
 
-/// One group of What you can trim.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TrimGroup {
     pub(crate) kind: TrimGroupKind,
-    /// "Likely unused", or "Used so far" while history is read.
     pub(crate) heading: &'static str,
-    /// "41".
     pub(crate) count: String,
-    /// "Likely unused · 41": the group's name for screen readers.
     pub(crate) title: String,
-    /// What the group means; `None` when the rows or [`Self::reasons`] say it.
     pub(crate) description: Option<String>,
-    /// Why rows have no verdict, one short line each reason that holds (Too early to tell).
     pub(crate) reasons: Vec<String>,
     pub(crate) rows: Vec<TrimRow>,
     /// [`Self::rows`]' places by what each listing adds to every session, and by what one use
     /// loads, most first: sorted once as the page is derived, never on a frame.
     pub(crate) by_every_session: Vec<usize>,
     pub(crate) by_each_use: Vec<usize>,
-    /// "Showing 200 of 340" when the engine capped the list.
     pub(crate) showing: Option<String>,
-    /// "Show all 19", or "Show 200 of 234" when the engine capped the list.
     pub(crate) show_all: String,
 }
 
-/// What you can trim: its groups, each with rows, on one scale.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TrimSection {
-    /// [`READING_HISTORY`] while session history is first read.
     pub(crate) status: Option<String>,
     pub(crate) columns: TrimColumns,
     pub(crate) groups: Vec<TrimGroup>,
 }
 
-/// Whether the Library's session history has been read once through.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum UsageHistory {
-    /// The first read is still running: a use found stays found, but "no use yet" may change.
-    /// `still` names the harnesses a pass still had to read; empty before one has said.
-    Reading {
-        still: Vec<HarnessId>,
-    },
+    Reading { still: Vec<HarnessId> },
     Read,
 }
 
 #[cfg(test)]
 impl UsageHistory {
-    /// Reading, before any pass has said which harnesses are left.
     pub(crate) const fn reading() -> Self {
         Self::Reading { still: Vec::new() }
     }
@@ -1423,7 +1246,6 @@ impl UsageHistory {
 pub(crate) const READING_HISTORY: &str =
     "Reading your sessions. Unused resources appear when it’s done.";
 
-/// The reading status: [`READING_HISTORY`], naming the harnesses still to read once known.
 fn reading_status(still: &[HarnessId]) -> String {
     if still.is_empty() {
         return READING_HISTORY.to_owned();
@@ -1439,9 +1261,6 @@ fn reading_status(still: &[HarnessId]) -> String {
     )
 }
 
-/// "98 added in the last 30 days", "16 offered in fewer than 10 sessions or with gaps in a
-/// harness’s history": why the rows too early to tell have no verdict, each reason that holds,
-/// one line each.
 fn too_early_reasons(counts: &HeldBackCounts, period: ActivityWindow) -> Vec<String> {
     let added = format!("added {}", period_phrase(period));
     let too_few = format!(
@@ -1464,7 +1283,6 @@ fn too_early_reasons(counts: &HeldBackCounts, period: ActivityWindow) -> Vec<Str
     .collect()
 }
 
-/// `rows`' places by `key`, largest first; ties keep their listed order.
 fn places_by(rows: &[TrimRow], key: fn(&TrimRow) -> u64) -> Vec<usize> {
     let mut places = (0..rows.len()).collect::<Vec<_>>();
     places.sort_by_key(|&place| std::cmp::Reverse(key(&rows[place])));
@@ -1580,8 +1398,6 @@ pub(crate) fn trim_section(
     })
 }
 
-/// A bar stretch's tooltip: "Skill list: 9,208 tokens", "Skill list, suggested to delete: about
-/// 6,100 tokens".
 pub(crate) fn segment_label(segment: &BarSegment) -> String {
     let part = PART_LABELS.get(segment.part).copied().unwrap_or(SKILL_LIST);
     if segment.suggested {
@@ -1594,7 +1410,6 @@ pub(crate) fn segment_label(segment: &BarSegment) -> String {
     }
 }
 
-/// A sortable column's button: "Sort by Each use", or "Sorted by Each use" once it is.
 pub(crate) fn sort_label(column: &str, active: bool) -> String {
     if active {
         format!("Sorted by {column}, largest first")
@@ -1603,22 +1418,18 @@ pub(crate) fn sort_label(column: &str, active: bool) -> String {
     }
 }
 
-/// "Select review", a row checkbox's accessible name.
 pub(crate) fn select_row_label(name: &str) -> String {
     format!("Select {name}")
 }
 
-/// "More for review", a row's ⋯ menu button.
 pub(crate) fn more_label(name: &str) -> String {
     format!("More for {name}")
 }
 
-/// "Edit review".
 pub(crate) fn edit_label(name: &str) -> String {
     format!("Edit {name}")
 }
 
-/// "2 selected · frees 1,200 tokens a session".
 pub(crate) fn selection_summary(count: usize, idle_tokens: u64) -> String {
     format!(
         "{count} selected · frees {} a session",
@@ -1626,7 +1437,6 @@ pub(crate) fn selection_summary(count: usize, idle_tokens: u64) -> String {
     )
 }
 
-/// "Show all 19" when every row is listed, else "Show 200 of 234": the listed rows of the total.
 pub(crate) fn show_all_label(shown: usize, total: usize) -> String {
     if shown < total {
         format!(
@@ -1639,12 +1449,10 @@ pub(crate) fn show_all_label(shown: usize, total: usize) -> String {
     }
 }
 
-/// "Delete 3".
 pub(crate) fn delete_count_label(count: usize) -> String {
     format!("Delete {count}")
 }
 
-/// Names in running text, at most three; more are counted: "these 5 resources".
 fn named_or_counted(names: &[&str]) -> String {
     if names.len() <= 3 {
         join_names(names)
@@ -1666,9 +1474,6 @@ pub(crate) fn unreported_line(unreported: &[&str]) -> Option<String> {
     }
 }
 
-/// How a run of deletes ended: "Deleted a and b", then the Resources it skipped, grouped by why
-/// ("Didn’t delete c and d: they changed since you confirmed."), then the ones a stopped run
-/// left, with why.
 pub(crate) fn deletion_report(
     deleted: &[String],
     skipped: &[(String, DeletionSkip)],
@@ -1702,8 +1507,6 @@ pub(crate) fn deletion_report(
     report.join(" ")
 }
 
-/// The Resources a run of deletes skipped for one reason: "Didn’t delete review: it changed
-/// since you confirmed."
 fn skipped_line(names: &[&str], why: DeletionSkip) -> String {
     let one = names.len() == 1;
     let why = match why {
@@ -1715,7 +1518,6 @@ fn skipped_line(names: &[&str], why: DeletionSkip) -> String {
     format!("Didn’t delete {}: {why}.", named_or_counted(names))
 }
 
-/// "Kept review", "Kept 4 resources": Keep's notice, which offers Undo.
 pub(crate) fn kept_notice(names: &[&str]) -> String {
     match names {
         [] => "Kept".to_owned(),
@@ -1724,7 +1526,6 @@ pub(crate) fn kept_notice(names: &[&str]) -> String {
     }
 }
 
-/// Keep changed nothing.
 pub(crate) const fn keep_failed(count: usize) -> &'static str {
     if count == 1 {
         "Couldn’t keep it. Try again."
@@ -1733,7 +1534,6 @@ pub(crate) const fn keep_failed(count: usize) -> &'static str {
     }
 }
 
-/// What Keep means, under its notice.
 pub(crate) const fn kept_description(count: usize) -> &'static str {
     if count == 1 {
         "Usage won’t suggest deleting it until it changes."
@@ -1742,8 +1542,6 @@ pub(crate) const fn kept_description(count: usize) -> &'static str {
     }
 }
 
-/// Under a Keep's notice when some of the rows changed (or left the Library) since they were
-/// shown, so they stay suggested: "Didn’t keep review: it changed since it was shown."
 pub(crate) fn not_kept_line(names: &[&str]) -> String {
     let changed = if names.len() == 1 {
         "it changed since it was shown"
@@ -1753,14 +1551,11 @@ pub(crate) fn not_kept_line(names: &[&str]) -> String {
     format!("Didn’t keep {}: {changed}.", named_or_counted(names))
 }
 
-/// The read failed: logs the technical cause, as the shared failure copy does, and gives
-/// [`LOAD_FAILED`].
 pub(crate) fn read_failure(error: &str) -> &'static str {
     tracing::warn!(action = "load usage", error, "operation failed");
     LOAD_FAILED
 }
 
-/// Everything the page shows for one overview.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct UsagePage {
     pub(crate) notice: Option<UsageNotice>,
@@ -1771,7 +1566,6 @@ pub(crate) struct UsagePage {
     pub(crate) footnote: Option<String>,
 }
 
-/// The page for `overview`.
 pub(crate) fn usage_page(
     overview: &UsageOverview,
     history: &UsageHistory,

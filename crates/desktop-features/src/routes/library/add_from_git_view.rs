@@ -31,7 +31,6 @@ use gpui_component::{
     v_flex,
 };
 
-/// The sheet body and its three fields.
 pub(crate) struct AddFromGitView {
     sheet: Entity<AddFromGitSheet>,
     controller: WeakEntity<LibrarySessionController>,
@@ -39,14 +38,11 @@ pub(crate) struct AddFromGitView {
     reference: Entity<InputState>,
     path: Entity<InputState>,
     focus: FocusHandle,
-    /// The error's recovery button, focused when the fix is not in a field.
     recovery: FocusHandle,
     _observe: Subscription,
-    /// Redraws as the URL changes, so a Discover result's flags show only while it is named.
     _url_changed: Subscription,
 }
 
-/// A click handler that runs `choice` on the session controller.
 pub(crate) fn on_controller(
     controller: &WeakEntity<LibrarySessionController>,
     choice: fn(&mut LibrarySessionController, &mut Window, &mut Context<LibrarySessionController>),
@@ -104,13 +100,11 @@ impl AddFromGitView {
         }
     }
 
-    /// Fills the URL field (Install on a Discover result).
     pub(crate) fn set_url(&self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.url
             .update(cx, |field, cx| field.set_value(url.to_owned(), window, cx));
     }
 
-    /// Continue: what the fields hold now.
     pub(crate) fn fields(&self, cx: &App) -> (String, String, String) {
         (
             self.url.read(cx).value().to_string(),
@@ -128,7 +122,6 @@ impl AddFromGitView {
             .into_any_element()
     }
 
-    /// The editable fields (S3), each error under the field that caused it.
     fn fields_content(&self, busy: bool, cx: &Context<Self>) -> Vec<AnyElement> {
         let sheet = self.sheet.read(cx);
         let error = sheet.error().cloned();
@@ -226,7 +219,6 @@ impl AddFromGitView {
         content
     }
 
-    /// While a large fetch runs: an indeterminate bar and the bytes so far (Cancel stops it).
     fn progress(received: &str, cx: &App) -> AnyElement {
         let label = format!("{GETTING_FILES} · {received}");
         v_flex()
@@ -245,7 +237,6 @@ impl AddFromGitView {
             .into_any_element()
     }
 
-    /// What an agent or the command line proposed, read-only (S6a).
     fn request_content(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let Some(request) = self.sheet.read(cx).request().cloned() else {
             return Vec::new();
@@ -289,7 +280,6 @@ impl AddFromGitView {
 }
 
 impl AddFromGitView {
-    /// Puts pending values in the fields and moves focus where the sheet asked, once each.
     fn apply_pending(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(prefill) = self.sheet.update(cx, |sheet, _| sheet.take_prefill()) {
             for (input, value) in [
@@ -396,8 +386,6 @@ impl Render for AddFromGitView {
     }
 }
 
-/// The sheet's footer, Cancel (Decline for a proposed source) and Continue, which stays in view
-/// while the body scrolls.
 pub(crate) struct AddFromGitFooter {
     sheet: Entity<AddFromGitSheet>,
     controller: WeakEntity<LibrarySessionController>,

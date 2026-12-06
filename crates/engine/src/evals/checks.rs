@@ -1,4 +1,4 @@
-//! The person's checks and what a run concludes (docs/evals-plan.md, Checks).
+//! The person's checks and what a run concludes.
 //!
 //! Which run is due, what a person's run tests, whether a run of two versions found a
 //! regression, and what the Library does with a finished before-update check. The desktop and
@@ -22,54 +22,37 @@ use crate::eval_summary::{CaseMeasures, Comparison, EvalSummary, SummaryInput, s
 use crate::mutations::LibraryMutation;
 use crate::upstream::{FollowUpdates, PauseReason};
 
-/// What a run tests.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EvalRunStart {
     pub resource_id: ResourceId,
     pub head: RevisionId,
-    /// The Revision to compare with, run in the same pass.
     pub baseline: Option<RevisionId>,
     pub harnesses: Vec<HarnessId>,
     pub uplift: bool,
-    /// How many trials each case gets.
     pub depth: RunDepth,
-    /// Who started it: the person, or one of their checks.
     pub trigger: EvalTrigger,
-    /// The tests to run; empty runs every test.
     pub cases: Vec<CaseId>,
-    /// What is tested against `head`: `head` itself (against `baseline`), or a waiting update.
     pub subject: RunSubject,
     /// Which of the planned trials run: all, or only some (Finish run). A run of only some
     /// never adds confirm trials.
     pub cells: RunCells,
-    /// Models for this run only, per harness: each wins over the eval's own (the Run popover's
-    /// model menu). Empty runs every harness on the eval's models.
     pub models: ModelPins,
-    /// Whether stored results are reused, or every planned trial runs again (Run again).
     pub stored: StoredResults,
 }
 
-/// What a run does with the results already stored for what it plans.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum StoredResults {
-    /// A planned trial whose result is stored under the same key is reused, not run.
     #[default]
     Reuse,
-    /// Every planned trial runs, stored results or not.
     RunAgain,
 }
 
-/// What a run tests.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RunSubject {
-    /// The head, against `baseline` when there is one.
     Head,
-    /// The waiting update from the skill's source, against the head; nothing applies.
     IncomingUpdate,
 }
 
-/// A check that is due for a skill: what it runs, and the version it's keyed to (each runs
-/// once per version).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DueCheck {
     pub start: EvalRunStart,
@@ -164,7 +147,7 @@ pub fn finish_run(card: &EvalSkillCard) -> Option<EvalRunStart> {
 ///
 /// An update held for testing (before update) comes first, then a saved head nothing has tested
 /// (on save). Each runs only the tests its baseline passed every time, or every test when there
-/// are none yet, as a quick check: one trial per case (docs/evals-plan.md, E11 "regression
+/// are none yet, as a quick check: one trial per case (architecture docs, E11 "regression
 /// cases, quick check"). Unlike the person's quick check it keeps its baseline, which is what
 /// the check compares with (its trials are usually reused), and confirm trials where a case
 /// moved, so a regression can still be certain. A before-update check runs the head's
@@ -226,24 +209,19 @@ pub const fn before_update_follows(on: CheckSwitch, follows: bool) -> Option<Fol
     }
 }
 
-/// What a check concluded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckResult {
-    /// No measure got worse, nor moved down short of certain.
     NoRegression,
-    /// Triggers or Task got worse beyond chance.
     Regressed,
     /// Triggers or Task moved down but its test can't decide ("Too close to call"). Updates
     /// stay safe: a before-update check keeps its update waiting for the person, and an
     /// on-save check asks them to go back or keep it.
     TooCloseDown {
-        /// Cases the baseline passed every time that now fail at least once.
         newly_failing: u32,
     },
     /// Trials of the version under test never finished. Each counts as failed, so a
     /// before-update check that hangs never lets its update apply.
     Unfinished(UnfinishedTrials),
-    /// The run didn't compare two versions.
     NotCompared,
 }
 
@@ -289,8 +267,6 @@ impl CheckResult {
         }
     }
 
-    /// Whether a before-update check that ended with `status` lets its update apply: it
-    /// finished, nothing moved down, and every trial of the update finished.
     #[must_use]
     pub const fn lets_update_apply(self, status: EvalRunStatus) -> bool {
         matches!(
@@ -310,9 +286,7 @@ impl CheckResult {
 /// How the trials that never finished ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HowUnfinished {
-    /// Every one ran out of time.
     TimedOut,
-    /// At least one stopped before its turn ended (it exited or was killed).
     Stopped,
 }
 
@@ -546,15 +520,12 @@ mod tests {
         ResourceId::try_new("haiku").unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// Each arm with its passes and fails of each case.
     type Arms<'a> = &'a [(&'a Arm, u32, u32)];
 
-    /// A report where each arm ran "asks" `passes` + `fails` times.
     fn report(arms: &[(&Arm, u32, u32)]) -> EvalRunReport {
         report_of(&["asks"], arms)
     }
 
-    /// A report where each arm ran each of `cases` `passes` + `fails` times.
     fn report_of(cases: &[&str], arms: &[(&Arm, u32, u32)]) -> EvalRunReport {
         let trials = cases
             .iter()
@@ -589,7 +560,6 @@ mod tests {
         }
     }
 
-    /// Six task cases: the fewest a measure's test can call worse.
     const SIX: [&str; 6] = ["a", "b", "c", "d", "e", "f"];
 
     #[test]
@@ -802,7 +772,6 @@ mod tests {
         }
     }
 
-    /// A trial whose outcome is `outcome`, of `arm` on "asks".
     fn trial_of(arm: &Arm, trial_no: u32, outcome: TrialOutcome) -> TrialRecord {
         let mut trial = report(&[(arm, 1, 0)]).trials.remove(0);
         trial.trial_no = trial_no;
@@ -1076,7 +1045,6 @@ mod tests {
         }
     }
 
-    /// `revision_id`'s arm on Claude Code, passing "asks" in each of `trials`.
     fn passing_arm(
         revision_id: &RevisionId,
         trials: std::ops::RangeInclusive<u32>,
@@ -1113,8 +1081,6 @@ mod tests {
         run_of("run", 2, vec![passing_arm(revision_id, 1..=3)])
     }
 
-    /// A run of both versions on both harnesses, interrupted after two trials of the head on
-    /// Claude Code, plans twelve trials; Finish run runs the other ten, and only those.
     #[test]
     fn finish_run_runs_exactly_what_the_stopped_run_is_missing() {
         let (old, new) = (revision('a'), revision('b'));

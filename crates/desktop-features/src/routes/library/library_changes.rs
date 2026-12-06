@@ -18,39 +18,27 @@ use std::time::Duration;
 /// notification rather than a stack of them.
 pub(crate) const AGENT_CHANGE_WINDOW: Duration = Duration::from_millis(1500);
 
-/// What one notification about changes says and offers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ChangeNotice {
-    /// "Claude changed backend", "agents-sdk updated from cloudflare", "Claude changed 3 skills".
     pub(crate) line: String,
-    /// The skill What changed (or Show) opens: the one changed, or the first of several.
     pub(crate) resource_id: ResourceId,
     /// That skill's name, for the buttons' accessible names. Untrusted text.
     pub(crate) name: String,
-    /// The version What changed opens on, the one before the change; `None` when there was
-    /// none (an agent added the skill), so the button is Show and opens its details.
     pub(crate) before: Option<RevisionId>,
-    /// What Undo puts back: only for one change to one skill.
     pub(crate) undo: Option<UndoChange>,
 }
 
-/// Undo of one change: `resource_id` goes back to `previous_revision_id`, as long as its head is
-/// still `revision_id` (the version the change made).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct UndoChange {
     pub(crate) previous_revision_id: RevisionId,
     pub(crate) revision_id: RevisionId,
 }
 
-/// An Undo that found the skill changed since the change it would undo: it leaves the newer
-/// change alone, and the skill's Version history opens.
 pub(crate) const CHANGED_SINCE: &str = "This skill changed since. Use Version history to go back.";
 
-/// Raised once per notification to tell.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ChangeArrived(pub(crate) ChangeNotice);
 
-/// "3 skills" or "1 skill".
 fn skills(count: usize) -> String {
     if count == 1 {
         "1 skill".to_owned()
@@ -59,12 +47,6 @@ fn skills(count: usize) -> String {
     }
 }
 
-/// The notice for agent changes gathered together; `None` for none.
-///
-/// Several changes to one skill, each from the version the one before made ([`agent_notices`]
-/// splits any others), read as one change from its first version before to its last version
-/// after. A skill an agent added has nothing to go back to, so it offers Show, not Undo.
-/// Changes to several skills read as a count, with no Undo.
 pub(crate) fn agent_notice(changes: &[AgentChange]) -> Option<ChangeNotice> {
     let first = changes.first()?;
     let last = changes.last()?;
@@ -136,9 +118,6 @@ pub(crate) fn agent_notices(changes: &[AgentChange]) -> Vec<ChangeNotice> {
         .collect()
 }
 
-/// The notice for skills one daily pass updated on their own; `None` for none. One reads
-/// "agents-sdk updated from cloudflare" with Undo; several read "12 skills updated from 3
-/// sources" (or "from cloudflare" when they share one), whose What changed opens the first.
 pub(crate) fn update_notice(applied: &[AppliedUpdate]) -> Option<ChangeNotice> {
     let first = applied.first()?;
     let member = &first.member;
@@ -176,10 +155,8 @@ pub(crate) fn update_notice(applied: &[AppliedUpdate]) -> Option<ChangeNotice> {
     })
 }
 
-/// The changes one Library reports while a window has it open.
 #[derive(Default)]
 pub(crate) struct LibraryChanges {
-    /// Agent changes waiting for [`AGENT_CHANGE_WINDOW`] to pass, oldest first.
     gathering: Vec<AgentChange>,
     gather_task: Option<Task<()>>,
     agent_task: Option<Task<()>>,
@@ -189,7 +166,6 @@ pub(crate) struct LibraryChanges {
 impl EventEmitter<ChangeArrived> for LibraryChanges {}
 
 impl LibraryChanges {
-    /// Listens to `library`'s agent changes and automatic updates; a previous Library's stop.
     pub(crate) fn watch(&mut self, library: &LibraryId, cx: &Context<Self>) {
         self.gathering.clear();
         self.gather_task = None;
@@ -220,7 +196,6 @@ impl LibraryChanges {
         });
     }
 
-    /// Gathers `change`; the first of a burst starts the wait after which they are told.
     pub(crate) fn receive_agent_change(&mut self, change: AgentChange, cx: &Context<Self>) {
         self.gathering.push(change);
         if self.gather_task.is_some() {
@@ -238,7 +213,6 @@ impl LibraryChanges {
         }));
     }
 
-    /// Tells the skills one daily pass updated on their own.
     pub(crate) fn receive_applied_updates(applied: &[AppliedUpdate], cx: &mut Context<Self>) {
         if let Some(notice) = update_notice(applied) {
             cx.emit(ChangeArrived(notice));

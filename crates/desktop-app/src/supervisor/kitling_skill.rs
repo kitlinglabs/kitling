@@ -15,7 +15,6 @@ use runtime::outcomes::LibraryMutationUpdate;
 use std::sync::Arc;
 
 impl LibraryRequestHandle {
-    /// What the Library holds under the Kitling skill's name.
     pub fn read_kitling_skill(
         &self,
         cx: &App,
@@ -26,7 +25,6 @@ impl LibraryRequestHandle {
         cx.background_spawn(async move { read_state(&runtime) })
     }
 
-    /// Adds the Kitling skill (`on`) or deletes Kitling's copy, then reads it again.
     pub fn set_kitling_skill(
         &self,
         on: bool,
@@ -65,8 +63,6 @@ fn read_state(runtime: &LibraryRuntime) -> Result<KitlingSkillState, SupervisorR
         .map_err(SupervisorRequestError::Failed)
 }
 
-/// Brings an unedited copy of an earlier release's Kitling skill up to date once the Library
-/// is registered. An edited copy, or none, is left as it is.
 pub(super) fn bring_up_to_date(
     handle: SupervisorHandle,
     library: LibraryId,
@@ -91,8 +87,6 @@ pub(super) fn bring_up_to_date(
     })
 }
 
-/// Submits `mutation` through the Library's write lane and waits for its answer. It runs on the
-/// foreground, where the supervisor's state lives, so its future is not `Send`.
 #[allow(clippy::future_not_send)]
 async fn submit(
     handle: &SupervisorHandle,

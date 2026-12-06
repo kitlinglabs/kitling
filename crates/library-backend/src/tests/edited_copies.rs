@@ -24,22 +24,15 @@ const EDITED_SKILL: &str =
 const USER_SKILL: &str =
     "---\nname: code-review\ndescription: Library review\n---\n\n# My own review\n";
 
-/// A Library `code-review` Skill, created in Kitling (which the model may run, so every harness
-/// receives its files verbatim) or adopted from a person's copy ([`Self::adopted`]), delivered
-/// automatically to every harness the home has. Its clock only moves when a test says so.
 struct Delivered {
     library: tempfile::TempDir,
     home: tempfile::TempDir,
     backend: SqliteLibraryBackend,
     coordinator: LibraryCoordinator<SqliteLibraryBackend>,
-    /// Seconds on the edit flow's clock.
     clock: Arc<AtomicU64>,
-    /// Whether agents may change the Library (Settings › Agent access).
     agent_writes: Arc<AtomicBool>,
 }
 
-/// A backend over `library` for `home`, whose edit flow reads `clock` and `agent_writes`, and
-/// whose Trash is the home's `Trash` folder.
 fn backend(
     library: &Path,
     home: &Path,
@@ -74,7 +67,6 @@ impl Delivered {
         })
     }
 
-    /// A Library made by `create`, delivered to every harness the home has.
     fn with_resource(
         create: impl FnOnce(&Path) -> Result<(), Box<dyn Error>>,
     ) -> Result<Self, Box<dyn Error>> {
@@ -111,8 +103,6 @@ impl Delivered {
         Ok(fixture)
     }
 
-    /// The Skill adopted from the person's copy at `copy` (relative to the home) holding
-    /// `content`, then delivered automatically to every other harness.
     fn adopted(copy: &str, content: &str) -> Result<Self, Box<dyn Error>> {
         let library = tempdir()?;
         let home = tempdir()?;
@@ -165,12 +155,10 @@ impl Delivered {
         Ok(fixture)
     }
 
-    /// Observes every harness, as the desktop's full refresh does.
     fn observe(&self) -> Result<LibraryStatusReadModel, Box<dyn Error>> {
         Ok(self.observation()?.0)
     }
 
-    /// Observes every harness; the status and the edits still settling.
     fn observation(
         &self,
     ) -> Result<(LibraryStatusReadModel, Option<SettlingEdits>), Box<dyn Error>> {
@@ -186,21 +174,16 @@ impl Delivered {
         Ok((read_model, result.settling_edits))
     }
 
-    /// Moves the edit flow's clock on by `seconds`.
     fn wait(&self, seconds: u64) {
         self.clock.fetch_add(seconds, Ordering::SeqCst);
     }
 
-    /// Observes, lets the quiet period pass with nothing changing, and observes again, as the
-    /// host's follow-up observation does.
     fn observe_after_quiet(&self) -> Result<LibraryStatusReadModel, Box<dyn Error>> {
         self.observe()?;
         self.wait(EDIT_QUIET_PERIOD.as_secs());
         self.observe()
     }
 
-    /// Plans every Target automatic reconciliation would reach (eligible, and no copy there
-    /// waiting for the user) and applies each plan it would apply; how many it applied.
     fn deliver(&self) -> Result<usize, Box<dyn Error>> {
         let resource = self.resource()?;
         let detail = self.detail()?;
@@ -256,7 +239,6 @@ impl Delivered {
         Ok(snapshot.resources[0].clone())
     }
 
-    /// The detail as the Resource page reads it, taken copies included.
     fn detail(&self) -> Result<ResourceDetail, Box<dyn Error>> {
         let CommandResult::Resource { detail, .. } =
             self.coordinator
@@ -292,7 +274,6 @@ impl Delivered {
             .find(|receipt| receipt.harness == harness && receipt.scope == Scope::User))
     }
 
-    /// Cursor's copy of the skill, which the tests edit as a person would.
     fn cursor_copy(&self) -> PathBuf {
         self.home.path().join(".cursor/skills/code-review")
     }
@@ -309,20 +290,17 @@ impl Delivered {
         Ok(fs::read_to_string(self.copy(harness)?.join("SKILL.md"))?)
     }
 
-    /// The folder of `harness`'s user copy, as its receipt names it.
     fn copy(&self, harness: HarnessId) -> Result<PathBuf, Box<dyn Error>> {
         Ok(PathBuf::from(
             self.receipt(harness)?.ok_or("no receipt")?.artifact_root,
         ))
     }
 
-    /// Writes `content` as `harness`'s copy of the skill, as a person would.
     fn edit_copy(&self, harness: HarnessId, content: &str) -> Result<(), Box<dyn Error>> {
         fs::write(self.copy(harness)?.join("SKILL.md"), content)?;
         Ok(())
     }
 
-    /// How many versions the Resource has.
     fn version_count(&self) -> Result<usize, Box<dyn Error>> {
         Ok(revision_origins(self.library.path(), self.resource()?.id.as_str())?.len())
     }
@@ -331,7 +309,6 @@ impl Delivered {
         Ok(self.receipt(harness)?.map(|receipt| receipt.status))
     }
 
-    /// The question `harness`'s copy asks, from the detail the Resource page reads.
     fn question(&self, harness: HarnessId) -> Result<TakenCopyReason, Box<dyn Error>> {
         let target = self
             .receipt(harness)?
@@ -348,7 +325,6 @@ impl Delivered {
             .clone())
     }
 
-    /// Saves `content` as the Library's next version, as the editor does.
     fn edit_library(&self, content: &str) -> Result<(), Box<dyn Error>> {
         let resource = self.resource()?;
         self.mutate(LibraryMutation::UpdateResource {
@@ -387,13 +363,10 @@ impl Delivered {
         Ok(fixture)
     }
 
-    /// The person's copy at `copy` (relative to the home).
     fn home_copy(&self, copy: &str) -> PathBuf {
         self.home.path().join(copy)
     }
 
-    /// Asserts every source at `copy` tracks the head as Kitling's: its baseline and the bytes
-    /// last read there are the head.
     fn assert_sources_hold_the_head(&self, copy: &str) -> Result<(), Box<dyn Error>> {
         let resource = self.resource()?;
         let sources = resource
@@ -412,8 +385,6 @@ impl Delivered {
         Ok(())
     }
 
-    /// Forgets the bytes last read at every source, as a Library from before they were
-    /// recorded holds them.
     fn forget_observed_digests(&self) -> Result<(), Box<dyn Error>> {
         let mut snapshot = load_test_snapshot(self.library.path())?;
         for resource in &mut snapshot.resources {
@@ -438,10 +409,6 @@ fn same_path(left: &Path, right: &Path) -> bool {
     left.canonicalize().ok() == right.canonicalize().ok()
 }
 
-/// An edit to Kitling's copy waits for the quiet period, with nothing written and nothing
-/// waiting for the user; then it becomes the head, "Edited in Claude Code", the copy's receipt
-/// reads in sync, the Library's list says so, and automatic delivery takes the edit to every
-/// other harness, after which nothing needs attention.
 #[test]
 fn an_edit_to_kitlings_copy_becomes_a_version_after_a_quiet_period_and_reaches_every_harness()
 -> Result<(), Box<dyn Error>> {
@@ -518,8 +485,6 @@ fn an_edit_to_kitlings_copy_becomes_a_version_after_a_quiet_period_and_reaches_e
     Ok(())
 }
 
-/// Saves made within the quiet period of each other make one version: each change starts the
-/// period again, and only the last save is taken in.
 #[test]
 fn a_burst_of_saves_makes_one_version() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
@@ -550,8 +515,6 @@ fn a_burst_of_saves_makes_one_version() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Finder's `.DS_Store`, Python's `__pycache__/` and line endings changed in a copy are no
-/// edit: nothing is taken in, nothing settles, and nothing waits for the user.
 #[test]
 fn leftovers_and_line_endings_are_no_edit() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
@@ -603,8 +566,6 @@ fn an_edit_adding_a_capability_field_arrives_not_allowed() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// A script an edit adds is a file of the version like any other: scripts are delivered as they
-/// are (no file is approved to run), so it reaches every harness with its mode.
 #[cfg(unix)]
 #[test]
 fn an_edit_adding_a_script_is_taken_in_with_its_mode() -> Result<(), Box<dyn Error>> {
@@ -684,9 +645,6 @@ fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), B
     Ok(())
 }
 
-/// The Library moved on before the copy was edited, and both changed SKILL.md: after the quiet
-/// period, Cursor's edit is saved in Version history without moving the head, Kitling's newer
-/// version overwrites Cursor's copy, and `recent_saved_copies` records Cursor.
 #[test]
 fn an_edit_and_a_newer_version_changing_one_file_is_saved_and_overwritten()
 -> Result<(), Box<dyn Error>> {
@@ -806,8 +764,6 @@ fn an_edit_to_an_older_render_with_invocation_keys_is_saved_and_overwritten()
     Ok(())
 }
 
-/// The Library changed SKILL.md and the copy added a file: the two merge file by file, and
-/// nothing asks.
 #[test]
 fn an_edit_and_a_newer_version_changing_different_files_merge() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
@@ -835,9 +791,6 @@ fn an_edit_and_a_newer_version_changing_different_files_merge() -> Result<(), Bo
     Ok(())
 }
 
-/// Two harnesses' copies edited differently (D3): after the quiet period, neither is adopted;
-/// both edits are saved as separate saved copies in Version history, both harnesses are
-/// overwritten with the head, and `recent_saved_copies` names both harnesses.
 #[test]
 fn copies_edited_differently_are_both_saved_and_overwritten() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
@@ -959,7 +912,6 @@ fn an_unreadable_copy_is_left_alone_without_backup_or_trash() -> Result<(), Box<
     Ok(())
 }
 
-/// Fixing an unreadable copy in place takes the fix in.
 #[test]
 fn fixing_an_unreadable_copy_takes_it_in() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
@@ -975,7 +927,7 @@ fn fixing_an_unreadable_copy_takes_it_in() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// With agent writes off (D2), an edit in a harness folder is saved as a saved copy after the
+/// With agent writes off, an edit in a harness folder is saved as a saved copy after the
 /// quiet period and reverted to Kitling's head; the head never moves.
 #[test]
 fn with_agent_writes_off_an_edit_is_saved_and_reverted() -> Result<(), Box<dyn Error>> {
@@ -1022,8 +974,6 @@ fn with_agent_writes_off_an_edit_is_saved_and_reverted() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// A saved copy backed up while agent writes were off can be restored in one click via
-/// `RestoreRevision`, clearing `recent_saved_copies` once the head moves.
 #[test]
 fn restoring_a_saved_copy_created_with_agent_writes_off_makes_it_the_head()
 -> Result<(), Box<dyn Error>> {
@@ -1175,8 +1125,6 @@ fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<
     Ok(())
 }
 
-/// Dismissing the one-time automatic-sync notice clears `auto_sync_notice_count` and prevents
-/// later syncs from re-arming it.
 #[test]
 fn dismissing_the_auto_sync_notice_clears_and_silences_the_counter() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::both_edited_waiting()?;
@@ -1201,8 +1149,6 @@ fn dismissing_the_auto_sync_notice_clears_and_silences_the_counter() -> Result<(
     Ok(())
 }
 
-/// `SyncCopies`: the copy is saved as a saved copy without moving the head or adding
-/// a `Restored` row, and the head is written over the copy, whose receipt then reads in sync.
 #[test]
 fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::both_edited_waiting()?;
@@ -1547,12 +1493,8 @@ fn keeping_theirs_forgets_the_edited_copys_receipt() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// The person's `code-review` copy in `~/.agents/skills`, which Codex, Cursor and Pi read.
 const AGENTS_COPY: &str = ".agents/skills/code-review";
 
-/// An edit to a tracked copy that held the head becomes the head on the next observation,
-/// adopted from that copy, whose sources all take it as Kitling's again; automatic delivery
-/// takes it to Claude Code, after which nothing needs attention and no copy is the user's own.
 #[test]
 fn an_edit_to_a_tracked_copy_holding_the_head_is_adopted_and_delivered()
 -> Result<(), Box<dyn Error>> {
@@ -1606,9 +1548,6 @@ const ORCA_VERSIONS: [&str; 3] = [
     "---\nname: orca-computer-use\ndescription: Use the computer through Orca\n---\n\n# Orca computer use\n\nVersion 3.\n",
 ];
 
-/// Another app (Orca) keeps its own skill up to date in `~/.agents/skills`, which Codex, Cursor
-/// and Pi read; Kitling adopted it and delivered it to Claude Code. Each update the app writes
-/// becomes the Library's version and reaches Claude Code, and nothing needs attention.
 #[test]
 fn an_app_updating_its_skill_in_a_shared_folder_updates_every_harness() -> Result<(), Box<dyn Error>>
 {
@@ -1640,9 +1579,6 @@ fn an_app_updating_its_skill_in_a_shared_folder_updates_every_harness() -> Resul
     Ok(())
 }
 
-/// A tracked source recorded before Kitling kept the bytes it last read there: the first
-/// observation only records them, so an edit seen then is the person's own copy, while once
-/// the head was recorded there a later edit is adopted.
 #[test]
 fn a_source_from_before_observed_bytes_is_recorded_before_an_edit_is_adopted()
 -> Result<(), Box<dyn Error>> {
@@ -1732,9 +1668,6 @@ fn an_edit_adding_a_script_to_a_tracked_copy_is_saved_and_overwritten() -> Resul
     Ok(())
 }
 
-/// A tracked copy and a delivered copy edited differently in one pass: neither becomes the head,
-/// both edits are saved as saved copies in Version history, and both copies are overwritten with
-/// Kitling's head.
 #[test]
 fn a_tracked_and_a_delivered_copy_edited_differently_are_both_saved_and_overwritten()
 -> Result<(), Box<dyn Error>> {
@@ -1784,9 +1717,6 @@ fn a_tracked_and_a_delivered_copy_edited_differently_are_both_saved_and_overwrit
     Ok(())
 }
 
-/// Fight guard: allows at most 3 automatic overwrites per `(Resource, Target)` per hour; the 4th
-/// leaves the Target alone with `CouldntUpdate("<Harness> keeps changing its copy")`, and once
-/// the hour window passes, automatic sync resumes.
 #[test]
 fn fight_guard_stops_automatic_overwrites_after_three_per_hour() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
@@ -1836,9 +1766,6 @@ fn fight_guard_stops_automatic_overwrites_after_three_per_hour() -> Result<(), B
     Ok(())
 }
 
-/// Deduplication across passes: if a harness writes the same differing bytes again on a later
-/// pass, automatic sync reverts the copy without creating a duplicate saved-copy revision or
-/// double-counting the D1 sync notice.
 #[test]
 fn repeated_sync_of_same_differing_bytes_does_not_duplicate_saved_copy()
 -> Result<(), Box<dyn Error>> {
@@ -1870,8 +1797,6 @@ fn repeated_sync_of_same_differing_bytes_does_not_duplicate_saved_copy()
     Ok(())
 }
 
-/// Seeds a Skill and Command both named `fix-lint`, delivers the Skill to Claude Code, and adds
-/// a colliding `Modified` receipt for the Command at the exact same `artifact_root`.
 fn seed_shared_fix_lint_receipts(
     library: &Path,
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,

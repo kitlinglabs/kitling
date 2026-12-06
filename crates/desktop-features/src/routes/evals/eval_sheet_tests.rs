@@ -43,7 +43,6 @@ fn fixture(path: &str, content: &str) -> CaseFixture {
     }
 }
 
-/// A drafted task starting from notes.md.
 fn task(prompt: &str, passes_when: &str) -> DraftCase {
     draft(
         prompt,
@@ -55,7 +54,6 @@ fn task(prompt: &str, passes_when: &str) -> DraftCase {
     )
 }
 
-/// Two should, one shouldn't, one task.
 fn drafted() -> Vec<DraftCase> {
     vec![
         draft("Review this diff", DraftKind::ShouldLoad),
@@ -77,8 +75,6 @@ fn case_id(id: &str) -> CaseId {
     CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}: valid"))
 }
 
-/// A skill whose `evals/` holds `drafts`, written the way Save writes them, plus a task with
-/// graders of its own.
 fn suite_files_of(drafts: &[DraftCase]) -> Vec<(String, Vec<u8>)> {
     let mut files = suite_files(&[], drafts).unwrap_or_else(|error| panic!("{error:?}"));
     files.push((
@@ -181,8 +177,6 @@ fn the_sheet_s_words() {
     assert_eq!(files_line(&[]), None);
 }
 
-/// Drafting shows its elapsed time after 5 s, says how long it usually takes on the drafting
-/// model, and after a minute that it is taking longer.
 #[test]
 fn drafting_says_how_long_it_has_taken() {
     assert_eq!(
@@ -212,8 +206,6 @@ fn drafting_says_how_long_it_has_taken() {
     assert_eq!(TAKING_LONGER, "Taking longer than usual.");
 }
 
-/// A draft fills each section with its kind, in the order drafted, and says it was drafted;
-/// a task keeps the files it starts from.
 #[test]
 fn a_draft_fills_the_sections_by_kind() {
     let sheet = drafted_sheet();
@@ -244,8 +236,6 @@ fn a_draft_fills_the_sections_by_kind() {
     assert!(sheet.can_save());
 }
 
-/// Reading shows its busy line; drafting shows the drafting line, how long it usually takes,
-/// and Write your own cases, but no list or Save.
 #[test]
 fn reading_and_drafting_show_a_busy_line_and_no_save() {
     let mut sheet = SheetModel::new("code-review", 1);
@@ -270,8 +260,6 @@ fn reading_and_drafting_show_a_busy_line_and_no_save() {
     assert_eq!(sheet.subtitle(), None);
 }
 
-/// Write your own cases opens the list at once with a case to write; the draft goes on, and
-/// its cases join after the ones written meanwhile.
 #[test]
 fn cases_written_while_drafting_stay_when_the_draft_arrives() {
     let mut sheet = SheetModel::new("code-review", 1);
@@ -280,7 +268,7 @@ fn cases_written_while_drafting_stay_when_the_draft_arrives() {
     assert_eq!(sheet.write_own(), Some((CaseSection::Should, 0)));
     assert!(sheet.shows_cases());
     assert!(!sheet.offers_write_own());
-    assert!(sheet.drafting, "the draft goes on");
+    assert!(sheet.is_drafting(), "the draft goes on");
     assert_eq!(
         sheet.busy(Duration::from_secs(10)).as_deref(),
         Some("Drafting cases from SKILL.md · 0:10")
@@ -340,7 +328,6 @@ fn add_edit_and_remove_change_the_count() {
     );
 }
 
-/// Save is off with nothing to write, and while a save is in flight.
 #[test]
 fn save_is_disabled_at_zero_cases_and_while_saving() {
     let mut sheet = drafted_sheet();
@@ -378,7 +365,6 @@ fn save_is_disabled_at_zero_cases_and_while_saving() {
     assert!(sheet.can_save());
 }
 
-/// Save refuses a new task with no Passes when, saying so under that task until it has one.
 #[test]
 fn save_refuses_a_task_without_passes_when() {
     let mut sheet = drafted_sheet();
@@ -405,8 +391,6 @@ fn save_refuses_a_task_without_passes_when() {
     assert!(sheet.check_passes_when());
 }
 
-/// Save writes exactly the cases with a prompt, trimmed, trigger cases first; a drafted task
-/// brings its files.
 #[test]
 fn save_builds_the_exact_draft_list() {
     let mut sheet = drafted_sheet();
@@ -507,8 +491,6 @@ fn edit_mode_keeps_each_case_s_id() {
     )));
 }
 
-/// A failed draft says why, with Try again and Write your own cases, and no list until the
-/// person opens it; drafting again keeps what was written.
 #[test]
 fn a_failed_draft_offers_try_again_and_writing_your_own() {
     let mut sheet = SheetModel::new("code-review", 1);
@@ -567,7 +549,6 @@ fn drafted_cases_keep_their_kinds() {
     assert_eq!(cases.drafts(), drafted());
 }
 
-/// Drafts by answering `answer` (or never, with `None`), recording what it was asked.
 struct FakeDrafter {
     answer: Option<DraftResult>,
     asked: Rc<RefCell<Vec<DraftSource>>>,
@@ -600,7 +581,6 @@ fn resource(name: &str) -> ResourceId {
     ResourceId::try_new(name).unwrap_or_else(|error| panic!("{error:?}: valid"))
 }
 
-/// One skill without an eval, at v1.
 fn untested_overview() -> EvalOverview {
     EvalOverview {
         skills: Vec::new(),
@@ -620,8 +600,6 @@ fn untested_overview() -> EvalOverview {
     }
 }
 
-/// The Evals page showing `overview`, with the sheet open on code-review. The window has no
-/// Library, so the sheet's own read fails; `source` stands in for it.
 fn open_sheet(
     shell: &Entity<KitlingDesktop>,
     source: SheetSource,
@@ -657,7 +635,6 @@ fn open_sheet(
     (view, sheet)
 }
 
-/// What code-review's head gives a draft: its `SKILL.md` body and that the model may load it.
 fn draft_source() -> DraftSource {
     DraftSource {
         name: "code-review".to_owned(),
@@ -675,8 +652,6 @@ fn source() -> SheetSource {
     )
 }
 
-/// The picker's skill opens a sheet that drafts from its `SKILL.md` and shows the drafted
-/// cases in one list, each with its own remove button.
 #[gpui::test]
 fn the_sheet_drafts_from_skill_md_into_one_list(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
@@ -736,7 +711,7 @@ fn without_claude_code_the_sheet_opens_on_your_own_cases(cx: &mut gpui::TestAppC
     assert!(asked.borrow().is_empty(), "no draft starts");
     sheet.read_with(cx, |sheet, _| {
         assert!(sheet.model.shows_cases());
-        assert!(!sheet.model.drafting);
+        assert!(!sheet.model.is_drafting());
         assert_eq!(sheet.model.subtitle(), Some(super::eval_sheet::NO_DRAFTER));
     });
     cx.update(|window, _| {
@@ -747,9 +722,6 @@ fn without_claude_code_the_sheet_opens_on_your_own_cases(cx: &mut gpui::TestAppC
     });
 }
 
-/// While drafting, the elapsed time shows after 5 s and "Taking longer than usual." after a
-/// minute, on the executor's clock, under a steady accessible name a screen reader announces
-/// once; Write your own cases opens the list meanwhile.
 #[gpui::test]
 fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
@@ -811,7 +783,6 @@ fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestA
     assert!(busy(cx).1.is_some(), "the draft goes on over the list");
 }
 
-/// A failed draft shows its alert with Try again and Write your own cases, and no list.
 #[gpui::test]
 fn a_failed_draft_offers_try_again_and_writing_your_own_cases(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
@@ -837,7 +808,6 @@ fn a_failed_draft_offers_try_again_and_writing_your_own_cases(cx: &mut gpui::Tes
     assert!(!sheet.read_with(cx, |sheet, _| sheet.model.shows_cases()));
 }
 
-/// Save with a new task lacking its Passes when keeps the sheet open and says so under it.
 #[gpui::test]
 fn save_says_a_task_needs_its_passes_when(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
@@ -865,7 +835,6 @@ fn save_says_a_task_needs_its_passes_when(cx: &mut gpui::TestAppContext) {
     assert!(view.read_with(cx, |view, _| view.sheet().is_some()));
 }
 
-/// Save without an open Library keeps the sheet open with its edits and says why.
 #[gpui::test]
 fn a_save_that_can_t_start_keeps_the_sheet_and_its_edits(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
@@ -923,9 +892,6 @@ fn pins_of(files: &[(String, Vec<u8>)]) -> domain::eval_suite::ModelPins {
     .clone()
 }
 
-/// The sheet's models start from the eval's own, adding Set up evals' model for each set-up
-/// harness it names none for; Save writes exactly the ticked rows, and the footer reads the
-/// quick check of the sheet's cases on them.
 #[test]
 fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
     use super::eval_sheet::SheetModels;
@@ -1033,8 +999,6 @@ fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
     );
 }
 
-/// Change opens the model editor; a changed model and an unticked harness are what Save
-/// writes into `evals/config.toml`, and an eval whose models alone changed can be saved.
 #[gpui::test]
 fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
     use domain::harness::HarnessId::{ClaudeCode, Codex};
@@ -1125,8 +1089,6 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// A Library that records each run it is asked to start and holds it going: nothing runs, and
-/// a run queued behind another stays queued.
 struct HoldingRecorder(Rc<RefCell<Vec<engine::eval_checks::EvalRunStart>>>);
 
 impl desktop_app::eval_runs::EvalLibrary for HoldingRecorder {
@@ -1175,8 +1137,6 @@ impl desktop_app::eval_runs::EvalLibrary for HoldingRecorder {
     }
 }
 
-/// What [`save_and_run_quick_check`] leaves: the skill, the runs, what was asked to start, and
-/// the version the quick check ran on.
 type QuickCheckSaved = (
     ResourceId,
     Entity<desktop_app::eval_runs::EvalRuns>,
@@ -1184,9 +1144,6 @@ type QuickCheckSaved = (
     Option<(RevisionId, u32)>,
 );
 
-/// Save and run quick check on a real Library: the sheet saves the eval as the skill's next
-/// version, the page reads it again, and the quick check of that version starts, or, while
-/// `another` skill's run goes, queues behind it. Returns the runs and what was asked to start.
 fn save_and_run_quick_check(
     another: Option<&str>,
     cx: &mut gpui::TestAppContext,
@@ -1276,8 +1233,6 @@ fn save_and_run_quick_check(
     (skill, runs, started, head)
 }
 
-/// Save and run quick check saves through the Library, reads the page again, then starts a
-/// quick check of exactly the version it saved.
 #[gpui::test]
 fn save_and_run_quick_check_starts_the_saved_version(cx: &mut gpui::TestAppContext) {
     let (skill, runs, started, head) = save_and_run_quick_check(None, cx);
@@ -1304,7 +1259,6 @@ fn save_and_run_quick_check_starts_the_saved_version(cx: &mut gpui::TestAppConte
     );
 }
 
-/// While another skill's run goes, Save and run quick check queues the quick check behind it.
 #[gpui::test]
 fn save_and_run_quick_check_queues_while_another_run_goes(cx: &mut gpui::TestAppContext) {
     let (skill, runs, started, _) = save_and_run_quick_check(Some("api-design"), cx);

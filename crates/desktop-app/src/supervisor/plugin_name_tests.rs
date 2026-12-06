@@ -7,8 +7,6 @@ use gpui::TestAppContext;
 use protocol::request::{Request, RequestEnvelope};
 use std::path::{Path, PathBuf};
 
-/// A Library opened through the real supervisor, its Harnesses read from a scratch home where
-/// only Claude Code is present.
 struct Scratch {
     _library: tempfile::TempDir,
     home: tempfile::TempDir,
@@ -40,7 +38,6 @@ impl Scratch {
         }
     }
 
-    /// Creates the Skill `name` from the command line, which delivers it to Claude Code.
     fn create_skill(&self, cx: &TestAppContext, name: &str) {
         let host = self
             .handle
@@ -81,13 +78,11 @@ impl Scratch {
         settle(cx);
     }
 
-    /// Claude Code's plugin folder named `name`.
     fn plugin(&self, name: &str) -> PathBuf {
         self.home.path().join(".claude/skills").join(name)
     }
 }
 
-/// Every `SKILL.md` below `folder`.
 fn skills_below(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();

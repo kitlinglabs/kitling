@@ -60,17 +60,11 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// Largest record or settings file read, in bytes.
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
-/// Most plugins read per harness.
 const MAX_PLUGINS: usize = 1_000;
-/// Most cached versions of one Codex plugin read.
 const MAX_VERSIONS: usize = 16;
-/// Most managed drop-in files read.
 const MAX_DROP_INS: usize = 256;
-/// Most entries one plugin folder may hold before it is not read at all.
 const MAX_TREE_ENTRIES: usize = 4_096;
-/// Longest plugin id part, in bytes.
 const MAX_ID_PART_BYTES: usize = 128;
 /// Entries a harness writes into an installed plugin's folder that are not part of the plugin:
 /// Claude Code's `.in_use/<pid>` for each session using it and `.orphaned_at` on a stale version.
@@ -84,8 +78,6 @@ pub(crate) fn is_harness_marker(name: &OsStr) -> bool {
 
 type Reader = fn(&HarnessPlugins, &[Project]) -> Option<PluginRecords>;
 
-/// A registered plugin reader, as a spec names it (`reader = "claude-code"`): the one place
-/// plugin readers are registered. An unknown id fails to load.
 #[derive(Clone, Copy, Debug, serde::Deserialize, Eq, PartialEq)]
 #[serde(try_from = "String")]
 pub enum PluginReader {
@@ -114,14 +106,11 @@ impl PluginReader {
     }
 }
 
-/// Whether `harness` can load plugins (its spec has a `[plugins]` reader), so its Skill Targets
-/// wait for the first plugin observation.
 #[must_use]
 pub fn loads_plugins(harness: HarnessId) -> bool {
     spec(harness).plugins.is_some()
 }
 
-/// Every harness that can load plugins.
 #[must_use]
 pub fn plugin_harnesses() -> Vec<HarnessId> {
     crate::inventory::supported_harnesses()
@@ -130,8 +119,6 @@ pub fn plugin_harnesses() -> Vec<HarnessId> {
         .collect()
 }
 
-/// Every harness that loads members of `kind` from its plugins, whose Targets for a Resource of
-/// that kind wait for the first plugin observation.
 #[must_use]
 pub fn plugin_harnesses_loading(kind: ResourceKind) -> Vec<HarnessId> {
     plugin_harnesses()
@@ -176,9 +163,6 @@ pub fn linked_plugin(
         })
 }
 
-/// The plugin's folder name in a path below a harness's plugin folder: the folder after the last
-/// `plugins` (a marketplace's `plugins/<plugin>/skills/...`), else the one a cache keeps
-/// (`cache/<marketplace>/<plugin>/<version>/...`).
 fn plugin_name_in(relative: &Path) -> Option<String> {
     let parts = relative
         .components()
@@ -232,8 +216,6 @@ pub fn targets_linked_into_plugins(
         .collect()
 }
 
-/// A plugin id, `name@marketplace`: each part letters, digits, `.`, `_`, and `-`, starting with
-/// a letter or digit (the rule both harnesses document).
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct PluginId {
     name: String,
@@ -259,11 +241,6 @@ pub fn team_plugins(project: &Path) -> Vec<TeamPlugin> {
 ///
 /// The file is read without following a link, only through real folders below `clone`, and
 /// refused over [`MAX_CATALOG_BYTES`] before it is parsed. Nothing is fetched.
-///
-/// # Errors
-///
-/// Returns [`CatalogError::Missing`] when no catalog folder holds a catalog, and the refusal of
-/// one that cannot be read safely, is too large, or is not a catalog.
 pub fn read_clone_catalog(
     clone: &Path,
     identity: &str,
@@ -308,16 +285,12 @@ impl PluginId {
 
 type Enablement = BTreeMap<PluginId, bool>;
 
-/// Where an install applies.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum InstallScope {
-    /// Every Project and the user scope.
     User,
-    /// One Project folder.
     Project(PathBuf),
 }
 
-/// One install a record names; its paths are not checked yet.
 #[derive(Clone, Debug)]
 struct RecordedInstall {
     id: PluginId,
@@ -331,22 +304,14 @@ struct RecordedInstall {
     version: Option<String>,
 }
 
-/// What a reader found.
 #[derive(Debug, Default)]
 struct PluginRecords {
     installs: Vec<RecordedInstall>,
-    /// Marketplace name to the repository identity it was added from.
     marketplaces: BTreeMap<String, String>,
-    /// Marketplace name to the harness's local clone of it, as recorded (not checked yet).
     marketplace_clones: BTreeMap<String, PathBuf>,
-    /// Enablement in the user settings.
     user: Enablement,
-    /// Enablement each trusted Project's own settings decide (merged, highest precedence
-    /// last), by Project path: only the Projects whose settings could be read.
     projects: BTreeMap<PathBuf, Enablement>,
-    /// Whether some trusted Project's settings could not be read.
     unreadable_project: bool,
-    /// Plugins the managed settings turn off everywhere.
     managed_off: BTreeSet<PluginId>,
 }
 
@@ -394,10 +359,6 @@ fn stamp(path: &Path) -> Option<FileStamp> {
 
 type Stamps = Vec<(PathBuf, Option<FileStamp>)>;
 
-/// Every entry below `folder` with its stamp, without following a link; `None` when there are
-/// more than [`MAX_TREE_ENTRIES`]. Any change to a file or folder in a plugin changes this.
-/// A version-control folder is stamped but not walked: no bundle holds what it contains. The
-/// harness markers at the folder's root ([`HARNESS_MARKERS`]) are left out entirely.
 fn tree_stamps(folder: &Path) -> Option<Stamps> {
     let mut stamps = Vec::new();
     let mut pending = vec![folder.to_path_buf()];
@@ -428,16 +389,13 @@ fn tree_stamps(folder: &Path) -> Option<Stamps> {
     Some(stamps)
 }
 
-/// One member a plugin folder holds, as read from it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FolderMember {
     kind: ResourceKind,
-    /// Its member path in the plugin, `None` for a plugin that is one root skill.
     path: Option<String>,
     digest: BundleDigest,
 }
 
-/// One plugin folder's members, kept while every entry in the folder keeps its stamp.
 #[derive(Clone, Debug)]
 struct CachedPlugin {
     tree: Stamps,
@@ -454,8 +412,6 @@ pub struct PluginReadState {
     plugins: HashMap<PathBuf, CachedPlugin>,
 }
 
-/// One observation: what it read, the members the enabled plugins provide, and the installed
-/// plugins that load nowhere.
 #[derive(Debug)]
 pub struct PluginRead {
     pub state: PluginReadState,
@@ -534,13 +490,11 @@ pub fn plugin_watch_roots(
         .collect()
 }
 
-/// Managed settings resolved below one folder.
 struct ManagedPaths {
     settings: PathBuf,
     drop_ins: Option<PathBuf>,
 }
 
-/// One harness's plugin spec with its paths resolved.
 struct HarnessPlugins {
     harness: HarnessId,
     spec: &'static PluginsSpec,
@@ -584,7 +538,6 @@ impl HarnessPlugins {
             .collect()
     }
 
-    /// The paths to watch (see [`plugin_watch_roots`]).
     fn watched_paths(&self, projects: &[Project]) -> Vec<PathBuf> {
         let mut paths = [
             self.spec.records.as_deref(),
@@ -608,9 +561,6 @@ impl HarnessPlugins {
         paths
     }
 
-    /// Every file and folder whose stamp an unchanged observation compares: the watched
-    /// paths, the plugin cache's marketplace, plugin, and version folders, and each managed
-    /// drop-in file.
     fn stamped_paths(&self, projects: &[Project]) -> Vec<PathBuf> {
         let mut paths = self.watched_paths(projects);
         for marketplace in real_subfolders(&self.cache, MAX_PLUGINS) {
@@ -630,8 +580,6 @@ impl HarnessPlugins {
         paths
     }
 
-    /// Adds to `observed` the members this harness's enabled plugins provide, and the
-    /// installed plugins that load nowhere.
     fn observe(
         &self,
         projects: &[Project],
@@ -674,7 +622,9 @@ impl HarnessPlugins {
                     enabled.get(&install.id) == Some(&true)
                         && match &install.scope {
                             InstallScope::User => true,
-                            InstallScope::Project(project) => same_folder(project, path),
+                            InstallScope::Project(project) => {
+                                crate::filesystem::paths_equivalent(project, path)
+                            }
                         }
                 })
                 .map(|(path, _)| path.clone())
@@ -734,8 +684,6 @@ impl HarnessPlugins {
         );
     }
 
-    /// The members of a kind this harness loads that every folder of `install` holds with the
-    /// same bytes.
     fn install_members(
         &self,
         install: &RecordedInstall,
@@ -759,14 +707,10 @@ impl HarnessPlugins {
         common.unwrap_or_default()
     }
 
-    /// The plugin folder a record names, when it lies strictly below the plugin cache through
-    /// real folders only ([`confined_folder`]).
     fn plugin_folder(&self, install_path: &Path) -> Option<PathBuf> {
         confined_folder(&self.cache, install_path)
     }
 
-    /// The marketplace clone a record names, when the harness keeps its clones in one folder
-    /// and the clone lies strictly below it through real folders only ([`confined_folder`]).
     fn marketplace_clone(&self, location: &Path) -> Option<PathBuf> {
         let clones = self.path(self.spec.marketplace_clones.as_deref()?);
         is_real_folder(&clones)
@@ -798,16 +742,6 @@ fn confined_folder(base: &Path, path: &Path) -> Option<PathBuf> {
     is_real_folder(&folder).then_some(folder)
 }
 
-/// Whether two folder paths name one folder, as written or once resolved.
-fn same_folder(left: &Path, right: &Path) -> bool {
-    left == right
-        || matches!(
-            (fs::canonicalize(left), fs::canonicalize(right)),
-            (Ok(left), Ok(right)) if left == right
-        )
-}
-
-/// The real (not symlinked) subfolders of `folder`, sorted, at most `limit`.
 fn real_subfolders(folder: &Path, limit: usize) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(folder) else {
         return Vec::new();
@@ -826,8 +760,6 @@ fn is_real_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
-/// A plugin folder's members of `kinds` with their bundle digests, reusing the last
-/// observation's when no entry in the folder changed.
 fn plugin_members(
     folder: &Path,
     kinds: &[ResourceKind],
@@ -860,7 +792,6 @@ fn entry_checks() -> EntryChecks {
     )
 }
 
-/// Whether a bundle read left out only version-control entries, which no bundle holds.
 fn nothing_left_out(checks: &EntryChecks) -> bool {
     checks
         .skipped()
@@ -946,12 +877,6 @@ fn read_plugin_members(folder: &Path, tree: &Stamps, kinds: &[ResourceKind]) -> 
         .collect()
 }
 
-/// The files of the member at `path` in the plugin `folder`, relative to the member, as
-/// [`crate::marketplace::plugin::member_files`] gives them from a snapshot: a skill folder's
-/// files, an agent's or command's one file by its name, or for a plugin of one root skill
-/// (`None`) every file but the plugin's components and the harness markers. Read through the
-/// bounded, no-follow bundle reader; `None` when anything but a version-control entry would be
-/// left out.
 fn read_member(folder: &Path, path: Option<&UpstreamPath>) -> Option<Vec<UpstreamFile>> {
     let read = |root: &Path| {
         let mut checks = entry_checks();
@@ -1000,7 +925,6 @@ fn read_member(folder: &Path, path: Option<&UpstreamPath>) -> Option<Vec<Upstrea
     ))
 }
 
-/// A plugin's manifest, read without following a link and within [`MAX_RECORD_BYTES`].
 fn read_plugin_file(path: &Path) -> Option<Vec<u8>> {
     let content = read_record(path).ok()??;
     count_plugin_file_reads(1);
@@ -1150,7 +1074,6 @@ fn managed_off(
         .collect())
 }
 
-/// A repository identity from a URL a record names, through the source URL rules.
 fn repository_identity(url: &str) -> Option<String> {
     domain::upstream::SourceUrl::parse(url)
         .ok()

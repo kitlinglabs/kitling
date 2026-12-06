@@ -7,9 +7,7 @@ use domain::{
 };
 use engine::{
     content::ContentPageRequest,
-    contexts::{
-        ContextCollectionPage, ContextDocumentPage, ContextDocumentPageRequest, RenderedContext,
-    },
+    contexts::{ContextCollectionPage, RenderedContext},
     errors::RequestError,
     prompts::PromptPage,
     queries::ResourcePageRequest,
@@ -101,7 +99,6 @@ pub(crate) enum QueryFamily {
     PromptDetail,
     ContextCollection,
     ContextCollectionDetail,
-    ContextDocumentCollection,
     ContextDocument,
     ContextRendered,
     Sources,
@@ -110,8 +107,6 @@ pub(crate) enum QueryFamily {
 }
 
 impl QueryFamily {
-    /// What the Library's sources decide: the sources themselves, what the harnesses' plugins
-    /// came to, and the Library's Skills Discover matches (a source brings or takes them).
     pub(crate) const SOURCES: [Self; 3] =
         [Self::Sources, Self::HarnessPlugins, Self::LibrarySkills];
 }
@@ -129,20 +124,12 @@ pub enum LibraryQueryKey {
         query: String,
     },
     ContextCollectionDetail(String),
-    ContextDocumentCollection {
-        collection_id: String,
-        query: String,
-    },
     ContextDocument(String),
-    /// A Context, by id or slug, rendered for loading with its files' current status.
     ContextRendered(String),
     /// Every source with its members and last update check, oldest first. Each read builds every
     /// member's three-way plan, so it is read again only when the sources change.
     Sources,
-    /// What Kitling did with the plugins the harnesses load, and what each plugin it brought in
-    /// left out.
     HarnessPlugins,
-    /// Every Skill of the Library by name, for Discover's "In your Library".
     LibrarySkills,
 }
 
@@ -156,7 +143,6 @@ impl LibraryQueryKey {
             Self::PromptDetail(_) => QueryFamily::PromptDetail,
             Self::ContextCollection { .. } => QueryFamily::ContextCollection,
             Self::ContextCollectionDetail(_) => QueryFamily::ContextCollectionDetail,
-            Self::ContextDocumentCollection { .. } => QueryFamily::ContextDocumentCollection,
             Self::ContextDocument(_) => QueryFamily::ContextDocument,
             Self::ContextRendered(_) => QueryFamily::ContextRendered,
             Self::Sources => QueryFamily::Sources,
@@ -176,7 +162,6 @@ pub enum CachedQueryValue {
     Prompt(Arc<Prompt>),
     ContextCollections(Arc<ContextCollectionPage>),
     ContextCollection(Arc<ContextCollection>),
-    ContextDocuments(Arc<ContextDocumentPage>),
     ContextDocument(Arc<ContextDocument>),
     ContextRendered(Arc<RenderedContext>),
     Sources(Arc<Vec<UpstreamSourceStatus>>),
@@ -202,10 +187,6 @@ impl CachedQueryValue {
             Self::ContextCollection(collection) => {
                 LibraryQueryKey::ContextCollectionDetail(collection.id.to_string())
             }
-            Self::ContextDocuments(page) => LibraryQueryKey::ContextDocumentCollection {
-                collection_id: page.collection_id.clone(),
-                query: page.query.clone(),
-            },
             Self::ContextDocument(document) => {
                 LibraryQueryKey::ContextDocument(document.id.to_string())
             }
@@ -221,13 +202,7 @@ impl CachedQueryValue {
 
 /// A payload retained in one [`CachedQueryValue`] variant, so snapshots can be read by type.
 pub trait CachedQuery: Sized {
-    /// The retained payload, when `value` holds this type.
     fn cached(value: &CachedQueryValue) -> Option<&Arc<Self>>;
-    /// Moves the payload out of `value`, or returns `value` unchanged for another type.
-    ///
-    /// # Errors
-    ///
-    /// Returns `value` unchanged when it holds another type.
     fn take_cached(value: CachedQueryValue) -> Result<Arc<Self>, CachedQueryValue>;
     fn into_cached(value: Arc<Self>) -> CachedQueryValue;
 }
@@ -266,7 +241,6 @@ cached_query! {
     Prompt => Prompt,
     ContextCollections => ContextCollectionPage,
     ContextCollection => ContextCollection,
-    ContextDocuments => ContextDocumentPage,
     ContextDocument => ContextDocument,
     ContextRendered => RenderedContext,
     Sources => Vec<UpstreamSourceStatus>,
@@ -315,8 +289,6 @@ impl Default for LibraryQueryStore {
 }
 
 impl LibraryQueryStore {
-    /// Starts a read of `key`, then drops the settled entries of its family it replaces. `Err`
-    /// holds the read of `key` already in flight.
     fn begin(&mut self, key: &LibraryQueryKey) -> Result<QueryAttemptToken, QueryAttemptToken> {
         let attempt = self.cache.begin_attempt(key.clone())?;
         let family = key.family();
@@ -325,7 +297,6 @@ impl LibraryQueryStore {
         Ok(attempt)
     }
 
-    /// The in-flight attempt for `key`, or a new one.
     fn attempt(&mut self, key: &LibraryQueryKey) -> QueryAttemptToken {
         self.begin(key).unwrap_or_else(|in_flight| in_flight)
     }
@@ -372,13 +343,6 @@ impl LibraryQueryStore {
         }
     }
 
-    pub(crate) fn context_documents_key(request: &ContextDocumentPageRequest) -> LibraryQueryKey {
-        LibraryQueryKey::ContextDocumentCollection {
-            collection_id: request.collection_id.clone(),
-            query: request.query.clone(),
-        }
-    }
-
     pub(crate) fn publish_status(&mut self, value: Arc<LibraryStatusReadModel>) {
         let key = LibraryQueryKey::Status;
         let attempt = self.attempt(&key);
@@ -386,9 +350,6 @@ impl LibraryQueryStore {
             .publish(&key, attempt, CachedQueryValue::Status(value));
     }
 
-    /// Publishes `value` under its key as the newest read, settling any read of it in flight:
-    /// for an answer that already holds what such a read would (the sources a check read at its
-    /// end).
     pub(crate) fn publish_read(&mut self, value: CachedQueryValue) -> LibraryQueryKey {
         let key = value.key();
         let attempt = self.attempt(&key);
@@ -408,8 +369,6 @@ impl LibraryQueryStore {
         )
     }
 
-    /// Whether the sources held name one of `resource_ids` as a member. Sources not read yet
-    /// name none.
     pub(crate) fn sources_name_a_member(&self, resource_ids: &[ResourceId]) -> bool {
         !resource_ids.is_empty()
             && self
@@ -425,8 +384,6 @@ impl LibraryQueryStore {
                 })
     }
 
-    /// Records that the Library's status could not be read, keeping any earlier status, so a
-    /// window that attaches afterwards learns of it as one already attached did.
     pub(crate) fn fail_status(&mut self, error: SupervisorError) {
         let key = LibraryQueryKey::Status;
         let attempt = self.attempt(&key);
@@ -451,7 +408,6 @@ impl LibraryQueryStore {
                 CachedQueryValue::ResourcePage(page) => continue_page(cache, key, page),
                 CachedQueryValue::PromptPage(page) => continue_page(cache, key, page),
                 CachedQueryValue::ContextCollections(page) => continue_page(cache, key, page),
-                CachedQueryValue::ContextDocuments(page) => continue_page(cache, key, page),
                 value => Some(value),
             };
             value.ok_or_else(|| {
@@ -467,8 +423,6 @@ impl LibraryQueryStore {
         }
     }
 
-    /// Whether the retained page for `request` is current and serves the requested window. The
-    /// page is shared, not copied.
     pub(crate) fn page_ready<P: CollectionPage>(&self, request: &P::Request) -> bool {
         let snapshot = self.snapshot::<P>(&P::key(request));
         snapshot.state == QueryLoadState::Ready
@@ -477,8 +431,6 @@ impl LibraryQueryStore {
                 .is_some_and(|page| page_serves_request(page.as_ref(), request))
     }
 
-    /// The retained page cut to `request`'s window. A page that already is that window is shared;
-    /// only a wider retained prefix is copied, and only the requested entries.
     pub(crate) fn page_snapshot_for_request<P: CollectionPage>(
         &self,
         request: &P::Request,
@@ -515,12 +467,10 @@ impl LibraryQueryStore {
             .collect()
     }
 
-    /// Where `key`'s read stands, without sharing its value.
     pub(crate) fn load_state(&self, key: &LibraryQueryKey) -> QueryLoadState {
         self.cache.snapshot(key).state
     }
 
-    /// The generation of the status the store holds; 0 before the first.
     pub(crate) fn status_generation(&self) -> u64 {
         self.snapshot::<LibraryStatusReadModel>(&LibraryQueryKey::Status)
             .data
@@ -531,9 +481,6 @@ impl LibraryQueryStore {
         self.begin(key).is_ok()
     }
 
-    /// Whether `key` already holds rows: a Resource, Prompt, Context, or note list with at
-    /// least one entry, or any other query that has answered. A verify fault can wait for them
-    /// (`crate::verify_faults::ReadFault::after_rows`).
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     pub(crate) fn holds_rows(&self, key: &LibraryQueryKey) -> bool {
         fn page_rows<P: CollectionPage>(store: &LibraryQueryStore, key: &LibraryQueryKey) -> bool {
@@ -548,9 +495,6 @@ impl LibraryQueryStore {
             LibraryQueryKey::ContextCollection { .. } => {
                 page_rows::<ContextCollectionPage>(self, key)
             }
-            LibraryQueryKey::ContextDocumentCollection { .. } => {
-                page_rows::<ContextDocumentPage>(self, key)
-            }
             _ => self.cache.snapshot(key).data.is_some(),
         }
     }
@@ -561,7 +505,6 @@ impl LibraryQueryStore {
     }
 }
 
-/// A collection page whose contiguous continuations extend one retained first page.
 pub trait CollectionPage: CachedQuery + Clone {
     type Entry: Clone;
     type Request;
@@ -572,18 +515,13 @@ pub trait CollectionPage: CachedQuery + Clone {
     fn entries(&self) -> &[Self::Entry];
     fn total_count(&self) -> usize;
     fn request_window(request: &Self::Request) -> (usize, usize);
-    /// The query key a read of `request` is retained under.
     fn key(request: &Self::Request) -> LibraryQueryKey;
-    /// This page's collection header carrying `entries` as the window at `offset` and `limit`.
     #[must_use]
     fn with_window(&self, offset: usize, limit: usize, entries: Vec<Self::Entry>) -> Self;
-    /// Whether `next` belongs to the same collection as this retained first page.
     fn continued_by(&self, next: &Self) -> bool;
-    /// Whether `request` reads this page's collection.
     fn serves(&self, _request: &Self::Request) -> bool {
         true
     }
-    /// Adopts the collection-wide totals `next` reports.
     fn absorb(&mut self, next: &Self);
 }
 
@@ -719,41 +657,6 @@ impl CollectionPage for ContextCollectionPage {
     }
 }
 
-impl CollectionPage for ContextDocumentPage {
-    collection_page_window!(
-        domain::prompt_context::ContextDocumentSummary,
-        ContextDocumentPageRequest,
-        LibraryQueryStore::context_documents_key
-    );
-
-    fn with_window(&self, offset: usize, limit: usize, entries: Vec<Self::Entry>) -> Self {
-        Self {
-            collection_id: self.collection_id.clone(),
-            offset,
-            limit,
-            query: self.query.clone(),
-            total_count: self.total_count,
-            entries,
-        }
-    }
-
-    fn continued_by(&self, next: &Self) -> bool {
-        self.collection_id == next.collection_id && self.query == next.query && self.limit != 0
-    }
-
-    fn serves(&self, request: &ContextDocumentPageRequest) -> bool {
-        self.collection_id == request.collection_id && self.query == request.query
-    }
-
-    fn absorb(&mut self, next: &Self) {
-        self.total_count = next.total_count;
-    }
-}
-
-/// Resolves a read of `incoming` against the page retained under `key`. A first page replaces
-/// the retained value; a continuation moves the retained prefix out of the cache and appends to
-/// it in place. The prefix is copied only while a snapshot of it is still held. `None` means the
-/// collection changed underneath its pages; the retained prefix is then put back untouched.
 fn continue_page<P: CollectionPage>(
     cache: &mut QueryCache<LibraryQueryKey, CachedQueryValue>,
     key: &LibraryQueryKey,
@@ -786,15 +689,12 @@ fn continue_page<P: CollectionPage>(
     }
 }
 
-/// Whether `incoming` is the contiguous continuation of the retained first page `existing`.
 fn extends<P: CollectionPage>(existing: &P, incoming: &P) -> bool {
     existing.continued_by(incoming)
         && existing.offset() == 0
         && incoming.offset() == existing.entries().len()
 }
 
-/// Appends the contiguous continuation `incoming` to the retained first page `existing` in
-/// place. A continuation that does not extend `existing` returns it unchanged as the error.
 fn merge_page<P: CollectionPage>(mut existing: P, mut incoming: P) -> Result<P, P> {
     if !extends(&existing, &incoming) {
         return Err(existing);
@@ -807,7 +707,6 @@ fn merge_page<P: CollectionPage>(mut existing: P, mut incoming: P) -> Result<P, 
     Ok(existing)
 }
 
-/// Whether [`page_for_request`] can serve `request` from the retained `page`.
 fn page_serves_request<P: CollectionPage>(page: &P, request: &P::Request) -> bool {
     let (request_offset, request_limit) = P::request_window(request);
     let loaded = page.entries().len();
@@ -821,8 +720,6 @@ fn page_serves_request<P: CollectionPage>(page: &P, request: &P::Request) -> boo
                         .min(request_offset.saturating_add(request_limit))))
 }
 
-/// Shares the retained page when it is exactly `request`'s window; a narrower window of a longer
-/// retained prefix is copied out of it, and only the requested entries.
 fn page_for_request<P: CollectionPage>(page: Arc<P>, request: &P::Request) -> Option<Arc<P>> {
     if !page_serves_request(page.as_ref(), request) {
         return None;

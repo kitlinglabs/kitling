@@ -2,7 +2,6 @@ use super::*;
 use gpui::{AppContext as _, TestAppContext};
 use runtime::git::GitError;
 
-/// Begins a fetch of `url`, `reference`, and `path` and returns its token.
 fn fetch(
     sheet: &mut AddFromGitSheet,
     url: &str,
@@ -16,8 +15,6 @@ fn fetch(
         .token
 }
 
-/// Validation refuses a hostile URL before anything is fetched, with the design's words, and
-/// keeps the sheet editable.
 #[gpui::test]
 fn hostile_fields_are_refused_before_fetching(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| AddFromGitSheet::default());
@@ -85,9 +82,6 @@ fn only_the_current_fetch_answers(cx: &mut TestAppContext) {
     });
 }
 
-/// A failed fetch shows a short error with one recovery: a marketplace or a missing folder
-/// opens Branch and folder on the folder field, a missing repository goes to the URL,
-/// offline retries.
 #[gpui::test]
 fn fetch_errors_offer_one_recovery(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| AddFromGitSheet::default());
@@ -143,8 +137,6 @@ fn fetch_errors_offer_one_recovery(cx: &mut TestAppContext) {
     });
 }
 
-/// Each error sits under the field that caused it, and focus goes there or to the one
-/// recovery: a timeout retries, a missing git offers Install tools.
 #[gpui::test]
 fn errors_sit_under_their_field_and_take_focus(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| AddFromGitSheet::default());
@@ -265,7 +257,6 @@ fn a_proposed_source_names_its_host_and_opens_filled_in(cx: &mut TestAppContext)
     });
 }
 
-/// A large fetch shows the bytes received so far; a small one only its busy button.
 #[gpui::test]
 fn a_large_fetch_shows_its_bytes_so_far(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| AddFromGitSheet::default());
@@ -300,8 +291,6 @@ fn an_ssh_failure_shows_no_server_excerpt() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// A plugin the catalog moved says where, and every line says "Couldn't", never "Can't";
-/// no line shows the engine's own lowercase text.
 #[test]
 fn a_moved_plugin_says_where_and_copy_says_couldnt() -> Result<(), Box<dyn std::error::Error>> {
     let source = ProposedSource::parse("https://github.com/acme/plugins", None, None)?;
@@ -331,8 +320,6 @@ fn a_moved_plugin_says_where_and_copy_says_couldnt() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// A pasted GitHub folder or `SKILL.md` link splits into the repository, the branch or tag,
-/// and the folder; anything else is left as typed.
 #[test]
 fn a_pasted_github_folder_link_splits_into_the_fields() {
     let split = |text: &str| {
@@ -376,9 +363,6 @@ fn a_pasted_github_folder_link_splits_into_the_fields() {
     }
 }
 
-/// GitHub's short form: `owner/repo` and `owner/repo@skill` name a repository on github.com
-/// (and a skill of it) by GitHub's naming rules; a URL, a local path, or a broken name is not
-/// one and stays as typed.
 #[test]
 fn the_short_form_names_a_github_repository_and_skill() {
     let read = |text: &str| super::short_form(text).map(|short| (short.url(), short.skill));
@@ -438,9 +422,6 @@ fn the_short_form_names_a_github_repository_and_skill() {
     );
 }
 
-/// Continue on the short form fetches the repository's URL through the ordinary URL rules,
-/// with `@skill` the skill to narrow it to; a text that is no form Kitling reads is refused
-/// with every form named, and an unknown skill says so under the URL.
 #[gpui::test]
 fn continue_reads_the_short_form(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| AddFromGitSheet::default());

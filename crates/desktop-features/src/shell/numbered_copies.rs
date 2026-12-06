@@ -1,5 +1,5 @@
 //! The one-time review of copies an older Kitling made by mistake: byte-equal `impact-2`,
-//! `impact-3` folders beside a Skill's own `impact` folder (docs/native-release-test-plan.md,
+//! `impact-3` folders beside a Skill's own `impact` folder (architecture docs,
 //! D4). Read once per Library after it opens, never over Setup; the sheet offers Remove N extra
 //! copies or Keep, and either answer is recorded so it never shows again.
 
@@ -15,8 +15,7 @@ use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::muted_line;
 use engine::read_models::NumberedCopy;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Role, SharedString, WeakEntity, Window,
-    prelude::*, px,
+    App, Context, FocusHandle, Focusable, Role, SharedString, WeakEntity, Window, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -26,7 +25,6 @@ use gpui_component::{
 pub(crate) const NUMBERED_COPIES_TITLE: &str = "Copies Kitling made by mistake";
 const KEEP: &str = "Keep";
 
-/// What the sheet says above the list: about one skill or several, however many copies each.
 pub(crate) fn numbered_copies_line(copies: &[NumberedCopy]) -> String {
     let one_skill = copies
         .iter()
@@ -46,7 +44,6 @@ pub(crate) fn numbered_copies_line(copies: &[NumberedCopy]) -> String {
     }
 }
 
-/// The remove button: "Remove 1 extra copy" / "Remove 3 extra copies".
 pub(crate) fn remove_label(count: usize) -> String {
     if count == 1 {
         "Remove 1 extra copy".to_owned()
@@ -55,7 +52,6 @@ pub(crate) fn remove_label(count: usize) -> String {
     }
 }
 
-/// What a finished removal says.
 fn removed_message(count: usize) -> String {
     match count {
         0 => "No extra copies were removed: they changed since Kitling looked.".to_owned(),
@@ -93,7 +89,6 @@ impl KitlingDesktop {
         .detach();
     }
 
-    /// Shows the review sheet, or holds it while Setup shows.
     pub(crate) fn offer_numbered_copies(
         &mut self,
         copies: Vec<NumberedCopy>,
@@ -110,7 +105,7 @@ impl KitlingDesktop {
             let controller = cx.weak_entity();
             let footer = cx.new(|_| NumberedCopiesFooter {
                 count: copies.len(),
-                removing: false,
+                resolving: None,
                 shell,
                 library: controller,
             });
@@ -132,7 +127,6 @@ impl KitlingDesktop {
     }
 }
 
-/// The sheet's body: why, then each copy as "impact — ~/.codex/skills/impact-2".
 pub(crate) struct NumberedCopiesView {
     copies: Vec<NumberedCopy>,
     focus: FocusHandle,
@@ -182,28 +176,35 @@ impl Render for NumberedCopiesView {
     }
 }
 
-/// Keep and Remove N extra copies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Resolution {
+    Keep,
+    Remove,
+}
+
 pub(crate) struct NumberedCopiesFooter {
     count: usize,
-    removing: bool,
+    resolving: Option<Resolution>,
     shell: WeakEntity<KitlingDesktop>,
     library: WeakEntity<LibrarySessionController>,
 }
 
 impl NumberedCopiesFooter {
-    /// Records the answer, closing the sheet once it is written.
-    fn resolve(footer: &Entity<Self>, remove: bool, window: &Window, cx: &mut App) {
-        let (shell, library) = footer.update(cx, |footer, cx| {
-            footer.removing = remove;
-            cx.notify();
-            (footer.shell.clone(), footer.library.clone())
-        });
-        let Some(library_id) = shell
+    fn resolve(&mut self, resolution: Resolution, window: &Window, cx: &mut Context<Self>) {
+        if self.resolving.is_some() {
+            return;
+        }
+        self.resolving = Some(resolution);
+        cx.notify();
+        let Some(library_id) = self
+            .shell
             .upgrade()
             .and_then(|shell| shell.read(cx).numbered_copies_read.clone())
         else {
             return;
         };
+        let remove = resolution == Resolution::Remove;
+        let library = self.library.clone();
         let task = cx
             .global::<ApplicationSupervisor>()
             .handle()
@@ -238,9 +239,8 @@ impl NumberedCopiesFooter {
 
 impl Render for NumberedCopiesFooter {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let keep = cx.entity();
-        let remove = cx.entity();
-        let label = if self.removing {
+        let busy = self.resolving.is_some();
+        let label = if self.resolving == Some(Resolution::Remove) {
             "Removing…".to_owned()
         } else {
             remove_label(self.count)
@@ -251,18 +251,18 @@ impl Render for NumberedCopiesFooter {
             .child(
                 app_button("numbered-copies-keep", ButtonRole::Neutral)
                     .label(KEEP)
-                    .disabled(self.removing)
-                    .on_click(move |_, window, cx| {
-                        Self::resolve(&keep, false, window, cx);
-                    }),
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.resolve(Resolution::Keep, window, cx);
+                    })),
             )
             .child(
                 app_button("numbered-copies-remove", ButtonRole::Primary)
                     .label(label)
-                    .disabled(self.removing)
-                    .on_click(move |_, window, cx| {
-                        Self::resolve(&remove, true, window, cx);
-                    }),
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.resolve(Resolution::Remove, window, cx);
+                    })),
             )
     }
 }

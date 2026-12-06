@@ -317,7 +317,6 @@ fn capture_rejects_symlinks_and_creates_private_files() -> io::Result<()> {
     Ok(())
 }
 
-/// What the file layer and its limiter write, shared.
 #[derive(Clone, Default)]
 struct SharedRecords(Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -354,8 +353,6 @@ impl SharedRecords {
     }
 }
 
-/// A burst of one record writes at most the limit; the rest are summed in one line once the
-/// window ends. A record with other fields is counted on its own.
 #[test]
 fn a_repeating_record_is_written_at_most_the_limit_and_then_summarised() {
     let records = SharedRecords::default();

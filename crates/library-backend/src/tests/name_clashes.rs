@@ -18,10 +18,8 @@ use engine::one_click::{
 };
 use engine::upstream::{MemberChoice, ReviewedUpstream};
 
-/// "Own skill" with other files than the fixture's own.
 const THEIR_OWN: &str = "---\nname: Own skill\ndescription: Theirs.\n---\n# Theirs\n";
 
-/// The one-click review of every member of `kind` at `snapshot` with `choices`.
 fn one_click_with(
     fixture: &Fixture,
     kind: &UpstreamSourceKind,
@@ -41,8 +39,6 @@ fn one_click_with(
     })
 }
 
-/// The one-click review with the default choices: every permission declined, and each taken
-/// name its automatic choice.
 fn one_click(
     fixture: &Fixture,
     kind: &UpstreamSourceKind,
@@ -51,7 +47,6 @@ fn one_click(
     one_click_with(fixture, kind, snapshot, &InstallChoices::default())
 }
 
-/// Installs `snapshot` of `kind` in one click with `choices`; returns the new Resources.
 fn install_one_click_with(
     fixture: &Fixture,
     kind: &UpstreamSourceKind,
@@ -62,8 +57,6 @@ fn install_one_click_with(
     Ok(committed(install_plugin(fixture, kind, snapshot, reviewed)?)?.1)
 }
 
-/// Installs `snapshot` of `kind` in one click with the default choices; returns the new
-/// Resources.
 fn install_one_click(
     fixture: &Fixture,
     kind: &UpstreamSourceKind,
@@ -95,7 +88,6 @@ fn names(fixture: &Fixture) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(names)
 }
 
-/// A plugin skill asking for `allowed-tools`, with a script.
 fn plugin_with_permission() -> Result<UpstreamSnapshot, Box<dyn Error>> {
     let notes =
         super::upstream::NOTES.replace("---\n# Notes", "allowed-tools: Bash(*)\n---\n# Notes");
@@ -112,8 +104,6 @@ fn plugin_with_permission() -> Result<UpstreamSnapshot, Box<dyn Error>> {
     )
 }
 
-/// A one-click install that does not allow permissions declines each one: nothing waits,
-/// nothing is approved, and the field is left out of what harnesses receive.
 #[test]
 fn a_one_click_install_declines_every_permission_and_leaves_nothing_waiting()
 -> Result<(), Box<dyn Error>> {
@@ -146,8 +136,6 @@ fn a_one_click_install_declines_every_permission_and_leaves_nothing_waiting()
     Ok(())
 }
 
-/// A one-click install that allows permissions approves each one: nothing waits, nothing is
-/// declined, and the field is delivered.
 #[test]
 fn a_one_click_install_allowing_permissions_delivers_them() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -185,8 +173,6 @@ fn a_one_click_install_allowing_permissions_delivers_them() -> Result<(), Box<dy
     Ok(())
 }
 
-/// Keep yours skips the clashing member: the Library's Resource keeps its name and files, no
-/// clash is recorded, nothing installs under a derived name, and the other members install.
 #[test]
 fn keep_yours_skips_the_clashing_member() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -240,7 +226,6 @@ fn keep_yours_skips_the_clashing_member() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Keeping yours of every member leaves nothing to add: said before anything is submitted.
 #[test]
 fn keeping_yours_of_every_member_is_nothing_to_add() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -262,7 +247,6 @@ fn keeping_yours_of_every_member_is_nothing_to_add() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// Every taken name of `kind` at `snapshot` answered Replace.
 fn replace_every_name(
     fixture: &Fixture,
     kind: &UpstreamSourceKind,
@@ -279,7 +263,6 @@ fn replace_every_name(
     Ok(choices)
 }
 
-/// The text of `resource_id`'s entrypoint in the Library.
 fn entrypoint_text(fixture: &Fixture, resource_id: &ResourceId) -> Result<String, Box<dyn Error>> {
     let current = resource(fixture, resource_id)?;
     Ok(fs::read_to_string(
@@ -288,7 +271,6 @@ fn entrypoint_text(fixture: &Fixture, resource_id: &ResourceId) -> Result<String
     )?)
 }
 
-/// The bundle digests every revision of `resource_id` holds.
 fn revision_digests(
     fixture: &Fixture,
     resource_id: &ResourceId,
@@ -296,9 +278,6 @@ fn revision_digests(
     Ok(LibraryStore::open(fixture.library.path())?.recoverable_bundle_digests(resource_id)?)
 }
 
-/// Replace makes the Library's own skill this member: one Resource keeps the name and its
-/// identity, follows the source, and holds the incoming files as its newest version, received
-/// from the source. Its earlier version stays in its history, and no clash is left to answer.
 #[test]
 fn replace_makes_the_existing_skill_follow_the_source_with_the_incoming_files()
 -> Result<(), Box<dyn Error>> {
@@ -342,8 +321,6 @@ fn replace_makes_the_existing_skill_follow_the_source_with_the_incoming_files()
     Ok(())
 }
 
-/// Replace switches a skill that follows another source to this one: the other source, left
-/// with no member, goes, and the skill takes the incoming files.
 #[test]
 fn replace_switches_a_skill_that_follows_another_source() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -393,10 +370,6 @@ fn replace_switches_a_skill_that_follows_another_source() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// Replace on a skill whose harness copy holds files the Library has no version of (the user
-/// edited it in their harness folder): the copy is recorded as a version first, so nothing of
-/// it is lost, and the replace still succeeds. The copy, now a version Kitling can give back,
-/// leaves the harness folder so the skill can follow the source; delivery brings it back.
 #[test]
 fn replace_keeps_an_edited_harness_copy_as_a_version() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -476,7 +449,6 @@ fn replace_keeps_an_edited_harness_copy_as_a_version() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// Imports a folder holding `skill` as its `SKILL.md`, answering nothing.
 fn import_skill(fixture: &Fixture, skill: &str) -> Result<ResourceId, Box<dyn Error>> {
     let folder = fixture.home.path().join("folders/review");
     fs::create_dir_all(&folder)?;
@@ -514,8 +486,6 @@ fn import_skill(fixture: &Fixture, skill: &str) -> Result<ResourceId, Box<dyn Er
     Ok(resource_id)
 }
 
-/// A member whose name the Library has, with the same files, links to that Resource: no new
-/// Resource and no clash.
 #[test]
 fn an_identical_clashing_member_links() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -536,9 +506,6 @@ fn an_identical_clashing_member_links() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A member whose name the Library has, with other files, left unanswered is skipped: nothing
-/// installs under another name and the Resource that had the name keeps it. (The app always
-/// asks; a source whose only member is skipped has nothing to add.)
 #[test]
 fn an_unanswered_taken_name_is_never_installed_under_another_name() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -568,15 +535,12 @@ fn an_unanswered_taken_name_is_never_installed_under_another_name() -> Result<()
     Ok(())
 }
 
-/// A snapshot whose only member takes the fixture's own skill's name.
 fn snapshot_of_own() -> Result<UpstreamSnapshot, Box<dyn Error>> {
     snapshot('b', &[("skills/own/SKILL.md", THEIR_OWN, false)])
 }
 
-/// The agent the plugin below ships, as both harness copies hold it.
 const REVIEWER: &str = "---\nname: reviewer\ndescription: Reviews changes.\n---\nReview.\n";
 
-/// Observes the harness folders and adopts what they hold.
 fn adopt_harness_copies(fixture: &Fixture) -> Result<(), Box<dyn Error>> {
     let CommandResult::SourceRefresh { result, .. } =
         fixture
@@ -601,9 +565,6 @@ fn adopt_harness_copies(fixture: &Fixture) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Replace on an agent with copies in two harness folders, one edited there by hand after the
-/// review: the install refuses before anything leaves a harness folder, so both copies stay
-/// and the agent keeps its content. A review read after the edit does not offer Replace.
 #[test]
 fn replace_never_leaves_an_agent_half_replaced() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -737,9 +698,6 @@ fn a_replace_that_does_not_install_puts_the_copies_back() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// The Library's own skill with a copy in `OpenCode`'s folder that the person made, adopted,
-/// and that Kitling then delivered to `OpenCode` in place: the one copy is both the skill's
-/// source and Kitling's delivery (it has a receipt). Returns the skill and the copy's folder.
 fn skill_kitling_also_delivered(
     fixture: &Fixture,
 ) -> Result<(ResourceId, PathBuf), Box<dyn Error>> {
@@ -807,8 +765,6 @@ fn receipts_of(
         .collect())
 }
 
-/// Replace on a skill whose copy Kitling also delivered (it has a receipt as well as being the
-/// skill's source) goes through: the copy, still what Kitling gave, leaves with its receipt.
 #[test]
 fn a_replace_retires_a_copy_kitling_also_delivered() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -830,7 +786,6 @@ fn a_replace_retires_a_copy_kitling_also_delivered() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// When that Replace does not install, the copy and Kitling's receipt for it come back.
 #[test]
 fn a_replace_that_does_not_install_puts_a_delivered_copy_and_its_receipt_back()
 -> Result<(), Box<dyn Error>> {
@@ -874,9 +829,6 @@ fn a_replace_that_does_not_install_puts_a_delivered_copy_and_its_receipt_back()
     Ok(())
 }
 
-/// Replace says, for each skill it replaced, the version it had just before the install and
-/// the version the install made, both read inside the install, so Undo replace goes back to
-/// exactly that one and only while the install's version is still current.
 #[test]
 fn replace_reports_the_versions_it_replaced() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

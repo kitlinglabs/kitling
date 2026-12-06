@@ -72,14 +72,10 @@ pub(super) fn validate_activity_events(
     Ok(())
 }
 
-/// Most sessions one activity batch may record: one per transcript file the batch scanned.
 pub(super) const MAX_USAGE_SESSIONS_PER_BATCH: usize = MAX_ACTIVITY_FILE_SCANS;
 
-/// Bytes in a session key: a lowercase hex SHA-256 digest.
 const USAGE_SESSION_KEY_BYTES: usize = 64;
 
-/// Most offers one activity batch may record: every session it read offering the engine's
-/// bound of Resources.
 const MAX_USAGE_SESSION_OFFERS_PER_BATCH: usize =
     MAX_USAGE_SESSIONS_PER_BATCH * engine::insights::activity::MAX_OFFERED_PER_SESSION;
 

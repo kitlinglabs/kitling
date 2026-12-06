@@ -31,7 +31,6 @@ use crate::{
 
 const MAX_SHARED_SOURCES: usize = 1_000;
 
-/// The physical artifact and freshly observed state for one shared delivery binding.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SharedDeliveryContext {
     pub rendered: TargetArtifact,
@@ -118,6 +117,7 @@ pub fn apply_shared_install(
         &fresh.rendered,
         &desired,
         &fresh.current,
+        desired_fingerprint,
         existing,
         installed_at,
     )
@@ -159,9 +159,6 @@ pub fn inspect_shared_install_plan(
     target: &HarnessTarget,
     plan: &InstallPlan,
 ) -> Result<TargetObservation> {
-    if plan.resource_id != resource.id || plan.target_id != target.id {
-        return Err(HarnessError::RenderedResourceChanged);
-    }
     if plan.resource_id != resource.id
         || plan.target_id != target.id
         || plan.harness != target.harness
@@ -174,12 +171,13 @@ pub fn inspect_shared_install_plan(
     let context =
         resolve_shared_artifact(environment, resource, bundle, target, shared_source, true)?;
     let desired = desired_entries(&context.artifact, &context.rendered)?;
-    if target_fingerprint(&desired) != planned_target_fingerprint(plan) {
+    let desired_fp = target_fingerprint(&desired);
+    if desired_fp != planned_target_fingerprint(plan) {
         return Err(HarnessError::RenderedResourceChanged);
     }
     Ok(if context.current.is_empty() {
         TargetObservation::Missing
-    } else if target_fingerprint(&context.current) == target_fingerprint(&desired) {
+    } else if target_fingerprint(&context.current) == desired_fp {
         TargetObservation::InSync
     } else {
         TargetObservation::Modified

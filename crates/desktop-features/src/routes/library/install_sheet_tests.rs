@@ -57,8 +57,6 @@ fn folder() -> SheetSource {
     SheetSource::Folder("/skills/release-notes".into())
 }
 
-/// A file with permissions asks one question; declining it is one install, bound to the
-/// preview shown.
 #[gpui::test]
 fn declining_a_files_permissions_installs_bound_to_the_preview(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());
@@ -144,8 +142,6 @@ fn only_the_current_read_fills_the_sheet(cx: &mut TestAppContext) {
     });
 }
 
-/// The files changed since review: the sheet reads them again and says so until the next
-/// confirm, which starts clean.
 #[gpui::test]
 fn a_conflict_reads_again_and_says_the_source_changed(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());
@@ -176,7 +172,6 @@ fn a_conflict_reads_again_and_says_the_source_changed(cx: &mut TestAppContext) {
     });
 }
 
-/// A command-line request shows its own answers and is refused when the files changed.
 #[gpui::test]
 fn a_command_line_request_binds_to_the_files_it_reviewed(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());
@@ -232,8 +227,6 @@ fn nothing_to_install_is_typed_and_has_no_retry(cx: &mut TestAppContext) {
     });
 }
 
-/// "Where it goes" names a Target whose skills folder is a link to another harness's as
-/// reading that harness's folder.
 #[test]
 fn a_target_reading_another_harness_folder_says_so() {
     use super::super::install_sheet_view::preview_target_label;
@@ -248,8 +241,6 @@ fn a_target_reading_another_harness_folder_says_so() {
     );
 }
 
-/// A refusal no retry changes keeps the answers and says why, without Retry; a new attempt
-/// starts clean.
 #[gpui::test]
 fn a_refused_install_keeps_its_answers(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());
@@ -281,8 +272,6 @@ fn a_refused_install_keeps_its_answers(cx: &mut TestAppContext) {
     });
 }
 
-/// `preview` with its name taken by the Library's `resource-mine`: replaceable, or holding the
-/// same files.
 fn taken(same_files: bool) -> InstallPreview {
     let mut taken = preview();
     taken.decisions.clear();
@@ -299,8 +288,6 @@ fn shown(sheet: &mut InstallSheet, preview: InstallPreview, cx: &mut Context<Ins
     sheet.receive(&read, Ok(Ok(SheetSubject::Install(Box::new(preview)))), cx);
 }
 
-/// A taken name asks Keep both or Replace yours, neither chosen: Install waits for an answer.
-/// Keep both installs as a new skill; Replace yours names the Library's skill it replaces.
 #[gpui::test]
 fn a_taken_name_waits_for_keep_both_or_replace_yours(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());
@@ -346,7 +333,6 @@ fn replace_yours_needs_a_replaceable_skill(cx: &mut TestAppContext) {
     });
 }
 
-/// The same files install nothing: the sheet says so, and nothing can be confirmed.
 #[gpui::test]
 fn the_same_files_cannot_be_installed(cx: &mut TestAppContext) {
     let sheet = cx.new(|_| InstallSheet::default());
@@ -359,8 +345,6 @@ fn the_same_files_cannot_be_installed(cx: &mut TestAppContext) {
     });
 }
 
-/// An opened zip is read again from the zip, and its unpacked folder is removed when the
-/// sheet closes; a zip unpacked for a read the sheet stopped is removed at once.
 #[gpui::test]
 fn an_opened_zip_lives_as_long_as_its_sheet(cx: &mut TestAppContext) {
     use std::io::Write as _;

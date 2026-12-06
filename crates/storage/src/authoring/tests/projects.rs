@@ -134,9 +134,6 @@ fn adding_a_project_collapses_symlink_aliases_for_idempotency()
     Ok(())
 }
 
-/// Removing a Project forgets what this machine recorded about it (trust, the files that trust
-/// reviewed, delivery choices in its Targets) in the removal's own transaction, so no failure
-/// after the commit can leave them behind; its Contexts stay, no longer tied to it.
 #[test]
 fn removing_a_project_forgets_its_machine_records_in_the_same_transaction()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -183,8 +180,6 @@ fn removing_a_project_forgets_its_machine_records_in_the_same_transaction()
     Ok(())
 }
 
-/// A Project nothing was adopted from has no canonical bundle to remove; removing it still
-/// commits.
 #[test]
 fn removing_a_project_with_nothing_from_its_repository() -> Result<(), Box<dyn std::error::Error>> {
     let library = tempdir()?;

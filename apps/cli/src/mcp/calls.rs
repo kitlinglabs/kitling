@@ -20,17 +20,12 @@ use serde_json::{Map, Value, json};
 
 mod evals;
 
-/// Reports a long call's progress: how far (`progress` of `total`, when known) and a message,
-/// as MCP progress notifications.
 pub type Progress<'a> = &'a mut dyn FnMut(u64, Option<u64>, &str);
 
-/// Sends protocol requests: the MCP session, or a stand-in in tests.
 pub trait Library {
     fn request(&mut self, request: Request) -> Response;
 }
 
-/// A failed call: the failed reply (its error, its data, and the current etag a conflict
-/// reports) and, when an item was not found under the kind asked for, a kind that has its slug.
 #[derive(Debug)]
 pub struct Failure {
     pub response: Box<Response>,
@@ -63,18 +58,11 @@ impl From<ErrorBody> for Failure {
     }
 }
 
-/// One successful reply.
 struct Reply {
     data: Value,
     etag: Option<String>,
 }
 
-/// Runs `tool` with `arguments` against `library`: the call's `structuredContent`, or why it
-/// failed.
-///
-/// # Errors
-///
-/// Returns the failure to present when an argument is wrong or a request fails.
 pub fn call(
     tool: &'static str,
     arguments: &Map<String, Value>,
@@ -112,14 +100,12 @@ pub fn call(
     })
 }
 
-/// The requests one tool call sends.
 struct Calls<'a, L> {
     tool: &'static str,
     library: &'a mut L,
 }
 
 impl<L: Library> Calls<'_, L> {
-    /// Sends `op` with `fields`, validated by the protocol as any client's frame is.
     fn send(&mut self, op: &str, mut fields: Map<String, Value>) -> Result<Reply, Failure> {
         debug_assert!(
             tools::operations(self.tool).contains(&op),
@@ -147,7 +133,6 @@ impl<L: Library> Calls<'_, L> {
 }
 
 impl Reply {
-    /// The reply as a result: its data, with its etag beside it.
     fn into_result(self) -> Value {
         let mut fields = object(self.data);
         if let Some(etag) = self.etag {
@@ -181,7 +166,6 @@ fn known_arguments(tool: &str, arguments: &Map<String, Value>) -> Result<(), Fai
         })
 }
 
-/// The copies of `keys` that `arguments` has.
 fn pick(arguments: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
     keys.iter()
         .filter_map(|key| {
@@ -226,7 +210,6 @@ fn number(arguments: &Map<String, Value>, key: &str) -> Result<Option<usize>, Fa
     }
 }
 
-/// The `kind` argument, one of `allowed`.
 fn kind_argument(
     arguments: &Map<String, Value>,
     allowed: &[&'static str],
@@ -251,7 +234,6 @@ fn is_resource(kind: &str) -> bool {
     RESOURCE_KINDS.contains(&kind)
 }
 
-/// Reads one item of `kind` by slug or id, as the protocol returns it.
 fn read<L: Library>(calls: &mut Calls<'_, L>, kind: &str, target: &str) -> Result<Reply, Failure> {
     match kind {
         "prompt" => calls.send(
@@ -272,8 +254,6 @@ fn read<L: Library>(calls: &mut Calls<'_, L>, kind: &str, target: &str) -> Resul
     }
 }
 
-/// The one item `target` names, of whatever kind: a slug several kinds share is `ambiguous`,
-/// listing each.
 fn locate<L: Library>(
     calls: &mut Calls<'_, L>,
     target: &str,
@@ -312,9 +292,6 @@ fn locate<L: Library>(
     })
 }
 
-/// `search`: the first page of each kind gives its total; the merged page takes rank 0 of each
-/// kind, then rank 1, and so on, in the order of [`KINDS`], and any rank past a kind's first
-/// page is read with one more request for that kind.
 fn search<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
@@ -391,7 +368,6 @@ fn search<L: Library>(
     }))
 }
 
-/// The `kinds` argument, in [`KINDS`] order without repeats; every kind when absent or empty.
 fn search_kinds(arguments: &Map<String, Value>) -> Result<Vec<&'static str>, Failure> {
     let asked = match arguments.get("kinds") {
         None | Some(Value::Null) => return Ok(KINDS.to_vec()),
@@ -417,7 +393,6 @@ fn search_kinds(arguments: &Map<String, Value>) -> Result<Vec<&'static str>, Fai
         .collect())
 }
 
-/// One kind's list page: its total and the entries from rank `start`.
 struct KindPage {
     kind: &'static str,
     total: usize,
@@ -447,8 +422,6 @@ impl KindPage {
     }
 }
 
-/// The `(kind index, rank)` of each result on the merged page from `offset`: rank 0 of every
-/// kind that has one, then rank 1, and so on.
 fn window(totals: &[usize], offset: usize, limit: usize) -> Vec<(usize, usize)> {
     let mut picks = Vec::new();
     let mut position = 0;
@@ -470,7 +443,6 @@ fn window(totals: &[usize], offset: usize, limit: usize) -> Vec<(usize, usize)> 
     picks
 }
 
-/// `get`: one item by slug or id, of the kind asked for or of whichever kind has it.
 fn get<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
@@ -541,7 +513,6 @@ fn get<L: Library>(
     Ok(Value::Object(fields))
 }
 
-/// The `resource_link` to the whole of a Resource read as `data`.
 fn resource_link(kind: &str, data: &Value) -> Value {
     let text = |key: &str| data[key].as_str().unwrap_or_default();
     let mime_type = serde_json::from_value(data["format"].clone())
@@ -557,8 +528,6 @@ fn resource_link(kind: &str, data: &Value) -> Value {
     )
 }
 
-/// A Context as its parts: each note with its text, and the files it references. A Context too
-/// large for one reply lists its notes without their text and says how to read it.
 fn context_parts<L: Library>(
     calls: &mut Calls<'_, L>,
     format: Format,
@@ -624,7 +593,6 @@ fn context_parts<L: Library>(
     Ok(fields)
 }
 
-/// The `save` arguments every kind takes.
 const SAVE_COMMON: [&str; 5] = [
     "kind",
     "slug_or_id",
@@ -633,7 +601,6 @@ const SAVE_COMMON: [&str; 5] = [
     "from_path",
 ];
 
-/// `save`: creates without `slug_or_id`, changes with it, or adds a local file.
 fn save<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
@@ -694,8 +661,6 @@ fn save<L: Library>(
     Ok(Value::Object(result))
 }
 
-/// `save` with `off`: turns the skill, agent or command `target` off (`true`) or on (`false`).
-/// It changes nothing else, so it takes no other field and no `if_match`.
 fn turn_off_or_on<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
@@ -733,7 +698,6 @@ fn turn_off_or_on<L: Library>(
     Ok(Value::Object(result))
 }
 
-/// The operation that saves `kind` (`target` absent: a new one) and its fields.
 fn save_request(
     kind: &str,
     target: Option<&str>,
@@ -823,8 +787,6 @@ fn save_request(
     })
 }
 
-/// `save` with `from_path`: adds one local file as a new Resource, whose kind comes from the
-/// file; the reply says which kind it became.
 fn import<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
@@ -886,7 +848,6 @@ fn import<L: Library>(
     Ok(Value::Object(result))
 }
 
-/// `publish`: makes an unpublished version of a Resource its published version.
 fn publish<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
@@ -913,8 +874,6 @@ fn publish<L: Library>(
     Ok(Value::Object(result))
 }
 
-/// `delete`: a Resource through its deletion plan; a Prompt or Context directly, its dry run a
-/// read that checks `if_match` as the delete would.
 fn delete<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
@@ -973,8 +932,6 @@ fn delete<L: Library>(
     Ok(Value::Object(result))
 }
 
-/// `install`: plans, then applies exactly the plan it made, so a plan with no changes is
-/// reported as already installed.
 fn install<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
@@ -1036,7 +993,6 @@ fn install<L: Library>(
 mod tests {
     use super::window;
 
-    /// The merged page takes rank 0 of every kind, then rank 1, skipping kinds that ran out.
     #[test]
     fn a_merged_page_interleaves_the_kinds_by_rank() {
         let totals = [2, 0, 1, 3];

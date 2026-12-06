@@ -18,11 +18,11 @@ gpui-base.workspace = true
 gpui-component.workspace = true
 # The Markdown parser gpui-component renders with, so documents are read as they are shown.
 markdown = "1.0.0"
-serde_json.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui-component = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
 
 [lints]
 workspace = true

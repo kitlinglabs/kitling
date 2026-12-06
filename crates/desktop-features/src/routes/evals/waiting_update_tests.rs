@@ -14,7 +14,6 @@ fn utc() -> chrono::FixedOffset {
     chrono::Utc.fix()
 }
 
-/// Release notes' update waiting on v5's check of its 8 cases on Claude Code, sonnet.
 fn waiting(because: PauseReason) -> WaitingUpdate {
     WaitingUpdate {
         because,
@@ -29,8 +28,6 @@ fn waiting(because: PauseReason) -> WaitingUpdate {
 
 const FOUR_MIN: i64 = 4 * 60_000;
 
-/// The row and card of `waiting` with `trigger`'s run of it four minutes in, paused for
-/// `pause` when given.
 fn read(
     waiting: &WaitingUpdate,
     trigger: EvalTrigger,
@@ -49,8 +46,6 @@ fn read(
     })
 }
 
-/// While its check runs, the Library row says the update waits and for how long, and the card
-/// says what the check runs, where, and the time left (E12).
 #[gpui::test]
 fn an_update_waiting_on_its_running_check_says_what_runs_and_how_long(
     cx: &mut gpui::TestAppContext,
@@ -106,9 +101,6 @@ fn an_update_waiting_on_its_running_check_says_what_runs_and_how_long(
     );
 }
 
-/// A check that held its update says why, with what the person can do: worse (See cases),
-/// too close to call (See cases), or couldn't finish (Run check again), each with Use the
-/// update anyway. Paused or edited updates are the follow banner's.
 #[test]
 fn a_held_update_says_why_and_what_the_person_can_do() {
     let held = |because, failing, unfinished| {
@@ -187,8 +179,6 @@ fn a_held_update_says_why_and_what_the_person_can_do() {
     );
 }
 
-/// A check that was stopped, or couldn't start, isn't running: the row and card say so, with
-/// Run check again and Use the update anyway, never "Its check runs …".
 #[test]
 fn a_stopped_check_says_so_and_offers_to_run_it_again_or_take_the_update() {
     let stopped = WaitingUpdate {

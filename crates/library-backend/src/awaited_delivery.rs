@@ -7,19 +7,16 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use storage::library_store::AwaitedDelivery;
 
-/// One Library's [`AwaitedDelivery`]. Clones share it.
 #[derive(Clone, Debug, Default)]
 pub struct SharedAwaitedDelivery {
     awaited: Arc<Mutex<AwaitedDelivery>>,
 }
 
 impl SharedAwaitedDelivery {
-    /// Records what automatic delivery is queued or running for now.
     pub fn set(&self, awaited: AwaitedDelivery) {
         *self.awaited.lock().unwrap_or_else(PoisonError::into_inner) = awaited;
     }
 
-    /// What automatic delivery is queued or running for now.
     #[must_use]
     pub fn current(&self) -> AwaitedDelivery {
         self.awaited

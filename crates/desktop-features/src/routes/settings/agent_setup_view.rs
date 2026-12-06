@@ -1,6 +1,6 @@
 //! The General page's agent setup: installing the `kitling` command-line tool, and connecting
-//! Claude Code or Codex to Kitling's MCP server with the exact snippet to run or paste and
-//! whether each tool is connected.
+//! each harness that can run MCP servers ([`McpClient`]) to Kitling's MCP server with the exact
+//! snippet to run or paste and whether each tool is connected.
 //!
 //! The view reads the install and the tools' settings files off the main thread, and only while
 //! it is drawn: when General is shown, when the window becomes active again (after the person
@@ -12,7 +12,6 @@ use crate::features::harness_icons::icon as harness_icon;
 use crate::routes::settings::agents_settings;
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::settings::settings_view::{settings_error, settings_panel};
-use crate::routes::setup::setup_agents_view::client_harness;
 use crate::shell::navigation::SettingsPage;
 use desktop_app::agent_setup::{self, CliInstall, McpClient, McpConnection};
 use desktop_ui::primitives::button::{
@@ -31,31 +30,23 @@ use gpui_component::{
     v_flex,
 };
 
-/// The closed disclosure that holds a connected harness's setup command.
 pub(crate) const SHOW_SETUP_COMMAND: &str = "Show setup command";
 const HIDE_SETUP_COMMAND: &str = "Hide setup command";
 
 pub(crate) struct AgentSetupView {
-    /// `None` until the first check finishes.
     facts: Option<AgentFacts>,
     client: McpClient,
     install_error: Option<SharedString>,
     installing: bool,
     page: SettingsPage,
-    /// The facts may be out of date: the next render checks them. Only a view that is drawn
-    /// checks, so nothing is read at launch or while another page shows.
     stale: bool,
-    /// Whether a connected harness's setup command is shown anyway.
     setup_command_open: bool,
-    /// The harness being connected, while it is.
     connecting: Option<McpClient>,
-    /// The harness Kitling could not connect, and why; the steps stay open beside it.
     connect_error: Option<(McpClient, SharedString)>,
     check_task: Option<Task<()>>,
     install_task: Option<Task<()>>,
     connect_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
-    /// Built on first render, which is the first time the view has its window.
     window_activation: Option<Subscription>,
 }
 
@@ -90,7 +81,6 @@ impl AgentSetupView {
         }
     }
 
-    /// Reads the install and the tools' settings in the background, then shows them.
     fn check(&mut self, cx: &Context<Self>) {
         let read = agent_facts::read_facts(cx);
         self.check_task = Some(cx.spawn(async move |this, cx| {
@@ -123,7 +113,6 @@ impl AgentSetupView {
         }));
     }
 
-    /// Connects `client` as Setup does, then checks again.
     fn connect(&mut self, client: McpClient, cx: &mut Context<Self>) {
         if self.connecting.is_some() {
             return;
@@ -210,7 +199,7 @@ impl AgentSetupView {
             .aria_label("AI harness")
             .axis(Axis::Horizontal)
             .flex()
-            // Five harnesses do not fit one row at compact width.
+            // Every harness that can connect does not fit one row.
             .flex_wrap()
             .gap_1()
             .children(McpClient::ALL.map(|client| {
@@ -236,14 +225,12 @@ impl AgentSetupView {
                     h_flex()
                         .items_center()
                         .gap_1p5()
-                        .child(harness_icon(client_harness(client), is_dark))
+                        .child(harness_icon(client.harness(), is_dark))
                         .child(client.label()),
                 )
             }))
     }
 
-    /// The snippet as the person will run or paste it, in the monospace face, with a copy
-    /// button.
     fn render_snippet(client: McpClient, cx: &Context<Self>) -> impl IntoElement {
         let snippet = agents_settings::mcp_snippet(client);
         // A settings file's entry is pasted, not run.
@@ -296,7 +283,6 @@ impl AgentSetupView {
         )
     }
 
-    /// Where the chosen harness's connection stands, or that it is still being checked.
     fn render_connection_status(
         client: McpClient,
         connection: Option<McpConnection>,
@@ -321,8 +307,6 @@ impl AgentSetupView {
         )
     }
 
-    /// As in Setup: Connect for a harness that isn't connected everywhere, ready once the
-    /// command-line tool, which every connection runs through, is installed.
     fn render_connect_button(
         &self,
         connection: Option<McpConnection>,

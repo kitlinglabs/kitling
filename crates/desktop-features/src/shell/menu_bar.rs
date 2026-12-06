@@ -23,19 +23,14 @@ use desktop_app::supervisor::{LibrarySubscription, LibrarySubscriptionInterest};
 use runtime::errors::SupervisorError;
 use runtime::outcomes::LibraryStatusUpdate;
 
-/// Why the menu-bar host could not install or bind its Library.
 #[derive(Debug, thiserror::Error)]
 pub enum MenuBarError {
-    /// The native status menu could not be built.
     #[error("could not build the Kitling menu-bar menu: {0}")]
     Menu(String),
-    /// The bundled menu-bar icon could not be decoded.
     #[error("could not load the Kitling menu-bar icon: {0}")]
     Icon(String),
-    /// The native status item could not be created.
     #[error("could not create the Kitling status item: {0}")]
     StatusItem(String),
-    /// The supervisor could not register the Library for status updates.
     #[error(transparent)]
     Library(#[from] SupervisorError),
 }
@@ -73,24 +68,17 @@ enum MenuBarAction {
 /// place must not repeatedly interrupt the user; only a transition into attention is notable.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct NotificationSnapshot {
-    /// Everything that needs attention, interrupted changes included.
     attention_count: usize,
-    /// Interrupted changes waiting for review, a part of `attention_count`.
     recovery_count: usize,
     has_error: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SparseNotification {
-    /// Attention rose from nothing to what `NotificationSnapshot` counts.
     AttentionRaised(NotificationSnapshot),
     HostErrorRaised,
 }
 
-/// The notification a move from `previous` to `next` raises: one only on a rise into attention
-/// or into an error. The first status after the Library binds (`previous` is `None`) only sets
-/// the baseline: what needed attention before this launch was already there, and the window
-/// shows it.
 const fn sparse_notification(
     previous: Option<NotificationSnapshot>,
     next: NotificationSnapshot,
@@ -107,7 +95,6 @@ const fn sparse_notification(
     }
 }
 
-/// The status menu, top to bottom; `None` is a separator. Opening Kitling comes first.
 const STATUS_MENU: [Option<(MenuBarAction, &str)>; 7] = [
     Some((MenuBarAction::Open, "Open Kitling")),
     None,
@@ -141,11 +128,8 @@ impl MenuBarAction {
     }
 }
 
-/// How often the menu bar tries again to open a Library another copy of Kitling owns, when no
-/// window is open to do it.
 const IN_USE_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Process-lifetime host for the `Kitling` status item.
 pub struct MenuBarHost {
     tray_icon: tray_icon::TrayIcon,
     menu: Menu,
@@ -167,8 +151,6 @@ pub struct MenuBarHost {
 impl Global for MenuBarHost {}
 
 impl MenuBarHost {
-    /// Activates the open window, or opens one for the host's Library. `false` when no window
-    /// could be opened.
     fn ensure_host_window(cx: &mut App) -> bool {
         let (data_root, fresh_library) = {
             let host = cx.global::<Self>();
@@ -177,8 +159,6 @@ impl MenuBarHost {
         ensure_window(data_root.as_ref(), fresh_library, cx)
     }
 
-    /// Opens the main window from the tray-only state and replays `action` in it. When a window
-    /// is already open the action was dispatched to it first, so this fallback does nothing.
     pub fn open_window_for(action: &dyn gpui::Action, cx: &mut App) {
         if !cx.windows().is_empty() {
             return;
@@ -191,10 +171,6 @@ impl MenuBarHost {
         }
     }
 
-    /// Brings the window forward (opening one from the tray-only state) and dispatches `action`
-    /// in it, through its shell when it was already open (see
-    /// [`crate::shell::editor_lifecycle::dispatch_to_shell`]). Without the menu-bar host, an
-    /// open window is used; with none, nothing happens.
     pub(crate) fn show_in_window(action: &dyn gpui::Action, cx: &mut App) {
         let was_open = !cx.windows().is_empty();
         let shown = if cx.has_global::<Self>() {
@@ -226,10 +202,6 @@ impl MenuBarHost {
     }
 
     /// Installs the status item once and starts forwarding its actions to GPUI.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`MenuBarError`] when the status menu or item could not be built.
     pub fn install(
         data_root: Option<PathBuf>,
         fresh_library: bool,
@@ -287,7 +259,6 @@ impl MenuBarHost {
         Ok(())
     }
 
-    /// The status menu and its Refresh item, which is disabled while no Library is chosen.
     fn build_menu() -> Result<(Menu, MenuItem), MenuBarError> {
         let menu = Menu::new();
         let mut refresh_item = None;
@@ -359,7 +330,6 @@ impl MenuBarHost {
         })
     }
 
-    /// Tells the supervisor whether the Mac is thermally constrained, now and as that changes.
     fn follow_thermal_state(cx: &App) -> Subscription {
         let constrained = |cx: &App| {
             matches!(
@@ -393,10 +363,6 @@ impl MenuBarHost {
         }
     }
 
-    /// Binds the status projection to a process-owned library registration.
-    ///
-    /// Registration opens the Library off the foreground; the status task starts once it
-    /// settles, and a failure is logged (the window reports its own registration failures).
     pub(crate) fn bind_library(data_root: &std::path::Path, cx: &mut App) {
         // Test windows run without the process's menu-bar host.
         if !cx.has_global::<Self>() {
@@ -538,8 +504,6 @@ impl MenuBarHost {
     }
 }
 
-/// The notification a status `update` raises, recorded in `snapshot`: one for each transition
-/// into attention or an error (see [`sparse_notification`]), none while it stays.
 pub(crate) fn status_notification(
     snapshot: &mut Option<NotificationSnapshot>,
     update: &LibraryStatusUpdate,
@@ -572,7 +536,6 @@ pub(crate) fn status_notification(
     notification.map(|notification| sparse_notification_payload(notification, &named))
 }
 
-/// The id of a status notification's Open button, which shows Resources.
 const OPEN_ACTION: &str = "kitling.notification.open";
 
 /// Handles a click on a Kitling notification, or on its action button, whether it came from
@@ -625,7 +588,6 @@ fn marked_status_icon() -> Result<Icon, MenuBarError> {
     Icon::from_rgba(rgba, width, height).map_err(|error| MenuBarError::Icon(error.to_string()))
 }
 
-/// Draws the unavailable mark into `rgba`, a `width` by `height` template image.
 fn mark_icon(rgba: &mut [u8], width: u32, height: u32) {
     let radius = f64::from(height) / 6.;
     let ring = radius + f64::from(height) / 18.;
@@ -669,7 +631,6 @@ fn unavailable_notification(screen: UnavailableScreen) -> Option<SystemNotificat
     })
 }
 
-/// The status icon as RGBA pixels with its width and height.
 fn decode_status_icon() -> Result<(Vec<u8>, u32, u32), MenuBarError> {
     let icon_error = |error: &dyn std::fmt::Display| MenuBarError::Icon(error.to_string());
     let mut decoder = png::Decoder::new(std::io::Cursor::new(STATUS_ICON_PNG));
@@ -692,8 +653,6 @@ fn decode_status_icon() -> Result<(Vec<u8>, u32, u32), MenuBarError> {
     Ok((rgba, frame.width, frame.height))
 }
 
-/// The Resources an attention notification names: the first few by name, and how many need a
-/// fix in all.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct AttentionNames {
     names: Vec<String>,
@@ -735,9 +694,6 @@ fn sparse_notification_payload(
     }
 }
 
-/// The title and body of the attention notification: which Library items need a fix (a missing
-/// folder or a harness copy that couldn't be synced), named when `named` knows them ("pdf, xlsx
-/// and 3 more need a fix"), else counted, and how many interrupted changes wait for review.
 fn attention_copy(snapshot: NotificationSnapshot, named: &AttentionNames) -> (String, String) {
     let recoveries = snapshot.recovery_count;
     let items = snapshot.attention_count.saturating_sub(recoveries);
@@ -840,7 +796,6 @@ mod tests {
         assert_eq!(MenuBarAction::Quit.id(), "kitling.menu.quit");
     }
 
-    /// The status item's first entry opens the window; its other entries follow.
     #[test]
     fn the_status_menu_opens_kitling_first() {
         assert_eq!(
@@ -887,8 +842,6 @@ mod tests {
         );
     }
 
-    /// The first status after launch is the baseline: attention or an error already there is
-    /// not news, so nothing fires.
     #[test]
     fn the_first_status_after_launch_raises_nothing() {
         assert_eq!(sparse_notification(None, snapshot(2, false)), None);
@@ -930,8 +883,6 @@ mod tests {
         assert_eq!(error.actions[0].label, "Open");
     }
 
-    /// The attention notification says how many items and what kind, not only that something
-    /// needs attention.
     #[test]
     fn the_attention_notification_says_what_needs_a_fix_and_how_many() {
         let copy = |attention_count, recovery_count| {
@@ -972,8 +923,6 @@ mod tests {
         );
     }
 
-    /// The attention notification names the first Resources that need a fix and counts the
-    /// rest ("pdf, xlsx and 3 more need a fix"), so it says what to look at.
     #[test]
     fn the_attention_notification_names_the_first_items() {
         let title = |names: &[&str], total: usize, recovery_count: usize| {
@@ -1008,8 +957,6 @@ mod tests {
         runtime::outcomes::LibraryStatusUpdate::Updated(std::sync::Arc::new(status))
     }
 
-    /// Every transition into attention after launch posts, not only the first: nothing but the
-    /// transition rule holds a notification back. Attention present at launch posts nothing.
     #[gpui::test]
     fn each_separate_attention_transition_posts_a_notification(cx: &gpui::TestAppContext) {
         let mut snapshot = None;

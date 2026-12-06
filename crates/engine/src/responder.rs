@@ -7,38 +7,30 @@
 
 use crate::errors::RequestError;
 
-/// The sending half of one request: answers at most once.
 #[derive(Debug)]
 pub struct Responder<T, E = RequestError> {
     sender: async_channel::Sender<Result<T, E>>,
 }
 
-/// The receiving half of one request.
 #[derive(Debug)]
 pub struct Response<T, E = RequestError> {
     receiver: async_channel::Receiver<Result<T, E>>,
 }
 
-/// Creates a connected responder/response pair with room for exactly one answer.
 #[must_use]
 pub fn channel<T, E>() -> (Responder<T, E>, Response<T, E>) {
     let (sender, receiver) = async_channel::bounded(1);
     (Responder { sender }, Response { receiver })
 }
 
-/// Whether an answer reached a waiting caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Delivery {
-    /// The answer is waiting for the caller.
     Delivered,
-    /// The caller stopped waiting; the answer was dropped.
     ReceiverClosed,
-    /// The responder already answered; the second answer was dropped.
     AlreadyAnswered,
 }
 
 impl Delivery {
-    /// Stable label for logs.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -50,7 +42,6 @@ impl Delivery {
 }
 
 impl<T, E> Responder<T, E> {
-    /// Delivers the answer without waiting. A caller that stopped waiting is not an error.
     pub fn respond(self, result: Result<T, E>) -> Delivery {
         match self.sender.try_send(result) {
             Ok(()) => Delivery::Delivered,
@@ -59,7 +50,6 @@ impl<T, E> Responder<T, E> {
         }
     }
 
-    /// Returns whether the caller has stopped waiting for this answer.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.sender.is_closed()
@@ -67,7 +57,6 @@ impl<T, E> Responder<T, E> {
 }
 
 impl<T, E: From<RequestError>> Responder<T, E> {
-    /// Answers that a newer request for the same key replaced this one.
     #[must_use = "the delivery outcome is the only record of whether the caller saw the answer"]
     pub fn supersede(self) -> Delivery {
         self.respond(Err(RequestError::Superseded.into()))
@@ -85,7 +74,6 @@ pub struct Responders<T, E = RequestError> {
 }
 
 impl<T, E> Responders<T, E> {
-    /// The responders of one request, before any other joins it.
     #[must_use]
     pub const fn new(first: Responder<T, E>) -> Self {
         Self {
@@ -94,13 +82,11 @@ impl<T, E> Responders<T, E> {
         }
     }
 
-    /// How many callers wait for this answer.
     #[must_use]
     pub const fn callers(&self) -> usize {
         self.joined.len() + 1
     }
 
-    /// Takes in the callers of `other`, which waits for the same answer.
     pub fn join(&mut self, other: Self) {
         self.joined.push(other.first);
         self.joined.extend(other.joined);
@@ -108,8 +94,6 @@ impl<T, E> Responders<T, E> {
 }
 
 impl<T: Clone, E: Clone> Responders<T, E> {
-    /// Delivers the answer to every caller without waiting. A caller that stopped waiting is
-    /// not an error.
     pub fn respond(self, result: Result<T, E>) {
         for responder in self.joined {
             let delivery = responder.respond(result.clone());
@@ -121,12 +105,6 @@ impl<T: Clone, E: Clone> Responders<T, E> {
 }
 
 impl<T, E: From<RequestError>> Response<T, E> {
-    /// Waits for the answer. A responder dropped without answering yields
-    /// [`RequestError::Cancelled`].
-    ///
-    /// # Errors
-    ///
-    /// Returns the request's failure, or the cancellation when no answer will arrive.
     pub async fn recv(self) -> Result<T, E> {
         self.receiver
             .recv()
@@ -136,17 +114,12 @@ impl<T, E: From<RequestError>> Response<T, E> {
 
     /// Blocks the calling thread until the answer arrives. For hosts whose lanes run on other
     /// threads; never call it from a thread that drives the lane answering this request.
-    ///
-    /// # Errors
-    ///
-    /// Returns the request's failure, or the cancellation when no answer will arrive.
     pub fn recv_blocking(self) -> Result<T, E> {
         self.receiver
             .recv_blocking()
             .unwrap_or_else(|_| Err(RequestError::Cancelled.into()))
     }
 
-    /// Returns the answer if it has already arrived, without waiting.
     #[must_use]
     pub fn try_recv(&self) -> Option<Result<T, E>> {
         match self.receiver.try_recv() {

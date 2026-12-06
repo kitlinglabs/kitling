@@ -20,9 +20,7 @@ use runtime::kitling_skill::KitlingSkillState;
 
 pub(crate) struct KitlingSkillView {
     library: Entity<LibrarySessionController>,
-    /// What the Library holds, once read; `None` before the first read or without a Library.
     state: Option<KitlingSkillState>,
-    /// The state a change in progress asked for.
     requested: Option<bool>,
     error: Option<SharedString>,
     read_task: Option<Task<()>>,
@@ -60,7 +58,6 @@ impl KitlingSkillView {
         view
     }
 
-    /// Reads the Library again, unless a change is in progress (it reads when it ends).
     fn read(&mut self, cx: &Context<Self>) {
         if self.requested.is_some() {
             return;

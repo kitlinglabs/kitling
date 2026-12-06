@@ -15,7 +15,6 @@ use crate::git::sources::Caller;
 use crate::library::LibraryRuntime;
 use crate::sources::{SourceError, UpdateAccess, read_update, unexpected};
 
-/// Runs one Library read as the app.
 fn execute(
     runtime: &LibraryRuntime,
     command: impl FnOnce(engine::ids::Generation) -> LibraryCommand,
@@ -24,11 +23,6 @@ fn execute(
     runtime.execute_direct(command(generation), Actor::app())
 }
 
-/// What `revision_id` changed from the version before it.
-///
-/// # Errors
-///
-/// Returns the Library's failure: an unknown revision, or bytes that cannot be verified.
 pub fn revision_changes(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
@@ -49,10 +43,6 @@ pub fn revision_changes(
 /// That is the update it kept out (its source's files held as the baseline, when the person
 /// edited or paused it), else the update `status` offers it (Update automatically off), read at
 /// the offered pin (from the cache when it holds the commit). `None` when no update waits.
-///
-/// # Errors
-///
-/// Returns why the update or the current version could not be read.
 pub fn waiting_update_changes(
     runtime: &LibraryRuntime,
     access: UpdateAccess<'_>,

@@ -23,26 +23,19 @@ pub enum AuthoringCompletion {
     UnexpectedOutcome,
 }
 
-/// The per-type hooks one authoring session needs from the content it edits.
 pub trait AuthoredContent: Sized {
-    /// The editable text. The content format is not editable, so a save keeps the baseline's.
     type Text;
     type Mutation;
     type Outcome;
 
     fn text(&self) -> Self::Text;
-    /// Whether `draft` differs from `baseline`, or from a new item when there is none.
     fn is_dirty(draft: &Self::Text, baseline: Option<&Self>) -> bool;
-    /// Whether `draft` holds enough to be saved at all.
     fn is_saveable(draft: &Self::Text) -> bool;
     fn save_mutation(draft: &Self::Text, baseline: Option<&Self>) -> Option<Self::Mutation>;
-    /// The saved item and whether it is a conflict, or `None` for an unexpected outcome.
     fn saved(outcome: Self::Outcome) -> Option<(Self, bool)>;
-    /// Whether `saved` answers a save of `baseline`.
     fn answers(baseline: Option<&Self>, saved: &Self) -> bool;
 }
 
-/// One editor's baseline, local draft, and save admission for a Prompt or Context document.
 pub struct AuthoringSession<T: AuthoredContent> {
     baseline: Option<T>,
     draft: Option<T::Text>,
@@ -148,7 +141,6 @@ impl<T: AuthoredContent> AuthoringSession<T> {
         self.admission.accepts_save(token)
     }
 
-    /// The Library this editor works on now; a switch replaces it.
     pub const fn library(&self) -> ContentLibrary {
         self.admission.library()
     }
@@ -166,7 +158,6 @@ impl<T: AuthoredContent> AuthoringSession<T> {
     }
 }
 
-/// Copies `value` into `target`'s existing buffer when the text differs.
 fn replace_if_changed(target: &mut String, value: &str) -> bool {
     if target == value {
         return false;
@@ -216,7 +207,6 @@ pub struct PromptText {
 }
 
 impl PromptText {
-    /// The trimmed description, or one derived from the current content when it is blank.
     fn saved_description(&self) -> String {
         match self.description.trim() {
             "" => derived_description(&self.content),
@@ -301,8 +291,6 @@ impl AuthoringSession<Prompt> {
         self.admission.reset_editor();
     }
 
-    /// Replaces the draft title and body. It compares before copying and reuses the draft's buffers, so
-    /// an unchanged keystroke allocates nothing.
     pub fn set_text_str(&mut self, name: &str, content: &str) {
         self.set_name_str(name);
         self.set_content_str(content);
@@ -316,7 +304,6 @@ impl AuthoringSession<Prompt> {
         self.set_field(|draft| &mut draft.content, content);
     }
 
-    /// Replaces the draft description; a blank one is derived from the content on save.
     pub fn set_description_str(&mut self, description: &str) {
         self.set_field(|draft| &mut draft.description, description);
     }
@@ -331,7 +318,6 @@ impl AuthoringSession<Prompt> {
 }
 
 impl AuthoredContent for ContextDocument {
-    /// The document body.
     type Text = String;
     type Mutation = ContextMutation;
     type Outcome = ContextMutationOutcome;
@@ -375,8 +361,6 @@ impl AuthoredContent for ContextDocument {
 }
 
 impl AuthoringSession<ContextDocument> {
-    /// Replaces the draft body. It compares before copying and reuses the draft's buffer, so an
-    /// unchanged keystroke allocates nothing.
     pub fn set_body_str(&mut self, body: &str) {
         if let Some(draft) = self.draft.as_mut()
             && replace_if_changed(draft, body)
@@ -399,14 +383,10 @@ impl AuthoringSession<ContextDocument> {
     }
 }
 
-/// Prompts and Context documents for tests here and in other crates.
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures {
     use super::{ContentFormat, ContextDocument, Prompt};
 
-    /// # Panics
-    ///
-    /// Never: the fixture id is valid.
     #[must_use]
     pub fn prompt(content: &str) -> Prompt {
         Prompt {
@@ -549,8 +529,6 @@ mod tests {
         assert_eq!(input.description, "New body");
     }
 
-    /// The description is the first 160 characters of the content with every run of whitespace
-    /// collapsed to one space, whatever the content's length.
     #[test]
     fn derived_description_is_the_collapsed_opening_of_the_content() {
         fn collapse_everything(content: &str) -> String {
@@ -588,8 +566,6 @@ mod tests {
         );
     }
 
-    /// A saved description that was derived from the content is not shown again above that
-    /// content, and keeps following the content after the prompt is reopened.
     #[test]
     fn a_derived_description_stays_derived_after_the_prompt_reopens() {
         let mut saved = prompt("Write the prompt your model should receive.");

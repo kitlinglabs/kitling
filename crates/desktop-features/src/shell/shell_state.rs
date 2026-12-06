@@ -13,14 +13,10 @@ use desktop_app::navigation_history::NavigationHistory;
 use desktop_ui::tokens::SIDEBAR_EXPANDED_WIDTH;
 use gpui::{Context, FocusHandle, Pixels, px};
 
-/// Below this window width the primary sidebar hides unless the person shows it. Above it the
-/// sidebar leaves at least 620 px of content, enough for every list-and-detail route's panes.
 pub(crate) const SIDEBAR_AUTO_HIDE_WIDTH: f32 = SIDEBAR_EXPANDED_WIDTH + 620.;
 
-/// Whether the window is narrow enough that the primary sidebar hides unless the person shows it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum WindowWidth {
-    /// Narrower than [`SIDEBAR_AUTO_HIDE_WIDTH`]: the sidebar would crowd the content.
     Narrow,
     #[default]
     Wide,
@@ -36,7 +32,6 @@ impl WindowWidth {
     }
 }
 
-/// Whether the primary sidebar takes width.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SidebarVisibility {
     Shown,
@@ -52,9 +47,6 @@ impl SidebarVisibility {
     }
 }
 
-/// The sidebar's visibility at each window width. A narrow window starts with it hidden and a
-/// wide one with it shown; the sidebar toggle changes only the current width's choice, so a
-/// person's choice holds until they change it, and resizing back restores the other width's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct SidebarChoices {
     narrow: SidebarVisibility,
@@ -92,7 +84,6 @@ pub(crate) struct ShellState {
     sidebar: SidebarChoices,
     surface_mode: SidebarSurfaceMode,
     history: NavigationHistory<NavigationLocation>,
-    /// The handle the shell root tracks; actions dispatched on it reach the root's handlers.
     root_focus: FocusHandle,
 }
 
@@ -112,8 +103,6 @@ impl ShellState {
         }
     }
 
-    /// The shell root's focus handle. `FocusHandle::dispatch_action` on it reaches the root's
-    /// action handlers whatever element holds focus.
     pub(crate) const fn root_focus(&self) -> &FocusHandle {
         &self.root_focus
     }
@@ -122,7 +111,6 @@ impl ShellState {
         self.route
     }
 
-    /// Whether the primary sidebar is hidden at the window's current width.
     pub(crate) fn sidebar_collapsed(&self) -> bool {
         self.sidebar.at(self.window_width) == SidebarVisibility::Hidden
     }
@@ -142,14 +130,11 @@ impl ShellState {
         }
     }
 
-    /// Shows or hides the sidebar at the window's current width.
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.toggle(self.window_width);
         cx.notify();
     }
 
-    /// Follows the window's width: crossing [`SIDEBAR_AUTO_HIDE_WIDTH`] applies that width's
-    /// sidebar choice.
     pub(crate) fn set_window_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
         let width = WindowWidth::of(width);
         if self.window_width != width {
@@ -158,9 +143,6 @@ impl ShellState {
         }
     }
 
-    /// Records a user transition from `previous` to `current`. Watcher reconciliation and other
-    /// non-navigation updates may have changed the visible state without touching history, so a
-    /// stale current entry is replaced first and Back returns to what was actually visible.
     pub(crate) fn record_navigation(
         &mut self,
         previous: NavigationLocation,
@@ -178,7 +160,6 @@ impl ShellState {
         }
     }
 
-    /// Rewrites the current entry to what the window shows, without moving through the history.
     pub(crate) fn replace_current(&mut self, location: NavigationLocation, cx: &mut Context<Self>) {
         if self.history.current() != &location {
             self.history.replace(location);
@@ -207,8 +188,6 @@ impl ShellState {
 mod tests {
     use super::*;
 
-    /// A narrow window starts with the sidebar hidden and a wide one with it shown; the toggle
-    /// changes only the current width's choice, and each width keeps its own.
     #[test]
     fn each_window_width_keeps_its_own_sidebar_choice() {
         let mut choices = SidebarChoices::default();

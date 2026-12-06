@@ -1,7 +1,5 @@
 //! The deterministic local token estimate shared by Resource footprints and Contexts.
 
-/// Approximates how many model tokens `text` takes: one per run of up to four word characters
-/// and one per other non-space character. A local reference estimate, not provider billing.
 #[must_use]
 pub fn approximate_tokens(text: &str) -> u64 {
     let mut tokens = 0_u64;

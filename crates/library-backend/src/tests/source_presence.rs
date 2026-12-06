@@ -22,7 +22,6 @@ fn observe(
     Ok(result)
 }
 
-/// Runs automatic adoption and returns its failures and remaining review count.
 fn adopt_outcome(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     candidates: Vec<DiscoveryCandidate>,
@@ -123,8 +122,6 @@ fn dangling_symlinked_user_source_is_reported_missing() -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// The status names the first Resources needing a fix by name and counts them, each once
-/// however many of its records need attention, for a notification that says what to look at.
 #[test]
 fn the_status_names_the_first_resources_that_need_a_fix() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -190,7 +187,6 @@ fn the_status_names_the_first_resources_that_need_a_fix() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// The Library's delivery exclusions for the Resource named `name`.
 fn exclusions_of(library: &Path, name: &str) -> Result<Vec<String>, Box<dyn Error>> {
     let snapshot = load_test_snapshot(library)?;
     let resource = snapshot
@@ -201,7 +197,6 @@ fn exclusions_of(library: &Path, name: &str) -> Result<Vec<String>, Box<dyn Erro
     Ok(LibraryStore::open(library)?.delivery_exclusions(resource.id.as_str())?)
 }
 
-/// The ids of `harness`'s user Targets in `home`.
 fn user_target_ids(home: &Path, harness: HarnessId) -> Vec<String> {
     harnesses::inventory::discover_targets(&[], &HarnessEnvironment::for_home(home))
         .into_iter()
@@ -210,7 +205,6 @@ fn user_target_ids(home: &Path, harness: HarnessId) -> Vec<String> {
         .collect()
 }
 
-/// Writes the Skill `name` into `folder` under `skills`.
 fn write_skill(skills: &Path, folder: &str, name: &str) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(skills.join(folder))?;
     fs::write(
@@ -220,8 +214,6 @@ fn write_skill(skills: &Path, folder: &str, name: &str) -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// A copy gone from beside another live copy its harness keeps of the Resource in the same
-/// place is forgotten: the harness still has the Resource, so nothing needs the person.
 #[test]
 fn a_copy_gone_beside_another_live_copy_is_forgotten() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -297,9 +289,6 @@ fn deleting_a_harness_only_copy_stops_sending_it_there() -> Result<(), Box<dyn E
     Ok(())
 }
 
-/// A harness that loses most of its copies in one look was reinstalled or had its folder
-/// wiped, not pruned one Resource at a time: Kitling keeps sending them all, so delivery puts
-/// them back, and nothing needs the person's attention.
 #[test]
 fn a_harness_losing_most_copies_at_once_keeps_getting_them() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -521,8 +510,6 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// Revisions are portable Library data, so neither their provenance (part of revision identity)
-/// nor their display origin may carry a machine path such as the user's home directory.
 #[test]
 fn adopted_revisions_record_no_machine_paths() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -560,7 +547,6 @@ fn adopted_revisions_record_no_machine_paths() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The Library's sources as `(scope, status)`, user sources first.
 fn source_statuses(snapshot: &LibrarySnapshot) -> Vec<(Scope, SourceStatus)> {
     let mut statuses = snapshot
         .resources
@@ -572,7 +558,6 @@ fn source_statuses(snapshot: &LibrarySnapshot) -> Vec<(Scope, SourceStatus)> {
     statuses
 }
 
-/// Registers `path` as a Project named "App" and returns its id.
 fn add_app_project(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     path: &Path,
@@ -595,7 +580,6 @@ fn add_app_project(
     Ok(project_id)
 }
 
-/// Creates the Library skill "Delivered" and returns its id.
 fn create_delivered_skill(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
 ) -> Result<ResourceId, Box<dyn Error>> {
@@ -616,8 +600,6 @@ fn create_delivered_skill(
     Ok(resource_id)
 }
 
-/// Asks for an install plan of `resource` into `target`. Setup failures are the outer error;
-/// the coordinator's own answer is returned as it came.
 fn prepare_install(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resource: &ResourceId,
@@ -638,7 +620,6 @@ fn prepare_install(
     }))
 }
 
-/// Plans and applies `resource` into each of `targets`.
 fn install_to(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resource: &ResourceId,
@@ -660,9 +641,6 @@ fn install_to(
     Ok(())
 }
 
-/// docs/library-clarity-plan.md Phase 0 item 6: a Project folder that disappears (an unmounted
-/// disk, a moved clone) marks that Project's sources Missing and removes nothing: not its
-/// receipts, not the user's own copies, and not the files in the folder once it comes back.
 #[cfg(unix)]
 #[test]
 fn an_unmounted_project_marks_only_its_sources_missing_and_removes_nothing()
@@ -832,8 +810,6 @@ fn assert_unmounted_targets(
     Ok(())
 }
 
-/// A Harness folder Kitling may not read leaves its tracked Sources as they were: the check is
-/// inconclusive, so nothing there is reported missing, and the failure names the folder.
 #[cfg(unix)]
 #[test]
 fn unreadable_harness_folder_leaves_its_sources_unchanged() -> Result<(), Box<dyn Error>> {

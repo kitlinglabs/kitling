@@ -8,25 +8,16 @@ use domain::{
 };
 use std::fmt::Write as _;
 
-/// An install's target: explicit fields win; the rest narrow discovery.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TargetQuery {
-    /// The target id, when known.
     pub target_id: Option<String>,
-    /// The reviewed install root; overrides the discovered target's root.
     pub target_root: Option<String>,
     pub harness: Option<HarnessId>,
     pub scope: Option<Scope>,
-    /// A Project name or id; implies project scope.
     pub project: Option<String>,
 }
 
 impl TargetQuery {
-    /// Checks the query can name a target at all.
-    ///
-    /// # Errors
-    ///
-    /// Returns `usage` when neither a target id nor a Harness is given.
     pub fn validate(&self) -> Result<(), ErrorBody> {
         if self.target_id.is_none() && self.harness.is_none() {
             return Err(ErrorBody::new(
@@ -37,17 +28,11 @@ impl TargetQuery {
         Ok(())
     }
 
-    /// The target id and root when both were given, so no discovery is needed.
     #[must_use]
     pub fn reviewed(&self) -> Option<(String, String)> {
         self.target_id.clone().zip(self.target_root.clone())
     }
 
-    /// The reviewed target, which the host fills in by discovery before planning.
-    ///
-    /// # Errors
-    ///
-    /// Returns `internal` when discovery has not run.
     pub fn resolved(&self) -> Result<(String, String), ErrorBody> {
         self.reviewed().ok_or_else(|| {
             ErrorBody::new(
@@ -57,12 +42,6 @@ impl TargetQuery {
         })
     }
 
-    /// Picks the single available target for `kind` matching this query.
-    ///
-    /// # Errors
-    ///
-    /// Returns `not_found` when nothing matches and `ambiguous` (listing the candidates) when
-    /// several do.
     pub fn select(
         &self,
         kind: ResourceKind,

@@ -42,56 +42,39 @@ use gpui_component::{
 use gpui_updater::{UpdateStatus, Updater};
 use std::path::PathBuf;
 
-/// Sidebar choices that need the shell to coordinate several routes. Plain destinations
-/// dispatch their actions on the shell root's focus handle instead.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PrimarySidebarEvent {
-    /// A Project's page: what the repository adds to the Library.
     ShowProject(String),
-    /// A tag's page: the Library filtered by the tag.
     ShowTag(String),
-    /// Settings on its Account page, for the Settings item while the account needs attention.
     OpenAccount,
-    /// Add a suggested repository as a Project, which then opens its page.
     AddSuggestedProject(PathBuf),
     /// Stop suggesting a repository ("Don't suggest").
     DismissSuggestion(PathBuf),
 }
 
-/// One Project as the sidebar lists it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SidebarProject {
     id: String,
     name: String,
-    /// What the Project's page asks of the user, if anything, for the item's dot.
     attention: Option<String>,
 }
 
-/// A repository agents ran in recently, offered under the Projects.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SidebarSuggestion {
     path: PathBuf,
     name: String,
 }
 
-/// The primary navigation sidebar: Library destinations, the Projects, and Settings in the
-/// footer. Nothing waits on a page of its own: a request shows on what it is about.
 pub(crate) struct PrimarySidebarView {
     shell_state: Entity<ShellState>,
     account_runtime: Entity<AccountRuntime>,
-    /// Kitling's own updater, for the Help icon's dot.
     updater: Entity<Updater>,
-    /// The Library scope shown: the whole Library, or one Project's page.
     workspace: WorkspaceSelection,
     projects: Vec<SidebarProject>,
     suggestions: Vec<SidebarSuggestion>,
-    /// The tags the Library's Resources carry, by name, with how many carry each.
     tags: Vec<engine::read_models::TagSummary>,
-    /// The tag whose page the Library shows.
     tag_page: Option<String>,
-    /// Show N more: the Tags group lists every tag, not only the most used.
     tags_expanded: bool,
-    /// The open Library's eval runs, for the Evals item's spinner and time left (E8).
     eval_runs: Option<(Entity<EvalRuns>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -125,7 +108,28 @@ impl PrimarySidebarView {
                     cx.notify();
                 }
             }),
-            cx.observe(&account_runtime, |_, _, cx| cx.notify()),
+            cx.observe(&account_runtime, {
+                let mut attention = {
+                    let account = account_runtime.read(cx);
+                    account_needs_attention(
+                        &account.state(),
+                        account.session_expired(),
+                        account.auth_error().is_some(),
+                    )
+                };
+                move |_, account, cx| {
+                    let account = account.read(cx);
+                    let current = account_needs_attention(
+                        &account.state(),
+                        account.session_expired(),
+                        account.auth_error().is_some(),
+                    );
+                    if current != attention {
+                        attention = current;
+                        cx.notify();
+                    }
+                }
+            }),
             cx.observe(&updater, move |_, updater, cx| {
                 let current = update_pending_label(updater.read(cx).status());
                 if current != pending {
@@ -162,16 +166,18 @@ impl PrimarySidebarView {
         this
     }
 
-    /// Follows the Library's eval runs: a run starting, moving on or ending redraws the Evals
-    /// item.
     fn follow_eval_runs(&mut self, handle: &LibraryRequestHandle, cx: &mut Context<Self>) {
         let runs = EvalRuns::for_library(handle, cx);
-        let observed = cx.observe(&runs, |_, _, cx| cx.notify());
+        let observed = cx.observe(&runs, |this, _, cx| {
+            // On Route::Evals the run progress shows on the page strip, not the sidebar.
+            if this.shell_state.read(cx).route() != Route::Evals {
+                cx.notify();
+            }
+        });
         self.eval_runs = Some((runs, observed));
         cx.notify();
     }
 
-    /// Takes the Library facts the sidebar shows from `route`; returns whether any changed.
     fn read_library_facts(&mut self, route: &LibraryRoute) -> bool {
         let model = route.model();
         let status = model.library_status_read_model.as_deref();
@@ -213,8 +219,6 @@ impl PrimarySidebarView {
         true
     }
 
-    /// The Tags group: the most used tags, each with its count, opening the tag's page, then
-    /// Show N more (or Show fewer), which opens or folds the group in place.
     fn render_tags(&self, on_library: bool, cx: &Context<Self>) -> Vec<SidebarMenuItem> {
         let listed = sidebar_tags(&self.tags, self.tags_expanded, self.tag_page.as_deref());
         let mut items = listed
@@ -267,7 +271,6 @@ impl PrimarySidebarView {
         items
     }
 
-    /// The Projects section: one item per Project, opening its page, then Add project.
     fn render_projects(
         &self,
         on_library: bool,
@@ -305,7 +308,6 @@ impl PrimarySidebarView {
         items
     }
 
-    /// "Add project", which asks for a folder.
     fn render_add_project(root_focus: &FocusHandle) -> SidebarMenuItem {
         let focus = root_focus.clone();
         SidebarMenuItem::new(ADD_PROJECT_SIDEBAR_LABEL)
@@ -316,8 +318,6 @@ impl PrimarySidebarView {
             })
     }
 
-    /// One row per suggested repository: clicking it adds the Project, and its trailing ×
-    /// stops suggesting it. Kept quiet: a muted icon, the folder's name, no count.
     fn render_suggestions(&self, cx: &Context<Self>) -> Vec<SidebarMenuItem> {
         self.suggestions
             .iter()
@@ -368,7 +368,6 @@ impl PrimarySidebarView {
             .collect()
     }
 
-    /// A top-level destination that dispatches `show` when clicked or activated from the keyboard.
     fn render_route_item(
         active: bool,
         label: &'static str,
@@ -416,9 +415,6 @@ impl PrimarySidebarView {
         with_dot(button, needs_attention.then(|| cx.theme().warning))
     }
 
-    /// Help, as an icon in the footer, opens About: Kitling's version and its updates, the only
-    /// help the app has. An update that is ready to install or to finish on restart puts a dot
-    /// on the icon, so it is noticed before About is opened.
     fn render_help_button(&self, root_focus: FocusHandle, cx: &Context<Self>) -> AnyElement {
         let pending = update_pending_label(self.updater.read(cx).status());
         let label = pending.map_or_else(
@@ -439,15 +435,12 @@ impl PrimarySidebarView {
     }
 }
 
-/// What a suggestion row says to assistive technology and in its dismiss control's tooltip.
 struct SuggestionLabels {
     add: SharedString,
     dismiss: SharedString,
     dismiss_tooltip: SharedString,
 }
 
-/// The suggestion's labels: the row names what clicking it does and why it is offered, and the
-/// dismiss control's tooltip shows where the folder is.
 fn suggestion_labels(suggestion: &SidebarSuggestion) -> SuggestionLabels {
     SuggestionLabels {
         add: format!("Add {}, used by your agents recently", suggestion.name).into(),
@@ -460,16 +453,11 @@ fn suggestion_labels(suggestion: &SidebarSuggestion) -> SuggestionLabels {
     }
 }
 
-/// The small label above the suggestions.
-/// The sidebar row that adds a Project. A sidebar destination, so no ellipsis.
 pub(crate) const ADD_PROJECT_SIDEBAR_LABEL: &str = "Add project";
 pub(crate) const SUGGESTED_LABEL: &str = "Suggested";
 
-/// The footer's Help icon.
 const HELP_ICON_PATH: &str = "ui/circle-help.svg";
 
-/// What an update waiting on the user asks for, for the Help icon's dot and accessible name;
-/// `None` while nothing waits.
 const fn update_pending_label(status: &UpdateStatus) -> Option<&'static str> {
     match status {
         UpdateStatus::Available(_) => Some("update available"),
@@ -478,12 +466,10 @@ const fn update_pending_label(status: &UpdateStatus) -> Option<&'static str> {
     }
 }
 
-/// A small dot after a sidebar item's label, for a Project that asks something of the user.
 fn attention_dot(color: Hsla) -> AnyElement {
     div().size_2().rounded_full().bg(color).into_any_element()
 }
 
-/// `button` with a small dot at its top-right corner in `color`, when there is one.
 fn with_dot(button: impl IntoElement, color: Option<Hsla>) -> AnyElement {
     div()
         .relative()
@@ -503,9 +489,6 @@ fn with_dot(button: impl IntoElement, color: Option<Hsla>) -> AnyElement {
 }
 
 impl PrimarySidebarView {
-    /// Evals, beside Usage: whether a skill still works, beside what it costs. Off the Evals
-    /// page, a run going shows here: a spinner (or a pause) and its time left (E8). On the page
-    /// its strip says so instead.
     fn render_evals_item(
         &self,
         route: Route,
@@ -572,13 +555,41 @@ impl Render for PrimarySidebarView {
             )
         };
         let background = surface_mode.background(cx.theme().sidebar);
+        if collapsed {
+            return sidebar_frame(
+                "primary-navigation-frame",
+                "Kitling sidebar",
+                SIDEBAR_MEASUREMENTS.width(true),
+                background,
+                gpui::Empty,
+                cx,
+            );
+        }
+        let sidebar = self.render_sidebar_content(route, background, cx);
+        sidebar_frame(
+            "primary-navigation-frame",
+            "Kitling sidebar",
+            SIDEBAR_MEASUREMENTS.width(false),
+            background,
+            sidebar,
+            cx,
+        )
+    }
+}
+
+impl PrimarySidebarView {
+    fn render_sidebar_content(
+        &self,
+        route: Route,
+        background: gpui::Hsla,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let root_focus = self.shell_state.read(cx).root_focus().clone();
 
         let on_library = route == Route::Resources;
         let projects = self.render_projects(on_library, &root_focus, cx);
         let suggestions = self.render_suggestions(cx);
         let tags = self.render_tags(on_library, cx);
-        // "All resources" is the whole Library; a Project's or a tag's page is its own item.
         let resource_item = Self::render_route_item(
             on_library
                 && self.workspace == WorkspaceSelection::GlobalVault
@@ -605,8 +616,6 @@ impl Render for PrimarySidebarView {
             ShowContexts,
             root_focus.clone(),
         );
-
-        // Discover is always shown (design spec §1).
         let discover_item = Self::render_route_item(
             route == Route::Discover,
             "Discover",
@@ -615,8 +624,6 @@ impl Render for PrimarySidebarView {
             ShowDiscover,
             root_focus.clone(),
         );
-
-        // Usage looks at the Library rather than holding part of it, so it sits below a divider.
         let usage_item = Self::render_route_item(
             route == Route::Usage,
             "Usage",
@@ -627,7 +634,6 @@ impl Render for PrimarySidebarView {
         );
         let evals_item = self.render_evals_item(route, root_focus.clone(), cx);
 
-        // Two icons, like a native app's sidebar footer: Settings, and Help with updates.
         let footer = h_flex()
             .id("primary-sidebar-footer")
             .w_full()
@@ -636,10 +642,10 @@ impl Render for PrimarySidebarView {
             .child(self.render_settings_button(root_focus.clone(), cx))
             .child(self.render_help_button(root_focus, cx));
 
-        let sidebar = Sidebar::new("primary-navigation")
+        Sidebar::new("primary-navigation")
             .w(SIDEBAR_MEASUREMENTS.width(false))
             .collapsible(SidebarCollapsible::Offcanvas)
-            .collapsed(collapsed)
+            .collapsed(false)
             .bg(background)
             .text_color(cx.theme().sidebar_foreground)
             .border_color(cx.theme().sidebar_border)
@@ -649,11 +655,9 @@ impl Render for PrimarySidebarView {
                 [resource_item, prompts_item, contexts_item, discover_item],
             ))
             .child(sidebar_labeled_section("Projects", projects))
-            // Suggestions follow the Projects and Add project, which stay together.
             .when(!suggestions.is_empty(), |sidebar| {
                 sidebar.child(sidebar_labeled_section(SUGGESTED_LABEL, suggestions))
             })
-            // Tags show once a Resource carries one.
             .when(!tags.is_empty(), |sidebar| {
                 sidebar.child(sidebar_labeled_section(TAGS, tags))
             })
@@ -662,16 +666,7 @@ impl Render for PrimarySidebarView {
                 [usage_item, evals_item],
                 cx,
             ))
-            .footer(footer);
-
-        sidebar_frame(
-            "primary-navigation-frame",
-            "Kitling sidebar",
-            SIDEBAR_MEASUREMENTS.width(collapsed),
-            background,
-            sidebar,
-            cx,
-        )
+            .footer(footer)
     }
 }
 
@@ -682,7 +677,6 @@ mod tests {
     use desktop_app::account_session::AccountRuntime;
     use gpui_updater::UpdateStatus;
 
-    /// The footer button `id`, as last drawn.
     fn footer_button(
         id: &'static str,
         cx: &mut gpui::VisualTestContext,
@@ -702,7 +696,6 @@ mod tests {
         footer_button("primary-nav-settings", cx)
     }
 
-    /// The footer's Help icon is a named button beside Settings.
     #[gpui::test]
     fn the_footer_has_a_help_button_beside_settings(cx: &mut gpui::TestAppContext) {
         let (_, cx) = shell_window(cx);
@@ -713,7 +706,6 @@ mod tests {
         assert!(settings.bounds().right() <= help.bounds().left());
     }
 
-    /// Only an update waiting on the user marks the Help icon.
     #[test]
     fn the_help_icon_marks_only_an_update_that_waits_on_the_user() {
         let version = gpui_updater::Version::new(1, 2, 3);
@@ -749,7 +741,6 @@ mod tests {
         });
     }
 
-    /// The footer holds a plain Settings item that opens Settings, as ⌘, does.
     #[gpui::test]
     fn the_footer_settings_item_opens_settings(cx: &mut gpui::TestAppContext) {
         let (view, cx) = shell_window(cx);
@@ -764,8 +755,6 @@ mod tests {
         });
     }
 
-    /// While the account needs attention, the Settings item says so to assistive technology
-    /// and opens on the Account page.
     #[gpui::test]
     fn the_settings_item_flags_an_account_that_needs_attention(cx: &mut gpui::TestAppContext) {
         let (view, cx) = shell_window(cx);
@@ -785,8 +774,6 @@ mod tests {
         });
     }
 
-    /// The Library's destinations come first; Usage follows Discover below a divider, and the
-    /// current route is the selected item.
     #[gpui::test]
     fn the_sidebar_lists_usage_after_discover(cx: &mut gpui::TestAppContext) {
         const ITEMS: [&str; 5] = [
@@ -834,7 +821,6 @@ mod tests {
         assert_eq!(drawn[0].selected(), Some(false));
     }
 
-    /// A scratch home whose Claude Code history ran a session in `comfy-app`, a folder there.
     fn home_with_agent_history() -> (tempfile::TempDir, std::path::PathBuf) {
         let home = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
         let repository = home.path().join("comfy-app");
@@ -853,7 +839,6 @@ mod tests {
         (home, repository)
     }
 
-    /// Whether the "Suggested" group is drawn.
     fn suggested_group_drawn(cx: &mut gpui::VisualTestContext) -> bool {
         cx.update(|window, cx| {
             window.refresh();
@@ -867,7 +852,6 @@ mod tests {
         })
     }
 
-    /// The node drawn for the (only) suggestion: the row keyed `name`, or its `child`.
     fn suggestion_node(
         name: &'static str,
         child: Option<&'static str>,
@@ -902,8 +886,6 @@ mod tests {
         suggestion_node("primary-nav-suggested-project", Some("sidebar-item"), cx)
     }
 
-    /// A repository agents ran in shows under "Suggested", named for what clicking it does;
-    /// clicking it adds the Project, opens its page, and the suggestion is gone.
     #[gpui::test]
     fn clicking_a_suggested_project_adds_it(cx: &mut gpui::TestAppContext) {
         use crate::test_harness::{TempLibrary, open_library_with, settle_library};
@@ -969,8 +951,6 @@ mod tests {
         );
     }
 
-    /// The row's trailing control stops suggesting the repository: the row and the "Suggested"
-    /// label go at once, the choice is kept, and no Project is added.
     #[gpui::test]
     fn dont_suggest_hides_the_suggestion_and_keeps_the_choice(cx: &mut gpui::TestAppContext) {
         use crate::test_harness::{TempLibrary, open_library_with, settle_library};

@@ -1,4 +1,4 @@
-//! What's new (docs/library-control-plan.md, Phase 7; wireframe L11): the notes bundled for
+//! What's new: the notes bundled for
 //! each version, the sheet that shows them, and when it shows on its own.
 //!
 //! It shows once, over the first window that opens after an update to a version with notes,
@@ -19,19 +19,15 @@ use gpui_component::{
 
 use super::help_presenters::{DONE, READ_ALL_CHANGES, release_notes_url, whats_new_title};
 
-/// What one version changed, in at most five lines, each a thing a person can now do.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ReleaseNotes {
     pub(crate) version: &'static str,
-    /// When it was released, as About and the sheet say it ("Nov 30").
     pub(crate) released: &'static str,
     pub(crate) lines: &'static [&'static str],
 }
 
-/// The most lines a version's notes have.
 pub(crate) const MOST_LINES: usize = 5;
 
-/// Every version's notes, newest first. A version without notes shows no sheet.
 pub(crate) const NOTES: &[ReleaseNotes] = &[ReleaseNotes {
     version: "0.1.0",
     released: "Nov 30",
@@ -44,16 +40,13 @@ pub(crate) const NOTES: &[ReleaseNotes] = &[ReleaseNotes {
     ],
 }];
 
-/// This build's version.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The notes for `version`, if it has any.
 #[must_use]
 pub(crate) fn notes_for(version: &str) -> Option<&'static ReleaseNotes> {
     NOTES.iter().find(|notes| notes.version == version)
 }
 
-/// The width of the sheet.
 const SHEET_WIDTH: f32 = 480.;
 
 /// Shows this version's notes once the window's root is in place, if this is the first window
@@ -75,7 +68,6 @@ pub(crate) fn show_after_update(window: &Window, cx: &mut App) {
     });
 }
 
-/// Opens this build's notes, when it has any (Help › What's New in Kitling, About's Show).
 pub(crate) fn show_current(window: &mut Window, cx: &mut App) {
     if let Some(notes) = notes_for(VERSION) {
         open(notes, window, cx);
@@ -208,8 +200,6 @@ fn footer(notes: &'static ReleaseNotes, done: &FocusHandle) -> impl IntoElement 
 mod tests {
     use super::*;
 
-    /// Every version's notes are at most five lines, and this version has notes, so the first
-    /// launch after updating to it shows them.
     #[test]
     fn notes_are_short_and_this_version_has_them() {
         for notes in NOTES {

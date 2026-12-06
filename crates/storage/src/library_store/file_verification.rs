@@ -15,7 +15,6 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 /// because a same-size rewrite within the same second would keep an identical stat tuple.
 const COARSE_MTIME_SETTLE_NS: i128 = 1_000_000_000;
 
-/// The stat identity of one file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct StatKey {
     size: i64,
@@ -41,11 +40,6 @@ const fn stat_key(_metadata: &Metadata) -> Option<StatKey> {
     None
 }
 
-/// Reports whether `path` was already verified against `digest` with its current stat tuple.
-///
-/// # Errors
-///
-/// Returns a storage error when the record table cannot be read.
 pub(crate) fn is_verified(
     connection: &Connection,
     path: &Path,
@@ -78,7 +72,6 @@ pub(crate) fn is_verified(
         .is_some_and(|(recorded, recorded_digest)| recorded == key && recorded_digest == digest))
 }
 
-/// A file whose bytes matched their manifest digest, waiting to be recorded by [`record`].
 #[derive(Debug)]
 pub(crate) struct VerifiedFile {
     path: String,
@@ -87,15 +80,6 @@ pub(crate) struct VerifiedFile {
     verified_at_ms: i64,
 }
 
-/// Hashes `bytes` and compares them with `digest`; a match is returned as the record a later
-/// stat-only check can trust.
-///
-/// No record is returned for a file without a stat identity, or whose coarse timestamp may not
-/// yet distinguish a same-second rewrite.
-///
-/// # Errors
-///
-/// Returns [`LibraryError::DigestMismatch`] when the bytes differ.
 pub(crate) fn verify(
     path: &Path,
     metadata: &Metadata,
@@ -125,11 +109,6 @@ pub(crate) fn verify(
     }))
 }
 
-/// Records `files` for later stat-only checks, with one prepared statement; run it inside a
-/// transaction to commit them together.
-///
-/// Recording is best-effort: it is skipped on read-only connections, and a failed write only
-/// costs a later rehash.
 pub(crate) fn record(connection: &Connection, files: &[VerifiedFile]) {
     if files.is_empty() || connection.is_readonly(MAIN_DB).unwrap_or(true) {
         return;
@@ -164,12 +143,6 @@ pub(crate) fn record(connection: &Connection, files: &[VerifiedFile]) {
     }
 }
 
-/// Hashes `bytes`, compares them with `digest`, and records a match for later stat-only checks;
-/// see [`verify`] and [`record`].
-///
-/// # Errors
-///
-/// Returns [`LibraryError::DigestMismatch`] when the bytes differ.
 pub(crate) fn verify_and_record(
     connection: &Connection,
     path: &Path,
@@ -183,9 +156,6 @@ pub(crate) fn verify_and_record(
     Ok(())
 }
 
-/// The folders whose file records a Resource's removal forgets, resolved once before the
-/// publication transaction begins: the lexical and the canonicalized Resources and revisions
-/// roots (records are keyed by the canonicalized path).
 pub(crate) struct RecordRoots {
     resources: Vec<PathBuf>,
     revisions: Vec<PathBuf>,
@@ -210,11 +180,6 @@ impl RecordRoots {
 /// Called inside the publication transaction that removes those Resources, so a record never
 /// outlives the index row of the bundle it describes. Both the lexical and the resolved roots
 /// in `roots` are pruned.
-///
-/// # Errors
-///
-/// Returns a storage error when the removed Resources or their records cannot be read or
-/// deleted.
 pub(crate) fn forget_removed_resources(
     connection: &Connection,
     roots: &RecordRoots,
@@ -267,13 +232,6 @@ pub(crate) fn forget_removed_resources(
 }
 
 impl super::LibraryStore {
-    /// Verifies every canonical file of `resources` without keeping their bytes, rehashing only
-    /// files whose stat tuple changed since they last matched, and records the files it hashed
-    /// in one transaction (best-effort, like [`record`]).
-    ///
-    /// # Errors
-    ///
-    /// Returns what `verify_resource_files_cached` returns for any file that does not verify.
     pub(crate) fn verify_resource_files_cached<'a>(
         &self,
         resources: impl IntoIterator<Item = &'a domain::resource::Resource>,

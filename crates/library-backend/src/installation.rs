@@ -124,11 +124,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// The install plan of a Project Target that reads another harness's copy through its own
-    /// folder (`.claude/skills -> ../.agents/skills`): the receipt saying it reads the owner's
-    /// verified copy, with nothing written. `None` for any other Target, or one that already has
-    /// a receipt (planned from that receipt as usual). Refused, with its plain reason, when the
-    /// owner has no copy yet or the two would render it differently.
     #[allow(clippy::too_many_lines)]
     pub(super) fn prepare_folder_alias_plan(
         &self,
@@ -249,8 +244,6 @@ impl SqliteLibraryBackend {
         }))
     }
 
-    /// The link to this Resource's delivered, in-sync copy at the owner Target `alias_target`
-    /// can share (same scope and Project, available, owner harness active), when there is one.
     pub(super) fn in_sync_owner_link(
         &self,
         snapshot: &domain::library::LibrarySnapshot,

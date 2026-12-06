@@ -1,6 +1,6 @@
 //! Canonical content identity of a Resource bundle manifest.
 //!
-//! A digest is `sha256:<64 lowercase hex>` (V1). It hashes a domain-separated, length-prefixed encoding of the manifest entries sorted by the
+//! A digest is `sha256:<64 lowercase hex>`. It hashes a domain-separated, length-prefixed encoding of the manifest entries sorted by the
 //!   UTF-8 bytes of their relative paths:
 //!
 //!   ```text
@@ -22,12 +22,10 @@ use sha2::{Digest as _, Sha256};
 use crate::digest::finalize_hex;
 use crate::{errors::ValidationError, identifiers::BundleDigest, resource::ResourceFile};
 
-/// The `sha256:` prefix shared by versioned content identities.
 pub const SHA256_PREFIX: &str = "sha256:";
 
 const BUNDLE_V1_DOMAIN: &[u8] = b"kitling-bundle-v1\n";
 
-/// Returns true when `value` is `sha256:` followed by exactly 64 lowercase hex characters.
 #[must_use]
 pub fn is_prefixed_sha256(value: &str) -> bool {
     value.strip_prefix(SHA256_PREFIX).is_some_and(|hex| {
@@ -55,7 +53,6 @@ fn length_prefix(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
-/// Computes the V1 canonical bundle digest of a manifest.
 #[must_use]
 pub fn bundle_digest_v1(files: &[ResourceFile]) -> BundleDigest {
     let mut hasher = Sha256::new();
@@ -69,19 +66,12 @@ pub fn bundle_digest_v1(files: &[ResourceFile]) -> BundleDigest {
     BundleDigest::from_trusted(format!("{SHA256_PREFIX}{}", finalize_hex(hasher)))
 }
 
-/// Returns whether `stored` is the digest of `files`.
 #[must_use]
 pub fn bundle_digest_matches(stored: &str, files: &[ResourceFile]) -> bool {
     bundle_digest_v1(files).as_str() == stored
 }
 
 impl BundleDigest {
-    /// Validates and constructs a bundle digest.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the value is empty, longer than 512 bytes, contains a NUL byte, or
-    /// claims the `sha256:` scheme without exactly 64 lowercase hex characters.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
         if value.is_empty()
@@ -97,13 +87,11 @@ impl BundleDigest {
         Ok(Self::from_trusted(value))
     }
 
-    /// Computes the V1 canonical digest of a manifest.
     #[must_use]
     pub fn of_manifest(files: &[ResourceFile]) -> Self {
         bundle_digest_v1(files)
     }
 
-    /// Returns whether this digest identifies `files`.
     #[must_use]
     pub fn matches_manifest(&self, files: &[ResourceFile]) -> bool {
         bundle_digest_matches(self.as_str(), files)

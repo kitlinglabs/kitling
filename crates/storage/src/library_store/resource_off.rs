@@ -1,4 +1,4 @@
-//! Off (docs/library-control-plan.md, Decision 1): Skills, Agents and Commands no harness loads.
+//! Off: Skills, Agents and Commands no harness loads.
 //!
 //! Portable, unlike `delivery_exclusions`: Off is the user's intent, not a fact about one Mac's
 //! folders, so Export and Import Library carry it. It is never part of a Revision or the
@@ -13,10 +13,6 @@ impl LibraryStore {
     /// already off changes nothing. Each Resource stands on its own: its result, in order, is
     /// [`LibraryError::NotFound`] for an unknown Resource or [`LibraryError::Validation`] holding
     /// [`engine::mutations::InstructionStaysOn`] for an Instruction, and the rest are off.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, and then none is off.
     pub fn turn_off(
         &mut self,
         resource_ids: &[ResourceId],
@@ -61,10 +57,6 @@ impl LibraryStore {
     /// Turns each of `resource_ids` on again, in one transaction. A Resource that is not off is
     /// left as it is. Each result, in order, is [`LibraryError::NotFound`] for an unknown
     /// Resource; the rest are on.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error, and then none changed.
     pub fn turn_on(
         &mut self,
         resource_ids: &[ResourceId],
@@ -100,11 +92,6 @@ impl LibraryStore {
         Ok(results)
     }
 
-    /// Whether `resource_id` is off.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the row cannot be read.
     pub fn is_off(&self, resource_id: &str) -> Result<bool, LibraryError> {
         self.connection
             .prepare_cached("SELECT EXISTS(SELECT 1 FROM resource_off WHERE resource_id = ?1)")
@@ -112,12 +99,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("read off", source))
     }
 
-    /// Every Resource that is off, in id order: what Export Library writes.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the rows cannot be read, or an invalid-data error for a
-    /// stored id that is not a Resource id.
     pub fn off_resources(&self) -> Result<Vec<ResourceId>, LibraryError> {
         let mut statement = self
             .connection

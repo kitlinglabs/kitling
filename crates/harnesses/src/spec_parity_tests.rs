@@ -133,7 +133,6 @@ fn bundle(resource: &Resource, extra: &[CanonicalBundleFile]) -> CanonicalBundle
         .unwrap_or_else(|error| panic!("fixture bundle must be valid: {error}"))
 }
 
-/// Resource fixture: (label, kind, format, entrypoint, content, extra bundle files).
 type Fixture = (
     &'static str,
     ResourceKind,
@@ -143,7 +142,6 @@ type Fixture = (
     Vec<CanonicalBundleFile>,
 );
 
-/// An existing supplemental YAML file carried in a skill bundle.
 fn yaml_extra(path: &str, content: &str) -> CanonicalBundleFile {
     CanonicalBundleFile {
         relative_path: path.to_owned(),
@@ -313,7 +311,6 @@ fn instruction_configs() -> Vec<Option<InstructionConfig>> {
     ]
 }
 
-/// Short, stable case-id segment for an invocation policy, for example `m1-inherit`.
 fn policy_id(policy: InvocationPolicy) -> String {
     let user = match policy.user {
         InvocationSetting::Inherit => "inherit",
@@ -494,7 +491,6 @@ fn build_home(home: &Path, populated: bool) -> PathBuf {
     project
 }
 
-/// Environment with every supported per-harness override applied.
 fn override_environment(home: &Path) -> HarnessEnvironment {
     for directory in [
         "claude-alt",

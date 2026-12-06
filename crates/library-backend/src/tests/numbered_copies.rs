@@ -1,4 +1,4 @@
-//! The one-time review of `<slug>-<n>` copies an older Kitling made by mistake (D4).
+//! The one-time review of `<slug>-<n>` copies an older Kitling made by mistake.
 
 use super::*;
 use std::error::Error;

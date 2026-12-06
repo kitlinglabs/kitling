@@ -43,11 +43,6 @@ impl LibraryStore {
     ///
     /// A successful return confirms the verified `SQLite` publication; callers that need a hydrated
     /// typed snapshot must explicitly call [`Self::authoritative_snapshot`] afterward.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without changing `SQLite` when the snapshot, authority rows, or canonical
-    /// bundles are invalid.
     pub fn publish_authoritative_snapshot(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -69,11 +64,6 @@ impl LibraryStore {
     ///
     /// The caller holds the library write lock, as for [`Self::publish_authoritative_snapshot`],
     /// and every other Resource in `snapshot` is as stored (its rows are not written).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without changing `SQLite` when the Resource is not in `snapshot`, its
-    /// files or authority rows are invalid, or the metadata transaction fails.
     pub fn publish_authoritative_resource(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -104,11 +94,6 @@ impl LibraryStore {
     ///
     /// The caller holds the library write lock, as for [`Self::publish_authoritative_snapshot`],
     /// and every Resource in `snapshot` is as stored.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without changing `SQLite` when the authority rows are invalid or the
-    /// metadata transaction fails.
     pub fn publish_authoritative_receipts(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -141,11 +126,6 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Publishes a snapshot, recording `origins` on every revision it appends.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors described by [`Self::publish_authoritative_snapshot`].
     pub(crate) fn publish_authoritative_snapshot_with_origins(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -156,11 +136,6 @@ impl LibraryStore {
         self.publish_authoritative_snapshot_prepared(snapshot, operation_id, &prepared)
     }
 
-    /// Verifies and durably pins every changed canonical bundle before authority publication.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation or filesystem error without selecting a new Resource head.
     pub(crate) fn prepare_revision_publication(
         &self,
         snapshot: &LibrarySnapshot,
@@ -280,12 +255,6 @@ impl LibraryStore {
         })
     }
 
-    /// Publishes a snapshot whose changed bundles have already been durably pinned.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error without changing `SQLite` when validation, head preconditions, or the
-    /// atomic metadata transaction fails.
     pub(crate) fn publish_authoritative_snapshot_prepared(
         &mut self,
         snapshot: &LibrarySnapshot,
@@ -435,13 +404,6 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Returns a deterministic newest-first page of a Resource's published revisions: its
-    /// history without the attempts no one published.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or revision-payload decode error when the indexed history cannot be
-    /// read safely.
     pub fn resource_revisions(
         &mut self,
         resource_id: &str,
@@ -455,10 +417,6 @@ impl LibraryStore {
     /// [`Self::resource_revisions`] with the unpublished attempts among them, each marked
     /// ([`ResourceRevision::is_unpublished`]), in the same newest-first order. Saved copies are
     /// excluded; use [`Self::resource_revision_history`] for the full Version history.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::resource_revisions`].
     pub fn resource_revisions_including_unpublished(
         &mut self,
         resource_id: &str,
@@ -478,10 +436,6 @@ impl LibraryStore {
     /// Full Version history of `resource_id`: published revisions, unpublished attempts
     /// ([`ResourceRevision::is_unpublished`]), and saved harness copies
     /// ([`ResourceRevision::is_saved_copy`]), in newest-first publication order.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::resource_revisions`].
     pub fn resource_revision_history(
         &mut self,
         resource_id: &str,
@@ -498,12 +452,6 @@ impl LibraryStore {
         )
     }
 
-    /// Returns a deterministic newest-first page of published revisions using the append-only
-    /// local publication order. Unpublished attempts and saved copies are excluded.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or revision-payload validation error.
     pub fn resource_revision_page(
         &mut self,
         resource_id: &ResourceId,
@@ -523,10 +471,6 @@ impl LibraryStore {
     /// still holds (published revisions and saved harness copies): a copy matching one of them can
     /// be removed, since its bytes are recoverable. An unpublished attempt does not count:
     /// retention may prune it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the revisions cannot be read.
     pub fn recoverable_bundle_digests(
         &self,
         resource_id: &ResourceId,
@@ -547,12 +491,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("decode recoverable bundle digest", source))
     }
 
-    /// Whether a recoverable revision of `resource_id` has a file whose content digest is
-    /// `digest`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the revisions cannot be read.
     pub fn revision_holds_file(
         &self,
         resource_id: &ResourceId,
@@ -573,11 +511,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("find a revision file digest", source))
     }
 
-    /// Reads one immutable revision and hydrates its normalized parents.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the revision is absent or malformed.
     pub(crate) fn resource_revision(
         &self,
         revision_id: &RevisionId,
@@ -585,12 +518,6 @@ impl LibraryStore {
         resource_authority::read_revision(self, revision_id)
     }
 
-    /// Where `revision_id`'s content came from, as history labels it: a published attempt
-    /// reads as the agent's change. `None` for a revision recorded before origins.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LibraryError::NotFound`] for an unknown revision, or a storage or decode error.
     pub fn revision_origin(
         &self,
         revision_id: &RevisionId,
@@ -598,13 +525,6 @@ impl LibraryStore {
         resource_authority::read_revision_origin(self, revision_id)
     }
 
-    /// Reads the verified files of one revision of `resource_id` for diffing.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LibraryError::NotFound`] for an unknown revision, [`LibraryError::Invalid`] for a
-    /// revision of another Resource or one without local content, or a storage, filesystem, or
-    /// digest error when its pinned bytes cannot be verified.
     pub fn revision_files(
         &self,
         resource_id: &ResourceId,
@@ -661,10 +581,6 @@ impl LibraryStore {
     /// What `revision_id` of `resource_id` changed from the revision before it (its first
     /// parent): each file added, removed, or changed, with a bounded line diff, and the
     /// description when it changed. A first revision compares with nothing.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::revision_files`], for the revision or the one before it.
     pub fn revision_changes(
         &self,
         resource_id: &ResourceId,
@@ -692,11 +608,6 @@ impl LibraryStore {
         ))
     }
 
-    /// Returns the Resource that owns `revision_id`, or `None` when no such revision exists.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the stored identity is malformed.
     pub(crate) fn revision_owner(
         &self,
         revision_id: &RevisionId,
@@ -716,15 +627,6 @@ impl LibraryStore {
             .transpose()
     }
 
-    /// Reads the verified pinned bytes of a revision whose content is available locally.
-    ///
-    /// Every file is bounded by the canonical per-file size limit and checked against its manifest
-    /// digest, so the returned bytes are exactly the revision's content.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error when the revision has no durable bytes, or a storage,
-    /// filesystem, or digest error when its pinned bytes are absent or inconsistent.
     pub(crate) fn revision_file_bytes(
         &self,
         revision: &ResourceRevision,
@@ -754,11 +656,6 @@ impl LibraryStore {
             .collect()
     }
 
-    /// Reads and validates the ordered normalized parents of one revision.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error for missing, cross-Resource, or invalid parent edges.
     pub fn revision_parents(
         &self,
         revision_id: &RevisionId,
@@ -766,11 +663,6 @@ impl LibraryStore {
         resource_authority::read_revision_parents(self, revision_id)
     }
 
-    /// Reads the selected local head for one Resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the selected identity is malformed.
     pub fn resource_head(
         &self,
         resource_id: &ResourceId,
@@ -778,13 +670,6 @@ impl LibraryStore {
         resource_authority::read_head(self, resource_id)
     }
 
-    /// Verifies and returns the immutable bytes state already pinned for one revision.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage, canonical-verification, or revision-filesystem error when the previously
-    /// pinned snapshot is absent or inconsistent. This compatibility API does not mutate a
-    /// revision or transition `content_available` from false to true.
     pub(crate) fn materialize_revision(
         &self,
         resource_id: &str,
@@ -797,10 +682,6 @@ impl LibraryStore {
     ///
     /// The returned path must not be treated as available until the associated revision reports
     /// `content_available = true` and its bytes pass verification.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an unsafe identity.
     pub fn revision_files_root(
         &self,
         resource_id: &str,
@@ -814,9 +695,6 @@ pub(super) fn validate_revision_id(value: &RevisionId) -> Result<(), LibraryErro
     revision_directory_name(value).map(|_| ())
 }
 
-/// Returns the on-disk directory name of a pinned revision.
-///
-/// `sha256:<hex>` becomes `sha256-<hex>` so the name stays a portable single path component.
 pub(super) fn revision_directory_name(value: &RevisionId) -> Result<String, LibraryError> {
     if is_prefixed_sha256(value.as_str()) {
         Ok(value.as_str().replacen(':', "-", 1))
@@ -998,11 +876,6 @@ fn remove_revision_files(data_root: &Path, resource_ids: &[String]) -> usize {
 /// between pinning a new Resource's first revision and its commit; a stage folder by a crash
 /// before its rename. The caller holds the write session, so no publication is between those
 /// steps now.
-///
-/// # Errors
-///
-/// Returns a read error when the revisions directory cannot be listed, or a storage error when
-/// the Resource rows cannot be read.
 pub(super) fn sweep_orphan_revision_files(
     data_root: &Path,
     connection: &Connection,
@@ -1086,7 +959,6 @@ fn remove_stage_folders(resource_root: &Path) {
     }
 }
 
-/// Every changed revision is staged and submitted before this single device barrier.
 pub(super) fn flush_revision_publication(data_root: &Path) -> Result<(), LibraryError> {
     sync_revision_directory(&data_root.join(REVISIONS_DIR))?;
     crate::durability::full_sync_directory(data_root).map_err(|source| LibraryError::Write {
@@ -1124,8 +996,6 @@ pub(super) fn pin_revision_bytes(
     )
 }
 
-/// Pins `bundle`, the bytes of the manifest `files`, as the files of `resource_id`'s
-/// `revision_id`.
 pub(super) fn pin_manifest_bytes(
     data_root: &Path,
     resource_id: &ResourceId,
@@ -1216,7 +1086,6 @@ pub(super) fn pin_manifest_bytes(
     write_result
 }
 
-/// Verifies every pinned revision byte by rehashing it.
 pub(super) fn verify_pinned_revision(
     data_root: &Path,
     revision: &ResourceRevision,
@@ -1230,8 +1099,6 @@ pub(super) fn verify_pinned_revision(
     )
 }
 
-/// Verifies pinned revision bytes, rehashing only files whose stat tuple changed since their
-/// bytes last matched the manifest.
 pub(super) fn verify_pinned_revision_cached(
     data_root: &Path,
     connection: &Connection,
@@ -1409,10 +1276,6 @@ fn origin_for_change(
     }
 }
 
-/// Whether `revision` already records the content `summary` carries. Machine-local bookkeeping
-/// (the linked Harness sources and their adopted digests, and the `updated_at` a touch moves) is
-/// not content: linking a copy or recording a delivery updates the Resource rows but appends no
-/// version, so the head's provenance may lag the live sources until the next content change.
 pub(super) fn revision_content_matches_summary(
     revision: &ResourceRevision,
     summary: &crate::LibraryRevisionSummary,
@@ -1433,7 +1296,6 @@ pub(super) fn revision_content_matches_summary(
         && !revision.tombstone
 }
 
-/// Which publication path is committing, for error context.
 #[derive(Clone, Copy)]
 enum PublicationKind {
     Snapshot,
@@ -1459,10 +1321,6 @@ impl PublicationKind {
     }
 }
 
-/// The shared tail of every publication path, run after any Resource index rows are written:
-/// select the prepared heads, write the snapshot's Projects, Targets, receipts and new history
-/// entries, refuse a native source tracked twice, check the status projection against the typed
-/// snapshot, record the operation marker, and commit.
 fn commit_publication(
     transaction: Transaction<'_>,
     prepared: &PreparedRevisionPublication,
@@ -1511,9 +1369,6 @@ fn commit_publication(
     Ok(discarded)
 }
 
-/// Selects each prepared revision as its Resource's head: a new one is appended first, and a
-/// published attempt (already stored) loses its unpublished row and its same-actor siblings,
-/// which are returned so their files can go after the commit.
 fn publish_prepared_revisions(
     transaction: &Transaction<'_>,
     prepared: &PreparedRevisionPublication,
@@ -1558,7 +1413,6 @@ fn publish_prepared_revisions(
     Ok(discarded)
 }
 
-/// Appends one immutable revision and its parent edges, after every revision of its Resource.
 pub(super) fn insert_revision(
     transaction: &Transaction<'_>,
     revision: &ResourceRevision,

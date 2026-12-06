@@ -279,8 +279,6 @@ fn a_confirmed_changed_copy_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A changed copy the person confirmed must still hold what they were shown: one that changed
-/// again since the plan stops the whole deletion before anything is removed or trashed.
 #[test]
 fn a_confirmed_copy_that_changed_again_stops_the_deletion() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -421,9 +419,6 @@ fn a_confirmed_edited_delivery_goes_to_the_trash() -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
-/// An interrupted deletion that confirmed a changed copy: a copy still holding the confirmed
-/// bytes was not touched, so the deletion can be marked failed; one already in the Trash counts
-/// as removed, a removal in progress left for review.
 #[test]
 fn removal_recovery_counts_a_trashed_copy_as_removed() -> Result<(), Box<dyn Error>> {
     for (point, recommendation, observed) in [
@@ -1184,8 +1179,6 @@ fn delete_resource_reports_a_plan_for_a_changed_resource_as_a_conflict()
     Ok(())
 }
 
-/// A Project source is removed only where delivery would reach it: once its harness folder
-/// links out of the Project, deleting the Resource leaves the files it now leads to alone.
 #[cfg(unix)]
 #[test]
 fn deleting_a_project_source_never_follows_a_link_out_of_the_project() -> Result<(), Box<dyn Error>>
@@ -1265,9 +1258,6 @@ fn deleting_a_project_source_never_follows_a_link_out_of_the_project() -> Result
     Ok(())
 }
 
-/// An adopted shared `~/.agents/skills` folder that holds Codex's `agents/openai.yaml` beside
-/// `SKILL.md` is Kitling's to delete: the yaml is what Kitling itself renders for Codex from
-/// the skill's invocation policy, not the person's edit.
 #[test]
 fn delete_resource_removes_an_adopted_shared_skill_with_codex_openai_yaml()
 -> Result<(), Box<dyn Error>> {
@@ -1375,8 +1365,6 @@ fn delete_resource_removes_an_adopted_shared_skill_with_codex_openai_yaml()
     Ok(())
 }
 
-/// Each way a harness copy can stop a deletion carries its own reason, and a copy outside every
-/// Project names none.
 #[cfg(unix)]
 #[test]
 fn a_copy_that_stops_a_deletion_says_why() -> Result<(), Box<dyn Error>> {
@@ -1455,7 +1443,6 @@ fn a_copy_that_stops_a_deletion_says_why() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A copy a harness changed is Modified with its reason; a user copy belongs to no Project.
 #[test]
 fn a_plan_names_a_changed_copy_and_no_project_for_a_user_copy() -> Result<(), Box<dyn Error>> {
     let (library, _home, resource, _target, coordinator) = setup_installed_cursor_resource()?;

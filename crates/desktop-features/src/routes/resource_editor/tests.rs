@@ -134,8 +134,6 @@ fn tab_leaves_the_harness_instructions_without_editing_them(cx: &mut gpui::TestA
     }
 }
 
-/// The instruction editor shows its length against the guidance as you type, and past it says
-/// so in words beside the warning.
 #[gpui::test]
 fn harness_instructions_show_their_length_as_you_type(cx: &mut gpui::TestAppContext) {
     use crate::actions::ShowSettings;
@@ -258,7 +256,6 @@ fn create_editor_is_not_reported_as_saved_before_commit() {
     );
 }
 
-/// Hosts the editor body as the editor sheet does, a cached child.
 struct BodyHost(Entity<ResourceEditorBodyView>);
 
 impl Render for BodyHost {
@@ -368,8 +365,6 @@ fn content_edits_update_the_editor_body_draft_status(cx: &mut gpui::TestAppConte
     );
 }
 
-/// `is_dirty` compares the inputs in place with the saved baseline: an edit to any field is
-/// dirty, reverting it is clean, and tag text that parses to the same tags is clean.
 #[gpui::test]
 fn is_dirty_tracks_edits_and_reverts_in_every_input(cx: &mut gpui::TestAppContext) {
     use crate::routes::resource_editor::state::EditorDraft;

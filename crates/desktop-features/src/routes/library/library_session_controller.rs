@@ -7,12 +7,10 @@
 //! renders notifies this entity. Entities that follow the subscription itself (the Prompts and
 //! Contexts views, the Resources route) subscribe to [`LibrarySessionEvent`].
 
-use crate::busy_backoff::BUSY_BACKOFF;
-use crate::debounce::{Debounced, QuietWindow};
+use crate::busy_backoff::BusyRetry;
+use crate::debounce::QuietWindow;
 
-/// How long source scans must pause before automatic adoption adds what they found.
 pub(crate) const AUTO_ADOPTION_QUIET: std::time::Duration = std::time::Duration::from_millis(1500);
-/// The longest automatic adoption waits after a scan while scans keep coming.
 pub(crate) const AUTO_ADOPTION_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 use crate::features::library_unavailable::UnavailableScreen;
 use crate::routes::discover::discover_picks::DiscoverPicks;
@@ -56,7 +54,6 @@ mod discover;
 #[path = "requests_controller.rs"]
 pub(crate) mod requests;
 
-/// A sheet's width, per the shared Sheet pattern.
 pub(crate) const SHEET_WIDTH: f32 = 480.;
 
 /// Opens `sheet` (design spec, Shared patterns): a dialog of [`SHEET_WIDTH`] with 28 of padding
@@ -108,7 +105,6 @@ pub(crate) struct TrackedCancel<C> {
 }
 
 impl<C: Fn(&mut Window, &mut App) -> bool> TrackedCancel<C> {
-    /// Where the dialog is recorded once it opens.
     pub(crate) const fn dialog(
         &self,
     ) -> &std::rc::Rc<std::cell::RefCell<Option<gpui::FocusHandle>>> {
@@ -142,8 +138,6 @@ pub(crate) fn tracked_cancel<C: Fn(&mut Window, &mut App) -> bool>(
     }
 }
 
-/// Records the dialog just opened for `sheet`: it opens focused, so its focus handle, the
-/// dialog's identity in the stack, is the focus now.
 pub(crate) fn track_dialog(
     dialogs: &Entity<SheetDialogs>,
     sheet: Sheet,
@@ -183,37 +177,25 @@ mod trust;
 #[path = "library_updates.rs"]
 mod updates;
 
-/// What the session reports to the entities that follow its subscription.
 #[derive(Clone)]
 pub(crate) enum LibrarySessionEvent {
-    /// The window's subscription was detached; its request handle no longer answers.
     Detached,
-    /// A Library subscription was attached; requests go through this handle.
     Attached(LibraryRequestHandle),
-    /// A query the Library publishes changed.
     Query(LibraryQueryKey),
-    /// A Resource page was accepted into the Library route, so the selection may have to follow.
     ResourcePageAccepted,
-    /// A project was added; the Resources route shows its workspace.
     ProjectAdded(WorkspaceSelection),
-    /// The Library's status changed: a committed change or a usage scan. Reads beside the query
-    /// store, such as the Usage overview, may be out of date.
     StatusUpdated,
 }
 
 pub(crate) struct LibrarySessionController {
-    /// The changes waiting in git already told about, by Project, so each is announced once
-    /// and nothing that waited before the Library opened is announced at all.
     seen_changes: Option<
         std::collections::HashMap<
             String,
             std::collections::BTreeSet<domain::library::ProjectChange>,
         >,
     >,
-    /// How many source scans this window received, for tests that check a scan followed.
     #[cfg(test)]
     source_refreshes: std::cell::Cell<usize>,
-    /// How many automatic adoption batches this window started, for tests of their timing.
     #[cfg(test)]
     adoption_batches: std::cell::Cell<usize>,
     session: LibrarySession,
@@ -221,83 +203,43 @@ pub(crate) struct LibrarySessionController {
     library_route: Entity<LibraryRoute>,
     global_search_route: Entity<GlobalSearchRoute>,
     setup_route: Entity<SetupRoute>,
-    /// Read for the route: Setup's source check waits for the Setup route.
     shell_state: Entity<ShellState>,
-    /// Busy while a project is being added.
     mutation_state: Entity<MutationState>,
-    /// What the attached Library has waiting for the user's yes, shown on the Resource it is
-    /// about or in Settings.
     requests: Entity<LibraryRequests>,
-    /// The changes agents and automatic updates make to the attached Library, told once each.
     changes: Entity<LibraryChanges>,
-    /// The Trust project sheet's state.
     project_trust: Entity<ProjectTrustSheet>,
-    /// The Install sheet's state.
     install_sheet: Entity<InstallSheet>,
-    /// The Discover page's Kitling picks.
     discover_picks: Entity<DiscoverPicks>,
-    /// The plugins a harness has that the user's others could, for Settings and the picker.
     harness_plugins: Entity<HarnessPlugins>,
-    /// The running plugin queue: the picker's chosen plugins (or Setup's), read, reviewed
-    /// once, then installed.
     plugin_queue: Option<harness_plugins_queue::PluginQueue>,
-    /// Queues started while another ran, each started once the one before it ends.
     later_plugin_queues: std::collections::VecDeque<harness_plugins_queue::PluginQueue>,
-    /// The Library's upstream sources and their update checks.
     sources: Entity<SourcesState>,
-    /// The Add from Git sheet's state, and its body while it is open (it holds the fields).
     add_from_git: Entity<AddFromGitSheet>,
     add_from_git_view: Option<Entity<AddFromGitView>>,
-    /// The Change source folder sheet's state.
     source_folder: Entity<SourceFolderSheet>,
-    /// The sheets with a dialog open: the window's modals this session owns.
     sheet_dialogs: Entity<SheetDialogs>,
-    /// The Share sheet's state (Export a copy, Add to a marketplace).
     share_sheet: Entity<crate::routes::library::share_sheet::ShareSheet>,
-    /// The publications of the Skill whose details are open, for its Marketplace rows.
     publications: Entity<crate::routes::library::publications::Publications>,
-    /// The changed-there dialog's state.
     replace_dialog: Entity<crate::routes::library::publications::ReplaceDialog>,
-    /// A source scan was asked for and not yet sent. A re-open drops the request on its way, and
-    /// only the attach that follows can send it.
     source_scan_wanted: bool,
-    /// Whether the attached Library's usage history has been read once through. Until then a
-    /// resource with no use found may still turn out to be used.
     usage_history_read: bool,
-    /// While it is read: the harnesses the latest pass still had to read.
     usage_history_reading: Vec<domain::harness::HarnessId>,
-    /// How many busy answers the pending Resource page request has had.
-    resource_page_busy_answers: u8,
-    /// The quiet retry waiting out a busy Resource page answer's pause.
-    resource_page_busy_retry: Debounced,
-    /// Automatic adoption waiting for source scans to pause.
+    resource_page_busy_retry: BusyRetry,
     auto_adoption: QuietWindow,
-    /// The Project folders suggestions were last asked for; `None` until the Library's first
-    /// status, so the first one asks.
     project_suggestions_for: Option<Vec<PathBuf>>,
-    /// The suggestions read in flight.
     project_suggestions_task: Option<gpui::Task<()>>,
-    /// A zip that launched the app before its Library attached waits on the attach; dropped
-    /// once it opens the sheet.
     waiting_archive: Option<Subscription>,
-    /// The open has run past [`SLOW_OPEN`] without answering.
     slow_open: bool,
-    /// Waits out [`SLOW_OPEN`] for the open in flight.
     slow_open_task: Option<gpui::Task<()>>,
-    /// The screen of the failure an open in flight is retrying, kept until it answers.
     retrying_screen: Option<UnavailableScreen>,
-    /// How many opens of a Library owned elsewhere have failed in a row, for the backoff.
     in_use_attempts: u32,
-    /// The next open of a Library owned elsewhere, waiting out its backoff.
     in_use_retry: Option<gpui::Task<()>>,
-    /// With diagnostics on, the change the window submitted last, until a frame shows it.
     change_watch: Option<change_watch::ChangeWatch>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<LibrarySessionEvent> for LibrarySessionController {}
 
-/// A change that appeared in a Project's git since the last status, to announce once.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NewChange {
     pub(crate) project_name: String,
@@ -305,8 +247,6 @@ pub(crate) struct NewChange {
 }
 
 impl LibrarySessionController {
-    /// The changes in git the current status shows that no earlier status did. The first
-    /// status after a Library opens only records what already waits.
     pub(crate) fn take_new_changes(&mut self, cx: &gpui::App) -> Vec<NewChange> {
         let Some(status) = self
             .library_route
@@ -419,8 +359,7 @@ impl LibrarySessionController {
             source_scan_wanted: false,
             usage_history_read: false,
             usage_history_reading: Vec::new(),
-            resource_page_busy_answers: 0,
-            resource_page_busy_retry: Debounced::default(),
+            resource_page_busy_retry: BusyRetry::default(),
             auto_adoption: QuietWindow::new(AUTO_ADOPTION_QUIET, AUTO_ADOPTION_MAX_WAIT),
             project_suggestions_for: None,
             project_suggestions_task: None,
@@ -435,7 +374,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// A controller with no Library attached, for views tested apart from the shell.
     #[cfg(test)]
     pub(crate) fn unattached(window: &mut Window, cx: &mut App) -> Entity<Self> {
         use gpui_component::input::InputState;
@@ -475,7 +413,6 @@ impl LibrarySessionController {
         &mut self.session
     }
 
-    /// The request handle for the attached Library, if one is attached.
     pub(crate) fn request_handle(&self) -> Option<LibraryRequestHandle> {
         self.session
             .subscription()
@@ -486,18 +423,14 @@ impl LibrarySessionController {
         self.data_root.as_deref()
     }
 
-    /// Whether the attached Library's usage history has been read once through.
     pub(crate) const fn usage_history_read(&self) -> bool {
         self.usage_history_read
     }
 
-    /// The harnesses usage history is still being read from; empty before a pass has said.
     pub(crate) fn usage_history_reading(&self) -> &[domain::harness::HarnessId] {
         &self.usage_history_reading
     }
 
-    /// Records which harnesses usage history is still being read from, and tells the views that
-    /// follow the session when that changes.
     pub(crate) fn set_usage_history_reading(
         &mut self,
         harnesses: Vec<domain::harness::HarnessId>,
@@ -510,8 +443,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Records whether usage history has been read once through, and tells the views that
-    /// follow the session when that changes.
     pub(crate) fn set_usage_history_read(&mut self, read: bool, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.usage_history_read, read) != read {
             cx.emit(LibrarySessionEvent::StatusUpdated);
@@ -523,8 +454,6 @@ impl LibrarySessionController {
         &self.library_route
     }
 
-    /// Takes in the changes to Resources in flight, for every view to overlay, and tells the
-    /// views that follow the Library route when they changed.
     pub(crate) fn accept_pending_changes(
         &self,
         pending: std::sync::Arc<desktop_app::pending_changes::PendingResources>,
@@ -537,14 +466,6 @@ impl LibrarySessionController {
         });
     }
 
-    /// Submits a change to Resources (a Delete, Turn off, Keep, an edit, Remove copy): the
-    /// Library admits it as a pending change, and this window shows its expected result from
-    /// the next frame.
-    ///
-    /// # Errors
-    ///
-    /// Why the Library did not admit it: not open yet, or busy (a Resource of it has a change
-    /// in flight, or the write lane is full).
     pub(crate) fn submit_resource_change(
         &mut self,
         mutation: engine::mutations::LibraryMutation,
@@ -574,7 +495,6 @@ impl LibrarySessionController {
         &self.requests
     }
 
-    /// The changes agents and automatic updates make to the attached Library.
     pub(crate) const fn changes(&self) -> &Entity<LibraryChanges> {
         &self.changes
     }
@@ -586,19 +506,14 @@ impl LibrarySessionController {
         })
     }
 
-    /// Whether the Library error screen shows in place of the window's pages: no folder, or the
-    /// Library could not be opened, owned or watched.
     pub(crate) const fn library_open_failed(&self) -> bool {
         self.session.open().error_page().is_some()
     }
 
-    /// The screen that shows in place of the window's pages, if any: a failed open, or one that
-    /// runs long.
     pub(crate) const fn unavailable_screen(&self) -> Option<UnavailableScreen> {
         UnavailableScreen::of(self.session.open(), self.slow_open, self.retrying_screen)
     }
 
-    /// What the error screen's details say: the failure, the Library's folder, and this build.
     pub(crate) fn unavailable_detail(&self) -> String {
         let failure = match self.session.open().error_page() {
             Some(LibraryErrorCause::Registration(error)) => error.to_string(),
@@ -617,7 +532,6 @@ impl LibrarySessionController {
         )
     }
 
-    /// The Library data error the Resources collection reports, if any.
     pub(crate) fn library_data_error_kind(&self, cx: &App) -> Option<LibraryDataErrorKind> {
         let route = self.library_route.read(cx);
         library_data_error_kind(
@@ -628,8 +542,6 @@ impl LibrarySessionController {
         )
     }
 
-    /// The AI harness folders the last source check could not read, when that is why it
-    /// failed.
     pub(crate) fn unreadable_harness_folders(
         &self,
         cx: &App,
@@ -640,21 +552,16 @@ impl LibrarySessionController {
         })
     }
 
-    /// The folders where the last source check skipped broken links, each with how many, by
-    /// folder. A broken link at a tracked source's place is not here: that source is Missing.
     pub(crate) fn broken_link_folders(&self, cx: &App) -> Vec<(std::path::PathBuf, usize)> {
         self.setup_session(cx, desktop_app::setup::SetupSession::broken_link_folders)
     }
 
-    /// Whether work that can clear a Library data error is running: a refresh, a requested
-    /// source check, or a resource page request.
     pub(crate) fn library_data_refresh_in_flight(&self, cx: &App) -> bool {
         matches!(self.session.status(), LibraryWatchStatus::Pending)
             || self.source_scan_busy(cx)
             || self.library_route.read(cx).resource_page_pending()
     }
 
-    /// Switches to another Library folder, invalidating every in-flight session operation.
     pub(crate) fn switch_library(
         &mut self,
         data_root: PathBuf,
@@ -675,10 +582,6 @@ impl LibrarySessionController {
         cx.notify();
     }
 
-    /// Ends the sheets that hold the old Library's data, a grant or decision in flight included,
-    /// the plugin picker and the plugin queue: with nothing left to press or retry, none of it
-    /// can reach the new Library. Each dialog closes by identity, so a dialog the switch does not
-    /// end stays.
     fn close_sheets_for_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The plugins chosen from the old Library's are not brought into the new one.
         self.end_plugin_queue();
@@ -710,13 +613,10 @@ impl LibrarySessionController {
         }
     }
 
-    /// The sheets with a dialog open.
     pub(crate) const fn sheet_dialogs(&self) -> &Entity<SheetDialogs> {
         &self.sheet_dialogs
     }
 
-    /// Closes `sheet`'s dialog by identity, wherever it is in the window's dialog stack; a
-    /// dialog over it stays.
     pub(crate) fn close_sheet(&self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dialog) = self
             .sheet_dialogs
@@ -796,37 +696,25 @@ impl LibrarySessionController {
         }
     }
 
-    /// Starts a new Resource page read: a quiet retry still waiting is dropped, and busy answers
-    /// count again from zero.
     pub(super) fn begin_resource_page_read(&mut self) {
-        self.resource_page_busy_retry.cancel();
-        self.resource_page_busy_answers = 0;
+        self.resource_page_busy_retry.reset();
     }
 
-    /// The Library was busy for the pending `request`: it stays pending and is asked again after
-    /// the next pause of [`BUSY_BACKOFF`], unless a newer request replaced it by then. `false`
-    /// once every pause is spent, when busy is a failure like any other.
     pub(super) fn retry_busy_resource_page(
         &mut self,
         request: &ResourcePageRequest,
         cx: &Context<Self>,
     ) -> bool {
-        let Some(pause) = BUSY_BACKOFF.get(usize::from(self.resource_page_busy_answers)) else {
-            return false;
-        };
-        self.resource_page_busy_answers = self.resource_page_busy_answers.saturating_add(1);
         let request = request.clone();
-        self.resource_page_busy_retry
-            .schedule(*pause, cx, move |this, cx| {
-                if this
-                    .library_route
-                    .read(cx)
-                    .resource_page_request_pending(&request)
-                {
-                    this.submit_resource_page_request(&request, cx);
-                }
-            });
-        true
+        self.resource_page_busy_retry.schedule(cx, move |this, cx| {
+            if this
+                .library_route
+                .read(cx)
+                .resource_page_request_pending(&request)
+            {
+                this.submit_resource_page_request(&request, cx);
+            }
+        })
     }
 
     pub(crate) fn request_global_search_page(&self, cx: &mut Context<Self>) {
@@ -866,8 +754,6 @@ impl LibrarySessionController {
         self.setup_session(cx, SetupSession::adoption_progress)
     }
 
-    /// Whether startup is still busy: the Library is opening, or Setup's source check or its
-    /// adoption runs.
     pub(crate) fn startup_in_progress(&self, cx: &App) -> bool {
         self.data_root.is_some()
             && (self.session.open().is_opening()
@@ -896,7 +782,7 @@ impl LibrarySessionController {
         let (source_scan_error, last_checked) = self.setup_session(cx, |session| {
             (
                 session.source_scan_error().is_some(),
-                session.source_scan_last_checked().cloned(),
+                session.source_scan_last_checked().map(str::to_owned),
             )
         });
         if self.source_scan_busy(cx) {
@@ -933,7 +819,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Keeps the last good snapshot and tells the person a refresh did not complete.
     pub(crate) fn report_refresh_failure(
         &mut self,
         error: &dyn std::fmt::Display,
@@ -968,8 +853,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Queues the Setup source check once the first indexed status is available, when the window
-    /// shows Setup waiting for one and none is already running.
     pub(crate) fn ensure_setup_source_scan(&self, cx: &mut App) {
         let on_setup_route =
             self.shell_state.read(cx).route() == desktop_app::navigation::Route::Setup;
@@ -1016,9 +899,6 @@ impl LibrarySessionController {
         })
     }
 
-    /// Queues a debounced indexed refresh. `include_sources` also reconciles native Harness
-    /// sources: automatic source checks may be disabled in Settings, but a user-requested
-    /// refresh must still make the Library reflect the files that are available now.
     pub(crate) fn queue_refresh(&mut self, include_sources: bool, cx: &mut Context<Self>) {
         if self.data_root.is_none() || self.session.open().is_unusable() {
             return;
@@ -1087,9 +967,6 @@ impl LibrarySessionController {
         cx.notify();
     }
 
-    /// Refreshes the Library and its harnesses. A failed or unstarted registration leaves no
-    /// subscription to refresh, so this opens the Library again, as the error page's Try again
-    /// does; an unusable Library can only fail again, so nothing runs.
     pub(crate) fn reload(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.data_root.is_none() {
             return;
@@ -1109,7 +986,6 @@ impl LibrarySessionController {
         self.queue_refresh(true, cx);
     }
 
-    /// Asks the Library to recompute usage summaries and says whether that was queued.
     pub(crate) fn refresh_usage_summaries(&self, window: &mut Window, cx: &mut App) {
         let queued = self
             .session

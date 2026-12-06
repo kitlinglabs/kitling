@@ -45,8 +45,6 @@ fn a_waiting_permission_request_opens_its_resource() {
     );
 }
 
-/// An answered (so no longer stored), unknown, or other kind of request opens nothing: the app
-/// says nothing waits.
 #[test]
 fn an_answered_or_unknown_request_waits_for_nothing() {
     let source = ProposedChange::Source(ProposedSource {
@@ -79,8 +77,6 @@ fn an_answered_or_unknown_request_waits_for_nothing() {
     );
 }
 
-/// A model-invocation link opens the skill while the model may not use it on its own; once
-/// the user allowed it, or the skill is gone, nothing waits.
 #[test]
 fn model_invocation_waits_until_the_user_allows_it() {
     let review: ResourceId = crate::test_id("review");
@@ -137,8 +133,6 @@ fn resolve(
         .unwrap_or_else(|error| panic!("resolve the link: {error}"))
 }
 
-/// Each kind of link resolves against the registered Library to where its decision is made,
-/// and to "nothing waits" for an id that names nothing or was already decided.
 #[gpui::test]
 #[expect(
     clippy::needless_pass_by_ref_mut,

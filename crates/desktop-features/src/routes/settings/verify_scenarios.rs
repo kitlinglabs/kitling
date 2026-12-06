@@ -29,7 +29,6 @@ fn button(name: &str) -> Query {
     Query::role(RoleName::Button).named(name)
 }
 
-/// A sidebar navigation item: the sidebar is a tree.
 fn tree_item(name: &str) -> Query {
     Query::role(RoleName::Native(gpui::Role::TreeItem)).named(name)
 }
@@ -38,7 +37,6 @@ fn heading(name: &str) -> Query {
     Query::role(RoleName::Heading).named(name)
 }
 
-/// Setup's Continue, by its id: its name follows the step.
 fn continue_setup() -> Act {
     Act::Click(Query {
         id: Some("setup-continue".to_owned()),
@@ -46,21 +44,17 @@ fn continue_setup() -> Act {
     })
 }
 
-/// A scenario on the Settings page named `page`, opened from the Settings sidebar.
 fn page(state: &str, page: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Settings, state, fixture())?.act(Act::Click(tree_item(page))))
 }
 
-/// Add and Skip on the seeded source's two new skills, by their names.
 const NEW_SKILLS_ADD: &str = "Add 2 new skills in acme/team-plugins";
 const NEW_SKILLS_SKIP: &str = "Skip 2 new skills in acme/team-plugins";
 
-/// The status line under Export Library and Import Library, by what it says.
 fn library_file_status(text: &str) -> Query {
     Query::role(RoleName::Native(gpui::Role::Status)).named(text)
 }
 
-/// General's Library panel after `act` on a frame seeded with `seed`'s Library file.
 fn library_file(
     state: &str,
     seed: LibraryFileSeed,
@@ -74,7 +68,6 @@ fn library_file(
     )
 }
 
-/// The Settings route's scenarios.
 #[expect(clippy::too_many_lines, reason = "one flat list of scenarios")]
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let mut scenarios = vec![
@@ -360,6 +353,8 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Seed::AgentConnected,
         )?
         .act(Act::Click(tree_item("Agent access")))
+        // Every harness that can connect is a choice, so at compact width the status is below.
+        .act(Act::ScrollTo(button(SHOW_SETUP_COMMAND)))
         .expect(Expectation::Absent(Query::name("Run this in Terminal:")))
         .expect(Expectation::Absent(button("Copy command")))
         .expect(Expectation::Present(button(SHOW_SETUP_COMMAND))),
@@ -410,7 +405,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Status))
                     .named("Used today: 1.2M of 10M tokens"),
             )),
-        // Settings › Evals (E13): what new evals run on (the seeded setup: Claude Code on
+        // Settings › Evals: what new evals run on (the seeded setup: Claude Code on
         // haiku, Codex unticked with no model menu), drafting and judging, and Runs.
         page("evals", "Evals")?
             .expect(Expectation::Present(heading(NEW_EVALS_RUN_ON)))
@@ -509,7 +504,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(scenarios)
 }
 
-/// About's Help (L9) and the Report a problem sheet (L10), with a few log lines in the home.
 fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::settings::help_presenters::{
         COPY_REPORT, HIDE_DIAGNOSTICS, HIDE_LOG_LINES, OPEN_GITHUB_ISSUE, PREVIEW_DIAGNOSTICS,
@@ -596,7 +590,6 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// The Harnesses page on a Mac with Gemini CLI and GitHub Copilot installed.
 fn harnesses_page(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
     Ok(
         Scenario::new(ScenarioRoute::Settings, state, seed)?
@@ -604,12 +597,10 @@ fn harnesses_page(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId
     )
 }
 
-/// A field of the Add a harness sheet, by its label.
 fn field(name: &str) -> Query {
     Query::role(RoleName::Textbox).named(name)
 }
 
-/// The line under the sheet's skills folder, by what it says.
 fn folder_status(text: &str) -> Query {
     Query {
         id: Some("add-harness-folder-status".to_owned()),
@@ -617,12 +608,10 @@ fn folder_status(text: &str) -> Query {
     }
 }
 
-/// The Add a harness sheet, by its title.
 fn sheet() -> Query {
     Query::role(RoleName::Native(gpui::Role::Dialog)).named(ADD_A_HARNESS)
 }
 
-/// The sheet's Add harness, by its id: the page's row has a button of the same name.
 fn save_harness() -> Act {
     Act::Click(Query {
         id: Some("add-harness-save".to_owned()),
@@ -630,8 +619,6 @@ fn save_harness() -> Act {
     })
 }
 
-/// The Add a harness sheet opened from the page, with `name` and `folder` typed and the folder
-/// read once typing paused.
 fn add_harness(
     state: &str,
     seed: Seed,
@@ -652,8 +639,6 @@ fn add_harness(
         .act(Act::WaitMs(500)))
 }
 
-/// Skills-only harnesses on this Mac and Add a harness (docs/library-control-plan.md, Phase 6;
-/// L7, L8).
 fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let use_gemini = Query::role(RoleName::Switch).named("Use Gemini CLI");
     let note = |line: &str| Query::role(RoleName::Native(gpui::Role::Note)).named(line);

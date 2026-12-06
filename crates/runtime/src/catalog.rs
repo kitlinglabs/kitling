@@ -50,21 +50,13 @@ pub const PRODUCTION_CATALOG_KEYS: CatalogKeys = CatalogKeys {
     backup: None,
 };
 
-/// The catalog every release bundles: the floor, available offline from the first launch.
-/// Signed with `cargo xtask catalog sign`; the placeholder in the repository is unsigned.
 pub const BUNDLED_CATALOG: &[u8] = include_bytes!("../catalog/kitling-catalog.json");
 
-/// The saved catalog's file name in the catalog directory.
 const SAVED_CATALOG_FILE: &str = "kitling-catalog.json";
-/// The highest accepted sequence's file name in the catalog directory.
 const HIGH_WATER_FILE: &str = "high-water";
 
-/// Longest connecting, or sending the request, may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// Longest the host may take to start answering.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
-/// How much one request may read, and for how long. ureq has no idle-read timeout, so the body
-/// timeout bounds a stalled transfer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FetchLimits {
     pub bytes: u64,
@@ -72,60 +64,40 @@ pub struct FetchLimits {
 }
 
 impl FetchLimits {
-    /// The signed catalog: small, so a short total timeout.
     pub const CATALOG: Self = Self {
         bytes: MAX_CATALOG_BYTES + 1,
         body_timeout: Duration::from_secs(30),
     };
-    /// A pick's archive: byte-capped, and possibly large on a slow link.
     pub const ARCHIVE: Self = Self {
         bytes: MAX_ARCHIVE_BYTES,
         body_timeout: Duration::from_mins(10),
     };
 }
 
-/// Why a request did not answer.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum FetchError {
-    /// No connection, a timeout, or a TLS failure. Sanitised.
     #[error("offline: {0}")]
     Offline(String),
-    /// The host answered with an error status.
     #[error("the server answered {0}")]
     Status(u16),
-    /// The URL is not `https://`.
     #[error("only https is fetched")]
     NotHttps,
 }
 
-/// Opens an HTTPS URL for reading. The one network seam of the catalog; tests replace it.
 pub trait CatalogTransport: Send + Sync {
-    /// Opens `url` for reading within `limits`.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the request did not answer.
     fn open(&self, url: &str, limits: FetchLimits) -> Result<Box<dyn Read + Send>, FetchError>;
 }
 
-/// What [`read_capped`] refuses: more than its cap.
 #[derive(Debug, thiserror::Error)]
 #[error("over the size cap")]
 pub(crate) struct OverCap;
 
 impl OverCap {
-    /// Whether `error` is [`read_capped`] refusing more than its cap, not the read failing.
     pub(crate) fn is(error: &std::io::Error) -> bool {
         matches!(error.get_ref(), Some(inner) if inner.is::<Self>())
     }
 }
 
-/// Reads `reader` to its end, refusing more than `cap` bytes; at most `cap + 1` are read.
-///
-/// # Errors
-///
-/// Returns the read's error, or [`std::io::ErrorKind::InvalidData`] carrying [`OverCap`] when
-/// there is more than `cap`.
 pub(crate) fn read_capped(reader: impl Read, cap: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
@@ -146,7 +118,6 @@ pub(crate) fn read_capped(reader: impl Read, cap: u64) -> std::io::Result<Vec<u8
 /// `Authorization` header, cookie, or URL userinfo is ever added.
 pub struct HttpsTransport {
     agent: ureq::Agent,
-    /// Refuse anything but `https://`; off only for loopback tests.
     https_only: bool,
 }
 
@@ -159,8 +130,6 @@ impl Default for HttpsTransport {
     }
 }
 
-/// The agent `builder` configures, with the transport's hardening: no redirect, timeouts, the
-/// Kitling user agent, and platform certificate verification.
 fn hardened(builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>) -> ureq::Agent {
     builder
         .max_redirects(0)
@@ -179,9 +148,6 @@ fn hardened(builder: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>) -
 
 #[cfg(test)]
 impl HttpsTransport {
-    /// A transport that also speaks plain `http://` and reaches a loopback server directly,
-    /// whatever proxy the machine sets, for tests; the rest of its hardening is the production
-    /// transport's.
     pub(crate) fn for_loopback_tests() -> Self {
         Self {
             agent: hardened(ureq::Agent::config_builder().https_only(false).proxy(None)),
@@ -221,41 +187,30 @@ impl CatalogTransport for HttpsTransport {
     }
 }
 
-/// What a refresh did.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RefreshOutcome {
-    /// A newer signed catalog replaced the current one and was saved.
     Updated,
-    /// The fetched catalog is the current one.
     Unchanged,
-    /// The fetched catalog is over the size cap, unsigned, signed by another key, invalid, or
-    /// not newer than the highest sequence this machine accepted (a replay), and was ignored.
     Ignored,
 }
 
-/// Why a refresh could not fetch the catalog. The current catalog stays.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RefreshError {
     #[error(transparent)]
     Fetch(#[from] FetchError),
-    /// The response could not be read in full. Sanitised.
     #[error("the catalog could not be read: {0}")]
     Read(String),
 }
 
-/// How the catalog is configured: its keys, the bundled bytes, where newer catalogs are saved,
-/// and where they are fetched from.
 #[derive(Clone, Debug)]
 pub struct CatalogConfig {
     pub keys: CatalogKeys,
     pub bundled: Vec<u8>,
-    /// The machine-local directory a newer catalog is saved in; `None` keeps it in memory.
     pub directory: Option<PathBuf>,
     pub url: String,
 }
 
 impl CatalogConfig {
-    /// The production configuration, saving newer catalogs in `directory`.
     #[must_use]
     pub fn production(directory: Option<PathBuf>) -> Self {
         Self {
@@ -270,16 +225,13 @@ impl CatalogConfig {
 /// Why a build must not be released with this catalog configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReleaseProblem {
-    /// The primary or backup public key is not built in.
     #[error("the primary and backup catalog public keys are not both set")]
     MissingKeys,
     /// The catalog URL is not https, or its host can never serve a real catalog.
     #[error("the catalog URL is a placeholder: set one real https host")]
     PlaceholderHost,
-    /// No built-in key accepts the bundled catalog.
     #[error("the bundled catalog is not signed by a built-in key")]
     UnsignedCatalog,
-    /// The bundled catalog lists no picks, so Discover would open empty.
     #[error("the bundled catalog has no picks")]
     EmptyCatalog,
 }
@@ -287,7 +239,6 @@ pub enum ReleaseProblem {
 /// Host suffixes reserved for documentation and tests, which never serve a real catalog.
 const PLACEHOLDER_HOST_SUFFIXES: [&str; 4] = [".invalid", ".test", ".example", ".localhost"];
 
-/// What stops `config` from being released, empty when it is ready.
 #[must_use]
 pub fn release_problems(config: &CatalogConfig) -> Vec<ReleaseProblem> {
     let mut problems = Vec::new();
@@ -315,22 +266,18 @@ pub fn release_problems(config: &CatalogConfig) -> Vec<ReleaseProblem> {
     problems
 }
 
-/// The catalog shown now, and the lowest sequence a fetched catalog must pass.
 struct CatalogState {
     catalog: Arc<Catalog>,
     /// The highest sequence ever accepted here (or bundled): a catalog must be newer.
     floor: u64,
 }
 
-/// The Kitling catalog on this machine.
 pub struct KitlingCatalog {
     config: CatalogConfig,
     state: Mutex<CatalogState>,
 }
 
 impl KitlingCatalog {
-    /// Loads the bundled catalog and the saved one, offline. Reads two small files, so call it
-    /// off the UI thread.
     #[must_use]
     pub fn open(config: CatalogConfig) -> Self {
         let bundled = verify_catalog(&config.bundled, &config.keys).unwrap_or_else(|error| {
@@ -351,7 +298,6 @@ impl KitlingCatalog {
         }
     }
 
-    /// The catalog shown now.
     #[must_use]
     pub fn current(&self) -> Arc<Catalog> {
         Arc::clone(
@@ -367,11 +313,6 @@ impl KitlingCatalog {
     /// signed by Kitling, and newer than any catalog this machine accepted; anything else the
     /// host sends is [`RefreshOutcome::Ignored`]. Blocks on the network: run it on a
     /// background task.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the catalog could not be fetched or read in full; the current catalog stays
-    /// either way.
     pub fn refresh(
         &self,
         transport: &dyn CatalogTransport,
@@ -426,7 +367,6 @@ impl KitlingCatalog {
     }
 }
 
-/// Reads and verifies the saved catalog; a missing, unreadable, or refused file is ignored.
 fn read_saved(directory: &Path, keys: &CatalogKeys) -> Option<Catalog> {
     let file = std::fs::File::open(directory.join(SAVED_CATALOG_FILE)).ok()?;
     let bytes = read_capped(file, MAX_CATALOG_BYTES).ok()?;
@@ -444,7 +384,6 @@ fn read_high_water(directory: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Saves an accepted catalog and raises the high-water sequence.
 fn save(directory: &Path, bytes: &[u8], sequence: u64) -> std::io::Result<()> {
     std::fs::create_dir_all(directory)?;
     crate::private_fs::replace_file(&directory.join(SAVED_CATALOG_FILE), bytes)?;
@@ -457,23 +396,18 @@ fn save(directory: &Path, bytes: &[u8], sequence: u64) -> std::io::Result<()> {
 /// Why a pick cannot be downloaded. Nothing is installed.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PickError {
-    /// Picks are fetched as archives from github.com only.
     #[error("picks from {0} cannot be downloaded yet")]
     UnsupportedHost(String),
     #[error(transparent)]
     Fetch(#[from] FetchError),
     #[error(transparent)]
     Archive(#[from] ArchiveRefusal),
-    /// The archive's files are not the ones Kitling reviewed.
     #[error("the files do not match the reviewed version")]
     DigestMismatch,
-    /// The files break a path rule.
     #[error("the files are invalid: {0}")]
     Invalid(String),
 }
 
-/// Whether `segment` is a plain GitHub owner or repository name: ASCII letters, digits, `.`,
-/// `_`, and `-`, not starting with `.` or `-`.
 fn is_plain_segment(segment: &str) -> bool {
     !segment.is_empty()
         && !segment.starts_with(['.', '-'])
@@ -482,11 +416,6 @@ fn is_plain_segment(segment: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-/// The HTTPS archive of an entry's pinned commit: GitHub's tarball of exactly that commit.
-///
-/// # Errors
-///
-/// Refuses a source that is not `https://github.com/<owner>/<repository>` with plain names.
 pub fn archive_url(entry: &CatalogEntry) -> Result<String, PickError> {
     let unsupported = || PickError::UnsupportedHost(remote_text(&entry.source.identity()));
     let path = entry
@@ -509,13 +438,6 @@ pub fn archive_url(entry: &CatalogEntry) -> Result<String, PickError> {
     ))
 }
 
-/// Downloads a pick's archive and reads its files in memory, through the shared entry checks.
-/// Starts no process. Blocks on the network: run it on a background task.
-///
-/// # Errors
-///
-/// Refuses an unsupported host, a failed download, a refused archive, and files that do not
-/// reproduce the entry's `upstream_digest`.
 pub fn download_pick(
     transport: &dyn CatalogTransport,
     entry: &CatalogEntry,

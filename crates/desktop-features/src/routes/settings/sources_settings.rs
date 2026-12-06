@@ -58,23 +58,16 @@ use gpui_component::{
 use std::sync::Arc;
 
 pub(crate) const UPDATE_AUTOMATICALLY: &str = "Update automatically";
-/// What Update automatically does, under its title.
 pub(crate) const UPDATE_AUTOMATICALLY_DETAIL: &str =
     "New versions apply on their own. A skill you edited, and new skills, wait for you.";
 pub(crate) const NO_SOURCES: &str = "No sources yet";
 pub(crate) const COULDNT_READ: &str = "Couldn't read sources";
 pub(crate) const LOADING_SOURCES: &str = "Loading sources";
-/// Remove (S8b): the confirmation's button, for a source with nothing to delete.
 pub(crate) const REMOVE: &str = "Remove";
-/// The row menu item: it opens a choice, so it ends in an ellipsis.
 pub(crate) const REMOVE_ELLIPSIS: &str = "Remove…";
-/// Stop updates on one member, from its Resource page: the rest of the source keeps updating.
 pub(crate) const STOP_MEMBER_DETAIL: &str = "Only this skill stops updating.";
-/// The list of a brought-in plugin's members the person's own Resources kept out.
 const KEPT_AS_YOURS: &str = "Kept as yours";
 
-/// Under a plugin Kitling brought in from a harness: how many of its members the person's own
-/// Resources of the same name kept out, "2 kept as yours".
 pub(crate) fn kept_line(count: usize) -> String {
     format!("{count} kept as yours")
 }
@@ -90,23 +83,17 @@ pub(crate) fn wont_come_across(parts: &[engine::marketplace::NotImported]) -> St
     format!("Won't come across: {}", words.join(", "))
 }
 
-/// A source row's accessible description: its status, then its full address.
 pub(crate) fn source_row_description(status: &str, identity: &str) -> String {
     format!("{status}. {identity}")
 }
 
-/// A Settings → Sources row's words: its title, muted line and accessible name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SettingsRowText {
     pub(crate) title: String,
     pub(crate) detail: Option<String>,
-    /// The list name and the status, so the status is read with the row.
     pub(crate) name: String,
 }
 
-/// An up-to-date row is the source's name alone, and only a plugin's marketplace under it: the
-/// ✓ and "Up to date" on every row said nothing the page's "Checked …" line doesn't. Any other
-/// row keeps its mark and status.
 pub(crate) fn settings_row_text(line: &SourceLine) -> SettingsRowText {
     let up_to_date = line.mark == "✓ ";
     let detail = if up_to_date {
@@ -128,22 +115,16 @@ pub(crate) fn settings_row_text(line: &SourceLine) -> SettingsRowText {
     }
 }
 
-/// Where a row's title starts: its small leading icon (14) and the row's gap (12).
 const ROW_TEXT_INSET: f32 = 26.;
 
-/// "Remove acme/agent-skills?" or "Remove release-tools?", the Remove confirmation's title
-/// (S8b), from the source's list name.
 pub(crate) fn remove_title(name: &str) -> String {
     format!("Remove {}?", visible_text(name))
 }
 
-/// "Stop updates to release-notes?", the confirmation's title for one member.
 pub(crate) fn stop_member_title(name: &str) -> String {
     format!("Stop updates to {}?", visible_text(name))
 }
 
-/// The Remove confirmation's detail line, naming what the source brings by kind: "Its 2
-/// skills and 1 agent stay, without updates." or "Its skill stays, without updates.".
 pub(crate) fn remove_detail(kinds: impl IntoIterator<Item = ResourceKind>) -> String {
     let parts = kind_counts(kinds);
     let total = parts.iter().map(|(count, _)| count).sum::<usize>();
@@ -162,8 +143,6 @@ pub(crate) fn remove_detail(kinds: impl IntoIterator<Item = ResourceKind>) -> St
     format!("Its {things} {verb}, without updates.")
 }
 
-/// A source row's count of what it brings, "3 skills, 1 command", which opens the Library on
-/// them; `None` for a source with no member left to show.
 pub(crate) fn members_line(kinds: impl IntoIterator<Item = ResourceKind>) -> Option<String> {
     let parts = kind_counts(kinds);
     match parts.as_slice() {
@@ -182,12 +161,10 @@ pub(crate) fn members_line(kinds: impl IntoIterator<Item = ResourceKind>) -> Opt
     }
 }
 
-/// The count line's accessible name: "Show rust-skills's 3 skills, 1 command in the Library".
 pub(crate) fn members_line_label(name: &str, line: &str) -> String {
     format!("Show {line} from {} in the Library", visible_text(name))
 }
 
-/// A member Remove can delete with its source, with whether the person edited it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RemovableMember {
     pub(crate) name: String,
@@ -195,13 +172,8 @@ pub(crate) struct RemovableMember {
     pub(crate) edited: bool,
 }
 
-/// How many member names the Remove confirmation lists before "and 3 more".
 const LISTED_MEMBERS: usize = 8;
 
-/// The Remove confirmation's detail when it can delete what the source brought: what it
-/// brought, by name, with any the person edited marked. "It brought 3 skills and 1 command into
-/// your Library and every harness: achievement, coding-guidelines (you edited it), rust-learner
-/// and unsafe-checker."
 pub(crate) fn remove_members_detail(members: &[RemovableMember]) -> String {
     let parts = kind_counts(members.iter().map(|member| member.kind));
     let things = match parts.as_slice() {
@@ -240,7 +212,6 @@ pub(crate) fn remove_members_detail(members: &[RemovableMember]) -> String {
     format!("It brought {things} into your Library and every harness: {listed}.")
 }
 
-/// The Remove confirmation's button that keeps what the source brought: today's Remove.
 pub(crate) const fn keep_members_label(count: usize) -> &'static str {
     if count == 1 {
         "Keep it, stop updates"
@@ -249,7 +220,6 @@ pub(crate) const fn keep_members_label(count: usize) -> &'static str {
     }
 }
 
-/// The Remove confirmation's button that deletes what the source brought, everywhere.
 pub(crate) fn delete_members_label(count: usize) -> String {
     if count == 1 {
         "Delete it everywhere".to_owned()
@@ -258,8 +228,6 @@ pub(crate) fn delete_members_label(count: usize) -> String {
     }
 }
 
-/// `kinds` counted, in the Library's kind order: (count, "2 skills") or (1, "skill") while it
-/// is the only member.
 fn kind_counts(kinds: impl IntoIterator<Item = ResourceKind>) -> Vec<(usize, String)> {
     let mut counts = [0_usize; 4];
     for kind in kinds {
@@ -287,9 +255,6 @@ fn kind_counts(kinds: impl IntoIterator<Item = ResourceKind>) -> Vec<(usize, Str
         .collect()
 }
 
-/// The one fix a row shows inline: Try again for a source the last check could not reach or
-/// found unavailable, Open marketplace for a moved plugin. Applying an update and changing a
-/// source folder live on the Resource page.
 pub(crate) fn row_fix(line: &SourceLine) -> Option<SourceAction> {
     line.action.filter(|action| {
         matches!(
@@ -321,7 +286,6 @@ pub(crate) const fn source_menu_items(paused: bool) -> [&'static str; 3] {
     ]
 }
 
-/// The inline line of an action on a source that changed nothing.
 pub(crate) const fn action_failed_line(action: SourceActionFailure) -> &'static str {
     match action {
         SourceActionFailure::StopUpdates => "Couldn't stop updates",
@@ -336,8 +300,6 @@ pub(crate) const fn action_failed_line(action: SourceActionFailure) -> &'static 
     }
 }
 
-/// The Sources settings page.
-/// What a Sources row asks of the shell: show a source's members in the Library.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SourcesEvent {
     ShowMembers(SourceFilter),
@@ -345,17 +307,12 @@ pub(crate) enum SourcesEvent {
 
 pub(crate) struct SourcesSettingsView {
     library: Entity<LibrarySessionController>,
-    /// The Resources route, whose Delete sheet Remove › Delete N everywhere opens.
     resource_route: WeakEntity<ResourceRoute>,
     sources: Entity<SourcesState>,
-    /// What each plugin Kitling brought in from a harness left out.
     plugins: Entity<HarnessPlugins>,
     github: Entity<GitHubSession>,
-    /// The brought-in plugins whose kept names are listed, by Show details.
     kept_open: Vec<domain::identifiers::UpstreamSourceId>,
-    /// Whether the window-bound GitHub subscriptions are in place (made on first render).
     watching: bool,
-    /// The changes in flight the rows last showed, so only new ones redraw them.
     pending_seen: Arc<desktop_app::pending_changes::PendingResources>,
     subscriptions: Vec<Subscription>,
 }
@@ -401,8 +358,6 @@ impl SourcesSettingsView {
         }
     }
 
-    /// On first render: look through the organizations again (when connected), and again on
-    /// coming back from choosing organizations on GitHub.
     fn watch_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.watching, true) {
             return;
@@ -411,8 +366,6 @@ impl SourcesSettingsView {
             .push(github_connection::watch_window(&self.github, window, cx));
     }
 
-    /// The GitHub row: where the connection stands and its next step; connected, a menu with
-    /// Choose organizations and Disconnect. `None` in a build without a GitHub App.
     fn github_row(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         let state = self.github.read(cx).state();
         let line = github_line(state, Place::Settings, 0)?;
@@ -450,7 +403,6 @@ impl SourcesSettingsView {
         )
     }
 
-    /// A row's menu ([`source_menu_items`]).
     fn source_menu(
         &self,
         index: usize,
@@ -460,7 +412,7 @@ impl SourcesSettingsView {
         let paused = status.paused();
         let [check_now, pause_or_resume, remove_label] = source_menu_items(paused);
         let source_id = status.source.id.clone();
-        let library = self.library.clone();
+        let library = self.library.downgrade();
         let resource_route = self.resource_route.clone();
         toolbar_button(("source-menu", index), cx)
             .icon(IconName::Ellipsis)
@@ -471,13 +423,13 @@ impl SourcesSettingsView {
                 let pause = (library.clone(), source_id.clone());
                 let remove = (library.clone(), source_id.clone(), resource_route.clone());
                 menu.item(PopupMenuItem::new(check_now).on_click(move |_, _, cx| {
-                    check.0.update(cx, |library, cx| {
+                    let _ = check.0.update(cx, |library, cx| {
                         library.check_sources(Some(check.1.clone()), cx);
                     });
                 }))
                 .item(
                     PopupMenuItem::new(pause_or_resume).on_click(move |_, _, cx| {
-                        pause.0.update(cx, |library, cx| {
+                        let _ = pause.0.update(cx, |library, cx| {
                             library.set_source_paused(pause.1.clone(), !paused, cx);
                         });
                     }),
@@ -485,7 +437,7 @@ impl SourcesSettingsView {
                 .item(
                     PopupMenuItem::new(remove_label).on_click(move |_, window, cx| {
                         let resource_route = remove.2.clone();
-                        remove.0.update(cx, |library, cx| {
+                        let _ = remove.0.update(cx, |library, cx| {
                             library.confirm_remove_source(
                                 &remove.1,
                                 move |members, window, cx| {
@@ -502,7 +454,6 @@ impl SourcesSettingsView {
             })
     }
 
-    /// A row's inline fix (Try again or Open marketplace), inert while it runs.
     fn fix_button(
         &self,
         index: usize,
@@ -529,8 +480,6 @@ impl SourcesSettingsView {
             })
     }
 
-    /// Add and Skip on a source's new skills ("2 new skills in acme/team-plugins"), inert
-    /// while either runs.
     fn new_members_buttons(
         &self,
         index: usize,
@@ -651,8 +600,6 @@ impl SourcesSettingsView {
         lines
     }
 
-    /// A row's count of what its source brings, "3 skills, 1 command", which opens the
-    /// Library on them. Nothing for a source with no member left.
     fn members_link(
         index: usize,
         status: &engine::upstream::UpstreamSourceStatus,
@@ -766,8 +713,6 @@ impl SourcesSettingsView {
     }
 }
 
-/// The connected GitHub row's menu: Choose organizations, and Disconnect after asking.
-/// Add from Git, as File > Add from Git does.
 fn add_from_git_button() -> gpui::AnyElement {
     app_button("sources-add-from-git", ButtonRole::Neutral)
         .label(ADD_TITLE)
@@ -802,8 +747,6 @@ fn github_menu(
         })
 }
 
-/// Asks before disconnecting. Kitling can only forget its tokens; the grant is revoked on
-/// GitHub, so the second button also opens that page.
 fn confirm_disconnect(session: &Entity<GitHubSession>, window: &mut Window, cx: &mut gpui::App) {
     let answer = window.prompt(
         gpui::PromptLevel::Warning,
@@ -834,7 +777,6 @@ fn confirm_disconnect(session: &Entity<GitHubSession>, window: &mut Window, cx: 
 }
 
 impl SourcesSettingsView {
-    /// "Couldn't read sources" with Retry.
     fn read_failed(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let library = self.library.clone();
         gpui_component::h_flex()
@@ -854,7 +796,6 @@ impl SourcesSettingsView {
             .into_any_element()
     }
 
-    /// "Couldn't check" with Retry, which checks every source again; the list stays.
     fn check_failed(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let library = self.library.clone();
         gpui_component::h_flex()
@@ -876,7 +817,6 @@ impl SourcesSettingsView {
 }
 
 impl SourcesSettingsView {
-    /// The Library's sources with the changes to Resources in flight overlaid.
     fn shown_sources<'a>(&self, cx: &'a App) -> std::borrow::Cow<'a, [UpstreamSourceStatus]> {
         crate::routes::library::pending_projection::project_sources(
             self.sources.read(cx).statuses(),
@@ -1009,7 +949,6 @@ mod tests {
         }
     }
 
-    /// Remove names what the source brings, counted by kind in plain English.
     #[test]
     fn remove_names_what_the_source_brings() {
         use super::remove_detail;
@@ -1029,8 +968,6 @@ mod tests {
         );
     }
 
-    /// A row counts what its source brings, and Remove names each of them, marks the edited
-    /// ones, and says what each button does.
     #[test]
     fn a_source_counts_and_names_what_it_brings() {
         use super::*;
@@ -1134,7 +1071,6 @@ mod tests {
         );
     }
 
-    /// The page heading names the page; no group under it repeats "Sources".
     #[gpui::test]
     fn the_page_title_is_not_repeated_as_a_group_title(cx: &mut gpui::TestAppContext) {
         use super::*;
@@ -1190,7 +1126,6 @@ mod tests {
         });
     }
 
-    /// A row counts what its source brings; the count opens the Library filtered to them.
     #[gpui::test]
     fn a_rows_count_opens_its_members_in_the_library(cx: &mut gpui::TestAppContext) {
         use super::*;
@@ -1239,9 +1174,6 @@ mod tests {
         );
     }
 
-    /// An up-to-date row is the source's name alone: no ✓, and no "Up to date" under it,
-    /// which every such row would repeat; its accessible name still says the status. A plugin
-    /// keeps its marketplace. A row that needs something keeps its mark and status.
     #[test]
     fn an_up_to_date_row_shows_only_its_name() {
         use super::*;

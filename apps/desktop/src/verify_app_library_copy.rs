@@ -15,29 +15,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use storage::library_copy::{Fence, Rewrite, rewrite_database, scan};
 
-/// The file xtask leaves in the sandbox once its copy passed the scan.
 const MANIFEST: &str = "library-copy.json";
 
-/// What xtask's copy left in [`MANIFEST`].
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
-    /// The person's home, which nothing in the copy may name.
     real_home: PathBuf,
-    /// The copy each frame's Library is taken from (`--data-dir`).
     template: PathBuf,
-    /// Where the performance ledger goes.
     ledger: PathBuf,
 }
 
-/// The sandbox's copy, when this runner runs on one.
 struct Copy {
     sandbox: PathBuf,
     manifest: Manifest,
 }
 
-/// Reads the sandbox's manifest. `None` outside a library-copy sandbox (every other run, and
-/// `cargo test`, which has no sandbox variable).
 fn copy() -> Result<Option<Copy>, HookError> {
     let Some(sandbox) = std::env::var_os("KITLING_VERIFY_SANDBOX").map(PathBuf::from) else {
         return Ok(None);
@@ -64,11 +56,6 @@ fn copy() -> Result<Option<Copy>, HookError> {
 /// installs the supervisor with the Harnesses the copy has Targets for turned on, as the person
 /// had (deliveries and removals then reach the copied harness folders in the sandbox's home),
 /// and a native watcher confined to the sandbox. Elsewhere does nothing.
-///
-/// # Errors
-///
-/// The manifest is unreadable or names a place outside the sandbox, or the copy's Targets can't
-/// be read.
 pub(super) fn prepare(home: &Path, cx: &mut App) -> Result<(), HookError> {
     let Some(copy) = copy()? else {
         return Ok(());
@@ -94,13 +81,6 @@ pub(super) fn prepare(home: &Path, cx: &mut App) -> Result<(), HookError> {
     Ok(())
 }
 
-/// Before a [`Seed::LibraryCopy`] frame's window: points the frame's own copy of the Library at
-/// its folder (xtask pointed it at the template) and scans it, with the home, again.
-///
-/// # Errors
-///
-/// The sandbox holds no copy, the rewrite failed, or the scan found any place outside the
-/// sandbox: the frame never mounts.
 pub(super) fn seed(library: &Path, home: &Path) -> Result<(), HookError> {
     let copy = copy()?.ok_or(
         "a library_copy frame runs only on a copy `cargo xtask verify --library-copy` made",
@@ -122,8 +102,6 @@ pub(super) fn seed(library: &Path, home: &Path) -> Result<(), HookError> {
     Ok(())
 }
 
-/// The native watcher, refusing any root outside the sandbox: a timing frame watches as the
-/// app does, but only the copy.
 struct ConfinedWatcher {
     sandbox: PathBuf,
     native: crate::infrastructure::library_watch::NativeLibraryWatcher,

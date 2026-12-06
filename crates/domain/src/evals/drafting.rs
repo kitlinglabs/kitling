@@ -1,5 +1,5 @@
 //! What drafting an eval reads of a skill, and the rules a draft is held to before the person
-//! sees it (docs/evals-plan.md, "Drafting reads SKILL.md and the invocation policy").
+//! sees it.
 //!
 //! A draft is read from the whole skill: its name, description, `SKILL.md` body and invocation
 //! policy ([`DraftSource`]). Whatever the drafting model answers, [`tidy_drafts`] keeps only
@@ -14,30 +14,23 @@ use crate::resource::{InvocationPolicy, ResourceFields};
 use crate::revision::RevisionContent;
 use crate::skill_frontmatter::{decode_yaml_scalar, skill_body, split_skill_frontmatter};
 
-/// Who can make a skill load.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkillInvocation {
-    /// The model loads it when a request fits its description, and the user can invoke it.
     ModelOrUser,
     /// Only the user invokes it, by name; the model never loads it on its own.
     UserOnly,
 }
 
-/// The skill a draft is written for.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DraftSource {
-    /// Its display name.
     pub name: String,
-    /// Its slug, the name a harness knows it by.
     pub slug: String,
     pub description: String,
-    /// `SKILL.md` after its frontmatter.
     pub body: String,
     pub invocation: SkillInvocation,
 }
 
 impl SkillInvocation {
-    /// Who `policy` lets load the skill.
     #[must_use]
     pub const fn of(policy: &InvocationPolicy) -> Self {
         if policy.allow_model_invocation {
@@ -49,7 +42,6 @@ impl SkillInvocation {
 }
 
 impl DraftSource {
-    /// What `resource` gives a draft.
     #[must_use]
     pub fn of(resource: &ResourceFields) -> Self {
         Self {
@@ -83,8 +75,6 @@ impl DraftSource {
         }
     }
 
-    /// Whether `prompt` names the skill: its slug as written (`commit-message`, `/commit-message`)
-    /// or its name or slug followed by "skill" ("the commit message skill").
     #[must_use]
     pub fn is_named_in(&self, prompt: &str) -> bool {
         let lower = prompt.to_lowercase();
@@ -104,8 +94,6 @@ impl DraftSource {
     }
 }
 
-/// `text` lowercased, with every run of characters other than letters and digits one space:
-/// what two prompts are compared by.
 #[must_use]
 pub fn normalised(text: &str) -> String {
     text.to_lowercase()

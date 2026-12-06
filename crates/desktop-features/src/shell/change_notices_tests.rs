@@ -19,7 +19,6 @@ fn check(result: TestResult) {
     }
 }
 
-/// A Library whose `backend` an agent changed: its version before and the one the change made.
 struct Changed {
     library: TempLibrary,
     resource_id: ResourceId,
@@ -66,8 +65,6 @@ impl Changed {
     }
 }
 
-/// Reports `change` as the supervisor's agent change watcher does, then lets the gathering
-/// window pass.
 fn report(
     view: &Entity<KitlingDesktop>,
     change: runtime::outcomes::AgentChange,
@@ -105,8 +102,6 @@ fn notice_count(cx: &mut VisualTestContext) -> usize {
     cx.update(|window, cx| window.notifications(cx).len())
 }
 
-/// "Claude changed backend" offers Undo, which puts back the version before the change, and
-/// What changed.
 #[gpui::test]
 fn an_agent_change_offers_undo_which_restores_the_version_before(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -134,8 +129,6 @@ fn an_agent_change_offers_undo_which_restores_the_version_before(cx: &mut gpui::
     })());
 }
 
-/// Undo after the skill changed again since the agent's change leaves that newer change alone:
-/// it says the skill changed since and opens its Version history to go back from there.
 #[gpui::test]
 fn undo_after_a_newer_change_leaves_it_and_opens_the_history(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -170,7 +163,6 @@ fn undo_after_a_newer_change_leaves_it_and_opens_the_history(cx: &mut gpui::Test
     })());
 }
 
-/// What changed opens the skill's Version history with the version before the change selected.
 #[gpui::test]
 fn what_changed_opens_the_history_on_the_version_before(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -195,7 +187,6 @@ fn what_changed_opens_the_history_on_the_version_before(cx: &mut gpui::TestAppCo
     })());
 }
 
-/// While Setup shows, change notifications and requests wait; they show once Setup ends.
 #[gpui::test]
 fn notifications_wait_while_setup_shows(cx: &mut gpui::TestAppContext) {
     check((|| {

@@ -79,7 +79,7 @@ pub(super) fn read_authoritative_resources(
     hydrate: bool,
 ) -> Result<Vec<Resource>, LibraryError> {
     let query = "SELECT id, payload_json FROM resources ORDER BY display_order, id";
-    let mut statement = store.connection.prepare(query).map_err(|source| {
+    let mut statement = store.connection.prepare_cached(query).map_err(|source| {
         super::sqlite_error(
             if hydrate {
                 "prepare authoritative resource list"
@@ -135,14 +135,10 @@ pub(super) fn read_authoritative_resources(
         .collect()
 }
 
-/// Which non-head revisions a history read includes alongside published versions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum HistoryScope {
-    /// Published revisions only: what every "newest version" read means.
     PublishedOnly,
-    /// Published revisions and unpublished attempts, each marked unpublished.
     WithUnpublished,
-    /// Full version history: published revisions, unpublished attempts, and saved copies.
     FullHistory,
 }
 
@@ -167,7 +163,7 @@ pub(super) fn read_revision_page(
     let limit = limit.clamp(1, MAX_PAGE_SIZE);
     let mut statement = store
         .connection
-        .prepare(
+        .prepare_cached(
             "SELECT revision.payload_json, revision.origin_json,
                     attempt.revision_id IS NOT NULL,
                     saved.revision_id IS NOT NULL
@@ -263,7 +259,6 @@ pub(super) fn read_revision(
         .with_saved_copy(saved_copy))
 }
 
-/// The origin of `revision_id` as history shows it, without reading its payload.
 pub(super) fn read_revision_origin(
     store: &LibraryStore,
     revision_id: &RevisionId,
@@ -286,8 +281,6 @@ pub(super) fn read_revision_origin(
     revision_origin(origin.as_deref(), unpublished)
 }
 
-/// The origin history shows: the stored one, except that a published attempt reads as the
-/// agent's change (`RevisionOrigin::published`).
 fn revision_origin(
     origin: Option<&str>,
     unpublished: bool,
@@ -318,7 +311,7 @@ pub(super) fn read_revision_parents(
     let child_resource = read_revision_resource_id(store, revision_id)?;
     let mut statement = store
         .connection
-        .prepare(
+        .prepare_cached(
             "SELECT parent.parent_revision_id, revision.resource_id
              FROM revision_parents AS parent
              JOIN resource_revisions AS revision
@@ -449,10 +442,6 @@ pub(super) fn read_revision_resource_id(
     ResourceId::try_new(resource_id).map_err(|error| LibraryError::Validation(Box::new(error)))
 }
 
-/// Decodes a stored revision payload into an unverified record.
-///
-/// Parent edges live in normalized storage, which is authoritative, so callers hydrate
-/// `content.parents` and then verify the identity.
 fn decode_revision_payload_without_parents(payload: &str) -> Result<RevisionRecord, LibraryError> {
     serde_json::from_str::<RevisionRecord>(payload).map_err(|source| {
         LibraryError::Invalid(format!("indexed resource revision is invalid: {source}"))
@@ -486,9 +475,6 @@ pub(super) fn verify_revision_record(
         .map_err(|error| LibraryError::Validation(Box::new(error)))
 }
 
-/// Hydrates and validates the parents of one Resource's revisions.
-///
-/// All parent edges are read in one batched statement.
 pub(super) fn hydrate_revision_page_parents(
     connection: &rusqlite::Connection,
     resource_id: &ResourceId,
@@ -523,7 +509,7 @@ pub(super) fn hydrate_revision_page_parents(
             .map(|revision_id| (*revision_id).to_owned()),
     );
     let mut statement = connection
-        .prepare(&sql)
+        .prepare_cached(&sql)
         .map_err(|source| super::sqlite_error("prepare resource revision parent page", source))?;
     let rows = statement
         .query_map(rusqlite::params_from_iter(values), |row| {

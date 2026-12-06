@@ -5,20 +5,15 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-/// What the guard checks, set by the app ([`crate::app::VerifyApp::sandbox_policy`]).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SandboxPolicy {
-    /// The environment variable naming the sandbox directory, such as `MY_APP_VERIFY_SANDBOX`.
-    /// The orchestrator sets it; a person running the binary by hand does not.
     pub env_var: &'static str,
-    /// The marker file whose presence says a directory was made to be a verify sandbox.
     pub marker: &'static str,
     /// Every variable besides `HOME` whose value names a place the app (or anything it
     /// launches) reads or writes: each must be unset or name a place inside the sandbox.
     pub path_variables: BTreeSet<String>,
 }
 
-/// Why the runner refused to start. Every one exits with the usage code.
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxRefusal {
     #[error("{0} is not set")]
@@ -71,11 +66,9 @@ pub enum SandboxRefusal {
     },
 }
 
-/// Resolved, checked sandbox paths. Every path is canonical and inside `root`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Sandbox {
     pub root: PathBuf,
-    /// The resolved `HOME`.
     pub home: PathBuf,
     pub data_dir: PathBuf,
     pub out: PathBuf,
@@ -87,10 +80,6 @@ pub struct Sandbox {
 /// policy's `marker`, `HOME`, `--data-dir`, and `--out` must all resolve inside it, and every
 /// policy path variable must be unset or name a place inside it. Symlinks are resolved first,
 /// so none can lead out. `env` reads one variable of the process environment.
-///
-/// # Errors
-///
-/// Returns the first [`SandboxRefusal`] found.
 pub fn admit(
     env: impl Fn(&str) -> Option<OsString>,
     paths: &SandboxPaths,
@@ -236,7 +225,6 @@ mod tests {
         root: tempfile::TempDir,
     }
 
-    /// A process environment: the sandbox variable, `HOME`, and any other variables.
     #[derive(Clone, Default)]
     struct Env(HashMap<String, OsString>);
 
@@ -284,7 +272,6 @@ mod tests {
             OsString::from(self.path("home"))
         }
 
-        /// The environment the orchestrator gives the runner.
         fn env(&self) -> Env {
             Env::default()
                 .with(ENV_VAR, Some(self.sandbox_env()))

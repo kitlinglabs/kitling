@@ -20,10 +20,8 @@ use gpui::{Context, Window};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
 use runtime::outcomes::LibraryMutationUpdate;
 
-/// Keys a request's notification, so one request shows one at a time.
 struct RequestNoticeId;
 
-/// The user's answer on a Resource's banner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Answer {
     Allow,
@@ -80,7 +78,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Submits `mutation` as the answer `key` names, and ends it once the Library answers.
     fn submit_answer(&self, key: RequestKey, mutation: LibraryMutation, cx: &mut Context<Self>) {
         let requests = self.requests.clone();
         let operation = match self.session.submit_mutation(mutation) {
@@ -142,7 +139,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Dismiss on a proposed source or a command-line trust request.
     pub(crate) fn dismiss_listed_request(&self, request: &ContentProposal, cx: &mut Context<Self>) {
         let key = RequestKey::Request(request.id.clone());
         if self.requests.read(cx).is_answering(&key) {
@@ -151,9 +147,6 @@ impl LibrarySessionController {
         self.dismiss_request(key, request.id.clone(), cx);
     }
 
-    /// Review on a proposed source (Add from Git, filled in; it only fetches, and the install
-    /// that follows answers it) or a command-line trust request (the install or permission
-    /// review it asked for, read again now).
     pub(crate) fn review_request(
         &mut self,
         request: &ContentProposal,
@@ -175,9 +168,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Announces a proposed source or a command-line trust request once, when it first arrives:
-    /// "Claude wants to add acme/skills as a source" with Review. It stays listed in Settings
-    /// until answered, so closing the notification loses nothing.
     pub(crate) fn announce_request(
         request: &ContentProposal,
         window: &mut Window,

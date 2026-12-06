@@ -50,7 +50,6 @@ pub(crate) const fn resource_grid_row_count(item_count: usize) -> usize {
     item_count.div_ceil(RESOURCE_GRID_COLUMNS)
 }
 
-/// Moves within a grid of `columns` columns without wrapping; moves off an edge stay put.
 pub(crate) fn grid_navigation_index(
     index: usize,
     item_count: usize,
@@ -127,7 +126,6 @@ pub(crate) fn resource_list_insight_parts(insights: &ResourceInsightSummary) -> 
     parts
 }
 
-/// When the Resource was last used, without the count the usage bars already show.
 fn resource_recency_part(insights: &ResourceInsightSummary) -> Option<String> {
     insights.last_observed_at_ms.map_or_else(
         || {
@@ -146,7 +144,6 @@ pub(crate) fn resource_count_label(count: usize) -> String {
     )
 }
 
-/// The resource list's name: what it shows and how many, "Library, 1 item".
 pub(crate) fn resource_list_label(scope: &str, count: usize) -> String {
     format!(
         "{scope}, {count} {}",
@@ -154,7 +151,6 @@ pub(crate) fn resource_list_label(scope: &str, count: usize) -> String {
     )
 }
 
-/// How long ago `used_at_ms` was: "just now", "5m ago", "9h ago", "3d ago".
 pub(crate) fn used_recency_label(used_at_ms: i64) -> String {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -201,7 +197,6 @@ pub(crate) fn resource_row_accessible_label(
     label
 }
 
-/// Stable activity levels within the selected reporting window.
 pub(crate) const fn resource_usage_bars(count: u64) -> usize {
     match count {
         0 => 0,
@@ -211,8 +206,6 @@ pub(crate) const fn resource_usage_bars(count: u64) -> usize {
     }
 }
 
-/// The short count beside the usage meter, so the bars say what they measure; `None` when
-/// nothing was used, where the empty bars say enough. Counts past 999 stay short.
 pub(crate) fn resource_usage_caption(count: u64) -> Option<String> {
     match count {
         0 => None,
@@ -241,8 +234,6 @@ pub(crate) const fn resource_sort_shows_usage(sort: ResourceSort) -> bool {
     )
 }
 
-/// Whether rows show the kind icon. An "is" kind filter makes every row the same kind, so the
-/// icon would repeat without saying anything.
 pub(crate) fn rows_show_kind_icon(
     filter: crate::routes::library::library_projection::KindFilter,
     operator: engine::queries::ResourceFilterOperator,
@@ -272,8 +263,6 @@ pub(crate) fn resource_usage_label(insights: &ResourceInsightSummary) -> String 
     }
 }
 
-/// Whether a list row shows the "Not installed anywhere" badge. Availability is only
-/// Library-wide in the Library lens; a project lens counts that project's copies alone.
 pub(crate) fn resource_row_not_installed_anywhere(
     row: &ResourceListEntry,
     scope: &ResourceScope,
@@ -286,34 +275,23 @@ pub(crate) fn resource_row_not_installed_anywhere(
         && row.plugin_harnesses.is_empty()
 }
 
-/// A list row's metadata line: the harness status alone. Usage lives in the usage bars' tooltip.
 pub(crate) fn resource_row_metadata_label(row: &ResourceListEntry) -> Option<String> {
     harness_resource_status_label(row.harness_source_status, row.harness_installation_status)
         .map(str::to_owned)
 }
 
-/// The display strings of one Resource list row or grid card, derived once per projected page
-/// so rendering a visible row only clones shared strings.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ResourceRowLabels {
     pub name: SharedString,
-    /// The one-line description, led by where the Resource came from when another row on the
-    /// page shares its name.
     pub description: SharedString,
-    /// The whole description (same lead), for the description's tooltip.
     pub full_description: SharedString,
-    /// The stable accessibility id, `resource-{id}`.
     pub accessibility_id: SharedString,
     /// The row's accessible name, which also carries the badge the name otherwise overrides.
     pub accessible_label: SharedString,
     pub metadata: Option<SharedString>,
     pub usage: SharedString,
-    /// Whether the row shows the "Not installed anywhere" badge.
     pub installed_nowhere: bool,
-    /// The Resource is off: its description leads with "Off" and its kind icon dims.
     pub off: bool,
-    /// What became of an edit made in a harness folder ("Edited in Claude Code · just now"),
-    /// shown before the description.
     pub edit_lead: Option<SharedString>,
 }
 
@@ -343,13 +321,10 @@ pub(crate) fn row_description(description: &str, plugin: &str) -> String {
     }
 }
 
-/// The collection footer's button: "Show 12 more", the rows stored but not yet loaded.
 pub(crate) fn show_more_label(total: usize, loaded: usize) -> String {
     format!("Show {} more", total.saturating_sub(loaded))
 }
 
-/// Where a row's Resource came from, for telling rows that share a name apart: the folder of
-/// its first native source, or its Library id when Kitling holds the only copy.
 fn resource_row_origin(row: &ResourceListEntry) -> String {
     row.origin_summary.as_deref().map_or_else(
         || format!("Kitling copy {}", row.id),
@@ -364,8 +339,6 @@ fn resource_row_origin(row: &ResourceListEntry) -> String {
     )
 }
 
-/// Derives every page row's labels for the harness `lens` (`Some` only for an "is" filter),
-/// with relative times read against `now_ms`.
 pub(crate) fn resource_row_labels(
     page: &ResourcePage,
     lens: Option<HarnessId>,
@@ -461,23 +434,14 @@ mod row_description_tests {
     }
 }
 
-/// The bar that replaces the collection's toolbar while several Resources are selected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SelectionBarLabels {
-    /// "3 selected", or "Select resources" with none.
     pub(crate) summary: String,
-    /// "Select all 11", while a shown row is not selected.
     pub(crate) select_all: Option<String>,
-    /// "Turn off", or "Turn on" when every selected Skill, Agent and Command is off; counted
-    /// ("Turn off 2") when the selection holds an Instruction, which it leaves as it is. `None`
-    /// while no Skill, Agent or Command is selected.
     pub(crate) turn_off: Option<String>,
-    /// "Delete 3 skills" (the kind's noun; "resources" when kinds mix), or "Delete" with none.
     pub(crate) delete: String,
 }
 
-/// The selection bar's labels: `selected` Resources, of which `members` (each kind, and
-/// whether it is off) can be deleted, over `shown` rows.
 pub(crate) fn selection_bar_labels(
     selected: usize,
     members: &[(domain::resource::ResourceKind, bool)],

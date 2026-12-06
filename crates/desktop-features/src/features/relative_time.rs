@@ -5,18 +5,13 @@ use gpui::{App, Global};
 
 const MINUTE_MS: i64 = 60_000;
 
-/// 2026-01-04 00:00 UTC: the time the verify sandbox reads, three days after the fixture's
-/// eval runs, so a frame says the same "… days ago" on every day it is rendered.
 pub const VERIFY_NOW_MS: i64 = 1_767_484_800_000;
 
-/// A wall clock fixed at one instant, which [`now_ms`] reads in place of the system's.
 #[derive(Clone, Copy, Debug)]
 pub struct PinnedClock(pub i64);
 
 impl Global for PinnedClock {}
 
-/// The time pages read relative times against, in milliseconds since the epoch: the system
-/// clock, or the instant a [`PinnedClock`] holds.
 pub(crate) fn now_ms(cx: &App) -> i64 {
     cx.try_global::<PinnedClock>().map_or_else(
         || {
@@ -30,8 +25,6 @@ pub(crate) fn now_ms(cx: &App) -> i64 {
     )
 }
 
-/// The zone pages read a clock time in ("Resumes at 15:00"): UTC under a [`PinnedClock`], so a
-/// verify frame reads the same everywhere, else the Mac's own.
 pub(crate) fn zone(cx: &App) -> chrono::FixedOffset {
     use chrono::Offset as _;
     if cx.has_global::<PinnedClock>() {
@@ -41,8 +34,6 @@ pub(crate) fn zone(cx: &App) -> chrono::FixedOffset {
     }
 }
 
-/// Today's date in [`zone`] at [`now_ms`]: the pinned day under a [`PinnedClock`], so a verify
-/// frame that shows a date reads the same on every day it is rendered.
 pub(crate) fn today(cx: &App) -> chrono::NaiveDate {
     chrono::DateTime::from_timestamp_millis(now_ms(cx)).map_or_else(
         || chrono::Local::now().date_naive(),
@@ -53,19 +44,13 @@ pub(crate) fn today(cx: &App) -> chrono::NaiveDate {
 const HOUR: i64 = 60;
 const DAY: i64 = 24 * HOUR;
 
-/// How a screen words a time ago.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AgoStyle {
-    /// "just now", "5m ago", "2h ago", "3d ago": a compact status line (a source's last check).
     Short,
-    /// "just now", "a minute ago", "3 minutes ago", "an hour ago", "yesterday", "3 days ago": in
-    /// a sentence (when an eval ran).
     Words,
-    /// "today", "yesterday", "3 days ago": a day is enough (when a Resource was last used).
     Days,
 }
 
-/// How long before `now_ms` `then_ms` was, in `style`, counted in whole units.
 pub(crate) fn ago(then_ms: i64, now_ms: i64, style: AgoStyle) -> String {
     let minutes = now_ms.saturating_sub(then_ms).max(0) / MINUTE_MS;
     match style {
@@ -99,7 +84,6 @@ mod tests {
     const MINUTE: i64 = 60_000;
     const NOW: i64 = 1_000 * 24 * 60 * MINUTE;
 
-    /// Each style's words at every boundary it rounds at, as the screens using it showed them.
     #[test]
     fn each_style_words_its_boundaries() {
         let table: [(i64, &str, &str, &str); 14] = [

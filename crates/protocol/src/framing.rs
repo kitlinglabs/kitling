@@ -6,55 +6,23 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{PROTOCOL_VERSION, SCHEMA};
 
-/// Default maximum size of one frame in bytes, excluding the trailing newline.
 pub const DEFAULT_MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
-/// A frame that could not be read or written.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum FrameError {
-    /// The underlying stream failed.
-    Io(std::io::Error),
-    /// The frame exceeded the maximum size.
-    TooLarge {
-        /// The configured maximum in bytes.
-        max_bytes: usize,
-    },
-    /// The frame was not valid JSON for the expected message.
-    Json(serde_json::Error),
-    /// The stream ended in the middle of a frame.
+    #[error("frame i/o failed: {0}")]
+    Io(#[source] std::io::Error),
+    #[error("frame exceeds the {max_bytes}-byte limit")]
+    TooLarge { max_bytes: usize },
+    #[error("frame is not a valid message: {0}")]
+    Json(#[source] serde_json::Error),
+    #[error("stream ended inside a frame")]
     Truncated,
-}
-
-impl std::fmt::Display for FrameError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Io(error) => write!(formatter, "frame i/o failed: {error}"),
-            Self::TooLarge { max_bytes } => {
-                write!(formatter, "frame exceeds the {max_bytes}-byte limit")
-            }
-            Self::Json(error) => write!(formatter, "frame is not a valid message: {error}"),
-            Self::Truncated => formatter.write_str("stream ended inside a frame"),
-        }
-    }
-}
-
-impl std::error::Error for FrameError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io(error) => Some(error),
-            Self::Json(error) => Some(error),
-            Self::TooLarge { .. } | Self::Truncated => None,
-        }
-    }
 }
 
 /// Reads one newline-terminated frame. Returns `None` at a clean end of stream.
 ///
 /// Blank lines are skipped. At most `max_bytes + 1` bytes are buffered per frame.
-///
-/// # Errors
-///
-/// Returns [`FrameError`] for I/O failures, oversized or truncated frames, and invalid JSON.
 pub fn read_frame<R: BufRead, T: DeserializeOwned>(
     reader: &mut R,
     max_bytes: usize,
@@ -90,12 +58,6 @@ pub fn read_frame<R: BufRead, T: DeserializeOwned>(
     }
 }
 
-/// Writes one compact frame followed by `\n` and flushes.
-///
-/// # Errors
-///
-/// Returns [`FrameError`] when the value cannot be encoded, exceeds `max_bytes`, or the write
-/// fails.
 pub fn write_frame<W: Write, T: Serialize>(
     writer: &mut W,
     value: &T,
@@ -110,17 +72,13 @@ pub fn write_frame<W: Write, T: Serialize>(
     writer.flush().map_err(FrameError::Io)
 }
 
-/// An inclusive range of protocol versions.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProtocolRange {
-    /// Lowest supported version.
     pub min: u32,
-    /// Highest supported version.
     pub max: u32,
 }
 
 impl ProtocolRange {
-    /// The versions this crate implements.
     #[must_use]
     pub const fn supported() -> Self {
         Self {
@@ -129,7 +87,6 @@ impl ProtocolRange {
         }
     }
 
-    /// Returns the highest version both ranges support.
     #[must_use]
     pub fn negotiate(self, other: Self) -> Option<u32> {
         let low = self.min.max(other.min);
@@ -138,25 +95,18 @@ impl ProtocolRange {
     }
 }
 
-/// The client's opening frame.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Hello {
     /// Always [`SCHEMA`].
     pub schema: String,
-    /// Versions the client can speak.
     pub protocol: ProtocolRange,
-    /// Session actor: `cli:<name>` or `agent:<name>`; `cli:unknown` when absent. `app` is
-    /// refused: only the in-process Kitling app acts as the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
-    /// Absolute root of the Library the session addresses; the host's current Library when
-    /// absent. A host that does not serve this Library answers `app_unavailable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
 }
 
 impl Hello {
-    /// A hello for this crate's versions on behalf of `actor`.
     #[must_use]
     pub fn new(actor: Option<String>) -> Self {
         Self {
@@ -168,21 +118,12 @@ impl Hello {
     }
 }
 
-/// The server's reply data to an accepted [`Hello`].
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Welcome {
-    /// The negotiated version.
     pub protocol: u32,
-    /// The session actor in wire form.
     pub actor: String,
 }
 
-/// Accepts or rejects a hello, returning the negotiated welcome and the session actor.
-///
-/// # Errors
-///
-/// Returns a `usage` error for a foreign schema, disjoint version ranges, or an invalid or `app`
-/// actor.
 pub fn accept_hello(
     hello: &Hello,
 ) -> Result<(Welcome, engine::operation::Actor), crate::response::ErrorBody> {

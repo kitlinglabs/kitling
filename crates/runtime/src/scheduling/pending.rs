@@ -29,10 +29,7 @@ use engine::{
 };
 
 const MAX_PENDING_QUERY_READS: usize = 64;
-/// Callers one waiting read answers at most: windows asking for the same read, and a caller
-/// asking again before it answers. One more is refused, as a full queue refuses a new read.
 const MAX_CALLERS_PER_READ: usize = 16;
-/// Primary turns one write lane serves in a row while secondary work waits.
 pub(super) const MAX_CONSECUTIVE_PRIMARY_TURNS: usize = 4;
 
 /// Bounded fairness between a primary queue and a secondary queue that share one lane.
@@ -67,8 +64,6 @@ impl FairTurns {
     }
 }
 
-/// Coalesced reconcile, adoption, and activity requests; each merges into at most one pending
-/// request.
 #[derive(Debug, Default)]
 pub(super) struct MaintenanceSlots {
     reconcile: Option<ReconcileRequest>,
@@ -77,7 +72,6 @@ pub(super) struct MaintenanceSlots {
 }
 
 impl MaintenanceSlots {
-    /// Merges refresh and source scope into the pending reconcile, creating it if absent.
     pub(super) fn merge_reconcile(&mut self, refresh: bool, sources: Option<SourceRefreshRequest>) {
         if let Some(existing) = self.reconcile.as_mut() {
             existing.refresh |= refresh;
@@ -95,7 +89,6 @@ impl MaintenanceSlots {
         }
     }
 
-    /// Merges a plugin observation into the pending reconcile, creating it if absent.
     pub(super) fn merge_plugins(&mut self) {
         if let Some(existing) = self.reconcile.as_mut() {
             existing.plugins = true;
@@ -109,7 +102,6 @@ impl MaintenanceSlots {
         }
     }
 
-    /// Merges an activity scan into the pending one, keeping the widest requested scope.
     pub(super) fn merge_activity(&mut self, request: ActivityScanRequest) {
         if let Some(current) = &mut self.activity {
             current.merge(request);
@@ -118,7 +110,6 @@ impl MaintenanceSlots {
         }
     }
 
-    /// Asks for a plugin adoption run; one already waiting covers it.
     pub(super) const fn merge_adoption(&mut self) {
         self.adopt_plugins = true;
     }
@@ -133,13 +124,10 @@ impl MaintenanceSlots {
         self.reconcile.is_none() && !self.adopt_plugins && self.activity.is_none()
     }
 
-    /// Whether an activity scan is waiting to run.
     pub(super) const fn has_activity(&self) -> bool {
         self.activity.is_some()
     }
 
-    /// Takes the reconcile, then the adoption run (so it follows the plugin observation it was
-    /// asked after), then the activity scan.
     pub(super) fn take(&mut self) -> Option<BackgroundLibraryMaintenance> {
         self.reconcile
             .take()
@@ -156,8 +144,6 @@ impl MaintenanceSlots {
     }
 }
 
-/// Keyed requests served in first-admission order, one waiting per key: a request for a key
-/// already waiting merges into the waiting one.
 struct KeyedQueue<K, V> {
     requests: HashMap<K, V>,
     order: VecDeque<K>,
@@ -173,8 +159,6 @@ impl<K, V> Default for KeyedQueue<K, V> {
 }
 
 impl<K: Hash + Eq + Clone, V> KeyedQueue<K, V> {
-    /// Admits `request` for `key`. A request already waiting for `key` takes it in through
-    /// `merge`, which says whether it was admitted; a new key is refused once `bound` keys wait.
     fn admit(
         &mut self,
         key: K,
@@ -208,14 +192,11 @@ impl<K: Hash + Eq + Clone, V> KeyedQueue<K, V> {
 }
 
 impl<K: Hash + Eq + Clone> KeyedQueue<K, ()> {
-    /// The oldest pending identity of a queue whose key is the whole request.
     fn pop_key(&mut self) -> Option<K> {
         self.pop_entry().map(|(key, ())| key)
     }
 }
 
-/// `newer` asks for the read `waiting` makes: that read answers its caller too, unless it
-/// already answers [`MAX_CALLERS_PER_READ`].
 fn join_read<R: JoinedRead>(waiting: &mut R, newer: R) -> bool {
     if waiting.callers() >= MAX_CALLERS_PER_READ {
         return false;
@@ -224,8 +205,6 @@ fn join_read<R: JoinedRead>(waiting: &mut R, newer: R) -> bool {
     true
 }
 
-/// A newer write of the same draft, which one editor owns, replaces the waiting one; its caller
-/// hears that it was superseded.
 fn replace_draft_write(
     waiting: &mut ResourceDraftWriteRequest,
     newer: ResourceDraftWriteRequest,
@@ -234,8 +213,6 @@ fn replace_draft_write(
     true
 }
 
-/// What a revision read returns: the same Resource, page size and listing of unpublished
-/// attempts make the same read.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct RevisionReadKey {
     resource_id: ResourceId,
@@ -243,7 +220,6 @@ struct RevisionReadKey {
     include_unpublished: bool,
 }
 
-/// Every class of queued work for one Library, bounded per class.
 pub(super) struct PendingLibraryWork<M> {
     maintenance: MaintenanceSlots,
     pages: KeyedQueue<ResourcePageRequest, ()>,
@@ -252,12 +228,9 @@ pub(super) struct PendingLibraryWork<M> {
     revision_file_reads: KeyedQueue<(ResourceId, RevisionId), RevisionFilesRequest>,
     draft_reads: KeyedQueue<ResourceId, ResourceDraftReadRequest>,
     draft_writes: KeyedQueue<(ResourceId, DraftId), ResourceDraftWriteRequest>,
-    /// Delete sheets' plans, one read per member list.
     deletion_plans: KeyedQueue<Vec<(ResourceId, Precondition)>, ResourceDeletionPlansRequest>,
-    /// Several Resources' heads at once (Remove's members), one read per list.
     heads: KeyedQueue<Vec<ResourceId>, ResourceHeadsRequest>,
     mutations: VecDeque<M>,
-    /// User mutations are primary; local draft writes are secondary.
     write_turns: FairTurns,
     interactive_cursor: usize,
     max_pending_mutations: usize,
@@ -266,8 +239,6 @@ pub(super) struct PendingLibraryWork<M> {
 }
 
 impl<M> PendingLibraryWork<M> {
-    /// Creates empty state with independent bounds for committed mutations, draft-write identities
-    /// and the identities of each keyed read queue.
     pub(super) fn with_limits(
         max_pending_mutations: usize,
         max_pending_drafts: usize,
@@ -292,13 +263,11 @@ impl<M> PendingLibraryWork<M> {
         }
     }
 
-    /// Coalesces refresh requests while retaining both requested lanes.
     pub(super) fn enqueue_reconcile(&mut self, refresh: bool, sources: bool) {
         self.maintenance
             .merge_reconcile(refresh, sources.then(SourceRefreshRequest::full_scan));
     }
 
-    /// Coalesces a source observation while retaining exact dirty-root locality.
     pub(super) fn enqueue_reconcile_with_sources(
         &mut self,
         refresh: bool,
@@ -308,36 +277,28 @@ impl<M> PendingLibraryWork<M> {
             .merge_reconcile(refresh, Some(source_request));
     }
 
-    /// Coalesces a plugin observation into the pending reconcile.
     pub(super) fn enqueue_plugin_observation(&mut self) {
         self.maintenance.merge_plugins();
     }
 
-    /// Coalesces a plugin adoption run.
     pub(super) const fn enqueue_plugin_adoption(&mut self) {
         self.maintenance.merge_adoption();
     }
 
-    /// Coalesces activity scans while retaining the safest requested scope.
     pub(super) fn enqueue_activity(&mut self, request: ActivityScanRequest) {
         self.maintenance.merge_activity(request);
     }
 
-    /// Coalesces only an identical page request; independent query keys remain schedulable.
-    /// Pages reach every window through the query store, so one read serves them all.
     pub(super) fn enqueue_page(&mut self, request: ResourcePageRequest) -> bool {
         self.pages
             .admit(request, (), MAX_PENDING_QUERY_READS, |(), ()| true)
     }
 
-    /// Coalesces only an identical detail identity; details for independent Resources remain
-    /// schedulable together.
     pub(super) fn enqueue_resource(&mut self, resource_id: ResourceId) -> bool {
         self.resources
             .admit(resource_id, (), MAX_PENDING_QUERY_READS, |(), ()| true)
     }
 
-    /// Joins a waiting read of the same revisions; another page size or listing is its own read.
     pub(super) fn enqueue_resource_revisions(&mut self, request: ResourceRevisionRequest) -> bool {
         let key = RevisionReadKey {
             resource_id: request.resource_id().clone(),
@@ -348,14 +309,12 @@ impl<M> PendingLibraryWork<M> {
             .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
-    /// Joins a waiting read of the same revision's files.
     pub(super) fn enqueue_revision_files(&mut self, request: RevisionFilesRequest) -> bool {
         let key = request.key();
         self.revision_file_reads
             .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
-    /// Joins a waiting read of the same Resource's draft.
     pub(super) fn enqueue_resource_draft_read(
         &mut self,
         request: ResourceDraftReadRequest,
@@ -365,7 +324,6 @@ impl<M> PendingLibraryWork<M> {
             .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
-    /// Replaces a pending persist or clear for the same Resource and draft identity.
     pub(super) fn enqueue_resource_draft_write(
         &mut self,
         request: ResourceDraftWriteRequest,
@@ -376,7 +334,6 @@ impl<M> PendingLibraryWork<M> {
             .admit(key, request, self.max_pending_drafts, replace_draft_write)
     }
 
-    /// Joins a waiting read of the same members' plans; other members are their own read.
     pub(super) fn enqueue_resource_deletion_plans(
         &mut self,
         request: ResourceDeletionPlansRequest,
@@ -386,14 +343,12 @@ impl<M> PendingLibraryWork<M> {
             .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
-    /// Joins a waiting read of the same Resources' heads; other Resources are their own read.
     pub(super) fn enqueue_resource_heads(&mut self, request: ResourceHeadsRequest) -> bool {
         let key = request.resource_ids().to_vec();
         self.heads
             .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
-    /// Appends a mutation until the bounded FIFO is full.
     pub(super) fn enqueue_mutation(&mut self, mutation: M) -> bool {
         if self.mutations.len() >= self.max_pending_mutations {
             return false;
@@ -402,17 +357,14 @@ impl<M> PendingLibraryWork<M> {
         true
     }
 
-    /// Whether a queued reconciliation still requires source observation.
     pub(super) fn has_pending_sources(&self) -> bool {
         self.maintenance.has_pending_sources()
     }
 
-    /// Whether a coalesced activity scan is waiting to run.
     pub(super) const fn has_pending_activity(&self) -> bool {
         self.maintenance.has_activity()
     }
 
-    /// Takes one latency-sensitive read, rotating across read classes so none starves.
     pub(super) fn take_interactive_read(&mut self) -> Option<InteractiveLibraryRead> {
         const INTERACTIVE_CLASSES: usize = 7;
         for _ in 0..INTERACTIVE_CLASSES {
@@ -450,8 +402,6 @@ impl<M> PendingLibraryWork<M> {
         None
     }
 
-    /// Takes one serialized write. User mutations keep FIFO order while local drafts receive
-    /// bounded service.
     pub(super) fn take_serialized_write(&mut self) -> Option<SerializedLibraryWrite<M>> {
         let Self {
             mutations,
@@ -469,7 +419,6 @@ impl<M> PendingLibraryWork<M> {
         )
     }
 
-    /// Takes one coalesced maintenance operation without consuming queued user work.
     pub(super) fn take_background_maintenance(&mut self) -> Option<BackgroundLibraryMaintenance> {
         self.maintenance.take()
     }

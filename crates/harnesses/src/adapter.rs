@@ -6,48 +6,33 @@ use crate::inventory::HarnessEnvironment;
 use crate::runtime::{HarnessRuntimeEvidence, RuntimeProbeLimits, probe_runtime_evidence};
 use crate::spec::spec;
 
-/// Whether a native harness supports a capability.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CapabilitySupport {
-    /// The harness does not support the capability.
     Unsupported,
-    /// The harness supports the capability.
     Supported,
 }
 
-/// Bounded, read-only environment and capability observations for one harness.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HarnessObservation {
-    /// Harness identity represented by the observation.
     pub harness: HarnessId,
-    /// Whether a supported configuration/discovery root is present.
     pub available: bool,
-    /// Static capabilities of the harness.
     pub capabilities: HarnessCapabilities,
 }
 
-/// Capabilities exposed by one native harness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HarnessCapabilities {
-    /// Whether the harness can inspect native sources without writing them.
     pub read_only_discovery: CapabilitySupport,
-    /// Whether the harness supports user-scoped targets.
     pub user_scope: CapabilitySupport,
-    /// Whether the harness supports project-scoped targets.
     pub project_scope: CapabilitySupport,
-    /// Whether apply/remove use the staged, receipt-constrained transaction workflow.
     pub transactional_delivery: CapabilitySupport,
-    /// Whether unknown native files are preserved during a tracked replacement.
     pub preserves_unknown_files: CapabilitySupport,
 }
 
-/// Returns whether a harness can represent a resource kind natively.
 #[must_use]
 pub fn supports_resource_kind(harness: HarnessId, kind: ResourceKind) -> bool {
     spec(harness).supports_kind(kind)
 }
 
-/// Returns a bounded read-only observation without executing a harness binary.
 #[must_use]
 pub fn observe(harness: HarnessId, environment: &HarnessEnvironment) -> HarnessObservation {
     let spec = spec(harness);

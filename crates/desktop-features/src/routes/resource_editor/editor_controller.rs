@@ -21,48 +21,36 @@ use engine::read_models::LibraryStatusReadModel;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Window};
 use gpui_component::WindowExt as _;
 
-/// What the editor asks of the shell, which owns routing and navigation history.
 pub(crate) enum ResourceEditorEvent {
-    /// A create or edit committed and the editor closed: show `resource_id` on the Resources
-    /// route, filtered to `return_scope`, with the Library status the save published.
     Saved {
         resource_id: ResourceId,
         return_scope: KindFilter,
         read_model: std::sync::Arc<LibraryStatusReadModel>,
     },
-    /// An import committed: show `resource_id` on the Resources route, unfiltered, with the
-    /// Library status the import published.
     Imported {
         resource_id: ResourceId,
         read_model: std::sync::Arc<LibraryStatusReadModel>,
     },
-    /// The editor's changes were discarded; `resume` is the navigation the discard prompt held.
-    Discarded { resume: Option<HeldNavigation> },
+    Discarded {
+        resume: Option<HeldNavigation>,
+    },
 }
 
-/// Window-local Resource editor: the editor sheet and create dialog on the Resources route, and
-/// the harness instruction editor on Settings.
 pub(crate) struct ResourceEditorController {
     pub(super) state: Entity<ResourceEditorState>,
-    /// The editor's create flow; the editor opens from Resources and Settings.
     pub(super) creation: ResourceCreation,
     pub(super) library: Entity<LibrarySessionController>,
     pub(super) library_route: Entity<LibraryRoute>,
     pub(super) resource_route: Entity<ResourceRoute>,
     pub(super) settings_route: Entity<SettingsRoute>,
-    /// Read for the route: an instruction page opens its editor only while Settings shows.
     pub(super) shell_state: Entity<ShellState>,
-    /// Where a discard of the open editor stands.
     pub(super) discard: DiscardPhase,
-    /// The open instruction's versions, shown in the instruction editor in place of its text.
     pub(crate) instruction_history: Entity<VersionHistory>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ResourceEditorEvent> for ResourceEditorController {}
 
-/// Where a discard of the open editor stands: idle, asking, or clearing its local draft. One
-/// discard at a time, so the navigation it holds resumes once.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum DiscardPhase {
     #[default]
@@ -72,7 +60,6 @@ pub(crate) enum DiscardPhase {
 }
 
 impl DiscardPhase {
-    /// Starts asking; false while another discard is asked or clearing.
     pub(crate) fn begin(&mut self) -> bool {
         if *self != Self::Idle {
             return false;
@@ -81,12 +68,10 @@ impl DiscardPhase {
         true
     }
 
-    /// The person chose Discard and the local draft is being cleared.
     pub(crate) const fn clearing(&mut self) {
         *self = Self::Clearing;
     }
 
-    /// The discard was kept, refused, failed, or finished.
     pub(crate) const fn end(&mut self) {
         *self = Self::Idle;
     }
@@ -168,7 +153,6 @@ impl ResourceEditorController {
         &mut self.creation
     }
 
-    /// The open editor session's intent; `None` when no editor is open.
     pub(crate) fn intent(&self, cx: &App) -> Option<ResourceAuthoringIntent> {
         self.state.read(cx).intent().cloned()
     }
@@ -177,8 +161,6 @@ impl ResourceEditorController {
         self.state.read(cx).is_dirty(cx)
     }
 
-    /// Marks an editor mutation (a save, import, or draft discard) in flight on the
-    /// window's mutation state, which the progress bar and Settings already observe.
     pub(super) fn begin_mutation(&self, cx: &mut Context<Self>) -> MutationTicket {
         let mutation_state = self.library.read(cx).mutation_state().clone();
         mutation_state.update(cx, MutationState::begin)
@@ -200,8 +182,6 @@ impl ResourceEditorController {
         });
     }
 
-    /// Drops the open editor and its create flow, and closes the create dialog or sheet that
-    /// showed it; the new Library has none of them.
     pub(crate) fn reset_for_library_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let sheet_open = self.intent(cx).is_some()
             && !self.creation.create_dialog_open()

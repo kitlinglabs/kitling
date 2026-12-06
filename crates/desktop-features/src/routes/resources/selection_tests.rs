@@ -41,8 +41,6 @@ fn a_range_runs_from_the_anchor_and_replaces_the_last_range() {
     assert_eq!(selection.cursor(), Some(&id("b")));
 }
 
-/// Shift+↓ from the anchor grows the range one row at a time, Shift+↑ shrinks it back; a plain
-/// arrow moves the keyboard and leaves the selection.
 #[test]
 fn shift_arrows_grow_and_shrink_the_range() {
     let shown = ids(&["a", "b", "c", "d"]);
@@ -64,7 +62,6 @@ fn shift_arrows_grow_and_shrink_the_range() {
     assert_eq!(selected(&fresh), ids(&["b", "c", "d"]));
 }
 
-/// ⌘A selects the rows a filter shows and keeps what is already selected out of sight.
 #[test]
 fn select_all_takes_every_shown_row_and_keeps_hidden_ones() {
     let mut selection = ManySelection::new(ids(&["z"]), Some(id("z")));
@@ -75,8 +72,6 @@ fn select_all_takes_every_shown_row_and_keeps_hidden_ones() {
     assert!(selection.all_selected(&filtered));
 }
 
-/// The anchor is a Resource, not a position: after a filter moves its row, a range still runs
-/// from it; while a filter hides it, Shift starts over at the target.
 #[test]
 fn the_anchor_survives_filtering() {
     let mut selection = ManySelection::new(Vec::new(), None);

@@ -32,15 +32,12 @@ const WHATS_NEW_SEEN_FILE_NAME: &str = "whats-new-seen";
 /// trust grant) waits for the user's yes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AgentWritePolicy {
-    /// Agents may only read.
     Off,
-    /// Agents may change content; adding tools or sources waits for the user.
     #[default]
     On,
 }
 
 impl AgentWritePolicy {
-    /// The persisted and command-line spelling.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -62,14 +59,10 @@ impl AgentWritePolicy {
     }
 }
 
-/// Whether `agent:*` callers may run evals: start the user's own harness CLIs with their logins
-/// and spend tokens (docs/mcp-agent-ux-plan.md, 5.4). Off until the user turns it on.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AgentEvalPolicy {
-    /// Agents may read eval results but not start, draft or stop anything that spends.
     #[default]
     Off,
-    /// Agents may run evals within [`AgentEvalBudget`].
     On,
 }
 
@@ -84,16 +77,12 @@ pub enum AgentTranscriptPolicy {
     On,
 }
 
-/// A spending limit: tokens always, and US dollars when the user set one. Dollars are counted
-/// only where a harness reports what a trial cost.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpendLimit {
     pub tokens: u64,
-    /// In cents; `None` is no dollar limit.
     pub usd_cents: Option<u64>,
 }
 
-/// What agents' eval runs may spend: one run, and all agents together on one local day.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AgentEvalBudget {
     pub per_run: SpendLimit,
@@ -101,7 +90,6 @@ pub struct AgentEvalBudget {
 }
 
 impl AgentEvalBudget {
-    /// The budget until the user sets one: about sixty trials per run, five runs a day.
     pub const DEFAULT: Self = Self {
         per_run: SpendLimit {
             tokens: 2_000_000,
@@ -130,20 +118,17 @@ pub struct AgentEvalSettings {
 }
 
 impl AgentEvalSettings {
-    /// What a damaged file reads as: nothing that spends or sends transcripts is allowed.
     const CLOSED: Self = Self {
         evals: AgentEvalPolicy::Off,
         transcripts: AgentTranscriptPolicy::Off,
         budget: AgentEvalBudget::DEFAULT,
     };
 
-    /// Whether agents may run evals.
     #[must_use]
     pub fn evals_on(self) -> bool {
         self.evals == AgentEvalPolicy::On
     }
 
-    /// Whether agents may read transcripts: only while they may also run evals.
     #[must_use]
     pub fn transcripts_on(self) -> bool {
         self.evals_on() && self.transcripts == AgentTranscriptPolicy::On
@@ -163,7 +148,6 @@ impl AgentEvalSettings {
         )
     }
 
-    /// Reads [`Self::to_file`]'s lines; any other shape is `None`.
     fn parse(value: &str) -> Option<Self> {
         let mut fields = std::collections::BTreeMap::new();
         for line in value.lines().filter(|line| !line.is_empty()) {
@@ -210,8 +194,6 @@ impl AgentEvalSettings {
     }
 }
 
-/// The saved eval settings. A missing file is the default (both off, the default budget); an
-/// unreadable or malformed one fails closed to off.
 #[must_use]
 pub fn load_agent_eval_settings() -> AgentEvalSettings {
     preference_file_path().map_or_else(AgentEvalSettings::default, |path| {
@@ -227,42 +209,31 @@ fn load_agent_eval_settings_from(path: &Path) -> AgentEvalSettings {
     }
 }
 
-/// Persists the eval settings.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
 pub fn save_agent_eval_settings(settings: AgentEvalSettings) -> Result<(), PreferenceError> {
     let path = settings_file(AGENT_EVALS_FILE_NAME)?;
     let written = save_agent_eval_settings_to(&path, settings);
     written_to(path, written)
 }
 
-/// The preference file `name` in the per-user settings folder.
 fn settings_file(name: &str) -> Result<PathBuf, PreferenceError> {
     preference_file_path()
         .map(|path| path.with_file_name(name))
         .ok_or(PreferenceError::NoSettingsFolder)
 }
 
-/// Attaches `path` to a failed preference write.
 fn written_to(path: PathBuf, written: io::Result<()>) -> Result<(), PreferenceError> {
     written.map_err(|source| PreferenceError::Write { path, source })
 }
 
-/// Persists the eval settings at `path` atomically with owner-only permissions.
 fn save_agent_eval_settings_to(path: &Path, settings: AgentEvalSettings) -> io::Result<()> {
     write_private_file(path, settings.to_file().as_bytes())
 }
 
-/// The per-user Kitling support directory that holds preferences and the runtime socket.
 #[must_use]
 pub fn support_directory() -> Option<PathBuf> {
     preference_file_path().and_then(|path| path.parent().map(Path::to_path_buf))
 }
 
-/// The saved agent write policy. A missing file is the default (on); an unreadable or
-/// malformed one fails closed to `off`.
 #[must_use]
 pub fn load_agent_write_policy() -> AgentWritePolicy {
     preference_file_path().map_or_else(AgentWritePolicy::default, |path| {
@@ -282,12 +253,6 @@ pub fn load_agent_write_policy_in(home: &Path) -> AgentWritePolicy {
     )
 }
 
-/// Persists the agent write policy in the support directory under `home`
-/// ([`load_agent_write_policy_in`]).
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::Write`].
 pub fn save_agent_write_policy_in(
     home: &Path,
     policy: AgentWritePolicy,
@@ -297,8 +262,6 @@ pub fn save_agent_write_policy_in(
     written_to(path, written)
 }
 
-/// Reads the agent write policy at `path`. A missing file is the default (on); an unreadable or
-/// malformed one fails closed to `off`.
 #[must_use]
 fn load_agent_write_policy_from(path: &Path) -> AgentWritePolicy {
     match fs::read_to_string(path) {
@@ -308,22 +271,12 @@ fn load_agent_write_policy_from(path: &Path) -> AgentWritePolicy {
     }
 }
 
-/// Persists the agent write policy.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
 pub fn save_agent_write_policy(policy: AgentWritePolicy) -> Result<(), PreferenceError> {
     let path = settings_file(AGENT_WRITES_FILE_NAME)?;
     let written = save_agent_write_policy_to(&path, policy);
     written_to(path, written)
 }
 
-/// Persists the agent write policy at `path` atomically with owner-only permissions.
-///
-/// # Errors
-///
-/// Returns an error when a path component is a symlink or the write fails.
 fn save_agent_write_policy_to(path: &Path, policy: AgentWritePolicy) -> io::Result<()> {
     write_private_file(path, policy.as_str().as_bytes())
 }
@@ -347,18 +300,12 @@ fn load_daily_update_checks_from(path: &Path) -> bool {
     }
 }
 
-/// Persists Update automatically (stored under its first name, "Check daily for updates").
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
 pub fn save_daily_update_checks(enabled: bool) -> Result<(), PreferenceError> {
     let path = settings_file(DAILY_UPDATE_CHECKS_FILE_NAME)?;
     let written = write_private_file(&path, if enabled { b"on" } else { b"off" });
     written_to(path, written)
 }
 
-/// The main window's last position and size, in points, in the screen's global coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowFrame {
     pub x: f32,
@@ -368,11 +315,8 @@ pub struct WindowFrame {
 }
 
 impl WindowFrame {
-    /// The largest side a saved frame may have; anything bigger is damage, not a window.
     const MAX_SIDE: f32 = 100_000.0;
 
-    /// Reads `x y width height`; anything else, a non-finite value, or a size that is not
-    /// positive or absurdly large reads as `None`.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         let mut numbers = value.split_whitespace().map(str::parse::<f32>);
@@ -391,14 +335,12 @@ impl WindowFrame {
         (fits(frame.width) && fits(frame.height) && near(frame.x) && near(frame.y)).then_some(frame)
     }
 
-    /// The stored spelling [`Self::parse`] reads.
     #[must_use]
     pub fn to_stored(self) -> String {
         format!("{} {} {} {}", self.x, self.y, self.width, self.height)
     }
 }
 
-/// The main window's last frame; `None` when none was saved or the file is damaged.
 #[must_use]
 pub fn load_window_frame() -> Option<WindowFrame> {
     load_window_frame_from(&preference_file_path()?.with_file_name(WINDOW_FRAME_FILE_NAME))
@@ -408,11 +350,6 @@ fn load_window_frame_from(path: &Path) -> Option<WindowFrame> {
     WindowFrame::parse(&fs::read_to_string(path).ok()?)
 }
 
-/// Persists the main window's frame.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
 pub fn save_window_frame(frame: WindowFrame) -> Result<(), PreferenceError> {
     let path = settings_file(WINDOW_FRAME_FILE_NAME)?;
     let written = write_private_file(&path, frame.to_stored().as_bytes());
@@ -431,11 +368,6 @@ fn load_whats_new_seen_from(path: &Path) -> Option<String> {
     (!version.is_empty()).then_some(version)
 }
 
-/// Records `version` as the one whose What's new was seen.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
 pub fn save_whats_new_seen(version: &str) -> Result<(), PreferenceError> {
     let path = settings_file(WHATS_NEW_SEEN_FILE_NAME)?;
     let written = write_private_file(&path, version.as_bytes());
@@ -457,11 +389,6 @@ fn load_plugin_name_from(path: &Path) -> Option<String> {
     engine::plugin_name::valid_plugin_name(&name).then_some(name)
 }
 
-/// Persists the plugin name; `None` returns to the default by removing the file.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
 pub fn save_plugin_name(name: Option<&str>) -> Result<(), PreferenceError> {
     let path = settings_file(PLUGIN_NAME_FILE_NAME)?;
     let written = name.map_or_else(
@@ -487,7 +414,6 @@ pub fn load_dismissed_project_suggestions() -> Vec<PathBuf> {
     })
 }
 
-/// One absolute path per line; any other line is skipped.
 fn load_dismissed_project_suggestions_from(path: &Path) -> Vec<PathBuf> {
     fs::read_to_string(path).map_or_default(|text| {
         text.lines()
@@ -497,11 +423,6 @@ fn load_dismissed_project_suggestions_from(path: &Path) -> Vec<PathBuf> {
     })
 }
 
-/// Persists the folders not to suggest as Projects again.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
 pub fn save_dismissed_project_suggestions(paths: &[PathBuf]) -> Result<(), PreferenceError> {
     let path = settings_file(DISMISSED_SUGGESTIONS_FILE_NAME)?;
     let written = save_dismissed_project_suggestions_to(&path, paths);
@@ -517,21 +438,10 @@ fn save_dismissed_project_suggestions_to(path: &Path, paths: &[PathBuf]) -> io::
     write_private_file(path, lines.join("\n").as_bytes())
 }
 
-/// Checks `name` for Kitling's plugin in every harness of this process that has one: a plain
-/// lowercase name whose folder is absent or already Kitling's plugin.
-///
-/// # Errors
-///
-/// Returns the first problem found.
 pub fn check_plugin_name(name: &str) -> Result<(), engine::plugin_name::PluginNameProblem> {
     harnesses::kitling_plugin::check_plugin_name(&process_harness_environment(), name)
 }
 
-/// The Harness environment of this process, with the plugin name the user chose.
-///
-/// # Panics
-///
-/// Panics in unit tests, like [`harnesses::inventory::HarnessEnvironment::from_current_process`].
 #[must_use]
 pub fn process_harness_environment() -> harnesses::inventory::HarnessEnvironment {
     harnesses::inventory::HarnessEnvironment::from_current_process()
@@ -578,11 +488,7 @@ pub struct SetupPreferences {
     pub automatic_source_checks: bool,
     pub launch_at_login: bool,
     pub harness_configuration_confirmed: bool,
-    /// Bit `i` is `HarnessId::BUILT_IN[i]`; files written before the skills-only harnesses
-    /// held at most six bits, which still read the same.
     pub enabled_harnesses_mask: u16,
-    /// Bring the plugins harnesses have installed into the Library on their own (Option 1
-    /// auto-adoption). On unless the user turns it off.
     pub adopt_harness_plugins: bool,
     dismissed_announcement_id: u32,
 }
@@ -657,7 +563,6 @@ impl SetupPreferences {
         self.launch_at_login = enabled;
     }
 
-    /// The Harness enablement these preferences describe.
     #[must_use]
     pub fn harness_configuration(self) -> HarnessConfiguration {
         HarnessConfiguration::new(
@@ -672,20 +577,16 @@ impl SetupPreferences {
     }
 }
 
-/// Why a preference could not be loaded or saved.
 #[derive(Debug, thiserror::Error)]
 pub enum PreferenceError {
-    /// A preference file exists but could not be read or parsed.
     #[error("the saved Kitling preferences at {} are unreadable: {source}", .path.display())]
     Unreadable {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    /// The platform has no per-user settings folder to save into.
     #[error("Kitling couldn't find a local settings folder")]
     NoSettingsFolder,
-    /// Writing a preference file failed.
     #[error("couldn't write the Kitling preference {}: {source}", .path.display())]
     Write {
         path: PathBuf,
@@ -699,11 +600,6 @@ pub enum PreferenceError {
 /// A saved preference is authoritative: an unconfirmed preference enables detected Harnesses and
 /// a confirmed one enables exactly its mask. Only when no preference was ever saved does the
 /// runtime fall back to the unconfirmed default. It never widens to every Harness.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::Unreadable`] when a preference file exists but is malformed, so a
-/// host cannot silently deliver into Harnesses the user disabled.
 pub fn load_harness_configuration() -> Result<HarnessConfiguration, PreferenceError> {
     preference_file_path().map_or_else(
         || Ok(HarnessConfiguration::default()),
@@ -711,11 +607,6 @@ pub fn load_harness_configuration() -> Result<HarnessConfiguration, PreferenceEr
     )
 }
 
-/// Reads the Harness enablement stored at `path`; see [`load_harness_configuration`].
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::Unreadable`] when the file exists but is malformed.
 pub fn load_harness_configuration_from(
     path: &Path,
 ) -> Result<HarnessConfiguration, PreferenceError> {
@@ -731,16 +622,10 @@ pub fn load_harness_configuration_from(
     }
 }
 
-/// The settings harness plugin adoption honours.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AdoptionSettings {
-    /// Kitling brings the plugins harnesses have installed into the Library on its own.
     pub adopt: bool,
-    /// Harness checks (`automatic_source_checks`): Kitling works on its own, so a plugin whose
-    /// harness records no commit is brought in by an update check from its marketplace.
     pub automatic_checks: bool,
-    /// Update automatically: an update a harness installed applies to the plugin's
-    /// Resources, as an update a check finds does.
     pub update_automatically: bool,
 }
 
@@ -785,10 +670,6 @@ fn adoption_settings_from(path: &Path) -> AdoptionSettings {
 }
 
 /// Refuses to follow a symlink at `path`.
-///
-/// # Errors
-///
-/// Returns an error when `path` is a symlink or cannot be inspected.
 pub fn reject_symlink(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => Err(io::Error::new(
@@ -802,10 +683,6 @@ pub fn reject_symlink(path: &Path) -> io::Result<()> {
 }
 
 /// Refuses to follow a symlink in `path` or any ancestor up to `stop_at`.
-///
-/// # Errors
-///
-/// Returns an error when an ancestor is a symlink or not a directory.
 pub fn reject_symlink_ancestors(path: &Path, stop_at: &Path) -> io::Result<()> {
     let mut current = Some(path);
     while let Some(candidate) = current {
@@ -854,19 +731,12 @@ pub fn load() -> (SetupPreferences, Option<String>) {
     }
 }
 
-/// Saves every setup preference atomically.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
 pub fn save(preferences: SetupPreferences) -> Result<(), PreferenceError> {
     let path = preference_file_path().ok_or(PreferenceError::NoSettingsFolder)?;
     let written = save_to(&path, preferences);
     written_to(path, written)
 }
 
-/// The Library on this Mac: the one every window and the command line open unless a path is
-/// passed explicitly. Kitling creates it on first use, so nobody chooses a folder.
 #[must_use]
 pub fn library_on_this_mac() -> Option<PathBuf> {
     default_library()
@@ -922,16 +792,12 @@ fn is_synced_folder_in(path: &Path, home: &Path) -> bool {
     .any(|synced| path.starts_with(synced))
 }
 
-/// Atomically replaces `path` with `contents` plus a trailing newline, owner-only on Unix.
 fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut line = contents.to_vec();
     line.push(b'\n');
     write_atomically(path, &line)
 }
 
-/// Atomically and durably replaces `path` with `contents`, owner-only
-/// ([`crate::private_fs::replace_file`]). Symlinks at `path` or among its immediate ancestors
-/// are refused.
 fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(
@@ -1082,12 +948,6 @@ fn save_to(path: &Path, preferences: SetupPreferences) -> io::Result<()> {
     )
 }
 
-/// The preference file in the per-user support directory.
-///
-/// # Panics
-///
-/// Panics in this crate's unit tests, which must pass temporary paths to the `*_to`/`*_from`
-/// variants so they never touch the real user's settings.
 fn preference_file_path() -> Option<PathBuf> {
     refuse_in_unit_tests();
     platform_preference_file_path()
@@ -1116,8 +976,6 @@ fn platform_preference_file_path() -> Option<PathBuf> {
         .map(|directory| directory.join("kitling").join(PREFERENCE_FILE_NAME))
 }
 
-/// The preference file in the support directory under `home`, as
-/// [`platform_preference_file_path`] resolves it when `home` is the process `HOME`.
 #[cfg(target_os = "macos")]
 pub(crate) fn preference_file_path_in(home: &Path) -> PathBuf {
     home.join("Library")
@@ -1158,8 +1016,6 @@ mod tests {
         Ok(())
     }
 
-    /// Dismissed suggestions survive a restart; a missing file and a stray relative line read
-    /// as nothing dismissed, and saving none leaves none.
     #[test]
     fn dismissed_project_suggestions_round_trip() -> io::Result<()> {
         let temporary = tempdir()?;
@@ -1253,8 +1109,6 @@ mod tests {
         Ok(())
     }
 
-    /// A version 8 file keeps its settings when the retired sidebar pins and Library prompt flag
-    /// are read past, and is written back as version 11 without them.
     #[test]
     fn version_eight_preferences_drop_retired_fields() -> io::Result<()> {
         let temporary = tempdir()?;
@@ -1320,7 +1174,6 @@ mod tests {
         Ok(())
     }
 
-    /// The policy saved under a home of its own reads back there and nowhere else.
     #[cfg(target_os = "macos")]
     #[test]
     fn agent_write_policy_in_a_home_stays_in_its_support_folder()
@@ -1409,7 +1262,6 @@ mod tests {
         Ok(())
     }
 
-    /// Transcripts are readable only while evals are on too.
     #[test]
     fn transcripts_count_only_while_evals_are_on() {
         for (evals, transcripts, readable) in [
@@ -1427,8 +1279,6 @@ mod tests {
         }
     }
 
-    /// Files saved by the three-way setting read as the two-way one: `off` stays read-only, and
-    /// both `propose_only` and `allow` let agents change content.
     #[test]
     fn earlier_saved_agent_write_policies_read_as_on_or_off() -> io::Result<()> {
         let temporary = tempdir()?;
@@ -1484,7 +1334,6 @@ mod tests {
         Ok(())
     }
 
-    /// Setup preferences are replaced atomically with owner-only permissions, like the others.
     #[test]
     fn setup_preferences_are_saved_privately_and_atomically() -> io::Result<()> {
         let temporary = tempdir()?;
@@ -1545,8 +1394,6 @@ mod tests {
         Ok(())
     }
 
-    /// Nothing recorded (a first install) and an empty file read as `None`; a recorded version
-    /// reads back trimmed.
     #[test]
     fn the_whats_new_version_seen_reads_back() -> io::Result<()> {
         let temporary = tempdir()?;
@@ -1605,7 +1452,6 @@ mod tests {
         assert_eq!(default_library_for(None, None), None);
     }
 
-    /// A Library in a folder a sync service mirrors is refused; the app data folder is not one.
     #[test]
     fn synced_folders_are_told_apart_from_the_app_data_folder() {
         let home = Path::new("/Users/someone");

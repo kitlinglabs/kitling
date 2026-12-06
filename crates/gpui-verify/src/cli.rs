@@ -4,7 +4,6 @@ use crate::scenario::{Appearance, WidthClass};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-/// Why the command line could not be parsed. Every one exits with the usage code.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UsageError {
     #[error("{0} requires a value")]
@@ -27,32 +26,24 @@ pub enum UsageError {
     AdhocWithScenario,
 }
 
-/// What the runner was asked to do.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Command {
-    /// Print each selected scenario's id and exit; touches no window and no sandbox.
     List(Selection),
-    /// Run the selection in the sandbox.
     Run(RunOptions),
 }
 
-/// Which scenarios run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Selection {
-    /// Registry scenarios matching any glob; all of them when there are none.
     Registry(Vec<String>),
-    /// One scenario read from a JSON file.
     AdHoc(PathBuf),
 }
 
-/// Whether frames are captured to PNG.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Shots {
     Capture,
     Skip,
 }
 
-/// The sandbox paths as given; the sandbox guard resolves and checks them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SandboxPaths {
     pub sandbox: PathBuf,
@@ -60,7 +51,6 @@ pub struct SandboxPaths {
     pub out: PathBuf,
 }
 
-/// A full run's options.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunOptions {
     pub paths: SandboxPaths,
@@ -80,11 +70,6 @@ const WIDTHS: &str = "--widths";
 const NO_SHOTS: &str = "--no-shots";
 const LIST: &str = "--list";
 
-/// Parses the arguments after `verify`. Values are given as `--flag value` or `--flag=value`.
-///
-/// # Errors
-///
-/// Returns [`UsageError`] for an unknown, repeated, or incomplete argument.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageError> {
     let mut sandbox = None;
     let mut data_dir = None;
@@ -179,7 +164,6 @@ fn set_once<T>(slot: &mut Option<T>, flag: &'static str, value: T) -> Result<(),
     Ok(())
 }
 
-/// Parses a comma-separated list, keeping the first occurrence of each value.
 fn parse_list<T: PartialEq>(
     value: &str,
     flag: &'static str,

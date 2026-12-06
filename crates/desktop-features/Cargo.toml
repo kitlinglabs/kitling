@@ -37,7 +37,7 @@ gpui.workspace = true
 gpui-base.workspace = true
 gpui-component.workspace = true
 gpui-fps = { workspace = true, optional = true }
-gpui-updater = { package = "gpui-updater-pre", version = "0.1.0" }
+gpui-updater.workspace = true
 gpui-verify = { workspace = true, optional = true }
 indexmap.workspace = true
 protocol.workspace = true
@@ -69,7 +69,6 @@ gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 gpui-component = { workspace = true, features = ["test-support"] }
 gpui-verify = { workspace = true, features = ["test-support"] }
 library-backend.workspace = true
-notify = "8"
 storage = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"] }

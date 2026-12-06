@@ -398,8 +398,6 @@ fn detail_read_hydrates_only_the_requested_resource() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// A change to the Library's tags is one ledger operation; each Resource it changes gets one
-/// new version, and one it leaves as it was gets none. Removing a tag deletes no Resource.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn a_tag_change_is_one_operation_with_a_version_for_each_resource_it_changes()

@@ -28,7 +28,6 @@ fn state(changes: &PendingChanges, change: ResourceMutationId) -> Option<ChangeS
     changes.get(change).map(PendingChange::state)
 }
 
-/// Every move the state machine draws, each from the state it starts at.
 #[test]
 fn every_drawn_move_is_allowed() {
     let mut changes = PendingChanges::new(8);
@@ -119,8 +118,6 @@ fn a_move_not_drawn_is_an_error() {
     assert_eq!(changes.submitted(change), Err(PendingChangeError::Unknown));
 }
 
-/// The Library closing in the window ends a change at every state it can be in: none is left
-/// hanging, and nothing stays busy.
 #[test]
 fn a_library_switch_abandons_a_change_at_every_state() {
     let mut changes = PendingChanges::new(8);
@@ -149,8 +146,6 @@ fn a_library_switch_abandons_a_change_at_every_state() {
     assert_eq!(changes.failed(requested), Err(PendingChangeError::Unknown));
 }
 
-/// One action's Resources are admitted as one change, all or nothing: a set that overlaps a
-/// change in flight is refused whole and makes none of the others busy.
 #[test]
 fn a_set_of_resources_is_admitted_all_or_nothing() {
     let mut changes = PendingChanges::new(4);
@@ -184,9 +179,6 @@ fn a_set_of_resources_is_admitted_all_or_nothing() {
     assert!(changes.busy.is_empty());
 }
 
-/// A save queued behind a save of the same Resource is submitted once the first commits: it
-/// takes the Resource over, and the first ends. A write still being written, or another kind of
-/// change, still holds the Resource.
 #[test]
 fn a_write_follows_a_committed_write_of_the_same_resource() {
     let mut changes = PendingChanges::new(4);
@@ -246,8 +238,6 @@ fn change_identities_are_never_reused() {
     assert_eq!(second.submitted(a), Err(PendingChangeError::Unknown));
 }
 
-/// The overlay: shown on everything until the change settles, committed or not; once settled,
-/// a deletion still shows everywhere, and any other result only on data read before its commit.
 #[test]
 fn the_overlay_shows_each_change_until_its_reads_caught_up() {
     let mut changes = PendingChanges::new(4);
@@ -307,7 +297,6 @@ fn a_settled_deletion_shows_everywhere() {
     assert!(!snapshot.is_busy(&id("a")));
 }
 
-/// A run that stopped part-way keeps what went and shows the rest as they are at once.
 #[test]
 fn a_partly_applied_change_releases_what_did_not_go() {
     let mut changes = PendingChanges::new(4);

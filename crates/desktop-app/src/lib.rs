@@ -40,11 +40,6 @@ pub mod updater;
 pub mod verify_faults;
 pub mod workspace_selection;
 
-/// Parses a test literal into a validated identifier, panicking on an invalid fixture.
-///
-/// # Panics
-///
-/// Panics when `value` is not a valid identifier.
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_id<T>(value: impl Into<String>) -> T
 where

@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Forwards rendering, input, and display queries to `inner`; does nothing else.
 pub struct SandboxedPlatform {
     inner: Rc<dyn Platform>,
 }
@@ -30,12 +29,10 @@ impl SandboxedPlatform {
     }
 }
 
-/// Logs an effect the sandbox did not perform.
 fn refused(effect: &str) {
     tracing::info!("verify sandbox: not {effect}");
 }
 
-/// A prompt the person dismissed: the sandbox shows no system panel.
 fn dismissed<T>() -> futures::channel::oneshot::Receiver<anyhow::Result<Option<T>>> {
     let (sender, receiver) = futures::channel::oneshot::channel();
     let _ = sender.send(Ok(None));
@@ -255,7 +252,6 @@ impl Platform for SandboxedPlatform {
 mod tests {
     use super::*;
 
-    /// A platform that fails the test when anything reaches it.
     struct Untouchable;
 
     macro_rules! untouched {

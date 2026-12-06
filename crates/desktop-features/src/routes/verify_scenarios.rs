@@ -12,7 +12,6 @@ use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault};
 use gpui_verify::query::{Query, RoleName};
 use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
-/// The Prompts and Contexts routes' scenarios.
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let mut scenarios = content()?;
     for route in [StateRoute::PROMPTS, StateRoute::CONTEXTS] {
@@ -75,15 +74,10 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(scenarios)
 }
 
-/// What the state scenarios of one route look for.
 struct StateRoute {
     route: ScenarioRoute,
-    /// The list's page read.
     page: ContentRead,
-    /// The skeleton's status while the first read runs.
     loading: &'static str,
-    /// The element ids of the first-load error, of the route's empty state, and of the
-    /// status a failed re-read leaves above the rows.
     load_error: &'static str,
     empty_state: &'static str,
     refresh_failed: &'static str,
@@ -107,14 +101,11 @@ impl StateRoute {
         refresh_failed: "contexts-refresh-failed",
     };
 
-    /// Every page read answers `answer`.
     const fn fault(&self, answer: FaultAnswer) -> ReadFault {
         ReadFault::content(self.page, answer)
     }
 }
 
-/// A route's loading, error, and busy states. The fixture
-/// holds no Prompts or Contexts, so once read the route shows its empty state.
 fn states(route: &StateRoute) -> Result<Vec<Scenario>, InvalidScenarioId> {
     let fixture = || Seed::Fixture(LIBRARY_FIXTURE.to_owned());
     let try_again = || Query::role(RoleName::Button).named(TRY_AGAIN);
@@ -183,7 +174,6 @@ fn refresh_failed(
         .expect(Expectation::Never(by_id(route.load_error)))
 }
 
-/// The node with element id `id`.
 fn by_id(id: &str) -> Query {
     Query {
         id: Some(id.to_owned()),
@@ -191,7 +181,6 @@ fn by_id(id: &str) -> Query {
     }
 }
 
-/// The routes' content and editing scenarios.
 #[expect(clippy::too_many_lines, reason = "one flat list of scenarios")]
 fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let fixture = || Seed::Fixture(LIBRARY_FIXTURE.to_owned());
@@ -329,7 +318,6 @@ fn button(name: &str) -> Query {
     Query::role(RoleName::Button).named(name)
 }
 
-/// The empty state's New prompt (the toolbar has one too).
 fn create_first_prompt() -> Query {
     Query {
         id: Some("create-first-prompt".to_owned()),
@@ -337,7 +325,6 @@ fn create_first_prompt() -> Query {
     }
 }
 
-/// The empty state's New context (the toolbar has one too).
 fn create_first_context() -> Query {
     Query {
         id: Some("create-first-context".to_owned()),
@@ -345,7 +332,6 @@ fn create_first_context() -> Query {
     }
 }
 
-/// `scenario`, whose New context dialog is open, with the context named `title` and saved.
 fn save_context(scenario: Scenario, title: &str) -> Scenario {
     scenario
         .act(Act::Type {
@@ -355,7 +341,6 @@ fn save_context(scenario: Scenario, title: &str) -> Scenario {
         .act(Act::Click(button("Save")))
 }
 
-/// `scenario` with a new prompt named and written, not yet saved.
 fn write_prompt(scenario: Scenario) -> Scenario {
     scenario
         .act(Act::Click(create_first_prompt()))

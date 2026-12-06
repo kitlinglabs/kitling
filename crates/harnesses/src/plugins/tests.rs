@@ -36,7 +36,6 @@ impl Fixture {
         self.home.join(".claude").join(relative)
     }
 
-    /// The Claude Code cache folder of `acme-tools@acme` version 1.0.0, holding one skill.
     fn plugin(&self, skill: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
         let folder = self.claude("plugins/cache/acme/acme-tools/1.0.0");
         write(&folder.join("skills/release-notes/SKILL.md"), skill)?;
@@ -62,7 +61,6 @@ impl Fixture {
         ))
     }
 
-    /// A first observation of both harnesses: what it read and the inventory it found.
     fn observe(&self, projects: &[Project]) -> (PluginReadState, PluginInventory) {
         let read = read_plugins(
             &self.environment,
@@ -564,7 +562,6 @@ fn codex_counts_one_cached_version_with_an_explicit_enablement() -> TestResult {
     Ok(())
 }
 
-/// Fixture: `acme-tools@acme` installed for the user and enabled in the user settings.
 fn enabled_user_plugin(fixture: &Fixture) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let folder = fixture.plugin(SKILL)?;
     fixture.install(&folder, "user", None)?;
@@ -850,8 +847,6 @@ fn a_version_control_folder_does_not_void_a_plugin() -> TestResult {
     Ok(())
 }
 
-/// The digest an install of the member at `path` from the plugin `folder` keeps: the folder read
-/// as a snapshot, then the member's files read for install, as a marketplace adoption does.
 fn installed_digest(
     folder: &Path,
     path: &str,
@@ -866,9 +861,6 @@ fn installed_digest(
     Ok(crate::folder_import::read_upstream(kind, name, &files)?.digest)
 }
 
-/// An enabled Claude Code plugin's agents and commands are read beside its skills, each digested
-/// as an install of that member would digest it; nothing but the members and the manifest is
-/// read.
 #[test]
 fn agents_and_commands_are_read_with_the_digest_an_install_keeps() -> TestResult {
     let fixture = Fixture::new()?;
@@ -969,8 +961,6 @@ fn codex_reads_only_the_skills_of_a_plugin() -> TestResult {
     Ok(())
 }
 
-/// Claude Code writes `.in_use/<pid>` into a plugin's folder for each session and
-/// `.orphaned_at` into a stale version: neither changes what an observation compares or reads.
 #[test]
 fn harness_markers_in_a_plugin_folder_change_nothing() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1013,8 +1003,6 @@ fn harness_markers_in_a_plugin_folder_change_nothing() -> TestResult {
     Ok(())
 }
 
-/// What Claude Code records about an install comes along with each member: the commit and
-/// version it installed, and its marketplace's clone only below `plugins/marketplaces`.
 #[test]
 fn claude_code_install_facts_are_read_and_a_clone_is_confined() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1065,8 +1053,6 @@ fn claude_code_install_facts_are_read_and_a_clone_is_confined() -> TestResult {
     Ok(())
 }
 
-/// An installed plugin that loads nowhere is reported apart from the members enabled plugins
-/// provide, so a later pass can tell disabled from uninstalled.
 #[test]
 fn an_installed_plugin_that_loads_nowhere_is_reported_disabled() -> TestResult {
     let fixture = Fixture::new()?;
@@ -1254,9 +1240,6 @@ fn team_plugins_are_read_from_the_committed_settings_only() -> Result<(), Box<dy
     Ok(())
 }
 
-/// Claude Code's installed copy reads as the plugin's files alone: the markers it keeps at the
-/// folder's root (a session's `.in_use/<pid>`, a stale version's `.orphaned_at`) are left out,
-/// so a plugin of one root skill holds only its own files.
 #[test]
 fn an_installed_copy_leaves_out_the_harness_markers() -> TestResult {
     let fixture = Fixture::new()?;

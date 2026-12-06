@@ -20,7 +20,6 @@ fn each_link_round_trips_through_its_url() {
     }
 }
 
-/// The path is kitling.ai/skills' own, so the website links to the app by its start alone.
 #[test]
 fn urls_follow_the_websites_paths() {
     assert_eq!(

@@ -30,11 +30,7 @@ pub enum ResourceAuthoringIntent {
 pub enum AuthoringSaveRequestError {
     Inactive,
     InvalidName,
-    /// A new Resource's name has no ASCII letter or digit, so no identifier can be derived from
-    /// it ([`ResourceSlug::follows_name`]).
     NameWithoutAsciiLetterOrDigit,
-    /// A Skill that loads on its own has an empty description, which is how a harness decides
-    /// when to load it.
     MissingDescription,
     Saving,
     Conflict,
@@ -201,7 +197,6 @@ pub struct AuthoringRecoveryRequest {
 }
 
 impl AuthoringRecoveryRequest {
-    /// Whether `draft` was written against the head this editor opened.
     #[must_use]
     pub fn is_compatible(&self, draft: &domain::draft::ResourceDraft) -> bool {
         super::drafts::draft_is_compatible(
@@ -215,14 +210,12 @@ impl AuthoringRecoveryRequest {
 #[derive(Clone, Debug)]
 struct ActiveAuthoringSession {
     intent: ResourceAuthoringIntent,
-    /// The kind and fields of the saved baseline and the latest local edit.
     save: SaveAdmission<(ResourceKind, ResourceEditSnapshot), AuthoringSaveRequest>,
     draft_generation: u64,
     draft_id: Option<DraftId>,
 }
 
 impl ActiveAuthoringSession {
-    /// Whether `request` submitted exactly the latest local edit.
     fn matches_latest_edit(&self, request: &AuthoringSaveRequest) -> bool {
         let (kind, snapshot) = self.save.current();
         *kind == request.kind
@@ -230,7 +223,6 @@ impl ActiveAuthoringSession {
             && self.draft_generation == request.draft_generation
     }
 
-    /// Admits one more local edit, refusing it once draft generations are exhausted.
     fn advance_draft_generation(&mut self) -> Result<(), &'static str> {
         let draft_generation = DraftGeneration::try_new(self.draft_generation)
             .and_then(DraftGeneration::checked_next)
@@ -250,11 +242,6 @@ pub struct ResourceAuthoringSession {
 }
 
 impl ResourceAuthoringSession {
-    /// Starts authoring a Resource of `kind` for `intent`.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the authoring session could not start.
     pub fn begin(
         &mut self,
         intent: ResourceAuthoringIntent,
@@ -308,7 +295,6 @@ impl ResourceAuthoringSession {
             .and_then(|active| active.draft_id.as_ref())
     }
 
-    /// Returns whether the active authoring session has an admitted save in flight.
     #[must_use]
     pub const fn is_saving(&self) -> bool {
         match self.active.as_ref() {
@@ -330,12 +316,6 @@ impl ResourceAuthoringSession {
         }
     }
 
-    /// Records `snapshot` as the current edit, advancing the draft generation when it changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the edit was refused: no editor is active, or the draft generation
-    /// is exhausted.
     pub fn edit(
         &mut self,
         kind: ResourceKind,
@@ -357,10 +337,6 @@ impl ResourceAuthoringSession {
 
     /// Edits one field straight from its input text, allocating only when the value changed and
     /// leaving the other fields shared.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the edit was refused, as [`Self::edit`] does.
     pub fn edit_field(
         &mut self,
         field: DraftField,
@@ -393,7 +369,6 @@ impl ResourceAuthoringSession {
         })
     }
 
-    /// The kind and fields of the latest local edit.
     #[must_use]
     pub fn current(&self) -> Option<(ResourceKind, &ResourceEditSnapshot)> {
         self.active.as_ref().map(|active| {
@@ -423,7 +398,6 @@ impl ResourceAuthoringSession {
             .is_some_and(|active| active.save.is_dirty())
     }
 
-    /// Whether these input texts differ from the saved baseline, compared without copying them.
     #[must_use]
     pub fn would_be_dirty_inputs<T: PartialEq<str> + ?Sized>(
         &self,
@@ -445,18 +419,6 @@ impl ResourceAuthoringSession {
             self.session_generation == session_generation
                 && active.draft_generation == draft_generation
         })
-    }
-
-    #[must_use]
-    pub fn accepts_resource_session(&self, session_generation: u64, resource_id: &str) -> bool {
-        self.session_generation == session_generation
-            && matches!(
-                self.intent(),
-                Some(ResourceAuthoringIntent::Update {
-                    resource_id: active_resource_id,
-                    ..
-                }) if active_resource_id == resource_id
-            )
     }
 
     #[must_use]
@@ -503,11 +465,6 @@ impl ResourceAuthoringSession {
             })
     }
 
-    /// Starts saving the current edit.
-    ///
-    /// # Errors
-    ///
-    /// Returns why nothing can be saved now.
     pub fn begin_save(
         &mut self,
         create_invocation_policy: InvocationPolicy,

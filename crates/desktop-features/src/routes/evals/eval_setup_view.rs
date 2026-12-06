@@ -1,4 +1,4 @@
-//! Set up evals (E1): the form the Evals page shows until evals are set up. It probes which AI
+//! Set up evals: the form the Evals page shows until evals are set up. It probes which AI
 //! harnesses can run evals and the models each offers (off the foreground), then saves the
 //! person's choice with [`preference_writer::set_eval_setup`]. Each harness's model and effort
 //! are chosen with [`super::model_picker::ModelPicker`]; its words are [`super::eval_setup`]'s.
@@ -41,18 +41,12 @@ use domain::harness::HarnessId;
 use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::EvalSetup;
 
-/// The form's widest extent.
 const SETUP_WIDTH: f32 = 560.;
-/// How far back Usage's models and most used harness are read.
 pub(super) const USAGE_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
-/// What Set up evals tells the Evals page, or Settings › Evals.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EvalSetupEvent {
-    /// Save and continue saved the setup: evals are set up.
     Saved,
-    /// In Settings, a harness, model or drafting model changed: the page saves what the form
-    /// now makes.
     Changed,
 }
 
@@ -60,11 +54,8 @@ pub(crate) struct EvalSetupView {
     request_handle: Option<LibraryRequestHandle>,
     mode: SetupMode,
     pub(super) page: SetupPage,
-    /// The typed model ID per slot whose menu holds Other model ID…, made when it is chosen.
     typed: BTreeMap<ModelSlot, (Entity<InputState>, Subscription)>,
-    /// The person changed the form since it showed: a probe that lands keeps their choices.
     touched: bool,
-    /// Refresh (or Check again) is probing: its button waits.
     refreshing: bool,
     load: Option<Task<()>>,
 }
@@ -72,10 +63,6 @@ pub(crate) struct EvalSetupView {
 impl EventEmitter<EvalSetupEvent> for EvalSetupView {}
 
 impl EvalSetupView {
-    /// The form in `mode`; in Settings it starts from the saved setup. It shows at once from
-    /// the harnesses last probed, or in Settings from the saved setup, and probes again only
-    /// once that answer is stale; only a first probe with nothing to show waits, on a
-    /// placeholder shaped like the form.
     pub(crate) fn new(
         request_handle: Option<LibraryRequestHandle>,
         mode: SetupMode,
@@ -94,8 +81,6 @@ impl EvalSetupView {
         view
     }
 
-    /// Settings › Evals shown again: the form starts over from the saved setup, as it did when
-    /// built, with the Library's request handle as it is now.
     pub(crate) fn reload_saved(
         &mut self,
         request_handle: Option<LibraryRequestHandle>,
@@ -120,21 +105,16 @@ impl EvalSetupView {
         self.load(false, cx);
     }
 
-    /// Check again: looks for the harnesses from scratch.
     pub(super) fn check(&mut self, cx: &mut Context<Self>) {
         self.load(true, cx);
     }
 
-    /// Refresh in the harness group's header: probes the harnesses and their models again,
-    /// keeping the form as it is until the answer lands.
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.refreshing {
             self.load(true, cx);
         }
     }
 
-    /// The page for `harnesses` as probed, with the harness Usage saw used most: in Settings
-    /// as saved, else as the person left the form.
     fn page_of(
         &self,
         harnesses: &[runtime::evals::EvalHarness],
@@ -157,9 +137,6 @@ impl EvalSetupView {
         page
     }
 
-    /// Probes the harnesses and their models (on a thread of their own; the kept answer while
-    /// it is fresh, unless `refresh`) and reads the harness Usage saw used most, then shows
-    /// the form. What shows meanwhile stays.
     fn load(&mut self, refresh: bool, cx: &mut Context<Self>) {
         self.refreshing = refresh;
         let probe = if refresh {
@@ -229,7 +206,6 @@ impl EvalSetupView {
         }
     }
 
-    /// Sets what `slot`'s picker holds; Other model ID… shows a field to type it in, focused.
     pub(crate) fn pick(
         &mut self,
         slot: ModelSlot,
@@ -271,14 +247,12 @@ impl EvalSetupView {
         field
     }
 
-    /// The model ID typed for `slot`.
     fn typed(&self, slot: ModelSlot, cx: &App) -> String {
         self.typed
             .get(&slot)
             .map_or_default(|(field, _)| field.read(cx).value().to_string())
     }
 
-    /// In Settings, an edit shows the form's problems from then on and tells the page.
     fn changed(&mut self, cx: &mut Context<Self>) {
         if self.mode == SetupMode::Settings {
             self.show_problems();
@@ -286,15 +260,12 @@ impl EvalSetupView {
         }
     }
 
-    /// Shows what stops the form making a setup, under where it is fixed.
     pub(crate) const fn show_problems(&mut self) {
         if let Some(form) = self.form_mut() {
             form.attempted = true;
         }
     }
 
-    /// The setup the form makes now: its harnesses, their models and the drafting model;
-    /// `None` while it is checking or has a problem.
     pub(crate) fn chosen(&self, cx: &App) -> Option<EvalSetup> {
         let SetupPage::Form(form) = &self.page else {
             return None;
@@ -302,7 +273,6 @@ impl EvalSetupView {
         form.setup(&|slot| self.typed(slot, cx)).ok()
     }
 
-    /// The harnesses the form lists: those installed that can run evals.
     pub(crate) fn listed(&self) -> Vec<domain::harness::HarnessId> {
         match &self.page {
             SetupPage::Form(form) => form.rows.iter().map(|row| row.harness).collect(),
@@ -310,7 +280,6 @@ impl EvalSetupView {
         }
     }
 
-    /// Save and continue: saves the setup, or shows what stops it under where it is fixed.
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         let SetupPage::Form(form) = &self.page else {
             return;
@@ -493,7 +462,6 @@ impl EvalSetupView {
             .into_any_element()
     }
 
-    /// The field Other model ID… types into, while `pick` holds it.
     fn render_typed(&self, slot: ModelSlot, pick: &ModelPick) -> Option<AnyElement> {
         if *pick != ModelPick::Other {
             return None;
@@ -545,10 +513,10 @@ impl EvalSetupView {
                 .id("eval-setup-no-harness")
                 .test_support()
                 .role(Role::Status)
-                .aria_label(copy::NO_HARNESS)
+                .aria_label(copy::no_harness())
                 .gap_3()
                 .items_start()
-                .child(div().child(copy::NO_HARNESS))
+                .child(div().child(copy::no_harness()))
                 .child(
                     app_button("eval-setup-check-again", ButtonRole::Neutral)
                         .label(copy::CHECK_AGAIN)
@@ -561,7 +529,6 @@ impl EvalSetupView {
     }
 }
 
-/// Drafting and judging's row: who drafts on which model over what it does, and Change.
 fn drafting_row(line: SharedString, change: impl IntoElement, cx: &App) -> AnyElement {
     h_flex()
         .id("eval-setup-drafting")

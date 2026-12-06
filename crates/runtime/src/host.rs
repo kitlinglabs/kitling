@@ -79,38 +79,24 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-/// Who drives the runtime's lanes while a request waits for its answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LaneDriver {
-    /// The calling thread drives every lane until the Library is idle (a command-line host that
-    /// owns the runtime).
     Inline,
     /// Another host (the desktop) drives the lanes; the calling thread blocks on the answer and
     /// must not be a lane thread.
     External,
 }
 
-/// Whether a request only reads, stores a request for the user, changes the Library, spends,
-/// reads an eval transcript, or grants trust.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Access {
     Read,
-    /// Stores something for the user to decide (a proposed source) or records a check; changes
-    /// nothing the user relies on.
     Propose,
     Write,
-    /// Starts the user's harness CLIs with their logins and spends their tokens: running,
-    /// drafting or stopping evals. Agents need "Agents can run evals" (see the module docs).
     Spend,
-    /// Reads an eval trial's transcript, which then goes to the agent's model provider. Agents
-    /// need "Agents can read eval transcripts" as well as "Agents can run evals".
     ReadTranscript,
-    /// Grants trust: only the user, in the app, may (see the module docs).
     Trust,
 }
 
-/// Every agent setting [`admit`] reads: what agents may change, and whether they may run evals
-/// and read their transcripts.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AgentPolicy {
     pub writes: AgentWritePolicy,
@@ -118,7 +104,6 @@ pub struct AgentPolicy {
     pub transcripts: AgentTranscriptPolicy,
 }
 
-/// A write policy alone: evals and transcripts off.
 impl From<AgentWritePolicy> for AgentPolicy {
     fn from(writes: AgentWritePolicy) -> Self {
         Self {
@@ -128,11 +113,9 @@ impl From<AgentWritePolicy> for AgentPolicy {
     }
 }
 
-/// Where the `approval_denied` for an agent eval names the setting to turn on.
 pub const EVALS_OFF: &str = "Agents can't run evals. The user can turn this on in Kitling → \
     Settings → Agents → Agents can run evals.";
 
-/// Where the `approval_denied` for an agent transcript read names the setting to turn on.
 pub const TRANSCRIPTS_OFF: &str = "Agents can't read eval transcripts. The user can turn this \
     on in Kitling → Settings → Agents → Agents can read eval transcripts.";
 
@@ -178,7 +161,6 @@ impl Access {
     }
 }
 
-/// Whether `request` becomes a trust-granting mutation.
 fn grants_trust(request: &Request) -> bool {
     let context = EngineContext {
         generation: engine::ids::Generation::default(),
@@ -199,12 +181,6 @@ fn grants_trust(request: &Request) -> bool {
     )
 }
 
-/// Applies the agent write policy to one request.
-///
-/// # Errors
-///
-/// Returns `approval_denied` when agent writes are off, and `approval_required` when an agent
-/// asks for a trust grant.
 pub fn authorize(
     request: &Request,
     actor: &Actor,
@@ -219,11 +195,6 @@ pub fn authorize(
 /// restricted: reads always run; changes need agent writes on; spending needs "Agents can run
 /// evals"; a transcript needs that and "Agents can read eval transcripts"; trust grants only the
 /// user makes.
-///
-/// # Errors
-///
-/// Returns `approval_denied` naming the setting that is off, and `approval_required` for any
-/// trust grant.
 pub fn admit(
     access: Access,
     actor: &Actor,
@@ -257,9 +228,6 @@ pub fn admit(
     }
 }
 
-/// The `waiting_for_you` entry for a skill an agent created, which the model will not use on
-/// its own: a new Resource does not allow model invocation until the user turns it on in
-/// Kitling. `None` for anything else.
 fn model_invocation_waiting(written: &ResourceDetail) -> Option<WaitingDto> {
     let resource = &written.resource;
     (resource.kind == domain::resource::ResourceKind::Skill
@@ -272,8 +240,6 @@ fn model_invocation_waiting(written: &ResourceDetail) -> Option<WaitingDto> {
         })
 }
 
-/// Create-time Harness delivery as response data. `deferred` means automatic work was paused,
-/// so the queued reconciliation delivers the Resource later.
 fn delivery_dto(delivery: Option<&CreatedResourceDelivery>) -> DeliveryDto {
     match delivery {
         None => DeliveryDto::Deferred,
@@ -304,7 +270,6 @@ fn hide_trust_requests_from_agents(
     }
 }
 
-/// A plain summary of a trust grant for the Review list.
 fn trust_summary(request: &Request) -> String {
     match request {
         Request::FileApprove { files, .. } => match files.len() {
@@ -325,15 +290,9 @@ fn trust_summary(request: &Request) -> String {
     }
 }
 
-/// What every failed fetch of a preview from anything but the app says: one kind, with no
-/// server text (sources plan, Access: a preview from anything but the app is anonymous).
 const ANONYMOUS_PREVIEW_FAILED: &str =
     "the source could not be read without signing in; add it in Kitling to use your sign-in";
 
-/// The wire error of a source that could not be fetched or previewed: a stable code and the
-/// typed, sanitised message (over ssh, the kind alone). An anonymous preview's failed fetch is
-/// one error kind with no server text; a source refused before git ran, or a missing or old
-/// `git`, says so.
 fn source_error(
     error: &crate::sources::SourceError,
     kind: &domain::upstream::UpstreamSourceKind,
@@ -380,7 +339,6 @@ fn source_error(
     ))
 }
 
-/// The Resource etag a request was reviewed against, when it carries one.
 fn reviewed_resource_etag(request: &Request) -> Option<&str> {
     match request {
         Request::ResourceUpdate { if_match, .. }
@@ -396,8 +354,6 @@ fn reviewed_resource_etag(request: &Request) -> Option<&str> {
 
 type PolicySource = Box<dyn Fn() -> AgentWritePolicy + Send + Sync>;
 
-/// The time spend is recorded and budgeted at: the user's local time, so the daily budget
-/// refills at local midnight. Tests fix it.
 pub type Clock = Arc<dyn Fn() -> chrono::DateTime<chrono::FixedOffset> + Send + Sync>;
 type EvalSettingsSource = Box<dyn Fn() -> AgentEvalSettings + Send + Sync>;
 type EvalSetupSource = Box<dyn Fn() -> Option<EvalSetup> + Send + Sync>;
@@ -418,26 +374,19 @@ fn stored_eval_setup() -> Option<EvalSetup> {
     if cfg!(test) { None } else { load_eval_setup() }
 }
 
-/// Executes protocol requests against one Library runtime.
 pub struct Host {
     runtime: Arc<LibraryRuntime>,
     driver: LaneDriver,
     policy: PolicySource,
     eval_settings: EvalSettingsSource,
-    /// Set up evals: what drafts and runs use, and refuse without.
     eval_setup: EvalSetupSource,
     draft_observer: Option<DraftObserver>,
     agent_change_observer: Option<AgentChangeObserver>,
-    /// Limits on the source requests agents and the command line can repeat.
     source_checks: std::sync::Mutex<crate::upstream_access::UpdateCheckLimiter>,
     /// `git` for source previews and checks, found only when one runs.
     git: Arc<crate::git::sources::GitSources>,
-    /// Set by [`Host::interrupt`] (process shutdown): stops a fetch in flight.
     cancel: Arc<std::sync::atomic::AtomicBool>,
-    /// Where eval runs start harnesses: set in the app, which keeps runs going between
-    /// requests; `None` in a short-lived `kitling` process, which runs none.
     eval_environment: Option<crate::evals::EvalEnvironment>,
-    /// The eval runs agents started here.
     agent_runs: crate::agent_runs::AgentRuns,
     clock: Clock,
 }
@@ -445,17 +394,13 @@ pub struct Host {
 type DraftObserver = Box<dyn Fn() + Send + Sync>;
 type AgentChangeObserver = Box<dyn Fn(&AgentChange) + Send + Sync>;
 
-/// Why a request stopped before producing data. Either way the caller receives a failure
-/// response.
 #[derive(Debug)]
 enum HostError {
-    /// A failure described by its code and message alone.
     Failed(ErrorBody),
     /// A conflict because the Resource changed since the caller reviewed it
     /// ([`FailureClass::StaleResource`]); its message names the reviewed etag when the request
     /// carries one.
     StaleResource(ErrorBody),
-    /// A failure that carries data, such as a conflict reporting the current entity.
     Answered(Box<Response>),
     /// A failure after `git` reached the remote: a rate-limited request keeps the budget it
     /// spent, so a caller cannot repeat slow or failing fetches for free.
@@ -487,8 +432,6 @@ impl From<SupervisorError> for HostError {
 }
 
 impl HostError {
-    /// A failure by its class. A taken name is a conflict whose `data.existing` names the
-    /// Resource that has it, so a caller can read or change that one instead.
     fn classified(class: &FailureClass, detail: String) -> Self {
         let error = ErrorBody::new(ErrorCode::from_failure(class), detail);
         match class {
@@ -535,7 +478,6 @@ fn settled(result: CommandResult) -> Handled<CommandResult> {
 }
 
 impl Host {
-    /// A host that reads the persisted agent write policy for every request.
     #[must_use]
     pub fn new(runtime: Arc<LibraryRuntime>, driver: LaneDriver) -> Self {
         // An external driver (the app) runs the first plugin observation on its maintenance
@@ -563,15 +505,12 @@ impl Host {
         }
     }
 
-    /// Runs eval trials in `environment` (stand-in harnesses in tests), here even when the
-    /// host does not drive its own lanes.
     #[must_use]
     pub fn with_eval_environment(mut self, environment: crate::evals::EvalEnvironment) -> Self {
         self.eval_environment = Some(environment);
         self
     }
 
-    /// Replaces the clock spend is recorded and budgeted at.
     #[must_use]
     pub fn with_clock(
         mut self,
@@ -593,8 +532,6 @@ impl Host {
         self
     }
 
-    /// Shares `git` (and its one-fetch-at-a-time slot and cache) with the embedding app, and
-    /// records this Library's references in that cache whenever its sources change.
     #[must_use]
     pub fn with_git_sources(mut self, git: Arc<crate::git::sources::GitSources>) -> Self {
         self.runtime.track_source_references(Arc::clone(&git));
@@ -602,8 +539,6 @@ impl Host {
         self
     }
 
-    /// Stops a fetch in flight for good (process shutdown): its `git` process group is killed
-    /// within the watchdog's poll, and every later fetch is cancelled at once.
     pub fn interrupt(&self) {
         self.cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -618,7 +553,6 @@ impl Host {
         self.runtime.close();
     }
 
-    /// Whether [`Self::interrupt`] has run: every fetch this host starts or runs now stops.
     #[must_use]
     pub fn interrupted(&self) -> bool {
         self.cancel.load(std::sync::atomic::Ordering::Relaxed)
@@ -632,8 +566,6 @@ impl Host {
         self
     }
 
-    /// Calls `observer` after an agent's change to a Resource applied, with the version before
-    /// it, so an embedding app can say what changed and offer Undo.
     #[must_use]
     pub fn with_agent_change_observer(
         mut self,
@@ -643,14 +575,12 @@ impl Host {
         self
     }
 
-    /// Tells the draft observer that Prompt or Context proposals changed.
     fn proposals_changed(&self) {
         if let Some(observer) = &self.draft_observer {
             observer();
         }
     }
 
-    /// Replaces the policy source; tests and embedders use a fixed policy.
     #[must_use]
     pub fn with_policy(
         mut self,
@@ -660,8 +590,6 @@ impl Host {
         self
     }
 
-    /// Replaces the eval settings source ("Agents can run evals", transcripts and the budget);
-    /// tests and embedders use fixed settings.
     #[must_use]
     pub fn with_eval_settings(
         mut self,
@@ -671,7 +599,6 @@ impl Host {
         self
     }
 
-    /// Replaces the Set up evals source; tests and embedders use a fixed setup.
     #[must_use]
     pub fn with_eval_setup(
         mut self,
@@ -681,7 +608,6 @@ impl Host {
         self
     }
 
-    /// Every agent setting, read now.
     fn agent_policy(&self) -> AgentPolicy {
         let evals = (self.eval_settings)();
         AgentPolicy {
@@ -691,7 +617,6 @@ impl Host {
         }
     }
 
-    /// `status`'s `agent_evals`: the settings, the budget and today's spend.
     fn agent_evals_status(&self) -> Handled<protocol::response::AgentEvalsDto> {
         use protocol::response::{AgentEvalsDto, SpendDto};
         let settings = (self.eval_settings)();
@@ -726,13 +651,11 @@ impl Host {
         &self.runtime
     }
 
-    /// Handles one request on behalf of the app session.
     #[must_use]
     pub fn handle(&self, envelope: RequestEnvelope) -> Response {
         self.handle_as(envelope, &Actor::app())
     }
 
-    /// Handles one request; `session` is the handshake actor the envelope may override.
     #[must_use]
     pub fn handle_as(&self, envelope: RequestEnvelope, session: &Actor) -> Response {
         let reviewed = reviewed_resource_etag(&envelope.request).map(str::to_owned);
@@ -922,7 +845,6 @@ impl Host {
         Ok(Response::success(data, etag))
     }
 
-    /// Applies one Prompt mutation as `actor`.
     fn prompt_mutation(
         &self,
         mutation: PromptMutation,
@@ -936,7 +858,6 @@ impl Host {
         Ok(prompt_mutation_data(&outcome)?)
     }
 
-    /// Applies one Context mutation as `actor`.
     fn context_mutation(
         &self,
         mutation: ContextMutation,
@@ -1020,9 +941,6 @@ impl Host {
         }
     }
 
-    /// Stores a command-line trust grant as a `trust` proposal for the user to decide in the
-    /// app, and answers `approval_required` with its id. The app re-reads what the request names
-    /// and the grant happens only in its review.
     fn request_trust(&self, request: &Request, actor: &Actor) -> Handled<Response> {
         let serialized = serde_json::to_string(request).map_err(|error| {
             HostError::internal(format!("could not store the request: {error}"))
@@ -1049,12 +967,6 @@ impl Host {
         ))
     }
 
-    /// The Library status, without queueing or driving any scheduler work.
-    ///
-    /// The desktop publishes a fresh model as its lanes run, so an external host reads it. A
-    /// command-line runtime has not indexed yet, so an inline host reads the index once through
-    /// a direct read-only status query on the maintenance adapter; unlike a scheduled reconcile
-    /// or refresh, that queues no Harness reconciliation and writes no ledger or recovery rows.
     fn status(&self) -> Handled<engine::read_models::LibraryStatusReadModel> {
         if self.driver == LaneDriver::External {
             return self
@@ -1095,7 +1007,6 @@ impl Host {
             .map_err(|error| CommandFailure::from(error).into())
     }
 
-    /// Resolves the selector, runs the resolved action, then its follow-up.
     fn resolve(
         &self,
         selector: &ResourceSelector,
@@ -1131,11 +1042,6 @@ impl Host {
         self.command_answer(written, &result, actor, None)
     }
 
-    /// `data` and etag for `written`, a command's result, with what the host adds: for a
-    /// mutation that wrote a Resource, its `slug` (and for a create or import, which commits no
-    /// etag of its own, the etag the next update needs), a create's `delivery` (`created`), and
-    /// what an agent's change (`reported`) left waiting for the user; for a page of Resources,
-    /// each entry's `slug`.
     #[expect(
         clippy::option_option,
         reason = "`None` is not a create; `Some(None)` is a create whose delivery was deferred"
@@ -1184,8 +1090,6 @@ impl Host {
         }
     }
 
-    /// The Resource `outcome` wrote (or saved an attempt at), as written (as published, for an
-    /// attempt).
     fn written_resource(
         &self,
         outcome: &engine::mutations::MutationOutcome,
@@ -1210,8 +1114,6 @@ impl Host {
         self.read_resource(resource_id, actor).map(Some)
     }
 
-    /// Fills each listed Resource's `slug`, which the page does not carry, so a caller can
-    /// address the entry the way every other request does.
     fn fill_list_slugs(&self, entries: &mut [ResourceSummaryDto], actor: &Actor) -> Handled<()> {
         for entry in entries {
             let resolution = self.command(
@@ -1235,9 +1137,6 @@ impl Host {
         Ok(())
     }
 
-    /// When `result` is an agent's committed change to a Resource, tells the agent change
-    /// observer and returns the permissions still waiting on the Resource (the request id and
-    /// what it adds), so the agent can say the user has to allow them in Kitling.
     fn report_agent_change(
         &self,
         actor: &Actor,
@@ -1331,8 +1230,6 @@ impl Host {
         Ok(entry)
     }
 
-    /// Resolves an install's target query against the Resource's targets (the ones the app
-    /// shows); a reviewed target id and root pass through untouched.
     fn discover_install_target(
         &self,
         action: ResolvedAction,
@@ -1361,7 +1258,6 @@ impl Host {
         })
     }
 
-    /// Reads one Resource as stored.
     fn read_resource(
         &self,
         resource_id: &domain::identifiers::ResourceId,
@@ -1382,13 +1278,10 @@ impl Host {
         Ok(detail)
     }
 
-    /// Runs one Library command as `actor`: mutations through the write FIFO, everything else
-    /// directly (see [`LibraryRuntime::execute_direct`]).
     fn command(&self, command: LibraryCommand, actor: &Actor) -> Handled<CommandResult> {
         self.answer(command, actor).map(|answer| answer.result)
     }
 
-    /// [`Self::command`] with the create-time delivery a committed create ran.
     fn answer(&self, command: LibraryCommand, actor: &Actor) -> Handled<MutationAnswer> {
         let answer = match command {
             LibraryCommand::Mutate { mutation, .. } => self
@@ -1422,7 +1315,6 @@ impl Host {
         })
     }
 
-    /// Waits for a FIFO answer according to who drives the lanes.
     fn wait<T, E: From<RequestError>>(&self, response: responder::Response<T, E>) -> Result<T, E> {
         match self.driver {
             LaneDriver::Inline => {
@@ -1436,10 +1328,8 @@ impl Host {
     }
 }
 
-/// One Library a [`HostDirectory`] serves.
 struct Served {
     library: LibraryId,
-    /// Canonical root, which sessions name the Library by.
     root: PathBuf,
     host: Arc<Host>,
 }
@@ -1459,8 +1349,6 @@ fn canonical(root: &Path) -> PathBuf {
 }
 
 impl HostDirectory {
-    /// Serves `host` for its runtime's Library, replacing an earlier host for that Library even
-    /// when it was registered at another root.
     pub fn insert(&self, host: Arc<Host>) {
         let location = host.runtime.location();
         let served = Served {
@@ -1493,18 +1381,12 @@ impl HostDirectory {
         }
     }
 
-    /// The host for the Library at `library`, or the most recent one when `library` is `None`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `app_unavailable` when no host serves that Library.
     pub fn find(&self, library: Option<&Path>) -> Result<Arc<Host>, ErrorBody> {
         // Resolved before the lock: it is a filesystem call.
         let resolved = library.map(canonical);
         self.find_resolved(library, resolved.as_deref())
     }
 
-    /// [`Self::find`] for a `library` already resolved to `resolved` (canonical).
     fn find_resolved(
         &self,
         library: Option<&Path>,
@@ -1534,7 +1416,6 @@ impl crate::ipc::Handler for HostDirectory {
         self.find(library).map(|_| ())
     }
 
-    /// `library` is the session's, which [`crate::ipc`] resolved once when it opened.
     fn handle(
         &self,
         library: Option<&Path>,
@@ -1547,8 +1428,6 @@ impl crate::ipc::Handler for HostDirectory {
         }
     }
 
-    /// Cancels the served Libraries' active operations and closes their schedulers, which
-    /// answers every waiting request with a cancellation. Only for process shutdown.
     fn interrupt(&self) {
         for served in self
             .hosts

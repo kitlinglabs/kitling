@@ -28,7 +28,6 @@ use harnesses::{
 };
 use storage::{LibraryError, library_store::file_approvals::now_ms};
 
-/// The capability values of a Resource's current entrypoint.
 fn entrypoint_values(resource: &domain::resource::Resource) -> Capabilities {
     entrypoint_capabilities(resource.kind, &resource.entrypoint_content)
 }
@@ -60,11 +59,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// [`Self::approve_native_files`] for a Resource native adoption just returned, with its
-    /// entrypoint loaded. A Resource whose delivery depends on no approval (no executable, no
-    /// entrypoint capability fields or unreadable frontmatter, no capability file, by its
-    /// manifest and entrypoint) has nothing to approve: it is only pruned, without reading and
-    /// verifying its files.
     pub(super) fn approve_adopted_files(
         &self,
         resource: &domain::resource::Resource,
@@ -77,7 +71,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Approves, for each Resource, the approvable files `made_by_user` accepts, and prunes.
     fn approve_written(
         &self,
         resource_ids: &[ResourceId],
@@ -97,10 +90,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// The approved permission values of the Resource an app or agent edit is about to change,
-    /// so the edit can carry that approval to its new bytes when it leaves the values as they
-    /// were (an agent's edit holds back any it adds; see `agent_changes`). `None` for anything
-    /// else, or a Resource whose permissions are not approved.
     pub(super) fn approved_permissions_before(
         &self,
         mutation: &LibraryMutation,
@@ -190,8 +179,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Approves files of one Resource at their reviewed digests, consuming the command-line
-    /// trust request it answers.
     pub(super) fn approve_files(
         &self,
         resource_id: &ResourceId,
@@ -238,7 +225,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// The files of one Resource that wait for the user's approval.
     pub(super) fn approval_review(
         &self,
         resource_id: &ResourceId,
@@ -259,7 +245,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Lets automatic delivery reach a Target the user deselected at install again.
     pub(super) fn include_target(
         &self,
         resource_id: &ResourceId,

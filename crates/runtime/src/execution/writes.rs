@@ -33,24 +33,18 @@ use library_backend::{SqliteLibraryBackend, SqliteLibraryBackendError};
 // Boxing the mutation would add an allocation per write; the outcome is moved once per job.
 #[allow(clippy::large_enum_variant)]
 pub enum WriteOutcome {
-    /// A Resource draft persist or clear answering its one-shot channel.
     Response(OneShotResponse),
-    /// A Library mutation submitted through the serialized lane.
     Mutation {
         result_sender: Sender<LibraryMutationUpdate>,
         update: LibraryMutationUpdate,
         journal_id: Option<ResourceMutationId>,
-        /// Create-time delivery already reconciled this Resource's Harnesses.
         inline_delivery: bool,
     },
-    /// A Library mutation submitted as an engine command by a synchronous host.
     Command {
         responder: Responder<MutationAnswer, CommandFailure>,
         /// Boxed: a full command result would otherwise widen every write outcome.
         result: Box<Result<CommandResult, CommandFailure>>,
-        /// Create-time Harness delivery, when a committed create ran it inline.
         delivery: Option<CreatedResourceDelivery>,
-        /// The Harness reconciliation the commit implies, when create-time delivery did not run.
         reconciliation: Option<HarnessReconciliationRequest>,
     },
 }
@@ -148,11 +142,6 @@ fn execute_resource_draft_clear(
     )))
 }
 
-/// Executes a submitted Library mutation. A committed create also delivers the new Resource to
-/// active Harnesses inline, unless automatic work is paused; the reconciliation queued after the
-/// mutation delivers it on resume instead. The reconciliation a commit implies is held until its
-/// settlement queues it, and the commit's status already leaves the copies it will update out of
-/// attention.
 fn execute_submitted_mutation(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     mutation: LibraryMutation,
@@ -206,10 +195,6 @@ fn execute_submitted_mutation(
     })
 }
 
-/// Executes a submitted mutation as an engine command. A committed create delivers the new
-/// Resource inline exactly as the FIFO mutation path does, and the commit's read model reflects
-/// those installs, or leaves out of attention the copies the reconciliation it implies will
-/// update.
 fn execute_command_mutation(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     mutation: LibraryMutation,
@@ -266,8 +251,6 @@ fn execute_command_mutation(
     })
 }
 
-/// Delivers a just-created Resource to active Harnesses inline, unless automatic work is paused.
-/// Returns `None` when the mutation was not a committed create or delivery did not run.
 fn deliver_created_inline(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     is_create: bool,
@@ -291,10 +274,6 @@ fn deliver_created_inline(
     Some(delivery)
 }
 
-/// Holds `reconciliation`, which the commit implies, in the scheduler until the commit's
-/// settlement queues it, and recounts the commit's attention with it: the `Outdated` copies that
-/// delivery will update do not need the person's attention. Only the attention is counted again,
-/// not the rest of the status.
 fn await_committed_delivery(
     scheduler: &LibraryScheduler,
     runtime: &LaneRuntime,
@@ -329,7 +308,6 @@ fn await_committed_delivery(
     }
 }
 
-/// Runs one mutation at the coordinator's current generation on behalf of `actor`.
 fn execute_mutation_command(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     mutation: LibraryMutation,
@@ -443,8 +421,6 @@ pub(crate) fn execute_library_mutation(
     }
 }
 
-/// The Harness reconciliation a submitted mutation's outcome implies, if any. Create-time
-/// delivery that already ran inline needs no follow-up pass.
 #[must_use]
 pub(crate) fn mutation_reconciliation(
     update: &LibraryMutationUpdate,
@@ -475,8 +451,6 @@ pub fn settle_mutation(
     );
 }
 
-/// Answers an engine-command mutation and queues the reconciliation its commit implies, in place
-/// of the hold its execution placed.
 pub fn settle_command(
     scheduler: &LibraryScheduler,
     responder: Responder<MutationAnswer, CommandFailure>,

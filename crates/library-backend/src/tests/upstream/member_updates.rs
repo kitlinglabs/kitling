@@ -6,7 +6,6 @@ use super::*;
 use domain::identifiers::RevisionId;
 use engine::upstream::{FollowState, FollowUpdates, PauseReason, WaitingBecause};
 
-/// A source of two skills, `notes` and `review`, at `commit`.
 fn two_skills(commit: char, notes: &str, review: &str) -> Result<UpstreamSnapshot, Box<dyn Error>> {
     snapshot(
         commit,
@@ -35,7 +34,6 @@ fn mutate(fixture: &Fixture, mutation: LibraryMutation) -> Result<CommandResult,
     )?)
 }
 
-/// Resolves `next` as Kitling applies an update for the user, with nothing approved.
 fn apply_update(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -55,7 +53,6 @@ fn apply_update(
     Ok(())
 }
 
-/// The member of `source_id` called `name`.
 fn member_named(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -77,7 +74,6 @@ fn updates_of(
     updates_in(&fixture.coordinator, source_id, resource_id)
 }
 
-/// How `resource_id` takes its source's updates, read through `coordinator`.
 fn updates_in(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     source_id: &UpstreamSourceId,
@@ -103,7 +99,6 @@ fn updates_in(
         .updates)
 }
 
-/// The Library of `fixture` opened again, as a new process would.
 fn reopen(fixture: &Fixture) -> LibraryCoordinator<SqliteLibraryBackend> {
     LibraryCoordinator::new(
         LibraryId::from_u128(2),
@@ -112,7 +107,6 @@ fn reopen(fixture: &Fixture) -> LibraryCoordinator<SqliteLibraryBackend> {
     )
 }
 
-/// Every revision of `resource_id`, newest first.
 fn revision_ids(
     fixture: &Fixture,
     resource_id: &ResourceId,
@@ -140,9 +134,6 @@ fn content(fixture: &Fixture, resource_id: &ResourceId) -> Result<String, Box<dy
     Ok(resource.entrypoint_content.clone())
 }
 
-/// Going back to an earlier version pauses that skill: the next update leaves it alone while
-/// the source's other skill updates and the pin moves. Once resumed, the update after that
-/// replaces it.
 #[test]
 fn going_back_pauses_that_skill_until_updates_resume() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -505,7 +496,6 @@ fn an_edited_skill_keeps_its_copy_and_can_take_the_update_later() -> Result<(), 
     Ok(())
 }
 
-/// Using the available update also resumes a paused skill.
 #[test]
 fn taking_the_update_resumes_a_paused_skill() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -542,8 +532,6 @@ fn taking_the_update_resumes_a_paused_skill() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Pausing and resuming one skill is stored with the Library, so it holds after the Library is
-/// opened again; only the app may do either.
 #[test]
 fn pausing_one_skill_survives_reopening_the_library() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -588,8 +576,6 @@ fn pausing_one_skill_survives_reopening_the_library() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// A pause set while an update is being reviewed holds: the update's answers were read before
-/// the pause, yet the paused skill keeps its content and the rest of the source updates.
 #[test]
 fn a_pause_set_during_the_review_keeps_that_skill() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -629,7 +615,7 @@ fn a_pause_set_during_the_review_keeps_that_skill() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// The before-update eval check (docs/evals-plan.md, Phase 5): held updates wait as Checking,
+/// The before-update eval check: held updates wait as Checking,
 /// the check reads the incoming files without applying them, a regressed update never becomes
 /// the head, and using it anyway applies it.
 #[test]

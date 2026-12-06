@@ -21,32 +21,23 @@ use crate::bundle_entries::{
     BundleLimits, BundleRefusal, EntryChecks, EntryDecision, EntryKind, EntryOptions, SkipReason,
 };
 
-/// Largest archive download, compressed (the per-fetch cap).
 pub const MAX_ARCHIVE_BYTES: u64 = 200 * 1024 * 1024;
-/// Largest archive once unpacked, including files outside the source path.
 const MAX_ARCHIVE_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The bounds one archive read enforces.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ArchiveLimits {
-    /// Most compressed bytes read.
     pub(crate) compressed_bytes: u64,
-    /// Most unpacked bytes read.
     pub(crate) unpacked_bytes: u64,
-    /// The bundle limits for the files under the source path.
     pub(crate) bundle: BundleLimits,
 }
 
 impl ArchiveLimits {
-    /// The limits every pick archive uses.
     pub(crate) const STANDARD: Self = Self {
         compressed_bytes: MAX_ARCHIVE_BYTES,
         unpacked_bytes: MAX_ARCHIVE_UNPACKED_BYTES,
         bundle: BundleLimits::STANDARD,
     };
 
-    /// The limits a Library file is read with: a whole Library, every version of every
-    /// Resource, so more files and bytes than one bundle, but each file no larger.
     pub(crate) const LIBRARY: Self = Self {
         compressed_bytes: 1024 * 1024 * 1024,
         unpacked_bytes: 2 * 1024 * 1024 * 1024,
@@ -58,7 +49,6 @@ impl ArchiveLimits {
     };
 }
 
-/// Why an archive is refused. Nothing from a refused archive is used.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ArchiveRefusal {
     #[error("the archive is larger than the download limit")]
@@ -83,7 +73,6 @@ pub enum ArchiveRefusal {
     Bundle(#[from] BundleRefusal),
 }
 
-/// Counts bytes through a reader and fails once `cap` is passed, raising `hit`.
 struct CappedReader<R> {
     inner: R,
     remaining: u64,
@@ -105,7 +94,6 @@ impl<R: Read> Read for CappedReader<R> {
     }
 }
 
-/// Splits a raw tar path into checked components; a trailing `/` (a directory) is dropped.
 fn components(raw: &[u8]) -> Result<Vec<String>, ArchiveRefusal> {
     let raw = raw.strip_suffix(b"/").unwrap_or(raw);
     let mut parts = Vec::new();
@@ -115,7 +103,6 @@ fn components(raw: &[u8]) -> Result<Vec<String>, ArchiveRefusal> {
     Ok(parts)
 }
 
-/// The path relative to `source`, or `None` when the entry lies outside it.
 fn under(path: &str, source: Option<&UpstreamPath>) -> Option<String> {
     let Some(source) = source else {
         return Some(path.to_owned());
@@ -133,19 +120,10 @@ fn under(path: &str, source: Option<&UpstreamPath>) -> Option<String> {
 /// Paths are relative to that folder. The entry checks are a pick archive's, with the
 /// [`ArchiveLimits::LIBRARY`] limits: a link, special file, unsafe path, or oversized file
 /// refuses the whole file.
-///
-/// # Errors
-///
-/// See [`read_tarball_with`].
 pub fn read_library_archive(reader: impl Read) -> Result<Vec<UpstreamFile>, ArchiveRefusal> {
     read_tarball_with(reader, None, ArchiveLimits::LIBRARY)
 }
 
-/// Reads the files under `source` from a gzip tarball with the standard limits.
-///
-/// # Errors
-///
-/// See [`read_tarball_with`].
 pub fn read_tarball(
     reader: impl Read,
     source: Option<&UpstreamPath>,
@@ -153,14 +131,6 @@ pub fn read_tarball(
     read_tarball_with(reader, source, ArchiveLimits::STANDARD)
 }
 
-/// Reads the files under `source` (paths relative to it, bytes and executable bits verbatim,
-/// sorted by path) from a gzip tarball whose entries share one top folder.
-///
-/// # Errors
-///
-/// Refuses the whole archive on a passed byte cap, a damaged stream, an unsafe or non-UTF-8
-/// path anywhere, a second top folder, a missing source folder, and any entry under the source
-/// that the shared entry checks would refuse or leave out.
 pub(crate) fn read_tarball_with(
     reader: impl Read,
     source: Option<&UpstreamPath>,
@@ -252,7 +222,6 @@ pub(crate) fn read_tarball_with(
     Ok(files)
 }
 
-/// Why reading stopped: a passed byte cap, or a damaged stream.
 const fn failed(hit: &Cell<bool>) -> ArchiveRefusal {
     if hit.get() {
         ArchiveRefusal::TooLarge
@@ -261,7 +230,6 @@ const fn failed(hit: &Cell<bool>) -> ArchiveRefusal {
     }
 }
 
-/// Checks every folder above `relative` once, parents first: tarballs may leave them implicit.
 fn admit_folders(
     checks: &mut EntryChecks,
     folders: &mut BTreeSet<String>,
@@ -283,7 +251,6 @@ fn admit_folders(
     Ok(())
 }
 
-/// Reads exactly `size` bytes of one admitted file.
 fn read_file(
     entry: &mut impl Read,
     size: u64,
@@ -301,7 +268,6 @@ fn read_file(
     Ok(content)
 }
 
-/// The refusal for the entry the checks just left out.
 fn skipped(checks: &EntryChecks, path: &str) -> ArchiveRefusal {
     let path = path.to_owned();
     match checks.skipped().last().map(|entry| entry.reason) {
@@ -326,7 +292,6 @@ mod tests {
         File(&'a str, &'a [u8], u32),
         Dir(&'a str),
         Symlink(&'a str, &'a str),
-        /// A raw header name, written without the builder's path checks.
         RawFile(&'a [u8], &'a [u8]),
     }
 

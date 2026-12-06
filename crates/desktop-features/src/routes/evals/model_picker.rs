@@ -1,4 +1,4 @@
-//! The model picker (docs/evals-plan.md, "What the person chooses"): one button per harness,
+//! The model picker: one button per harness,
 //! labelled with the model and effort it holds ("Opus 5.5 · High"), that opens a popover with a
 //! search field over the harness's own models (each its name over its description, the current
 //! one checked), Other model ID…, and the reasoning efforts the chosen model takes.
@@ -30,39 +30,28 @@ use runtime::harness_catalog::display_name;
 
 use super::eval_setup::{CHOOSE_MODEL, ModelPick, ModelSlot, OTHER_MODEL, model_menu_label};
 
-/// The effort row's title.
 pub(crate) const EFFORT: &str = "Effort";
-/// The effort option that passes none: the harness's (or model's) own default.
 pub(crate) const DEFAULT_EFFORT: &str = "Default";
-/// What the list says when the search matches no model.
 pub(crate) const NO_MATCHING_MODEL: &str = "No model matches.";
 
-/// The popover's width: wide enough for Default and Claude Code's five efforts on one line.
 const PICKER_WIDTH: f32 = 400.;
-/// The list's tallest extent: about six models, each a name over its description.
 const LIST_MAX_HEIGHT: f32 = 300.;
 
-/// "Search Claude Code models": the search field's placeholder.
 #[must_use]
 pub(crate) fn search_placeholder(harness: HarnessId) -> String {
     format!("Search {} models", display_name(harness))
 }
 
-/// "Effort for Claude Code": the effort row's accessible name.
 #[must_use]
 pub(crate) fn effort_label(harness: HarnessId) -> String {
     format!("{EFFORT} for {}", display_name(harness))
 }
 
-/// One model the picker lists.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PickerModel {
     pub(crate) id: String,
-    /// The harness's own name for it ("Opus 5.5"); the id when the harness gives none.
     pub(crate) name: String,
-    /// One line on what it's for; empty when the harness gives none.
     pub(crate) description: String,
-    /// The efforts it takes, lowest first; empty when it takes none.
     pub(crate) efforts: Vec<EvalEffort>,
 }
 
@@ -72,12 +61,10 @@ pub(crate) struct PickerModel {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ModelCatalog {
     pub(crate) models: Vec<PickerModel>,
-    /// The harness's own effort levels; empty when it takes no effort.
     levels: Vec<EvalEffort>,
 }
 
 impl ModelCatalog {
-    /// The models `harness` lists itself, each with the efforts it takes.
     #[must_use]
     pub(crate) fn of(harness: &EvalHarness) -> Self {
         Self {
@@ -111,7 +98,6 @@ impl ModelCatalog {
         }
     }
 
-    /// The harness's name for `model`; the id itself when it lists none.
     #[must_use]
     pub(crate) fn name<'a>(&'a self, model: &'a str) -> &'a str {
         self.models
@@ -120,7 +106,6 @@ impl ModelCatalog {
             .map_or(model, |known| known.name.as_str())
     }
 
-    /// The efforts `pick` takes: a listed model's own, else the harness's levels.
     #[must_use]
     pub(crate) fn efforts(&self, pick: &ModelPick) -> &[EvalEffort] {
         match pick {
@@ -133,8 +118,6 @@ impl ModelCatalog {
         }
     }
 
-    /// `value` with `pick` as its model: its effort stays when the new model takes it, else it
-    /// goes back to Default.
     #[must_use]
     pub(crate) fn with_model(&self, value: &ModelValue, pick: ModelPick) -> ModelValue {
         let effort = value
@@ -144,8 +127,6 @@ impl ModelCatalog {
         ModelValue { pick, effort }
     }
 
-    /// The models whose name, id or description holds `query`, ignoring case; all of them for
-    /// an empty query.
     #[must_use]
     pub(crate) fn matching(&self, query: &str) -> Vec<&PickerModel> {
         let query = query.trim().to_lowercase();
@@ -173,7 +154,6 @@ impl ModelCatalog {
     }
 }
 
-/// "Opus 5.5 · High"; just the model without an effort.
 pub(crate) fn with_effort(model: &str, effort: Option<&EvalEffort>) -> String {
     effort.map_or_else(
         || model.to_owned(),
@@ -181,20 +161,16 @@ pub(crate) fn with_effort(model: &str, effort: Option<&EvalEffort>) -> String {
     )
 }
 
-/// What a harness's picker holds: a model (or none yet, or Other model ID…) and an effort
-/// (`None` is Default).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ModelValue {
     pub(crate) pick: ModelPick,
     pub(crate) effort: Option<EvalEffort>,
 }
 
-/// Each probed harness's catalog, for lines that name a model and effort.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ModelCatalogs(BTreeMap<HarnessId, ModelCatalog>);
 
 impl ModelCatalogs {
-    /// The catalogs of `probed`.
     #[must_use]
     pub(crate) fn of(probed: &[EvalHarness]) -> Self {
         Self(
@@ -205,7 +181,6 @@ impl ModelCatalogs {
         )
     }
 
-    /// `harness`'s catalog; an empty one when it wasn't probed.
     #[must_use]
     pub(crate) fn catalog(&self, harness: HarnessId) -> ModelCatalog {
         self.0.get(&harness).cloned().unwrap_or_default()
@@ -219,8 +194,6 @@ impl ModelCatalogs {
             .map_or(model, |catalog| catalog.name(model))
     }
 
-    /// A model and effort in words: "Opus 5.5 · High", "Opus 5.5" at Default, "High effort" on
-    /// the harness's own model; `None` with neither.
     #[must_use]
     pub(crate) fn choice(
         &self,
@@ -236,12 +209,9 @@ impl ModelCatalogs {
     }
 }
 
-/// What a picker does with the person's choice.
 pub(crate) type OnModelChange = Rc<dyn Fn(ModelValue, &mut Window, &mut App)>;
-/// What a picker says when its popover opens or closes.
 pub(crate) type OnPickerOpen = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// A harness's model picker: its button, and the popover it opens.
 #[derive(IntoElement)]
 pub(crate) struct ModelPicker {
     id: SharedString,
@@ -257,8 +227,6 @@ pub(crate) struct ModelPicker {
 }
 
 impl ModelPicker {
-    /// `harness`'s picker holding `value`, listing `catalog` and Other model ID…; its button
-    /// says what it holds and its popover hangs left from the button's right edge.
     pub(crate) fn new(
         id: impl Into<SharedString>,
         harness: HarnessId,
@@ -281,35 +249,30 @@ impl ModelPicker {
         }
     }
 
-    /// The button says `label` in place of what the picker holds.
     #[must_use]
     pub(crate) fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = label.into();
         self
     }
 
-    /// No Other model ID…: the picker chooses among listed models only.
     #[must_use]
     pub(crate) const fn without_other(mut self) -> Self {
         self.offers_other = false;
         self
     }
 
-    /// Where the popover hangs from the button.
     #[must_use]
     pub(crate) const fn anchor(mut self, anchor: Anchor) -> Self {
         self.anchor = anchor;
         self
     }
 
-    /// A small button, for a dense row.
     #[must_use]
     pub(crate) const fn small(mut self) -> Self {
         self.small = true;
         self
     }
 
-    /// Calls `on_open_change` as the popover opens and closes.
     #[must_use]
     pub(crate) fn on_open_change(mut self, on_open_change: OnPickerOpen) -> Self {
         self.on_open_change = Some(on_open_change);
@@ -359,7 +322,6 @@ impl RenderOnce for ModelPicker {
     }
 }
 
-/// The open popover's body, as the button that opens it holds it.
 struct PickerBody {
     id: SharedString,
     harness: HarnessId,
@@ -370,8 +332,6 @@ struct PickerBody {
 }
 
 impl PickerBody {
-    /// The search and its list, Other model ID… under a rule, and the effort row. The search
-    /// field takes focus as the popover opens; the list's search state lives while it's open.
     fn render(
         &self,
         window: &mut Window,
@@ -483,7 +443,6 @@ impl PickerBody {
     }
 }
 
-/// A model's row: its name over its description, muted, each on one line.
 fn model_row(name: &SharedString, description: &SharedString, cx: &App) -> AnyElement {
     v_flex()
         .flex_1()
@@ -501,8 +460,6 @@ fn model_row(name: &SharedString, description: &SharedString, cx: &App) -> AnyEl
         .into_any_element()
 }
 
-/// The effort row under the list: Default and each effort the chosen model takes, as one
-/// segmented choice (one Tab stop; arrows move it).
 struct EffortRow {
     id: SharedString,
     harness: HarnessId,

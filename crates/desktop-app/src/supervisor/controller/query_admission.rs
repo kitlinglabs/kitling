@@ -17,18 +17,13 @@ use runtime::{
 use std::sync::Arc;
 
 pub(super) enum QueryAdmission {
-    /// Run the job, with the admission to settle when it has a query key.
     Proceed(Option<QueryReadAdmission>),
-    /// The registration is gone or was replaced; the lane task must stop.
     Stop,
 }
 
 pub(super) enum QuerySettlement {
-    /// The admission is current and the outcome carries a result to publish.
     Publish,
-    /// The admission was retired or failed here; nothing else is published.
     Settled,
-    /// The registration is gone; the lane task must stop.
     Stop,
 }
 
@@ -134,16 +129,14 @@ fn query_key_for_work(work: &ScheduledLibraryWork) -> Option<LibraryQueryKey> {
         ScheduledLibraryWork::ContentRead(ContentReadRequest::Context { command, .. }) => {
             Some(match command {
                 ContextCommand::ReadCollections(request) => LibraryQueryStore::context_key(request),
-                ContextCommand::ReadDocuments(request) => {
-                    LibraryQueryStore::context_documents_key(request)
-                }
                 ContextCommand::ReadCollection { id } => {
                     LibraryQueryKey::ContextCollectionDetail(id.clone())
                 }
                 ContextCommand::ReadDocument { id } => LibraryQueryKey::ContextDocument(id.clone()),
                 ContextCommand::Render { id } => LibraryQueryKey::ContextRendered(id.clone()),
-                // Proposals are read for the proposal inbox directly, never as a query.
-                ContextCommand::ReadProposals { .. } | ContextCommand::ReadProposal { .. } => {
+                ContextCommand::ReadDocuments(_)
+                | ContextCommand::ReadProposals { .. }
+                | ContextCommand::ReadProposal { .. } => {
                     return None;
                 }
             })

@@ -63,22 +63,15 @@ pub enum LibraryWatchStatus {
     Starting,
     WaitingForLibrary,
     Watching,
-    /// A refresh is waiting to run or running.
     Pending,
     Error(LibraryWatchStatusError),
 }
 
-/// Why automatic Library refresh is not running. Presentation decides the copy; the underlying
-/// supervisor failure is logged where it is observed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LibraryWatchStatusError {
-    /// The window has no Library path to watch.
     MissingLibraryPath,
-    /// The supervisor could not register the Library for change checking.
     RegistrationFailed,
-    /// A Library refresh failed; the last good snapshot is kept.
     RefreshFailed,
-    /// The Library stopped serving after an internal error; only quitting and reopening helps.
     Unusable,
 }
 
@@ -92,43 +85,25 @@ pub struct LibraryOpen(OpenPhase);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum OpenPhase {
-    /// No Library folder is chosen.
     NoLibrary,
-    /// A folder is chosen and no registration has started: at startup, or after a switch until
-    /// the new Library opens.
     Closed,
-    /// A registration is in flight.
     Registering,
-    /// The registration failed. A blocking failure ([`blocks_the_library`]) shows the Library
-    /// error page; any other shows the refresh banner. Refresh registers again either way.
     Failed(SupervisorError),
-    /// Attached, before the first Resource page.
     AwaitingFirstPage,
-    /// Attached and showing the Library. [`LibraryWatchStatus`] says whether it is watching,
-    /// waiting to refresh, refreshing, or failed to refresh.
     Attached,
-    /// The Library stopped serving after an internal error (`RequestError::Unusable`). A refresh
-    /// can only fail the same way, so nothing reloads it.
     Unusable,
 }
 
-/// What Refresh does for a [`LibraryOpen`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReloadAction {
-    /// Register the Library again: no registration is attached.
     Register,
-    /// Refresh the attached registration.
     Refresh,
-    /// Nothing can help (no folder, or an unusable Library).
     Nothing,
 }
 
-/// Why the Library error page shows in place of the Library. Presentation decides the copy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LibraryErrorCause<'a> {
-    /// No Library folder is chosen.
     NoLibrary,
-    /// The Library could not be opened, owned or watched.
     Registration(&'a SupervisorError),
 }
 
@@ -156,48 +131,39 @@ impl Default for LibraryOpen {
 }
 
 impl LibraryOpen {
-    /// No Library folder is chosen.
     #[must_use]
     pub const fn no_library() -> Self {
         Self(OpenPhase::NoLibrary)
     }
 
-    /// The window let go of its Library; the next one has not started opening.
     pub fn close(&mut self) {
         self.0 = OpenPhase::Closed;
     }
 
-    /// A registration started: whatever came before it ends.
     pub fn begin_registration(&mut self) {
         self.0 = OpenPhase::Registering;
     }
 
-    /// The registration failed with `error`. Only an open while registering fails.
     pub fn registration_failed(&mut self, error: SupervisorError) {
         if self.0 == OpenPhase::Registering {
             self.0 = OpenPhase::Failed(error);
         }
     }
 
-    /// A registration attached.
     pub fn attached(&mut self) {
         self.0 = OpenPhase::AwaitingFirstPage;
     }
 
-    /// The attached Library showed its first Resource page.
     pub fn first_page_received(&mut self) {
         if self.0 == OpenPhase::AwaitingFirstPage {
             self.0 = OpenPhase::Attached;
         }
     }
 
-    /// The Library stopped serving after an internal error. Only a new registration leaves this.
     pub fn unusable(&mut self) {
         self.0 = OpenPhase::Unusable;
     }
 
-    /// Why the Library error page shows in place of the Library: no folder, or a blocking
-    /// registration failure.
     #[must_use]
     pub const fn error_page(&self) -> Option<LibraryErrorCause<'_>> {
         match &self.0 {
@@ -209,8 +175,6 @@ impl LibraryOpen {
         }
     }
 
-    /// Whether the Library is still opening: about to register, registering, or attached
-    /// before its first page.
     #[must_use]
     pub const fn is_opening(&self) -> bool {
         matches!(
@@ -219,19 +183,16 @@ impl LibraryOpen {
         )
     }
 
-    /// Whether the attached Library has shown its first Resource page.
     #[must_use]
     pub const fn has_first_page(&self) -> bool {
         matches!(self.0, OpenPhase::Attached | OpenPhase::Unusable)
     }
 
-    /// Whether a registration is in flight and has not answered yet.
     #[must_use]
     pub const fn is_registering(&self) -> bool {
         matches!(self.0, OpenPhase::Registering)
     }
 
-    /// Whether the last registration failed.
     #[must_use]
     pub const fn registration_has_failed(&self) -> bool {
         matches!(self.0, OpenPhase::Failed(_))
@@ -296,13 +257,10 @@ pub struct LibrarySession {
     open: LibraryOpen,
     generation: RefreshGeneration,
     epoch: LibrarySessionEpoch,
-    /// Counts switches to another Library. Re-opening the same Library moves only the epoch.
     library: u64,
     subscription: Option<LibrarySubscription>,
     process_registration: Option<LibraryRegistrationHandle>,
-    /// The Resource page query the Library route shows.
     resource_query: Option<LibraryQueryKey>,
-    /// The Resource whose detail the window shows.
     resource_detail: Option<domain::identifiers::ResourceId>,
 }
 
@@ -349,13 +307,11 @@ impl LibrarySession {
         LibrarySubscriptionLease { epoch, mailbox }
     }
 
-    /// Detaches this window while leaving the process-owned Library registration alive.
     pub fn detach_window(&mut self) {
         self.detach_subscription();
         self.next_epoch();
     }
 
-    /// Stops the process-owned registration when the window changes libraries.
     pub fn switch_library(&mut self) {
         self.detach_subscription();
         if let Some(registration) = self.process_registration.take() {
@@ -365,8 +321,6 @@ impl LibrarySession {
         self.reset_for_library();
     }
 
-    /// Resets this window's Library epoch while retaining process ownership decisions with the
-    /// caller. The current window subscription, if any, is dropped without unregistering it.
     pub fn reset_for_library(&mut self) {
         self.detach_subscription();
         self.status = LibraryWatchStatus::Starting;
@@ -375,8 +329,6 @@ impl LibrarySession {
         self.generation.start();
     }
 
-    /// Records the Resource page the window shows, here and with the supervisor: a change to
-    /// Resources settles once that page was read again after it.
     pub fn bind_resource_query(&mut self, request: &engine::queries::ResourcePageRequest) {
         let key = LibraryQueryStore::resource_key(request);
         if let Some(subscription) = self.subscription.as_ref() {
@@ -385,7 +337,6 @@ impl LibrarySession {
         self.resource_query = Some(key);
     }
 
-    /// The retained page for `request` when it is the query the route shows.
     #[must_use]
     pub fn resource_collection_snapshot(
         &self,
@@ -408,7 +359,6 @@ impl LibrarySession {
         }
     }
 
-    /// The retained detail of the Resource the window shows.
     #[must_use]
     pub fn resource_detail_snapshot(
         &self,
@@ -435,18 +385,11 @@ impl LibrarySession {
         }
     }
 
-    /// Whether the window is still on the Library `operation` was admitted in, however often it
-    /// re-opened since. A re-open resets nothing, so an answer that alone ends a phase applies.
     #[must_use]
     pub const fn same_library(&self, operation: LibraryOperationAdmission) -> bool {
         self.library == operation.library
     }
 
-    /// Admits `mutation` to the Library's write lane.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the mutation was not admitted.
     pub fn submit_mutation(
         &self,
         mutation: LibraryMutation,
@@ -469,20 +412,17 @@ impl LibrarySession {
         &self.status
     }
 
-    /// Sets the watch status. An unusable Library keeps its own: nothing it watches can run.
     pub const fn set_status(&mut self, status: LibraryWatchStatus) {
         if !self.open.is_unusable() {
             self.status = status;
         }
     }
 
-    /// The Library stopped serving after an internal error (`RequestError::Unusable`).
     pub fn library_unusable(&mut self) {
         self.status = LibraryWatchStatus::Error(LibraryWatchStatusError::Unusable);
         self.open.unusable();
     }
 
-    /// Where the window's open of its Library stands.
     #[must_use]
     pub const fn open(&self) -> &LibraryOpen {
         &self.open
@@ -492,14 +432,11 @@ impl LibrarySession {
         &mut self.open
     }
 
-    /// Returns whether the current Library open has received its matching offset-zero resource
-    /// page. The caller must validate the page query before finishing the initial page.
     #[must_use]
     pub const fn has_received_initial_resource_page(&self) -> bool {
         self.open.has_first_page()
     }
 
-    /// Finishes the current matching offset-zero resource-page request.
     pub fn finish_initial_resource_page(&mut self) {
         self.open.first_page_received();
     }
@@ -520,7 +457,6 @@ impl LibrarySession {
         self.epoch == epoch
     }
 
-    /// Starts a refresh generation, superseding any earlier one, and returns it.
     pub const fn request_refresh(&mut self) -> u64 {
         self.set_status(LibraryWatchStatus::Pending);
         self.generation.start()

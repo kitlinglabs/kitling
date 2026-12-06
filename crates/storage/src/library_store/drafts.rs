@@ -15,10 +15,6 @@ impl LibraryStore {
     ///
     /// Multiple editor identities may retain drafts for the same Resource. Recovery selects the
     /// newest timestamp deterministically, then uses generation and draft identity as tie-breaks.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage or validation error when the row cannot be queried or decoded safely.
     pub fn read_resource_draft(
         &self,
         resource_id: &ResourceId,
@@ -45,10 +41,6 @@ impl LibraryStore {
     ///
     /// Equal generations are idempotent: the durable snapshot is left unchanged and reported as
     /// already current. Only a strictly newer generation replaces an existing row.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the Resource is missing or the transaction cannot commit.
     pub fn persist_resource_draft(
         &mut self,
         draft: &ResourceDraft,
@@ -118,11 +110,6 @@ impl LibraryStore {
         })
     }
 
-    /// Idempotently clears one editor draft by its stable identity.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when `SQLite` cannot execute the deletion.
     pub fn clear_resource_draft(&mut self, draft_id: &DraftId) -> Result<bool, LibraryError> {
         self.connection
             .execute(

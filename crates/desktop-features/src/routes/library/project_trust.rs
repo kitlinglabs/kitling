@@ -9,34 +9,27 @@ use domain::library::{ReviewedFile, ReviewedResource};
 use engine::project_trust::ProjectTrustSummary;
 use gpui::Context;
 
-/// The Project the sheet asks about.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TrustProjectRef {
     pub(crate) id: String,
     pub(crate) name: String,
 }
 
-/// Where the sheet is in its flow.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ProjectTrustPhase {
-    /// Nothing is asked.
     #[default]
     Closed,
-    /// The summary is loading, shown in place.
-    Loading { project: TrustProjectRef },
-    /// The summary is shown. `failed` reports that the last trust attempt changed nothing.
+    Loading {
+        project: TrustProjectRef,
+    },
     Ready {
         summary: ProjectTrustSummary,
         failed: bool,
     },
-    /// The summary could not be read.
     Failed(TrustProjectRef),
-    /// The trust grant was submitted and has not answered.
     Trusting(ProjectTrustSummary),
 }
 
-/// What a trust grant records: the Project, and the Resources and scripts shown. Storage
-/// refuses it if any of them changed since.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ProjectTrustGrant {
     pub(crate) project_id: String,
@@ -50,7 +43,6 @@ pub(crate) const fn can_trust(summary: &ProjectTrustSummary) -> bool {
     summary.unreadable == 0
 }
 
-/// The Trust project sheet's state entity.
 #[derive(Default)]
 pub(crate) struct ProjectTrustSheet {
     phase: ProjectTrustPhase,
@@ -94,7 +86,6 @@ impl ProjectTrustSheet {
         Some(project)
     }
 
-    /// The Project the sheet is about, while it is about one.
     pub(crate) fn project(&self) -> Option<TrustProjectRef> {
         match &self.phase {
             ProjectTrustPhase::Closed => None,
@@ -110,7 +101,6 @@ impl ProjectTrustSheet {
         }
     }
 
-    /// Whether the sheet is on screen.
     pub(crate) const fn is_shown(&self) -> bool {
         match &self.phase {
             ProjectTrustPhase::Closed => false,
@@ -121,14 +111,12 @@ impl ProjectTrustSheet {
         }
     }
 
-    /// Starts reading `project`'s summary, with the sheet showing it loading in place.
     pub(crate) fn begin_loading(&mut self, project: TrustProjectRef, cx: &mut Context<Self>) {
         self.phase = ProjectTrustPhase::Loading { project };
         self.details_open = false;
         cx.notify();
     }
 
-    /// Accepts the summary read for the loading Project; an answer for another is ignored.
     pub(crate) fn receive(
         &mut self,
         project_id: &str,
@@ -155,8 +143,6 @@ impl ProjectTrustSheet {
         cx.notify();
     }
 
-    /// Starts the trust grant for the shown summary, binding it to the scripts shown. `None`
-    /// when nothing is ready to trust or a grant is already in flight.
     pub(crate) fn begin_trust(&mut self, cx: &mut Context<Self>) -> Option<ProjectTrustGrant> {
         let ProjectTrustPhase::Ready { summary, .. } = &self.phase else {
             return None;
@@ -175,7 +161,6 @@ impl ProjectTrustSheet {
         Some(grant)
     }
 
-    /// The trust grant failed: the sheet shows the same summary with a failure line.
     pub(crate) fn trust_failed(&mut self, cx: &mut Context<Self>) {
         if let ProjectTrustPhase::Trusting(summary) = &self.phase {
             self.phase = ProjectTrustPhase::Ready {
@@ -191,7 +176,6 @@ impl ProjectTrustSheet {
         cx.notify();
     }
 
-    /// Closes the sheet. A grant in flight keeps the sheet's state until it answers.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         if matches!(self.phase, ProjectTrustPhase::Trusting(_)) {
             return;
@@ -202,8 +186,6 @@ impl ProjectTrustSheet {
         cx.notify();
     }
 
-    /// The trust grant committed, or the sheet's Library left the window: the sheet ends, whatever
-    /// it holds.
     pub(crate) fn trusted(&mut self, cx: &mut Context<Self>) {
         self.phase = ProjectTrustPhase::Closed;
         self.details_open = false;

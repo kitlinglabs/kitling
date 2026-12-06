@@ -4,6 +4,7 @@ id = "deepseek"
 name = "DeepSeek"
 install_url = "https://github.com/deepseek-ai/deepseek-harness"
 kinds = ["skill", "command", "instruction"]
+skill_command = "/{slug}"
 
 [roots.config]
 env = "DSH_HOME"

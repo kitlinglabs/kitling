@@ -1,4 +1,4 @@
-//! Share on a Skill (docs/marketplace-publishing-plan.md, Desktop): Export a copy, or Add to a
+//! Share on a Skill: Export a copy, or Add to a
 //! marketplace, which writes the Skill into the user's clone of a marketplace repository; the
 //! user commits and pushes it. Also the Skill's Marketplace rows: Update it there, Replace with
 //! yours (after the changed-there dialog), and Locate. Every outcome shows in the sheet, the
@@ -40,7 +40,6 @@ fn choose_folder(cx: &App) -> impl Future<Output = Option<PathBuf>> + use<> {
     }
 }
 
-/// Asks where to save a file named `name` (or, in the verify sandbox, takes its answer).
 fn choose_save_path(name: &str, cx: &App) -> Task<Option<PathBuf>> {
     if let Some(answer) = crate::features::library_file::panel_answer(cx) {
         return Task::ready(Some(answer));
@@ -50,7 +49,6 @@ fn choose_save_path(name: &str, cx: &App) -> Task<Option<PathBuf>> {
     cx.background_spawn(async move { chosen.await.ok()?.ok()? })
 }
 
-/// The Skill's folder in the clone, from a publish.
 fn skill_folder(published: &Published) -> PathBuf {
     published
         .publication
@@ -63,7 +61,6 @@ impl LibrarySessionController {
         &self.publications
     }
 
-    /// Share on a Skill: opens the sheet on Export a copy or Add to a marketplace.
     pub(crate) fn open_share(
         &self,
         skill: SharedSkill,
@@ -110,7 +107,6 @@ impl LibrarySessionController {
         focus.focus(window, cx);
     }
 
-    /// Return in the sheet: the step's primary action.
     fn share_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.share_sheet.read(cx).step() {
             ShareStep::Marketplace(_) => self.share_publish(window, cx),
@@ -119,13 +115,11 @@ impl LibrarySessionController {
         }
     }
 
-    /// Cancel or Done: closes the sheet.
     pub(crate) fn cancel_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.share_sheet.update(cx, ShareSheet::close);
         self.close_sheet(Sheet::Share, window, cx);
     }
 
-    /// Show in Finder on a Done step: the Skill's folder in the marketplace, or the saved copy.
     pub(crate) fn share_show_in_finder(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let path = match self.share_sheet.read(cx).step() {
             ShareStep::Exported(path) | ShareStep::Added { folder: path, .. } => path.clone(),
@@ -134,7 +128,6 @@ impl LibrarySessionController {
         cx.reveal_path(&path);
     }
 
-    /// Export a copy: asks where, then saves the Skill's folder there as one archive.
     pub(crate) fn share_export_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(skill) = self.share_sheet.read(cx).skill().cloned() else {
             return;
@@ -175,7 +168,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Add to a marketplace (or Try again): the marketplace step, reading its candidates.
     pub(crate) fn share_show_marketplaces(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if self.share_sheet.read(cx).skill().is_none() {
             return;
@@ -202,7 +194,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Reads what publishing into `path` writes, for the selected row.
     fn read_share_preview(&self, request: ShareRequest, path: PathBuf, cx: &mut Context<Self>) {
         let Some(skill) = self.share_sheet.read(cx).skill().cloned() else {
             return;
@@ -235,7 +226,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// A radio row was chosen.
     pub(crate) fn share_select_marketplace(&self, index: usize, cx: &mut Context<Self>) {
         if let Some((request, path)) = self
             .share_sheet
@@ -249,7 +239,6 @@ impl LibrarySessionController {
         self.share_sheet.update(cx, ShareSheet::toggle_files);
     }
 
-    /// Choose another folder: a folder the user picks joins the list as their choice.
     #[expect(
         clippy::unused_self,
         reason = "the sheet's button handlers share one signature"
@@ -258,8 +247,6 @@ impl LibrarySessionController {
         Self::share_pick_folder(window, cx);
     }
 
-    /// Start a new marketplace: the folder picker, where New Folder makes an empty one; an
-    /// empty folder is then offered as Make it a marketplace.
     #[expect(
         clippy::unused_self,
         reason = "the sheet's button handlers share one signature"
@@ -294,8 +281,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Add to <name>, or Make it a marketplace: publishes the Skill into the selected row. A
-    /// folder changed there asks first (the changed-there dialog over the sheet).
     pub(crate) fn share_publish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(skill) = self.share_sheet.read(cx).skill().cloned() else {
             return;
@@ -347,9 +332,7 @@ impl LibrarySessionController {
         .detach();
     }
 
-    // -----------------------------------------------------------------------------------------
     // The Skill's Marketplace rows
-    // -----------------------------------------------------------------------------------------
 
     /// Reads `resource_id`'s publications with their states now (git is read, never polled).
     pub(crate) fn load_publications(&self, resource_id: ResourceId, cx: &mut Context<Self>) {
@@ -374,8 +357,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// A Marketplace row's action (or More actions → Update in <name>) for the publication of
-    /// `skill` in `clone`.
     pub(crate) fn publication_action(
         &self,
         skill: SharedSkill,
@@ -432,8 +413,6 @@ impl LibrarySessionController {
         }
     }
 
-    /// Publishes into `target` from a Marketplace row whose clone is `row` (Locate names the
-    /// clone found, and `forgets` the one that was lost once it is published there).
     fn publish_to_row(
         &self,
         skill: SharedSkill,
@@ -494,7 +473,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Forgets the lost clone `forgets` (Locate found the Skill elsewhere), then reads the rows.
     fn forget_then_reload(
         &self,
         resource_id: &ResourceId,
@@ -519,11 +497,8 @@ impl LibrarySessionController {
         .detach();
     }
 
-    // -----------------------------------------------------------------------------------------
     // The changed-there dialog
-    // -----------------------------------------------------------------------------------------
 
-    /// Opens the changed-there dialog for `target`, reading what differs.
     fn open_replace(&self, target: &ReplaceTarget, window: &mut Window, cx: &mut Context<Self>) {
         let title = changed_title(&target.skill, &target.marketplace);
         let skill_folder = self
@@ -602,13 +577,11 @@ impl LibrarySessionController {
         super::track_dialog(&dialogs, Sheet::Replace, &slot, window, cx);
     }
 
-    /// Cancel in the changed-there dialog: nothing is written.
     pub(crate) fn cancel_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.replace_dialog.update(cx, ReplaceDialog::close);
         self.close_sheet(Sheet::Replace, window, cx);
     }
 
-    /// Replace with yours: the folder there becomes the Skill's files.
     pub(crate) fn replace_with_yours(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.replace_dialog.update(cx, ReplaceDialog::begin) else {
             return;
@@ -653,13 +626,9 @@ impl LibrarySessionController {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // New skills in a followed source
-// ---------------------------------------------------------------------------------------------
 
 impl LibrarySessionController {
-    /// Add on "2 new skills in team-plugins": installs them into the source, taking the update
-    /// that brought them first. A failure says so on the source's line; nothing changed.
     pub(crate) fn add_new_members(
         &self,
         source_id: &domain::identifiers::UpstreamSourceId,
@@ -748,7 +717,6 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// The new members `source_id` offers now, if any.
     fn new_members_of(
         &self,
         source_id: &domain::identifiers::UpstreamSourceId,

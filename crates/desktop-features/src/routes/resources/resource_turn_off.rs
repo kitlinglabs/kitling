@@ -1,4 +1,4 @@
-//! Turn off and Turn on (docs/library-control-plan.md, Phase 2): a Skill, Agent or Command
+//! Turn off and Turn on: a Skill, Agent or Command
 //! stays in the Library and no harness loads it, or loads it again. Both apply at once with no
 //! confirmation, because the other undoes it. The details' More actions and Off line, the
 //! selection bar, a tag page, and Usage's row actions all come here. However many Resources it
@@ -18,7 +18,6 @@ use gpui::{Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::LibraryMutationUpdate;
 
-/// One Resource a Turn off or Turn on acts on, by the name its notices use.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TurnOffTarget {
     pub(crate) resource_id: ResourceId,
@@ -26,7 +25,6 @@ pub(crate) struct TurnOffTarget {
     pub(crate) kind: ResourceKind,
 }
 
-/// Which way a Turn off or Turn on switches its Resources.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Switch {
     Off,
@@ -34,16 +32,13 @@ pub(crate) enum Switch {
 }
 
 impl Switch {
-    /// [`Self::On`] when `turn_on`, as the events that carry the choice say it.
     pub(crate) const fn turning_on(turn_on: bool) -> Self {
         if turn_on { Self::On } else { Self::Off }
     }
 }
 
-/// Whether a Turn off that did everything it was asked says so.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Announce {
-    /// Always one notice: for callers whose rows do not show the change at once.
     Always,
     /// A notice only when a Resource stayed as it was: the view shows what changed.
     Refusals,
@@ -137,8 +132,6 @@ fn names(targets: &[TurnOffTarget]) -> Vec<String> {
     targets.iter().map(|target| target.name.clone()).collect()
 }
 
-/// The one notice a committed Turn off gives: what changed when `announce` asks for it, or
-/// which changed and which didn't, with the first refusal's reason.
 fn switched_notice(
     switch: Switch,
     announce: Announce,

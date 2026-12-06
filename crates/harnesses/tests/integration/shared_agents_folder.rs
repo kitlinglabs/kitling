@@ -1,5 +1,4 @@
 //! `~/.agents/skills` is Codex's user install folder and is also read by Cursor, `DeepSeek` and Pi
-//! (docs/library-clarity-plan.md, Phase 0 items 1 and 2).
 
 #![cfg(unix)]
 
@@ -23,7 +22,6 @@ use crate::common::{files, resource};
 
 const SLUG: &str = "careful-review";
 
-/// A canonical home holding each harness's native root.
 fn home_with(roots: &[&str]) -> Result<(TempDir, PathBuf), Box<dyn std::error::Error>> {
     let temporary = TempDir::new()?;
     let home = fs::canonicalize(temporary.path())?;
@@ -120,8 +118,6 @@ fn a_codex_skill_denying_model_invocation_is_denied_for_every_agents_reader()
     Ok(())
 }
 
-/// Phase 0 item 2: with Codex and `DeepSeek` both set up, no two active user Targets may resolve
-/// one Skill to the same install folder.
 #[test]
 fn no_two_active_user_targets_share_a_skill_install_folder()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -166,13 +162,6 @@ fn no_two_active_user_targets_share_a_skill_install_folder()
     Ok(())
 }
 
-/// Phase 0 item 2: with Codex and `DeepSeek` both set up, Codex alone writes
-/// `~/.agents/skills/<slug>`. `DeepSeek`'s Shared Agents Target steps aside (`DeepSeek` still reads
-/// Codex's copy); delivering to Codex's and `DeepSeek`'s own Target leaves both `InSync`, and
-/// rendering again changes nothing.
-///
-/// Phase 0 expected the Shared Agents Target to stay a second writer whose delivery converged;
-/// Phase 1 chose one writer per folder instead, so this asserts that design.
 #[test]
 fn codex_and_deepseek_both_read_in_sync_after_delivery() -> Result<(), Box<dyn std::error::Error>> {
     let (_temporary, home) = home_with(&[".codex", ".dsh", ".agents"])?;
@@ -225,8 +214,6 @@ fn codex_and_deepseek_both_read_in_sync_after_delivery() -> Result<(), Box<dyn s
     Ok(())
 }
 
-/// A Skill that allows model invocation renders for Codex exactly as before: readers add no
-/// frontmatter and no `agents/openai.yaml` is created.
 #[test]
 fn an_allowed_codex_skill_renders_without_reader_fields() -> Result<(), Box<dyn std::error::Error>>
 {

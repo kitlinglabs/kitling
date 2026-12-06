@@ -29,8 +29,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Everything needed to start one Library's native watches. Starting stats every root and
-/// starts the native stream, so it runs only on the background executor.
 pub(super) struct WatchSpec {
     pub(super) watcher: std::sync::Arc<dyn LibraryWatcher>,
     pub(super) root: PathBuf,
@@ -49,17 +47,13 @@ impl WatchSpec {
     }
 }
 
-/// One Library's running watch loop.
 pub(super) struct WatchTask {
     task: Task<()>,
-    /// Dropping it retires the loop: it admits what it still holds and stops.
     retire: Option<async_channel::Sender<()>>,
-    /// The loop this one replaced, still handing over its work.
     retiring: Option<Task<()>>,
 }
 
 impl WatchTask {
-    /// No loop: the watcher could not start, or a test delivers batches itself.
     pub(super) fn idle() -> Self {
         Self {
             task: Task::ready(()),
@@ -86,7 +80,6 @@ impl WatchTask {
         *self = next;
     }
 
-    /// The tasks quit awaits.
     pub(super) fn into_tasks(self) -> impl Iterator<Item = Task<()>> {
         std::iter::once(self.task).chain(self.retiring)
     }
@@ -99,8 +92,6 @@ enum WatchWake {
     Retired,
 }
 
-/// Waits for watcher messages, the next timed check, scheduler teardown, or retirement,
-/// whichever is first.
 async fn next_watch_wake(
     messages: &Receiver<()>,
     shutdown: &Receiver<()>,
@@ -135,8 +126,6 @@ async fn next_watch_wake(
     .await
 }
 
-/// Spawns the task that turns native watcher events into scheduler admission. Every wait in the
-/// loop, including the refresh debounce, also observes scheduler teardown.
 pub(super) fn spawn_watch_task(
     cx: &App,
     runtime: Box<dyn LibraryWatch>,
@@ -255,8 +244,6 @@ impl Drop for BackgroundDrop {
     }
 }
 
-/// Runs one filesystem-touching runtime step on the background executor, moving the runtime
-/// there and back.
 #[allow(
     clippy::future_not_send,
     reason = "awaited by the watch task on the single-threaded GPUI foreground executor"
@@ -274,8 +261,6 @@ async fn off_foreground<R: Send + 'static>(
         .await
 }
 
-/// Rearms lost native watches. Events delivered while the native stream was stopped are lost,
-/// so the batch also gains the runtime's catch-up invalidation.
 #[allow(
     clippy::future_not_send,
     reason = "awaited by the watch task on the single-threaded GPUI foreground executor"
@@ -296,14 +281,12 @@ async fn rearm(
     (runtime, coalesce_watch_messages(messages))
 }
 
-/// Loop-owned watcher state. Methods return `false` once the registry is gone.
 struct WatchLoop {
     wake: Receiver<()>,
     state: Weak<RefCell<LibraryRegistry>>,
     library: LibraryId,
     scheduler: LibraryScheduler,
     activity: ActivityDebounce,
-    /// Source refreshes held while a Harness reconciliation is queued or running.
     held_sources: ActivityDebounce<SourceRefreshRequest>,
     presence_poll: PresencePollSchedule,
 }
@@ -326,7 +309,6 @@ impl WatchLoop {
         }
     }
 
-    /// The wait until the debounced activity or held source deadline, or the next presence poll.
     fn time_until_next_check(&self) -> Duration {
         let wake_at = [self.activity.deadline(), self.held_sources.deadline()]
             .into_iter()
@@ -344,7 +326,6 @@ impl WatchLoop {
             .take_due(Instant::now(), energy_constrained)
     }
 
-    /// Folds events that arrived during the refresh debounce into the current batch.
     fn absorb_debounced_messages(
         &self,
         runtime: &dyn LibraryWatch,
@@ -355,11 +336,6 @@ impl WatchLoop {
         coalesce_watch_messages(messages)
     }
 
-    /// Records usage activity for the debounce and admits the batch's scheduler work before
-    /// delivering it to subscribers. A batch reporting Harness folders appearing or vanishing
-    /// re-detects Harnesses through the supervisor's single detection path, exactly as a
-    /// configuration change does: that pass queues the refresh, scans, and reconciliation, and
-    /// re-derives every Library's watches once it lands.
     fn admit_batch(
         &mut self,
         cx: &AsyncApp,
@@ -417,10 +393,6 @@ impl WatchLoop {
         true
     }
 
-    /// While a Harness reconciliation is queued or running, its own deliveries keep changing
-    /// harness folders: the batch's source refresh joins the held burst, and one trailing
-    /// observation follows once changes go quiet (or the max wait passes). A burst already held
-    /// keeps collecting until it is released.
     fn hold_sources_during_reconciliation(
         &mut self,
         invalidation: &mut Option<WatchInvalidation>,
@@ -440,9 +412,6 @@ impl WatchLoop {
         }
     }
 
-    /// Admits everything this replaced loop still holds: undelivered events, without waiting
-    /// for their debounce, and usage activity and held source refreshes before they are due.
-    /// Its runtime is about to stop, so nothing is re-armed.
     fn hand_over(&mut self, cx: &AsyncApp, runtime: &dyn LibraryWatch) {
         let messages = runtime.drain_messages();
         if !messages.is_empty() {
@@ -456,8 +425,6 @@ impl WatchLoop {
         self.release_held(activity, sources);
     }
 
-    /// Admits the debounced usage observation and the held source refresh once each one's
-    /// quiet period or max wait has passed.
     fn release_due_activity(&mut self) -> bool {
         let now = Instant::now();
         let activity = self.activity.take_due(now);
@@ -501,15 +468,6 @@ fn needs_rearm(invalidation: &WatchInvalidation) -> bool {
         || invalidation.needs_plugin_rearm()
 }
 
-/// Drops the parts of a batch that only report this process's own writes, and returns the
-/// messages without them, or `None` when the batch is left as it is.
-///
-/// - The Library part, when it names specific Resources and a mutation of every one of them
-///   settled moments ago: that settlement already published and invalidated everything the
-///   batch would.
-/// - The source part, when every path it reports lies in a harness folder a delivery, restore,
-///   or removal wrote moments ago and that still holds exactly what the write left: the
-///   reconciliation that wrote it already observed it.
 fn drop_own_write_echo(
     state: &mut LibraryRegistry,
     library: &LibraryId,
@@ -566,7 +524,6 @@ fn drop_own_write_echo(
     )
 }
 
-/// Splits usage activity out of the batch; it is trailing-debounced separately.
 fn take_activity_request(
     invalidation: &mut Option<WatchInvalidation>,
 ) -> Option<ActivityScanRequest> {
@@ -577,8 +534,6 @@ fn take_activity_request(
         .map(|change| change.request)
 }
 
-/// Admits `messages` the way the watch task admits a native batch: scheduler work first, then
-/// delivery to the Library's subscribers.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn admit_test_batch(
     state: &mut LibraryRegistry,

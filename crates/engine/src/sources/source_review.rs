@@ -22,10 +22,8 @@ use crate::upstream::{
     MemberCopy, UpstreamMemberResolution, UpstreamMemberUpdate, UpstreamUpdatePlan,
 };
 
-/// What one side of a review holds that a reviewer must look at, read from its files.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReviewSide {
-    /// Paths that are scripts: executable, named like a script, or starting with `#!`.
     pub scripts: Vec<String>,
     /// Whether the entrypoint is UTF-8 text (otherwise neither its permissions nor its
     /// description can be read).
@@ -34,12 +32,9 @@ pub struct ReviewSide {
     pub capability_fields: Vec<(String, String)>,
     /// The description this side loads into every session. Untrusted text.
     pub description: String,
-    /// The trust flags of this side's files, judged as the Library Resource.
     pub flags: Vec<TrustFlag>,
 }
 
-/// Both sides of one review: the Library copy and the incoming files, with the entrypoint
-/// path they share.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReviewSides {
     pub entrypoint: String,
@@ -48,7 +43,6 @@ pub struct ReviewSides {
 }
 
 impl ReviewSides {
-    /// Capability fields the incoming entrypoint holds that are new or have another value.
     #[must_use]
     pub fn new_capability_fields(&self) -> Vec<String> {
         let mut fields = Vec::new();
@@ -65,30 +59,21 @@ impl ReviewSides {
         fields
     }
 
-    /// Whether the incoming description differs from the Library copy's.
     #[must_use]
     pub fn description_changed(&self) -> bool {
         self.incoming.description != self.current.description
     }
 }
 
-/// Why a plan row needs the user's own decision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DecisionReason {
-    /// A new or changed script.
     Script,
-    /// The executable bit changes: `true` makes the file runnable.
     Runnable(bool),
     /// The entrypoint gains capability fields or changes their values. Untrusted names.
     Permission(Vec<String>),
-    /// The entrypoint's description changes.
     Description,
-    /// The instructions are not text.
     NotText,
-    /// The incoming file gains a flag the Library copy does not have (shell injection, a
-    /// fetch-and-run line, an HTML comment, invisible characters, a likely secret, …).
     Flagged(TrustFlagKind),
-    /// The file changed on both sides.
     BothChanged,
 }
 
@@ -101,7 +86,6 @@ impl DecisionReason {
     }
 }
 
-/// One plan row that needs the user's own decision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReviewRow {
     /// Relative to the member folder. Untrusted text.
@@ -111,15 +95,12 @@ pub struct ReviewRow {
 }
 
 impl ReviewRow {
-    /// Whether `decision` answers this row.
     #[must_use]
     pub fn answered_by(&self, decision: &FileDecision) -> bool {
         decision.relative_path == self.relative_path && decision.aspect == self.aspect
     }
 }
 
-/// Flags that other rows already ask about (scripts, modes, permissions, the description) or
-/// that need the whole Library (lookalike names).
 pub const COVERED_FLAGS: [TrustFlagKind; 5] = [
     TrustFlagKind::Executable,
     TrustFlagKind::Script,
@@ -128,8 +109,6 @@ pub const COVERED_FLAGS: [TrustFlagKind; 5] = [
     TrustFlagKind::LookalikeName,
 ];
 
-/// The decision rows of one plan's changes: scripts, modes, permissions, the description,
-/// instructions that are not text, and files changed on both sides.
 #[must_use]
 pub fn decision_rows(changes: &[ThreeWayChange], sides: &ReviewSides) -> Vec<ReviewRow> {
     let permissions = sides.new_capability_fields();
@@ -221,7 +200,6 @@ pub fn member_rows(member: &UpstreamMemberUpdate) -> Vec<ReviewRow> {
 /// Why an upstream resolve cannot be applied as answered.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UpstreamResolveError {
-    /// An answer names a row the plan does not have, or answers one twice.
     #[error(transparent)]
     Decision(#[from] FileDecisionError),
     /// A flagged row (a script, a mode, a permission, the description, newly flagged content)
@@ -232,12 +210,6 @@ pub enum UpstreamResolveError {
 
 /// One decision for every plan row of `member`: the user's answer where given, otherwise the
 /// row's default side. A row changed on both sides has no default and must be answered.
-///
-/// # Errors
-///
-/// Returns [`UpstreamResolveError::FlagUnanswered`] when a flagged row has no answer of its
-/// own, and [`UpstreamResolveError::Decision`] for an answer naming no row or repeating one, or
-/// a row changed on both sides left unanswered.
 pub fn member_decisions(
     member: &UpstreamMemberUpdate,
     answers: &[FileDecision],
@@ -271,7 +243,6 @@ pub fn member_decisions(
         .collect()
 }
 
-/// The choice `answers` make for `change`'s row, if any.
 fn answer_of(change: &ThreeWayChange, answers: &[FileDecision]) -> Option<FileChoice> {
     answers
         .iter()
@@ -281,7 +252,6 @@ fn answer_of(change: &ThreeWayChange, answers: &[FileDecision]) -> Option<FileCh
         .map(|answer| answer.choice)
 }
 
-/// An update answered as Kitling applies it for the user.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdateAnswers {
     pub resolutions: Vec<UpstreamMemberResolution>,
@@ -289,8 +259,6 @@ pub struct UpdateAnswers {
     /// approved: it is delivered restricted and waits in Approvals. One on any other path is
     /// declined when the update resolves and waits for nothing.
     pub leaves_waiting: bool,
-    /// The members the update changes that keep their copy (edited by the user, or paused):
-    /// the update waits on each of them to be used.
     pub kept: Vec<ResourceId>,
 }
 
@@ -308,15 +276,11 @@ pub fn update_answers(plan: &UpstreamUpdatePlan) -> UpdateAnswers {
     answer_rows(plan)
 }
 
-/// The answers of Change source folder, which the user chose: like [`update_answers`], a
-/// member the user edited or paused keeps its copy on every row.
 #[must_use]
 pub fn folder_move_answers(plan: &UpstreamUpdatePlan) -> UpdateAnswers {
     answer_rows(plan)
 }
 
-/// Every member's answers: a resumed member takes the update on every row, a member that keeps its copy (edited or paused) keeps it on every row, and any other
-/// member takes every flagged row from the update.
 fn answer_rows(plan: &UpstreamUpdatePlan) -> UpdateAnswers {
     let every_row = |member: &UpstreamMemberUpdate, choice: FileChoice| {
         member
@@ -372,9 +336,6 @@ fn answer_rows(plan: &UpstreamUpdatePlan) -> UpdateAnswers {
     }
 }
 
-/// Whether taking `member`'s update brings a capability field that waits for approval: a new
-/// or changed one on a path whose permissions the person approved. A script or a newly
-/// executable file is delivered as it is and waits for nothing.
 fn waits_for_approval(member: &UpstreamMemberUpdate) -> bool {
     member_rows(member).iter().any(|row| {
         matches!(row.reason, DecisionReason::Permission(_))
@@ -382,7 +343,6 @@ fn waits_for_approval(member: &UpstreamMemberUpdate) -> bool {
     })
 }
 
-/// Whether every answer names a row of `changes`, once.
 fn check_answers(
     changes: &[ThreeWayChange],
     answers: &[FileDecision],
@@ -457,7 +417,6 @@ mod upstream_tests {
         }
     }
 
-    /// One member whose Library copy is `canonical` over `baseline`, updated to `incoming`.
     fn member(
         id: &str,
         baseline: &[Spec<'_>],
@@ -562,7 +521,6 @@ mod upstream_tests {
         )
     }
 
-    /// A new capability field is its own flagged row; the rest of the update takes its side.
     #[test]
     fn a_new_capability_field_is_its_own_decision() {
         let member = capability_update();
@@ -574,8 +532,6 @@ mod upstream_tests {
         assert!(member_rows(&member)[0].reason.is_flag());
     }
 
-    /// A resolve that takes the unit with a new capability field in it, without answering that
-    /// row on its own, is refused by the engine whatever the UI sent; answered, it resolves.
     #[test]
     fn a_crafted_resolve_taking_a_new_capability_field_with_the_unit_is_refused() {
         let member = capability_update();
@@ -615,7 +571,6 @@ mod upstream_tests {
         ));
     }
 
-    /// A changed script is its own row; an unchanged one is not asked about again.
     #[test]
     fn a_changed_script_is_its_own_row() {
         let base = [("SKILL.md", SKILL, false), ("run.sh", "echo 1\n", true)];
@@ -633,7 +588,6 @@ mod upstream_tests {
         assert!(!unchanged.changes());
     }
 
-    /// A changed description loads into every session, so it is its own row.
     #[test]
     fn a_changed_description_is_its_own_decision() {
         let base = [("SKILL.md", SKILL, false), ("notes.md", "a\n", false)];
@@ -656,8 +610,6 @@ mod upstream_tests {
         ));
     }
 
-    /// A file that gains a flag the Library copy does not have is its own row; a flag the
-    /// Library copy already has is not asked again.
     #[test]
     fn newly_flagged_content_is_its_own_decision() {
         let base = [("SKILL.md", SKILL, false)];
@@ -775,8 +727,6 @@ mod upstream_tests {
         assert!(member_decisions(&described, &answered.resolutions[0].answers).is_ok());
     }
 
-    /// A member with the user's edits that the update changes keeps its copy on every row and
-    /// nothing waits for an answer: the rest of the source takes the update.
     #[test]
     fn an_edited_member_keeps_its_copy_and_the_rest_updates() {
         let base = [("SKILL.md", SKILL, false), ("notes.md", "a\n", false)];
@@ -809,8 +759,6 @@ mod upstream_tests {
         assert!(update_answers(&plan(vec![untouched])).kept.is_empty());
     }
 
-    /// A paused member keeps its copy even when it holds the source's files, and a member whose
-    /// updates the user resumed takes every row from the update, whatever its copy holds.
     #[test]
     fn a_paused_member_keeps_its_copy_and_a_resumed_one_takes_the_update() {
         let base = [("SKILL.md", SKILL, false), ("notes.md", "a\n", false)];
@@ -836,8 +784,6 @@ mod upstream_tests {
         }
     }
 
-    /// Change source folder moves past an edited member: it keeps its copy on every row,
-    /// and a clean member takes the files of the new folder.
     #[test]
     fn a_folder_move_keeps_edited_copies() {
         let base = [("SKILL.md", SKILL, false), ("notes.md", "a\n", false)];

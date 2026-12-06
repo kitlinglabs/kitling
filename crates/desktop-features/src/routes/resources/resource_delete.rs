@@ -1,6 +1,6 @@
 //! Deleting Resources from the Resources route and Usage, and removing Kitling's own copy at
-//! a Target a harness plugin provides (S4b). Delete reads each Resource's deletion plan first,
-//! then shows the Delete sheet naming where it removes from (docs/library-clarity-plan.md,
+//! a Target a harness plugin provides. Delete reads each Resource's deletion plan first,
+//! then shows the Delete sheet naming where it removes from (architecture docs,
 //! Phase 2); Remove copy asks, plans, and submits. Each is checked against the version it
 //! started from.
 
@@ -39,9 +39,6 @@ const CHANGED_BEFORE_DELETION: &str = "It changed before deletion started. Refre
 const CHANGED_WHILE_REVIEWED: &str =
     "The item changed while its deletion was being reviewed. Refresh and try again.";
 
-/// What a Delete acts on: one Resource at the version the person was shown, and the name and
-/// kind its sheet and notice use. The Library's comes from its selected detail; Usage's from a
-/// row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DeletionTarget {
     pub(crate) resource_id: ResourceId,
@@ -60,7 +57,6 @@ impl DeletionTarget {
         }
     }
 
-    /// A listed row's target, at the head the list read saw; none for a row it did not read.
     pub(crate) fn from_entry(entry: &engine::read_models::ResourceListEntry) -> Option<Self> {
         Some(Self {
             resource_id: entry.id.clone(),
@@ -71,8 +67,6 @@ impl DeletionTarget {
     }
 }
 
-/// A member of a source that Remove deletes with it ("Delete 4 everywhere"): its current
-/// version is read before the Delete sheet opens on it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SourceMemberTarget {
     pub(crate) resource_id: ResourceId,
@@ -97,8 +91,6 @@ struct ResourceDeletionContext {
     data_root: PathBuf,
     resource_id: ResourceId,
     precondition: domain::lineage::Precondition,
-    /// Whether the target is the Library's selection, whose detail is the latest version the
-    /// window holds of it. A target from elsewhere (Usage) is checked against its plan alone.
     follows_selection: bool,
 }
 
@@ -109,9 +101,6 @@ impl ResourceDeletionContext {
             && library.data_root() == Some(self.data_root.as_path())
     }
 
-    /// Whether the target is still the version the person was shown: the session is the same,
-    /// and the latest detail the window holds of a selected target has the target's
-    /// precondition (a re-open or a new selection drops it, so a Delete says so).
     fn still_matches(&self, route: &ResourceRoute, cx: &App) -> bool {
         self.session_matches(route, cx)
             && (!self.follows_selection
@@ -128,13 +117,10 @@ impl ResourceDeletionContext {
 
 /// Why a requested deletion plan cannot be used.
 enum PlanFailure {
-    /// The plan is for another Resource or version.
     Changed,
-    /// The request failed; the technical reason.
     Failed(String),
 }
 
-/// The version `head` is: what a sheet member's plan is asked for at.
 fn head_precondition(head: domain::revision::ResourceRevision) -> domain::lineage::Precondition {
     let (head, content) = head.into_parts();
     domain::lineage::Precondition::HeadAndBundle {
@@ -143,7 +129,6 @@ fn head_precondition(head: domain::revision::ResourceRevision) -> domain::lineag
     }
 }
 
-/// What a deletion the Library did not admit says.
 const fn submission_refused(
     error: library_session::LibraryMutationSubmissionError,
 ) -> &'static str {
@@ -157,7 +142,6 @@ fn deletion_removed_current_selection(selected: Option<&ResourceId>, deleted: &R
     selected == Some(deleted)
 }
 
-/// What the Library answered for `context`'s plan.
 fn plan_reply(
     context: &ResourceDeletionContext,
     reply: Option<Result<ResourceDeletionPlan, engine::errors::RequestError>>,
@@ -175,9 +159,7 @@ fn plan_reply(
     }
 }
 
-/// The steps every deletion shares.
 impl ResourceRoute {
-    /// The selection's Resource, version, and Library, or why nothing can be deleted now.
     fn deletion_context(&self, cx: &App) -> Result<ResourceDeletionContext, &'static str> {
         let detail = self.selected_detail().ok_or(SELECT_FIRST)?;
         self.target_deletion_context(&DeletionTarget::from_detail(detail), true, cx)
@@ -211,9 +193,6 @@ impl ResourceRoute {
         })
     }
 
-    /// Asks for a fresh deletion plan for `context` and hands `on_plan` the reply, or `None`
-    /// when the selection moved on meanwhile. A plan for another Resource or version is
-    /// [`PlanFailure::Changed`].
     fn request_deletion_plan(
         &self,
         context: &ResourceDeletionContext,
@@ -236,9 +215,6 @@ impl ResourceRoute {
         )
     }
 
-    /// Asks for a fresh deletion plan for each of `contexts`, all in one request, and hands
-    /// `on_plans` a reply for each, in order: `None` for one whose selection moved on
-    /// meanwhile, and [`PlanFailure::Changed`] for a plan of another Resource or version.
     fn request_deletion_plans(
         &self,
         contexts: Vec<ResourceDeletionContext>,
@@ -290,8 +266,6 @@ impl ResourceRoute {
         Ok(())
     }
 
-    /// Submits a deletion `mutation`, whose Resources show their expected result and are busy
-    /// from here, and hands `on_result` its update unless the Library moved on meanwhile.
     fn submit_deletion(
         &self,
         mutation: LibraryMutation,
@@ -325,7 +299,6 @@ impl ResourceRoute {
     }
 }
 
-/// The Delete sheet: opened with every plan on its way, then Delete, Check again, or Cancel.
 impl ResourceRoute {
     pub(crate) fn request_resource_deletion(&self, window: &mut Window, cx: &mut Context<Self>) {
         diagnostics::event(Milestone::DeleteSheetRequested);
@@ -450,7 +423,6 @@ impl ResourceRoute {
         .detach();
     }
 
-    /// Reads every member's plan and opens the Delete sheet on them while they answer.
     fn ask_to_delete(
         &self,
         members: Vec<(DeletionTarget, ResourceDeletionContext)>,
@@ -511,11 +483,6 @@ impl ResourceRoute {
         cancel.focus(window, cx);
     }
 
-    /// Reads the plans of the members at `indices` for the read `generation` (the first one,
-    /// or a re-read), all in one request. The members asked about a version the Library no
-    /// longer holds are asked again once, together, at their current versions (`followed` once
-    /// they have been), so a sheet's plans take at most two requests however many members
-    /// changed.
     fn read_member_plans(
         &self,
         generation: u64,
@@ -578,10 +545,6 @@ impl ResourceRoute {
         }
     }
 
-    /// The members at `indices` were asked about versions the Library no longer holds (Usage
-    /// rows read before they changed): reads each one's current version, all in one request,
-    /// then asks again for them all in one request at those, and the sheet says "This changed
-    /// since you opened it." so nothing goes without another press.
     fn follow_member_changes(
         &self,
         generation: u64,
@@ -665,8 +628,6 @@ impl ResourceRoute {
         .detach();
     }
 
-    /// Member `index` changed and could not be followed: a bulk Delete keeps going without it,
-    /// a single one ends saying so.
     fn member_changed(
         &self,
         generation: u64,
@@ -713,7 +674,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Closes the sheet of read `generation`, if it is still the one shown, saying `notice`.
     fn end_delete_sheet(
         &self,
         generation: u64,
@@ -731,7 +691,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Cancel, or the end of the sheet: it closes and nothing else changes.
     pub(crate) fn close_delete_sheet(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.delete_sheet.update(cx, |sheet, cx| {
             sheet.close();
@@ -742,7 +701,6 @@ impl ResourceRoute {
         });
     }
 
-    /// Check again (or Try again): reads every plan again and shows them.
     pub(crate) fn check_delete_sheet_again(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.reread_delete_sheet(sheet::Recheck::Check, window, cx);
     }
@@ -779,7 +737,6 @@ impl ResourceRoute {
         self.submit_delete_sheet(window, cx);
     }
 
-    /// Deletes every member of the sheet that can go, with the plans it showed.
     fn submit_delete_sheet(&self, window: &mut Window, cx: &mut Context<Self>) {
         let sheet = self.delete_sheet.read(cx);
         let single = sheet.members().len() == 1;
@@ -894,11 +851,6 @@ impl ResourceRoute {
 }
 
 impl ResourceRoute {
-    /// Remove copy on a plugin-provided Target (S4b), by the Target's position among the
-    /// detail's plugin-provided Targets: asks, then removes Kitling's own copy there through
-    /// the reviewed removal its receipt authorises. Nothing is removed when the copy changed,
-    /// is shared with another copy, or is no longer provided by the plugin. The plugin line
-    /// shows each step in place of its action; nothing is a toast.
     pub(crate) fn request_plugin_copy_removal(
         &mut self,
         index: usize,
@@ -964,7 +916,6 @@ impl ResourceRoute {
         .detach();
     }
 
-    /// Plans, re-checks against the latest detail, and submits the removal `removal` names.
     fn remove_plugin_copy(
         &mut self,
         removal: PluginCopyRemoval,
@@ -1054,7 +1005,6 @@ impl ResourceRoute {
         }
     }
 
-    /// Submits the re-checked removal and shows how it ended on its line.
     fn submit_plugin_copy_removal(
         &mut self,
         availability: engine::insights::deletion::AvailabilityRemovalPlan,
@@ -1121,24 +1071,17 @@ impl ResourceRoute {
         self.set_plugin_copy_removal(Some(removal), cx);
     }
 
-    /// Whether a Remove copy is running: from the confirmation, while its plan is read, until
-    /// it answers. The Library holds the Resource busy only from its submission.
     fn copy_removal_running(&self) -> bool {
         self.plugin_copy_removal()
             .is_some_and(|removal| removal.phase == PluginCopyPhase::Removing)
     }
 
-    /// Drops the Remove copy's line on a Library switch, whose replies are dropped, so it does
-    /// not stay on "Removing". A re-open changes nothing here: the reply still comes, and only
-    /// it says how the removal ended.
     pub(crate) fn abandon_plugin_copy_removals(&mut self, cx: &mut Context<Self>) {
         if self.plugin_copy_removal().is_some() {
             self.set_plugin_copy_removal(None, cx);
         }
     }
 
-    /// Ends a Remove copy [`Self::start_plugin_copy_removal`] started, then shows how it ended
-    /// on its line.
     pub(crate) fn finish_plugin_copy_removal(
         &mut self,
         removal: PluginCopyRemoval,

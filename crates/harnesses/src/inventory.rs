@@ -19,8 +19,6 @@ use crate::spec::registry::HarnessRegistry;
 use crate::spec::resolve::ResolvedRoot;
 use crate::spec::spec;
 
-/// Harnesses supported by discovery, inventory, and tracked delivery: every Harness in the
-/// process registry, built-ins first.
 #[must_use]
 pub fn supported_harnesses() -> Vec<HarnessId> {
     HarnessRegistry::current().harnesses().collect()
@@ -36,11 +34,7 @@ pub fn supported_harnesses() -> Vec<HarnessId> {
 pub struct HarnessEnvironment {
     pub(crate) home_dir: Option<PathBuf>,
     roots: BTreeMap<String, BTreeMap<String, ResolvedRoot>>,
-    /// Where machine-wide managed settings are read (sources plan, Phase 8).
     managed: ManagedRoot,
-    /// The name the user chose for Kitling's own plugin, in place of the spec's
-    /// (docs/plugin-distribution-plan.md, Decision 1). Shared by every clone, so
-    /// [`HarnessEnvironment::rename_plugin`] reaches every Library and backend opened from it.
     plugin_name: SharedPluginName,
 }
 
@@ -55,7 +49,6 @@ impl PartialEq for HarnessEnvironment {
 
 impl Eq for HarnessEnvironment {}
 
-/// The plugin name one environment and all its clones read.
 #[derive(Clone, Debug, Default)]
 struct SharedPluginName(Arc<RwLock<Option<String>>>);
 
@@ -76,14 +69,10 @@ impl SharedPluginName {
     }
 }
 
-/// Where a harness's managed settings folder is.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum ManagedRoot {
-    /// Not read: a fixture home or `KITLING_HARNESS_HOME` stays hermetic.
     None,
-    /// The operating system's folder the spec names.
     System,
-    /// One folder, for every harness that reads managed settings (this crate's tests).
     #[cfg(test)]
     Folder(PathBuf),
 }
@@ -92,11 +81,6 @@ impl HarnessEnvironment {
     /// Resolves the native harness homes from the process environment. A
     /// `KITLING_HARNESS_HOME` override keeps packaged-app verification and managed deployments
     /// isolated from the interactive user's real harness files.
-    ///
-    /// # Panics
-    ///
-    /// Panics in this crate's unit tests, which must use [`Self::for_home`] with a temporary
-    /// directory so they can never read or write the real user's Harness files.
     #[must_use]
     pub fn from_current_process() -> Self {
         refuse_in_unit_tests();
@@ -120,7 +104,6 @@ impl HarnessEnvironment {
         self
     }
 
-    /// The managed settings folder of a harness whose spec names `system` as its system folder.
     pub(crate) fn managed_root(&self, system: Option<&str>) -> Option<PathBuf> {
         match &self.managed {
             ManagedRoot::None => None,
@@ -142,14 +125,11 @@ impl HarnessEnvironment {
         self.home_dir.as_ref().map(|home| home.join(".Trash"))
     }
 
-    /// Creates the default harness layout below a known home directory.
     #[must_use]
     pub fn for_home(home_dir: impl Into<PathBuf>) -> Self {
         Self::resolve(HarnessRegistry::current(), home_dir)
     }
 
-    /// Resolves every spec's roots in `registry` below a home directory, ignoring environment
-    /// overrides so fixtures and tests stay hermetic.
     #[must_use]
     pub fn resolve(registry: &HarnessRegistry, home_dir: impl Into<PathBuf>) -> Self {
         Self::resolve_with(registry, Some(home_dir.into()), None)
@@ -206,13 +186,11 @@ impl HarnessEnvironment {
         name.filter(|name| engine::plugin_name::valid_plugin_name(name))
     }
 
-    /// The name chosen for Kitling's own plugin, when one replaces the spec's.
     #[must_use]
     pub fn plugin_name(&self) -> Option<String> {
         self.plugin_name.get()
     }
 
-    /// Returns one resolved named root of a harness spec; `home` is the home directory.
     pub(crate) fn root(&self, spec_id: &str, name: &str) -> Option<&Path> {
         if name == crate::spec::HOME_ROOT {
             return self.home_dir.as_deref();
@@ -223,7 +201,6 @@ impl HarnessEnvironment {
             .map(|root| root.path.as_path())
     }
 
-    /// Overrides one resolved root, as an environment variable would.
     #[cfg(test)]
     pub(crate) fn set_root_for_test(&mut self, harness: HarnessId, name: &str, path: PathBuf) {
         self.roots
@@ -238,14 +215,11 @@ impl HarnessEnvironment {
             );
     }
 
-    /// Returns the primary configuration directory shown for a harness.
     #[must_use]
     pub fn configuration_root(&self, harness: HarnessId) -> Option<&Path> {
         spec(harness).configuration_root(self)
     }
 
-    /// The environment variable a harness's primary configuration directory came from
-    /// (`CODEX_HOME`), or `None` when it is the spec's default below the home folder.
     #[must_use]
     pub fn configuration_root_variable(&self, harness: HarnessId) -> Option<&str> {
         self.roots
@@ -254,13 +228,11 @@ impl HarnessEnvironment {
             .and_then(|root| root.from_env.as_deref())
     }
 
-    /// Returns the home directory used to resolve shared user-level resources.
     #[must_use]
     pub fn home_dir(&self) -> Option<&Path> {
         self.home_dir.as_deref()
     }
 
-    /// `path` spelled from the home folder (`~/.codex`) when it is below it, else in full.
     #[must_use]
     pub fn spelled_from_home(&self, path: &Path) -> String {
         self.home_dir
@@ -272,7 +244,6 @@ impl HarnessEnvironment {
             )
     }
 
-    /// Returns every supported user discovery root in precedence order.
     #[must_use]
     pub fn user_discovery_roots(&self, harness: HarnessId) -> Vec<PathBuf> {
         spec(harness).user_discovery_roots(self)
@@ -320,15 +291,12 @@ impl HarnessEnvironment {
         HarnessManagedFolders { lexical, resolved }
     }
 
-    /// Whether `source` is, or leads into, a harness-managed folder.
     #[must_use]
     pub fn is_harness_managed_source(&self, source: &NativeSourceRef) -> bool {
         self.harness_managed_folders().holds_source(source)
     }
 }
 
-/// The folders harnesses manage themselves, as their specs spell them and as they resolve
-/// ([`HarnessEnvironment::harness_managed_folders`]).
 #[derive(Clone, Debug, Default)]
 pub struct HarnessManagedFolders {
     lexical: Vec<PathBuf>,
@@ -336,13 +304,11 @@ pub struct HarnessManagedFolders {
 }
 
 impl HarnessManagedFolders {
-    /// Whether `path` is one of the folders, as the specs spell it.
     #[must_use]
     pub fn is_folder(&self, path: &Path) -> bool {
         self.lexical.iter().any(|folder| folder == path)
     }
 
-    /// Whether `path` is one of the folders or inside one, as spelled or resolved.
     #[must_use]
     pub fn holds(&self, path: &Path) -> bool {
         self.lexical
@@ -351,7 +317,6 @@ impl HarnessManagedFolders {
             .any(|folder| path.starts_with(folder))
     }
 
-    /// Whether `source` is, or leads into, one of the folders.
     #[must_use]
     pub fn holds_source(&self, source: &NativeSourceRef) -> bool {
         self.holds(Path::new(&source.logical_path)) || self.holds(Path::new(&source.real_path))
@@ -547,8 +512,6 @@ const PROJECT_TARGET_KINDS: [ResourceKind; 4] = [
     ResourceKind::Instruction,
 ];
 
-/// Every user Target of each supported Harness and every Project Target of `projects`, with
-/// whether each is available to install into now.
 #[must_use]
 pub fn discover_targets(
     projects: &[Project],
@@ -614,8 +577,6 @@ pub fn discover_targets(
     user_targets.chain(project_targets).collect()
 }
 
-/// Where a user Target would write a Resource of `kind` (for a placeholder slug), if it takes
-/// that kind.
 fn user_artifact_path(target: &HarnessTarget, kind: ResourceKind) -> Option<PathBuf> {
     const SLUG: &str = "{slug}";
     let root = target.install_roots.for_kind(kind)?;
@@ -629,7 +590,6 @@ fn user_artifact_path(target: &HarnessTarget, kind: ResourceKind) -> Option<Path
     (adapter.supports_kind(kind) && !relative.is_empty()).then(|| Path::new(root).join(relative))
 }
 
-/// The other Harnesses that read `harness`'s user skills folder (spec `skill.user_readers`).
 #[must_use]
 pub fn skill_folder_readers(harness: HarnessId) -> Vec<HarnessId> {
     spec(harness).skill_folder_readers(Scope::User)
@@ -656,8 +616,6 @@ pub fn skill_folder_owner(
         })
 }
 
-/// `harness`'s user skills folder when its spec declares other Harnesses that read it
-/// (`skill.user_readers`), spelled from `~` with the spec's default roots.
 #[must_use]
 pub fn shared_skill_folder(
     harness: HarnessId,
@@ -723,7 +681,6 @@ fn count_as_u64(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
 
-/// Per-Harness totals gathered in one pass over the snapshot.
 #[derive(Default)]
 struct HarnessCounts {
     discovered: usize,
@@ -852,7 +809,6 @@ pub fn changed_user_target_roots(
     changes
 }
 
-/// Rebuilds ephemeral target and harness-summary state without changing native sources.
 pub fn apply_harness_inventory(snapshot: &mut LibrarySnapshot, environment: &HarnessEnvironment) {
     snapshot.targets = discover_targets(&snapshot.projects, environment);
     snapshot.harnesses = harness_summaries(snapshot, environment);

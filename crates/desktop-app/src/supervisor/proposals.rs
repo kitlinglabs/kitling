@@ -25,41 +25,31 @@ use runtime::outcomes::AgentChange;
 use std::rc::Weak;
 use std::{cell::RefCell, sync::Arc};
 
-/// Id prefix of the drafts the app's own editors autosave.
 pub const APP_DRAFT_ID_PREFIX: &str = "draft:";
 
-/// The requests waiting for the user.
 #[derive(Clone, Debug, Default)]
 pub struct Proposals {
     pub content: Vec<ContentProposal>,
 }
 
-/// Most agent changes one subscriber may have unread; later ones are dropped for it.
 const MAX_UNREAD_AGENT_CHANGES: usize = 32;
 
-/// Per-registration proposal plumbing: the runtime to read drafts from, the windows to wake, and
-/// the subscribers to agent changes.
 pub(super) struct ProposalSource {
     runtime: Arc<LibraryRuntime>,
     watchers: Vec<Sender<()>>,
     agent_change_watchers: Vec<Sender<AgentChange>>,
     applied_update_watchers: Vec<Sender<Vec<super::sources::AppliedUpdate>>>,
-    /// Woken whenever the Library's status is published or its sources changed, for app-level
-    /// models that follow the Library without a window (`crate::eval_runs`).
     change_watchers: Vec<Sender<()>>,
     _forward: Task<()>,
     _forward_agent_changes: Task<()>,
 }
 
-/// The observers a registered Library's CLI host calls: after a draft or proposal write, and
-/// after an agent's change applied.
 pub(super) struct HostObservers<D, A> {
     pub(super) drafts: D,
     pub(super) agent_changes: A,
 }
 
 impl ProposalSource {
-    /// Returns the source and the observers the CLI host calls.
     pub(super) fn new(
         cx: &App,
         state: Weak<RefCell<super::registry::LibraryRegistry>>,
@@ -131,15 +121,11 @@ impl ProposalSource {
     }
 }
 
-/// Reads the sources of `library` again in every window, after they or their checks changed
-/// outside a commit (the daily update check, an update check's record), and wakes the models
-/// following the Library.
 pub(super) fn sources_changed(state: &mut super::registry::LibraryRegistry, library: &LibraryId) {
     super::subscriber_delivery::invalidate_sources(state, library);
     library_changed(state, library);
 }
 
-/// Wakes the models following `library`'s changes; a full channel already holds a wake-up.
 pub(super) fn library_changed(state: &mut super::registry::LibraryRegistry, library: &LibraryId) {
     if let Some(source) = state
         .libraries
@@ -153,7 +139,6 @@ pub(super) fn library_changed(state: &mut super::registry::LibraryRegistry, libr
     }
 }
 
-/// Tells every window watching `library` which skills the daily pass updated on its own.
 pub(super) fn updates_applied(
     state: &mut super::registry::LibraryRegistry,
     library: &LibraryId,
@@ -188,9 +173,6 @@ fn notify_watchers(state: &mut super::registry::LibraryRegistry, library: &Libra
     }
 }
 
-/// A registered Library's runtime for one-off reads beside the query store, with the read
-/// faults a verify scenario injects into them ([`crate::verify_faults`]). Taken on the
-/// foreground, it carries everything [`execute_direct`] needs off it.
 pub(super) struct DirectReads {
     runtime: Arc<LibraryRuntime>,
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
@@ -220,8 +202,6 @@ pub(super) async fn execute_direct(
 }
 
 impl SupervisorHandle {
-    /// What [`execute_direct`] needs to read the registered Library off the foreground; `None`
-    /// when it is not registered.
     pub(super) fn direct_reads(&self, library: &LibraryId, cx: &App) -> Option<DirectReads> {
         #[cfg(not(any(test, feature = "test-support", feature = "verify")))]
         let _ = cx;
@@ -232,7 +212,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// The registered Library's runtime, for one-off reads beside the query store.
     pub(super) fn registered_runtime(&self, library: &LibraryId) -> Option<Arc<LibraryRuntime>> {
         self.state
             .borrow()
@@ -241,7 +220,6 @@ impl SupervisorHandle {
             .map(|registration| Arc::clone(&registration.runtime))
     }
 
-    /// A wake-up whenever the Library's proposals may have changed; `None` when unregistered.
     #[must_use]
     pub fn watch_proposals(&self, library: &LibraryId) -> Option<Receiver<()>> {
         let mut state = self.state.borrow_mut();
@@ -278,8 +256,6 @@ impl SupervisorHandle {
         Some(batches)
     }
 
-    /// A wake-up whenever the Library's status is published or its sources changed; it closes
-    /// when the Library is no longer registered. `None` when unregistered.
     #[must_use]
     pub fn watch_library_changes(&self, library: &LibraryId) -> Option<Receiver<()>> {
         let mut state = self.state.borrow_mut();
@@ -289,13 +265,10 @@ impl SupervisorHandle {
         Some(changes)
     }
 
-    /// Wakes the Library's proposal watchers, e.g. after the app accepted or discarded one.
     pub fn proposals_changed(&self, library: &LibraryId) {
         notify_watchers(&mut self.state.borrow_mut(), library);
     }
 
-    /// Reads the Library's requests waiting for the user (tools an agent asked for, proposed
-    /// sources, command-line trust requests), newest first, off the foreground.
     pub fn read_proposals(
         &self,
         library: &LibraryId,
@@ -324,7 +297,6 @@ impl SupervisorHandle {
 }
 
 impl LibraryRequestHandle {
-    /// See [`SupervisorHandle::proposals_changed`].
     pub fn proposals_changed(&self) {
         self.handle.proposals_changed(&self.library);
     }

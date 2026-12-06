@@ -33,12 +33,6 @@ pub struct Options {
     extra: Vec<String>,
 }
 
-/// Runs `cargo mutants` on one package.
-///
-/// # Errors
-///
-/// Fails when cargo-mutants is missing (exit 5), when the diff cannot be written, or when any
-/// mutant was missed or timed out (exit 4).
 pub fn run(options: &Options) -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -75,7 +69,6 @@ pub fn run(options: &Options) -> Result<()> {
     ))
 }
 
-/// The diff against `base` that `--in-diff` reads, under the target directory.
 fn write_diff(root: &Path, base: &str) -> Result<PathBuf> {
     let output = Command::new("git")
         .args(["diff", base, "--"])
@@ -90,7 +83,6 @@ fn write_diff(root: &Path, base: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// `cargo` arguments for one run: in place, under nextest, scoped to the package and the diff.
 fn arguments(options: &Options, diff: Option<&Path>) -> Vec<OsString> {
     let mut arguments: Vec<OsString> =
         ["mutants", "--in-place", "--test-tool=nextest", "--package"]

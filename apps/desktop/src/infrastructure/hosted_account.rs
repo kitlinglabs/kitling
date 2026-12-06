@@ -1,7 +1,7 @@
 //! Blocking HTTP and browser adapter for the hosted account API, including desktop sign-in.
 //!
 //! Passwords are never collected by the desktop app. Sign-in is OAuth 2.1 authorization code
-//! with PKCE (S256) and a loopback redirect (RFC 8252): the desktop listens on `127.0.0.1`,
+//! with PKCE and a loopback redirect (RFC 8252): the desktop listens on `127.0.0.1`,
 //! opens the service's authorize page in the system browser, receives the code on `/callback`,
 //! exchanges it for an access and a refresh token, and reads the account from `userinfo`. The
 //! tokens are stored only in Keychain.
@@ -35,45 +35,34 @@ use ureq::{
 use url::{Host, Url};
 use uuid::Uuid;
 
-/// The production service at `kitling.app`, which is also the OAuth issuer it publishes.
 const DEFAULT_ACCOUNT_API_BASE: &str = "https://kitling.app";
 const ACCOUNT_API_BASE_ENV: &str = "KITLING_ACCOUNT_API_BASE";
 const ANONYMOUS_SIGN_IN_PATH: &str = "/api/auth/sign-in/anonymous";
 const CURRENT_SESSION_PATH: &str = "/api/auth/get-session";
 const SIGN_OUT_PATH: &str = "/api/auth/sign-out";
 const AUTH_TOKEN_HEADER: &str = "set-auth-token";
-/// The OAuth issuer, relative to the service origin (RFC 9207 `iss`).
 const ISSUER_PATH: &str = "/api/auth";
 const AUTHORIZE_PATH: &str = "/api/auth/oauth2/authorize";
 const TOKEN_PATH: &str = "/api/auth/oauth2/token";
 const USERINFO_PATH: &str = "/api/auth/oauth2/userinfo";
 const REVOKE_PATH: &str = "/api/auth/oauth2/revoke";
-/// The public OAuth client the service registers for this app.
 const OAUTH_CLIENT_ID: &str = "kitling-desktop";
 const OAUTH_SCOPE: &str = "openid profile email offline_access";
 const USER_AGENT: &str = "Kitling Desktop";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-/// The loopback redirect path the service allows; only the port may vary.
 const CALLBACK_PATH: &str = "/callback";
-/// How long the browser has to return: the service's authorization code and sign-in page live
-/// this long too.
 const CALLBACK_WAIT: Duration = Duration::from_mins(10);
 const CALLBACK_IO_WAIT: Duration = Duration::from_secs(2);
-/// How long a wake-up connection to the loopback listener may take; loopback connects complete
-/// at once, so this only bounds a pathological stall.
 const CALLBACK_WAKE_TIMEOUT: Duration = Duration::from_millis(250);
 /// How often the deadline watchdog re-wakes the listener after the deadline, should the first
 /// wake-up race the waiting thread.
 const CALLBACK_WAKE_RETRY: Duration = Duration::from_millis(250);
-/// The page the browser shows once it has returned a code.
 const SIGNED_IN_PAGE: &str = "You're signed in. You can return to Kitling.";
-/// The page the browser shows once it has returned anything else for this sign-in.
 const NOT_SIGNED_IN_PAGE: &str = "Sign-in didn't finish. Return to Kitling.";
 
 #[derive(Clone)]
 pub struct HostedAccountClient {
-    /// Validated service origin, or the configuration error every request fails closed with.
     base_url: Result<String, AccountClientError>,
     agent: Agent,
 }
@@ -110,8 +99,6 @@ struct AnonymousAuthResponse {
     user: SessionUser,
 }
 
-/// The token endpoint's success answer. `id_token` is ignored: `userinfo` is the source of
-/// truth for who signed in.
 #[derive(Debug, Deserialize)]
 struct TokenResponse {
     access_token: SecretString,
@@ -134,37 +121,27 @@ struct UserInfoResponse {
     is_anonymous: bool,
 }
 
-/// An OAuth error answer: `{ "error": "...", "error_description": "..." }`.
 #[derive(Debug, Deserialize)]
 struct OAuthErrorResponse {
     error: String,
 }
 
-/// Result of serving one loopback connection.
 #[derive(Debug, Eq, PartialEq)]
 enum CallbackOutcome {
-    /// This sign-in's callback carried an authorization code.
     Code(String),
-    /// This sign-in's callback ended it without a code.
     Ended(AccountClientError),
-    /// An unrelated or forged request was rejected; keep waiting.
     Ignored,
 }
 
-/// What a callback must carry to belong to this sign-in.
 struct ExpectedCallback {
     state: String,
     issuer: String,
 }
 
-/// Unblocks a thread waiting in `accept` on `address`. The connection carries no request; the
-/// waiting thread re-checks cancellation and its deadline before serving anything.
 fn wake_listener(address: SocketAddr) {
     let _ = TcpStream::connect_timeout(&address, CALLBACK_WAKE_TIMEOUT);
 }
 
-/// A sign-in waiting for the browser to return to its loopback listener. Dropping it releases
-/// the listener.
 pub struct BrowserAuthFlow {
     authorization_url: String,
     redirect_uri: String,
@@ -174,7 +151,6 @@ pub struct BrowserAuthFlow {
     deadline: Instant,
 }
 
-/// An authorization code the browser returned, with what its one exchange must repeat.
 pub struct AuthorizationGrant {
     code: SecretString,
     verifier: SecretString,
@@ -182,7 +158,6 @@ pub struct AuthorizationGrant {
 }
 
 impl BrowserAuthFlow {
-    /// The authorize page to open in the system browser.
     #[must_use]
     pub fn authorization_url(&self) -> &str {
         &self.authorization_url
@@ -195,13 +170,6 @@ impl BrowserAuthFlow {
     /// for the up to ten minutes a browser sign-in may take; this future only awaits its
     /// result. Unrelated local connections and callbacks with another `state` are answered with
     /// `400 Bad Request` and do not end the wait.
-    ///
-    /// # Errors
-    ///
-    /// [`AccountClientError::AuthCanceled`] when cancelled here or in the browser,
-    /// [`AccountClientError::AuthTimedOut`] when the deadline passes,
-    /// [`AccountClientError::AuthFailed`] when the browser returns an error or another issuer's
-    /// response, or [`AccountClientError::BrowserUnavailable`] when the wait cannot start.
     pub async fn wait_for_code(
         self,
         cancel: &BrowserAuthCancel,
@@ -263,12 +231,6 @@ impl HostedAccountClient {
             .map_err(Clone::clone)
     }
 
-    /// Starts a sign-in: binds the loopback listener and builds the authorize page's URL.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AccountClientError::BrowserUnavailable`] when the loopback listener cannot be
-    /// bound, or the configuration error when the service URL is not usable.
     pub fn begin_browser_auth(
         &self,
         mode: BrowserAuthMode,
@@ -276,7 +238,6 @@ impl HostedAccountClient {
         self.begin_browser_auth_within(mode, CALLBACK_WAIT)
     }
 
-    /// [`Self::begin_browser_auth`] with a deadline `wait` from now.
     pub(crate) fn begin_browser_auth_within(
         &self,
         mode: BrowserAuthMode,
@@ -321,12 +282,6 @@ impl HostedAccountClient {
         })
     }
 
-    /// Exchanges the browser's code for tokens, then reads who signed in.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AccountClientError::AuthFailed`] when the service will not exchange the code,
-    /// or another account error when the service could not be used.
     pub fn complete_sign_in(
         &self,
         grant: &AuthorizationGrant,
@@ -350,8 +305,6 @@ impl HostedAccountClient {
         })
     }
 
-    /// Posts `form` to the token endpoint. A `400` or `401` answer becomes
-    /// `rejected(status, error)`.
     fn request_tokens(
         &self,
         form: &[(&str, &str)],
@@ -413,7 +366,6 @@ impl HostedAccountClient {
     }
 }
 
-/// The hosted service's browser sign-in: the [`BrowserSignIn`] adapter.
 pub struct HostedBrowserSignIn(pub Arc<HostedAccountClient>);
 
 impl BrowserSignIn for HostedBrowserSignIn {
@@ -434,8 +386,6 @@ impl BrowserSignIn for HostedBrowserSignIn {
     }
 }
 
-/// Opens the authorize page, waits (on a dedicated thread) for the browser to return to the
-/// loopback listener, then exchanges the code and reads who signed in.
 async fn authenticate_in_browser(
     browser: Arc<HostedAccountClient>,
     open_browser: OpenBrowser,
@@ -571,7 +521,6 @@ impl AccountClient for HostedAccountClient {
     }
 }
 
-/// Accepts an HTTPS service origin, or plain HTTP only for loopback development hosts.
 fn validated_api_base(raw: &str) -> Result<String, AccountClientError> {
     let trimmed = raw.trim().trim_end_matches('/');
     let url = Url::parse(trimmed).map_err(|_| AccountClientError::InsecureServiceUrl)?;
@@ -628,12 +577,6 @@ fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest)
 }
 
-/// Starts the loopback wait on a dedicated thread; the returned channel yields its result.
-///
-/// The waiting thread blocks in `accept`. Two things wake it: [`BrowserAuthCancel::cancel`],
-/// and a watchdog thread that connects once the deadline passes (it exits as soon as the wait
-/// ends, whichever way). Every wake-up connection is recognized by re-checking cancellation and
-/// the deadline before a request is served. The listener is closed before the result is sent.
 fn spawn_callback_wait(
     listener: TcpListener,
     deadline: Instant,
@@ -670,9 +613,6 @@ fn spawn_callback_wait(
     Ok(result)
 }
 
-/// Serves loopback connections, blocking in `accept`, until this sign-in's callback arrives, the
-/// deadline passes, or the caller cancels. Returns the authorization code. Only returns on a
-/// deadline or cancellation once something connects; see [`spawn_callback_wait`].
 fn receive_callback(
     listener: &TcpListener,
     deadline: Instant,
@@ -766,7 +706,6 @@ fn serve_callback(
     Ok(outcome)
 }
 
-/// What a callback carrying this sign-in's `state` means.
 fn callback_outcome(query: &HashMap<String, String>, issuer: &str) -> CallbackOutcome {
     // RFC 9207: an answer naming another issuer is a mix-up; never redeem its code.
     if query.get("iss").is_some_and(|iss| iss != issuer) {
@@ -791,7 +730,6 @@ fn write_response(
     write_http(stream, deadline, status, "text/plain; charset=utf-8", body)
 }
 
-/// Answers the browser with a one-sentence page that loads nothing else.
 fn write_page(stream: &mut TcpStream, deadline: Instant, message: &str) -> io::Result<()> {
     let page = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Kitling</title></head><body><p>{}</p></body></html>",
@@ -836,8 +774,6 @@ fn escape_html(text: &str) -> String {
     escaped
 }
 
-/// A loopback stand-in for the account service and the browser, for tests here and in the
-/// account runtime.
 #[cfg(test)]
 pub(crate) mod stub_service {
     use super::HostedAccountClient;
@@ -852,7 +788,6 @@ pub(crate) mod stub_service {
 
     const READ_WAIT: Duration = Duration::from_secs(30);
 
-    /// One request the stub received.
     #[derive(Clone, Debug)]
     pub(crate) struct SeenRequest {
         pub(crate) method: String,
@@ -863,12 +798,10 @@ pub(crate) mod stub_service {
     }
 
     impl SeenRequest {
-        /// The path without its query.
         pub(crate) fn route(&self) -> &str {
             self.path.split('?').next().unwrap_or_default()
         }
 
-        /// The `application/x-www-form-urlencoded` body as pairs, in order.
         pub(crate) fn form(&self) -> Vec<(String, String)> {
             url::form_urlencoded::parse(self.body.as_bytes())
                 .into_owned()
@@ -876,8 +809,6 @@ pub(crate) mod stub_service {
         }
     }
 
-    /// Each connection gets the next canned `(status, body)` answer, in order; every request
-    /// is recorded.
     pub(crate) struct StubService {
         pub(crate) base: String,
         seen: Arc<Mutex<Vec<SeenRequest>>>,
@@ -920,7 +851,6 @@ pub(crate) mod stub_service {
             HostedAccountClient::with_api_base(Some(&self.base))
         }
 
-        /// The issuer a callback names for this service.
         pub(crate) fn issuer(&self) -> String {
             format!("{}/api/auth", self.base)
         }
@@ -933,7 +863,6 @@ pub(crate) mod stub_service {
         }
     }
 
-    /// A successful token answer.
     pub(crate) fn tokens(access: &str, refresh: &str) -> serde_json::Value {
         serde_json::json!({
             "access_token": access,
@@ -946,7 +875,6 @@ pub(crate) mod stub_service {
         })
     }
 
-    /// A `userinfo` answer for the person, or for a guest.
     pub(crate) fn userinfo(is_anonymous: bool) -> serde_json::Value {
         serde_json::json!({
             "sub": "account_1",
@@ -966,7 +894,6 @@ pub(crate) mod stub_service {
         )
     }
 
-    /// The query value `name` in `url`.
     pub(crate) fn query_value(url: &str, name: &str) -> Option<String> {
         Url::parse(url).ok().and_then(|url| {
             url.query_pairs()
@@ -975,9 +902,6 @@ pub(crate) mod stub_service {
         })
     }
 
-    /// Plays the browser returning to the loopback listener named by `authorization_url`'s
-    /// `redirect_uri`, with `query` as the callback's query (`STATE` is replaced by the
-    /// authorize request's state). Runs on its own thread; joins to the raw HTTP answer.
     pub(crate) fn return_to_app(
         authorization_url: &str,
         query: &str,

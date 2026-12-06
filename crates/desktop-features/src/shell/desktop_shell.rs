@@ -89,7 +89,6 @@ pub(crate) struct MutationState {
 }
 
 impl MutationState {
-    /// Whether any mutation is in flight.
     pub(crate) fn is_busy(&self) -> bool {
         !self.outstanding.is_empty()
     }
@@ -104,15 +103,16 @@ impl MutationState {
         MutationTicket(ticket)
     }
 
-    /// Ends `ticket`'s mutation. A ticket a Library switch forgot has nothing left to end.
-    #[allow(clippy::needless_pass_by_value)] // Taking the ticket is what stops a second finish.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "consuming the ticket prevents finishing the same mutation twice"
+    )]
     pub(crate) fn finish(&mut self, ticket: MutationTicket, cx: &mut Context<Self>) {
         if self.outstanding.remove(&ticket.0) && self.outstanding.is_empty() {
             cx.notify();
         }
     }
 
-    /// Forgets every outstanding mutation: they belong to the Library being left.
     pub(crate) fn forget_outstanding(&mut self, cx: &mut Context<Self>) {
         if self.is_busy() {
             self.outstanding.clear();
@@ -122,21 +122,14 @@ impl MutationState {
 }
 
 pub struct KitlingDesktop {
-    /// The route, sidebar, and history facts the chrome observes.
     shell_state: Entity<ShellState>,
     pub(crate) settings_route: Entity<SettingsRoute>,
-    /// The Settings page, built on its first visit.
     pub(crate) settings_view: Option<Entity<SettingsView>>,
     pub(crate) setup_route: Entity<SetupRoute>,
-    /// The Setup page, built when Setup first shows.
     pub(crate) setup_view: Option<Entity<SetupView>>,
-    /// Every known Harness, read once when Settings or Setup is first built and shared by both.
     harness_catalog: Option<Arc<HarnessCatalog>>,
     pub(crate) mutation_state: Entity<MutationState>,
-    /// The progress bar the app frame draws above the shell while a mutation runs.
     mutation_progress: Entity<MutationProgressView>,
-    /// The Resource editor: its state, create flow, sheet, dialog, import, and save.
-    /// Built on first use by [`Self::resource_editor`], like the Prompts and Contexts views.
     pub(crate) resource_editor: Option<Entity<ResourceEditorController>>,
     pub(crate) context_view: Option<Entity<ContextView>>,
     pub(crate) lifecycle_pending: bool,
@@ -147,18 +140,10 @@ pub struct KitlingDesktop {
     pub(crate) library_route: Entity<LibraryRoute>,
     pub(crate) global_search_route: Entity<GlobalSearchRoute>,
     pub(crate) prompt_view: Option<Entity<PromptView>>,
-    /// The Discover page, built on its first visit.
     pub(crate) discover_view: Option<Entity<DiscoverView>>,
-    /// The Usage page, built on its first visit.
     pub(crate) usage_view: Option<Entity<UsageView>>,
-    /// The Evals page, built on its first visit.
     pub(crate) evals_view: Option<Entity<EvalsView>>,
-    /// A Resource Usage asked to edit, opened in the Library: the editor opens once its detail
-    /// loads (`route_events::open_resource_for_edit`).
     pub(crate) edit_when_loaded: Option<domain::identifiers::ResourceId>,
-    /// Usage borrowed the Library's selection to load user-wide instructions for their editor:
-    /// the instructions, and the selection they replaced, which comes back once the editor opens
-    /// or the load ends.
     pub(crate) selection_borrowed_by_usage: Option<(
         domain::identifiers::ResourceId,
         Option<domain::identifiers::ResourceId>,
@@ -168,44 +153,31 @@ pub struct KitlingDesktop {
     pub(crate) titlebar_controls: Entity<TitlebarControlsView>,
     /// The screen shown in place of the sidebar and pages while the Library can't be opened.
     pub(crate) library_unavailable: Entity<LibraryUnavailableView>,
-    /// Window and pane subscriptions, and those of the parts built on first use.
     subscriptions: Vec<Subscription>,
-    /// Discover's location when last looked at, so a change can be recorded as where it came from.
     pub(crate) discover_seen: DiscoverLocation,
-    /// Notifications held while Setup shows, shown once it ends.
     pub(super) held_notices: Vec<super::change_notices::HeldNotice>,
-    /// This window showed the unexpected-quit toast; it shows once per window.
     pub(super) unexpected_quit_announced: bool,
-    /// A Discover link opened while Setup shows, opened once it ends.
     pub(super) held_discover_link: Option<domain::discover_link::DiscoverLink>,
-    /// The Library whose copies made by mistake were read for the one-time review, so it is
-    /// read once per Library opened.
     pub(super) numbered_copies_read: Option<engine::ids::LibraryId>,
-    /// Harness folder changes already announced in this window, so each is told once.
     pub(super) root_changes_announced: Vec<engine::harness_catalog::TargetRootChange>,
 }
 
-/// The shell root's handle: the root tracks it, so the shell's key context and actions apply
-/// whatever route is shown.
 impl Focusable for KitlingDesktop {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
 
-/// Startup facts `KitlingDesktop::new` resolves from the process and the preference store.
 pub(crate) struct ShellStartup {
     pub(crate) data_root: Option<PathBuf>,
     pub(crate) fresh_library: bool,
     pub(crate) sidebar_surface_mode: SidebarSurfaceMode,
     pub(crate) theme_preference: ThemePreference,
     pub(crate) setup_preferences: SetupPreferences,
-    /// Setup has not reached Done or Set up later, so the window opens on it.
     pub(crate) setup_unfinished: bool,
 }
 
 impl KitlingDesktop {
-    /// Resolves startup state, builds the shell, then starts update, Library, and account work.
     pub(crate) fn new(
         data_root: Option<PathBuf>,
         fresh_library: bool,
@@ -251,10 +223,6 @@ impl KitlingDesktop {
         this
     }
 
-    /// Builds the shell from resolved startup state without reading or writing preferences,
-    /// checking for updates, or starting Library and account work. Only what the first route
-    /// shows is built here; the Settings, Setup, Prompts, and Contexts views, the Resource editor,
-    /// the inspector, and the search palette are built when first used.
     #[expect(
         clippy::too_many_lines,
         reason = "creates the always-present routes and panes in dependency order"
@@ -389,8 +357,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Follows the window's appearance for the System theme, announces an available update, and
-    /// re-renders the shell when the route or sidebar it places changes.
     fn observe_window(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
         let updater = self.settings_route.read(cx).updater();
         // The shell state also notifies on every history step; the shell places only these.
@@ -581,10 +547,6 @@ impl KitlingDesktop {
         ]
     }
 
-    /// Applies what the Resources route reports: closing the details, the version history,
-    /// Settings → Harnesses, a detail loaded for a waiting Edit, and ended deletions.
-    /// Tells the person, once, that a change now waits in a Project's git for them to commit.
-    /// The Project's page and its sidebar dot keep saying so until git shows nothing left.
     fn announce_changes_to_commit(&self, window: &mut Window, cx: &mut Context<Self>) {
         let changes = self
             .library
@@ -662,8 +624,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Watches which harness folders changed since the last launch, so each change is told in
-    /// the window.
     fn observe_harnesses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {
             return;
@@ -688,7 +648,6 @@ impl KitlingDesktop {
         self.mutation_state.read(cx).is_busy()
     }
 
-    /// The Prompts view, built on the first visit to Prompts.
     pub(crate) fn prompt_view(
         &mut self,
         window: &mut Window,
@@ -720,14 +679,12 @@ impl KitlingDesktop {
         view
     }
 
-    /// How Prompts and Contexts place their panes in the content column beside the sidebar.
     fn pane_layout(&self, window: &Window, cx: &App) -> PaneLayout {
         let sidebar = SIDEBAR_MEASUREMENTS.width(self.shell_state.read(cx).sidebar_collapsed());
         let width = window.viewport_size().width;
         PaneLayout::for_widths(width, width - sidebar)
     }
 
-    /// Hands Prompts and Contexts the layout for the current window and sidebar.
     fn sync_pane_layout(&self, window: &Window, cx: &mut Context<Self>) {
         let layout = self.pane_layout(window, cx);
         if let Some(view) = &self.prompt_view {
@@ -738,9 +695,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// The Discover page, built on the first visit to Discover. Install opens a pick's Install
-    /// sheet; Retry refreshes the picks.
-    /// Shows Discover searching for `query`, with focus in its search field.
     pub(crate) fn search_discover(
         &mut self,
         query: &str,
@@ -826,8 +780,6 @@ impl KitlingDesktop {
         view
     }
 
-    /// Every known Harness, read on first use: the registry is installed once at startup, so
-    /// Settings and Setup share one reading.
     fn harness_catalog(&mut self) -> Arc<HarnessCatalog> {
         Arc::clone(
             self.harness_catalog
@@ -835,8 +787,6 @@ impl KitlingDesktop {
         )
     }
 
-    /// The Settings page, built on the first visit to Settings. It reads the Resource editor once
-    /// both exist, whichever is built first.
     pub(crate) fn settings_view(
         &mut self,
         window: &Window,
@@ -878,7 +828,6 @@ impl KitlingDesktop {
         view
     }
 
-    /// The Setup page, built when Setup first shows.
     pub(crate) fn setup_view(
         &mut self,
         window: &Window,
@@ -910,8 +859,6 @@ impl KitlingDesktop {
         view
     }
 
-    /// The Usage page, built on the first visit to Usage. A row opens its Resource in the
-    /// Library; the period's changes go in the history.
     pub(crate) fn usage_view(
         &mut self,
         window: &Window,
@@ -959,9 +906,6 @@ impl KitlingDesktop {
         view
     }
 
-    /// The Evals view, built on the first visit to Evals and kept while the window lives: it
-    /// follows the Library's runs even while another page shows, so a run that ends there
-    /// still posts its notification.
     pub(crate) fn evals_view(
         &mut self,
         window: &Window,
@@ -988,7 +932,6 @@ impl KitlingDesktop {
         view
     }
 
-    /// The Contexts view, built on the first visit to Contexts.
     pub(crate) fn context_view(
         &mut self,
         window: &mut Window,
@@ -1013,8 +956,6 @@ impl KitlingDesktop {
         view
     }
 
-    /// The Resource editor, built on first use: a create, an edit, an import, a proposal review,
-    /// or a Settings instruction page. Settings and the Resource collection read it once built.
     pub(crate) fn resource_editor(
         &mut self,
         window: &mut Window,
@@ -1049,7 +990,6 @@ impl KitlingDesktop {
         editor
     }
 
-    /// The progress bar the app frame draws above the shell.
     pub(crate) const fn mutation_progress(&self) -> &Entity<MutationProgressView> {
         &self.mutation_progress
     }
@@ -1084,8 +1024,6 @@ mod requests_tests;
 #[path = "change_notices_tests.rs"]
 mod change_notices_tests;
 
-/// "deploy deleted in comfy-app. Commit it in git when you're ready." for one change, or the
-/// count for several.
 pub(crate) fn changes_to_commit_notice(
     project_name: &str,
     changes: &[crate::routes::library::library_session_controller::NewChange],

@@ -4,12 +4,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Task};
 
-/// How long a keystroke counts as part of a burst. Query reads take well under a millisecond, so
-/// this only limits how often a fast typist replaces the results.
 pub(crate) const INPUT_DEBOUNCE: Duration = Duration::from_millis(40);
 
-/// Owns at most one pending delayed callback; scheduling again or cancelling drops the previous
-/// one, so only the last request within the delay runs.
 #[derive(Default)]
 pub(crate) struct Debounced {
     task: Option<Task<()>>,
@@ -29,8 +25,6 @@ impl Debounced {
         }));
     }
 
-    /// Answers a keystroke: the first after a pause runs right away, and the rest of a burst wait
-    /// for typing to pause so only the last of them runs.
     pub(crate) fn schedule_input<T: 'static>(
         &mut self,
         cx: &Context<T>,
@@ -73,8 +67,6 @@ impl QuietWindow {
         }
     }
 
-    /// Asks for `callback` to run once requests pause. `window` finds this window again on the
-    /// entity, so the callback can start the next one fresh.
     pub(crate) fn request<T: 'static>(
         &mut self,
         cx: &Context<T>,
@@ -91,7 +83,6 @@ impl QuietWindow {
         });
     }
 
-    /// Drops a pending run; the next request starts a new window.
     pub(crate) fn cancel(&mut self) {
         self.debounce.cancel();
         self.first_request = None;

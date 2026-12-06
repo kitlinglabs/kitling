@@ -88,12 +88,10 @@ pub(crate) mod toolbar;
 
 use toolbar::ResourceFilterProperty;
 
-/// A Project page with nothing of its own.
 pub(crate) const PROJECT_EMPTY_TITLE: &str = "Nothing just for this project yet";
 pub(crate) const PROJECT_EMPTY_DESCRIPTION: &str =
     "Skills and agents saved in this repository's agent folders show here.";
 
-/// A creation entry chosen from the collection's "New resource" menu.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CreateIntent {
     Resource(ResourceKind),
@@ -102,36 +100,31 @@ pub(crate) enum CreateIntent {
     Import,
 }
 
-/// A row-scoped action chosen from a Resource row or grid card's right-click context menu.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceRowAction {
-    /// Open the Resource's details and enter inline Edit mode.
-    Edit { resource_id: ResourceId },
-    /// Copy the Resource's invocation command (`/kitling:<slug>` or `kitling:<slug>`).
+    Edit {
+        resource_id: ResourceId,
+    },
     CopyInvocation {
         kind: ResourceKind,
         slug: domain::identifiers::ResourceSlug,
     },
-    /// Turn the Resource off (or back on when `turn_on`).
     SetOff {
         target: crate::routes::resources::resource_route::turn_off::TurnOffTarget,
         turn_on: bool,
     },
-    /// Open the tag picker for this specific Resource.
     Tag {
         resource_id: ResourceId,
         name: String,
     },
-    /// Open the Share sheet for this Skill.
     Share(crate::routes::library::share_sheet::SharedSkill),
-    /// Open this Resource's Version history.
-    VersionHistory { resource_id: ResourceId },
-    /// Reveal this Resource's local file or bundle folder in Finder.
+    VersionHistory {
+        resource_id: ResourceId,
+    },
     ShowInFinder {
         resource_id: ResourceId,
         origin_summary: Option<String>,
     },
-    /// Open the Delete sheet for this Resource.
     Delete(SelectedResource),
 }
 
@@ -140,16 +133,13 @@ pub(crate) enum ResourceRowAction {
 /// which navigation history records, and requests that open another route.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceCollectionEvent {
-    /// A row or card was activated with the pointer.
     Select {
         resource_id: ResourceId,
     },
-    /// Keyboard navigation chose a target; `None` means the collection is empty.
     Navigate {
         resource_id: Option<ResourceId>,
         open_details: bool,
     },
-    /// Enter on the focused collection.
     OpenSelected,
     KindFilter {
         filter: KindFilter,
@@ -160,7 +150,6 @@ pub(crate) enum ResourceCollectionEvent {
         reset_kind: bool,
     },
     RemoveHarnessFilter,
-    /// Lists only the Resources that are off, or every Resource again.
     OffFilter(bool),
     FilterOperator {
         property: ResourceFilterProperty,
@@ -174,38 +163,24 @@ pub(crate) enum ResourceCollectionEvent {
     Reload,
     ManageHarnesses,
     Create(CreateIntent),
-    /// Selecting several Resources began: the details close, as no single one is selected.
     SelectingStarted,
-    /// Delete on the selection bar: the selected Resources go to the Delete sheet.
     DeleteSelected,
-    /// Turn off (or Turn on) on the selection bar: the selected Skills, Agents and Commands.
     TurnOffSelected,
-    /// Filters › Tag: lists only one tag's Resources or the untagged ones, or every Resource
-    /// again (its chip's remove).
     TagFilter(Option<engine::queries::ResourceTagFilter>),
-    /// The Source filter chip's remove: every Resource again.
     RemoveSourceFilter,
-    /// The Tag popover: gives `tag` (as typed) to every selected Resource, or takes it from
-    /// them all when `add` is false.
     TagSelected {
         tag: String,
         add: bool,
     },
-    /// A tag page's Turn off these N (or Turn on, or Turn off the other N).
     SwitchTag {
         turn_on: bool,
     },
-    /// A tag page's More → Rename tag.
     RenameTag,
-    /// A tag page's More → Remove tag.
     RemoveTag,
-    /// A row-scoped action from a Resource row or grid card's right-click menu.
     RowAction(ResourceRowAction),
-    /// Dismisses the one-time automatic-sync notice (D1).
     DismissAutoSyncNotice,
 }
 
-/// How the Library route arranges the collection and the detail pane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceRouteLayout {
     Collection(ResourceListPresentation),
@@ -253,7 +228,6 @@ fn window_is_compact(window: &Window) -> bool {
     window.viewport_size().width < px(LIBRARY_COMPACT_WIDTH)
 }
 
-/// The list row `offset` rows from the current one (the last or first with none).
 fn list_step(offset: isize) -> impl FnOnce(Option<usize>, usize) -> usize {
     move |current, count| match (current, offset.is_negative()) {
         (Some(index), true) => index.saturating_sub(offset.unsigned_abs()),
@@ -263,7 +237,6 @@ fn list_step(offset: isize) -> impl FnOnce(Option<usize>, usize) -> usize {
     }
 }
 
-/// The grid card one step in `direction` from the current one.
 fn grid_step(direction: GridNavigation) -> impl FnOnce(Option<usize>, usize) -> usize {
     move |current, count| {
         current.map_or_else(
@@ -279,7 +252,6 @@ fn grid_step(direction: GridNavigation) -> impl FnOnce(Option<usize>, usize) -> 
     }
 }
 
-/// Emits collection events from element callbacks without keeping the view alive.
 #[derive(Clone)]
 struct CollectionEmitter(WeakEntity<ResourceCollectionView>);
 
@@ -293,36 +265,25 @@ impl CollectionEmitter {
     }
 }
 
-/// The error state's title when the Library's items could not be read.
 const ITEMS_LOAD_FAILED: &str = "Couldn’t load resources";
-/// The error state's title, and its one line, once the Library stopped serving.
 const LIBRARY_UNUSABLE: &str = "Kitling stopped using this Library";
 const QUIT_AND_REOPEN: &str = "Quit and reopen Kitling.";
-/// The status beside items a retry is refreshing.
 const UPDATING: &str = "Updating";
-/// Opens the list of AI harness folders a refresh couldn't read.
 const UNREADABLE_FOLDERS_SHOW: &str = "Show folders";
 
-/// What narrows a Library page that lists nothing, so its empty state names only that.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum NoResultsCriteria {
-    /// A search, with its text.
     Search(String),
-    /// A kind filter.
     Filters,
-    /// A search and a kind filter.
     SearchAndFilters(String),
-    /// The Off filter alone: nothing is off.
     NothingOff,
 }
 
-/// The empty state of the Off filter alone, and what Off is for.
 const NOTHING_OFF_TITLE: &str = "Nothing is off";
 const NOTHING_OFF_DESCRIPTION: &str =
     "A skill, agent or command you turn off stays here, and no AI harness loads it.";
 
 impl NoResultsCriteria {
-    /// `filtered`: any filter narrows the page; `only_off`: the Off filter alone does.
     fn new(query: &str, filtered: bool, only_off: bool) -> Self {
         let query = query.trim();
         match (query.is_empty(), filtered) {
@@ -333,7 +294,6 @@ impl NoResultsCriteria {
         }
     }
 
-    /// The empty state's description and its clear action's label.
     fn copy(&self) -> (String, &'static str) {
         match self {
             Self::Search(query) => (format!("No resources match “{query}”."), "Clear search"),
@@ -350,8 +310,6 @@ impl NoResultsCriteria {
     }
 }
 
-/// Whether the Library holds nothing at all: no search, kind filter or other filter (`narrowed`:
-/// a harness, Off, or tag filter) narrows an empty page.
 fn library_is_genuinely_empty(
     view: &ResourceListView,
     narrowed: bool,
@@ -365,7 +323,6 @@ fn library_is_genuinely_empty(
         && view.total_count == 0
 }
 
-/// The "Refresh Library and harnesses status" icon control shared by Library surfaces.
 pub(crate) fn retry_refresh_button(
     id: &'static str,
     on_activate: impl Fn(&mut Window, &mut App) + 'static,
@@ -389,27 +346,15 @@ pub(crate) struct ResourceCollectionView {
     library_route: Entity<LibraryRoute>,
     library: Entity<LibrarySessionController>,
     selection: Entity<Selection>,
-    /// Read when a navigation key is pressed; the pane does not render the route or the editor.
     shell_state: Entity<ShellState>,
-    /// The Resource editor's state, once the editor is first used.
     editor: Option<Entity<ResourceEditorState>>,
-    /// The Library data failure and its retry progress across renders.
     data_error_banner: LibraryDataErrorBanner,
-    /// The data error and refresh state last folded in. A change is folded in, not every
-    /// render: a retry shows progress until the refresh it starts is seen to finish.
     banner_inputs: (Option<LibraryDataErrorKind>, bool),
-    /// The presentation used by the latest render; keyboard navigation follows what is shown.
     presentation: ResourceListPresentation,
-    /// Beside the details the filter field is an icon until it is opened.
     search_open: bool,
-    /// The refresh bar lists the AI harness folders it couldn't read.
     unreadable_folders_open: bool,
-    /// The filter bar meets the window's top edge, so its background drags the window.
     window_drag: WindowDrag,
-    /// The line under the results header about AI harnesses: none gets the Library yet, or the
-    /// first has just arrived.
     harness_line: HarnessLine,
-    /// The selection bar's Tag popover, while open.
     tag_popover: Option<tag_popover::TagPopover>,
     _subscriptions: Vec<Subscription>,
 }
@@ -469,7 +414,6 @@ impl ResourceCollectionView {
         view
     }
 
-    /// Follows a landed harness detection into the line about AI harnesses.
     fn follow_harnesses(&mut self, cx: &mut Context<Self>) {
         let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {
             return;
@@ -490,7 +434,6 @@ impl ResourceCollectionView {
         }
     }
 
-    /// The Library's notice slot under the results header, as `id`.
     fn notice_slot(
         id: &'static str,
         cx: &App,
@@ -512,9 +455,6 @@ impl ResourceCollectionView {
             .text_color(cx.theme().muted_foreground)
     }
 
-    /// The line under the results header about AI harnesses: none gets the Library yet, with
-    /// the way to set one up, or the first arrived, until dismissed. (Kitling quitting
-    /// unexpectedly is a toast, so nothing here moves.)
     fn render_harness_line(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         let line = Self::notice_slot("library-harness-line", cx);
         match &self.harness_line {
@@ -571,8 +511,6 @@ impl ResourceCollectionView {
         }
     }
 
-    /// One-time calm notice under the results header when Kitling automatically backed up and
-    /// synced differing harness copies (D1), with a Dismiss action that silences it permanently.
     fn render_auto_sync_notice(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         let count = self
             .library_route
@@ -605,7 +543,6 @@ impl ResourceCollectionView {
         )
     }
 
-    /// Find (⌘F): opens the filter field when it is an icon and puts focus in it.
     pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = true;
         let search = self.library_route.read(cx).model().search.clone();
@@ -617,7 +554,6 @@ impl ResourceCollectionView {
         self.editor = Some(editor);
     }
 
-    /// Library keyboard navigation is available: the Library route shows and no editor is open.
     fn navigation_enabled(&self, cx: &App) -> bool {
         self.shell_state.read(cx).route().is_library()
             && self
@@ -634,8 +570,6 @@ impl ResourceCollectionView {
         project_library_route_resources(self.library_route.read(cx))
     }
 
-    /// Scrolls `resource_id`'s row into view, as a list row and as a grid card, whichever the
-    /// next render draws (opening the details turns a grid into a list).
     pub(crate) fn reveal(&self, resource_id: &ResourceId, cx: &mut Context<Self>) {
         let Some(index) = self.resource_list_view(cx).page.as_ref().and_then(|page| {
             page.entries
@@ -693,7 +627,6 @@ impl ResourceCollectionView {
         }
     }
 
-    /// Selects a grid card and keeps its row in view in the grid's own scroll handle.
     pub(crate) fn activate_grid_card(
         &self,
         resource_id: ResourceId,
@@ -709,9 +642,6 @@ impl ResourceCollectionView {
         cx.emit(ResourceCollectionEvent::Select { resource_id });
     }
 
-    /// The collection keeps keyboard focus on its container (one tab stop) and marks the
-    /// selected item as the active descendant; the ring follows the selection only for keyboard
-    /// focus.
     fn focus_ring(&self, window: &Window, cx: &App) -> bool {
         window.last_input_was_keyboard() && self.library_route.focus_handle(cx).is_focused(window)
     }
@@ -772,7 +702,6 @@ impl ResourceCollectionView {
         cx.notify();
     }
 
-    /// The shown rows' Resources, in order.
     fn shown_ids(&self, cx: &App) -> Vec<ResourceId> {
         self.resource_list_view(cx)
             .page
@@ -782,7 +711,6 @@ impl ResourceCollectionView {
             })
     }
 
-    /// What a Delete acts on, and whether it is off, for each shown row.
     fn shown_targets(&self, cx: &App) -> Vec<SelectedResource> {
         self.resource_list_view(cx)
             .page
@@ -795,7 +723,6 @@ impl ResourceCollectionView {
             })
     }
 
-    /// Starts selecting several with `many`: the details close and the list keeps focus.
     fn begin_selecting(&self, many: ManySelection, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_targets(cx);
         self.selection
@@ -810,15 +737,12 @@ impl ResourceCollectionView {
             .update(cx, |selection, cx| selection.update_many(shown, cx, change));
     }
 
-    /// The single selection as the start of a selection of several: selected when `keep`, and
-    /// the anchor either way.
     fn many_from_single(&self, keep: bool, cx: &App) -> ManySelection {
         let single = self.selection.read(cx).selected_id().cloned();
         let ids = single.iter().filter(|_| keep).cloned().collect();
         ManySelection::new(ids, single)
     }
 
-    /// Select on the toolbar: selecting starts with nothing selected.
     pub(super) fn start_selecting(&self, window: &mut Window, cx: &mut Context<Self>) {
         let many = self.many_from_single(false, cx);
         self.begin_selecting(many, window, cx);
@@ -869,8 +793,6 @@ impl ResourceCollectionView {
         });
     }
 
-    /// Space: the keyboard's row in or out of the selection; on a single selection, selecting
-    /// starts with it.
     fn toggle_selected(
         &mut self,
         _: &ToggleResourceSelected,
@@ -892,7 +814,6 @@ impl ResourceCollectionView {
         }
     }
 
-    /// Shift+↑/↓: the range from the anchor follows the keyboard.
     fn extend_selection(&self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.navigation_enabled(cx) {
             return;
@@ -950,7 +871,6 @@ impl ResourceCollectionView {
         self.extend_selection(true, window, cx);
     }
 
-    /// ⌘A, or Select all on the bar: every shown row.
     pub(super) fn select_all(&self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_ids(cx);
         if self.selection.read(cx).many().is_none() {
@@ -972,7 +892,6 @@ impl ResourceCollectionView {
         }
     }
 
-    /// Whether the last render drew the grid, so the arrow keys move by its columns.
     fn grid_is_active(&self, cx: &App) -> bool {
         self.presentation.collection_view(
             self.library_route
@@ -1024,7 +943,6 @@ impl ResourceCollectionView {
         }
     }
 
-    /// Home and End: the first or last Resource, in any layout.
     fn select_end(&self, last: bool, window: &Window, cx: &mut Context<Self>) {
         if !self.navigation_enabled(cx) {
             return;
@@ -1125,7 +1043,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    /// Asks again for what failed: the failed page, or else the whole Library.
     fn retry_library_data(&mut self, cx: &mut Context<Self>) {
         let page_failed = self
             .library_route
@@ -1141,8 +1058,6 @@ impl ResourceCollectionView {
         });
     }
 
-    /// A Library data failure with no items shown, in place of the list: the Library stopped
-    /// serving, with nothing to try again, or the items could not be read, with a retry.
     fn render_load_failed(kind: LibraryDataErrorKind, cx: &Context<Self>) -> gpui::AnyElement {
         if kind == LibraryDataErrorKind::Unusable {
             // Trying again can only fail the same way once the Library is unusable.
@@ -1162,8 +1077,6 @@ impl ResourceCollectionView {
         .into_any_element()
     }
 
-    /// A Library data failure, or its retry, above items already shown, which stay. Several
-    /// unreadable AI harness folders are listed behind a disclosure.
     fn render_refresh_status(
         &self,
         retrying: bool,
@@ -1592,8 +1505,6 @@ mod tests {
         );
     }
 
-    /// A page that lists nothing names only what narrowed it, and clears only that. The Off
-    /// filter alone says nothing is off.
     #[test]
     fn no_results_copy_names_only_the_active_criteria() {
         assert_eq!(
@@ -1691,8 +1602,6 @@ mod tests {
     use engine::commands::OperationKind;
     use std::time::Duration;
 
-    /// Makes the Library's Resource page reads answer `answer` from now on, as a verify
-    /// scenario does.
     fn fault_pages(answer: FaultAnswer, times: Option<u32>, cx: &mut gpui::VisualTestContext) {
         let fault = ReadFault::new(OperationKind::ReadResourcePage, answer);
         let fault = match times {
@@ -1702,8 +1611,6 @@ mod tests {
         cx.update(|_, cx| VerifyFaults::install(cx, &[fault]));
     }
 
-    /// A Library holding one Skill, "Review", opened on the Resources route with `faults`
-    /// already answering its page reads.
     fn open_resources<'a>(
         faults: &[ReadFault],
         cx: &'a mut gpui::TestAppContext,
@@ -1736,7 +1643,6 @@ mod tests {
         })
     }
 
-    /// Whether the "Review" row (or card) is drawn.
     fn review_drawn(cx: &mut gpui::VisualTestContext) -> bool {
         cx.update(|window, cx| {
             window.refresh();
@@ -1758,7 +1664,6 @@ mod tests {
         cx.simulate_click(center, gpui::Modifiers::default());
     }
 
-    /// Re-reads the shown page, as a change in the Library does.
     fn invalidate_pages(
         shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
         cx: &mut gpui::VisualTestContext,
@@ -1799,7 +1704,6 @@ mod tests {
         });
     }
 
-    /// Try again clears the error at once and shows the read running.
     #[gpui::test]
     fn retrying_the_resources_clears_the_error(cx: &mut gpui::TestAppContext) {
         let (_library, _, cx) = open_resources(&[page_fault(FaultAnswer::Fail)], cx);
@@ -1817,7 +1721,6 @@ mod tests {
         );
     }
 
-    /// A re-read that fails keeps the rows and says so above them, with a retry; no alert.
     #[gpui::test]
     fn a_failed_refresh_keeps_the_resources(cx: &mut gpui::TestAppContext) {
         let (_library, shell, cx) = open_resources(&[], cx);
@@ -1837,7 +1740,6 @@ mod tests {
         });
     }
 
-    /// Nothing that says the read failed, or that the Library is empty, is drawn.
     fn assert_quiet(cx: &mut gpui::VisualTestContext, step: usize) {
         for id in [
             "resources-load-error",
@@ -1849,8 +1751,6 @@ mod tests {
         }
     }
 
-    /// A busy Library is retried quietly, with a growing pause, until the page loads; nothing
-    /// says it failed, or that the Library is empty, while it does.
     #[gpui::test]
     fn busy_resources_are_retried_quietly_until_they_load(cx: &mut gpui::TestAppContext) {
         let (_library, _, cx) = open_resources(&[page_fault(FaultAnswer::Busy).times(2)], cx);
@@ -1862,7 +1762,6 @@ mod tests {
         assert!(review_drawn(cx), "the page loads");
     }
 
-    /// A Library still busy after every quiet retry is a failure after all, with Try again.
     #[gpui::test]
     fn resources_busy_past_every_retry_become_an_error(cx: &mut gpui::TestAppContext) {
         let (_library, _, cx) = open_resources(&[page_fault(FaultAnswer::Busy)], cx);

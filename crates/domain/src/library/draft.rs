@@ -49,24 +49,15 @@ struct ResourceDraftFields {
 }
 
 impl ResourceDraft {
-    /// Maximum UTF-8 bytes retained for an in-progress Resource name.
     pub const MAX_NAME_BYTES: usize = 512;
-    /// Maximum UTF-8 bytes retained for an in-progress Resource description.
     pub const MAX_DESCRIPTION_BYTES: usize = 32 * 1024;
-    /// Maximum UTF-8 bytes retained for an in-progress Resource entrypoint.
     pub const MAX_CONTENT_BYTES: usize = 10 * 1024 * 1024;
-    /// Maximum bytes retained for a draft timestamp.
     pub const MAX_TIMESTAMP_BYTES: usize = 128;
 
     /// Builds a validated, recoverable Resource draft.
     ///
     /// Empty name and content values are accepted because they are valid transient editor states.
     /// The explicit commit boundary remains responsible for complete Resource validation.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for unsupported Resource kinds, NUL-containing or over-limit
-    /// text, invalid tags, or an invalid timestamp.
     #[allow(
         clippy::too_many_arguments,
         reason = "validated constructor: one argument per invariant-checked field"
@@ -162,14 +153,12 @@ impl ResourceDraft {
         &self.content
     }
 
-    /// Retains an explicit policy, including a deliberate reset to the default.
     #[must_use]
     pub const fn with_invocation_policy(mut self, policy: InvocationPolicy) -> Self {
         self.invocation_policy = Some(policy);
         self
     }
 
-    /// Returns `None` when the editor did not capture invocation policy.
     #[must_use]
     pub const fn invocation_policy(&self) -> Option<InvocationPolicy> {
         self.invocation_policy
@@ -220,13 +209,15 @@ impl<'de> Deserialize<'de> for ResourceDraft {
     }
 }
 
-/// Typed result of attempting to persist a generated Resource draft snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceDraftWriteOutcome {
-    /// The draft was inserted or replaced by a newer generation.
-    Persisted { generation: DraftGeneration },
+    Persisted {
+        generation: DraftGeneration,
+    },
     /// This generation was already durable, so the stored snapshot was left unchanged.
-    AlreadyCurrent { generation: DraftGeneration },
+    AlreadyCurrent {
+        generation: DraftGeneration,
+    },
     /// A newer generation was already durable, so this stale completion was ignored.
     IgnoredStale {
         attempted_generation: DraftGeneration,

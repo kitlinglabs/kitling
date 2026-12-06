@@ -35,17 +35,14 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-/// What a writer does when another writer of this process holds the lock.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum InProcessHolder {
-    /// Queue behind a writer on another thread until it releases the lock.
     Wait,
     /// Fail at once, for best-effort work that must never block on a writer.
     Fail,
 }
 
 impl LibraryLock {
-    /// Acquires the lock, queueing behind a writer on another thread of this process.
     #[cfg(test)]
     pub(super) fn acquire(data_root: &Path) -> Result<Self, AuthoringError> {
         Self::acquire_with(data_root, InProcessHolder::Wait)
@@ -127,7 +124,7 @@ impl LibraryLock {
                     drop(held);
                     tracing::debug!("library writer lock acquired");
                     return Ok(Self {
-                        _file: file,
+                        file: Some(file),
                         identity,
                         span: span.clone(),
                         acquired_at: Instant::now(),
@@ -148,19 +145,14 @@ impl LibraryLock {
     }
 }
 
-/// How long a writer waits for a holder that is not a writer of this process.
 const FOREIGN_HOLDER_WAIT: Duration = Duration::from_secs(2);
 
 const FOREIGN_HOLDER_POLL: Duration = Duration::from_millis(5);
 
-/// How long a writer queues behind a writer on another thread of this process. Writes are
-/// short, so reaching this bound means a writer is stuck; failing then beats hanging a lane.
 const IN_PROCESS_HOLDER_WAIT: Duration = Duration::from_secs(10);
 
 type HeldLocks = HashMap<(u64, u64), ThreadId>;
 
-/// Lock files this process currently holds, by `(device, inode)`, with the thread holding each,
-/// and the condition signalled whenever one is released.
 fn held_library_locks() -> (&'static Mutex<HeldLocks>, &'static Condvar) {
     static HELD: OnceLock<(Mutex<HeldLocks>, Condvar)> = OnceLock::new();
     let (held, released) = HELD.get_or_init(Default::default);
@@ -178,6 +170,9 @@ impl Drop for LibraryLock {
             held_us = self.acquired_at.elapsed().as_micros(),
             "library writer lock releasing"
         );
+        // Release the OS file lock before notifying waiting threads in this process so
+        // woken waiters don't race against the open descriptor and hit WouldBlock.
+        drop(self.file.take());
         let (held, released) = held_library_locks();
         lock_held(held).remove(&self.identity);
         released.notify_all();
@@ -186,10 +181,6 @@ impl Drop for LibraryLock {
 
 impl OperationAdmission {
     /// Admits one durable operation, waiting while a recovery inspection is checking liveness.
-    ///
-    /// # Errors
-    ///
-    /// Returns an I/O error when the admission file cannot be opened or locked.
     pub fn acquire(data_root: &Path) -> Result<Self, AuthoringError> {
         let (file, path) = open_operation_admission(data_root)?;
         file.lock_shared()
@@ -215,21 +206,10 @@ fn open_operation_admission(data_root: &Path) -> Result<(File, PathBuf), Authori
 }
 
 impl LibraryWriteSession {
-    /// Acquires the advisory lock and completes unambiguous canonical recovery.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed lock or recovery error without changing state when recovery is ambiguous.
     pub fn acquire(data_root: &Path) -> Result<Self, AuthoringError> {
         Self::acquire_with(data_root, InProcessHolder::Wait)
     }
 
-    /// Like [`Self::acquire`], but fails at once while any writer of this process holds the
-    /// lock, for best-effort work that a later access retries.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed lock or recovery error without changing state when recovery is ambiguous.
     pub fn try_acquire(data_root: &Path) -> Result<Self, AuthoringError> {
         Self::acquire_with(data_root, InProcessHolder::Fail)
     }
@@ -252,16 +232,10 @@ impl LibraryWriteSession {
         &self.data_root
     }
 
-    /// The session's authoritative store, opened on first use and kept until the session ends.
-    ///
-    /// Every step of one write shares this connection, so it pays for connection setup,
-    /// identity reads, and a cold statement cache once.
     pub(super) fn store(&mut self) -> Result<&mut LibraryStore, AuthoringError> {
         self.root_and_store().map(|(_, store)| store)
     }
 
-    /// The library root together with [`Self::store`], for steps that touch both files and
-    /// the database.
     pub(super) fn root_and_store(&mut self) -> Result<(&Path, &mut LibraryStore), AuthoringError> {
         let store = match self.store.take() {
             Some(store) => store,
@@ -289,10 +263,6 @@ impl LibraryWriteSession {
     ///
     /// Operations record their ledger `begin` under this session, so while the session is held a
     /// `false` result proves no operation is between `begin` and its terminal state.
-    ///
-    /// # Errors
-    ///
-    /// Returns an I/O error when the admission file cannot be opened or probed.
     pub fn has_live_operations(&self) -> Result<bool, AuthoringError> {
         let (file, path) = open_operation_admission(&self.data_root)?;
         match file.try_lock() {
@@ -308,11 +278,6 @@ impl LibraryWriteSession {
     /// Resource, and reclaims free space, at most once per
     /// [`MAINTENANCE_INTERVAL_MS`](crate::library_store::retention::MAINTENANCE_INTERVAL_MS). Waits for a later call while any operation is
     /// live, since recovery reads the ledger such an operation writes.
-    ///
-    /// # Errors
-    ///
-    /// Returns an I/O error when operation admission cannot be probed, or a storage error when
-    /// a maintenance step fails.
     pub fn maintain_storage(&mut self, now_ms: i64) -> Result<StorageMaintenance, AuthoringError> {
         if self.has_live_operations()? {
             return Ok(StorageMaintenance::OperationsLive);
@@ -320,11 +285,6 @@ impl LibraryWriteSession {
         Ok(self.store()?.maintain(now_ms)?)
     }
 
-    /// Records an installation while retaining the session lock.
-    ///
-    /// # Errors
-    ///
-    /// Returns validation, conflict, persistence, or recovery errors.
     pub(crate) fn record_installation(
         &mut self,
         installation: InstallationReceipt,
@@ -338,11 +298,6 @@ impl LibraryWriteSession {
     /// The caller must have rendered and verified `files` against the canonical Resource before
     /// calling this method. Each source's baseline digest, and the digest Kitling last read
     /// there, move to the delivered bytes, so the next observation sees Kitling's own write.
-    ///
-    /// # Errors
-    ///
-    /// Returns validation, not-found, conflict, persistence, or recovery errors when the
-    /// Resource or source group no longer matches the reviewed operation.
     pub fn record_source_delivery(
         &mut self,
         resource_id: &str,
@@ -458,11 +413,6 @@ impl LibraryWriteSession {
     /// it and the bytes Kitling last read there, and it holds no delivered Library version.
     /// The caller keeps those bytes in the Library first, so writing over the copy loses
     /// nothing; when they are the head, a later edit to the copy is an edit to that version.
-    ///
-    /// # Errors
-    ///
-    /// Returns not-found, conflict, persistence, or recovery errors when the Resource or one of
-    /// its sources no longer matches.
     pub fn record_source_take_over(
         &mut self,
         resource_id: &str,
@@ -513,11 +463,6 @@ impl LibraryWriteSession {
         Ok(())
     }
 
-    /// Removes an installation receipt while retaining the session lock.
-    ///
-    /// # Errors
-    ///
-    /// Returns validation, conflict, persistence, or recovery errors.
     pub(crate) fn record_installation_removal(
         &mut self,
         expected: &InstallationReceipt,
@@ -529,11 +474,6 @@ impl LibraryWriteSession {
     /// snapshot through the authoring journal. Native harness artifacts are deliberately not
     /// guessed here; callers must remove their reviewed harness artifacts before invoking this
     /// operation.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation, conflict, persistence, or recovery error when the Resource is
-    /// missing, changed, or its journaled canonical bytes cannot be published.
     pub fn remove_canonical_resource(
         &mut self,
         resource_id: &str,
@@ -542,12 +482,6 @@ impl LibraryWriteSession {
         self.remove_canonical_resources(&[(resource_id, expected_bundle_digest)])
     }
 
-    /// [`Self::remove_canonical_resource`] for several Resources, each `(id, expected bundle
-    /// digest)`, in one journaled publication: every one leaves, or none does.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::remove_canonical_resource`], for any of `removals`.
     pub fn remove_canonical_resources(
         &mut self,
         removals: &[(&str, &str)],
@@ -602,10 +536,6 @@ impl LibraryWriteSession {
     /// came only from its repository and has no copy elsewhere, since the repository keeps its
     /// own files. A Resource also installed outside the Project stays, with its receipts, so
     /// no copy is left without one. Returns the removed Resources' ids.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the Project does not exist or the Library cannot be updated.
     pub fn remove_project(
         &mut self,
         project_id: &str,
@@ -685,11 +615,6 @@ pub(super) fn current_resource_head(
         .map(|head| head.revision_id))
 }
 
-/// Loads the authoritative snapshot for a write without opening any canonical bundle.
-///
-/// Resources carry metadata and manifests only (`entrypoint_content` is empty). A writer hydrates
-/// the Resources it mutates with [`hydrate_for_write`]; publication then re-reads changed bundles
-/// in full and checks every unchanged bundle through the stat-keyed verification records.
 pub(super) fn load_for_write(
     session: &mut LibraryWriteSession,
     allow_missing: bool,
@@ -697,9 +622,6 @@ pub(super) fn load_for_write(
     load_snapshot_for_write(session, allow_missing, false)
 }
 
-/// Loads the authoritative snapshot and re-verifies and hydrates every canonical bundle.
-///
-/// Reserved for writers that emit every Resource's bytes, such as portable export.
 pub(super) fn load_verified_for_write(
     session: &mut LibraryWriteSession,
     allow_missing: bool,
@@ -732,7 +654,6 @@ fn load_snapshot_for_write(
     Ok(snapshot)
 }
 
-/// Re-verifies one metadata-only Resource's canonical bundle and hydrates its entrypoint.
 pub(super) fn hydrate_for_write(
     data_root: &Path,
     resource: &mut Resource,

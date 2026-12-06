@@ -22,8 +22,8 @@ use desktop_ui::primitives::cached_view::cached_unless_a11y;
 use desktop_ui::tokens::{SIDEBAR_MEASUREMENTS, WINDOW_TOOLBAR_HEIGHT};
 use domain::resource::ResourceKind;
 use gpui::{
-    App, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable as _, IntoElement,
-    MouseButton, Role, Stateful, StyleRefinement, Subscription, Window, div, prelude::*, px,
+    App, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable as _, IntoElement, Role,
+    Stateful, StyleRefinement, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, TitleBar, h_flex, progress::Progress,
@@ -136,9 +136,6 @@ impl TitlebarControlsView {
         let forward_focus = back_focus.clone();
         let back = icon_button("navigate-back", "Back", IconName::ArrowLeft, cx)
             .disabled(!history.can_go_back())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 back_focus.dispatch_action(&NavigateBack, window, cx);
@@ -150,9 +147,6 @@ impl TitlebarControlsView {
 
         let forward = icon_button("navigate-forward", "Forward", IconName::ArrowRight, cx)
             .disabled(!history.can_go_forward())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 forward_focus.dispatch_action(&NavigateForward, window, cx);
@@ -180,9 +174,6 @@ impl TitlebarControlsView {
                 gpui::StatefulInteractiveElement::aria_keyshortcuts,
             )
             .tooltip_with_action("Search Library", &OpenGlobalSearch, Some("Kitling"))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 root_focus.dispatch_action(&OpenGlobalSearch, window, cx);
@@ -207,7 +198,6 @@ impl TitlebarControlsView {
             gpui::StatefulInteractiveElement::aria_keyshortcuts,
         )
         .tooltip_with_action(label, &NewResource, Some("Kitling"))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             root_focus.dispatch_action(&NewResource, window, cx);
@@ -235,7 +225,8 @@ impl Render for TitlebarControlsView {
                 .child(self.render_navigation_controls(cx))
                 .into_any_element();
         }
-        bar.child(sidebar_toggle(collapsed, self.root_focus(cx), cx))
+        let root_focus = self.root_focus(cx);
+        bar.child(sidebar_toggle(collapsed, root_focus.clone(), cx))
             .child(self.render_navigation_controls(cx))
             .child(
                 h_flex()
@@ -243,15 +234,13 @@ impl Render for TitlebarControlsView {
                     .items_center()
                     .gap(SIDEBAR_MEASUREMENTS.titlebar_control_gap_pixels())
                     .flex_none()
-                    .child(Self::render_create_action(route, self.root_focus(cx), cx))
-                    .child(Self::render_search_action(self.root_focus(cx), cx)),
+                    .child(Self::render_create_action(route, root_focus.clone(), cx))
+                    .child(Self::render_search_action(root_focus, cx)),
             )
             .into_any_element()
     }
 }
 
-/// Shows or hides the primary sidebar through the shell root, so a click reaches the shell's
-/// handler whatever holds focus.
 pub(crate) fn sidebar_toggle(
     collapsed: bool,
     root_focus: FocusHandle,
@@ -271,7 +260,6 @@ pub(crate) fn sidebar_toggle(
         },
         cx,
     )
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .on_click(move |_, window, cx| {
         root_focus.dispatch_action(&ToggleSidebar, window, cx);
     })
@@ -285,7 +273,6 @@ pub(crate) fn sidebar_toggle(
 pub(crate) struct MutationProgressView {
     mutation_state: Entity<MutationState>,
     library_route: Entity<crate::routes::library::library_route::LibraryRoute>,
-    /// Setup has no progress bar; the view reads the route from here.
     shell_state: Entity<ShellState>,
     _subscriptions: Vec<Subscription>,
 }
@@ -387,9 +374,6 @@ impl KitlingDesktop {
     ) {
     }
 
-    /// Opens global search, or focuses its field when it is already open.
-    /// Find (⌘F): focuses the shown page's own filter field, as Find does in a Mac app. A page
-    /// without one opens the Library-wide palette, which ⌘K always opens.
     pub(crate) fn find_in_page(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.shell_state().read(cx).route() {
             Route::Resources
@@ -414,7 +398,6 @@ impl KitlingDesktop {
             .update(cx, |route, cx| route.show(window, cx));
     }
 
-    /// New resource: the current route's kind of item, or a Resource of the filtered kind.
     pub(crate) fn new_resource(
         &mut self,
         _: &NewResource,
@@ -458,9 +441,6 @@ impl KitlingDesktop {
         });
     }
 
-    /// Leaving a Library route unmounts the collection; if it held focus, the window would keep
-    /// dispatching to a detached element and every shell shortcut would stop working. Hand focus
-    /// back to the shell root so menu commands and keybindings keep reaching the shell.
     pub(crate) fn release_hidden_collection_focus(
         &self,
         window: &mut Window,
@@ -474,7 +454,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// The frame-rate HUD over the route content. The app frame draws it over the shell.
     #[cfg(feature = "dev-fps")]
     pub(crate) fn render_fps_overlay(&self) -> Option<gpui::AnyElement> {
         let monitor = self.fps_monitor.as_ref()?;
@@ -493,9 +472,6 @@ impl KitlingDesktop {
 }
 
 impl KitlingDesktop {
-    /// The cached view of the route's content. [`Self::set_route`] builds each route's view
-    /// before it shows. The Resources route's view is not cached: it only places the collection
-    /// and detail panes, which cache themselves.
     fn render_route_content(&self, route: Route, window: &Window, cx: &App) -> gpui::AnyElement {
         match route {
             Route::Settings => self.settings_view.clone().map_or_else(
@@ -541,7 +517,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// The cached sidebar view for the route; Setup has none.
     fn render_sidebar(
         &self,
         route: Route,
@@ -709,8 +684,6 @@ impl Render for KitlingDesktop {
 }
 
 impl KitlingDesktop {
-    /// The shell's root action handlers: navigation, Library and Setup commands, creation,
-    /// the Resource editor's commands when no editor has focus, and window commands.
     #[expect(clippy::too_many_lines, reason = "one flat list of action handlers")]
     fn shell_actions(root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         root.on_action(cx.listener(Self::show_resources))
@@ -833,9 +806,6 @@ impl KitlingDesktop {
             .on_action(cx.listener(Self::request_close_window))
     }
 
-    /// Whether Save and Cancel Editing have anything to act on: an open Prompt or Context page,
-    /// an open Resource editor, or the inspector's inline edit. Without one, the root does not
-    /// handle them, so the menu items are disabled.
     fn editor_commands(&self, route: Route, cx: &App) -> (bool, bool) {
         let editor_open = self
             .resource_editor
@@ -848,7 +818,6 @@ impl KitlingDesktop {
         (can_save, editor_open)
     }
 
-    /// Save and Cancel Editing at the root, for when no editor has focus.
     fn editor_actions(
         root: Stateful<Div>,
         can_save: bool,

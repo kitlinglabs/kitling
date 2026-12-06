@@ -1,5 +1,4 @@
 //! How a harness child's ending reads: an infrastructure failure, or a trial to grade
-//! (docs/evals-plan.md, One trial).
 //!
 //! The runtime runs the child and reports how it ended; this module decides what that means,
 //! so the rules are tested without a process.
@@ -9,16 +8,11 @@ use domain::eval_suite::CaseKind;
 
 use crate::eval_trial::{TrialEvent, TrialObservation};
 
-/// How a harness child ended, as the trial runner saw it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChildEnding {
-    /// It exited by itself, with its exit code when it had one.
     Exited { exit_code: Option<i32> },
-    /// The runner stopped it: it had what it needed.
     StoppedEarly,
-    /// The trial's deadline of `seconds` passed.
     TimedOut { seconds: u64 },
-    /// The run was cancelled.
     Cancelled,
 }
 
@@ -138,11 +132,8 @@ pub fn classify(
     }
 }
 
-/// The check a started task trial that didn't finish its turn fails.
 pub const UNFINISHED_CHECK: &str = "the trial finishes";
 
-/// Whether a trial of a case of `kind` already has its answer and can stop: a trigger trial
-/// stops as soon as the skill loads or the first reply ends without it.
 #[must_use]
 pub fn decided(kind: &CaseKind, events: &[TrialEvent]) -> bool {
     matches!(kind, CaseKind::Trigger { .. })
@@ -465,8 +456,6 @@ mod tests {
         );
     }
 
-    /// Claude Code's refused turn (its 2.1.332 binary): "You've hit your 5-hour limit · resets
-    /// 3pm" with a `rate_limit_event` carrying the reset; Codex's "try again at" text.
     #[test]
     fn a_usage_limit_is_infrastructure_with_its_reset_when_the_harness_gave_one() {
         let limit = vec!["you've hit your".to_owned()];

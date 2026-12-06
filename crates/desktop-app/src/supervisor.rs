@@ -61,25 +61,19 @@ const LATEST_CHANNEL_CAPACITY: usize = 1;
 /// tell a busy Library from a broken one.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SupervisorRequestError {
-    /// No registration serves the Library.
     #[error("the Library is not open")]
     NotOpen,
-    /// The Library closed while the request ran.
     #[error("the Library closed")]
     Closed,
-    /// The Library ran the command and it failed.
     #[error(transparent)]
     Command(#[from] runtime::errors::CommandFailure),
-    /// The Library answered with a result for another kind of command; names what was asked.
     #[error("the Library answered {0} with another result")]
     Mismatched(&'static str),
-    /// Any other failure, already in words.
     #[error("{0}")]
     Failed(String),
 }
 
 impl SupervisorRequestError {
-    /// A request on a Library no registration serves, answered at once.
     fn not_open<T>() -> gpui::Task<Result<T, Self>> {
         gpui::Task::ready(Err(Self::NotOpen))
     }
@@ -93,13 +87,11 @@ pub struct AfterShutdown(Option<Box<dyn FnOnce() + Send>>);
 impl Global for AfterShutdown {}
 
 impl AfterShutdown {
-    /// Installs `release` as the process's last shutdown step.
     pub fn install(cx: &mut App, release: impl FnOnce() + Send + 'static) {
         cx.set_global(Self(Some(Box::new(release))));
     }
 }
 
-/// App-global process supervisor. Install it once before opening the first window.
 pub struct ApplicationSupervisor {
     handle: SupervisorHandle,
     harness_availability: Entity<HarnessAvailability>,
@@ -113,14 +105,8 @@ pub struct ApplicationSupervisor {
 /// then, so views observe it instead of re-reading the registry.
 pub struct HarnessAvailability {
     read_model: HarnessConfigurationReadModel,
-    /// A detection pass has landed. Before it nothing reads as detected, which says nothing
-    /// about this Mac yet.
     detection_landed: bool,
-    /// Harness folders that changed since the last launch; Kitling delivers nothing to each
-    /// until the person chooses ([`SupervisorHandle::use_new_harness_folder`] or
-    /// [`SupervisorHandle::keep_previous_harness_folder`]).
     root_changes: Vec<engine::harness_catalog::TargetRootChange>,
-    /// Configured Claude Code plugin name (`None` for the default `kitling`).
     plugin_name: Option<String>,
 }
 
@@ -130,47 +116,36 @@ impl HarnessAvailability {
         &self.read_model
     }
 
-    /// Whether a detection pass has landed, so the read model says what is on this Mac.
     #[must_use]
     pub const fn detection_landed(&self) -> bool {
         self.detection_landed
     }
 
-    /// Harness folders that changed since the last launch and wait for a choice.
     #[must_use]
     pub fn root_changes(&self) -> &[engine::harness_catalog::TargetRootChange] {
         &self.root_changes
     }
 
-    /// Configured Claude Code plugin name (`None` for the default `kitling`).
     #[must_use]
     pub fn plugin_name(&self) -> Option<&str> {
         self.plugin_name.as_deref()
     }
 
-    /// Detection has landed and no AI harness gets the Library: none is both detected and
-    /// turned on.
     #[must_use]
     pub fn none_active(&self) -> bool {
         self.detection_landed && self.read_model.harnesses.iter().all(|state| !state.active)
     }
 }
 
-/// The `kitling` command's socket as this process serves it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CliSocketStatus {
     Running,
-    /// Binding now.
     Starting,
-    /// Starts when the first Library opens.
     NotStarted,
-    /// This process serves no socket (no socket path, or a sandboxed verify run).
     Disabled,
-    /// Binding failed for this reason; the next Library opened tries again.
     Failed(String),
 }
 
-/// Which delivery kinds a subscriber reads: status only, or every kind a window needs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LibrarySubscriptionInterest {
     window: bool,
@@ -309,19 +284,16 @@ impl ApplicationSupervisor {
         self.handle.clone()
     }
 
-    /// The Harness read model windows observe.
     #[must_use]
     pub const fn harness_availability(&self) -> &Entity<HarnessAvailability> {
         &self.harness_availability
     }
 
-    /// The Harnesses active in the read model windows observe: detected and enabled.
     #[must_use]
     pub fn active_harnesses(&self, cx: &App) -> Vec<domain::harness::HarnessId> {
         self.harness_availability.read(cx).read_model().active()
     }
 
-    /// Whether this process serves the `kitling` command's socket, and why not when it doesn't.
     #[must_use]
     pub fn cli_socket_status(&self) -> CliSocketStatus {
         let registry = self.handle.state.borrow();
@@ -354,7 +326,6 @@ impl ApplicationSupervisor {
 
 #[cfg(any(test, feature = "test-support"))]
 impl SupervisorHandle {
-    /// Delivers `messages` to `library` as one native watcher batch.
     pub fn deliver_watch_batch_for_test(
         &self,
         library: &LibraryId,
@@ -363,7 +334,6 @@ impl SupervisorHandle {
         watch_task::admit_test_batch(&mut self.state.borrow_mut(), library, messages);
     }
 
-    /// Replaces the Harness detector, so a test controls what the next detection pass finds.
     pub fn set_harness_detector_for_test(
         &self,
         detector: impl Fn(&HarnessHost) -> engine::harness_catalog::HarnessConfigurationReadModel
@@ -387,12 +357,10 @@ pub struct LibraryRequestHandle {
     subscriber: SubscriberId,
 }
 
-/// A bounded process-supervisor subscription consumed by a window-owned UI task.
 #[derive(Clone)]
 pub struct LibraryRegistrationHandle {
     handle: SupervisorHandle,
     library: LibraryId,
-    /// The subscription this handle came with; unregistering drops it.
     subscriber: SubscriberId,
     stopped: Rc<Cell<bool>>,
 }
@@ -403,10 +371,8 @@ pub struct LibrarySubscription {
     subscriber: SubscriberId,
     registration: LibraryRegistrationHandle,
     mailbox: SubscriberMailboxReceiver,
-    /// Deletion plan requests this subscription sent (tests count them).
     #[cfg(any(test, feature = "test-support"))]
     deletion_plan_requests: Cell<usize>,
-    /// Heads requests this subscription sent (tests count them).
     #[cfg(any(test, feature = "test-support"))]
     head_requests: Cell<usize>,
 }

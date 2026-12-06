@@ -3,6 +3,8 @@ id = "claude-code"
 name = "Claude Code"
 install_url = "https://code.claude.com/docs/en/quickstart"
 kinds = ["skill", "agent", "command", "instruction"]
+# What a person types to run a delivered Skill: Kitling's plugin namespaces it.
+skill_command = "/{plugin}:{slug}"
 
 [roots.config]
 env = "CLAUDE_CONFIG_DIR"

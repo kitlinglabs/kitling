@@ -34,26 +34,20 @@ pub const USAGE_HISTORY_RETENTION_MS: i64 = 400 * DAY_MS;
 /// (`other_operations_naming_resource`), so none is pruned while any operation awaits recovery.
 pub const FINISHED_OPERATION_RETENTION_MS: i64 = 90 * DAY_MS;
 
-/// How long an attempt no one published is kept (docs/mcp-agent-ux-plan.md, 5.1).
+/// How long an attempt no one published is kept.
 ///
 /// Long enough for the user to look at what an agent tried; then it goes with its files. An
 /// attempt with a child revision or named by a kept eval result stays.
 pub const UNPUBLISHED_ATTEMPT_RETENTION_MS: i64 = 7 * DAY_MS;
 
-/// The least time between two maintenance passes.
 pub const MAINTENANCE_INTERVAL_MS: i64 = DAY_MS;
 
-/// Free space in the database file above which maintenance runs `VACUUM`.
 pub const RECLAIM_THRESHOLD_BYTES: i64 = 10 * 1024 * 1024;
 
-/// The most problems one `PRAGMA quick_check` reports; one is enough to know the file is damaged.
 const MAX_INTEGRITY_PROBLEMS: usize = 16;
 
-/// When maintenance last pruned, in milliseconds since the Unix epoch.
 const MAINTAINED_AT_KEY: &str = "storage_maintained_at_ms";
 
-/// Every external-content FTS5 index. `VACUUM` may renumber the rowids these indexes point at
-/// (their tables have no `INTEGER PRIMARY KEY`), so each is rebuilt after one.
 const EXTERNAL_CONTENT_SEARCH_INDEXES: [&str; 4] = [
     "resource_search",
     "prompt_search",
@@ -61,27 +55,18 @@ const EXTERNAL_CONTENT_SEARCH_INDEXES: [&str; 4] = [
     "context_collection_search",
 ];
 
-/// What one call to [`LibraryStore::maintain`] did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StorageMaintenance {
-    /// The last pass was less than [`MAINTENANCE_INTERVAL_MS`] ago.
     NotDue,
-    /// An operation is running; maintenance waits for a later idle point.
     OperationsLive,
     Ran(MaintenanceReport),
 }
 
-/// The work one maintenance pass did.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MaintenanceReport {
-    /// Rows deleted across every pruned table, not counting cascaded offers or the rows of
-    /// pruned attempts.
     pub pruned_rows: usize,
-    /// Resource folders under the revisions directory removed for having no Resource.
     pub revision_folders_removed: usize,
-    /// Whether the file was rebuilt with `VACUUM`.
     pub reclaimed: bool,
-    /// Problems `PRAGMA quick_check` reported (each is logged); zero for a sound file.
     pub integrity_problems: usize,
 }
 
@@ -93,11 +78,6 @@ impl LibraryStore {
     /// Integrity problems are logged and reported, never fixed; a damaged file is not rebuilt
     /// with `VACUUM`. The caller holds the write session and has checked that no operation is
     /// live.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the check, pruning, the sweep or `VACUUM` fails; a failed
-    /// prune changes nothing.
     pub(crate) fn maintain(&mut self, now_ms: i64) -> Result<StorageMaintenance, LibraryError> {
         let last = meta_get(&self.connection, MAINTAINED_AT_KEY)
             .map_err(|source| sqlite_error("read storage maintenance time", source))?
@@ -130,12 +110,6 @@ impl LibraryStore {
         }))
     }
 
-    /// Deletes every row past its retention rule in one transaction and records the pass, and
-    /// returns how many rows went.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the transaction cannot be written; nothing changes then.
     pub(crate) fn prune_retained_history(&mut self, now_ms: i64) -> Result<usize, LibraryError> {
         let usage_cutoff = now_ms.saturating_sub(USAGE_HISTORY_RETENTION_MS);
         let operation_cutoff = now_ms.saturating_sub(FINISHED_OPERATION_RETENTION_MS);
@@ -202,11 +176,6 @@ impl LibraryStore {
 
     /// Rebuilds the database file with `VACUUM`, rebuilds every external-content search index
     /// whose rowids it may have renumbered, and truncates the WAL.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LibraryError::Invalid`] while a transaction is open on this connection, or a
-    /// storage error when a step fails.
     pub(crate) fn reclaim_space(&mut self) -> Result<(), LibraryError> {
         if !self.connection.is_autocommit() {
             return Err(LibraryError::Invalid(
@@ -258,12 +227,10 @@ fn integrity_problems(connection: &Connection) -> Result<Vec<String>, LibraryErr
     Ok(rows.into_iter().filter(|row| row != "ok").collect())
 }
 
-/// Whether `free_bytes` of free pages are worth a `VACUUM`.
 const fn reclaim_due(free_bytes: i64) -> bool {
     free_bytes > RECLAIM_THRESHOLD_BYTES
 }
 
-/// The bytes of the database file's free pages.
 fn free_bytes(connection: &Connection) -> Result<i64, LibraryError> {
     connection
         .query_row(

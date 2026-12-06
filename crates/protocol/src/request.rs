@@ -33,7 +33,6 @@ use crate::evals::{EvalRequest, ResultsOf};
 use crate::install_target::TargetQuery;
 use crate::response::{ErrorBody, ErrorCode};
 
-/// Builds and checks an install's [`TargetQuery`] from its request fields.
 fn install_target(
     target_id: Option<String>,
     target_root: Option<String>,
@@ -52,21 +51,18 @@ fn install_target(
     Ok(query)
 }
 
-/// Default page size for list requests.
 pub const DEFAULT_PAGE_LIMIT: usize = 50;
 
 const fn default_limit() -> usize {
     DEFAULT_PAGE_LIMIT
 }
 
-/// How many versions a history read returns unless asked.
 pub const DEFAULT_HISTORY_LIMIT: usize = 20;
 
 const fn default_history_limit() -> usize {
     DEFAULT_HISTORY_LIMIT
 }
 
-/// How many Prompts a search returns unless asked: enough to choose from, few enough to read.
 pub const DEFAULT_SEARCH_LIMIT: usize = 8;
 
 const fn default_search_limit() -> usize {
@@ -81,7 +77,6 @@ pub struct RequestEnvelope {
     /// Narrows the session actor for this request; it can never widen it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
-    /// The operation and its fields.
     #[serde(flatten)]
     pub request: Request,
 }
@@ -96,12 +91,6 @@ const REMOVED_FIELDS: [(&str, &str); 1] = [(
 )];
 
 impl RequestEnvelope {
-    /// Decodes one request frame, refusing fields earlier protocol revisions accepted.
-    ///
-    /// # Errors
-    ///
-    /// Returns a `usage` error for a removed field, an unknown Harness id, or a frame that is not
-    /// a valid request.
     pub fn from_frame(frame: serde_json::Value) -> Result<Self, ErrorBody> {
         if let Some((field, reason)) = REMOVED_FIELDS
             .iter()
@@ -130,11 +119,6 @@ impl RequestEnvelope {
     /// An override may only narrow the session actor (see [`narrows`]): an `agent:*` session
     /// stays an agent and a `cli:*` session can never become the app, so a client cannot
     /// escape the agent write policy by relabeling a request.
-    ///
-    /// # Errors
-    ///
-    /// Returns a `usage` error for a foreign schema or an invalid actor, and `approval_denied`
-    /// when the override would widen the session actor.
     pub fn actor(&self, session: &Actor) -> Result<Actor, ErrorBody> {
         if self.schema != SCHEMA {
             return Err(ErrorBody::new(
@@ -162,23 +146,13 @@ impl RequestEnvelope {
     }
 }
 
-/// Whether `candidate` is no more privileged than `session`: the app above `cli:*` above
-/// `agent:*` ([`engine::operation::ActorKind`]'s order).
 #[must_use]
 pub fn narrows(session: &Actor, candidate: &Actor) -> bool {
     candidate.kind() <= session.kind()
 }
 
-/// The actor of a session opened over the socket when its hello names none.
 pub const UNKNOWN_CLIENT_ACTOR: &str = "cli:unknown";
 
-/// Parses the actor an out-of-process client claims: `cli:<name>` or `agent:<name>`, defaulting
-/// to [`UNKNOWN_CLIENT_ACTOR`]. Only the in-process Kitling app acts as `app`.
-///
-/// # Errors
-///
-/// Returns a `usage` error for `app` and for a value that is not `cli:<name>` or
-/// `agent:<name>`.
 pub fn parse_client_actor(value: Option<&str>) -> Result<Actor, ErrorBody> {
     let value = value.unwrap_or(UNKNOWN_CLIENT_ACTOR);
     let actor =
@@ -192,13 +166,10 @@ pub fn parse_client_actor(value: Option<&str>) -> Result<Actor, ErrorBody> {
     Ok(actor)
 }
 
-/// Every operation of `kitling.cli/1`, tagged by `op`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
-    /// Library status summary.
     Status,
-    /// One page of Resources of a kind.
     ResourceList {
         kind: ResourceKind,
         #[serde(default)]
@@ -208,12 +179,10 @@ pub enum Request {
         #[serde(default = "default_limit")]
         limit: usize,
     },
-    /// One Resource with its content and etag.
     ResourceGet {
         kind: ResourceKind,
         selector: String,
     },
-    /// Creates a Resource; retry-safe with `idempotency_key`.
     ResourceCreate {
         kind: ResourceKind,
         name: String,
@@ -227,8 +196,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         idempotency_key: Option<String>,
     },
-    /// Changes a Resource's authored fields while `if_match` still names its authored state. A
-    /// field left out keeps its stored value; an empty one clears it.
     ResourceUpdate {
         kind: ResourceKind,
         selector: String,
@@ -247,17 +214,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         publish: Option<bool>,
     },
-    /// Publishes an attempt (`ResourceUpdate` with `publish: false`): the Resource's published
-    /// version moves to `revision_id` while `if_match` still names the published version the
-    /// attempt was saved on, and delivery runs as for any change.
     ResourcePublish {
         kind: ResourceKind,
         selector: String,
         revision_id: String,
         if_match: String,
     },
-    /// A Resource's versions, newest first; with `include_unpublished`, its attempts too, each
-    /// marked `unpublished`.
     ResourceHistory {
         kind: ResourceKind,
         selector: String,
@@ -266,7 +228,6 @@ pub enum Request {
         #[serde(default = "default_history_limit")]
         limit: usize,
     },
-    /// Deletes a Resource and its native artifacts; `dry_run` returns the plan only.
     ResourceDelete {
         kind: ResourceKind,
         selector: String,
@@ -274,21 +235,14 @@ pub enum Request {
         #[serde(default)]
         dry_run: bool,
     },
-    /// Turns a Skill, Agent or Command off: it stays in the Library and no harness loads it.
-    /// Copies Kitling wrote leave the harness folders; a changed copy and the user's own copy
-    /// stay and are listed. An Instruction is refused. `resource_turn_on` undoes it.
     ResourceTurnOff {
         kind: ResourceKind,
         selector: String,
     },
-    /// Turns an Off Resource on again: automatic delivery puts its copies back.
     ResourceTurnOn {
         kind: ResourceKind,
         selector: String,
     },
-    /// Applies a change to a Resource, like `ResourceUpdate`, while `if_match` (when given)
-    /// still names its head. Kept for callers that still propose: changes no longer wait for
-    /// review, and `proposal_id` is ignored.
     ResourcePropose {
         kind: ResourceKind,
         selector: String,
@@ -305,7 +259,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tags: Option<Vec<String>>,
     },
-    /// Lists proposals newest first, optionally for one Resource.
     ProposalList {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<ResourceKind>,
@@ -314,45 +267,33 @@ pub enum Request {
         #[serde(default = "default_limit")]
         limit: usize,
     },
-    /// Reviews an install without writing; the response carries the plan document.
     InstallPlan {
         kind: ResourceKind,
         selector: String,
-        /// The target id; with `target_root` it names a reviewed target exactly.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
-        /// The reviewed install root; overrides a discovered target's root.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_root: Option<String>,
-        /// Discovers the target among this Harness's targets for the Resource.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<HarnessId>,
-        /// Narrows discovery to user or project targets.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<Scope>,
-        /// Narrows discovery to one Project's target, by name or id.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_match: Option<String>,
     },
-    /// Plans and applies an install; `dry_run` stops after planning.
     InstallApply {
         kind: ResourceKind,
         selector: String,
-        /// The target id; with `target_root` it names a reviewed target exactly.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
-        /// The reviewed install root; overrides a discovered target's root.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_root: Option<String>,
-        /// Discovers the target among this Harness's targets for the Resource.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<HarnessId>,
-        /// Narrows discovery to user or project targets.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<Scope>,
-        /// Narrows discovery to one Project's target, by name or id.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -360,9 +301,9 @@ pub enum Request {
         #[serde(default)]
         dry_run: bool,
     },
-    /// Applies a previously reviewed plan document unchanged.
-    InstallApplyPlan { plan: Box<InstallPlan> },
-    /// Removes one installed artifact of a Resource; `dry_run` lists the artifacts.
+    InstallApplyPlan {
+        plan: Box<InstallPlan>,
+    },
     Uninstall {
         kind: ResourceKind,
         selector: String,
@@ -373,7 +314,6 @@ pub enum Request {
         #[serde(default)]
         dry_run: bool,
     },
-    /// One page of Prompts.
     PromptList {
         #[serde(default)]
         query: String,
@@ -382,16 +322,15 @@ pub enum Request {
         #[serde(default = "default_limit")]
         limit: usize,
     },
-    /// The Prompts that best match `query`, as compact summaries for an agent to choose from.
     PromptSearch {
         #[serde(default)]
         query: String,
         #[serde(default = "default_search_limit")]
         limit: usize,
     },
-    /// One Prompt, by id or slug.
-    PromptGet { id: String },
-    /// Creates a Prompt.
+    PromptGet {
+        id: String,
+    },
     PromptCreate {
         name: String,
         #[serde(default)]
@@ -400,8 +339,6 @@ pub enum Request {
         #[serde(default)]
         content_format: ContentFormat,
     },
-    /// Updates a Prompt, by id or slug, while `if_match` still matches. A field left out keeps
-    /// its stored value; an empty one clears it.
     PromptUpdate {
         id: String,
         if_match: String,
@@ -414,9 +351,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content_format: Option<ContentFormat>,
     },
-    /// Deletes a Prompt while `if_match` still matches.
-    PromptDelete { id: String, if_match: String },
-    /// One page of Context Collections.
+    PromptDelete {
+        id: String,
+        if_match: String,
+    },
     ContextList {
         #[serde(default)]
         query: String,
@@ -425,19 +363,18 @@ pub enum Request {
         #[serde(default = "default_limit")]
         limit: usize,
     },
-    /// The Contexts that best match `query`, as compact summaries for an agent to choose from.
     ContextSearch {
         #[serde(default)]
         query: String,
         #[serde(default = "default_search_limit")]
         limit: usize,
     },
-    /// One Context Collection, by id or slug, with its document summaries and file references.
-    ContextGet { id: String },
-    /// One Context, by id or slug, rendered into the text that loads it into a session.
-    ContextRender { id: String },
-    /// Creates a Context Collection, optionally in a Project whose folder file references are
-    /// relative to.
+    ContextGet {
+        id: String,
+    },
+    ContextRender {
+        id: String,
+    },
     ContextCreate {
         title: String,
         #[serde(default)]
@@ -445,8 +382,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
     },
-    /// Updates a Context Collection while `if_match` still matches. A field left out (`project`
-    /// too) keeps its stored value; an empty one clears it.
     ContextUpdate {
         id: String,
         if_match: String,
@@ -457,9 +392,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
     },
-    /// Deletes a Context Collection and its documents while `if_match` still matches.
-    ContextDelete { id: String, if_match: String },
-    /// One page of documents in a Context Collection.
+    ContextDelete {
+        id: String,
+        if_match: String,
+    },
     ContextDocumentList {
         collection_id: String,
         #[serde(default)]
@@ -469,9 +405,9 @@ pub enum Request {
         #[serde(default = "default_limit")]
         limit: usize,
     },
-    /// One Context Document.
-    ContextDocumentGet { id: String },
-    /// Creates a Context Document.
+    ContextDocumentGet {
+        id: String,
+    },
     ContextDocumentCreate {
         collection_id: String,
         relative_path: String,
@@ -482,8 +418,6 @@ pub enum Request {
         content_format: ContentFormat,
         body: String,
     },
-    /// Updates a Context Document while `if_match` still matches. A field left out keeps its
-    /// stored value; an empty one clears it.
     ContextDocumentUpdate {
         id: String,
         if_match: String,
@@ -498,17 +432,16 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
     },
-    /// Deletes a Context Document while `if_match` still matches.
-    ContextDocumentDelete { id: String, if_match: String },
-    /// Applies one save to a new or existing Context atomically: its fields, notes to write
-    /// or remove, and files to reference or drop. Updating needs `if_match`.
+    ContextDocumentDelete {
+        id: String,
+        if_match: String,
+    },
     ContextSave {
         #[serde(flatten)]
         save: ContextSaveFields,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_match: Option<String>,
     },
-    /// Proposes a Context save for the user to accept in Kitling.
     ContextPropose {
         #[serde(flatten)]
         save: ContextSaveFields,
@@ -517,8 +450,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proposal_id: Option<String>,
     },
-    /// Creates a Prompt (`name` and `content` required), or changes `prompt` as `PromptUpdate`
-    /// does: a field left out keeps its stored value. It applies at once.
     PromptPropose {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
@@ -535,32 +466,37 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content_format: Option<ContentFormat>,
     },
-    /// Dismisses a Prompt or Context proposal without applying it.
-    ProposalDismiss { id: String },
-    /// Adds a reference to a file in a Context's Project folder.
-    ContextFileAdd { collection_id: String, path: String },
-    /// Removes a file reference from a Context.
-    ContextFileRemove { id: String },
-    /// Records a referenced file's current contents, so it reads as current again.
-    ContextFileRefresh { id: String },
-    /// Registers a local Project.
-    ProjectAdd { name: String, path: String },
-    /// Export Library: writes the whole Library as one Library file (`.kitling-library`) at
-    /// `file`, an absolute path, replacing a file already there.
-    LibraryExport { file: String },
-    /// Import Library: imports the Library file at `file`, an absolute path, into this Library,
-    /// which must have no Resources or sources.
-    LibraryImport { file: String },
-    /// Imports one local Resource file, or with `review`, one skill folder exactly as its
-    /// `install_preview` was reviewed. Allowing a permission is a trust grant.
+    ProposalDismiss {
+        id: String,
+    },
+    ContextFileAdd {
+        collection_id: String,
+        path: String,
+    },
+    ContextFileRemove {
+        id: String,
+    },
+    ContextFileRefresh {
+        id: String,
+    },
+    ProjectAdd {
+        name: String,
+        path: String,
+    },
+    LibraryExport {
+        file: String,
+    },
+    LibraryImport {
+        file: String,
+    },
     Import {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         review: Option<InstallReview>,
     },
-    /// Previews installing one skill folder: files, Targets, trust flags, and decisions.
-    InstallPreview { path: String },
-    /// Approves files of one Resource at their reviewed digests (a trust grant).
+    InstallPreview {
+        path: String,
+    },
     FileApprove {
         resource_id: String,
         files: Vec<FileApproval>,
@@ -575,15 +511,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
     },
-    /// The upstream sources, with their pins, members, and last update checks.
     SourceList {
         #[serde(default = "default_limit")]
         limit: usize,
     },
-    /// One upstream source, by id.
-    SourceStatus { source: String },
-    /// Fetches a git source and previews what installing it would do: the commit its reference
-    /// resolves to, and each member folder's install preview. Installs nothing.
+    SourceStatus {
+        source: String,
+    },
     SourcePreview {
         url: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -593,16 +527,13 @@ pub enum Request {
     },
     /// Checks one configured source for an update now (rate-limited for agents and the command
     /// line). Records the check; never applies anything.
-    SourceCheck { source: String },
+    SourceCheck {
+        source: String,
+    },
     /// Plans an eval run of a skill and starts nothing: the harnesses that can and can't run
     /// and why, the tuning and held-out case counts, trials, and the estimate.
     EvalPlan(crate::evals::EvalRunFields),
-    /// Starts an eval run in the host serving the Library and answers with its `run_id` at
-    /// once. The version under test is `revision_id` (an attempt) or the published version; an
-    /// attempt is compared with the published version, on the published version's cases.
     EvalStart(crate::evals::EvalRunFields),
-    /// Waits up to `wait_seconds` (at most 50) for a run to finish, or with `after`, for more
-    /// than `after` trials to have started; answers with how far it is.
     EvalStatus {
         run_id: String,
         #[serde(default)]
@@ -610,10 +541,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<u64>,
     },
-    /// Stops a run; an agent may stop only runs it started.
-    EvalCancel { run_id: String },
-    /// A run's results, by `run_id` or the newest run of `skill`: the verdict first, then the
-    /// cases an agent may see.
+    EvalCancel {
+        run_id: String,
+    },
     EvalResults {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run_id: Option<String>,
@@ -622,17 +552,15 @@ pub enum Request {
         #[serde(default)]
         detailed: bool,
     },
-    /// One page of one trial's transcript, from `offset`.
     EvalTrial {
         run_id: String,
         trial_id: String,
         #[serde(default)]
         offset: usize,
     },
-    /// The published version's eval suite: its cases an agent may see and the held-out count.
-    EvalSuiteGet { skill: String },
-    /// Adds tuning cases, changes or removes cases, while `if_match` (the suite's etag) still
-    /// names the published version. What only the user may change waits for them.
+    EvalSuiteGet {
+        skill: String,
+    },
     EvalSuiteSave {
         skill: String,
         if_match: String,
@@ -641,37 +569,31 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<String>,
     },
-    /// Drafts cases for a skill from its description with Claude Code; saves nothing.
-    EvalCasesDraft { skill: String },
+    EvalCasesDraft {
+        skill: String,
+    },
 }
 
-/// What the user reviewed in an install preview, carried by the install.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct InstallReview {
-    /// The preview's `digest`; a folder that no longer matches is refused.
     pub digest: String,
-    /// Decision rows answered Allow.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow: Vec<FileApproval>,
     /// Decision rows answered Don't allow.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny: Vec<FileApproval>,
-    /// Target ids that should not receive the Resource.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip_targets: Vec<String>,
 }
 
-/// The fields of a Context save, as a request carries them.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContextSaveFields {
-    /// The existing Context, by id or slug; absent creates one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The Project id whose folder file paths are relative to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -699,96 +621,61 @@ impl From<ContextSaveFields> for ContextSave {
     }
 }
 
-/// Host-supplied facts `into_engine` needs but a request does not carry.
 #[derive(Clone, Debug)]
 pub struct EngineContext {
-    /// The generation observed from the coordinator.
     pub generation: Generation,
-    /// Current time as an RFC 3339 timestamp, stamped on proposals.
     pub now: String,
-    /// Current time in epoch milliseconds, used as the proposal draft generation.
     pub now_ms: u64,
 }
 
-/// What the host must do with the engine for one request.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EngineRequest {
-    /// Read the coordinator's published status model.
     Status,
-    /// Execute one library command.
     Command(Box<LibraryCommand>),
-    /// Execute [`LibraryCommand::ResolveResource`], then continue with `then`.
     Resolve {
-        /// The Resource to resolve.
         selector: ResourceSelector,
-        /// The action on the resolved Resource.
         then: Box<ResolvedAction>,
     },
-    /// Run one Prompt read.
     Prompt(PromptCommand),
-    /// Search Prompts and answer with compact matches.
     PromptSearch(ContentPageRequest),
-    /// Apply one Prompt mutation as the request actor.
     PromptMutation(Box<PromptMutation>),
-    /// Read the Prompt, then apply [`PromptPatch::into_mutation`] as the request actor.
     PromptPatch(Box<PromptPatch>),
-    /// Run one Context read.
     Context(ContextCommand),
-    /// Search Contexts and answer with compact matches.
     ContextSearch(ContentPageRequest),
-    /// List Resource proposals and Prompt and Context proposals together, newest first.
-    AllProposals { limit: usize },
-    /// Apply one Context mutation as the request actor.
+    AllProposals {
+        limit: usize,
+    },
     ContextMutation(Box<ContextMutation>),
-    /// Read the Context, then apply [`ContextPatch::into_mutation`] as the request actor.
     ContextPatch(Box<ContextPatch>),
-    /// Read the Context Document, then apply [`ContextDocumentPatch::into_mutation`] as the
-    /// request actor.
     ContextDocumentPatch(Box<ContextDocumentPatch>),
-    /// Fetch or check an upstream source: work only a host with `git` can run.
     Source(SourceRequest),
-    /// Plan, run, wait on, stop or read an eval run, or read or change a suite: work only the
-    /// host serving the Library runs.
     Eval(Box<crate::evals::EvalRequest>),
 }
 
-/// Upstream source work that reaches the network. The engine has no git port, so the host runs
-/// it; every field was validated before anything runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SourceRequest {
-    /// Fetch and preview a git source.
     Preview(domain::upstream::ProposedSource),
-    /// Check one configured source for an update.
     Check(domain::identifiers::UpstreamSourceId),
 }
 
-/// How a [`PromptPatch`] applies.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PatchVia {
-    /// As `prompt_update`.
     Update,
-    /// As `prompt_propose`, recorded as a proposal; `proposal_id` is ignored.
     Proposal { proposal_id: Option<String> },
 }
 
-/// A Prompt update whose omitted fields keep their stored values. The host reads the Prompt,
-/// then applies [`Self::into_mutation`]; the precondition still guards the write.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PromptPatch {
-    /// The Prompt, by id or slug.
     pub id: PromptId,
     pub name: Option<String>,
     pub description: Option<String>,
     pub content: Option<String>,
     pub content_format: Option<ContentFormat>,
-    /// The state the caller read; `None` (a proposal without `if_match`) expects the Prompt as
-    /// the host read it.
     pub expected: Option<ContentPrecondition>,
     pub via: PatchVia,
 }
 
 impl PromptPatch {
-    /// The mutation that applies this patch over `current`, the stored Prompt.
     #[must_use]
     pub fn into_mutation(self, current: &Prompt) -> PromptMutation {
         let expected = self
@@ -826,11 +713,8 @@ impl PromptPatch {
     }
 }
 
-/// A Context update whose omitted fields keep their stored values. The host reads the Context,
-/// then applies [`Self::into_mutation`]; `expected_updated_at` still guards the write.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextPatch {
-    /// The Context, by id or slug.
     pub id: String,
     pub title: Option<String>,
     pub description: Option<String>,
@@ -839,7 +723,6 @@ pub struct ContextPatch {
 }
 
 impl ContextPatch {
-    /// The mutation that applies this patch over `current`, the stored Context.
     #[must_use]
     pub fn into_mutation(self, current: &ContextCollection) -> ContextMutation {
         ContextMutation::UpdateCollection {
@@ -854,8 +737,6 @@ impl ContextPatch {
     }
 }
 
-/// A Context Document update whose omitted fields keep their stored values. The host reads the
-/// document, then applies [`Self::into_mutation`]; `expected` still guards the write.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextDocumentPatch {
     pub id: String,
@@ -868,7 +749,6 @@ pub struct ContextDocumentPatch {
 }
 
 impl ContextDocumentPatch {
-    /// The mutation that applies this patch over `current`, the stored document.
     #[must_use]
     pub fn into_mutation(self, current: &ContextDocument) -> ContextMutation {
         ContextMutation::UpdateDocument {
@@ -887,14 +767,9 @@ impl ContextDocumentPatch {
     }
 }
 
-/// An action to run once a selector resolved to exactly one Resource.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ResolvedAction {
-    /// Read the Resource.
     Get,
-    /// Update it under `precondition`, by default its head as resolved. A field left `None`
-    /// keeps its stored value: the host fills it with [`Self::with_stored_fields`] first.
-    /// `publish: false` saves the change as an unpublished attempt.
     Update {
         name: Option<String>,
         description: Option<String>,
@@ -903,29 +778,23 @@ pub enum ResolvedAction {
         precondition: Option<Precondition>,
         publish: bool,
     },
-    /// Publish the attempt `revision_id` under `precondition` (the published version).
     Publish {
         revision_id: RevisionId,
         precondition: Precondition,
     },
-    /// Read its versions, newest first.
     History {
         include_unpublished: bool,
         limit: usize,
     },
-    /// Plan its deletion, then continue with `then`.
     PlanDeletion {
         precondition: Option<Precondition>,
         then: FollowUp,
     },
-    /// Turn it off.
     TurnOff,
-    /// Turn it on.
     TurnOn,
-    /// List its proposals.
-    ListProposals { limit: usize },
-    /// Plan an install into `target` (resolved by the host when it is a query), then continue
-    /// with `then`.
+    ListProposals {
+        limit: usize,
+    },
     PlanInstall {
         target: TargetQuery,
         precondition: Option<Precondition>,
@@ -933,16 +802,11 @@ pub enum ResolvedAction {
     },
 }
 
-/// What to do with a plan a command returned.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FollowUp {
-    /// Report the plan; change nothing.
     Report,
-    /// Apply the returned install plan.
     ApplyInstall,
-    /// Apply the returned deletion plan.
     DeleteResource,
-    /// Remove one artifact of the returned deletion plan.
     RemoveAvailability { artifact_id: Option<String> },
 }
 
@@ -957,12 +821,6 @@ fn invalid<E: std::fmt::Display>(field: &str) -> impl FnOnce(E) -> ErrorBody + '
 /// Prefix of the etag form that names a Resource's authored state rather than its head.
 const AUTHORED_ETAG_PREFIX: &str = "authored:";
 
-/// Parses a Resource etag: `authored:<authored_digest>` (the form [`resource_etag`] emits),
-/// `<head_revision>@<bundle_digest>`, or a bare head revision.
-///
-/// # Errors
-///
-/// Returns a `usage` error for a malformed etag.
 pub fn parse_resource_etag(etag: &str) -> Result<Precondition, ErrorBody> {
     if let Some(digest) = etag.strip_prefix(AUTHORED_ETAG_PREFIX) {
         return Ok(Precondition::Authored(
@@ -980,14 +838,11 @@ pub fn parse_resource_etag(etag: &str) -> Result<Precondition, ErrorBody> {
     }
 }
 
-/// Formats a Resource's etag from its authored state, so revisions that change only metadata
-/// (a delivered copy linked back, sync) leave it valid while any authored change makes it stale.
 #[must_use]
 pub fn resource_etag(authored_digest: &AuthoredDigest) -> String {
     format!("{AUTHORED_ETAG_PREFIX}{authored_digest}")
 }
 
-/// Formats the etag of a digest-and-timestamp entity (Prompt or Context Document).
 #[must_use]
 pub fn content_etag(digest: &str, updated_at: &str) -> String {
     format!("{digest}@{updated_at}")
@@ -1000,10 +855,8 @@ fn parse_content_etag(etag: &str) -> Result<(String, String), ErrorBody> {
         .ok_or_else(|| usage("invalid if_match: expected <digest>@<updated_at>"))
 }
 
-/// The smallest page a list or search returns.
 pub const MIN_PAGE_LIMIT: usize = 1;
 
-/// Checks a page size: a page holds at least [`MIN_PAGE_LIMIT`] entries.
 fn page_limit(limit: usize) -> Result<usize, ErrorBody> {
     if limit < MIN_PAGE_LIMIT {
         return Err(usage(format!(
@@ -1068,11 +921,6 @@ fn mutate(generation: Generation, mutation: LibraryMutation) -> EngineRequest {
 }
 
 impl Request {
-    /// Translates this request into the engine work the host must run.
-    ///
-    /// # Errors
-    ///
-    /// Returns a `usage` error when a field is malformed.
     #[allow(clippy::too_many_lines)]
     pub fn into_engine(self, context: &EngineContext) -> Result<EngineRequest, ErrorBody> {
         let generation = context.generation;
@@ -1693,8 +1541,6 @@ impl Request {
 }
 
 impl ResolvedAction {
-    /// Whether this is an update that leaves a field out, so the host must read the stored
-    /// Resource to keep it.
     #[must_use]
     pub const fn keeps_stored_fields(&self) -> bool {
         match self {
@@ -1709,7 +1555,6 @@ impl ResolvedAction {
         }
     }
 
-    /// Fills the fields an update leaves out from `current`, the stored Resource.
     #[must_use]
     pub fn with_stored_fields(self, current: &Resource) -> Self {
         match self {
@@ -1732,12 +1577,6 @@ impl ResolvedAction {
         }
     }
 
-    /// Builds the command for the resolved Resource and the follow-up for its result.
-    ///
-    /// # Errors
-    ///
-    /// Returns a `usage` error when the proposal cannot form a valid draft, and `internal` when an
-    /// install target was never resolved.
     #[allow(clippy::too_many_lines)] // One arm per action; the mapping reads best in one match.
     pub fn into_command(
         self,
@@ -1879,12 +1718,6 @@ impl ResolvedAction {
 }
 
 impl FollowUp {
-    /// Returns the command that applies `result`, or `None` when the plan is only reported.
-    ///
-    /// # Errors
-    ///
-    /// Returns a `usage` error when an uninstall names no single artifact of the plan, and an
-    /// `internal` error when the result is not the plan this follow-up expects.
     pub fn into_command(
         self,
         result: &CommandResult,

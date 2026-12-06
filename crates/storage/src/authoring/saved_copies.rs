@@ -18,13 +18,9 @@ use domain::{
 use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
 use std::path::Path;
 
-/// What [`ResourceAuthoring::save_copy_revision`] did.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SavedCopyOutcome {
-    /// Recorded as a new saved-copy revision on the current head.
     Saved(Box<ResourceRevision>),
-    /// The copy's bundle digest already matched the head or a recoverable revision; nothing was
-    /// written.
     AlreadyKept,
 }
 
@@ -39,13 +35,6 @@ where
     /// Inside the Library write lock, returns [`SavedCopyOutcome::AlreadyKept`] when the copy's
     /// bundle digest already matches the head or any recoverable revision (including an earlier
     /// saved copy).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AuthoringError::NotFound`] for an unknown Resource, [`AuthoringError::Conflict`]
-    /// when the head moved away from `expected_head`, [`AuthoringError::Validation`] when `files`
-    /// are invalid or omit the Resource's entrypoint, and a lock, recovery, or persistence error
-    /// otherwise.
     pub fn save_copy_revision(
         &self,
         data_root: &Path,

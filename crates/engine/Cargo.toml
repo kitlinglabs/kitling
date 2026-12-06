@@ -11,8 +11,6 @@ publish.workspace = true
 async-channel.workspace = true
 domain.workspace = true
 ignore.workspace = true
-regex.workspace = true
-# The try viewer's steps are stored as JSON (`TryStep`).
 serde.workspace = true
 similar.workspace = true
 thiserror.workspace = true

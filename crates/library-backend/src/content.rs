@@ -22,7 +22,6 @@ use storage::{LibraryError, library_store::LibraryStore};
 const PRECONDITION_CONFLICT: &str = "precondition conflict: the entity changed after it was read";
 
 impl SqliteLibraryBackend {
-    /// Runs one content mutation inside its own admitted ledger operation.
     fn audited_content_mutation<T>(
         &self,
         kind: &'static str,
@@ -317,9 +316,6 @@ fn apply_prompt_mutation(
     }
 }
 
-/// Applies a proposed Prompt as `prompt_create` or `prompt_update` would: agents change Prompts
-/// directly. A change is checked against `if_match` (`<digest>@<updated_at>`, as `prompt_get`
-/// gives it), by default the Prompt as it is now.
 fn apply_proposed_prompt(
     store: &mut LibraryStore,
     proposal: &domain::content_proposal::ProposedPrompt,

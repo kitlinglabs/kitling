@@ -1,4 +1,4 @@
-//! A Skill's publications as its details show them (docs/marketplace-publishing-plan.md,
+//! A Skill's publications as its details show them (architecture docs,
 //! Desktop): the Marketplace row under Versions, one per marketplace clone it was added to, and
 //! the changed-there dialog that Replace with yours opens. States are read when a Skill's
 //! details open and after each publish; nothing polls git.
@@ -10,16 +10,11 @@ use gpui::Context;
 use runtime::marketplace_publish::{Destination, PublicationStatus};
 use std::path::{Path, PathBuf};
 
-/// What a Marketplace row offers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PublicationAction {
-    /// Publishes the Skill's newer version there.
     UpdateItThere,
-    /// Asks, then replaces the folder changed there with the Skill's files.
     ReplaceWithYours,
-    /// Picks the clone where it is now.
     Locate,
-    /// Shows the clone in Finder, where the change waits to be committed and pushed.
     ShowInFinder,
 }
 
@@ -35,16 +30,13 @@ impl PublicationAction {
     }
 }
 
-/// A Marketplace row: its words and its one action.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PublicationLine {
     pub(crate) text: String,
-    /// Shown as a warning: the folder needs the user (changed there, or gone).
     pub(crate) flagged: bool,
     pub(crate) action: Option<PublicationAction>,
 }
 
-/// The row for a publication in `state` to the marketplace `name`.
 pub(crate) fn publication_line(state: PublicationState, name: &str) -> PublicationLine {
     let (text, flagged, action) = match state {
         // The next step is the user's commit and push, in the clone Show in Finder opens.
@@ -77,21 +69,17 @@ pub(crate) fn publication_line(state: PublicationState, name: &str) -> Publicati
     }
 }
 
-/// The publications of the Skill whose details are open.
 #[derive(Default)]
 pub(crate) struct Publications {
     resource_id: Option<ResourceId>,
     statuses: Vec<PublicationStatus>,
     request: Option<ShareRequest>,
     last_request: u64,
-    /// A row's action runs: its clone.
     busy: Option<PathBuf>,
-    /// A row's action changed nothing: its clone and why.
     failure: Option<(PathBuf, String)>,
 }
 
 impl Publications {
-    /// The publications of `resource_id`, as last read; none for another Skill.
     pub(crate) fn of(&self, resource_id: &ResourceId) -> &[PublicationStatus] {
         if self.resource_id.as_ref() == Some(resource_id) {
             &self.statuses
@@ -111,7 +99,6 @@ impl Publications {
             .map(|(_, text)| text.as_str())
     }
 
-    /// Reads `resource_id`'s publications again. Another Skill's rows go at once.
     pub(crate) fn load(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) -> ShareRequest {
         if self.resource_id.as_ref() != Some(&resource_id) {
             self.statuses.clear();
@@ -126,7 +113,6 @@ impl Publications {
         request
     }
 
-    /// Takes what `request` read. A failed read keeps the rows shown.
     pub(crate) fn receive(
         &mut self,
         request: ShareRequest,
@@ -144,7 +130,6 @@ impl Publications {
         cx.notify();
     }
 
-    /// A row's action on `clone` starts.
     pub(crate) fn begin(&mut self, clone: PathBuf, cx: &mut Context<Self>) -> bool {
         if self.busy.is_some() {
             return false;
@@ -155,7 +140,6 @@ impl Publications {
         true
     }
 
-    /// A row's action on `clone` ended; a failure says why under the row.
     pub(crate) fn ended(&mut self, clone: &Path, failure: Option<String>, cx: &mut Context<Self>) {
         if self.busy.as_deref() == Some(clone) {
             self.busy = None;
@@ -165,22 +149,17 @@ impl Publications {
     }
 }
 
-/// What Replace with yours replaces.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ReplaceTarget {
     pub(crate) resource_id: ResourceId,
     pub(crate) skill: String,
-    /// The marketplace's name.
     pub(crate) marketplace: String,
     pub(crate) clone: PathBuf,
     pub(crate) destination: Destination,
-    /// Opened from the Share sheet, whose Done step follows; else from a Marketplace row.
     pub(crate) from_sheet: bool,
-    /// Locate found the Skill at `clone`: the lost clone's row, forgotten once replaced.
     pub(crate) forgets: Option<PathBuf>,
 }
 
-/// The changed-there dialog's state.
 #[derive(Default)]
 pub(crate) struct ReplaceDialog {
     target: Option<ReplaceTarget>,
@@ -209,7 +188,6 @@ impl ReplaceDialog {
         self.error.as_deref()
     }
 
-    /// Opens for `target`, waiting for what differs.
     pub(crate) fn open(&mut self, target: ReplaceTarget, cx: &mut Context<Self>) -> ShareRequest {
         self.target = Some(target);
         self.files = FilesPreview::Loading;
@@ -223,7 +201,6 @@ impl ReplaceDialog {
         request
     }
 
-    /// Takes what differs, read by `request`: only the files inside the Skill's own folder.
     pub(crate) fn receive(
         &mut self,
         request: ShareRequest,
@@ -255,7 +232,6 @@ impl ReplaceDialog {
         cx.notify();
     }
 
-    /// Replace with yours starts, unless it already runs.
     pub(crate) fn begin(&mut self, cx: &mut Context<Self>) -> Option<ReplaceTarget> {
         if self.busy {
             return None;
@@ -266,7 +242,6 @@ impl ReplaceDialog {
         self.target.clone()
     }
 
-    /// Replace with yours failed: why, in the dialog.
     pub(crate) fn failed(&mut self, error: String, cx: &mut Context<Self>) {
         self.busy = false;
         self.error = Some(error);

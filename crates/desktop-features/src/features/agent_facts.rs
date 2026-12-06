@@ -11,13 +11,10 @@ use gpui::{App, AppContext as _, SharedString, Task, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use std::path::{Path, PathBuf};
 
-/// What the last check found.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AgentFacts {
     pub(crate) cli: CliInstall,
-    /// Each client's connection, at its [`McpClient::index`].
     connections: [McpConnection; McpClient::ALL.len()],
-    /// Each client's settings file, at its [`McpClient::index`].
     settings_paths: [Option<PathBuf>; McpClient::ALL.len()],
 }
 
@@ -34,7 +31,6 @@ impl AgentFacts {
         self.connections[client.index()]
     }
 
-    /// Whether any client has Kitling registered, everywhere or for some projects.
     pub(crate) fn any_connected(&self) -> bool {
         self.connections.iter().any(|connection| {
             matches!(
@@ -44,21 +40,42 @@ impl AgentFacts {
         })
     }
 
-    /// The settings file `client` reads its MCP servers from.
     pub(crate) fn settings_path(&self, client: McpClient) -> Option<&Path> {
         self.settings_paths[client.index()].as_deref()
     }
 }
 
-/// Reads the install, the tools' settings, and where those settings live, in the background.
+/// The harnesses a Kitling prompt's command is shown for: the connected ones that can run MCP
+/// prompts, or, with none of those connected (or the facts not read yet), every one that can, so
+/// the page still says how.
+pub(crate) fn prompt_clients(facts: Option<&AgentFacts>) -> Vec<McpClient> {
+    let capable = || {
+        McpClient::ALL
+            .into_iter()
+            .filter(|client| client.prompt_command("").is_some())
+    };
+    let connected: Vec<_> = capable()
+        .filter(|client| {
+            facts.is_some_and(|facts| {
+                matches!(
+                    facts.connection(*client),
+                    McpConnection::Connected | McpConnection::SomeProjects
+                )
+            })
+        })
+        .collect();
+    if connected.is_empty() {
+        capable().collect()
+    } else {
+        connected
+    }
+}
+
 pub(crate) fn read_facts(cx: &App) -> Task<AgentFacts> {
     let setup = Host::get(cx).agent_setup;
     cx.background_spawn(async move { AgentFacts::read(setup.as_ref()) })
 }
 
-/// Installs the `kitling` command. It waits for the administrator prompt when one is needed, so
-/// it runs off the main thread. Answers the line to show when it failed; cancelling is not a
-/// failure.
 pub(crate) fn install_cli(cx: &App) -> Task<Option<SharedString>> {
     let setup = Host::get(cx).agent_setup;
     cx.background_spawn(async move {
@@ -69,8 +86,6 @@ pub(crate) fn install_cli(cx: &App) -> Task<Option<SharedString>> {
     })
 }
 
-/// Connects `client` to Kitling's MCP server off the main thread, for Setup and Settings →
-/// Agent access alike. Answers the line to show when it failed.
 pub(crate) fn connect_client(client: McpClient, cx: &App) -> Task<Option<SharedString>> {
     let setup = Host::get(cx).agent_setup;
     cx.background_spawn(async move {
@@ -81,8 +96,6 @@ pub(crate) fn connect_client(client: McpClient, cx: &App) -> Task<Option<SharedS
     })
 }
 
-/// Opens `client`'s settings file in the default editor, creating it first, off the main
-/// thread; a failure shows as a notification in `window`.
 pub(crate) fn open_settings_file(client: McpClient, window: &Window, cx: &App) {
     let setup = Host::get(cx).agent_setup;
     let open = cx.background_spawn(async move { setup.open_settings_file(client) });

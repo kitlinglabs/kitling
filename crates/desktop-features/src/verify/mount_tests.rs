@@ -107,9 +107,6 @@ fn a_sandboxed_prompt_can_be_read_and_answered(cx: &mut TestAppContext) {
     );
 }
 
-/// A scenario on the Setup route shows Setup as a first run shows it: on its first step, with
-/// the choices still to make. The other routes mount a shell whose setup is complete, which
-/// would open Setup on its last step and leave steps 1–4 reachable only through Settings.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
 fn the_setup_route_mounts_on_its_first_step(cx: &mut TestAppContext) {

@@ -1,4 +1,4 @@
-//! What agent-started eval runs spent, per local day (docs/mcp-agent-ux-plan.md, 5.4): a
+//! What agent-started eval runs spent, per local day: a
 //! machine-local ledger outside authority, read against the user's daily budget.
 //!
 //! The ledger is not an eval result: clearing results keeps it, so clearing never refills the
@@ -18,12 +18,6 @@ fn read(value: i64) -> u64 {
 }
 
 impl LibraryStore {
-    /// Records `entry`, replacing what the same (day, actor, run) recorded before.
-    ///
-    /// # Errors
-    ///
-    /// Returns invalid for a day that is not `YYYY-MM-DD`, an actor that is not an agent, or a
-    /// value too large to store, or a storage error.
     pub fn record_agent_eval_spend(
         &mut self,
         entry: &AgentEvalSpendEntry,
@@ -69,12 +63,6 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("record agent eval spend", source))
     }
 
-    /// What every agent-started run spent on `day`: tokens summed, and dollars summed over the
-    /// runs that reported a cost (`None` when none did).
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
     pub fn agent_eval_spend(&self, day: &str) -> Result<AgentEvalSpend, LibraryError> {
         self.connection
             .query_row(

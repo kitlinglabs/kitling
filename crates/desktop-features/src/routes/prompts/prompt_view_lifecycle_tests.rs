@@ -65,7 +65,6 @@ fn unavailable_library_preserves_prompt_edits_when_saving(cx: &mut gpui::TestApp
     });
 }
 
-/// Body edits move the editor between clean and unsaved, which its status line shows.
 #[gpui::test]
 fn body_keystrokes_track_the_prompt_save_state(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -98,7 +97,6 @@ fn body_keystrokes_track_the_prompt_save_state(cx: &mut gpui::TestAppContext) {
     view.read_with(cx, |view, _| assert!(!view.authoring.is_dirty()));
 }
 
-/// An edit adds Cancel and Save to the editor toolbar; Copy and the "⋯" menu stay in place.
 #[gpui::test]
 fn editing_keeps_the_prompt_toolbar_actions_visible(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -236,7 +234,6 @@ fn a_disabled_save_explains_the_missing_name_and_shows_its_shortcut(cx: &mut gpu
     );
 }
 
-/// A list row spans the whole list column, so its hover and selection fills reach both edges.
 #[gpui::test]
 fn prompt_rows_fill_the_list_width(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -276,7 +273,6 @@ fn prompt_rows_fill_the_list_width(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A Library with prompts "Beta" and "Alpha", showing the Prompts page.
 fn open_prompts(
     cx: &mut gpui::TestAppContext,
 ) -> (
@@ -327,7 +323,6 @@ fn opening_prompts_shows_the_first_prompt(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Choosing a prompt in the list puts the cursor in its content, ready to type.
 #[gpui::test]
 fn choosing_a_prompt_focuses_its_content(cx: &mut gpui::TestAppContext) {
     let (_library, [_, beta], view, cx) = open_prompts(cx);
@@ -348,7 +343,6 @@ fn choosing_a_prompt_focuses_its_content(cx: &mut gpui::TestAppContext) {
     assert!(body_focused(&view, cx));
 }
 
-/// The open prompt's row says when it has unsaved edits.
 #[gpui::test]
 fn an_edited_prompt_is_marked_in_the_list(cx: &mut gpui::TestAppContext) {
     let (_library, _, view, cx) = open_prompts(cx);
@@ -373,7 +367,6 @@ fn an_edited_prompt_is_marked_in_the_list(cx: &mut gpui::TestAppContext) {
     assert_eq!(row_label(cx).as_deref(), Some("Alpha, unsaved changes"));
 }
 
-/// With no prompt open, the editor pane offers to start one.
 #[gpui::test]
 fn the_empty_editor_pane_offers_a_new_prompt(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_component::init);
@@ -396,7 +389,6 @@ fn the_empty_editor_pane_offers_a_new_prompt(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Clicking in the list does not draw the keyboard focus ring; arrow keys do.
 #[gpui::test]
 fn the_list_focus_ring_follows_keyboard_use_only(cx: &mut gpui::TestAppContext) {
     let (_library, _, view, cx) = open_prompts(cx);
@@ -426,8 +418,6 @@ fn the_list_focus_ring_follows_keyboard_use_only(cx: &mut gpui::TestAppContext) 
     assert!(ring(cx), "keyboard navigation shows the ring");
 }
 
-/// A saved prompt says how to use it: Claude Code's command and plain words for any other
-/// harness, and, with no harness connected to Kitling, a link to Settings → Agent access.
 #[gpui::test]
 fn a_saved_prompt_says_how_to_use_it(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::{TempLibrary, open_library, settle_library};
@@ -447,9 +437,18 @@ fn a_saved_prompt_says_how_to_use_it(cx: &mut gpui::TestAppContext) {
                 .label()
                 .map(str::to_owned)
         };
+        // Nothing is connected in a test, so every harness that runs MCP prompts says how.
         assert_eq!(
-            text("prompt-claude-command").as_deref(),
+            text("prompt-command-claude-code").as_deref(),
             Some("In Claude Code: /mcp__kitling__standup")
+        );
+        assert_eq!(
+            text("prompt-command-opencode").as_deref(),
+            Some("In OpenCode: /kitling:standup")
+        );
+        assert_eq!(
+            text("prompt-command-gemini").as_deref(),
+            Some("In Gemini CLI: /standup")
         );
         assert_eq!(
             text("prompt-plain-words").as_deref(),
@@ -471,8 +470,6 @@ fn a_saved_prompt_says_how_to_use_it(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// The editor's Copy button confirms in place: it reads "Copied" for two seconds, then
-/// returns to "Copy prompt".
 #[gpui::test]
 fn the_copy_button_confirms_in_place(cx: &mut gpui::TestAppContext) {
     let (_library, _, _view, cx) = open_prompts(cx);
@@ -499,7 +496,6 @@ fn the_copy_button_confirms_in_place(cx: &mut gpui::TestAppContext) {
     assert_eq!(label(cx).as_deref(), Some("Copy prompt"));
 }
 
-/// A Library with one prompt, open in a shell showing it for editing.
 fn open_edited_prompt(
     cx: &mut gpui::TestAppContext,
 ) -> (
@@ -545,8 +541,6 @@ fn reopen_shell(
         .update(cx, |library, cx| library.open_library(window, cx));
 }
 
-/// The save committed across a re-open, and its answer says so: the baseline moves, so the next
-/// save does not conflict with the save before it.
 #[gpui::test]
 fn a_prompt_save_answered_after_a_reopen_moves_the_baseline(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -585,7 +579,6 @@ fn a_prompt_save_answered_after_a_reopen_moves_the_baseline(cx: &mut gpui::TestA
     });
 }
 
-/// Text typed behind a save in flight is not what committed: it stays, unsaved, across a re-open.
 #[gpui::test]
 fn text_typed_behind_a_prompt_save_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -615,8 +608,6 @@ fn text_typed_behind_a_prompt_save_stays_dirty_after_a_reopen(cx: &mut gpui::Tes
     });
 }
 
-/// Someone else changed the prompt first: the answer reports the conflict across a re-open, and
-/// the text stays.
 #[gpui::test]
 fn a_prompt_save_refused_after_a_reopen_reports_it_and_keeps_the_text(
     cx: &mut gpui::TestAppContext,
@@ -657,7 +648,6 @@ fn a_prompt_save_refused_after_a_reopen_reports_it_and_keeps_the_text(
     });
 }
 
-/// A save of the old Library answers after a switch: the new Library's editor is not touched.
 #[gpui::test]
 fn a_prompt_save_answered_after_a_switch_does_not_reach_the_new_library(
     cx: &mut gpui::TestAppContext,
@@ -711,7 +701,6 @@ fn a_prompt_delete_answered_after_a_reopen_closes_the_editor(cx: &mut gpui::Test
     });
 }
 
-/// A delete of the old Library answers after a switch: the new Library's page is not touched.
 #[gpui::test]
 fn a_prompt_delete_answered_after_a_switch_does_not_reach_the_new_library(
     cx: &mut gpui::TestAppContext,
@@ -743,8 +732,6 @@ fn a_prompt_delete_answered_after_a_switch_does_not_reach_the_new_library(
     });
 }
 
-/// A Library with prompts "Beta" and "Alpha", showing the Prompts page in a shell, its first prompt
-/// open.
 fn open_prompts_in_shell(
     cx: &mut gpui::TestAppContext,
 ) -> (
@@ -771,7 +758,6 @@ fn open_prompts_in_shell(
     (library, [alpha, beta], shell, view, cx)
 }
 
-/// The prompt that is not open, which the query store has not read yet.
 fn closed_prompt(
     prompts: &[domain::prompt_context::Prompt; 2],
     view: &Entity<PromptView>,
@@ -810,8 +796,6 @@ fn a_prompt_read_in_flight_at_a_reopen_still_opens(cx: &mut gpui::TestAppContext
     });
 }
 
-/// A row's Copy waiting on its prompt's read across a re-open: the read went with the old
-/// subscription, so the attach reads it again and the copy still happens.
 #[gpui::test]
 fn a_row_copy_waiting_at_a_reopen_still_copies(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -834,7 +818,6 @@ fn a_row_copy_waiting_at_a_reopen_still_copies(cx: &mut gpui::TestAppContext) {
     assert!(view.read_with(cx, |view, _| view.pending_copy.is_none()));
 }
 
-/// Steps the shell's history Back or Forward, as cmd-[ and cmd-] do.
 fn step_history(
     shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
     back: bool,
@@ -850,7 +833,6 @@ fn step_history(
     cx.run_until_parked();
 }
 
-/// The prompt the history's current entry names, beside the one the view has open.
 fn history_and_view_prompt(
     shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
     view: &Entity<PromptView>,
@@ -870,8 +852,6 @@ fn history_and_view_prompt(
     })
 }
 
-/// Back from an edited prompt keeps the draft and leaves without asking; Forward returns to it,
-/// still unsaved.
 #[gpui::test]
 fn back_from_an_edited_prompt_keeps_the_draft(cx: &mut gpui::TestAppContext) {
     use desktop_app::navigation::Route;
@@ -905,8 +885,6 @@ fn back_from_an_edited_prompt_keeps_the_draft(cx: &mut gpui::TestAppContext) {
     assert_eq!(entry, shown, "the history and the view disagree");
 }
 
-/// Back while the prompt saves keeps the save: it stays in flight and its answer moves the
-/// baseline.
 #[gpui::test]
 fn back_during_a_prompt_save_keeps_the_save(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -1041,8 +1019,6 @@ fn history_never_reopens_a_prompt_deleted_elsewhere(cx: &mut gpui::TestAppContex
 use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault, VerifyFaults};
 use std::time::Duration;
 
-/// Whether the element with `id` is painted in the window's next frame.
-/// Whether the list draws any prompt row.
 fn any_prompt_row(cx: &mut gpui::VisualTestContext) -> bool {
     cx.update(|window, cx| {
         window.refresh();
@@ -1062,7 +1038,6 @@ fn drawn(id: impl Into<gpui::ElementId>, cx: &mut gpui::VisualTestContext) -> bo
     })
 }
 
-/// Makes the Library's reads answer `faults` from now on, as a verify scenario does.
 fn fault(faults: &[ReadFault], cx: &gpui::TestAppContext) {
     cx.update(|cx| VerifyFaults::install(cx, faults));
 }
@@ -1075,7 +1050,6 @@ fn page_fault(answer: FaultAnswer) -> ReadFault {
     ReadFault::content(ContentRead::PromptPage, answer)
 }
 
-/// Clicks the painted element with `id`.
 fn click(id: &'static str, cx: &mut gpui::VisualTestContext) {
     let center = cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1084,7 +1058,6 @@ fn click(id: &'static str, cx: &mut gpui::VisualTestContext) {
     cx.simulate_click(center, gpui::Modifiers::default());
 }
 
-/// The first read fails with nothing loaded: the error and its retry, never "No prompts yet".
 #[gpui::test]
 fn a_first_load_failure_is_never_an_empty_state(cx: &mut gpui::TestAppContext) {
     fault(&[page_fault(FaultAnswer::Fail)], cx);
@@ -1108,7 +1081,6 @@ fn a_first_load_failure_is_never_an_empty_state(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Try again clears the error at once and shows the read running.
 #[gpui::test]
 fn retrying_the_prompts_clears_the_error(cx: &mut gpui::TestAppContext) {
     fault(&[page_fault(FaultAnswer::Fail)], cx);
@@ -1124,8 +1096,6 @@ fn retrying_the_prompts_clears_the_error(cx: &mut gpui::TestAppContext) {
     assert!(drawn("prompts-loading", cx), "and shows the read running");
 }
 
-/// A re-read that fails keeps the prompts listed and says so above them, with a retry; no
-/// full-page error and no alert.
 #[gpui::test]
 fn a_failed_refresh_keeps_the_prompts(cx: &mut gpui::TestAppContext) {
     let (_library, _, shell, _view, cx) = open_prompts_in_shell(cx);
@@ -1157,7 +1127,6 @@ fn a_failed_refresh_keeps_the_prompts(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Nothing that says the read failed, or that there is nothing to read, is drawn.
 fn assert_quiet(cx: &mut gpui::VisualTestContext, step: usize) {
     for id in [
         "prompts-load-error",
@@ -1169,8 +1138,6 @@ fn assert_quiet(cx: &mut gpui::VisualTestContext, step: usize) {
     }
 }
 
-/// A busy Library is retried quietly, with a growing pause, until the prompts load; nothing
-/// says it failed, or that there are none, while it does.
 #[gpui::test]
 fn busy_prompts_are_retried_quietly_until_they_load(cx: &mut gpui::TestAppContext) {
     fault(&[page_fault(FaultAnswer::Busy).times(2)], cx);
@@ -1183,7 +1150,6 @@ fn busy_prompts_are_retried_quietly_until_they_load(cx: &mut gpui::TestAppContex
     assert!(any_prompt_row(cx), "the prompts load");
 }
 
-/// A Library still busy after every quiet retry is a failure after all, with Try again.
 #[gpui::test]
 fn prompts_busy_past_every_retry_become_an_error(cx: &mut gpui::TestAppContext) {
     fault(&[page_fault(FaultAnswer::Busy)], cx);
@@ -1260,8 +1226,6 @@ fn a_prompt_that_fails_to_open_offers_a_retry(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Advances the clock in 100 ms steps, checking after each that nothing says a prompt's read
-/// failed.
 fn advance_quietly(steps: usize, cx: &mut gpui::VisualTestContext) {
     for step in 0..steps {
         for id in ["prompt-load-error", "prompt-error"] {
@@ -1272,7 +1236,6 @@ fn advance_quietly(steps: usize, cx: &mut gpui::VisualTestContext) {
     }
 }
 
-/// Advances the clock past every quiet retry.
 fn advance_past_every_retry(cx: &mut gpui::VisualTestContext) {
     for pause in crate::busy_backoff::BUSY_BACKOFF {
         cx.executor().advance_clock(pause);
@@ -1284,8 +1247,6 @@ fn prompt_fault(answer: FaultAnswer) -> ReadFault {
     ReadFault::content(ContentRead::Prompt, answer)
 }
 
-/// A prompt the Library is too busy to read yet opens once it has room; nothing says it
-/// failed while it waits.
 #[gpui::test]
 fn a_busy_prompt_opens_once_the_library_has_room(cx: &mut gpui::TestAppContext) {
     fault(&[prompt_fault(FaultAnswer::Busy).times(2)], cx);
@@ -1297,7 +1258,6 @@ fn a_busy_prompt_opens_once_the_library_has_room(cx: &mut gpui::TestAppContext) 
     });
 }
 
-/// A prompt still busy after every quiet retry failed to open, with Try again.
 #[gpui::test]
 fn a_prompt_busy_past_every_retry_fails_to_open(cx: &mut gpui::TestAppContext) {
     fault(&[prompt_fault(FaultAnswer::Busy)], cx);
@@ -1308,7 +1268,6 @@ fn a_prompt_busy_past_every_retry_fails_to_open(cx: &mut gpui::TestAppContext) {
     assert!(drawn("prompt-retry", cx));
 }
 
-/// A row's Copy waits out a busy Library and copies once it has room.
 #[gpui::test]
 fn a_busy_row_copy_copies_once_the_library_has_room(cx: &mut gpui::TestAppContext) {
     let (_library, prompts, _shell, view, cx) = open_prompts_in_shell(cx);
@@ -1326,7 +1285,6 @@ fn a_busy_row_copy_copies_once_the_library_has_room(cx: &mut gpui::TestAppContex
     );
 }
 
-/// A row's Copy still busy after every quiet retry ends and says so in plain words.
 #[gpui::test]
 fn a_row_copy_busy_past_every_retry_fails_in_plain_words(cx: &mut gpui::TestAppContext) {
     let (_library, prompts, _shell, view, cx) = open_prompts_in_shell(cx);

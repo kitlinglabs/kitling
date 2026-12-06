@@ -1,6 +1,5 @@
 //! One trial: a temporary home and workspace, the Revision delivered, the harness run headless,
 //! the result graded, and everything deleted but the bounded transcript
-//! (docs/evals-plan.md, One trial).
 
 use std::fs;
 use std::io;
@@ -27,31 +26,22 @@ use super::probe::HarnessSetup;
 use super::process::{self, Ending, Reply, Stdin};
 use super::stand_ins;
 
-/// The most transcript kept from one trial.
 pub(crate) const MAX_TRIAL_TRANSCRIPT_BYTES: usize = 1024 * 1024;
-/// The most turns a trigger trial takes, for a harness with a turn cap (`turn_args`): the skill
-/// loads within the first, or the answer is "didn't load". Not measured yet (docs/evals-plan.md,
-/// Phase 0's early-stop question); 2 leaves room for one tool round before the skill call.
 const TRIGGER_MAX_TURNS: &str = "2";
-/// The most workspace files read for grading, and the largest one.
 const MAX_WORKSPACE_FILES: usize = 200;
 const MAX_WORKSPACE_FILE_BYTES: u64 = 256 * 1024;
 
-/// What one arm delivers.
 #[derive(Clone, Debug)]
 pub enum ArmInput {
-    /// A Revision of the skill: its Resource snapshot and verified files.
     Revision {
         revision_id: RevisionId,
         resource: Box<Resource>,
         bundle: CanonicalBundle,
     },
-    /// Nothing, for the uplift baseline.
     NoSkill,
 }
 
 impl ArmInput {
-    /// The stored arm.
     #[must_use]
     pub fn arm(&self) -> domain::eval_result::Arm {
         match self {
@@ -62,8 +52,6 @@ impl ArmInput {
         }
     }
 
-    /// What the arm delivers to a harness, as the reuse key stores it: the Revision's files
-    /// without `evals/` and the fields that shape the delivered `SKILL.md`, or nothing.
     #[must_use]
     pub fn delivered_digest(&self) -> domain::eval_suite::DeliveredDigest {
         match self {
@@ -84,42 +72,28 @@ impl ArmInput {
     }
 }
 
-/// Everything one trial needs.
 pub(crate) struct TrialRequest<'a> {
     pub setup: &'a HarnessSetup,
     pub case: &'a EvalCase,
     pub arm: &'a ArmInput,
-    /// The pinned model, or `None` for the harness's default.
     pub model: Option<&'a str>,
-    /// The chosen effort, or `None` for the harness's or model's default.
     pub effort: Option<&'a str>,
     pub timeout: Duration,
     pub budget_usd: Option<&'a str>,
-    /// Where the trial's temporary folder is made.
     pub scratch: &'a Path,
-    /// The app's environment.
     pub env: Env<'a>,
-    /// The model judge for `llm` graders; without one they stay ungraded.
     pub judge: Option<&'a ClaudeHelper>,
-    /// The one MCP server the harness may use (an MCP eval); `None` gives it none.
     pub mcp: Option<&'a McpServer>,
 }
 
-/// What one trial produced.
 #[derive(Clone, Debug)]
 pub(crate) struct TrialRun {
     pub outcome: TrialOutcome,
     pub metrics: TrialMetrics,
-    /// The model the harness reported, when it did.
     pub reported_model: Option<String>,
-    /// The raw output, bounded.
     pub transcript: Vec<u8>,
-    /// The normalized events, for the try viewer.
     pub events: Vec<TrialEvent>,
-    /// With an MCP server under eval, its tool calls, counted from every output line.
     pub server_tool_calls: Option<ServerToolCalls>,
-    /// The tokens its model judges used: counted against the run's budget, apart from the
-    /// trial's own [`Self::metrics`].
     pub judge_tokens: u64,
 }
 
@@ -152,7 +126,6 @@ enum TrialSetupError {
 }
 
 impl TrialSetupError {
-    /// An I/O step on `path` that failed.
     fn io(step: &'static str, path: &Path) -> impl FnOnce(io::Error) -> Self {
         let path = path.to_path_buf();
         move |source| Self::Io { step, path, source }
@@ -167,7 +140,6 @@ impl From<TrialSetupError> for InfrastructureReason {
     }
 }
 
-/// Runs one trial and deletes its temporary folder, also when the trial panics.
 #[must_use]
 pub(crate) fn run_trial(request: &TrialRequest<'_>, cancel: &AtomicBool) -> TrialRun {
     let folder = fs::create_dir_all(request.scratch)
@@ -270,8 +242,6 @@ fn run_in(
     })
 }
 
-/// The harness command for one trial, with a print-mode prompt in its arguments when the spec
-/// passes it there.
 fn harness_command(
     request: &TrialRequest<'_>,
     prepared: &Prepared,
@@ -358,8 +328,6 @@ impl Transcript {
         self.bytes.push(b'\n');
     }
 
-    /// The kept bytes, then a note of anything left out: the lines past the cap, and
-    /// `cut_lines` lines the reader cut at [`process::MAX_LINE_BYTES`].
     fn finish(mut self, cut_lines: usize) -> Vec<u8> {
         if self.full {
             self.bytes.extend_from_slice(
@@ -380,8 +348,6 @@ impl Transcript {
     }
 }
 
-/// What the harness run left: how it ended, its events, the bounded transcript, and the MCP
-/// server's tool calls.
 struct Output {
     finished: process::Finished,
     events: Vec<TrialEvent>,
@@ -389,7 +355,6 @@ struct Output {
     server_tool_calls: Option<ServerToolCalls>,
 }
 
-/// Runs the harness, feeding each line to the spec's transport and writing back what it asks.
 fn run_harness(
     request: &TrialRequest<'_>,
     command: &mut Command,
@@ -446,10 +411,6 @@ fn run_harness(
     })
 }
 
-/// Each judge grader's verdict on a finished trial. A judge that answered "unknown" fails its
-/// grader as undecided ([`engine::eval_trial::JUDGE_UNDECIDED`]); a judge that gave no answer
-/// at all (none set up, or it broke) leaves its criterion ungraded (`NotJudged`), and says why
-/// in the log. Returns the verdicts and the tokens every judge that answered used.
 fn judgements(
     request: &TrialRequest<'_>,
     observation: &TrialObservation,
@@ -489,7 +450,6 @@ fn judgements(
     (judged, tokens)
 }
 
-/// A trial's prepared folders and delivery.
 struct Prepared {
     home: PathBuf,
     workspace: PathBuf,
@@ -497,12 +457,9 @@ struct Prepared {
     configuration: PathBuf,
     delivery: Option<TrialDelivery>,
     log: PathBuf,
-    /// The `--mcp-config` file naming the trial's one MCP server.
     mcp_config: Option<PathBuf>,
 }
 
-/// Makes the trial's home and workspace in `folder`, copies the fixtures, delivers the arm,
-/// links the login when the spec says so, and installs the stand-ins.
 fn prepare(request: &TrialRequest<'_>, folder: &Path) -> Result<Prepared, TrialSetupError> {
     let setup = request.setup;
     let home = folder.join("home");
@@ -571,8 +528,6 @@ fn prepare(request: &TrialRequest<'_>, folder: &Path) -> Result<Prepared, TrialS
     })
 }
 
-/// The harness's arguments for one trial, placeholders filled once each
-/// ([`harnesses::spec::HeadlessSpec::trial_arguments`]).
 pub(super) fn harness_arguments(
     request: &TrialRequest<'_>,
     workspace: &Path,
@@ -598,8 +553,6 @@ pub(super) fn harness_arguments(
     })
 }
 
-/// The model a Codex trial ran on, from the `turn_context` records of the rollouts Codex wrote
-/// below the trial home (`<CODEX_HOME>/sessions/**/*.jsonl`); `None` when it wrote none.
 fn codex_rollout_model(home: &Path) -> Option<String> {
     let sessions =
         harnesses::trial::delivery::configuration_root(home, domain::harness::HarnessId::Codex)
@@ -645,7 +598,6 @@ fn codex_rollout_model(home: &Path) -> Option<String> {
     None
 }
 
-/// How the child ended, for the engine's [`classify`].
 fn child_ending(finished: &process::Finished, timeout: Duration) -> ChildEnding {
     match finished.ending {
         Ending::Exited => ChildEnding::Exited {
@@ -659,7 +611,6 @@ fn child_ending(finished: &process::Finished, timeout: Duration) -> ChildEnding 
     }
 }
 
-/// The text files a trial left in its workspace, bounded, skipping VCS and dependency folders.
 fn workspace_files(workspace: &Path) -> Vec<WorkspaceFile> {
     let mut files = Vec::new();
     let mut folders = vec![workspace.to_path_buf()];

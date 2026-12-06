@@ -18,7 +18,6 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
 
-/// Why a copy could not be made, rewritten, or scanned.
 #[derive(Debug, Error)]
 pub enum LibraryCopyError {
     #[error("{path}: {source}")]
@@ -33,17 +32,14 @@ pub enum LibraryCopyError {
         #[source]
         source: std::io::Error,
     },
-    /// A path the copy is fenced by or rewritten with is unusable.
     #[error("{0}")]
     Invalid(String),
 }
 
-/// A place in the copy that names somewhere outside the sandbox.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Escape {
     /// `table.column` for a database value, or the symlink's path.
     pub place: String,
-    /// The path it names (cut to 200 characters).
     pub path: String,
 }
 
@@ -53,8 +49,6 @@ impl fmt::Display for Escape {
     }
 }
 
-/// What a copy may name: places inside `sandbox` only. `home` is the sandbox's home (`~`);
-/// `real_home` the person's, which nothing may name.
 #[derive(Clone, Debug)]
 pub struct Fence {
     real_home: String,
@@ -63,11 +57,6 @@ pub struct Fence {
 }
 
 impl Fence {
-    /// # Errors
-    ///
-    /// Any path is relative or not valid UTF-8, `home` lies outside `sandbox`, or `sandbox`
-    /// contains the real home's parent chain in a way that would let the real home pass
-    /// (the sandbox is the real home or one of its ancestors).
     pub fn new(real_home: &Path, sandbox: &Path, home: &Path) -> Result<Self, LibraryCopyError> {
         let real_home = absolute_text(real_home)?;
         let sandbox = absolute_text(sandbox)?;
@@ -89,8 +78,6 @@ impl Fence {
         })
     }
 
-    /// Whether `path` (absolute, `~/…`, or relative to nothing) stays inside the sandbox once
-    /// `.` and `..` are resolved.
     fn admits(&self, path: &str) -> bool {
         let absolute = if path == "~" {
             self.home.clone()
@@ -102,10 +89,6 @@ impl Fence {
         normalized(&absolute).is_some_and(|path| under_ignoring_case(&path, &self.sandbox))
     }
 
-    /// Every place `value` names outside the sandbox: any mention of the real home (in any
-    /// letter case, JSON-escaped or not) that does not continue into the sandbox, and the
-    /// value itself, each JSON string in it, or each segment of a length-prefixed key when it
-    /// is an absolute or `~` path the sandbox does not hold.
     fn escapes(&self, value: &str) -> BTreeSet<String> {
         let unescaped = value.replace("\\/", "/");
         let mut found = BTreeSet::new();
@@ -127,18 +110,12 @@ impl Fence {
     }
 }
 
-/// Prefix rewrites, applied in one pass: each mention of a `from` path (at a path boundary)
-/// becomes its `to`. The longest `from` wins where several match.
 #[derive(Clone, Debug)]
 pub struct Rewrite {
     prefixes: Vec<(String, String)>,
 }
 
 impl Rewrite {
-    /// # Errors
-    ///
-    /// A path is relative or not UTF-8, or a `to` path holds a character JSON escapes (a quote,
-    /// a backslash, or a control character), which a plain substitution inside JSON would break.
     pub fn new(
         pairs: impl IntoIterator<Item = (PathBuf, PathBuf)>,
     ) -> Result<Self, LibraryCopyError> {
@@ -158,8 +135,6 @@ impl Rewrite {
         Ok(Self { prefixes })
     }
 
-    /// `value` with every mention rewritten, or `None` when nothing changed. A value made of
-    /// length-prefixed segments (`3:abc|5:/a/bc`, a usage target key) keeps its lengths right.
     #[must_use]
     pub fn text(&self, value: &str) -> Option<String> {
         if let Some(segments) = length_prefixed(value) {
@@ -177,7 +152,6 @@ impl Rewrite {
         self.plain(value)
     }
 
-    /// `path` rewritten, or `None` when no prefix applies.
     #[must_use]
     pub fn path(&self, path: &Path) -> Option<PathBuf> {
         let text = path.to_str()?;
@@ -209,21 +183,14 @@ impl Rewrite {
     }
 }
 
-/// The paths a Library names that a copy needs in its sandbox home.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct NamedPaths {
-    /// Files and folders to copy: Installation receipts' artifact roots and Native sources.
     pub copies: BTreeSet<PathBuf>,
-    /// Folders to create empty: Targets' install roots, which a write may fill.
     pub folders: BTreeSet<PathBuf>,
 }
 
 /// Snapshots the database at `source` into a new file at `destination` with SQLite's online
 /// backup, consistent while another process writes. `source` is opened read-only.
-///
-/// # Errors
-///
-/// Either database could not be opened, or the backup failed.
 pub fn snapshot_database(source: &Path, destination: &Path) -> Result<(), LibraryCopyError> {
     let at = |path: &Path| {
         let path = path.to_path_buf();
@@ -240,11 +207,6 @@ pub fn snapshot_database(source: &Path, destination: &Path) -> Result<(), Librar
         .map_err(at(destination))
 }
 
-/// The paths the Library at `database` names under `home`, read before any rewrite.
-///
-/// # Errors
-///
-/// The database could not be read.
 pub fn named_paths(database: &Path, home: &Path) -> Result<NamedPaths, LibraryCopyError> {
     let connection = read_only(database)?;
     let strings = |sql: &str| strings(&connection, database, sql);
@@ -290,11 +252,6 @@ pub fn named_paths(database: &Path, home: &Path) -> Result<NamedPaths, LibraryCo
     Ok(named)
 }
 
-/// The harnesses the Library at `database` has Targets for, by wire name.
-///
-/// # Errors
-///
-/// The database could not be read.
 pub fn target_harnesses(database: &Path) -> Result<Vec<String>, LibraryCopyError> {
     strings(
         &read_only(database)?,
@@ -303,7 +260,6 @@ pub fn target_harnesses(database: &Path) -> Result<Vec<String>, LibraryCopyError
     )
 }
 
-/// The first column of every row `sql` reads.
 fn strings(
     connection: &Connection,
     database: &Path,
@@ -324,10 +280,6 @@ fn strings(
 ///
 /// Triggers (the revision tables' immutability guards among them) are set aside for the
 /// rewrite and put back, in one transaction. Returns how many values changed.
-///
-/// # Errors
-///
-/// The database could not be read or written.
 pub fn rewrite_database(database: &Path, rewrite: &Rewrite) -> Result<usize, LibraryCopyError> {
     let mut connection =
         Connection::open(database).map_err(|source| LibraryCopyError::Database {
@@ -363,10 +315,6 @@ pub fn rewrite_database(database: &Path, rewrite: &Rewrite) -> Result<usize, Lib
 
 /// Points every symlink under `root` whose absolute target `rewrite` maps at its new target.
 /// Returns how many changed.
-///
-/// # Errors
-///
-/// A folder or link could not be read, or a link could not be replaced.
 pub fn rewrite_symlinks(root: &Path, rewrite: &Rewrite) -> Result<usize, LibraryCopyError> {
     let mut changed = 0;
     for link in symlinks(root)? {
@@ -390,10 +338,6 @@ pub fn rewrite_symlinks(root: &Path, rewrite: &Rewrite) -> Result<usize, Library
 
 /// Every place the database at `database` (all tables, every text and blob value) and every
 /// symlink under `folders` names outside `fence`. Empty when the copy is safe to open.
-///
-/// # Errors
-///
-/// The database or a folder could not be read. A caller treats an error as a refusal.
 pub fn scan(
     database: &Path,
     folders: &[&Path],
@@ -444,10 +388,8 @@ pub fn scan(
 struct Table {
     name: String,
     columns: Vec<String>,
-    /// The columns naming a row: the primary key of a `WITHOUT ROWID` table, else `rowid`.
     key: Vec<String>,
     is_virtual: bool,
-    /// An FTS table's own storage, written only through its virtual table.
     shadow: bool,
 }
 
@@ -609,8 +551,6 @@ fn absolute_text(path: &Path) -> Result<String, LibraryCopyError> {
     normalized(text).ok_or_else(|| LibraryCopyError::Invalid(format!("{text} climbs above /")))
 }
 
-/// `path` with `.`, `..`, repeated and trailing separators resolved lexically; `None` when it
-/// climbs above `/` or is not absolute.
 fn normalized(path: &str) -> Option<String> {
     let path = Path::new(path);
     if !path.is_absolute() {
@@ -637,12 +577,10 @@ fn under(path: &str, root: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// [`under`] ignoring ASCII case: the Mac's file system does, so `/users/ADA` is `/Users/ada`.
 fn under_ignoring_case(path: &str, root: &str) -> bool {
     under(&path.to_ascii_lowercase(), &root.to_ascii_lowercase())
 }
 
-/// Where `needle` starts in `haystack`, ignoring ASCII case, at a path boundary after it.
 fn occurrences_ignoring_case(haystack: &str, needle: &str) -> Vec<usize> {
     let lower = haystack.to_ascii_lowercase();
     let needle = needle.to_ascii_lowercase();
@@ -653,16 +591,12 @@ fn occurrences_ignoring_case(haystack: &str, needle: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Whether `next` can follow a path's last name: the end, a separator, or punctuation that no
-/// file name in the copy's paths continues with.
 fn path_boundary(next: Option<char>) -> bool {
     next.is_none_or(|character| {
         !(character.is_alphanumeric() || matches!(character, '-' | '_' | '.'))
     })
 }
 
-/// Whether `value` is a path a Library acts on: `~` or `~/…`, or `/` followed by a plain
-/// first name, on one line. Prose and code that start with `/` (`/**`, `//`) are not.
 fn looks_like_path(value: &str) -> bool {
     if value.contains(['\n', '\r']) {
         return false;
@@ -682,7 +616,6 @@ fn looks_like_path(value: &str) -> bool {
     })
 }
 
-/// `value`, each JSON string inside it, and each segment of a length-prefixed key.
 fn path_candidates(value: &str) -> Vec<String> {
     let mut candidates = vec![value.to_owned()];
     if value.starts_with(['{', '['])
@@ -710,8 +643,6 @@ fn json_strings(value: &serde_json::Value, into: &mut Vec<String>) {
     }
 }
 
-/// The segments of `value` when the whole of it is two or more `<byte length>:<text>`
-/// segments joined by `|` (a usage target key), else `None`.
 fn length_prefixed(value: &str) -> Option<Vec<&str>> {
     let mut segments = Vec::new();
     let mut rest = value;

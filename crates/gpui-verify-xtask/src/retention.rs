@@ -10,13 +10,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-/// What one run's start does to the earlier run directories under `target/verify`.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct Pruning<'a> {
-    /// Runs past the newest whole runs but within the report limit, newest first: each keeps
-    /// only its report and shots (see [`strip_run`]).
     pub strip: Vec<&'a str>,
-    /// Runs past the report limit, newest first: each is removed entirely.
     pub remove: Vec<&'a str>,
 }
 
@@ -50,16 +46,10 @@ pub fn plan<'a>(
     pruning
 }
 
-/// Whether `entry` (a name directly inside a run directory) survives [`strip_run`].
 fn is_kept_when_stripped(entry: &str) -> bool {
     matches!(entry, "report.json" | "out")
 }
 
-/// Whether the run directory `run_dir` holds nothing but what [`strip_run`] keeps.
-///
-/// # Errors
-///
-/// Fails when `run_dir` cannot be listed.
 pub fn is_stripped(run_dir: &Path) -> io::Result<bool> {
     for entry in fs::read_dir(run_dir)? {
         if !is_kept_when_stripped(&entry?.file_name().to_string_lossy()) {
@@ -72,10 +62,6 @@ pub fn is_stripped(run_dir: &Path) -> io::Result<bool> {
 /// Removes everything in the run directory `run_dir` except `report.json` and `out/`: the
 /// staged runner, the sandbox home, the Library copy, and frame captures. A symlink is removed
 /// as a link, never followed.
-///
-/// # Errors
-///
-/// Fails when `run_dir` cannot be listed or an entry cannot be removed.
 pub fn strip_run(run_dir: &Path) -> io::Result<()> {
     for entry in fs::read_dir(run_dir)? {
         let entry = entry?;
@@ -91,15 +77,12 @@ pub fn strip_run(run_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// When a run started, as its id records it: the UTC timestamp, then the process id.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct RunStart<'a> {
     timestamp: &'a str,
     pid: u32,
 }
 
-/// The start of a run id `<worktree>-<YYYYMMDDTHHMMSSmmmZ>-<pid>` (see `run_id`), or `None`
-/// for any other name.
 fn run_start(name: &str) -> Option<RunStart<'_>> {
     let (rest, pid) = name.rsplit_once('-')?;
     let (worktree, timestamp) = rest.rsplit_once('-')?;
@@ -224,8 +207,6 @@ mod tests {
         assert_eq!(pruning.remove, ["kitling-20261121T100000000Z-1"]);
     }
 
-    /// Stripping a run removes its staged runner and sandbox and keeps `report.json` and
-    /// `out/`, whose shot paths the report names.
     #[test]
     fn stripping_a_run_keeps_its_report_and_shots() -> std::io::Result<()> {
         use super::strip_run;

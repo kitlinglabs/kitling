@@ -16,17 +16,11 @@ use uuid::Uuid;
 pub struct LibraryId(Uuid);
 
 impl LibraryId {
-    /// Builds a deterministic identity, for fixtures and tests.
     #[must_use]
     pub const fn from_u128(value: u128) -> Self {
         Self(Uuid::from_u128(value))
     }
 
-    /// Parses a stored library identity.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`LibraryIdError`] when the value is not a UUID.
     pub fn parse(value: &str) -> Result<Self, LibraryIdError> {
         Uuid::parse_str(value)
             .map(Self)
@@ -50,7 +44,6 @@ impl FromStr for LibraryId {
     }
 }
 
-/// A stored library identity that is not a UUID.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("library identity is not a UUID: {value:?}")]
 pub struct LibraryIdError {
@@ -63,30 +56,24 @@ pub struct LibraryIdError {
 /// library directory moves.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct LibraryLocation {
-    /// Stable library identity.
     pub id: LibraryId,
-    /// Local data-root directory holding the library database and canonical bundles.
     pub root: PathBuf,
 }
 
-/// The monotonically increasing identity of one admitted operation.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct OperationId(pub(crate) u64);
 
 impl OperationId {
-    /// Returns the numeric operation identity.
     #[must_use]
     pub const fn get(self) -> u64 {
         self.0
     }
 }
 
-/// The generation of a refresh/read model request.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Generation(pub(crate) u64);
 
 impl Generation {
-    /// Returns the numeric generation.
     #[must_use]
     pub const fn get(self) -> u64 {
         self.0

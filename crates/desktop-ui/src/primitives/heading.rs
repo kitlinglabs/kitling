@@ -39,8 +39,6 @@ mod tests {
         }
     }
 
-    /// Each heading has its role and its shown text as its name, in the test observation and in
-    /// the accessibility tree a screen reader receives, at its level.
     #[gpui::test]
     fn a_heading_is_named_by_its_text_at_its_level(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| Page);

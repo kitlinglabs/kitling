@@ -9,7 +9,6 @@ use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// Echoes the session actor and the addressed Library; refuses the Library `/refused`.
 struct Echo;
 
 impl Handler for Echo {
@@ -262,7 +261,6 @@ fn a_host_directory_routes_real_requests_through_the_socket() -> TestResult {
     Ok(())
 }
 
-/// Blocks every request until interrupted, recording that it returned.
 struct Stuck {
     entered: std::sync::mpsc::SyncSender<()>,
     release: std::sync::Mutex<Option<async_channel::Sender<()>>>,
@@ -358,7 +356,6 @@ fn an_existing_socket_directory_must_already_be_private() -> TestResult {
     Ok(())
 }
 
-/// An idle session is closed after the idle timeout, freeing its connection slot.
 #[test]
 fn idle_sessions_time_out_and_free_their_slot() -> TestResult {
     let directory = tempfile::tempdir()?;

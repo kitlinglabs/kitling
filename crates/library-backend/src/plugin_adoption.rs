@@ -67,20 +67,14 @@ use storage::library_store::LibraryStore;
 use storage::library_store::harness_plugin_adoptions::{FollowedPlugin, HarnessPluginAdoption};
 use storage::library_store::upstream_sources::StoredUpstreamSource;
 
-/// Most plugins one run brings in or updates; [`PluginAdoptionPass::remaining`] asks for
-/// another run.
-pub const MAX_ADOPTIONS_PER_RUN: usize = 4;
+pub(crate) const MAX_ADOPTIONS_PER_RUN: usize = 4;
 
-/// The catalog each marketplace clone holds, read at most once a run; `None` when unreadable.
 type Catalogs = HashMap<PathBuf, Option<MarketplaceCatalog>>;
 
-/// Whether the harness installed another commit of the plugin `row` records than the one its
-/// source was last brought to from it.
 fn update_due(row: &HarnessPluginAdoption, candidate: &AdoptionCandidate) -> bool {
     row.source_id.is_some() && row.harness_commit.as_ref() != Some(&candidate.commit)
 }
 
-/// Whether `followed` holds a source that follows `plugin` of the marketplace `repository`.
 fn follower<'a>(
     followed: &'a [FollowedPlugin],
     repository: &str,
@@ -112,9 +106,6 @@ impl SqliteLibraryBackend {
         changed
     }
 
-    /// Records, for each plugin with an adoption row in a harness whose records the last
-    /// observation read, whether it is still installed and enabled at user scope. A plugin that
-    /// the Library follows and that is no longer is excluded from that harness's user Targets.
     fn record_plugin_presence(&self) -> Result<(), SqliteLibraryBackendError> {
         let inventory = self.plugins.peek();
         let PluginInventory::Observed(observed) = &*inventory else {
@@ -156,7 +147,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Excludes `target_ids` for every member of the source `source_id`.
     fn exclude_members(
         &self,
         source_id: &str,
@@ -176,10 +166,6 @@ impl SqliteLibraryBackend {
         Ok(())
     }
 
-    /// Brings in the plugins the committed inventory offers and, with `update`, updates the ones
-    /// brought in from a harness that installed another commit: up to [`MAX_ADOPTIONS_PER_RUN`].
-    /// A plugin only an update check can bring in but that a source already follows gets its
-    /// row.
     pub(super) fn adopt_plugins(
         &mut self,
         library: &LibraryId,
@@ -260,8 +246,6 @@ impl SqliteLibraryBackend {
         Ok(OperationResult::Completed(pass))
     }
 
-    /// Brings in one candidate, or records the source that already follows it. Returns the new
-    /// source that follows it, or `None` when nothing was installed.
     fn adopt(
         &mut self,
         library: &LibraryId,
@@ -325,11 +309,6 @@ impl SqliteLibraryBackend {
         Ok(Some(source_id))
     }
 
-    /// Updates the source `row` follows to the files `candidate`'s harness installed, when the
-    /// source is still at the commit the harness had. Returns whether the update applied.
-    ///
-    /// A source an update check moved to another commit is left as it is; once the harness
-    /// installs that commit, the row records it and later updates apply again.
     fn update_locally(
         &mut self,
         library: &LibraryId,
@@ -446,7 +425,6 @@ impl SqliteLibraryBackend {
         Ok(Ok(reviews))
     }
 
-    /// Records `plugin` as brought in, and followed by `source_id`.
     fn record_adoption(
         &self,
         plugin: &UserPlugin,
@@ -496,10 +474,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// What Kitling did with the plugins the harnesses load at user scope, as last observed.
-    /// With `automatic_checks` off, a git plugin whose harness records no commit Kitling can
-    /// read it at is not followable; on, it awaits the next update check. Reads no harness
-    /// file.
     pub(super) fn harness_plugins_report(
         &self,
         automatic_checks: bool,
@@ -557,9 +531,6 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// The harness's installed copy of each plugin Kitling brought in, by its source, while the
-    /// harness still loads it at user scope at the commit the source is pinned to. Reads no
-    /// harness file.
     pub(super) fn harness_plugin_copies(
         &self,
     ) -> Result<Vec<(UpstreamSourceId, AdoptionCandidate)>, SqliteLibraryBackendError> {

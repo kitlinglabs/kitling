@@ -9,7 +9,6 @@ fn fixture() -> Seed {
     Seed::Fixture(LIBRARY_FIXTURE.to_owned())
 }
 
-/// A palette result by its accessible name, which is the result's name.
 fn result(name: &str) -> Query {
     Query::role(RoleName::Option).named(name)
 }
@@ -18,7 +17,6 @@ fn palette_field() -> Query {
     Query::role(RoleName::Textbox).named("Search Library")
 }
 
-/// The palette's scenarios.
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // Every suggestion is an option named for its result, so a screen reader reads each.

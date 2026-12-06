@@ -12,9 +12,6 @@ use std::path::Path;
 
 use harnesses::spec::registry::HarnessRegistry;
 
-/// Builds the registry from the built-ins plus the user spec folder and installs it.
-///
-/// Call once, before any Harness environment is resolved.
 pub(crate) fn install_harness_registry() -> &'static HarnessRegistry {
     let registry = runtime::custom_harness::spec_directory()
         .map_or_else(HarnessRegistry::built_in_only, |directory| {

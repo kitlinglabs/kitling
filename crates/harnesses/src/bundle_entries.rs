@@ -8,37 +8,27 @@
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization as _;
 
-/// Most files one bundle may hold.
 pub const MAX_BUNDLE_FILES: usize = 1_000;
-/// Largest single file one bundle may hold.
 pub const MAX_BUNDLE_FILE_BYTES: u64 = 10 * 1024 * 1024;
-/// Largest total size of one bundle.
 pub const MAX_BUNDLE_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
 /// Version-control folders: never part of a bundle (a `.git/config` can hold a token).
 const VERSION_CONTROL_FOLDERS: [&str; 3] = [".git", ".hg", ".svn"];
 
-/// Whether a folder or file `name` is a version-control folder (or a `.git` pointer file),
-/// which a bundle that skips version control leaves out.
 #[must_use]
 pub fn is_version_control(name: &std::ffi::OsStr) -> bool {
     name.to_str()
         .is_some_and(|name| VERSION_CONTROL_FOLDERS.contains(&collision_key(name).as_str()))
 }
 
-/// The size bounds a bundle reader enforces.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BundleLimits {
-    /// Largest regular file.
     pub file_bytes: u64,
-    /// Largest total of regular file sizes.
     pub total_bytes: u64,
-    /// Most regular files.
     pub files: usize,
 }
 
 impl BundleLimits {
-    /// The limits every bundle reader uses.
     pub const STANDARD: Self = Self {
         file_bytes: MAX_BUNDLE_FILE_BYTES,
         total_bytes: MAX_BUNDLE_TOTAL_BYTES,
@@ -46,27 +36,22 @@ impl BundleLimits {
     };
 }
 
-/// What a reader found at one path, from the filesystem mode or a git tree mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntryKind {
-    /// A regular file.
-    File { executable: bool, size: u64 },
-    /// A directory (a git tree).
+    File {
+        executable: bool,
+        size: u64,
+    },
     Directory,
     /// A symbolic link; never followed.
     Symlink,
-    /// Anything else: a FIFO, socket, device, or git submodule.
     Special,
 }
 
-/// What a reader does with an admitted entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntryDecision {
-    /// Read the file's bytes.
     Read,
-    /// Walk into the directory.
     Descend,
-    /// Leave the entry out; it is recorded in [`EntryChecks::skipped`].
     Skip,
 }
 
@@ -79,47 +64,33 @@ pub enum SkipReason {
     Oversized,
 }
 
-/// One entry left out of a bundle, by its bundle-relative path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkippedEntry {
     pub path: String,
     pub reason: SkipReason,
 }
 
-/// Why a whole bundle is refused.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum BundleRefusal {
-    /// A name is not UTF-8; converting it could make two names one.
     #[error("a file name is not valid UTF-8")]
     NonUtf8Name,
-    /// A name is empty, `.`, `..`, or holds a separator or NUL.
     #[error("a file name is unsafe: {0}")]
     UnsafeName(String),
-    /// Two names would be one file on a case- or normalisation-insensitive disk.
     #[error("two files would be one file on this disk: {first} and {second}")]
     PathsCollide { first: String, second: String },
-    /// More files than [`BundleLimits::files`].
     #[error("the bundle has more than {0} files")]
     TooManyFiles(usize),
-    /// More bytes than [`BundleLimits::total_bytes`].
     #[error("the bundle is larger than {0} bytes")]
     TooLarge(u64),
-    /// A folder is shaped like a git repository (`HEAD`, `objects/`, and `refs/`, or a
-    /// `config` with a `[core]` section): once delivered, git would treat it as one and run what
-    /// its config names.
     #[error("a folder looks like a git repository: {0}")]
     RepositoryShaped(String),
 }
 
-/// Options that differ between readers.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct EntryOptions {
-    /// Skip and report `.git`, `.hg`, and `.svn` folders. Folder imports and git trees skip them;
-    /// discovery of native harness folders keeps today's bundles so their digests do not move.
     pub skip_version_control: bool,
 }
 
-/// The entry checks for one bundle. Feed every entry, parents before children.
 #[derive(Debug)]
 pub struct EntryChecks {
     limits: BundleLimits,
@@ -143,11 +114,6 @@ impl EntryChecks {
         }
     }
 
-    /// Checks one raw entry name and joins it to its checked parent path (`""` at the root).
-    ///
-    /// # Errors
-    ///
-    /// Refuses a name that is not UTF-8 or is not one plain path component.
     pub fn join(parent: &str, name: &[u8]) -> Result<String, BundleRefusal> {
         let name = std::str::from_utf8(name).map_err(|_| BundleRefusal::NonUtf8Name)?;
         if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
@@ -160,11 +126,6 @@ impl EntryChecks {
         })
     }
 
-    /// Admits one entry at a path built with [`Self::join`].
-    ///
-    /// # Errors
-    ///
-    /// Refuses the whole bundle on a colliding name or a broken limit.
     pub fn admit(&mut self, path: &str, kind: EntryKind) -> Result<EntryDecision, BundleRefusal> {
         let skip = |checks: &mut Self, reason| {
             checks.skipped.push(SkippedEntry {
@@ -211,8 +172,6 @@ impl EntryChecks {
         Ok(EntryDecision::Read)
     }
 
-    /// Records an entry left out after it was admitted (a file that grew past the limit while
-    /// it was read) or at the root (a special file).
     pub fn record_skip(&mut self, path: &str, reason: SkipReason) {
         self.skipped.push(SkippedEntry {
             path: path.to_owned(),
@@ -220,13 +179,11 @@ impl EntryChecks {
         });
     }
 
-    /// The entries left out so far, in the order they were seen.
     #[must_use]
     pub fn skipped(&self) -> &[SkippedEntry] {
         &self.skipped
     }
 
-    /// The limits these checks enforce.
     #[must_use]
     pub const fn limits(&self) -> BundleLimits {
         self.limits
@@ -428,8 +385,6 @@ mod tests {
         );
     }
 
-    /// A folder git would take for a repository is found, whatever the case of its names; a
-    /// normal skill, and a folder named `objects` or `refs` alone, is not.
     #[test]
     fn repository_shaped_folders_are_found() {
         let shaped = [
@@ -461,8 +416,6 @@ mod tests {
         assert_eq!(repository_shaped(normal.map(|(path, _)| path)), None);
     }
 
-    /// Names fold as APFS folds them: a long s or an fi ligature is no disguise, for a
-    /// repository or for two files that would be one.
     #[test]
     fn folded_names_cannot_disguise_a_repository() {
         let long_s = [

@@ -10,13 +10,10 @@ use domain::upstream::{UpstreamPin, UpstreamSourceKind};
 use engine::upstream::{UpstreamInstallPreview, UpstreamMemberStatus, UpstreamSourceStatus};
 use serde::{Deserialize, Serialize};
 
-/// One member Resource of a source.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SourceMemberDto {
     pub resource_id: String,
-    /// The Resource's name, sanitised.
     pub name: String,
-    /// The member folder inside the source, absent for the source path itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// Whether the Library copy differs from the source at its pin; absent when the baseline
@@ -39,14 +36,11 @@ impl From<&UpstreamMemberStatus> for SourceMemberDto {
     }
 }
 
-/// The last update check of a source.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SourceCheckDto {
     pub checked_at_ms: i64,
-    /// Sanitised when the check was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-    /// `folder_missing`, `offline`, or `unavailable` when the last check failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<String>,
     /// The newer pin waiting for review in Kitling, if any (never applied by a check).
@@ -54,14 +48,10 @@ pub struct SourceCheckDto {
     pub update_available: Option<UpstreamPin>,
 }
 
-/// One upstream source with its pin and members.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SourceDto {
     pub id: String,
-    /// Host and owner/repository, and the path inside it.
     pub identity: String,
-    /// `git` with `url`, `path`, and `reference`; `marketplace` with `catalog`, `plugin`, and
-    /// `location` (where the plugin's files are read); or `kitling-catalog` with `entry`.
     pub source: UpstreamSourceKind,
     pub pin: UpstreamPin,
     pub members: Vec<SourceMemberDto>,
@@ -87,7 +77,6 @@ impl From<&UpstreamSourceStatus> for SourceDto {
     }
 }
 
-/// `data` for `source_list`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SourceListDto {
     pub sources: Vec<SourceDto>,
@@ -96,7 +85,6 @@ pub struct SourceListDto {
 /// One member folder of a previewed source: its install preview, or why it cannot be installed.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SourceMemberPreviewDto {
-    /// The member folder inside the source, absent for the source path itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,22 +94,17 @@ pub struct SourceMemberPreviewDto {
     pub refused: Option<String>,
 }
 
-/// `data` for `source_preview`: what installing a git source would do, at the commit its
-/// reference resolved to. The install binds to `commit` and `upstream_digest`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SourcePreviewDto {
-    /// Host and owner/repository, and the path inside it.
     pub identity: String,
     pub source: UpstreamSourceKind,
     pub pin: UpstreamPin,
     pub members: Vec<SourceMemberPreviewDto>,
-    /// Links, gitlinks, and version-control folders left out, by path. Sanitised.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
 }
 
 impl SourcePreviewDto {
-    /// The wire form of `preview`, with the entries the fetch left out.
     #[must_use]
     pub fn new(preview: &UpstreamInstallPreview, skipped: &[String]) -> Self {
         Self {

@@ -669,8 +669,6 @@ fn skill_listing(uuid: &str, timestamp: &str, names: &[&str], is_initial: bool) 
     })
 }
 
-/// Each session lists the Skills it offered; a name resolves to the one Resource with that
-/// name, with or without a plugin prefix, and every listing in the session counts once.
 #[test]
 fn a_session_offers_the_skills_its_listings_name() -> Result<()> {
     let temporary = temporary()?;
@@ -739,7 +737,6 @@ fn skill_call(uuid: &str, timestamp: &str, id: &str, skill: &str) -> Value {
     tool_use(uuid, timestamp, id, "Skill", &json!({ "skill": skill }))
 }
 
-/// The meta record Claude Code writes after a `Skill` call, naming the call it answers.
 fn tool_skill_load(uuid: &str, timestamp: &str, tool_use_id: &str, directory: &Path) -> Value {
     let mut record = skill_load(uuid, timestamp, directory, true);
     record["sourceToolUseID"] = json!(tool_use_id);

@@ -8,7 +8,6 @@ use std::{
     process::Command,
 };
 
-/// A temporary HOME with an empty Library beside it.
 pub struct IsolatedHome {
     root: tempfile::TempDir,
 }
@@ -37,8 +36,6 @@ impl IsolatedHome {
         self.root.path().join("run").join("k.sock")
     }
 
-    /// `kitling` with every environment input that locates user state pointed inside this
-    /// temporary root, and no inherited actor.
     pub fn kitling(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kitling"));
         command

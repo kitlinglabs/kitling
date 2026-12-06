@@ -27,10 +27,6 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
 
-/// Resolves the owner target from the environment and re-confines the recorded owner path.
-///
-/// Receipt and plan paths are persisted data, so the owner must sit below the owner target's
-/// approved install root and pass the same ancestor checks as any other tracked artifact.
 pub(super) fn confined_owner(
     environment: &HarnessEnvironment,
     target: &HarnessTarget,
@@ -75,7 +71,6 @@ pub(super) fn validate_owner(owner_target: &HarnessTarget, link: &LinkedAlias) -
     Ok(())
 }
 
-/// Verifies the alias path, link text, and on-disk owner for an already-trusted owner digest.
 pub(super) fn verified_alias(
     resource: &Resource,
     bundle: &CanonicalBundle,
@@ -102,9 +97,6 @@ pub(super) fn verified_alias(
     Ok(alias)
 }
 
-/// Verifies that the alias Target's artifact `alias` is the owner's `owner`, reached through
-/// the alias's own Project folder: that folder is a link inside the Project into the owner
-/// Target's own folder, which is reached through no link.
 pub(super) fn verify_through_folder(
     target: &HarnessTarget,
     owner_target: &HarnessTarget,
@@ -135,7 +127,6 @@ pub(super) fn verify_through_folder(
     }
 }
 
-/// Verifies a reviewed link, including that its owner digest still matches the rendering.
 pub(super) fn expected_link(
     resource: &Resource,
     bundle: &CanonicalBundle,

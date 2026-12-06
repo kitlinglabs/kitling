@@ -76,13 +76,10 @@ const LIBRARY_UUID_KEY: &str = "library_uuid";
 /// Like the device identity it is machine-local and never part of portable Library data.
 const HARNESS_HOME_KEY: &str = "harness_home";
 const ACTIVITY_HISTORY_START_KEY: &str = "activity_history_start_ms";
-/// Actor recorded for an operation whose caller does not name one.
 pub(crate) const DEFAULT_OPERATION_ACTOR: &str = "app";
 const MAX_PAGE_SIZE: usize = 512;
 const MAX_OPERATION_RECORDS: usize = 1_024;
 const MAX_RECOVERY_SUMMARIES: usize = 32;
-/// How many names of Resources needing attention the status carries, for a notification that
-/// names them ("pdf, xlsx and 3 more need a fix").
 pub const MAX_ATTENTION_NAMES: usize = 2;
 const MAX_RESOURCE_PAYLOAD_BYTES: usize = 1024 * 1024;
 const MAX_GLOBAL_INSTRUCTION_ENTRIES: usize = 64;
@@ -100,9 +97,7 @@ const MAX_PROMPT_QUERY_BYTES: usize = 512;
 #[derive(Clone, Debug)]
 pub(crate) struct PreparedRevisionPublication {
     changes: Vec<PreparedRevisionChange>,
-    /// Upstream source rows written in the same transaction as the authority.
     upstream: Vec<upstream_sources::UpstreamRowsChange>,
-    /// History read from a Library file, inserted as it is (Import Library).
     imported: Option<portable_history::ImportedHistory>,
     /// `workspace_meta` rows inserted with the authority (an idempotent create's key), so they
     /// commit with it or not at all; a key already there is kept.
@@ -110,8 +105,6 @@ pub(crate) struct PreparedRevisionPublication {
 }
 
 impl PreparedRevisionPublication {
-    /// Writes `change` in the publication's transaction, so the source rows commit with the
-    /// canonical bytes, baselines, and revisions or not at all.
     pub(crate) fn with_upstream(
         mut self,
         changes: Vec<upstream_sources::UpstreamRowsChange>,
@@ -120,7 +113,6 @@ impl PreparedRevisionPublication {
         self
     }
 
-    /// Inserts the `workspace_meta` rows `meta` in the publication's transaction.
     pub(crate) fn with_meta(mut self, meta: Vec<(String, String)>) -> Self {
         self.meta = meta;
         self
@@ -130,7 +122,6 @@ impl PreparedRevisionPublication {
 #[derive(Clone, Debug)]
 struct PreparedRevisionChange {
     expected_head: Option<RevisionId>,
-    /// The sealed revision, carrying the display-only origin it is recorded with.
     revision: ResourceRevision,
     /// Whether the revision is already stored as an unpublished attempt, which publishing
     /// selects as the head instead of appending.
@@ -148,12 +139,10 @@ pub(crate) struct RevisionOrigins {
     /// the revision is prepared, where the Harness home and Project roots are known. `true`
     /// when the source is Kitling's own copy edited in its harness (`EditedInHarness`).
     adopted: HashMap<String, (NativeSourceRef, bool)>,
-    /// Resources whose revision has its own origin, such as members of one upstream resolve.
     each: HashMap<String, RevisionOrigin>,
 }
 
 impl RevisionOrigins {
-    /// Records `origin` on every revision the publication appends.
     pub(crate) fn every(origin: RevisionOrigin) -> Self {
         Self {
             every: Some(origin),
@@ -161,7 +150,6 @@ impl RevisionOrigins {
         }
     }
 
-    /// Records `origin` on one Resource's revision.
     pub(crate) fn insert(&mut self, resource_id: impl Into<String>, origin: RevisionOrigin) {
         self.each.insert(resource_id.into(), origin);
     }
@@ -177,8 +165,6 @@ impl RevisionOrigins {
             .insert(resource_id.into(), (source.clone(), false));
     }
 
-    /// Records that one Resource's revision is Kitling's copy at `source`, edited in its
-    /// harness: "Edited in <harness>", with the copy's path in its portable form.
     pub(crate) fn insert_edited_in_harness(
         &mut self,
         resource_id: impl Into<String>,
@@ -213,8 +199,6 @@ impl RevisionOrigins {
     }
 }
 
-/// The machine roots native paths are made portable against: this device's Harness home and
-/// the Library's Project roots.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PortablePaths {
     home_dir: Option<PathBuf>,
@@ -232,7 +216,6 @@ impl PortablePaths {
         }
     }
 
-    /// The portable form of one native path; see [`portable_source_path`].
     fn source_path(&self, native_path: &str, scope: Scope, project_id: Option<&str>) -> String {
         portable_source_path(
             native_path,
@@ -264,26 +247,19 @@ const MAX_ACTIVITY_DAY_BUCKETS: usize = 366;
 /// Durable states for an operation that may span `SQLite` and native filesystem writes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OperationLedgerState {
-    /// The operation has been admitted but has not started applying changes.
     Planned,
-    /// The operation is applying a staged or canonical change.
     Applying,
-    /// The target or canonical bytes were changed, but metadata completion is not proven.
     TargetWritten,
-    /// The operation's receipt or metadata publication was recorded.
     ReceiptRecorded,
     /// The operation completed and its durable record is closed.
     Complete,
-    /// The operation failed before a successful completion was recorded.
     Failed,
-    /// The operation was cancelled before its commit section completed.
     Cancelled,
     /// The operation was interrupted and requires an idempotent recovery review.
     RecoveryRequired,
 }
 
 impl OperationLedgerState {
-    /// Returns the stable persisted ledger value.
     #[must_use]
     pub const fn wire_name(self) -> &'static str {
         match self {
@@ -320,138 +296,85 @@ impl OperationLedgerState {
 /// A durable operation record retained by the local library store.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperationRecord {
-    /// Stable operation identity generated by the engine for one process attempt.
     pub operation_id: String,
-    /// Stable operation kind, such as `mutation`.
     pub kind: String,
-    /// Read-model generation observed when the operation started.
     pub generation: u64,
     /// Current durable lifecycle state.
     pub state: OperationLedgerState,
-    /// Bounded JSON metadata describing the operation inputs and recovery context.
     pub details_json: String,
     /// Last durable error or recovery explanation, when present.
     pub error: Option<String>,
-    /// Creation timestamp in RFC 3339 form.
     pub created_at: String,
-    /// Last transition timestamp in RFC 3339 form.
     pub updated_at: String,
-    /// Who started the operation: `app`, `cli:<name>`, or `agent:<name>`.
     pub actor: String,
 }
 
-/// A bounded metadata page returned by the indexed library store.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryResourcePage {
-    /// Number of resources matching the query across all pages.
     pub total_count: usize,
-    /// Counts by kind across the complete indexed library.
     pub kind_counts: [usize; 4],
-    /// Non-zero counts per built-in harness in the workspace scope, independent of filters.
     pub harness_counts: Vec<(domain::harness::HarnessId, usize)>,
-    /// Resource list entries for this page. Activity coverage status is left for the caller.
     pub entries: Vec<engine::read_models::ResourceListEntry>,
 }
 
-/// One UTC-day aggregate for a Resource activity detail view.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceActivityDay {
-    /// Start of the UTC day in epoch milliseconds.
     pub day_start_ms: i64,
-    /// Number of loads observed during the day.
     pub load_count: u64,
-    /// Sum of sampled instruction tokens during the day.
     pub instruction_tokens: u64,
 }
 
-/// One bounded, idempotently persisted local activity observation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceActivityEvent {
-    /// Stable event identity supplied by the harness observer.
     pub event_key: String,
-    /// Owning Resource identity.
     pub resource_id: String,
-    /// Harness that supplied the observation.
     pub harness: String,
-    /// Adapter-owned evidence source within the harness.
     pub source_id: String,
-    /// Optional harness scope, such as a project or account.
     pub scope: Option<String>,
-    /// Observation timestamp in Unix milliseconds.
     pub observed_at_ms: i64,
-    /// Resource revision digest observed by the harness, when known.
     pub bundle_digest: Option<String>,
-    /// Bounded evidence classification, kept opaque to storage.
     pub confidence: String,
-    /// Bounded observer method, kept opaque to storage.
     pub detection_method: String,
-    /// Estimated rendered instruction tokens, when available.
     pub instruction_tokens: Option<u64>,
-    /// Tokenizer profile used for the estimate, when available.
     pub tokenizer_profile: Option<String>,
-    /// Renderer/observer contract version used for the estimate.
     pub adapter_contract_version: Option<u32>,
 }
 
-/// One top-level harness session, recorded once by its key. Metadata only: the key is a digest
-/// of the source identity and the transcript's relative path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageSessionRecord {
-    /// Lowercase hex SHA-256 session key supplied by the harness observer.
     pub session_key: String,
-    /// Harness that ran the session.
     pub harness: String,
-    /// Adapter-owned evidence source within the harness.
     pub source_id: String,
-    /// Timestamp of the session's first record in Unix milliseconds.
     pub started_at_ms: i64,
 }
 
-/// One Resource a recorded session offered, kept once per pair. Metadata only: the key is the
-/// session's digest ([`UsageSessionRecord::session_key`]).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageSessionOfferRecord {
-    /// Lowercase hex SHA-256 key of the offering session.
     pub session_key: String,
-    /// The Resource the session offered.
     pub resource_id: String,
 }
 
-/// A cached rendered token footprint for one Resource revision and harness scope.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceTokenFootprint {
-    /// Owning Resource identity.
     pub resource_id: String,
-    /// Canonical bundle digest used to render the footprint.
     pub bundle_digest: String,
-    /// Harness used to render the Resource.
     pub harness: String,
-    /// Harness scope used to render the Resource.
     pub scope: String,
     /// Stable, full Target identity used for rendering. This includes the Target id, harness,
     /// scope, label, and resource-kind-specific install root rather than only a display scope.
     pub target_identity: String,
-    /// Exact Target-relative primary file path selected by the renderer.
     pub primary_relative_path: String,
-    /// Tokenizer profile used for the estimate.
     pub tokenizer_profile: String,
-    /// Renderer/adapter contract version used for the estimate.
     pub adapter_contract_version: u32,
-    /// Tokens in the primary instruction/entrypoint file.
     pub instruction_tokens: u64,
-    /// Tokens in supporting readable files.
     pub supporting_text_tokens: u64,
-    /// Tokens across all readable rendered files.
     pub full_text_tokens: u64,
-    /// Number of files excluded from readable-token counting.
     pub excluded_file_count: u32,
-    /// Computation timestamp in Unix milliseconds.
     pub computed_at_ms: i64,
     /// Tokens the harness loads every session for this Resource (idle cost): a Skill's, Agent's
     /// or Command's rendered name and description, or an Instruction's whole file. `None` when
     /// unknown, never a stand-in zero.
     pub listing_tokens: Option<u64>,
-    /// Characters of the same listing, for a harness's listing budget. `None` when unknown.
     pub listing_chars: Option<u64>,
 }
 
@@ -460,49 +383,30 @@ pub enum OptimisticUpdate<T> {
     Conflict(T),
 }
 
-/// Result of a delete guarded by an optimistic precondition.
 pub enum OptimisticDelete<T> {
-    /// The entity matched the precondition and was deleted.
     Deleted,
-    /// The entity changed; nothing was deleted. Carries its current state.
     Conflict(T),
 }
 
-/// Incremental cursor for a harness activity observer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityObserverCursor {
-    /// Harness whose source is being scanned.
     pub harness: String,
-    /// Exact adapter-owned source being scanned.
     pub source_id: String,
-    /// Version of the observer cursor format.
     pub observer_version: u32,
-    /// Opaque bounded cursor owned by the adapter.
     pub cursor_json: String,
-    /// First timestamp from which the observer claims coverage.
     pub observing_since_ms: i64,
-    /// Last completed scan timestamp.
     pub last_scan_at_ms: Option<i64>,
-    /// Adapter-owned status string.
     pub status: String,
 }
 
-/// Bounded metadata for one source-local evidence file scan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityObserverFileScan {
-    /// Harness owning the evidence source.
     pub harness: String,
-    /// Adapter-owned source identity.
     pub source_id: String,
-    /// Root-relative evidence file path.
     pub relative_path: String,
-    /// Last safe JSONL byte offset.
     pub offset: u64,
-    /// Native device identity.
     pub device: u64,
-    /// Native inode identity.
     pub inode: u64,
-    /// Timestamp when this file was scanned completely.
     pub last_scanned_at_ms: i64,
 }
 
@@ -512,57 +416,39 @@ pub struct ActivityObserverFileScan {
 /// person's attention until that delivery has finished; one still not in sync then does.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub enum AwaitedDelivery {
-    /// No automatic delivery is queued or running, or automatic work is paused.
     #[default]
     Nothing,
-    /// Deliveries cover these Resources, sorted and each once.
     Resources(std::sync::Arc<[ResourceId]>),
-    /// A delivery covers every Resource: a whole-Library pass or one for a Harness.
     Everything,
 }
 
-/// What needs the person's attention, as the status counts it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LibraryAttention {
-    /// Installation records needing attention plus interrupted changes waiting for review.
     pub count: usize,
-    /// The names of the first [`MAX_ATTENTION_NAMES`] Resources needing attention, by name.
     pub names: Vec<String>,
-    /// How many Resources need attention (a Resource with several such records counts once).
     pub resource_count: usize,
     /// `Outdated` copies left out of `count` because an [`AwaitedDelivery`] covers them.
     pub awaiting_delivery_count: usize,
 }
 
-/// Compact persisted counts used by the engine status read model.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryReadModel {
-    /// Number of resources the Library lists: every indexed resource but global instructions.
     pub resource_count: usize,
-    /// Number of installed targets that are not marked `not-installed`.
     pub installed_target_count: usize,
-    /// Number of source and installation records requiring attention.
     pub attention_count: usize,
-    /// The names of the first [`MAX_ATTENTION_NAMES`] Resources needing attention, by name.
     pub attention_names: Vec<String>,
-    /// How many Resources need attention (a Resource with several such records counts once).
     pub attention_resource_count: usize,
     /// `Outdated` copies left out of `attention_count` because an [`AwaitedDelivery`] covers
     /// them.
     pub awaiting_delivery_count: usize,
-    /// Bounded registered project catalogue with current local-folder availability.
     pub projects: Vec<ProjectSummary>,
-    /// Global user instructions shown above the paginated resource list.
     pub global_instructions: Vec<engine::read_models::GlobalInstructionEntry>,
     /// Bounded durable operations that require explicit recovery review.
     pub recovery_operations: Vec<RecoveryOperationSummary>,
     /// Bounded durable operations that started and have not finished, newest first.
     pub running_operations: Vec<engine::read_models::RunningOperationSummary>,
-    /// The tags listed Resources carry, by name ([`LibraryStore::tag_summaries`]).
     pub tags: Vec<engine::read_models::TagSummary>,
-    /// How many listed Resources carry no tag.
     pub untagged_count: usize,
-    /// Pending count for the one-time automatic-sync notice (D1).
     pub auto_sync_notice_count: u64,
 }
 
@@ -630,8 +516,6 @@ fn fts_query(value: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" AND "))
 }
 
-/// `base`, or `base` with the first numeric suffix (`-2`, `-3`, ...) that `taken` does not reject.
-/// Each candidate trims `base` so the whole slug fits [`ResourceSlug::MAX_BYTES`].
 fn free_slug(
     base: &str,
     mut taken: impl FnMut(&str) -> Result<bool, LibraryError>,
@@ -655,12 +539,9 @@ fn free_slug(
     )))
 }
 
-/// Which Resources a project lens adds to the user-level ones.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum ProjectLens {
-    /// User-level Resources plus those connected to the project.
     WithUserLevel,
-    /// Only Resources connected to the project that are not user-level.
     Only,
 }
 
@@ -767,29 +648,18 @@ fn commit_error(context: &'static str, source: rusqlite::Error) -> LibraryError 
 const NUMBERED_COPIES_REVIEWED_KEY: &str = "numbered_copies_reviewed";
 
 impl LibraryStore {
-    /// Whether the person already decided on the copies an older Kitling made by mistake.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the marker cannot be read.
     pub fn numbered_copies_reviewed(&self) -> Result<bool, LibraryError> {
         meta_get(&self.connection, NUMBERED_COPIES_REVIEWED_KEY)
             .map(|value| value.is_some())
             .map_err(|source| sqlite_error("read the numbered copies review", source))
     }
 
-    /// Records that the person decided on those copies.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error when the marker cannot be written.
     pub fn record_numbered_copies_reviewed(&self) -> Result<(), LibraryError> {
         meta_set(&self.connection, NUMBERED_COPIES_REVIEWED_KEY, "1")
             .map_err(|source| sqlite_error("record the numbered copies review", source))
     }
 }
 
-/// Reads one `workspace_meta` value through the connection's statement cache.
 fn meta_get(connection: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     use rusqlite::OptionalExtension as _;
     connection
@@ -798,7 +668,6 @@ fn meta_get(connection: &Connection, key: &str) -> rusqlite::Result<Option<Strin
         .optional()
 }
 
-/// Inserts or replaces one `workspace_meta` value through the connection's statement cache.
 fn meta_set(connection: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     connection
         .prepare_cached(

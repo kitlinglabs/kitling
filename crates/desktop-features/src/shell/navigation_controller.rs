@@ -2,7 +2,6 @@
 //! Prompts, Contexts, and Settings routes, so recording and restoring one coordinates them all;
 //! the transitions the shell records live here, and each route writes its own state.
 
-use crate::routes::contexts::context_view::ContextView;
 use crate::routes::discover::discover_picks::DiscoverPicks;
 use crate::routes::library::library_projection::KindFilter;
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -38,7 +37,6 @@ impl KitlingDesktop {
             .restore_navigation_scroll(self.shell_state().read(cx).history().current_index());
     }
 
-    /// Shows `route`, building its view on its first visit (Resources' panes always exist).
     pub(crate) fn set_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         match route {
             Route::Prompts => {
@@ -144,7 +142,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// The Usage period changed from `previous`: a step Back returns to, like the Library's.
     pub(crate) fn record_usage_period_step(
         &self,
         previous: engine::insights::activity::ActivityWindow,
@@ -155,8 +152,6 @@ impl KitlingDesktop {
         self.record_navigation(location, cx);
     }
 
-    /// Discover changed: a step to another page or detail goes in the history, like any other
-    /// route's. Typing a search does not.
     pub(crate) fn record_discover_step(&mut self, cx: &mut Context<Self>) {
         let current = self.library.read(cx).discover_picks().read(cx).location();
         let was = std::mem::replace(&mut self.discover_seen, current.clone());
@@ -258,16 +253,11 @@ impl KitlingDesktop {
         }
     }
 
-    /// A Prompt or Context page changed what it has open without a navigation (it closed one
-    /// deleted elsewhere, or opened the first listed), so the current entry is rewritten to name
-    /// what the pages show.
     pub(crate) fn record_shown_editors(&self, cx: &mut Context<Self>) {
         let current = self.shell_state().read(cx).history().current().clone();
         self.record_kept_editors(&current, cx);
     }
 
-    /// A Prompt or Context editor holding edits kept them through the restore of `location`, so
-    /// the current entry is rewritten to name what the views show.
     fn record_kept_editors(&self, location: &NavigationLocation, cx: &mut Context<Self>) {
         let mut shown = location.clone();
         if let Some(view) = &self.prompt_view {
@@ -284,7 +274,6 @@ impl KitlingDesktop {
             .update(cx, |state, cx| state.replace_current(shown, cx));
     }
 
-    /// Focuses the Resource collection on a Library route, and the shell root elsewhere.
     fn focus_route(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.route(cx).is_library() {
             self.focus_library_collection(window, cx);
@@ -374,8 +363,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Shows the selected Resource's version history in place of its details, recorded so Back
-    /// returns to the details.
     pub(crate) fn show_version_history(
         &self,
         select: Option<domain::identifiers::RevisionId>,
@@ -389,8 +376,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// See changes on a waiting update: the version history with the update above the current
-    /// version, recorded so Back returns to the details.
     pub(crate) fn show_waiting_update(&self, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.navigation_location(cx);
         self.resource_route.update(cx, |route, cx| {
@@ -399,8 +384,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Returns the inspector from the version history to the details, recorded so Back returns
-    /// to the history.
     pub(crate) fn leave_version_history(&self, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.navigation_location(cx);
         self.resource_route
@@ -425,8 +408,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Opens a Project's page: the Library lists what the repository adds, and installs from
-    /// it go to the Project. Recorded in navigation history like any destination.
     pub(crate) fn show_project(
         &mut self,
         project_id: String,
@@ -446,8 +427,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Opens a tag's page: the whole Library filtered by the tag, headed by it. Recorded in
-    /// navigation history like any destination.
     pub(crate) fn show_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.settle_instruction_editor(HeldNavigation::Route(Route::Resources), window, cx) {
             return;
@@ -462,8 +441,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Leaves a Project's or a tag's page for the whole Library. A Project is a page, not a
-    /// mode: every other destination shows and installs Library-wide.
     fn show_whole_library(&self, cx: &mut Context<Self>) {
         self.resource_route.update(cx, |route, cx| {
             route.show_tag_page(None, cx);
@@ -490,7 +467,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Shows the Usage page and reads its overview again.
     pub(crate) fn show_usage(
         &mut self,
         _: &ShowUsage,
@@ -506,7 +482,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Shows the Evals page and reads its overview again.
     pub(crate) fn show_evals(
         &mut self,
         _: &ShowEvals,
@@ -521,7 +496,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Shows the Discover page; chosen again while on it, returns to its list.
     pub(crate) fn show_discover(
         &mut self,
         _: &ShowDiscover,
@@ -535,8 +509,6 @@ impl KitlingDesktop {
         self.reveal_discover(&RevealDiscover, window, cx);
     }
 
-    /// Shows the Discover page as it is: the app opening a marketplace or search on it, not the
-    /// person choosing the page.
     pub(crate) fn reveal_discover(
         &mut self,
         _: &RevealDiscover,
@@ -552,9 +524,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Show on a daily update's system notification: the details of the source's skill that
-    /// wants more tools, else the one its update waits on, else its first, where the banner and
-    /// the source line offer what to do.
     pub(crate) fn show_updated_source(
         &mut self,
         action: &ShowUpdatedSource,
@@ -592,7 +561,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Opens the skill's details, then its Version history.
     pub(crate) fn show_version_history_of(
         &mut self,
         action: &ShowVersionHistory,
@@ -626,7 +594,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Browses Contexts. Only [`Self::new_context`] starts a new collection.
     pub(crate) fn show_contexts(
         &mut self,
         _: &ShowContexts,
@@ -639,12 +606,13 @@ impl KitlingDesktop {
         let previous = self.navigation_location(cx);
         self.set_route(Route::Contexts, window, cx);
         self.show_whole_library(cx);
-        self.context_view(window, cx)
-            .update(cx, ContextView::refresh);
+        self.context_view(window, cx).update(cx, |view, cx| {
+            view.refresh(cx);
+            view.refresh_harness_connection(cx);
+        });
         self.record_navigation(previous, cx);
     }
 
-    /// Opens Contexts and asks for the new collection's name.
     pub(crate) fn new_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settle_instruction_editor(HeldNavigation::NewContext, window, cx) {
             return;
@@ -674,7 +642,6 @@ impl KitlingDesktop {
         self.open_settings_page(SettingsPage::About, window, cx);
     }
 
-    /// Opens Settings on About and starts an update check there, where its result shows.
     pub(crate) fn check_for_updates(
         &mut self,
         _: &CheckForUpdates,
@@ -689,7 +656,6 @@ impl KitlingDesktop {
         updater.update(cx, gpui_updater::Updater::check);
     }
 
-    /// Report a Problem: About, with the Report a problem sheet over it.
     pub(crate) fn report_problem(
         &mut self,
         _: &ReportProblem,
@@ -706,7 +672,6 @@ impl KitlingDesktop {
         crate::routes::settings::report_problem_sheet::open(status.as_deref(), None, window, cx);
     }
 
-    /// Opens Settings on `page`.
     pub(crate) fn open_settings_page(
         &mut self,
         page: SettingsPage,
@@ -725,7 +690,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Shows another Settings page, settling an open instruction editor first.
     pub(crate) fn set_settings_page(
         &self,
         page: SettingsPage,
@@ -741,8 +705,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Leaves Settings for the route it was opened from, settling an open instruction editor
-    /// first.
     pub(crate) fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settle_instruction_editor(HeldNavigation::Leave, window, cx) {
             return;
@@ -753,7 +715,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Resumes the navigation a discard prompt held, once the changes were discarded.
     pub(crate) fn resume_held_navigation(
         &mut self,
         held: HeldNavigation,
@@ -791,7 +752,6 @@ impl KitlingDesktop {
         }
     }
 
-    /// Shows `route` the way its own command does.
     fn show_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         match route {
             Route::Resources => self.show_resources(&ShowResources, window, cx),
@@ -825,8 +785,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// A source's count in Settings › Sources: the whole Library, filtered to that source's
-    /// members alone, with the other filters cleared so nothing hides one of them.
     pub(crate) fn show_source_members(
         &mut self,
         filter: crate::routes::library::library_route::SourceFilter,
@@ -886,8 +844,6 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
-    /// Leaves Setup opened again for where it was opened, as Back would; with nothing to go back
-    /// to, the Library.
     pub(crate) fn leave_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings_return = self.setup_route.read(cx).settings_return();
         match self.shell_state().update(cx, ShellState::go_back) {

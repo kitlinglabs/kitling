@@ -11,45 +11,30 @@ use crate::insights::deletion::{AvailabilityRemovalPlan, ResourceDeletionPlan};
 use crate::mutations::{LibraryMutation, MutationOutcome};
 use domain::identifiers::ResourceId;
 
-/// What one committed mutation changed.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MutationEffects {
-    /// The Resources whose rows and details are read again. The status always is.
     pub resources: ChangedResources,
-    /// The Resources whose token footprints are computed again: a new version, or a copy
-    /// delivered or removed.
     pub footprints: Vec<ResourceId>,
-    /// The Resources whose file approvals the commit settles, as
-    /// [`LibraryMutation::settled_approvals`] says.
     pub approvals: Vec<ResourceId>,
     /// Whether a source, a member's way of following it, or what the Library records about
     /// sources changed: the sources and the harness plugins are read again. A change to one of
     /// `resources` that is a member (a rename, a new version, a delete) changes its source too;
     /// the reader that holds the sources knows the members.
     pub sources_changed: bool,
-    /// The Harness delivery the commit implies, if any.
     pub reconcile: Option<Reconcile>,
-    /// Whether the git URLs the Library references may have changed, so the git cache's record
-    /// of them is written again.
     pub rewrite_source_references: bool,
 }
 
-/// The Resources whose cached reads a commit makes stale.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum ChangedResources {
-    /// No Resource's row or details.
     #[default]
     None,
-    /// Every Resource list, but no Resource's details (cleared history changes every row).
     Lists,
-    /// These Resources' rows and details.
     These(Vec<ResourceId>),
-    /// Every Resource's rows and details: the outcome does not say which changed.
     All,
 }
 
 impl ChangedResources {
-    /// The Resources named, when the change names them.
     #[must_use]
     pub fn named(&self) -> &[ResourceId] {
         match self {
@@ -59,53 +44,33 @@ impl ChangedResources {
     }
 }
 
-/// The automatic Harness delivery a commit implies.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Reconcile {
-    /// One Resource is delivered to every active Target.
     Resource(ResourceId),
-    /// These Resources are delivered to every active Target.
     Resources(Vec<ResourceId>),
-    /// Every Resource is delivered to every active Target.
     AllActive,
 }
 
-/// The harness folders a mutation writes, known before it applies (a delete's receipts are gone
-/// after).
 #[derive(Clone, Copy, Debug)]
 pub enum PlannedFolders<'a> {
-    /// No harness folder, or none of its own: each step of a Turn off or a Replace writes as its
-    /// own mutation.
     None,
-    /// Every copy of `resource_id` its receipts name, and the native paths of `removal`.
     Copies {
         resource_id: &'a ResourceId,
         removal: Option<&'a AvailabilityRemovalPlan>,
     },
-    /// What deleting each Resource with its plan removes.
     Deletions(&'a [ResourceDeletionPlan]),
 }
 
-/// The file approvals a committed mutation settles for [`MutationEffects::approvals`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SettledApprovals {
-    /// Approvals stay as they are.
     Unchanged,
-    /// Nothing written is approved anew (the app also saves agents' proposals and restores
-    /// versions an agent may have written); entrypoint permissions approved before carry over
-    /// when their values are the same.
     CarriedWhenUnchanged,
-    /// A resolve recorded what was allowed in its own transaction: only approvals of bytes no
-    /// longer present go.
     Pruned,
-    /// The entrypoint permissions an agent asked for, which the user allowed.
     AllowedByRequest,
-    /// Every file of the Resources, as the user reviewed them.
     All,
 }
 
 impl MutationOutcome {
-    /// What this commit changed, for everything that acts after it.
     #[must_use]
     #[allow(clippy::too_many_lines)] // One arm per outcome, by design.
     pub fn effects(&self) -> MutationEffects {
@@ -251,7 +216,6 @@ impl MutationOutcome {
 }
 
 impl LibraryMutation {
-    /// The harness folders this mutation writes, read before it applies.
     #[must_use]
     pub fn planned_folders(&self) -> PlannedFolders<'_> {
         match self {
@@ -310,8 +274,6 @@ impl LibraryMutation {
         }
     }
 
-    /// The file approvals this mutation settles once it commits, for the Resources its outcome
-    /// names ([`MutationEffects::approvals`]).
     #[must_use]
     pub const fn settled_approvals(&self) -> SettledApprovals {
         match self {

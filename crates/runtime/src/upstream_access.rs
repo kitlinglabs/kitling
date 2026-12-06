@@ -27,41 +27,23 @@ use protocol::request::Request;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-/// One operation on upstream sources.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceOperation {
-    /// An update plan, the source list, or one source's status.
     Status,
-    /// An update check of a configured source, or discovery.
     UpdateCheck,
-    /// `source_propose`: stores URL, reference, path, and actor; fetches nothing.
     Propose,
-    /// Adding a source, fetching it, and previewing what it would install.
     AddFetchPreview,
-    /// Installing a source.
-    Install,
-    /// Resolving an upstream update.
-    ResolveUpdate,
-    /// Approving a file.
-    ApproveFile,
-    /// Accepting a `source` proposal (it opens the preview; it never installs).
-    AcceptProposal,
 }
 
 impl SourceOperation {
-    /// Every operation, for tables and tests.
-    pub const ALL: [Self; 8] = [
+    #[cfg(test)]
+    pub const ALL: [Self; 4] = [
         Self::Status,
         Self::UpdateCheck,
         Self::Propose,
         Self::AddFetchPreview,
-        Self::Install,
-        Self::ResolveUpdate,
-        Self::ApproveFile,
-        Self::AcceptProposal,
     ];
 
-    /// The operation's access level.
     #[must_use]
     pub const fn access(self) -> Access {
         match self {
@@ -69,14 +51,9 @@ impl SourceOperation {
             Self::UpdateCheck | Self::Propose => Access::Propose,
             // A preview fetches a URL the caller chose (sources plan, Access table).
             Self::AddFetchPreview => Access::Write,
-            Self::Install | Self::ResolveUpdate | Self::ApproveFile | Self::AcceptProposal => {
-                Access::Trust
-            }
         }
     }
 
-    /// The operation a protocol request performs, with the source it names, if it is a source
-    /// request. [`Access::of`] and the host's rate limit both read this one mapping.
     #[must_use]
     pub const fn of(request: &Request) -> Option<(Self, Option<&str>)> {
         match request {
@@ -100,12 +77,8 @@ impl SourceOperation {
     }
 }
 
-/// Shortest time between two on-demand checks of one source by agents or the command line.
-/// Automatic update checks are a separate, at most daily schedule per source.
 pub const MIN_CHECK_INTERVAL_PER_SOURCE: Duration = Duration::from_mins(1);
-/// Most rate-limited requests one session may make per [`SESSION_CHECK_WINDOW`].
 pub const MAX_CHECKS_PER_SESSION: usize = 30;
-/// The window [`MAX_CHECKS_PER_SESSION`] counts over.
 pub const SESSION_CHECK_WINDOW: Duration = Duration::from_hours(1);
 
 /// The session a caller's rate-limited requests count against.
@@ -121,18 +94,14 @@ pub fn session_of(actor: &Actor) -> Option<&'static str> {
     }
 }
 
-/// Why a check was not admitted, and when it may run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RateLimited {
-    /// This source was checked too recently.
     #[error("this source was checked moments ago; try again in {retry_after:?}")]
     Source { retry_after: Duration },
-    /// This session made too many checks.
     #[error("too many source checks; try again in {retry_after:?}")]
     Session { retry_after: Duration },
 }
 
-/// Budget one admitted request holds until it finishes; refund it if the request fails.
 #[derive(Debug, Eq, PartialEq)]
 #[must_use = "a failed request must refund its reservation"]
 pub struct Reservation {
@@ -166,7 +135,6 @@ impl Default for UpdateCheckLimiter {
 }
 
 impl UpdateCheckLimiter {
-    /// A limiter with explicit bounds.
     #[must_use]
     pub fn new(per_source: Duration, per_session: usize, window: Duration) -> Self {
         Self {
@@ -183,11 +151,6 @@ impl UpdateCheckLimiter {
     /// (`source_id`) also waits the per-source interval of its session, so one caller class
     /// never blocks another. Pass the returned [`Reservation`] to [`Self::refund`] when the
     /// request fails.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RateLimited`] when the session checked the source within the per-source interval
-    /// or has used its budget for the window; nothing is charged then.
     pub fn reserve(
         &mut self,
         source_id: Option<&str>,
@@ -206,8 +169,6 @@ impl UpdateCheckLimiter {
         })
     }
 
-    /// Returns the budget a failed request reserved. A reservation that has already expired, or
-    /// whose per-source interval a later request restarted, refunds only what is still its own.
     pub fn refund(&mut self, reservation: Reservation) {
         if let Some(times) = self.sessions.get_mut(reservation.session) {
             if let Some(index) = times.iter().rposition(|at| *at == reservation.at) {
@@ -264,11 +225,6 @@ impl UpdateCheckLimiter {
         Ok(())
     }
 
-    /// Reserves and keeps one request, as a request that succeeded does.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RateLimited`] as [`Self::reserve`] does.
     #[cfg(test)]
     fn admit(
         &mut self,
@@ -279,7 +235,6 @@ impl UpdateCheckLimiter {
         self.reserve(source_id, session, now).map(drop)
     }
 
-    /// How many sources and sessions the limiter holds times for.
     #[cfg(test)]
     pub(crate) fn tracked(&self) -> (usize, usize) {
         (self.sources.len(), self.sessions.len())
@@ -293,11 +248,9 @@ mod tests {
     use crate::preferences::AgentWritePolicy;
     use protocol::response::ErrorCode;
 
-    /// What happens to one operation for one actor under one setting.
     #[derive(Clone, Debug, Eq, PartialEq)]
     enum Outcome {
         Runs,
-        /// A command-line trust grant waits for the user in the app.
         WaitsForTheUser,
         Refused(ErrorCode),
     }
@@ -312,7 +265,6 @@ mod tests {
         }
     }
 
-    /// Every row of the Access table under every setting and actor.
     #[test]
     fn every_access_row_under_every_setting_and_actor() -> Result<(), Box<dyn std::error::Error>> {
         use AgentWritePolicy::{Off, On};
@@ -354,14 +306,6 @@ mod tests {
         assert_eq!(SourceOperation::Propose.access(), Access::Propose);
         assert_eq!(SourceOperation::AddFetchPreview.access(), Access::Write);
         assert!(SourceOperation::AddFetchPreview.is_rate_limited());
-        for trust in [
-            SourceOperation::Install,
-            SourceOperation::ResolveUpdate,
-            SourceOperation::ApproveFile,
-            SourceOperation::AcceptProposal,
-        ] {
-            assert_eq!(trust.access(), Access::Trust);
-        }
         Ok(())
     }
 
@@ -507,7 +451,6 @@ mod tests {
         Ok(())
     }
 
-    /// Times are forgotten once their interval or window has passed, so the maps stay bounded.
     #[test]
     fn the_limiter_forgets_expired_entries() {
         let start = Instant::now();

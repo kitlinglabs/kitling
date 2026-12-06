@@ -44,25 +44,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// File name of the socket inside the run directory.
 const SOCKET_FILE_NAME: &str = "kitling.sock";
 
-/// Connections one server serves at once.
 pub const DEFAULT_MAX_CONNECTIONS: usize = 16;
 
-/// How long a client waits for the handshake before treating the host as unavailable.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long a session may sit between requests before the server closes it.
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_mins(1);
 
-/// How long the server waits for a client to take a response before ending its session.
 pub const SESSION_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The longest pause between retries after the listener fails to accept (for example `EMFILE`).
 const MAX_ACCEPT_BACKOFF: Duration = Duration::from_secs(1);
 
-/// Environment variable that overrides the socket path for the app and the CLI alike.
 pub const SOCKET_ENV: &str = "KITLING_SOCKET";
 
 /// The longest socket path the platform accepts: `sun_path` holds 104 bytes on macOS, including
@@ -103,15 +96,7 @@ fn socket_path_for(support: &Path, temp: &Path) -> PathBuf {
     temp.join(format!("kitling-{:08x}.sock", hash >> 32))
 }
 
-/// Serves requests arriving on the socket.
 pub trait Handler: Send + Sync + 'static {
-    /// Decides whether a session for `library` (the host's current Library when `None`) may
-    /// open.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure the client receives instead of a welcome, typically
-    /// `app_unavailable` when this host does not serve that Library.
     fn accept(&self, library: Option<&Path>) -> Result<(), ErrorBody>;
 
     /// Handles one request of an accepted session; `library` is the session's, resolved
@@ -123,22 +108,17 @@ pub trait Handler: Send + Sync + 'static {
         session: &Actor,
     ) -> Response;
 
-    /// Asks requests still being handled when shutdown's drain ends to give up promptly, so their
-    /// session threads can be joined. The default does nothing.
     fn interrupt(&self) {}
 }
 
-/// Where and how a server listens.
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
     pub socket_path: PathBuf,
     pub max_connections: usize,
-    /// How long an accepted session may wait between requests before it is closed.
     pub idle_timeout: Duration,
 }
 
 impl ServerConfig {
-    /// A configuration for `socket_path` with the default connection bound and idle timeout.
     #[must_use]
     pub const fn new(socket_path: PathBuf) -> Self {
         Self {
@@ -153,6 +133,7 @@ impl ServerConfig {
 #[derive(Default)]
 struct Connections {
     streams: Mutex<HashMap<u64, UnixStream>>,
+    idle: std::sync::Condvar,
     threads: Mutex<Vec<JoinHandle<()>>>,
     next: AtomicU64,
 }
@@ -164,9 +145,34 @@ impl Connections {
             .unwrap_or_else(PoisonError::into_inner)
             .len()
     }
+
+    fn remove_stream(&self, id: u64) {
+        let mut streams = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
+        streams.remove(&id);
+        if streams.is_empty() {
+            self.idle.notify_all();
+        }
+    }
+
+    fn wait_until_idle(&self, deadline: Instant) -> bool {
+        let mut streams = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
+        while !streams.is_empty() {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            let (guard, timeout) = self
+                .idle
+                .wait_timeout(streams, remaining)
+                .unwrap_or_else(PoisonError::into_inner);
+            streams = guard;
+            if timeout.timed_out() && !streams.is_empty() {
+                return false;
+            }
+        }
+        true
+    }
 }
 
-/// A running socket server. Dropping it without [`IpcServer::shutdown`] also stops it.
 pub struct IpcServer {
     socket_path: PathBuf,
     stopping: Arc<AtomicBool>,
@@ -176,12 +182,6 @@ pub struct IpcServer {
 }
 
 impl IpcServer {
-    /// Binds the socket and starts accepting sessions for `handler`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `AddrInUse` when another live server already listens on the path, and any error
-    /// creating the run directory or binding the socket.
     pub fn start(config: ServerConfig, handler: Arc<dyn Handler>) -> io::Result<Self> {
         let listener = bind(&config.socket_path)?;
         let stopping = Arc::new(AtomicBool::new(false));
@@ -236,10 +236,7 @@ impl IpcServer {
         self.close_streams(std::net::Shutdown::Read);
         let join_deadline = started + drain;
         let drain_deadline = started + drain.mul_f32(0.8);
-        while self.connections.active() > 0 && Instant::now() < drain_deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
-        if self.connections.active() > 0 {
+        if !self.connections.wait_until_idle(drain_deadline) {
             // In-flight requests outlived the drain: close their streams so clients see the
             // session end, and ask the handler to abandon the work so the threads can exit.
             // Write half only: the read half is already shut, and on macOS `Shutdown::Both` on
@@ -333,7 +330,6 @@ fn bind(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Per-session bounds the accept loop applies.
 #[derive(Clone, Copy)]
 struct SessionLimits {
     max_connections: usize,
@@ -386,11 +382,7 @@ fn accept_loop(
                 if let Err(error) = serve(stream, handler.as_ref(), limits.idle_timeout) {
                     tracing::debug!(%error, "kitling socket session ended with an error");
                 }
-                connections_for_thread
-                    .streams
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&id);
+                connections_for_thread.remove_stream(id);
             });
         let mut threads = connections
             .threads
@@ -401,11 +393,7 @@ fn accept_loop(
             Ok(thread) => threads.push(thread),
             Err(error) => {
                 tracing::warn!(%error, "could not start a kitling socket session");
-                connections
-                    .streams
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&id);
+                connections.remove_stream(id);
             }
         }
     }
@@ -430,8 +418,6 @@ fn refuse_busy(mut stream: UnixStream) {
     );
 }
 
-/// Serves one session: handshake, then one response per request line until end of stream or
-/// until the client stays idle for `idle_timeout`.
 fn serve(
     stream: UnixStream,
     handler: &dyn Handler,
@@ -521,21 +507,16 @@ fn serve(
     }
 }
 
-/// Why a client session could not be used.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    /// No host is listening, or it did not complete the handshake in time.
     #[error("the Kitling app is not reachable: {0}")]
     Unavailable(#[source] io::Error),
-    /// The host refused the session.
     #[error("the Kitling app refused the session: {}", .0.message)]
     Refused(ErrorBody),
-    /// The session broke mid-request.
     #[error("the Kitling app session failed: {0}")]
     Frame(#[from] FrameError),
 }
 
-/// One client session with a running host.
 pub struct IpcClient {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
@@ -543,12 +524,6 @@ pub struct IpcClient {
 }
 
 impl IpcClient {
-    /// Connects to `socket_path` and completes the handshake within [`HANDSHAKE_TIMEOUT`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ClientError::Unavailable`] when nothing is listening or the handshake times out,
-    /// and [`ClientError::Refused`] when the host rejects the session.
     pub fn connect(socket_path: &Path, hello: &Hello) -> Result<Self, ClientError> {
         let stream = UnixStream::connect(socket_path).map_err(ClientError::Unavailable)?;
         stream
@@ -601,11 +576,6 @@ impl IpcClient {
         &self.welcome
     }
 
-    /// Sends one request and waits for its response.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ClientError::Frame`] when the session breaks.
     pub fn request(&mut self, envelope: &RequestEnvelope) -> Result<Response, ClientError> {
         write_frame(&mut self.writer, envelope, DEFAULT_MAX_FRAME_BYTES)?;
         read_frame::<_, Response>(&mut self.reader, DEFAULT_MAX_FRAME_BYTES)?

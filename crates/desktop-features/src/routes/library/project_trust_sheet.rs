@@ -27,12 +27,9 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, collapsible::Collapsible, h_flex, spinner::Spinner, v_flex,
 };
 
-/// The key context that binds ⌘Return to [`ConfirmProjectTrust`].
 pub(crate) const PROJECT_TRUST_CONTEXT: &str = "ProjectTrustSheet";
-/// The sheet's width, per the shared Sheet pattern.
 pub(crate) const PROJECT_TRUST_SHEET_WIDTH: f32 = 480.;
 
-/// The sheet body: observes the sheet state and reports choices to the session controller.
 pub(crate) struct ProjectTrustSheetView {
     sheet: Entity<ProjectTrustSheet>,
     controller: WeakEntity<LibrarySessionController>,
@@ -102,7 +99,6 @@ impl ProjectTrustSheetView {
         Some(details)
     }
 
-    /// The lead line, the counts, a partial or failure line, and Show details.
     fn summary_content(
         &self,
         summary: &ProjectTrustSummary,
@@ -278,7 +274,6 @@ mod tests {
     use desktop_ui::primitives::button::binding_keystroke;
     use gpui::AsKeystroke as _;
 
-    /// Copying (a trust grant) takes ⌘Return; no binding grants it on a bare Return.
     #[gpui::test]
     #[allow(clippy::needless_pass_by_ref_mut)] // `#[gpui::test]` context.
     fn trust_takes_command_return_never_a_bare_return(cx: &mut gpui::TestAppContext) {

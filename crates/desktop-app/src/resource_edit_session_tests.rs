@@ -13,7 +13,6 @@ pub(super) fn snapshot(name: &str, content: &str) -> ResourceEditSnapshot {
     ResourceEditSnapshot::new(name, "Description", Vec::new(), content)
 }
 
-/// The in-place input comparison agrees with building a snapshot from the inputs.
 #[test]
 fn matches_inputs_agrees_with_snapshot_equality() {
     let base = ResourceEditSnapshot::new(

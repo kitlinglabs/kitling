@@ -49,22 +49,17 @@ use storage::{
     library_store::{LibraryStore, retention::StorageMaintenance},
 };
 
-/// How many permission decisions of `resource` wait for the user (neither approved nor declined
-/// at their current digests), and whether any unapproved file has unreadable permissions that
-/// prevent delivery until approved. Reads the bundle only when delivery depends on approvals.
 fn approval_status(
     store: &LibraryStore,
     resource: &domain::resource::Resource,
+    bundle: &engine::canonical_bundle::CanonicalBundle,
+    declined: &[domain::trust::FileApproval],
 ) -> Result<(usize, bool), LibraryError> {
     if !harnesses::file_approvals::needs_approvals(resource) {
         return Ok((0, false));
     }
-    let Some((current, bundle)) = store.resource_with_files(resource.id.as_str())? else {
-        return Ok((0, false));
-    };
     let approved = store.file_approvals(resource.id.as_str())?;
-    let declined = store.file_declines(resource.id.as_str())?;
-    let decisions = harnesses::file_approvals::approvable_files(&current, &bundle);
+    let decisions = harnesses::file_approvals::approvable_files(resource, bundle);
     let mut awaiting = 0_usize;
     let mut unreadable = false;
     for decision in decisions {
@@ -89,24 +84,36 @@ fn approval_status(
     Ok((awaiting, unreadable))
 }
 
-/// The permission approvals of `resource` the person declined at its current digests, in path
-/// order.
-#[allow(clippy::suspicious_operation_groupings)] // `path` and `relative_path` name the same thing.
 fn declined_permissions(
-    store: &LibraryStore,
     resource: &domain::resource::Resource,
-) -> Result<Vec<domain::trust::FileApproval>, LibraryError> {
-    Ok(store
-        .file_declines(resource.id.as_str())?
+    declined: Vec<domain::trust::FileApproval>,
+) -> Vec<domain::trust::FileApproval> {
+    declined
         .into_iter()
         .filter(|decline| {
             decline.kind == domain::trust::ApprovalKind::Permissions
                 && resource
                     .files
                     .iter()
-                    .any(|file| file.relative_path == decline.path && file.digest == decline.digest)
+                    .any(|file| file.matches_approval(decline))
         })
-        .collect())
+        .collect()
+}
+
+struct LoadedResourceDetail {
+    resource: domain::resource::Resource,
+    head_revision_id: domain::identifiers::RevisionId,
+    head_origin: Option<domain::revision::RevisionOrigin>,
+    projects: Vec<domain::library::Project>,
+    installation_receipts: Vec<domain::installation::InstallationReceipt>,
+    withheld_by_project: bool,
+    excluded_target_ids: Vec<String>,
+    off: bool,
+    awaiting_approval: usize,
+    declined_permissions: Vec<domain::trust::FileApproval>,
+    permissions_unreadable: bool,
+    upstream_plugin: Option<engine::plugin_provision::UpstreamPlugin>,
+    recent_saved_copies: Vec<engine::read_models::SavedCopyNote>,
 }
 
 /// The Projects whose settings may decide plugins: only those the user trusts, since a cloned
@@ -149,8 +156,6 @@ pub(super) fn upstream_plugin(
 }
 
 impl SqliteLibraryBackend {
-    /// The Targets of `targets` a harness plugin provides `resource` to, or whose delivery waits
-    /// for the first plugin observation.
     pub(super) fn plugin_targets_of(
         &self,
         plugins: &engine::plugin_provision::PluginInventory,
@@ -271,7 +276,7 @@ impl LibraryBackend for SqliteLibraryBackend {
         #[cfg(feature = "test-hooks")]
         super::test_hooks::run_read_hook();
         let plugins = self.plugins.snapshot();
-        let (
+        let LoadedResourceDetail {
             resource,
             head_revision_id,
             head_origin,
@@ -285,10 +290,15 @@ impl LibraryBackend for SqliteLibraryBackend {
             permissions_unreadable,
             upstream_plugin,
             recent_saved_copies,
-        ) = self.with_projection_index_store(|store| {
-            let resource = store.resource(resource_id.as_str())?.ok_or_else(|| {
-                LibraryError::NotFound(format!("resource {} was not found", resource_id.as_str()))
-            })?;
+        } = self.with_projection_index_store(|store| {
+            let (resource, bundle) = store
+                .resource_with_files(resource_id.as_str())?
+                .ok_or_else(|| {
+                    LibraryError::NotFound(format!(
+                        "resource {} was not found",
+                        resource_id.as_str()
+                    ))
+                })?;
             let head_revision_id = store
                 .resource_head(resource_id)?
                 .ok_or_else(|| {
@@ -304,11 +314,13 @@ impl LibraryBackend for SqliteLibraryBackend {
             let withheld_by_project = !store.withholding_projects(&resource)?.is_empty();
             let excluded_target_ids = store.delivery_exclusions(resource_id.as_str())?;
             let off = store.is_off(resource_id.as_str())?;
-            let (awaiting_approval, permissions_unreadable) = approval_status(store, &resource)?;
-            let declined_permissions = declined_permissions(store, &resource)?;
+            let file_declines = store.file_declines(resource_id.as_str())?;
+            let (awaiting_approval, permissions_unreadable) =
+                approval_status(store, &resource, &bundle, &file_declines)?;
+            let declined_permissions = declined_permissions(&resource, file_declines);
             let upstream_plugin = upstream_plugin(store, &resource, &plugins)?;
             let recent_saved_copies = store.recent_saved_copies(resource_id, &head_revision_id)?;
-            Ok((
+            Ok(LoadedResourceDetail {
                 resource,
                 head_revision_id,
                 head_origin,
@@ -322,7 +334,7 @@ impl LibraryBackend for SqliteLibraryBackend {
                 permissions_unreadable,
                 upstream_plugin,
                 recent_saved_copies,
-            ))
+            })
         })?;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
@@ -1583,7 +1595,7 @@ impl LibraryBackend for SqliteLibraryBackend {
         let head_revision_id =
             self.check_resource_precondition(&resource, &request.precondition)?;
         let mut snapshot =
-            self.with_authoritative_index_store(LibraryStore::authoritative_snapshot)?;
+            self.with_projection_index_store(LibraryStore::authoritative_metadata_snapshot)?;
         self.apply_inventory(&mut snapshot);
         let owner = snapshot
             .targets
@@ -1788,8 +1800,6 @@ impl LibraryBackend for SqliteLibraryBackend {
 
 /// Whether some registered Harness may alias `owner`'s delivered `kind` through a symlink.
 impl SqliteLibraryBackend {
-    /// The Usage evidence for `request`: storage's per-Resource evidence and snapshots, plus
-    /// usage support, coverage and listing budgets from the harness adapters.
     pub(super) fn usage_evidence_set(
         &self,
         request: &UsageOverviewRequest,
@@ -1930,9 +1940,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    /// Records today's idle context per harness, computed by the overview's own rule
-    /// ([`context_snapshots`]), so a later overview can show the change over its window. The
-    /// day's row is replaced by each later scan that day.
     fn record_context_snapshots(&self, now_ms: i64) -> Result<(), SqliteLibraryBackendError> {
         let request = UsageOverviewRequest::new(ActivityWindow::Lifetime, now_ms);
         let evidence = self.usage_evidence_set(&request)?;
@@ -1941,9 +1948,6 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// What one harness reports for the Usage overview: storage's session counts with the support,
-/// listing budget, whether its sessions record the Skills they offered, and whether its loads
-/// carry their own times, from its spec.
 fn harness_usage_evidence(
     entry: &engine::usage::HarnessUsageCatalog,
     sessions: u64,
@@ -1982,7 +1986,6 @@ fn can_own_linked_delivery(owner: HarnessId, kind: domain::resource::ResourceKin
         .any(|alias| harnesses::spec::linked_delivery_eligible(owner, alias, kind))
 }
 
-/// Whether `alias` may link to some registered Harness's skill or instruction delivery.
 fn can_alias_linked_delivery(alias: HarnessId) -> bool {
     harnesses::inventory::supported_harnesses()
         .into_iter()

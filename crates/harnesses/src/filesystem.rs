@@ -40,8 +40,6 @@ use journal::{
     classify, invalid_journal, parse_journal, recover_layout, resolve_inspected_transaction,
 };
 
-/// Observed artifacts are read with the bundle limits, so anything Kitling delivers can be read
-/// back.
 const MAX_OBSERVED_ARTIFACT_FILES: usize = crate::bundle_entries::MAX_BUNDLE_FILES;
 const MAX_OBSERVED_ARTIFACT_FILE_BYTES: u64 = crate::bundle_entries::MAX_BUNDLE_FILE_BYTES;
 const MAX_OBSERVED_ARTIFACT_TOTAL_BYTES: u64 = crate::bundle_entries::MAX_BUNDLE_TOTAL_BYTES;
@@ -54,14 +52,12 @@ const MAX_INSPECTED_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_JOURNAL_BYTES: u64 = 64 * 1024;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 
-/// The physical representation of an observed target artifact.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ObservedArtifactRepresentation {
     Regular,
     Symlink,
 }
 
-/// A bounded, read-only observation of the files at one target artifact path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservedArtifact {
     pub representation: ObservedArtifactRepresentation,
@@ -69,7 +65,6 @@ pub struct ObservedArtifact {
     pub entries: Vec<TargetArtifactEntry>,
 }
 
-/// Whether two paths name the same location: equal as written, or equal once both resolve.
 #[must_use]
 pub fn paths_equivalent(left: &Path, right: &Path) -> bool {
     left == right
@@ -79,11 +74,6 @@ pub fn paths_equivalent(left: &Path, right: &Path) -> bool {
         }
 }
 
-/// Inspects without following links. The allowed root and every existing ancestor are validated.
-///
-/// # Errors
-///
-/// Returns an error for an invalid confinement root, an escaping path, or an I/O failure.
 pub fn inspect_artifact(root: &Path, artifact_root: &Path) -> Result<Vec<TargetArtifactEntry>> {
     validate_existing_ancestors(root, artifact_root)?;
     let mut entries = Vec::new();
@@ -103,11 +93,6 @@ pub fn inspect_artifact(root: &Path, artifact_root: &Path) -> Result<Vec<TargetA
 /// A final artifact-root symlink is allowed only when its resolved path matches the explicitly
 /// supplied native source location. This keeps shared resources readable while preserving the
 /// stricter install and removal rules enforced by [`validate_shape`] and [`ReviewedArtifact`].
-///
-/// # Errors
-///
-/// Returns an error for an unsafe ancestor, an untrusted symlink, nested links, special files, or
-/// an observed artifact that exceeds the bounded read limits.
 pub fn read_artifact(
     root: &Path,
     artifact_root: &Path,
@@ -202,12 +187,6 @@ pub struct ReviewedArtifact {
 }
 
 impl ReviewedArtifact {
-    /// Creates a reviewed artifact from an allowed root, artifact path, and exact file entries.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the root or artifact path is unsafe, an entry escapes the artifact,
-    /// entries are duplicated, or an entry is not a regular file.
     pub fn new(
         root: impl Into<PathBuf>,
         artifact_root: impl Into<PathBuf>,
@@ -258,7 +237,6 @@ impl ReviewedArtifact {
         &self.artifact_root
     }
 
-    /// Returns the reviewed entries, including their expected byte fingerprints.
     #[must_use]
     pub fn expected_entries(&self) -> &[TargetArtifactEntry] {
         &self.expected
@@ -292,11 +270,6 @@ fn first_unexpected_entry(
 /// rejects links and special files, verifies the complete target fingerprint before renaming,
 /// reinspects the quarantined tree, and restores the original artifact if verification or removal
 /// fails. An already-absent artifact is treated as a successful idempotent removal.
-///
-/// # Errors
-///
-/// Returns an error when confinement, fingerprints, target shape, or quarantine removal cannot be
-/// verified. The original artifact is restored when the quarantine remains intact.
 pub fn remove_reviewed_artifact(reviewed: &ReviewedArtifact) -> Result<()> {
     validate_confined_absolute(reviewed.root(), reviewed.artifact_root())?;
     if metadata_if_present(reviewed.artifact_root())?.is_none() {
@@ -352,11 +325,6 @@ pub struct QuarantineFlushError {
 ///
 /// The artifact is verified against its review and moved aside within its folder, unflushed. An
 /// already-absent artifact is quarantined as nothing, as its removal is idempotent.
-///
-/// # Errors
-///
-/// Returns an error when confinement, fingerprints, target shape, or the rename cannot be
-/// verified; the artifact is then where it was.
 pub fn quarantine_reviewed_artifact(reviewed: ReviewedArtifact) -> Result<QuarantinedArtifact> {
     validate_confined_absolute(reviewed.root(), reviewed.artifact_root())?;
     if metadata_if_present(reviewed.artifact_root())?.is_none() {
@@ -378,18 +346,12 @@ pub fn quarantine_reviewed_artifact(reviewed: ReviewedArtifact) -> Result<Quaran
 }
 
 impl QuarantinedArtifact {
-    /// An artifact already gone: nothing to flush, remove, or restore.
     pub const fn absent() -> Self {
         Self { moved: None }
     }
 
     /// Puts the artifact back under its own name while it is still as reviewed (its folder
     /// flushed again by the rename).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the quarantine changed, its name is taken, or the rename fails; the
-    /// quarantine then stays for recovery to review.
     pub fn restore(self) -> Result<()> {
         match &self.moved {
             Some((reviewed, quarantine)) if metadata_if_present(quarantine)?.is_some() => {
@@ -407,11 +369,6 @@ impl QuarantinedArtifact {
 
 /// Flushes each folder holding one of `artifacts` once, so every quarantine rename in it is
 /// durable before any quarantined artifact is removed. The artifacts come back in order.
-///
-/// # Errors
-///
-/// Returns the first flush that fails, with every artifact unflushed, so the caller can restore
-/// them rather than remove what may not be durably aside.
 pub fn flush_quarantines(
     artifacts: Vec<QuarantinedArtifact>,
 ) -> std::result::Result<Vec<FlushedQuarantine>, QuarantineFlushError> {
@@ -428,12 +385,6 @@ pub fn flush_quarantines(
 }
 
 impl FlushedQuarantine {
-    /// Verifies the quarantined artifact again, without removing it: it still holds exactly
-    /// what was reviewed. An artifact already gone has nothing to verify.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the quarantine no longer matches the review or cannot be read.
     pub fn check(&self) -> Result<()> {
         match &self.0.moved {
             Some((reviewed, quarantine)) => check_quarantined(
@@ -446,12 +397,6 @@ impl FlushedQuarantine {
         }
     }
 
-    /// Verifies the quarantined artifact again and removes it; when anything fails and it is
-    /// still as reviewed, it goes back under its own name.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the quarantine no longer matches the review or cannot be removed.
     pub fn remove(self) -> Result<()> {
         let Some((reviewed, quarantine)) = self.0.moved else {
             return Ok(());
@@ -471,10 +416,8 @@ impl From<FlushedQuarantine> for QuarantinedArtifact {
     }
 }
 
-/// [`put_back_quarantines`] could not prove every artifact back under its own name.
 #[derive(Debug)]
 pub struct PutBackError {
-    /// The first rename or flush that failed.
     pub error: HarnessError,
     /// For each artifact, in order, whether it is durably back (or was never moved).
     pub back: Vec<bool>,
@@ -519,18 +462,10 @@ pub struct RenamedBack {
     artifacts: Vec<QuarantinedArtifact>,
     /// For each artifact, whether its rename back succeeded (or it was never moved).
     renamed: Vec<bool>,
-    /// The first rename back that failed.
     error: Option<HarnessError>,
 }
 
 impl RenamedBack {
-    /// Flushes each folder an artifact was renamed back into, once.
-    ///
-    /// # Errors
-    ///
-    /// Returns which artifacts are durably back when a rename back failed (its own name was
-    /// taken, or its quarantine is gone) or a folder flush fails; the others stay in quarantine
-    /// for recovery.
     pub fn flush(self) -> std::result::Result<(), PutBackError> {
         let Self {
             artifacts,
@@ -599,10 +534,6 @@ fn put_back_unflushed(reviewed: &ReviewedArtifact, quarantine: &Path) -> Result<
 /// The alias itself is removed as a directory entry; the target is never opened or traversed.
 /// Quarantining the alias gives the target check a second observation and restores the alias if
 /// the link changed or cleanup failed.
-///
-/// # Errors
-///
-/// Rejects unconfined paths, changed link targets, non-link entries, and filesystem failures.
 pub fn remove_symlink_alias(root: &Path, alias: &Path, expected_target: &Path) -> Result<()> {
     validate_symlink_alias(root, alias, expected_target)?;
     if metadata_if_present(alias)?.is_none() {
@@ -642,12 +573,6 @@ pub fn remove_symlink_alias(root: &Path, alias: &Path, expected_target: &Path) -
     result
 }
 
-/// The name Replace moves the reviewed file at `alias` to before linking: fixed by the plan's
-/// id, which the ledger records, so recovery finds the file after an interrupted Replace.
-///
-/// # Errors
-///
-/// Rejects a plan id that is not a UUID and an alias without a parent or file name.
 pub(crate) fn replacement_quarantine(alias: &Path, plan_id: &str) -> Result<PathBuf> {
     let id =
         Uuid::parse_str(plan_id).map_err(|_| HarnessError::TargetShape(alias.to_path_buf()))?;
@@ -667,11 +592,6 @@ pub(crate) fn replacement_quarantine(alias: &Path, plan_id: &str) -> Result<Path
 /// back. The quarantined file is deleted once the link is in place, as a plain write discards
 /// its backup after commit. A process that dies in between leaves the file at `quarantine`,
 /// where recovery finishes the Replace ([`quarantine_holds`], [`discard_quarantine`]).
-///
-/// # Errors
-///
-/// Rejects unconfined paths, a changed file, an occupied destination or quarantine, and
-/// filesystem failures.
 pub(crate) fn replace_file_with_symlink_alias(
     root: &Path,
     alias: &Path,
@@ -701,10 +621,6 @@ pub(crate) fn replace_file_with_symlink_alias(
 }
 
 /// Whether `quarantine` is a regular file holding exactly the reviewed `expected_digest`.
-///
-/// # Errors
-///
-/// Rejects unconfined paths and filesystem failures.
 pub(crate) fn quarantine_holds(
     root: &Path,
     quarantine: &Path,
@@ -718,10 +634,6 @@ pub(crate) fn quarantine_holds(
 
 /// Deletes the file an interrupted Replace left at `quarantine`, only while it still holds
 /// exactly the reviewed bytes. Anything else stays where it is.
-///
-/// # Errors
-///
-/// Rejects unconfined paths and filesystem failures.
 pub(crate) fn discard_quarantine(
     root: &Path,
     quarantine: &Path,
@@ -739,10 +651,6 @@ pub(crate) fn discard_quarantine(
 /// Only while it holds exactly the reviewed bytes and nothing is at `alias`. The file is linked
 /// back under its name, which fails rather than overwrite anything that appears there, then the
 /// quarantine name is removed.
-///
-/// # Errors
-///
-/// Rejects unconfined paths and filesystem failures; the quarantined file then stays.
 pub(crate) fn restore_quarantine(
     root: &Path,
     alias: &Path,
@@ -762,10 +670,6 @@ pub(crate) fn restore_quarantine(
 }
 
 /// Validates one tracked symlink alias without changing the filesystem.
-///
-/// # Errors
-///
-/// Rejects unconfined paths, symlinked ancestors, unexpected link targets, and filesystem failures.
 pub fn validate_symlink_alias(root: &Path, alias: &Path, expected_target: &Path) -> Result<()> {
     validate_root(root)?;
     let parent = alias
@@ -795,7 +699,6 @@ pub enum JournalPhase {
     Committed,
 }
 
-/// Read-only classification of a transaction journal found beside a tracked artifact.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JournalObservation {
     None,
@@ -816,7 +719,6 @@ pub enum JournalRecoveryPlan {
     Review,
 }
 
-/// Bounded evidence for one native filesystem transaction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct JournalInspection {
     pub observation: JournalObservation,
@@ -829,11 +731,6 @@ pub struct JournalInspection {
 /// This is deliberately narrower than the generic apply path: only the plan
 /// [`inspect_transaction`] gives for the layout now on disk is accepted, and ambiguous or changed
 /// states are rejected without guessing. Repeated calls after successful cleanup are harmless.
-///
-/// # Errors
-///
-/// Returns an error when the journal is malformed, ambiguous, changed since inspection, unsafe,
-/// or cannot be finalized without losing external bytes.
 pub fn resolve_transaction(
     root: &Path,
     artifact: &Path,
@@ -851,10 +748,6 @@ pub fn resolve_transaction(
 
 /// Recovers one explicitly supplied journal from the layout on disk. A layout whose trees can't
 /// all be identified is left untouched.
-///
-/// # Errors
-///
-/// Returns an error if the journal is invalid, paths escape confinement, or recovery is ambiguous.
 pub fn recover_interrupted_apply(root: &Path, journal_path: &Path) -> Result<()> {
     validate_confined_absolute(root, journal_path)?;
     let relative = journal_path

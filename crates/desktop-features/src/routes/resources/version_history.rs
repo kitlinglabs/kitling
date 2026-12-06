@@ -9,7 +9,7 @@
 //! Use this version (`resource_version_restore.rs`), because the route owns the inspector edit a
 //! restore may have to discard first.
 //!
-//! Versions an agent tried and left unpublished (docs/mcp-agent-ux-plan.md, 5.7) sit collapsed
+//! Versions an agent tried and left unpublished sit collapsed
 //! under the published version they were tried against, one row per agent ("Claude tried 4
 //! versions · best: Better on evals"). Expanded, each attempt opens like an earlier version, and
 //! its Use this version publishes it: the same fast-forward as the agent's `publish`. A
@@ -44,15 +44,11 @@ use runtime::outcomes::{LibraryMutationError, LibraryMutationFailureKind};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// Versions the history lists, newest first.
 pub(crate) const VERSION_HISTORY_LIMIT: usize = 32;
-/// Eval runs read for the attempts' and agent changes' results, newest first.
 const ATTEMPT_RUNS_LIMIT: usize = 64;
 
 const VERSION_HISTORY_LOAD_ERROR: &str =
     "Couldn’t load the version history. Your Resource is unchanged. Try again.";
-/// The expanded version's comparison failed: its error's title and line. The button beside them
-/// carries Try again.
 pub(crate) const VERSION_DIFF_LOAD_FAILED: &str = "Couldn’t load the changes";
 pub(crate) const VERSION_DIFF_LOAD_FAILED_DESCRIPTION: &str = "Your Resource is unchanged.";
 pub(crate) const RESTORE_DRAFT_PENDING: &str = "Save or discard your unsaved changes first.";
@@ -127,8 +123,6 @@ pub(crate) fn revision_origin_label(
     }
 }
 
-/// When a version was made, relative to `now`: "4m ago", "3h ago", "yesterday", "Sep 12", or
-/// "Sep 12, 2025" for an earlier year.
 pub(crate) fn version_date_label(created_at: &str, now: DateTime<Local>) -> String {
     let Ok(created) = DateTime::parse_from_rfc3339(created_at) else {
         return display_settings_scan_timestamp(created_at);
@@ -136,7 +130,6 @@ pub(crate) fn version_date_label(created_at: &str, now: DateTime<Local>) -> Stri
     parsed_version_date_label(created, now)
 }
 
-/// [`version_date_label`] for a time already parsed.
 pub(crate) fn parsed_version_date_label(
     created: DateTime<chrono::FixedOffset>,
     now: DateTime<Local>,
@@ -159,8 +152,6 @@ pub(crate) fn parsed_version_date_label(
     }
 }
 
-/// The day a version was made, for naming it in another version's label: "today", "Nov 12", or
-/// "Sep 12, 2025" for an earlier year. A relative time ("2m ago") would read oddly there.
 pub(crate) fn version_day_label(created_at: &str, now: DateTime<Local>) -> String {
     let Ok(created) = DateTime::parse_from_rfc3339(created_at) else {
         return display_settings_scan_timestamp(created_at);
@@ -175,36 +166,24 @@ pub(crate) fn version_day_label(created_at: &str, now: DateTime<Local>) -> Strin
     }
 }
 
-/// One listed version, already labelled for display.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct VersionHistoryItem {
     pub(crate) revision_id: RevisionId,
-    /// Where the version came from, in plain words ("Edited in Kitling").
     pub(crate) label: String,
-    /// When the version was made ("4m ago").
     pub(crate) when: String,
-    /// Whether this version is the Resource head.
     pub(crate) is_current: bool,
-    /// The description AI harnesses read, which is not one of the Resource's files.
     pub(crate) description: String,
-    /// Whether Use this version can put this version back.
     pub(crate) use_state: VersionUse,
-    /// Set on a version an agent tried and left unpublished.
     pub(crate) attempt: Option<Attempt>,
 }
 
-/// A version an agent tried and left unpublished.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Attempt {
-    /// The published version it was tried against.
     pub(crate) parent: RevisionId,
-    /// Who tried it, in plain words ("Claude").
     pub(crate) agent: String,
-    /// How its newest eval run compared it with the published version, when one did.
     pub(crate) verdict: Option<ChangeVerdict>,
 }
 
-/// The verdict in words, as the history says it.
 pub(crate) const fn verdict_words(verdict: ChangeVerdict) -> &'static str {
     match verdict {
         ChangeVerdict::Better => "Better on evals",
@@ -215,8 +194,6 @@ pub(crate) const fn verdict_words(verdict: ChangeVerdict) -> &'static str {
     }
 }
 
-/// How good a verdict is, for picking the best attempt: better, a tradeoff, the same, too
-/// close to call, worse.
 const fn verdict_rank(verdict: ChangeVerdict) -> u8 {
     match verdict {
         ChangeVerdict::Better => 4,
@@ -227,28 +204,20 @@ const fn verdict_rank(verdict: ChangeVerdict) -> u8 {
     }
 }
 
-/// One agent's attempts on one published version, as one collapsible row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AttemptGroup {
-    /// The published version they were tried against, and who tried them.
     pub(crate) key: (RevisionId, String),
-    /// The row's words: "Claude tried 4 versions · best: Better on evals".
     pub(crate) summary: String,
-    /// The attempts' indexes among the history's items, newest first.
     pub(crate) items: std::ops::Range<usize>,
     pub(crate) open: bool,
 }
 
-/// One row the history draws: a version, or one agent's attempts on the version above.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum HistoryRow {
-    /// The history's item at this index.
     Version(usize),
     Attempts(AttemptGroup),
 }
 
-/// The attempt group's words: how many versions `agent` tried and the best verdict among them;
-/// the verdict is left out when none was evaluated.
 pub(crate) fn attempts_summary(agent: &str, verdicts: &[Option<ChangeVerdict>]) -> String {
     let mut letters = agent.chars();
     let agent = letters.next().map_or_else(String::new, |first| {
@@ -272,9 +241,6 @@ pub(crate) fn attempts_summary(agent: &str, verdicts: &[Option<ChangeVerdict>]) 
     }
 }
 
-/// The rows of `items` (as [`project_version_history`] orders them): each version, and under a
-/// published version one collapsible row per agent's attempts, followed by those attempts when
-/// `open` names the group.
 pub(crate) fn history_rows(
     items: &[VersionHistoryItem],
     open: &[(RevisionId, String)],
@@ -314,9 +280,6 @@ pub(crate) fn history_rows(
     rows
 }
 
-/// The eval result history shows beside each version that has one, from `runs` (newest
-/// first): an attempt's newest comparison with another version, and a published agent change's
-/// newest comparison with the version before it.
 pub(crate) fn version_comparisons(
     runs: &[EvalRunRecord],
     revisions: &[ResourceRevision],
@@ -341,9 +304,6 @@ pub(crate) fn version_comparisons(
         .collect()
 }
 
-/// A published agent change's label (`label`, "Changed by Claude") with the eval result that
-/// compared it with the version before it: the verdict, and the scores before and after when
-/// both were graded.
 pub(crate) fn agent_change_label(label: String, comparison: Option<&RunComparison>) -> String {
     match comparison {
         Some(RunComparison {
@@ -356,7 +316,6 @@ pub(crate) fn agent_change_label(label: String, comparison: Option<&RunCompariso
     }
 }
 
-/// Whether an earlier version can be used in place of the current one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum VersionUse {
     Available,
@@ -370,16 +329,11 @@ pub(crate) enum VersionUse {
     TriedOnEarlier,
 }
 
-/// Shown in place of Use this version for a version in another format.
 pub(crate) const OTHER_FORMAT: &str =
     "This version is in another format, so it can't be used in place of the current one.";
-/// Shown in place of Use this version for an attempt tried on an earlier version.
 pub(crate) const TRIED_ON_EARLIER: &str =
     "This was tried on an earlier version, so it can't be used now.";
 
-/// Whether a version of a `kind` Resource whose entrypoint is `entrypoint` can be used while the
-/// current version's is `current_entrypoint`. A skill's folder is its format, so any skill
-/// version can.
 pub(crate) fn version_use(
     kind: ResourceKind,
     current_entrypoint: &str,
@@ -392,8 +346,6 @@ pub(crate) fn version_use(
     }
 }
 
-/// The accessible name of one version row: its label (scores read "86 to 93", not the
-/// arrow's name), date, and whether it is current.
 pub(crate) fn version_accessible_name(item: &VersionHistoryItem) -> String {
     let label = item.label.replace(" → ", " to ");
     if item.attempt.is_some() && item.when.is_empty() {
@@ -490,8 +442,6 @@ pub(crate) fn project_version_history(
     items
 }
 
-/// Appends the unpublished attempts tried against `parent`, grouped by agent and newest first
-/// within each agent.
 fn project_attempts_for(
     items: &mut Vec<VersionHistoryItem>,
     revisions: &[ResourceRevision],
@@ -553,8 +503,6 @@ fn project_attempts_for(
         }
     }));
 }
-/// The day of `revision_id` among `revisions`, and whether it was added from outside Kitling,
-/// for the label of a version restored from it.
 fn restored_source(
     revisions: &[ResourceRevision],
     revision_id: &RevisionId,
@@ -583,30 +531,17 @@ pub(crate) enum VersionListState {
     Error(SharedString),
 }
 
-/// The open version's heading: what it changed from the version before it.
 pub(crate) const CHANGED_FROM_BEFORE: &str = "Changed from the version before";
-/// The open first version's heading: there is no version before it.
 pub(crate) const FIRST_VERSION_FILES: &str = "Its files";
-/// The waiting update's heading: what it would change in the current version.
 pub(crate) const CHANGED_FROM_CURRENT: &str = "What the update changes";
-/// The waiting update's row, above the current version.
 pub(crate) const WAITING_UPDATE_ROW: &str = "Update waiting · not used yet";
-/// Shown when the open version's files match the version before.
 pub(crate) const NO_CHANGES: &str = "Nothing changed in its files.";
-/// Shown when no update waits any more (it applied, or the source moved on).
 pub(crate) const NO_WAITING_UPDATE: &str = "No update is waiting.";
-/// Said of a file that brings code that runs.
 pub(crate) const RUNS_CODE: &str = "runs code";
-/// Said of a file whose permissions are declined on this Mac; Allow beside it allows them.
 pub(crate) const NOT_ALLOWED_YET: &str = "not allowed yet";
-/// Changed lines the open version shows before Show all.
 pub(crate) const PREVIEW_DIFF_LINES: usize = 200;
-/// The description is version metadata, not a file; its changes read under this name.
 pub(crate) const DESCRIPTION_PATH: &str = "Description";
 
-/// What a version did to one file, in words: "+3 −1" for changed lines, "new" or "removed" for
-/// a whole file, "changed" for a binary file, and whether it now runs as a program. A new
-/// script says "runs code"; a file whose permissions wait says "not allowed yet".
 pub(crate) fn file_change_summary(file: &FileChanges, not_allowed: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
     match (file.presence, &file.content) {
@@ -630,7 +565,6 @@ pub(crate) fn file_change_summary(file: &FileChanges, not_allowed: bool) -> Stri
     parts.join(" · ")
 }
 
-/// The line a binary file shows in place of its text: "image.png changed".
 pub(crate) fn binary_file_line(path: &str, presence: FilePresence) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     match presence {
@@ -640,7 +574,6 @@ pub(crate) fn binary_file_line(path: &str, presence: FilePresence) -> String {
     }
 }
 
-/// The line a file whose bytes are the same shows: only whether it runs as a program changed.
 pub(crate) const fn same_text_line(change: ExecutableChange) -> &'static str {
     match change {
         ExecutableChange::NoLonger => "Its text is the same; it no longer runs as a program.",
@@ -664,22 +597,16 @@ pub(crate) fn diff_line_text(line: &ChangedLine) -> String {
     }
 }
 
-/// The comparison of the expanded version.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum VersionDiffState {
-    /// Nothing is expanded.
     #[default]
     Idle,
     Loading,
-    /// The comparison is shown from the history's `diff_listing`.
     Loaded,
-    /// The waiting update's row is open, and no update waits any more.
     NothingWaiting,
-    /// The comparison could not be read; its cause was logged.
     Error,
 }
 
-/// Progress of Use this version.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum RestoreState {
     #[default]
@@ -687,12 +614,10 @@ pub(crate) enum RestoreState {
     Pending,
     Failed {
         message: SharedString,
-        /// The head moved; reloading the history is the way forward.
         stale: bool,
     },
 }
 
-/// Customer copy for a restore the Library refused, and whether the head moved.
 pub(crate) fn restore_error_message(error: &LibraryMutationError) -> (&'static str, bool) {
     tracing::warn!(error = %error, "could not restore a Resource revision");
     match error.restore_error() {
@@ -713,7 +638,6 @@ pub(crate) fn restore_error_message(error: &LibraryMutationError) -> (&'static s
     }
 }
 
-/// One load of the version list, admitted for one opening of the history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct VersionListRequest {
     resource_id: ResourceId,
@@ -721,17 +645,12 @@ pub(crate) struct VersionListRequest {
     generation: u64,
 }
 
-/// What the open comparison shows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DiffSubject {
-    /// A listed version, compared with the version before it.
     Version(RevisionId),
-    /// The update waiting for the Resource, compared with the current version `head`.
     WaitingUpdate { head: RevisionId },
 }
 
-/// One comparison of the open version or the waiting update, admitted for one opening of the
-/// history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct VersionDiffRequest {
     resource_id: ResourceId,
@@ -740,20 +659,16 @@ pub(crate) struct VersionDiffRequest {
     generation: u64,
 }
 
-/// One Use this version, admitted for one opening of the history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct VersionRestoreRequest {
     pub(crate) resource_id: ResourceId,
     pub(crate) revision_id: RevisionId,
     pub(crate) expected_head_revision_id: RevisionId,
-    /// Who tried the version, when it is an unpublished attempt: using it publishes it.
     pub(crate) attempt_by: Option<String>,
     session: u64,
 }
 
 impl VersionRestoreRequest {
-    /// An earlier version is restored as a new head; an attempt is published, the same
-    /// fast-forward as the agent's `publish`, which fails when the published version moved.
     pub(crate) fn mutation(&self) -> LibraryMutation {
         if self.attempt_by.is_some() {
             return LibraryMutation::PublishAttempt {
@@ -772,74 +687,57 @@ impl VersionRestoreRequest {
     }
 }
 
-/// What the history asks of the Resources route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum VersionHistoryEvent {
-    /// Use this version on the expanded version.
     UseVersion,
-    /// Allow beside a file whose permissions are not allowed yet: allow the Resource's declined
-    /// permissions, as the details' Allow does.
     AllowPermissions,
 }
 
-/// Which row takes keyboard focus once the list renders.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum FocusRow {
-    /// The expanded row, when the history opens with the history region focused.
     Expanded,
-    /// The row of a version that was just used: its Use this version button is gone.
     Version(RevisionId),
 }
 
-/// Window-local version history of the selected Resource, shown in place of the details.
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "independent view states: the waiting row shown and open, Show all, collapse on load"
-)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum WaitingRow {
+    #[default]
+    Hidden,
+    Collapsed,
+    Expanded,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+enum InitialExpand {
+    #[default]
+    Default,
+    Version(RevisionId),
+    Collapse,
+}
+
 pub(crate) struct VersionHistory {
     library: Entity<LibrarySessionController>,
-    /// The history's region; focused on opening, so no text input keeps focus.
     pub(super) focus_handle: FocusHandle,
-    /// The Resource whose history is open; `None` while the details show.
     resource_id: Option<ResourceId>,
-    /// The open Resource's native sources, so adopted versions can name their Harness.
     sources: Vec<NativeSourceRef>,
-    /// Bumped on every open and close, so work started for an earlier opening is ignored.
     session: u64,
-    /// The version to expand once the list loads; the current version otherwise.
-    requested: Option<RevisionId>,
-    /// The update waiting for the Resource has a row above the current version (opened from
-    /// See changes on it).
-    waiting: bool,
-    /// The waiting update's row is the expanded one.
-    waiting_open: bool,
-    /// The paths whose permissions are declined at the current version: the current version's
-    /// changes say "not allowed yet" beside them, with Allow.
+    initial_expand: InitialExpand,
+    waiting_row: WaitingRow,
     not_allowed: Vec<String>,
-    /// The next list load expands nothing: a version was just used.
-    collapse_on_load: bool,
     list: VersionListState,
     list_generation: u64,
     list_task: Option<Task<()>>,
-    /// The expanded version.
     selected: Option<RevisionId>,
-    /// Show all is on for the expanded version.
     show_all_changes: bool,
     diff: VersionDiffState,
     pub(super) diff_listing: Option<DiffListing>,
     diff_generation: u64,
     diff_task: Option<Task<()>>,
-    /// The quiet retries of a comparison the Library answered busy.
     diff_busy: BusyRetry,
     restore: RestoreState,
-    /// The row keyboard focus moves to once the list renders.
     pub(super) focus_row: Option<FocusRow>,
-    /// Why Use this version cannot act, said beside it: the instruction editor holds unsaved
-    /// edits. The Library's history asks to discard them instead, so it never sets this.
     use_blocked: Option<SharedString>,
-    /// The attempt groups the person expanded, by published version and agent.
     open_attempts: Vec<(RevisionId, String)>,
-    /// [`Self::rows`], kept with the list and `open_attempts`.
     rows: Rc<[HistoryRow]>,
 }
 
@@ -853,11 +751,9 @@ impl VersionHistory {
             resource_id: None,
             sources: Vec::new(),
             session: 0,
-            requested: None,
-            waiting: false,
-            waiting_open: false,
+            initial_expand: InitialExpand::Default,
+            waiting_row: WaitingRow::Hidden,
             not_allowed: Vec::new(),
-            collapse_on_load: false,
             list: VersionListState::Idle,
             list_generation: 0,
             list_task: None,
@@ -907,7 +803,6 @@ impl VersionHistory {
         }
     }
 
-    /// The loaded versions, shared: a render holds them while it mutates the history.
     pub(crate) fn shared_items(&self) -> Rc<[VersionHistoryItem]> {
         match &self.list {
             VersionListState::Loaded(items) => Rc::clone(items),
@@ -915,12 +810,10 @@ impl VersionHistory {
         }
     }
 
-    /// Whether Show all changes is on for the expanded version.
     pub(crate) const fn shows_all_changes(&self) -> bool {
         self.show_all_changes
     }
 
-    /// The expanded version's row index.
     pub(crate) fn selected_index(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
         self.items()
@@ -942,8 +835,6 @@ impl VersionHistory {
         self.rows = history_rows(self.items(), &self.open_attempts).into();
     }
 
-    /// Opens or shuts one agent's attempts on a published version. Shutting the group that
-    /// holds the expanded attempt collapses it too.
     pub(crate) fn toggle_attempts(&mut self, key: (RevisionId, String), cx: &mut Context<Self>) {
         if self.restore_pending() {
             return;
@@ -964,8 +855,6 @@ impl VersionHistory {
         cx.notify();
     }
 
-    /// Shows `resource_id`'s history with `select` expanded once it loads (the current version
-    /// when `None`), and takes keyboard focus. `sources` are the Resource's native sources.
     pub(crate) fn open(
         &mut self,
         resource_id: ResourceId,
@@ -981,8 +870,6 @@ impl VersionHistory {
         cx.notify();
     }
 
-    /// See changes on a waiting update: shows `resource_id`'s history with the update that
-    /// waits for it in a row above the current version, expanded to what it would change.
     pub(crate) fn open_waiting_update(
         &mut self,
         resource_id: ResourceId,
@@ -991,15 +878,13 @@ impl VersionHistory {
         cx: &mut Context<Self>,
     ) {
         self.begin_open(resource_id, None);
-        self.waiting = true;
+        self.waiting_row = WaitingRow::Collapsed;
         self.sources = sources;
         self.focus_handle.focus(window, cx);
         self.request_list(cx);
         cx.notify();
     }
 
-    /// Loads `resource_id`'s versions without taking focus, so a host can tell whether it has
-    /// earlier ones before showing the history.
     pub(crate) fn preload(
         &mut self,
         resource_id: ResourceId,
@@ -1012,17 +897,14 @@ impl VersionHistory {
         cx.notify();
     }
 
-    /// Whether the loaded history holds a version besides the current one.
     pub(crate) fn has_earlier_versions(&self) -> bool {
         self.items().iter().any(|item| !item.is_current)
     }
 
-    /// Moves keyboard focus into the history's region.
     pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
         self.focus_handle.focus(window, cx);
     }
 
-    /// The open Resource's native sources.
     pub(crate) fn sources(&self) -> &[NativeSourceRef] {
         &self.sources
     }
@@ -1041,11 +923,10 @@ impl VersionHistory {
     pub(crate) fn begin_open(&mut self, resource_id: ResourceId, select: Option<RevisionId>) {
         self.reset();
         self.resource_id = Some(resource_id);
-        self.requested = select;
+        self.initial_expand = select.map_or(InitialExpand::Default, InitialExpand::Version);
         self.focus_row = Some(FocusRow::Expanded);
     }
 
-    /// Returns to the details; work in flight for this opening is dropped.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         if self.resource_id.take().is_some() {
             self.reset();
@@ -1055,9 +936,8 @@ impl VersionHistory {
 
     fn reset(&mut self) {
         self.session = self.session.wrapping_add(1);
-        self.requested = None;
-        self.waiting = false;
-        self.collapse_on_load = false;
+        self.initial_expand = InitialExpand::Default;
+        self.waiting_row = WaitingRow::Hidden;
         self.list = VersionListState::Idle;
         self.list_task = None;
         self.clear_selection();
@@ -1069,7 +949,9 @@ impl VersionHistory {
 
     fn clear_selection(&mut self) {
         self.selected = None;
-        self.waiting_open = false;
+        if self.waiting_row == WaitingRow::Expanded {
+            self.waiting_row = WaitingRow::Collapsed;
+        }
         self.show_all_changes = false;
         self.diff = VersionDiffState::Idle;
         self.diff_listing = None;
@@ -1078,20 +960,16 @@ impl VersionHistory {
         self.diff_busy.reset();
     }
 
-    /// The paths whose permissions are declined at the current version, so its changes say
-    /// "not allowed yet" beside them. Kept across openings; the host sets it before each.
     pub(crate) fn set_not_allowed(&mut self, paths: Vec<String>) {
         self.not_allowed = paths;
     }
 
-    /// Whether the waiting update has a row (the history was opened from See changes on it).
     pub(crate) const fn shows_waiting_update(&self) -> bool {
-        self.waiting
+        !matches!(self.waiting_row, WaitingRow::Hidden)
     }
 
-    /// Whether the waiting update's row is the expanded one.
     pub(crate) const fn waiting_update_open(&self) -> bool {
-        self.waiting_open
+        matches!(self.waiting_row, WaitingRow::Expanded)
     }
 
     pub(crate) fn begin_list_request(&mut self) -> Option<VersionListRequest> {
@@ -1125,7 +1003,7 @@ impl VersionHistory {
         if !self.restore_pending() {
             self.restore = RestoreState::Idle;
         }
-        let requested = self.requested.take();
+        let initial_expand = std::mem::take(&mut self.initial_expand);
         // Groups whose published version or attempts are gone stay out of the way.
         let listed: Vec<(RevisionId, String)> = self
             .items()
@@ -1135,9 +1013,11 @@ impl VersionHistory {
             .collect();
         self.open_attempts.retain(|open| listed.contains(open));
         self.refresh_rows();
-        if std::mem::take(&mut self.collapse_on_load) {
-            return None;
-        }
+        let requested = match initial_expand {
+            InitialExpand::Collapse => return None,
+            InitialExpand::Version(requested) => Some(requested),
+            InitialExpand::Default => None,
+        };
         let requested = requested.and_then(|requested| {
             self.items()
                 .iter()
@@ -1156,7 +1036,7 @@ impl VersionHistory {
             return Some(revision_id);
         }
         // The waiting update's row expands instead (`request_list`).
-        if self.waiting {
+        if self.shows_waiting_update() {
             return None;
         }
         // Attempts wait in their shut group; the newest non-current version (saved copy or
@@ -1167,7 +1047,6 @@ impl VersionHistory {
             .map(|item| item.revision_id.clone())
     }
 
-    /// Loads the version list, then selects the version [`Self::complete_list_request`] picks.
     pub(crate) fn request_list(&mut self, cx: &mut Context<Self>) {
         let Some(request) = self.begin_list_request() else {
             return;
@@ -1215,7 +1094,7 @@ impl VersionHistory {
             let _ = history.update(cx, |history, cx| {
                 if let Some(selected) = history.complete_list_request(&completion, list) {
                     history.select_version(selected, cx);
-                } else if history.waiting {
+                } else if history.shows_waiting_update() {
                     history.select_waiting_update(cx);
                 }
                 cx.notify();
@@ -1223,16 +1102,12 @@ impl VersionHistory {
         }));
     }
 
-    /// Loads the list again if it could not load, as when a restore answers while the Library is
-    /// re-opening. A loaded list stays, so the selection does.
     pub(crate) fn retry_failed_list(&mut self, cx: &mut Context<Self>) {
         if matches!(self.list, VersionListState::Error(_)) {
             self.request_list(cx);
         }
     }
 
-    /// Expands one listed version. Returns the comparison to load: what it changed from the
-    /// version before it. `None` when the version is not listed or a restore is running.
     pub(crate) fn begin_selection(
         &mut self,
         revision_id: RevisionId,
@@ -1248,17 +1123,14 @@ impl VersionHistory {
         self.begin_diff(DiffSubject::Version(revision_id))
     }
 
-    /// Expands the waiting update's row. Returns the comparison to load: what the update would
-    /// change in the current version. `None` without a waiting row, a listed current version,
-    /// or while a restore is running.
     pub(crate) fn begin_waiting_selection(&mut self) -> Option<VersionDiffRequest> {
-        if self.restore_pending() || !self.waiting {
+        if self.restore_pending() || !self.shows_waiting_update() {
             return None;
         }
         let head = self.items().iter().find(|item| item.is_current)?;
         let head = head.revision_id.clone();
         self.clear_selection();
-        self.waiting_open = true;
+        self.waiting_row = WaitingRow::Expanded;
         self.begin_diff(DiffSubject::WaitingUpdate { head })
     }
 
@@ -1272,14 +1144,10 @@ impl VersionHistory {
         })
     }
 
-    /// Whether `request` is the comparison the expanded version waits for.
     fn is_current_diff(&self, request: &VersionDiffRequest) -> bool {
         (request.session, request.generation) == (self.session, self.diff_generation)
     }
 
-    /// Shows the answer to the comparison `request`, unless a newer one replaced it: its rows,
-    /// `Ok(None)` when no update waits any more, or `Err` for the comparison's error. Returns
-    /// whether it was shown.
     pub(crate) fn complete_diff_request(
         &mut self,
         request: &VersionDiffRequest,
@@ -1297,8 +1165,6 @@ impl VersionHistory {
         true
     }
 
-    /// Expands `revision_id`, or collapses it when it is the expanded one: Enter, Space, or a
-    /// click on its row.
     pub(crate) fn toggle_version(&mut self, revision_id: RevisionId, cx: &mut Context<Self>) {
         if self.restore_pending() {
             return;
@@ -1311,12 +1177,11 @@ impl VersionHistory {
         }
     }
 
-    /// Expands the waiting update's row, or collapses it when it is the expanded one.
     pub(crate) fn toggle_waiting_update(&mut self, cx: &mut Context<Self>) {
         if self.restore_pending() {
             return;
         }
-        if self.waiting_open {
+        if self.waiting_update_open() {
             self.clear_selection();
             cx.notify();
         } else {
@@ -1324,15 +1189,13 @@ impl VersionHistory {
         }
     }
 
-    /// Show all, or Show fewer, on the expanded version.
     pub(crate) fn toggle_all_changes(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_some() || self.waiting_open {
+        if self.selected.is_some() || self.waiting_update_open() {
             self.show_all_changes = !self.show_all_changes;
             cx.notify();
         }
     }
 
-    /// Expands a version and loads its comparison.
     pub(crate) fn select_version(&mut self, revision_id: RevisionId, cx: &mut Context<Self>) {
         cx.notify();
         let Some(request) = self.begin_selection(revision_id) else {
@@ -1341,7 +1204,6 @@ impl VersionHistory {
         self.load_diff(request, cx);
     }
 
-    /// Expands the waiting update's row and loads what it would change.
     pub(crate) fn select_waiting_update(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let Some(request) = self.begin_waiting_selection() else {
@@ -1350,18 +1212,14 @@ impl VersionHistory {
         self.load_diff(request, cx);
     }
 
-    /// Expands again whatever the failed comparison was for: Try again.
     pub(crate) fn retry_diff(&mut self, cx: &mut Context<Self>) {
-        if self.waiting_open {
+        if self.waiting_update_open() {
             self.select_waiting_update(cx);
         } else if let Some(selected) = self.selected.clone() {
             self.select_version(selected, cx);
         }
     }
 
-    /// Reads the comparison `request` asks for and shows it. A busy Library is asked again
-    /// quietly after each pause of the backoff; past the last, or on any other failure, the
-    /// comparison shows its error and the cause is logged.
     fn load_diff(&mut self, request: VersionDiffRequest, cx: &mut Context<Self>) {
         let read: Option<Task<Result<Option<RevisionChanges>, SupervisorRequestError>>> =
             match &request.subject {
@@ -1419,9 +1277,6 @@ impl VersionHistory {
         }));
     }
 
-    /// The comparison `request` could not be read: a busy Library is asked again after the next
-    /// pause, staying in its loading state; anything else, or busy past the last pause, is the
-    /// comparison's error.
     fn fail_diff(
         &mut self,
         request: &VersionDiffRequest,
@@ -1447,7 +1302,6 @@ impl VersionHistory {
         cx.notify();
     }
 
-    /// Admits Use this version for the expanded version against the listed head.
     pub(crate) fn begin_restore(&mut self) -> Result<VersionRestoreRequest, &'static str> {
         if self.restore_pending() {
             return Err(RESTORE_FAILED);
@@ -1500,20 +1354,16 @@ impl VersionHistory {
         true
     }
 
-    /// The restore committed: the next list expands nothing, and keyboard focus goes to the row
-    /// of the version that was used, since its Use this version button is gone. Returns whether
-    /// the restore belongs to this opening.
     pub(crate) fn restore_committed(&mut self, request: &VersionRestoreRequest) -> bool {
         if !self.accepts_restore_completion(request) {
             return false;
         }
         self.restore = RestoreState::Idle;
-        self.collapse_on_load = true;
+        self.initial_expand = InitialExpand::Collapse;
         self.focus_row = Some(FocusRow::Version(request.revision_id.clone()));
         true
     }
 
-    /// The restore committed: the list reloads, and its new head is the current version.
     pub(crate) fn finish_restore(
         &mut self,
         request: &VersionRestoreRequest,

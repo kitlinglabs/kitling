@@ -23,14 +23,10 @@ use gpui::{
 };
 use std::time::Duration;
 
-/// How long the test clock advances after each act, as a person pausing before looking: long
-/// enough for input debounces (tens of milliseconds) to fire, shorter than tooltip delays.
 pub const QUIET_PERIOD: Duration = Duration::from_millis(100);
 
-/// The most run-and-draw rounds a frame gets to settle.
 pub const MAX_SETTLE_ROUNDS: usize = 50;
 
-/// The scenario's window could not be entered: it was closed, or its root was released.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("the window is gone: {0}")]
 pub struct WindowGone(String);
@@ -43,29 +39,19 @@ impl WindowGone {
     }
 }
 
-/// One scenario window and the clock and executor behind it.
 pub trait Driver {
-    /// Runs `update` inside the window.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WindowGone`] when the window cannot be entered.
     fn update_window<T>(
         &mut self,
         update: impl FnOnce(&mut Window, &mut App) -> T,
     ) -> Result<T, WindowGone>;
 
-    /// Runs every ready foreground and background task.
     fn run_until_parked(&mut self);
 
-    /// Advances the test clock, firing timers that come due.
     fn advance_clock(&mut self, by: Duration);
 
-    /// The executor whose queue decides whether a frame is settled.
     fn executor(&self) -> BackgroundExecutor;
 }
 
-/// The semantic executor's window (`cargo test`, no GPU).
 impl Driver for VisualTestContext {
     fn update_window<T>(
         &mut self,
@@ -90,14 +76,12 @@ impl Driver for VisualTestContext {
     }
 }
 
-/// One window of the runner's app on the real platform.
 pub struct PlatformWindow<'cx> {
     cx: &'cx mut VisualTestAppContext,
     window: AnyWindowHandle,
 }
 
 impl<'cx> PlatformWindow<'cx> {
-    /// Drives `window` of `cx`.
     pub const fn new(cx: &'cx mut VisualTestAppContext, window: AnyWindowHandle) -> Self {
         Self { cx, window }
     }
@@ -126,8 +110,6 @@ impl Driver for PlatformWindow<'_> {
     }
 }
 
-/// Foreground and background tasks ready to run on a test dispatcher (timers excluded): zero
-/// means a frame drawn now is settled.
 #[must_use]
 pub fn queued_tasks(executor: &BackgroundExecutor) -> usize {
     executor.dispatcher().as_test().map_or(0, |dispatcher| {
@@ -136,12 +118,6 @@ pub fn queued_tasks(executor: &BackgroundExecutor) -> usize {
     })
 }
 
-/// Runs ready tasks and draws until a draw leaves nothing queued, up to [`MAX_SETTLE_ROUNDS`]
-/// times. Returns how many tasks were still queued after the last draw: zero when settled.
-///
-/// # Errors
-///
-/// Returns [`WindowGone`] when the window cannot be drawn.
 pub fn settle(driver: &mut impl Driver) -> Result<usize, WindowGone> {
     settle_watching(driver, &mut NeverWatch::new(&[]), Moment::BeforeActs)
 }
@@ -179,9 +155,6 @@ fn settle_watching(
     Ok(queued)
 }
 
-/// Lets `duration` of test time pass for wait act `index`, [`QUIET_PERIOD`] at a time, settling
-/// after each step so a timer that a fired timer starts (the next retry's backoff) counts from
-/// when it was started, as it would for a person waiting.
 fn wait(
     driver: &mut impl Driver,
     watch: &mut NeverWatch<'_>,
@@ -198,7 +171,6 @@ fn wait(
     Ok(())
 }
 
-/// Shows `watch` the window's last drawn frame.
 fn observe(
     driver: &mut impl Driver,
     watch: &mut NeverWatch<'_>,
@@ -210,16 +182,11 @@ fn observe(
     Ok(())
 }
 
-/// What a scenario's settled frame showed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Checked {
-    /// Every failed act, expectation, rule, and settle.
     pub failures: Vec<Failure>,
-    /// Whether the last settle left nothing queued.
     pub settled: bool,
-    /// The settled frame's accessibility nodes.
     pub nodes: Vec<FrameNode>,
-    /// The window's scale factor (physical pixels per logical pixel).
     pub scale_factor: f32,
 }
 
@@ -235,10 +202,6 @@ pub struct Checked {
 /// The frame rules are [`rule_failures`], [`naming_failures`] and [`contradiction_failures`],
 /// all over the snapshot. Accessibility is not forced on, so cached views render as they do
 /// without a screen reader attached.
-///
-/// # Errors
-///
-/// Returns [`WindowGone`] when the window cannot be entered.
 pub fn check(
     driver: &mut impl Driver,
     acts: &[Act],
@@ -308,8 +271,6 @@ mod tests {
     use gpui::{Context, IntoElement, Render, TestAppContext, div, prelude::*};
     use gpui_base::TestSupportExt as _;
 
-    /// A "Load" button whose click shows an "Error" alert and spawns the task that removes it,
-    /// so the alert is drawn once (as the click's effects flush) and gone after the next task.
     struct Flash {
         shown: bool,
     }
@@ -384,8 +345,6 @@ mod tests {
         assert_eq!(checked.failures, []);
     }
 
-    /// A view that shows "Done" once two timers in a row have fired (250 ms, then 500 ms
-    /// started when the first fires), as a read retried after two busy answers.
     struct Retrying {
         done: bool,
         _retries: gpui::Task<()>,
@@ -432,8 +391,6 @@ mod tests {
         assert_eq!(waited.failures, []);
     }
 
-    /// A node drawn for one settle round and gone by the last frame passes `Absent` but fails
-    /// `Never`, which names the act and round it was seen in.
     #[gpui::test]
     fn never_catches_a_node_shown_for_a_single_frame(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| Flash { shown: false });

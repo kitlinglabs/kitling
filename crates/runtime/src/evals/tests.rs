@@ -36,9 +36,7 @@ struct Fixture {
     folder: TempDir,
     runtime: Arc<LibraryRuntime>,
     resource_id: ResourceId,
-    /// The first version, without tests.
     first: RevisionId,
-    /// The head: the first version plus its tests.
     head: RevisionId,
 }
 
@@ -50,7 +48,6 @@ fn generation(runtime: &LibraryRuntime) -> TestResult<engine::ids::Generation> {
     Ok(runtime.coordinator().current_generation()?)
 }
 
-/// A Library with one skill in two versions: without tests, then with one test.
 fn library() -> TestResult<Fixture> {
     let folder = TempDir::new()?;
     let root = folder.path().join("library");
@@ -135,7 +132,6 @@ fn library() -> TestResult<Fixture> {
     })
 }
 
-/// A fake `claude` that runs `body`.
 fn fake_claude(folder: &Path, body: &str) -> TestResult<HarnessSetup> {
     let script = folder.join("fake-claude");
     fs::write(&script, format!("#!/bin/sh\n{body}\n"))?;
@@ -161,8 +157,6 @@ fn printing(lines: &[&str]) -> String {
         .join("\n")
 }
 
-/// A named pipe: opening it blocks until the other end opens, so a fake harness that writes to
-/// it waits until the test reads, without any timer.
 fn pipe(folder: &Path) -> TestResult<std::path::PathBuf> {
     let path = folder.join("started");
     let made = std::process::Command::new("mkfifo").arg(&path).status()?;
@@ -193,8 +187,6 @@ fn start_on(fixture: &Fixture, head: &RevisionId, baseline: Option<RevisionId>) 
     }
 }
 
-/// Saves `content` as the skill's SKILL.md, its tests kept: a version that delivers other
-/// files. Returns the new head.
 fn edit_skill(fixture: &Fixture, content: &str) -> TestResult<RevisionId> {
     let CommandResult::Resource { detail } = execute(
         &fixture.runtime,
@@ -242,7 +234,6 @@ fn model(value: &str) -> EvalModel {
     EvalModel::new(value).unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// Evals set up in Claude Code on sonnet, drafted and judged on opus.
 fn eval_setup() -> EvalSetup {
     EvalSetup::new(
         BTreeMap::from([(HarnessId::ClaudeCode, model("sonnet"))]),
@@ -312,7 +303,6 @@ fn models_come_from_the_eval_then_the_setup_and_the_judge_from_the_setup() -> Te
     Ok(())
 }
 
-/// Drafting asks Claude Code on the model it is given: Set up evals' drafting model.
 #[test]
 fn drafting_runs_on_the_given_model() -> TestResult {
     let folder = TempDir::new()?;
@@ -368,7 +358,6 @@ fn recorded(runtime: &LibraryRuntime, resource_id: &ResourceId) -> TestResult<Ve
     Ok(runs)
 }
 
-/// What a recorded run took, as its finish says: start to end, and every trial's tokens.
 fn took_of(run: &EvalRunRecord) -> RunTook {
     RunTook {
         duration_ms: u64::try_from(run.finished_at_ms - run.started_at_ms).unwrap_or(0),
@@ -457,7 +446,7 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
     let EvalRunEvent::TrialFinished(stored) = &events[3] else {
         return Err(format!("{:?}", events[3]).into());
     };
-    // A trigger trial stops once the skill loads, before the harness reports usage (S5).
+    // A trigger trial stops once the skill loads, before the harness reports usage.
     assert_eq!(
         (
             &stored.case_id,
@@ -493,9 +482,6 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
     Ok(())
 }
 
-/// A queued run waits for the run holding the lane, then starts; a usage limit pauses it (on the
-/// lane too) until the reset the harness gave, on the environment's clock, and the refused trial
-/// runs again: nothing of it is recorded.
 #[test]
 fn a_queued_run_starts_after_the_lane_frees_and_pauses_on_a_usage_limit() -> TestResult {
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -603,8 +589,6 @@ fn a_queued_run_starts_after_the_lane_frees_and_pauses_on_a_usage_limit() -> Tes
     Ok(())
 }
 
-/// Both harnesses run at once, each with Set up evals' two trials at once: four trials that end
-/// only once all four run together all end, each is recorded once, and the run counts them once.
 #[test]
 fn a_run_goes_side_by_side_records_every_trial_and_counts_once() -> TestResult {
     let fixture = library()?;
@@ -694,8 +678,6 @@ fn a_run_goes_side_by_side_records_every_trial_and_counts_once() -> TestResult {
     Ok(())
 }
 
-/// The desktop's estimate counts a run from the overview card, without probing: the same
-/// trials, judge calls and confirm bound per harness and model as the plan runs.
 #[test]
 fn the_desktop_counts_what_the_plan_runs() -> TestResult {
     let fixture = library()?;
@@ -1001,8 +983,6 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
     Ok(())
 }
 
-/// A skill with no eval has its head read too, so the picker knows which Quality checks it
-/// fails; the Library's loads come with the overview (none recorded here).
 #[test]
 fn the_overview_reads_an_untested_skills_quality() -> TestResult {
     let fixture = library()?;
@@ -1107,8 +1087,6 @@ fn out_of_bounds_eval_commands_fail_as_invalid_with_their_reason() -> TestResult
     Ok(())
 }
 
-/// A run the app was running when it quit reads as interrupted the next time the overview is
-/// read, its finished trials counting and the rest missing for Finish run.
 #[test]
 fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
     let fixture = library()?;
@@ -1195,7 +1173,6 @@ fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
     Ok(())
 }
 
-/// `case`'s trial `trial_no` of `plan`'s first arm, passing, as a run records it.
 fn passing_trial(
     plan: &EvalRunPlan,
     fixture: &Fixture,
@@ -1307,8 +1284,6 @@ fn the_overview_leaves_an_updates_own_cases_running_between_trials() -> TestResu
     Ok(())
 }
 
-/// An unreadable head says what is wrong in a plain sentence; the reader's own text is kept
-/// for the Details disclosure.
 #[test]
 fn an_unreadable_head_reads_as_a_plain_sentence() {
     let error = suite_error(&EvalError::Skill(SkillLoadError::NoEntrypoint));
@@ -1326,8 +1301,6 @@ fn an_unreadable_head_reads_as_a_plain_sentence() {
     assert_eq!(library.detail, "database is locked");
 }
 
-/// Saves `files` as the skill's `evals/` on top of its head (an eval-only save); returns the
-/// new head.
 fn save_suite(fixture: &Fixture, files: &[(&str, &str)]) -> TestResult<RevisionId> {
     let CommandResult::Resource { detail } = execute(
         &fixture.runtime,
@@ -1364,8 +1337,6 @@ fn save_suite(fixture: &Fixture, files: &[(&str, &str)]) -> TestResult<RevisionI
     Ok(*head_revision_id)
 }
 
-/// "asks" (should load) and the task "writes" with `writes` as its prompt, passing when the
-/// reply says "ok".
 fn two_cases(writes: &str) -> [(&'static str, &str); 4] {
     [
         ("evals/asks/prompt.md", "Write a haiku about rain."),
@@ -1381,7 +1352,6 @@ fn two_cases(writes: &str) -> [(&'static str, &str); 4] {
     ]
 }
 
-/// The (arm, case) of each trial `plan` runs, in order.
 fn cells_of(plan: &EvalRunPlan) -> Vec<(Arm, String)> {
     plan.planned_cells()
         .into_iter()
@@ -1389,7 +1359,6 @@ fn cells_of(plan: &EvalRunPlan) -> Vec<(Arm, String)> {
         .collect()
 }
 
-/// Starts `plan` and waits for its end.
 fn run_to_end(
     fixture: &Fixture,
     plan: EvalRunPlan,
@@ -1407,7 +1376,6 @@ fn run_to_end(
     }
 }
 
-/// A run context on the test setup with Claude Code probed at `version`.
 fn probed(version: &str) -> RunContext {
     run_context(
         Some(&eval_setup()),
@@ -1418,8 +1386,6 @@ fn probed(version: &str) -> RunContext {
     )
 }
 
-/// A model's efforts come from its catalog entry, else the spec's levels; a harness without
-/// `effort_args` takes none.
 #[test]
 fn a_models_efforts_come_from_its_catalog_else_the_spec() {
     let effort = |word: &str| EvalEffort::new(word).unwrap_or_else(|error| panic!("{error}"));
@@ -1449,8 +1415,6 @@ fn a_models_efforts_come_from_its_catalog_else_the_spec() {
     assert!(cursor.efforts_for("anything").is_empty());
 }
 
-/// Run again runs every trial of `head` against the fixture's head anyway; another model for
-/// this run reuses nothing stored on the eval's own, and the trials ask for it.
 fn run_again_and_another_model_reuse_nothing(
     fixture: &Fixture,
     head: &RevisionId,
@@ -1493,8 +1457,6 @@ fn run_again_and_another_model_reuse_nothing(
     Ok(())
 }
 
-/// The Evals page's quick check of the (only) skill has nothing to run either: every cell is
-/// stored on what it would run on.
 fn page_reads_up_to_date(fixture: &Fixture) -> TestResult {
     let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &probed("2.1.330"), 0)?;
     let card = &overview.skills[0];
@@ -1519,10 +1481,6 @@ fn page_reads_up_to_date(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
-/// Stored results are reused by content: an eval-only save runs no baseline, the same run
-/// again is up to date, a new SKILL.md runs only the head (the baseline and the run without
-/// the skill reused, though another version stored the latter), an edited case runs only that
-/// case, and a new harness version makes every result stale and runs it again.
 #[test]
 fn a_run_reuses_stored_results_and_runs_only_what_changed() -> TestResult {
     let fixture = library()?;
@@ -1636,8 +1594,6 @@ fn a_run_reuses_stored_results_and_runs_only_what_changed() -> TestResult {
     Ok(())
 }
 
-/// The head with its eval saved, the head read as a run reads it, and an incoming update that
-/// carries its own case and whose SKILL.md makes [`hanging_claude`] stop mid-turn.
 fn head_and_hanging_update(
     fixture: &Fixture,
 ) -> TestResult<(
@@ -1868,9 +1824,6 @@ fn a_harness_probe_is_kept_while_fresh_and_asked_again_once_stale_or_forgotten()
     assert_eq!(asked.get(), 3, "forgotten: asked again");
 }
 
-/// A run queued behind a run of the same skill is planned again once it has the lane: what the
-/// run before it stored is reused, so a run whose every trial was stored meanwhile is up to
-/// date and starts nothing.
 #[test]
 fn a_queued_run_is_planned_again_when_its_turn_comes() -> TestResult {
     let fixture = library()?;

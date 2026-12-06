@@ -1,4 +1,4 @@
-//! An Agent Client Protocol client for one eval trial (docs/evals-plan.md, Phase 6).
+//! An Agent Client Protocol client for one eval trial.
 //!
 //! ACP is JSON-RPC 2.0 over the agent's stdio: the client initializes, authenticates when the
 //! dialect names a method, opens a session in the trial workspace, and sends the prompt. The
@@ -21,11 +21,8 @@ const AUTHENTICATE: u64 = 2;
 const NEW_SESSION: u64 = 3;
 const PROMPT: u64 = 4;
 
-/// The most reply bytes gathered from chunks: enough that the sink's character bound, not this,
-/// decides where a long reply is cut (a character is at most four bytes).
 const MAX_REPLY_BYTES: usize = MAX_EVENT_CHARS * 4;
 
-/// What an ACP tool call does, as its `kind` says.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AcpToolKind {
     Read,
@@ -54,41 +51,33 @@ impl AcpToolKind {
         }
     }
 
-    /// Only looks: allowed anywhere.
     const fn looks(self) -> bool {
         matches!(self, Self::Read | Self::Search | Self::Think | Self::Fetch)
     }
 
-    /// Changes files: allowed inside the workspace only.
     const fn changes_files(self) -> bool {
         matches!(self, Self::Edit | Self::Delete | Self::Move)
     }
 }
 
-/// A tool call waiting for its final status.
 #[derive(Debug)]
 struct PendingTool {
     id: String,
     kind: AcpToolKind,
-    /// The first path the call names.
     path: Option<String>,
     title: String,
 }
 
-/// One trial's ACP conversation.
 #[derive(Debug)]
 pub struct AcpClient {
     prompt: String,
     auth_method: Option<String>,
     sink: EventSink,
-    /// The reply so far, gathered from chunks up to [`MAX_REPLY_BYTES`].
     reply: String,
     tools: Vec<PendingTool>,
 }
 
 impl AcpClient {
-    /// A client sending `prompt` in the sink's workspace; `auth_method` is the dialect's
-    /// (Cursor's `cursor_login`).
     #[must_use]
     pub fn new(prompt: &str, auth_method: Option<String>, sink: EventSink) -> Self {
         Self {
@@ -108,7 +97,6 @@ impl AcpClient {
         )
     }
 
-    /// Handles one message; returns the lines to send and whether the turn is over.
     fn on_message(&mut self, message: &Value) -> (Vec<String>, Next) {
         if let Some(error) = message.get("error") {
             let text = error
@@ -164,7 +152,6 @@ impl AcpClient {
         (send, Next::Continue)
     }
 
-    /// Allows reading anywhere and editing inside the workspace, once; refuses the rest.
     fn answer_permission(&self, id: u64, message: &Value) -> String {
         let call = message.pointer("/params/toolCall").unwrap_or(&Value::Null);
         let kind = AcpToolKind::parse(call.get("kind").and_then(Value::as_str).unwrap_or("other"));
@@ -256,7 +243,6 @@ impl AcpClient {
 }
 
 impl TrialTransport for AcpClient {
-    /// The first message: `initialize`.
     fn start(&mut self) -> Vec<String> {
         vec![request(
             INITIALIZE,

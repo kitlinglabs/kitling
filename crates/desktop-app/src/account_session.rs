@@ -17,8 +17,6 @@ impl Global for ProcessAccount {}
 /// Opens a URL in the system browser. Tests replace it so they never launch one.
 pub type OpenBrowser = Arc<dyn Fn(&str) -> Result<(), AccountClientError> + Send + Sync>;
 
-/// Signs in through the system browser: the account service's authorize page, then back to the
-/// app with a code to exchange.
 pub trait BrowserSignIn: Send + Sync {
     /// Runs one sign-in. It opens the authorize page with `open_browser`, sends each step it
     /// reaches, must not block while waiting for the browser, and must end promptly once
@@ -35,8 +33,6 @@ pub trait BrowserSignIn: Send + Sync {
 pub struct AccountRuntime {
     session: AccountSession,
     client: Arc<dyn AccountClient>,
-    /// Runs the browser sign-in; `None` (a sandboxed process) fails every sign-in at once. In
-    /// production it is the same hosted service as `client`.
     browser: Option<Arc<dyn BrowserSignIn>>,
     open_browser: OpenBrowser,
     credentials: Arc<dyn CredentialStore>,
@@ -60,9 +56,7 @@ pub struct AccountRuntime {
 pub enum SignInStep {
     OpeningBrowser,
     WaitingForBrowser {
-        /// Whether the system browser was started with `authorization_url`.
         browser_opened: bool,
-        /// The authorize page, for opening again.
         authorization_url: String,
     },
     Exchanging,
@@ -80,8 +74,6 @@ struct BrowserAuthAttempt {
 /// How long a Keychain read may take before the Account page says macOS is asking.
 pub const KEYCHAIN_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The in-flight launch restore. It owns the task that awaits it, so dropping the attempt
-/// (Continue without account, Try again) drops a late result.
 struct RestoreAttempt {
     request: AccountRequestId,
     waiting_for_keychain: bool,
@@ -116,8 +108,6 @@ impl AccountRuntime {
         Self::with_browser(client, Some(browser), credentials, open_browser)
     }
 
-    /// A runtime that signs in nowhere and opens no browser (a sandboxed process, whose
-    /// `client` is [`OfflineAccountClient`]): a sign-in fails as if no browser could open.
     fn offline(client: Arc<dyn AccountClient>, credentials: Arc<dyn CredentialStore>) -> Self {
         Self::with_browser(
             client,
@@ -153,18 +143,14 @@ impl AccountRuntime {
     pub const fn auth_error(&self) -> Option<&AccountAuthError> {
         self.auth_error.as_ref()
     }
-    /// Whether startup found an expired signed-in session. The account state is then the
-    /// signed-out `LocalOnlyGuest`; this flag lets Settings say why and offer sign-in.
     #[must_use]
     pub const fn session_expired(&self) -> bool {
         self.session.session_expired()
     }
-    /// Where the in-flight sign-in is, if one is.
     #[must_use]
     pub fn sign_in_step(&self) -> Option<&SignInStep> {
         self.browser_auth.as_ref().map(|attempt| &attempt.step)
     }
-    /// Starts a sign-in that has reached `step`, without contacting any service.
     #[cfg(any(test, feature = "test-support"))]
     pub fn show_sign_in_step_for_test(&mut self, step: SignInStep, cx: &mut Context<Self>) {
         self.begin_browser_auth_using(
@@ -176,8 +162,6 @@ impl AccountRuntime {
             attempt.step = step;
         }
     }
-    /// Starts a launch restore that is still waiting on the Keychain past [`KEYCHAIN_WAIT`],
-    /// without reading any credential.
     #[cfg(any(test, feature = "test-support"))]
     pub fn show_waiting_for_keychain_for_test(&mut self, cx: &mut Context<Self>) {
         self.restore_using(std::future::pending(), cx);
@@ -277,8 +261,6 @@ impl AccountRuntime {
             .is_some_and(|attempt| attempt.waiting_for_keychain)
     }
 
-    /// Continue without account: stops waiting on the restore and stays local for this run.
-    /// A late Keychain answer is dropped with the restore's task.
     pub fn continue_without_account(&mut self, cx: &mut Context<Self>) {
         let Some(attempt) = self.restore_attempt.take() else {
             return;
@@ -287,7 +269,6 @@ impl AccountRuntime {
         cx.notify();
     }
 
-    /// Try again: drops the waiting restore and starts a new one.
     pub fn retry_restore(&mut self, cx: &mut Context<Self>) {
         let Some(attempt) = self.restore_attempt.take() else {
             return;
@@ -388,7 +369,6 @@ impl AccountRuntime {
         cx.notify();
     }
 
-    /// `OpeningBrowser` → `WaitingForBrowser` → `Exchanging`; any other move is ignored.
     fn advance_sign_in(&mut self, next: SignInStep) {
         let Some(attempt) = &mut self.browser_auth else {
             return;
@@ -405,8 +385,6 @@ impl AccountRuntime {
         }
     }
 
-    /// Opens the authorize page again while waiting: the browser may not have opened, or its tab
-    /// was closed. The same `state` and PKCE verifier stay valid.
     pub fn open_browser_again(&mut self, cx: &mut Context<Self>) {
         let open_browser = self.open_browser.clone();
         let Some(BrowserAuthAttempt {
@@ -472,7 +450,6 @@ impl AccountRuntime {
     }
 }
 
-/// The account service of a sandboxed process: unreachable, so no request leaves the process.
 pub(crate) struct OfflineAccountClient;
 
 impl AccountClient for OfflineAccountClient {
@@ -511,12 +488,8 @@ impl AccountClient for OfflineAccountClient {
 /// the hosted adapter; keychain failures as [`CredentialStoreError`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AccountAuthError {
-    /// The hosted account service or the browser sign-in failed, was cancelled in the browser,
-    /// or timed out.
     Hosted(AccountClientError),
-    /// The platform credential store could not be read or written.
     Credentials(CredentialStoreError),
-    /// The sign-in was cancelled before its credential was stored.
     Cancelled,
 }
 

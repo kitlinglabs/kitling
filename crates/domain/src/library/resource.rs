@@ -26,7 +26,6 @@ string_enum!(ResourceKind {
     .slug.as_str()
 )]
 pub struct ResourceNameTaken {
-    /// The Resource that has the name.
     pub id: ResourceId,
     pub slug: ResourceSlug,
     pub kind: ResourceKind,
@@ -44,7 +43,6 @@ pub enum InvocationSetting {
 }
 
 impl InvocationSetting {
-    /// Returns the stable wire value of this setting.
     #[must_use]
     pub const fn wire_value(self) -> &'static str {
         match self {
@@ -75,7 +73,6 @@ pub enum InstructionPlacement {
 }
 
 impl InstructionPlacement {
-    /// Returns the stable wire value of this placement.
     #[must_use]
     pub const fn wire_value(self) -> &'static str {
         match self {
@@ -88,13 +85,10 @@ impl InstructionPlacement {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstructionConfig {
-    /// Optional Harness restriction for instructions authored from Harness settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<HarnessId>,
     #[serde(default)]
     pub placement: InstructionPlacement,
-    /// Native relative filename when an adapter needs to preserve more than one ambient
-    /// instruction surface. `None` retains the historical adapter default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relative_path: Option<String>,
 }
@@ -143,7 +137,6 @@ string_enum!(RepresentationFormat {
 });
 
 impl RepresentationFormat {
-    /// Returns the native content format represented by this format, when applicable.
     #[must_use]
     pub const fn content_format(self) -> Option<ContentFormat> {
         match self {
@@ -165,7 +158,6 @@ pub enum SourceStatus {
 }
 
 impl SourceStatus {
-    /// Returns the stable wire value of this variant.
     #[must_use]
     pub const fn wire_value(self) -> &'static str {
         match self {
@@ -174,7 +166,6 @@ impl SourceStatus {
         }
     }
 
-    /// Parses a stable wire value, returning `None` for an unknown one.
     #[must_use]
     pub fn from_wire(value: &str) -> Option<Self> {
         match value {
@@ -203,11 +194,17 @@ impl ResourceFile {
     pub fn same_content(&self, other: &Self) -> bool {
         self.digest == other.digest && self.executable == other.executable
     }
+
+    #[must_use]
+    pub fn matches_approval(&self, approval: &crate::trust::FileApproval) -> bool {
+        (self.relative_path.as_str(), self.digest.as_str())
+            == (approval.path.as_str(), approval.digest.as_str())
+    }
 }
 
 /// Whether git has a native source's files in its history.
 ///
-/// See docs/ownership-model-plan.md, Projects rules 1 and 2. It says nothing about who the files
+/// It says nothing about who the files
 /// belong to: a solo or dotfiles repository is committed and still the person's own.
 ///
 /// Kitling never writes a committed file on its own (sync, updates, delivery, repair). Only a
@@ -217,7 +214,6 @@ impl ResourceFile {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SourceOwnership {
-    /// Untracked, ignored, or outside a repository: Kitling may deliver over them.
     #[default]
     #[serde(alias = "personal")]
     Uncommitted,
@@ -228,8 +224,6 @@ pub enum SourceOwnership {
 }
 
 impl SourceOwnership {
-    /// Whether git does not track the files, the default left out of serialized payloads so
-    /// they stay unchanged for every source outside a repository.
     #[must_use]
     pub const fn is_uncommitted(&self) -> bool {
         matches!(self, Self::Uncommitted)
@@ -248,12 +242,9 @@ pub struct NativeSourceRef {
     pub real_path: String,
     pub format: RepresentationFormat,
     pub adopted_digest: String,
-    /// Canonical bundle whose rendered bytes established the current native baseline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_bundle_digest: Option<String>,
     pub status: SourceStatus,
-    /// Whether git tracks these files; refreshed by every observation, since a commit can
-    /// change it.
     #[serde(default, skip_serializing_if = "SourceOwnership::is_uncommitted")]
     pub ownership: SourceOwnership,
     /// The bundle digest of the version the person saved or restored in Kitling, the only
@@ -345,7 +336,6 @@ impl Deref for Resource {
     }
 }
 
-/// Effects produced by a valid Resource transition.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ResourceEffect {
     /// An input used to render a Target artifact changed, so tracked Installation receipts must
@@ -358,7 +348,6 @@ pub enum ResourceEffect {
 }
 
 impl ResourceEffect {
-    /// Returns the Resource identity affected by this effect.
     #[must_use]
     pub const fn resource_id(&self) -> &ResourceId {
         match self {
@@ -366,14 +355,12 @@ impl ResourceEffect {
         }
     }
 
-    /// Returns whether matching Installation receipts must become outdated.
     #[must_use]
     pub const fn invalidates_installations(&self) -> bool {
         matches!(self, Self::TargetArtifactChanged { .. })
     }
 }
 
-/// A validated Resource transition and its pure application intent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceTransition {
     next_resource: Resource,
@@ -381,13 +368,11 @@ pub struct ResourceTransition {
 }
 
 impl ResourceTransition {
-    /// Returns the validated Resource produced by the transition.
     #[must_use]
     pub const fn next_resource(&self) -> &Resource {
         &self.next_resource
     }
 
-    /// Returns the pure effect that storage must materialize with the Resource.
     #[must_use]
     pub const fn effect(&self) -> Option<&ResourceEffect> {
         self.effect.as_ref()

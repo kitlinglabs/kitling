@@ -145,7 +145,6 @@ pub struct InstallationReceipt {
     pub files: Vec<ReceiptFile>,
     pub installed_at: String,
     pub status: InstallationStatus,
-    /// Harnesses whose skill controls were composed into this physical bundle.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_skill_harnesses: Vec<HarnessId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,7 +170,6 @@ impl InstallationReceipt {
     }
 }
 
-/// A Kitling-created native path that points to another verified installation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedAlias {
@@ -231,21 +229,18 @@ pub struct InstallPlan {
     pub changes: Vec<FileChange>,
 }
 
-/// One reviewed regular owner and its linked native Harness members.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedInstallGroupPlan {
     pub id: String,
     pub resource_id: ResourceId,
     pub expected_bundle_digest: BundleDigest,
-    /// Immutable Resource head the plan was reviewed against.
     pub expected_head_revision_id: RevisionId,
     pub owner_target: HarnessTarget,
     pub owner_plan: InstallPlan,
     pub aliases: Vec<LinkedInstallGroupAlias>,
 }
 
-/// One native alias and its exact reviewed Target root and install plan.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedInstallGroupAlias {
@@ -253,7 +248,6 @@ pub struct LinkedInstallGroupAlias {
     pub plan: InstallPlan,
 }
 
-/// Reviewed physical destination and tracked aliases for one shared native update.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedSourceDelivery {

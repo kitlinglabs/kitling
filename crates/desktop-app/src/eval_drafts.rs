@@ -1,4 +1,4 @@
-//! Who drafts an eval's cases (docs/evals-plan.md, the Add eval sheet): one [`EvalDrafts`] per
+//! Who drafts an eval's cases: one [`EvalDrafts`] per
 //! app, beside [`crate::eval_runs::EvalRuns`].
 //!
 //! A draft is a read-only Claude Code run with no tools (`runtime::evals::draft_cases`) that
@@ -15,20 +15,14 @@ use domain::eval_drafting::DraftSource;
 use domain::eval_suite_reader::DraftCase;
 use gpui::{App, AppContext as _, Global, Task};
 
-/// What a draft answers: the drafted cases, or why there are none, in words.
 pub type DraftResult = Result<Vec<DraftCase>, String>;
 
-/// Why nothing drafts or runs before Set up evals is saved.
 pub const NOT_SET_UP: &str = "evals aren't set up yet";
 
-/// Drafts cases for a skill from its `SKILL.md`.
 pub trait EvalDrafter {
-    /// Drafts cases for the skill `source` describes; `cancel` is set once the person no longer
-    /// wants them.
     fn draft(&self, source: DraftSource, cancel: Arc<AtomicBool>, cx: &App) -> Task<DraftResult>;
 }
 
-/// Stops its draft when dropped: Cancel, or closing the sheet.
 #[derive(Debug)]
 pub struct DraftCancel(Arc<AtomicBool>);
 
@@ -38,20 +32,17 @@ impl Drop for DraftCancel {
     }
 }
 
-/// The app's drafter.
 #[derive(Clone)]
 pub struct EvalDrafts(Rc<dyn EvalDrafter>);
 
 impl Global for EvalDrafts {}
 
 impl EvalDrafts {
-    /// `drafter`, as installed in tests.
     #[must_use]
     pub fn new(drafter: Rc<dyn EvalDrafter>) -> Self {
         Self(drafter)
     }
 
-    /// Installs the production drafter: Claude Code with this process's environment.
     pub fn install(cx: &mut App) {
         cx.set_global(Self::new(Rc::new(ClaudeDrafter)));
     }
@@ -64,8 +55,6 @@ impl EvalDrafts {
         cx.set_global(Self::new(Rc::new(SandboxDrafter)));
     }
 
-    /// Starts drafting cases for the skill `source` describes, or `None` when no drafter is
-    /// installed. The draft stops once the returned [`DraftCancel`] is dropped.
     pub fn start(source: &DraftSource, cx: &App) -> Option<(Task<DraftResult>, DraftCancel)> {
         let drafts = cx.try_global::<Self>()?.clone();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -74,7 +63,6 @@ impl EvalDrafts {
     }
 }
 
-/// Claude Code on Set up evals' drafting model, on a thread of its own.
 struct ClaudeDrafter;
 
 impl EvalDrafter for ClaudeDrafter {
@@ -104,7 +92,6 @@ impl EvalDrafter for ClaudeDrafter {
     }
 }
 
-/// The sandbox's drafter: fixed cases, or the frame's `draft_eval` fault.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 struct SandboxDrafter;
 

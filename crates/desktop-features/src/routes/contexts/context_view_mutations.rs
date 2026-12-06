@@ -16,7 +16,6 @@ use gpui_component::{
 };
 use std::path::{Path, PathBuf};
 
-/// How long the Copy buttons show their check.
 const COPIED_CHECK_DURATION: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl ContextView {
@@ -39,8 +38,6 @@ impl ContextView {
         );
     }
 
-    /// Asks for one line of text, then submits `mutation` with it. A `required` field refuses an
-    /// empty value.
     #[allow(
         clippy::too_many_arguments,
         reason = "one dialog builder shared by names and descriptions"
@@ -139,7 +136,6 @@ impl ContextView {
         focused_input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// Deletes the open note after confirmation.
     pub(super) fn delete_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(document) = self.authoring.baseline().cloned() else {
             return;
@@ -156,7 +152,6 @@ impl ContextView {
         );
     }
 
-    /// Deletes the open Context after confirmation.
     pub(super) fn delete_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(collection) = self.detail.clone() else {
             return;
@@ -297,7 +292,6 @@ impl ContextView {
         true
     }
 
-    /// Asks for files in the open Context's project folder and references them.
     pub(super) fn add_files(&self, window: &Window, cx: &Context<Self>) {
         let (Some(collection), Some(root)) = (self.detail.clone(), self.project_root()) else {
             return;
@@ -384,7 +378,6 @@ impl ContextView {
         }
     }
 
-    /// Copies the open Context as it loads into a session, reading its files now.
     pub(super) fn copy_context(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.selected_collection_id.clone() else {
             return;
@@ -400,21 +393,22 @@ impl ContextView {
         }
     }
 
-    /// Copies the slash command that loads the open Context in an AI harness.
     pub(super) fn copy_load_command(&mut self, cx: &mut Context<Self>) {
-        if let Some(slug) = self.detail.as_ref().map(|detail| detail.slug.clone()) {
-            self.copy_text(load_command(&slug), Some(Copied::Command), cx);
+        let command = self
+            .detail
+            .as_ref()
+            .and_then(|detail| load_command(self.load_client(), &detail.slug));
+        if let Some(command) = command {
+            self.copy_text(command, Some(Copied::Command), cx);
         }
     }
 
-    /// Copies the plain words that load the open Context in a harness other than Claude Code.
     pub(super) fn copy_load_words(&mut self, cx: &mut Context<Self>) {
         if let Some(title) = self.detail.as_ref().map(|detail| detail.title.clone()) {
             self.copy_text(load_words(&title), None, cx);
         }
     }
 
-    /// Copies `text`; the header button `shown`, if any, shows a check for a moment.
     pub(super) fn copy_text(
         &mut self,
         text: String,
@@ -441,8 +435,6 @@ impl ContextView {
             .is_some_and(|(shown, _)| *shown == button)
     }
 
-    /// Asks for a folder and turns its text files into a new Context. A folder inside a
-    /// registered project can instead be referenced in place.
     pub(crate) fn import_folder(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.block_navigation_for_pending_edits(cx) || self.import_task.is_some() {
             return;
@@ -509,7 +501,6 @@ impl ContextView {
         cx.notify();
     }
 
-    /// Asks how to import a folder that is large or inside a project, then saves it.
     fn confirm_import(
         &mut self,
         folder: PathBuf,
@@ -591,8 +582,6 @@ impl ContextView {
         .detach();
     }
 
-    /// Saves an imported folder as a new Context: its files as notes, or, with `reference`
-    /// holding the folder's path inside the project, as file references.
     fn save_import(
         &mut self,
         title: String,
@@ -635,7 +624,6 @@ impl ContextView {
     }
 }
 
-/// The file panel's answer: the paths chosen, `None` when it was dismissed, or why it failed.
 fn chosen_paths(
     answer: Result<anyhow::Result<Option<Vec<PathBuf>>>, futures::channel::oneshot::Canceled>,
 ) -> Result<Option<Vec<PathBuf>>, String> {
@@ -644,7 +632,6 @@ fn chosen_paths(
         .map_err(|error| error.to_string())
 }
 
-/// The picked paths inside `root`, relative to it, and those outside it.
 fn split_inside(root: &Path, paths: &[PathBuf]) -> (Vec<String>, Vec<PathBuf>) {
     let mut inside = Vec::new();
     let mut outside = Vec::new();
@@ -657,7 +644,6 @@ fn split_inside(root: &Path, paths: &[PathBuf]) -> (Vec<String>, Vec<PathBuf>) {
     (inside, outside)
 }
 
-/// "Left out 2 files (1 not text, 1 too large) and 4 hidden or ignored.", or `None`.
 fn import_skip_summary(import: &FolderImport) -> Option<String> {
     if import.skipped.is_empty() && import.ignored_count == 0 {
         return None;
