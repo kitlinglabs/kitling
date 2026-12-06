@@ -164,46 +164,41 @@ impl KitlingDesktop {
         (dirty, saving)
     }
 
+    fn wake_on<T: 'static>(
+        entity: &Entity<T>,
+        sender: &async_channel::Sender<()>,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let sender = sender.clone();
+        cx.observe(entity, move |_, _, _| {
+            let _ = sender.try_send(());
+        })
+    }
+
     fn observe_editor_lifecycle(
         &self,
         cx: &mut Context<Self>,
     ) -> (Vec<Subscription>, async_channel::Receiver<()>) {
         let (sender, receiver) = async_channel::bounded(1);
-        let wake = move || {
-            let _ = sender.try_send(());
-        };
         // Views and the editor that were never built hold nothing to wait on.
         let mut subscriptions = Vec::new();
         if let Some(view) = &self.context_view {
-            subscriptions.push(cx.observe(view, {
-                let wake = wake.clone();
-                move |_, _, _| wake()
-            }));
+            subscriptions.push(Self::wake_on(view, &sender, cx));
         }
         if let Some(view) = &self.prompt_view {
-            subscriptions.push(cx.observe(view, {
-                let wake = wake.clone();
-                move |_, _, _| wake()
-            }));
+            subscriptions.push(Self::wake_on(view, &sender, cx));
         }
         if let Some(editor) = &self.resource_editor {
             let editor_state = editor.read(cx).state().clone();
-            subscriptions.push(cx.observe(&editor_state, {
-                let wake = wake.clone();
-                move |_, _, _| wake()
-            }));
+            subscriptions.push(Self::wake_on(&editor_state, &sender, cx));
         }
         subscriptions.extend([
-            cx.observe(&self.mutation_state, {
-                let wake = wake.clone();
-                move |_, _, _| wake()
-            }),
+            Self::wake_on(&self.mutation_state, &sender, cx),
             // The inspector's edit session lives on the Resources route.
-            cx.observe(&self.resource_route, {
-                let wake = wake.clone();
-                move |_, _, _| wake()
+            Self::wake_on(&self.resource_route, &sender, cx),
+            cx.observe_self(move |_, _| {
+                let _ = sender.try_send(());
             }),
-            cx.observe_self(move |_, _| wake()),
         ]);
         (subscriptions, receiver)
     }

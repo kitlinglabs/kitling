@@ -22,9 +22,7 @@ use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::resource_route::turn_off::{Announce, Switch};
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};
-use crate::routes::search::global_search_route::{
-    GlobalSearchRoute, GlobalSearchRouteEvent, GlobalSearchTarget,
-};
+use crate::routes::search::global_search_route::{GlobalSearchRoute, GlobalSearchRouteEvent};
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::settings::settings_view::{SettingsEvent, SettingsView};
 use crate::routes::setup::setup_route::SetupRoute;
@@ -605,8 +603,7 @@ impl KitlingDesktop {
                 self.show_evals(&crate::actions::ShowEvals, window, cx);
             }
             ResourceRouteEvent::OpenResource(resource_id) => {
-                let target = GlobalSearchTarget::LibraryResource(resource_id.clone());
-                self.open_global_search_target(target, window, cx);
+                self.open_resource(resource_id.clone(), window, cx);
             }
             ResourceRouteEvent::ShowTag(tag) => self.show_tag(tag.clone(), window, cx),
             ResourceRouteEvent::DetailLoaded => self.edit_if_waiting(window, cx),
@@ -766,8 +763,7 @@ impl KitlingDesktop {
                     });
                 }
                 DiscoverViewEvent::OpenInLibrary(resource_id) => {
-                    let target = GlobalSearchTarget::LibraryResource(resource_id.clone());
-                    this.open_global_search_target(target, window, cx);
+                    this.open_resource(resource_id.clone(), window, cx);
                 }
                 DiscoverViewEvent::AddFromGit(install) => {
                     this.library.update(cx, |library, cx| {
@@ -920,8 +916,7 @@ impl KitlingDesktop {
         self.subscriptions.push(
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
                 EvalsViewEvent::OpenResource(resource_id) => {
-                    let target = GlobalSearchTarget::LibraryResource(resource_id.clone());
-                    this.open_global_search_target(target, window, cx);
+                    this.open_resource(resource_id.clone(), window, cx);
                 }
                 EvalsViewEvent::ReturnToLibrary => {
                     this.navigate_back(&crate::actions::NavigateBack, window, cx);

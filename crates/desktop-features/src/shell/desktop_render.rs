@@ -376,12 +376,7 @@ impl KitlingDesktop {
 
     pub(crate) fn find_in_page(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.shell_state().read(cx).route() {
-            Route::Resources
-                if self
-                    .resource_editor
-                    .as_ref()
-                    .is_none_or(|editor| editor.read(cx).intent(cx).is_none()) =>
-            {
+            Route::Resources if !self.editor_open(cx) => {
                 let collection = self.resource_route.read(cx).collection_view().clone();
                 collection.update(cx, |collection, cx| collection.focus_search(window, cx));
             }
@@ -684,6 +679,21 @@ impl Render for KitlingDesktop {
 }
 
 impl KitlingDesktop {
+    fn on_library<A: gpui::Action>(
+        cx: &Context<Self>,
+        run: impl Fn(
+            &mut LibrarySessionController,
+            &A,
+            &mut Window,
+            &mut Context<LibrarySessionController>,
+        ) + 'static,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, action: &A, window, cx| {
+            this.library
+                .update(cx, |library, cx| run(library, action, window, cx));
+        })
+    }
+
     #[expect(clippy::too_many_lines, reason = "one flat list of action handlers")]
     fn shell_actions(root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         root.on_action(cx.listener(Self::show_resources))
@@ -704,43 +714,38 @@ impl KitlingDesktop {
                     this.open_discover_link(action.0.clone(), window, cx);
                 },
             ))
-            .on_action(cx.listener(
-                |this, action: &crate::actions::OpenSharedSkill, window, cx| {
-                    this.library.update(cx, |library, cx| {
-                        library.open_archive_sheet(&action.0, window, cx);
-                    });
-                },
+            .on_action(Self::on_library::<crate::actions::OpenSharedSkill>(
+                cx,
+                |library, action, window, cx| library.open_archive_sheet(&action.0, window, cx),
             ))
             .on_action(cx.listener(Self::show_settings))
             .on_action(cx.listener(Self::start_new_library))
             .on_action(cx.listener(|this, _: &ChooseProjectFolder, window, cx| {
                 this.choose_project_folder(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ReviewProjectTrust, window, cx| {
-                this.library
-                    .update(cx, |library, cx| library.review_project_trust(window, cx));
-            }))
-            .on_action(cx.listener(|this, _: &OfferTeamPlugins, window, cx| {
-                this.library.update(cx, |library, cx| {
-                    library.offer_team_plugins(window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, _: &RemoveSelectedProject, window, cx| {
-                this.library.update(cx, |library, cx| {
-                    library.remove_selected_project(window, cx);
-                });
-            }))
+            .on_action(Self::on_library::<ReviewProjectTrust>(
+                cx,
+                |library, _, window, cx| library.review_project_trust(window, cx),
+            ))
+            .on_action(Self::on_library::<OfferTeamPlugins>(
+                cx,
+                |library, _, window, cx| library.offer_team_plugins(window, cx),
+            ))
+            .on_action(Self::on_library::<RemoveSelectedProject>(
+                cx,
+                |library, _, window, cx| library.remove_selected_project(window, cx),
+            ))
             .on_action(cx.listener(Self::show_setup))
             .on_action(cx.listener(Self::skip_setup))
-            .on_action(cx.listener(|this, _: &RetrySetup, window, cx| {
-                this.library
-                    .update(cx, |library, cx| library.retry_setup(window, cx));
-            }))
+            .on_action(Self::on_library::<RetrySetup>(
+                cx,
+                |library, _, window, cx| library.retry_setup(window, cx),
+            ))
             .on_action(cx.listener(Self::return_to_library))
-            .on_action(cx.listener(|this, _: &RefreshStatus, window, cx| {
-                this.library
-                    .update(cx, |library, cx| library.reload(window, cx));
-            }))
+            .on_action(Self::on_library::<RefreshStatus>(
+                cx,
+                |library, _, window, cx| library.reload(window, cx),
+            ))
             .on_action(cx.listener(Self::new_resource))
             .on_action(cx.listener(|this, _: &NewAgent, window, cx| {
                 this.new_resource_of_kind(ResourceKind::Agent, window, cx);
@@ -758,15 +763,14 @@ impl KitlingDesktop {
             .on_action(cx.listener(|this, _: &OpenGlobalSearch, window, cx| {
                 this.open_global_search(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &AddFromGit, window, cx| {
-                this.library.update(cx, |library, cx| {
-                    library.open_add_from_git(window, cx);
-                });
-            }))
-            .on_action(cx.listener(|this, _: &CheckSourcesForUpdates, _, cx| {
-                this.library
-                    .update(cx, |library, cx| library.check_sources(None, cx));
-            }))
+            .on_action(Self::on_library::<AddFromGit>(
+                cx,
+                |library, _, window, cx| library.open_add_from_git(window, cx),
+            ))
+            .on_action(Self::on_library::<CheckSourcesForUpdates>(
+                cx,
+                |library, _, _, cx| library.check_sources(None, cx),
+            ))
             .on_action(cx.listener(|this, _: &ImportResource, window, cx| {
                 this.resource_editor(window, cx).update(cx, |_, cx| {
                     ResourceEditorController::import_resource(window, cx);
@@ -807,10 +811,7 @@ impl KitlingDesktop {
     }
 
     fn editor_commands(&self, route: Route, cx: &App) -> (bool, bool) {
-        let editor_open = self
-            .resource_editor
-            .as_ref()
-            .is_some_and(|editor| editor.read(cx).intent(cx).is_some());
+        let editor_open = self.editor_open(cx);
         let can_save = (route == Route::Prompts && self.prompt_view.is_some())
             || (route == Route::Contexts && self.context_view.is_some())
             || editor_open
@@ -830,10 +831,9 @@ impl KitlingDesktop {
         root.when(can_save, |root| {
             root.on_action(cx.listener(|this, _: &SaveResource, window, cx| {
                 let editor_open = this
-                    .resource_editor
-                    .as_ref()
-                    .filter(|editor| editor.read(cx).intent(cx).is_some())
-                    .cloned();
+                    .editor_open(cx)
+                    .then(|| this.resource_editor.clone())
+                    .flatten();
                 if this.route(cx) == Route::Prompts
                     && let Some(view) = &this.prompt_view
                 {

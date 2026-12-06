@@ -308,11 +308,7 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_global_search_target(
-            GlobalSearchTarget::LibraryResource(resource_id.clone()),
-            window,
-            cx,
-        );
+        self.open_resource(resource_id.clone(), window, cx);
         self.edit_when_loaded = Some(resource_id);
         // This selection is meant to stay.
         self.selection_borrowed_by_usage = None;
@@ -353,11 +349,7 @@ impl KitlingDesktop {
         } else if edit {
             self.open_resource_for_edit(resource_id, window, cx);
         } else {
-            self.open_global_search_target(
-                GlobalSearchTarget::LibraryResource(resource_id),
-                window,
-                cx,
-            );
+            self.open_resource(resource_id, window, cx);
         }
     }
 

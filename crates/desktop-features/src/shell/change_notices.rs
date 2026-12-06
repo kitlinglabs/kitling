@@ -8,7 +8,6 @@ use super::navigation::SettingsPage;
 use super::problem_toast::{UnexpectedQuitToast, show_unexpected_quit};
 use crate::routes::library::library_changes::ChangeNotice;
 use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::search::global_search_route::GlobalSearchTarget;
 use desktop_app::help::CrashNotice;
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::ApplicationSupervisor;
@@ -214,11 +213,7 @@ impl KitlingDesktop {
     }
 
     fn open_change(&mut self, notice: &ChangeNotice, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_global_search_target(
-            GlobalSearchTarget::LibraryResource(notice.resource_id.clone()),
-            window,
-            cx,
-        );
+        self.open_resource(notice.resource_id.clone(), window, cx);
         if let Some(before) = &notice.before {
             self.show_version_history(Some(before.clone()), window, cx);
         }

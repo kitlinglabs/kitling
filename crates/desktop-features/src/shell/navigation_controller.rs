@@ -342,54 +342,112 @@ impl KitlingDesktop {
         }
     }
 
+    pub(crate) fn editor_open(&self, cx: &App) -> bool {
+        self.resource_editor
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).intent(cx).is_some())
+    }
+
+    pub(crate) fn open_resource(
+        &mut self,
+        resource_id: domain::identifiers::ResourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_global_search_target(
+            crate::routes::search::global_search_route::GlobalSearchTarget::LibraryResource(
+                resource_id,
+            ),
+            window,
+            cx,
+        );
+    }
+
+    fn navigate(
+        &mut self,
+        cx: &mut Context<Self>,
+        body: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        let previous = self.navigation_location(cx);
+        body(self, cx);
+        self.record_navigation(previous, cx);
+    }
+
+    fn navigate_held(
+        &mut self,
+        held: HeldNavigation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        body: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+    ) {
+        if self.settle_instruction_editor(held, window, cx) {
+            return;
+        }
+        self.navigate(cx, |this, cx| body(this, window, cx));
+    }
+
+    fn enter_route(
+        &mut self,
+        route: Route,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        body: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+    ) {
+        self.navigate_held(
+            HeldNavigation::Route(route),
+            window,
+            cx,
+            |this, window, cx| {
+                this.set_route(route, window, cx);
+                body(this, window, cx);
+            },
+        );
+    }
+
     pub(crate) fn close_resource_details(
         &mut self,
         _: &CloseResourceDetails,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .resource_editor
-            .as_ref()
-            .is_some_and(|editor| editor.read(cx).intent(cx).is_some())
-        {
+        if self.editor_open(cx) {
             return;
         }
-        let previous = self.navigation_location(cx);
-        self.resource_route.update(cx, |route, cx| {
-            route.close_inspector_with_window(window, cx);
+        self.navigate(cx, |this, cx| {
+            this.resource_route.update(cx, |route, cx| {
+                route.close_inspector_with_window(window, cx);
+            });
+            this.focus_route(window, cx);
         });
-        self.focus_route(window, cx);
-        self.record_navigation(previous, cx);
     }
 
     pub(crate) fn show_version_history(
-        &self,
+        &mut self,
         select: Option<domain::identifiers::RevisionId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let previous = self.navigation_location(cx);
-        self.resource_route.update(cx, |route, cx| {
-            route.open_version_history(select, window, cx);
+        self.navigate(cx, |this, cx| {
+            this.resource_route.update(cx, |route, cx| {
+                route.open_version_history(select, window, cx);
+            });
         });
-        self.record_navigation(previous, cx);
     }
 
-    pub(crate) fn show_waiting_update(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = self.navigation_location(cx);
-        self.resource_route.update(cx, |route, cx| {
-            route.open_waiting_update(window, cx);
+    pub(crate) fn show_waiting_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(cx, |this, cx| {
+            this.resource_route.update(cx, |route, cx| {
+                route.open_waiting_update(window, cx);
+            });
         });
-        self.record_navigation(previous, cx);
     }
 
-    pub(crate) fn leave_version_history(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = self.navigation_location(cx);
-        self.resource_route
-            .update(cx, |route, cx| route.close_version_history(cx));
-        self.focus_route(window, cx);
-        self.record_navigation(previous, cx);
+    pub(crate) fn leave_version_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(cx, |this, cx| {
+            this.resource_route
+                .update(cx, |route, cx| route.close_version_history(cx));
+            this.focus_route(window, cx);
+        });
     }
 
     pub(crate) fn show_resources(
@@ -398,14 +456,10 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Resources), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Resources, window, cx);
-        self.show_whole_library(cx);
-        self.focus_library_collection(window, cx);
-        self.record_navigation(previous, cx);
+        self.enter_route(Route::Resources, window, cx, |this, window, cx| {
+            this.show_whole_library(cx);
+            this.focus_library_collection(window, cx);
+        });
     }
 
     pub(crate) fn show_project(
@@ -414,31 +468,23 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Resources), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Resources, window, cx);
-        self.resource_route.update(cx, |route, cx| {
-            route.show_tag_page(None, cx);
-            route.select_workspace(WorkspaceSelection::Project(project_id), cx);
+        self.enter_route(Route::Resources, window, cx, |this, window, cx| {
+            this.resource_route.update(cx, |route, cx| {
+                route.show_tag_page(None, cx);
+                route.select_workspace(WorkspaceSelection::Project(project_id), cx);
+            });
+            this.focus_library_collection(window, cx);
         });
-        self.focus_library_collection(window, cx);
-        self.record_navigation(previous, cx);
     }
 
     pub(crate) fn show_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Resources), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Resources, window, cx);
-        self.resource_route.update(cx, |route, cx| {
-            route.select_workspace(WorkspaceSelection::GlobalVault, cx);
-            route.show_tag_page(Some(tag), cx);
+        self.enter_route(Route::Resources, window, cx, |this, window, cx| {
+            this.resource_route.update(cx, |route, cx| {
+                route.select_workspace(WorkspaceSelection::GlobalVault, cx);
+                route.show_tag_page(Some(tag), cx);
+            });
+            this.focus_library_collection(window, cx);
         });
-        self.focus_library_collection(window, cx);
-        self.record_navigation(previous, cx);
     }
 
     fn show_whole_library(&self, cx: &mut Context<Self>) {
@@ -454,17 +500,13 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Prompts), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Prompts, window, cx);
-        self.show_whole_library(cx);
-        self.prompt_view(window, cx).update(cx, |view, cx| {
-            view.refresh(cx);
-            view.refresh_harness_connection(cx);
+        self.enter_route(Route::Prompts, window, cx, |this, window, cx| {
+            this.show_whole_library(cx);
+            this.prompt_view(window, cx).update(cx, |view, cx| {
+                view.refresh(cx);
+                view.refresh_harness_connection(cx);
+            });
         });
-        self.record_navigation(previous, cx);
     }
 
     pub(crate) fn show_usage(
@@ -473,13 +515,9 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Usage), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Usage, window, cx);
-        self.show_whole_library(cx);
-        self.record_navigation(previous, cx);
+        self.enter_route(Route::Usage, window, cx, |this, _, cx| {
+            this.show_whole_library(cx);
+        });
     }
 
     pub(crate) fn show_evals(
@@ -488,12 +526,7 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Evals), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Evals, window, cx);
-        self.record_navigation(previous, cx);
+        self.enter_route(Route::Evals, window, cx, |_, _, _| {});
     }
 
     pub(crate) fn show_discover(
@@ -515,13 +548,9 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Discover), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Discover, window, cx);
-        self.show_whole_library(cx);
-        self.record_navigation(previous, cx);
+        self.enter_route(Route::Discover, window, cx, |this, _, cx| {
+            this.show_whole_library(cx);
+        });
     }
 
     pub(crate) fn show_updated_source(
@@ -550,13 +579,7 @@ impl KitlingDesktop {
                     .map(|member| member.resource_id.clone())
             });
         match member {
-            Some(resource_id) => self.open_global_search_target(
-                crate::routes::search::global_search_route::GlobalSearchTarget::LibraryResource(
-                    resource_id,
-                ),
-                window,
-                cx,
-            ),
+            Some(resource_id) => self.open_resource(resource_id, window, cx),
             None => self.show_resources(&ShowResources, window, cx),
         }
     }
@@ -567,13 +590,7 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_global_search_target(
-            crate::routes::search::global_search_route::GlobalSearchTarget::LibraryResource(
-                action.0.clone(),
-            ),
-            window,
-            cx,
-        );
+        self.open_resource(action.0.clone(), window, cx);
         self.show_version_history(None, window, cx);
     }
 
@@ -583,15 +600,12 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::NewPrompt, window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Prompts, window, cx);
-        self.show_whole_library(cx);
-        self.prompt_view(window, cx)
-            .update(cx, |view, cx| view.new_prompt(window, cx));
-        self.record_navigation(previous, cx);
+        self.navigate_held(HeldNavigation::NewPrompt, window, cx, |this, window, cx| {
+            this.set_route(Route::Prompts, window, cx);
+            this.show_whole_library(cx);
+            this.prompt_view(window, cx)
+                .update(cx, |view, cx| view.new_prompt(window, cx));
+        });
     }
 
     pub(crate) fn show_contexts(
@@ -600,17 +614,13 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Contexts), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Contexts, window, cx);
-        self.show_whole_library(cx);
-        self.context_view(window, cx).update(cx, |view, cx| {
-            view.refresh(cx);
-            view.refresh_harness_connection(cx);
+        self.enter_route(Route::Contexts, window, cx, |this, window, cx| {
+            this.show_whole_library(cx);
+            this.context_view(window, cx).update(cx, |view, cx| {
+                view.refresh(cx);
+                view.refresh_harness_connection(cx);
+            });
         });
-        self.record_navigation(previous, cx);
     }
 
     pub(crate) fn new_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -628,9 +638,7 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Settings, window, cx);
-        self.record_navigation(previous, cx);
+        self.navigate(cx, |this, cx| this.set_route(Route::Settings, window, cx));
     }
 
     pub(crate) fn show_about(
@@ -683,36 +691,30 @@ impl KitlingDesktop {
         {
             return;
         }
-        let previous = self.navigation_location(cx);
-        self.settings_route
-            .update(cx, |settings, cx| settings.set_page(page, cx));
-        self.set_route(Route::Settings, window, cx);
-        self.record_navigation(previous, cx);
+        self.navigate(cx, |this, cx| {
+            this.settings_route
+                .update(cx, |settings, cx| settings.set_page(page, cx));
+            this.set_route(Route::Settings, window, cx);
+        });
     }
 
     pub(crate) fn set_settings_page(
-        &self,
+        &mut self,
         page: SettingsPage,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Page(page), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.settings_route
-            .update(cx, |settings, cx| settings.set_page(page, cx));
-        self.record_navigation(previous, cx);
+        self.navigate_held(HeldNavigation::Page(page), window, cx, |this, _, cx| {
+            this.settings_route
+                .update(cx, |settings, cx| settings.set_page(page, cx));
+        });
     }
 
     pub(crate) fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settle_instruction_editor(HeldNavigation::Leave, window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        let return_route = self.settings_route.read(cx).return_route();
-        self.set_route(return_route, window, cx);
-        self.record_navigation(previous, cx);
+        self.navigate_held(HeldNavigation::Leave, window, cx, |this, window, cx| {
+            let return_route = this.settings_route.read(cx).return_route();
+            this.set_route(return_route, window, cx);
+        });
     }
 
     pub(crate) fn resume_held_navigation(
@@ -771,18 +773,20 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Filter(filter), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        if self.route(cx) != Route::Resources {
-            self.set_route(Route::Resources, window, cx);
-        }
-        self.resource_route.update(cx, |route, cx| {
-            route.set_kind_filter(filter, cx);
-            route.focus_collection(window, cx);
-        });
-        self.record_navigation(previous, cx);
+        self.navigate_held(
+            HeldNavigation::Filter(filter),
+            window,
+            cx,
+            |this, window, cx| {
+                if this.route(cx) != Route::Resources {
+                    this.set_route(Route::Resources, window, cx);
+                }
+                this.resource_route.update(cx, |route, cx| {
+                    route.set_kind_filter(filter, cx);
+                    route.focus_collection(window, cx);
+                });
+            },
+        );
     }
 
     pub(crate) fn show_source_members(
@@ -791,17 +795,17 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Resources, window, cx);
-        self.resource_route.update(cx, |route, cx| {
-            // A source's members are the user's Library, not a Project's.
-            route.select_workspace(WorkspaceSelection::GlobalVault, cx);
-            route.clear_filters(window, cx);
-            route.set_tag_filter(None, false, cx);
-            route.set_source_filter(Some(filter), cx);
-            route.focus_collection(window, cx);
+        self.navigate(cx, |this, cx| {
+            this.set_route(Route::Resources, window, cx);
+            this.resource_route.update(cx, |route, cx| {
+                // A source's members are the user's Library, not a Project's.
+                route.select_workspace(WorkspaceSelection::GlobalVault, cx);
+                route.clear_filters(window, cx);
+                route.set_tag_filter(None, false, cx);
+                route.set_source_filter(Some(filter), cx);
+                route.focus_collection(window, cx);
+            });
         });
-        self.record_navigation(previous, cx);
     }
 
     pub(crate) fn show_setup(
@@ -810,38 +814,40 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Setup), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        let settings_return = (self.route(cx) == Route::Settings)
-            .then(|| self.settings_route.read(cx).return_route());
-        drop(self.change_setup_preference(
-            desktop_app::preference_writer::SetupPreferenceChange::Seen,
+        self.navigate_held(
+            HeldNavigation::Route(Route::Setup),
+            window,
             cx,
-        ));
-        // Setup starts over at its first step; after a skip, adding waits for the choices again.
-        let skipped = self.setup_route.update(cx, |route, cx| {
-            route.restart_steps(cx);
-            route.set_settings_return(settings_return);
-            let skipped = route.session().state() == SetupState::Skipped;
-            if skipped {
-                route.update_session(SetupSession::await_choices, cx);
-            }
-            skipped
-        });
-        self.set_route(Route::Setup, window, cx);
-        let setup_focus_handle = self.setup_route.focus_handle(cx);
-        setup_focus_handle.focus(window, cx);
-        if skipped || self.setup_route.read(cx).session().state() == SetupState::Error {
-            drop(self.change_setup_preference(
-                desktop_app::preference_writer::SetupPreferenceChange::Resumed,
-                cx,
-            ));
-            self.library
-                .update(cx, |library, cx| library.retry_setup(window, cx));
-        }
-        self.record_navigation(previous, cx);
+            |this, window, cx| {
+                let settings_return = (this.route(cx) == Route::Settings)
+                    .then(|| this.settings_route.read(cx).return_route());
+                drop(this.change_setup_preference(
+                    desktop_app::preference_writer::SetupPreferenceChange::Seen,
+                    cx,
+                ));
+                // Setup starts over at its first step; after a skip, adding waits for the choices again.
+                let skipped = this.setup_route.update(cx, |route, cx| {
+                    route.restart_steps(cx);
+                    route.set_settings_return(settings_return);
+                    let skipped = route.session().state() == SetupState::Skipped;
+                    if skipped {
+                        route.update_session(SetupSession::await_choices, cx);
+                    }
+                    skipped
+                });
+                this.set_route(Route::Setup, window, cx);
+                let setup_focus_handle = this.setup_route.focus_handle(cx);
+                setup_focus_handle.focus(window, cx);
+                if skipped || this.setup_route.read(cx).session().state() == SetupState::Error {
+                    drop(this.change_setup_preference(
+                        desktop_app::preference_writer::SetupPreferenceChange::Resumed,
+                        cx,
+                    ));
+                    this.library
+                        .update(cx, |library, cx| library.retry_setup(window, cx));
+                }
+            },
+        );
     }
 
     pub(crate) fn leave_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -862,20 +868,17 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::SkipSetup, window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.setup_route.update(cx, |route, cx| {
-            route.update_session(SetupSession::skip, cx);
-            cx.notify();
+        self.navigate_held(HeldNavigation::SkipSetup, window, cx, |this, window, cx| {
+            this.setup_route.update(cx, |route, cx| {
+                route.update_session(SetupSession::skip, cx);
+                cx.notify();
+            });
+            drop(this.change_setup_preference(
+                desktop_app::preference_writer::SetupPreferenceChange::Skipped,
+                cx,
+            ));
+            this.set_route(Route::Resources, window, cx);
         });
-        drop(self.change_setup_preference(
-            desktop_app::preference_writer::SetupPreferenceChange::Skipped,
-            cx,
-        ));
-        self.set_route(Route::Resources, window, cx);
-        self.record_navigation(previous, cx);
     }
 
     pub(crate) fn return_to_library(
@@ -884,25 +887,28 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settle_instruction_editor(HeldNavigation::ReturnToLibrary, window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        let completed = self.setup_route.update(cx, |route, cx| {
-            let completed = route.update_session(SetupSession::complete_without_resources, cx);
-            cx.notify();
-            completed || route.session().state() == SetupState::Complete
-        });
-        if completed {
-            drop(self.change_setup_preference(
-                desktop_app::preference_writer::SetupPreferenceChange::Completed,
-                cx,
-            ));
-            // Adoption already publishes the read model and requests its resource page.
-            // Keep that live session when opening the Library after setup.
-        }
-        self.set_route(Route::Resources, window, cx);
-        self.focus_library_collection(window, cx);
-        self.record_navigation(previous, cx);
+        self.navigate_held(
+            HeldNavigation::ReturnToLibrary,
+            window,
+            cx,
+            |this, window, cx| {
+                let completed = this.setup_route.update(cx, |route, cx| {
+                    let completed =
+                        route.update_session(SetupSession::complete_without_resources, cx);
+                    cx.notify();
+                    completed || route.session().state() == SetupState::Complete
+                });
+                if completed {
+                    drop(this.change_setup_preference(
+                        desktop_app::preference_writer::SetupPreferenceChange::Completed,
+                        cx,
+                    ));
+                    // Adoption already publishes the read model and requests its resource page.
+                    // Keep that live session when opening the Library after setup.
+                }
+                this.set_route(Route::Resources, window, cx);
+                this.focus_library_collection(window, cx);
+            },
+        );
     }
 }

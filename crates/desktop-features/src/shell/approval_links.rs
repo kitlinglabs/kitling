@@ -10,7 +10,6 @@
 //! the user's to press too. Any other URL is refused and logged, with no effect.
 
 use crate::actions::{OpenApprovalLink, OpenDiscoverLink, OpenSharedSkill, RevealDiscover};
-use crate::routes::search::global_search_route::GlobalSearchTarget;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::shell::menu_bar::MenuBarHost;
 use crate::shell::navigation::SettingsPage;
@@ -159,11 +158,7 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_global_search_target(
-            GlobalSearchTarget::LibraryResource(resource_id.clone()),
-            window,
-            cx,
-        );
+        self.open_resource(resource_id.clone(), window, cx);
         window.push_notification(
             Notification::info(ALREADY_DECIDED).id::<NothingWaitingNotice>(),
             cx,
@@ -177,11 +172,9 @@ impl KitlingDesktop {
         cx: &mut Context<Self>,
     ) {
         match place {
-            ApprovalPlace::Resource(resource_id) => self.open_global_search_target(
-                GlobalSearchTarget::LibraryResource(resource_id.clone()),
-                window,
-                cx,
-            ),
+            ApprovalPlace::Resource(resource_id) => {
+                self.open_resource(resource_id.clone(), window, cx);
+            }
             ApprovalPlace::AgentSettings => {
                 self.open_settings_page(SettingsPage::Agents, window, cx);
             }
