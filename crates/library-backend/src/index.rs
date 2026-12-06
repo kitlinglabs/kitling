@@ -298,16 +298,60 @@ mod tests {
         let reading = writing.fork_execution_lane();
         reading.with(|store| store.is_uninitialized())?;
         let session = LibraryWriteSession::acquire(root.path())?;
+        // A second dispatcher keeps the waiting event's callsite enabled for the reader's
+        // thread-local subscriber (see the scheduler's span tests).
+        let _second_dispatcher =
+            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let (reader_waiting, reader_waits) = std::sync::mpsc::sync_channel(1);
         let read = std::thread::scope(|scope| {
-            let read = scope.spawn(|| reading.with_authoritative(|store| store.is_uninitialized()));
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            let read = scope.spawn(|| {
+                let subscriber = tracing_subscriber::layer::SubscriberExt::with(
+                    tracing_subscriber::registry(),
+                    SignalOnWait(reader_waiting),
+                );
+                tracing::subscriber::with_default(subscriber, || {
+                    reading.with_authoritative(|store| store.is_uninitialized())
+                })
+            });
+            // Storage logs that a writer waits for this process's holder just before it blocks.
+            let waited = reader_waits.recv_timeout(std::time::Duration::from_secs(10));
             drop(session);
-            read.join()
-        })
-        .map_err(|_| "read lane panicked")?;
+            (waited, read.join())
+        });
+        let (waited, read) = (read.0, read.1.map_err(|_| "read lane panicked")?);
+        assert_eq!(waited, Ok(()), "the read did not wait for the write");
         assert!(read.is_ok(), "{:?}", read.err());
         drop(writing);
         Ok(())
+    }
+
+    /// Signals when storage logs that a writer waits for another thread's lock.
+    struct SignalOnWait(std::sync::mpsc::SyncSender<()>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for SignalOnWait {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _context: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct IsWait(bool);
+            impl tracing::field::Visit for IsWait {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    self.0 |= field.name() == "message"
+                        && format!("{value:?}")
+                            == "library writer lock held by another thread; waiting";
+                }
+            }
+            let mut is_wait = IsWait(false);
+            event.record(&mut is_wait);
+            if is_wait.0 {
+                let _ = self.0.try_send(());
+            }
+        }
     }
 
     #[test]
