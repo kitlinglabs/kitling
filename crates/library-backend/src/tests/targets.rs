@@ -17,7 +17,6 @@ fn registered_project_source_removal_root_is_accepted() -> Result<(), Box<dyn Er
         scope: Scope::Project,
         project_id: Some("project-1".into()),
         adopted_digest: "digest".into(),
-        status: SourceStatus::InSync,
         ..source_ref(
             "codex-project-review",
             HarnessId::Codex,
@@ -50,7 +49,6 @@ fn project_source_removal_root_fails_closed_when_ownership_or_location_mismatche
         scope: Scope::Project,
         project_id: Some("missing-project".into()),
         adopted_digest: "digest".into(),
-        status: SourceStatus::InSync,
         ..source_ref(
             "codex-project-review",
             HarnessId::Codex,
@@ -131,7 +129,6 @@ fn target_preview_loads_files_when_source_matches_the_exact_artifact_location()
     snapshot.resources[0].add_source(domain::resource::NativeSourceRef {
         format: domain::resource::RepresentationFormat::CursorAgentMarkdown,
         adopted_digest: resource.bundle_digest.to_string(),
-        status: domain::resource::SourceStatus::InSync,
         ..source_ref(
             "exact-cursor-source",
             HarnessId::Cursor,

@@ -64,11 +64,8 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
             .find(|candidate| candidate.id == resource.id)
             .ok_or("resource missing from authority")?;
         resource_state.add_source(NativeSourceRef {
-            id: source_id.into(),
-            harness: domain::harness::HarnessId::Cursor,
             scope: Scope::Project,
             project_id: Some(project_id.into()),
-            logical_path: format!("/.cursor/{source_id}"),
             real_path: format!("/tmp/{source_id}"),
             format: if resource.kind == ResourceKind::Command {
                 RepresentationFormat::CursorCommandMarkdown
@@ -76,11 +73,11 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
                 RepresentationFormat::CursorAgentMarkdown
             },
             adopted_digest: resource.bundle_digest.to_string(),
-            delivered_bundle_digest: None,
-            status: SourceStatus::InSync,
-            ownership: domain::resource::SourceOwnership::Uncommitted,
-            approved_digest: None,
-            observed_digest: None,
+            ..source_ref(
+                source_id,
+                domain::harness::HarnessId::Cursor,
+                &format!("/.cursor/{source_id}"),
+            )
         })?;
     }
     let inherited_user_state = snapshot
@@ -89,34 +86,26 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
         .find(|candidate| candidate.id == inherited_user.id)
         .ok_or("inherited user resource missing from authority")?;
     inherited_user_state.add_source(NativeSourceRef {
-        id: "source-user".into(),
-        harness: domain::harness::HarnessId::Cursor,
-        scope: Scope::User,
-        project_id: None,
-        logical_path: "/.cursor/source-user".into(),
         real_path: "/tmp/source-user".into(),
         format: RepresentationFormat::CursorAgentMarkdown,
         adopted_digest: inherited_user.bundle_digest.to_string(),
-        delivered_bundle_digest: None,
-        status: SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref(
+            "source-user",
+            domain::harness::HarnessId::Cursor,
+            "/.cursor/source-user",
+        )
     })?;
     inherited_user_state.add_source(NativeSourceRef {
-        id: "source-project-b-extra-harness".into(),
-        harness: domain::harness::HarnessId::OpenCode,
         scope: Scope::Project,
         project_id: Some("project-b".into()),
-        logical_path: "/.opencode/source-project-b-extra-harness".into(),
         real_path: "/tmp/source-project-b-extra-harness".into(),
         format: RepresentationFormat::OpenCodeAgentMarkdown,
         adopted_digest: inherited_user.bundle_digest.to_string(),
-        delivered_bundle_digest: None,
-        status: SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref(
+            "source-project-b-extra-harness",
+            domain::harness::HarnessId::OpenCode,
+            "/.opencode/source-project-b-extra-harness",
+        )
     })?;
     snapshot.targets.push(HarnessTarget {
         id: crate::test_support::test_id("target-project-a"),
@@ -300,19 +289,13 @@ fn harness_pages_include_only_resources_present_in_that_harness()
     )?;
     let mut source_sources = source_resource.sources.clone();
     source_sources.push(NativeSourceRef {
-        id: "source-claude".into(),
-        harness: HarnessId::ClaudeCode,
-        scope: domain::resource::Scope::User,
-        project_id: None,
-        logical_path: "~/.claude/skills/source/SKILL.md".into(),
         real_path: "/native/claude/source/SKILL.md".into(),
-        format: domain::resource::RepresentationFormat::AgentSkill,
         adopted_digest: source_resource.bundle_digest.to_string(),
-        delivered_bundle_digest: None,
-        status: domain::resource::SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref(
+            "source-claude",
+            HarnessId::ClaudeCode,
+            "~/.claude/skills/source/SKILL.md",
+        )
     });
     source_resource.replace_sources(source_sources)?;
     let receipt_resource = create_test_resource(
@@ -331,19 +314,15 @@ fn harness_pages_include_only_resources_present_in_that_harness()
     )?;
     let mut missing_sources = missing_resource.sources.clone();
     missing_sources.push(NativeSourceRef {
-        id: "source-missing".into(),
-        harness: HarnessId::ClaudeCode,
-        scope: domain::resource::Scope::User,
-        project_id: None,
-        logical_path: "~/.claude/commands/missing.md".into(),
         real_path: "/native/claude/missing.md".into(),
         format: domain::resource::RepresentationFormat::ClaudeCommandMarkdown,
         adopted_digest: missing_resource.bundle_digest.to_string(),
-        delivered_bundle_digest: None,
         status: domain::resource::SourceStatus::Missing,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref(
+            "source-missing",
+            HarnessId::ClaudeCode,
+            "~/.claude/commands/missing.md",
+        )
     });
     missing_resource.replace_sources(missing_sources)?;
 

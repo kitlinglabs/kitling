@@ -260,19 +260,10 @@ fn clearing_source_delivery_digest_keeps_resource_and_source_authority_in_sync()
     let mut snapshot = store.authoritative_snapshot()?;
     let resource = &mut snapshot.resources[0];
     let mut source = NativeSourceRef {
-        id: "source-1".into(),
-        harness: HarnessId::Codex,
-        scope: Scope::User,
-        project_id: None,
-        logical_path: "skills/delivered/SKILL.md".into(),
         real_path: "/native/skills/delivered/SKILL.md".into(),
-        format: RepresentationFormat::AgentSkill,
         adopted_digest: resource.bundle_digest.to_string(),
         delivered_bundle_digest: Some(resource.bundle_digest.to_string()),
-        status: SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref("source-1", HarnessId::Codex, "skills/delivered/SKILL.md")
     };
     resource.replace_sources(vec![source.clone()])?;
     store.publish_authoritative_snapshot(&snapshot, "source-delivery-recorded")?;

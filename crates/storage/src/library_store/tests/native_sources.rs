@@ -10,19 +10,12 @@ fn source(
     status: SourceStatus,
 ) -> NativeSourceRef {
     NativeSourceRef {
-        id: id.to_owned(),
-        harness: HarnessId::Codex,
         scope,
         project_id: project_id.map(str::to_owned),
-        logical_path: format!("skills/{id}/SKILL.md"),
         real_path: format!("/native/{id}/SKILL.md"),
-        format: RepresentationFormat::AgentSkill,
         adopted_digest: "digest".to_owned(),
-        delivered_bundle_digest: None,
         status,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref(id, HarnessId::Codex, &format!("skills/{id}/SKILL.md"))
     }
 }
 

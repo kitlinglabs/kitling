@@ -17,7 +17,6 @@ fn missing_sources_on_one_resource_share_one_authoritative_publication()
     let original_updated_at = snapshot.resources[0].updated_at.clone();
     let cursor_source = NativeSourceRef {
         adopted_digest: resource.bundle_digest.to_string(),
-        status: SourceStatus::InSync,
         ..source_ref(
             "missing-cursor-source",
             HarnessId::Cursor,
@@ -26,7 +25,6 @@ fn missing_sources_on_one_resource_share_one_authoritative_publication()
     };
     let codex_source = NativeSourceRef {
         adopted_digest: resource.bundle_digest.to_string(),
-        status: SourceStatus::InSync,
         ..source_ref(
             "missing-codex-source",
             HarnessId::Codex,

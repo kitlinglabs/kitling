@@ -641,27 +641,19 @@ fn linking_a_differing_native_copy_records_no_harness_change() -> Result<(), Box
 fn history_reads_include_saved_copies_while_published_reads_exclude_them()
 -> Result<(), Box<dyn Error>> {
     use domain::harness::HarnessId;
-    use domain::resource::{
-        NativeSourceRef, RepresentationFormat, Scope, SourceOwnership, SourceStatus,
-    };
+    use domain::resource::NativeSourceRef;
     use storage::authoring::{AdoptedResourceFile, ResourceAuthoring, SavedCopyOutcome};
 
     let fixture = restore_fixture()?;
     let root = fixture.library.path();
     let source = NativeSourceRef {
-        id: "source-cursor".into(),
-        harness: HarnessId::Cursor,
-        scope: Scope::User,
-        project_id: None,
-        logical_path: "~/.cursor/skills/restorable".into(),
         real_path: "/Users/ada/.cursor/skills/restorable".into(),
-        format: RepresentationFormat::AgentSkill,
         adopted_digest: "bundle".into(),
-        delivered_bundle_digest: None,
-        status: SourceStatus::InSync,
-        ownership: SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref(
+            "source-cursor",
+            HarnessId::Cursor,
+            "~/.cursor/skills/restorable",
+        )
     };
     let SavedCopyOutcome::Saved(saved) = ResourceAuthoring::default().save_copy_revision(
         root,

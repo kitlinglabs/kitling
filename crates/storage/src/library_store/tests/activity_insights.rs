@@ -667,19 +667,13 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
     std::fs::write(&native_skill, "# Sourced")?;
     let mut native_sources = sourced.sources.clone();
     native_sources.push(NativeSourceRef {
-        id: "sourced-claude".into(),
-        harness: HarnessId::ClaudeCode,
-        scope: Scope::User,
-        project_id: None,
-        logical_path: "~/.claude/skills/sourced/SKILL.md".into(),
         real_path: native_skill.display().to_string(),
-        format: RepresentationFormat::AgentSkill,
         adopted_digest: sourced.bundle_digest.to_string(),
-        delivered_bundle_digest: None,
-        status: SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref(
+            "sourced-claude",
+            HarnessId::ClaudeCode,
+            "~/.claude/skills/sourced/SKILL.md",
+        )
     });
     sourced.replace_sources(native_sources)?;
     let target = |id: &str, harness: HarnessId| HarnessTarget {
@@ -887,19 +881,13 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
     std::fs::write(&native_skill, "# Offered")?;
     let mut native_sources = skill.sources.clone();
     native_sources.push(NativeSourceRef {
-        id: "offered-claude".into(),
-        harness: HarnessId::ClaudeCode,
-        scope: Scope::User,
-        project_id: None,
-        logical_path: "~/.claude/skills/offered/SKILL.md".into(),
         real_path: native_skill.display().to_string(),
-        format: RepresentationFormat::AgentSkill,
         adopted_digest: skill.bundle_digest.to_string(),
-        delivered_bundle_digest: None,
-        status: SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref(
+            "offered-claude",
+            HarnessId::ClaudeCode,
+            "~/.claude/skills/offered/SKILL.md",
+        )
     });
     skill.replace_sources(native_sources)?;
     let mut snapshot = empty_library_snapshot();

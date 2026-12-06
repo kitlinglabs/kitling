@@ -5,7 +5,7 @@ use super::authority_metadata::replace_resource_metadata;
 use super::schema::DATABASE_SCHEMA_VERSION;
 use super::*;
 use crate::authoring::{LibraryWriteSession, ResourceAuthoring};
-use crate::test_support::skill_input;
+use crate::test_support::{skill_input, source_ref};
 use chrono::Utc;
 use domain::{
     draft::ResourceDraft,

@@ -268,19 +268,14 @@ fn setup_cursor_preview_fixture(
     fs::create_dir_all(&artifact_root)?;
     fs::write(artifact_root.join("SKILL.md"), "# Observed Cursor skill\n")?;
     snapshot.resources[0].add_source(domain::resource::NativeSourceRef {
-        id: "cursor-preview-source".into(),
-        harness: HarnessId::Cursor,
-        scope: Scope::User,
-        project_id: None,
-        logical_path: logical_source_path.to_string_lossy().into_owned(),
         real_path: artifact_root.to_string_lossy().into_owned(),
         format: domain::resource::RepresentationFormat::CursorAgentMarkdown,
         adopted_digest: resource.bundle_digest.to_string(),
-        delivered_bundle_digest: None,
-        status: domain::resource::SourceStatus::InSync,
-        ownership: domain::resource::SourceOwnership::Uncommitted,
-        approved_digest: None,
-        observed_digest: None,
+        ..source_ref(
+            "cursor-preview-source",
+            HarnessId::Cursor,
+            &logical_source_path.to_string_lossy(),
+        )
     })?;
     let resource = snapshot.resources[0].clone();
     LibraryStore::open(library.path())?
