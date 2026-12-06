@@ -1070,13 +1070,10 @@ impl UpstreamSnapshot {
         folders.dedup();
         let mut top_level: Vec<UpstreamPath> = Vec::with_capacity(folders.len());
         for folder in folders {
-            if top_level
-                .last()
-                .is_some_and(|ancestor| ancestor.contains(&folder))
-            {
-                continue;
+            // Any of them, not only the last: `a-b` sorts between `a` and `a/c`.
+            if !top_level.iter().any(|ancestor| ancestor.contains(&folder)) {
+                top_level.push(folder);
             }
-            top_level.push(folder);
         }
         top_level.into_iter().map(Some).collect()
     }
@@ -2065,6 +2062,28 @@ mod tests {
             );
         }
         assert!(validate_members(&[member("a", Some("x"))?, member("b", Some("xy"))?]).is_ok());
+        Ok(())
+    }
+
+    /// A skill's own subfolder is part of it even when a sibling's name sorts between the two
+    /// (`-` sorts before `/`).
+    #[test]
+    fn a_skill_inside_another_is_not_a_member_of_its_own() -> Result<(), ValidationError> {
+        let snapshot = UpstreamSnapshot::new(
+            commit(),
+            vec![
+                file("a/SKILL.md", "# A\n", false),
+                file("a-b/SKILL.md", "# A B\n", false),
+                file("a/c/SKILL.md", "# C\n", false),
+            ],
+        )?;
+        assert_eq!(
+            snapshot.member_folders(),
+            [
+                Some(UpstreamPath::parse("a")?),
+                Some(UpstreamPath::parse("a-b")?)
+            ]
+        );
         Ok(())
     }
 
