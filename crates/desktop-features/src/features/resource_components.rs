@@ -61,19 +61,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resource_kind_svgs_are_embedded_and_theme_aware() {
-        assert!(crate::app_asset_exists(SKILL_ICON_PATH));
-        assert!(crate::app_asset_exists(COMMAND_ICON_PATH));
-        assert!(crate::app_asset_exists(POWER_ICON_PATH));
-
-        let svg_result = std::str::from_utf8(include_bytes!(
-            "../../../../apps/desktop/assets/ui/graduation-cap.svg"
-        ));
-        assert!(svg_result.is_ok(), "skill icon should be valid UTF-8 SVG");
-        let svg = svg_result.unwrap_or_default();
-
-        assert!(svg.contains("viewBox=\"0 0 24 24\""));
-        assert!(svg.contains("stroke=\"currentColor\""));
-        assert!(svg.contains("lucide-graduation-cap"));
+    fn resource_kind_icons_are_app_assets_painted_in_the_text_color() {
+        // Instructions use gpui-component's own book icon, not an app asset.
+        for kind in [
+            ResourceKind::Skill,
+            ResourceKind::Agent,
+            ResourceKind::Command,
+        ] {
+            crate::assert_theme_aware_icon(&resource_kind_icon(kind).path());
+        }
+        crate::assert_theme_aware_icon(POWER_ICON_PATH);
     }
 }

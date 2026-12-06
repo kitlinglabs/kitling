@@ -154,8 +154,8 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_icons_are_theme_aware_embedded_svgs() {
-        assert!(crate::app_asset_exists(PROMPTS_ICON_PATH));
-        assert!(crate::app_asset_exists(USAGE_ICON_PATH));
+    fn sidebar_icons_are_app_assets_painted_in_the_text_color() {
+        crate::assert_theme_aware_icon(PROMPTS_ICON_PATH);
+        crate::assert_theme_aware_icon(USAGE_ICON_PATH);
     }
 }
