@@ -851,6 +851,7 @@ impl Render for SourcesSettingsView {
         let list = match load {
             SourcesLoad::NotLoaded => v_flex()
                 .id("sources-loading")
+                .test_support()
                 .role(Role::Status)
                 .aria_label(LOADING_SOURCES)
                 .gap_2()

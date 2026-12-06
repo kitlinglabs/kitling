@@ -4,8 +4,11 @@
 //! Needs you and a Scored group; Test Plan and Release Notes have neither an eval nor runs, so
 //! Add eval offers them.
 
+use crate::routes::evals::evals_presenters::LOADING;
+use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+use engine::commands::OperationKind;
 use gpui_verify::query::{Query, RoleName};
 use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
@@ -29,6 +32,55 @@ fn test_plan_sheet(id: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Evals, id, Seed::fixture())?
         .act(Act::Click(Query::button("Add eval")))
         .act(Act::Click(skill("Test Plan"))))
+}
+
+/// The page's loading, error, and busy states, reached by faulting the overview read, which is
+/// named for its first command (`read_eval_skills`). The window's runs read the overview too, so
+/// a fault covers every opening read or none, never one by its position.
+fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let overview = |answer| ReadFault::new(OperationKind::ReadEvalSkills, answer);
+    let load_error = || Query::id("evals-error");
+    let card = || Query::role(RoleName::Native(gpui::Role::Region)).with_id("evals-inspector");
+    let refresh = || Act::keys("cmd-1 cmd-6");
+    Ok(vec![
+        // A read that never answers: the loading panel, and nothing else.
+        Scenario::new(ScenarioRoute::Evals, "loading", Seed::fixture())?
+            .fault(overview(FaultAnswer::Hold))
+            .expect(Expectation::Present(
+                Query::status(LOADING).with_id("evals-loading"),
+            ))
+            .expect(Expectation::Absent(load_error()))
+            .expect(Expectation::Absent(Query::id("evals-no-tests"))),
+        // The first read fails: the error, never the empty state.
+        Scenario::new(ScenarioRoute::Evals, "load-failed", Seed::fixture())?
+            .fault(overview(FaultAnswer::Fail))
+            .expect(Expectation::Present(load_error()))
+            .expect(Expectation::Absent(Query::id("evals-loading")))
+            .expect(Expectation::Absent(Query::id("evals-no-tests"))),
+        // A re-read fails after the page showed: the results stay, with "Couldn’t refresh" and
+        // Try again above them. The first four reads (every opening read) answer; each return to
+        // the page reads again.
+        Scenario::new(ScenarioRoute::Evals, "refresh-failed", Seed::fixture())?
+            .fault(overview(FaultAnswer::Fail).after(4))
+            .act(refresh())
+            .act(refresh())
+            .act(refresh())
+            .act(refresh())
+            .expect(Expectation::Present(card()))
+            .expect(Expectation::Present(
+                Query::status(REFRESH_FAILED).with_id("evals-refresh-failed"),
+            ))
+            .expect(Expectation::Present(Query::button(TRY_AGAIN)))
+            .expect(Expectation::Absent(load_error())),
+        // A busy Library is retried quietly until it answers.
+        Scenario::new(ScenarioRoute::Evals, "busy-recovers", Seed::fixture())?
+            .fault(overview(FaultAnswer::Busy).times(4))
+            .act(Act::WaitMs(4_000))
+            .expect(Expectation::Present(card()))
+            .expect(Expectation::Never(load_error()))
+            .expect(Expectation::Never(Query::id("evals-refresh-failed")))
+            .expect(Expectation::Never(Query::button(TRY_AGAIN))),
+    ])
 }
 
 fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
@@ -714,6 +766,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))),
     ]
     .into_iter()
+    .chain(states()?)
     .chain(sheet_scenarios()?)
     .chain(saved_sheet_scenarios()?)
     .chain(run_popover_scenarios()?)

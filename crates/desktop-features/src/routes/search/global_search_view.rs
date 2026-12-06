@@ -177,6 +177,7 @@ impl GlobalSearchView {
     ) -> gpui::AnyElement {
         div()
             .id(id)
+            .test_support()
             .role(Role::Alert)
             .aria_label(failure.clone())
             .flex()

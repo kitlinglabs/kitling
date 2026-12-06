@@ -32,8 +32,9 @@ fn load_error() -> Query {
     Query::id("usage-error")
 }
 
+/// What an empty Library shows in the numbers' place.
 fn empty_state() -> Query {
-    Query::id("usage-empty-state")
+    Query::id("usage-notice")
 }
 
 fn refresh_status() -> Act {

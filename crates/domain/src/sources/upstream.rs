@@ -1347,7 +1347,10 @@ mod tests {
             removed.files.remove(which);
             for changed in [byte, mode, removed] {
                 let verified = changed.verify();
-                prop_assert!(verified.is_err(), "{changed:?}");
+                prop_assert!(
+                    matches!(&verified, Err(error) if error.field == "upstreamDigest"),
+                    "{verified:?}: {changed:?}"
+                );
             }
         }
     }

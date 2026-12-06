@@ -45,9 +45,9 @@ impl ControllerLane {
         QueryAdmission::Proceed(Some(registration.queries.admit_read(key)))
     }
 
-    /// Answers a Resource page or detail, Prompt, or Context read that a verify scenario faults
-    /// (`crate::verify_faults`) instead of running it: busy and failed reads settle with that
-    /// error, and a held read never settles. `None` when the read is not faulted and runs as
+    /// Answers a Resource page or detail, sources, Prompt, or Context read that a verify scenario
+    /// faults (`crate::verify_faults`) instead of running it: busy and failed reads settle with
+    /// that error, and a held read never settles. `None` when the read is not faulted and runs as
     /// usual.
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     pub(super) fn fault_query(

@@ -414,6 +414,11 @@ impl LibrarySessionController {
             if accepted {
                 tracing::warn!(error = %message, offset = request.offset, "resource page load failed");
             }
+            // The refresh that asked for the page ends with it, so the list shows the failure and
+            // its retry rather than a refresh still running.
+            if matches!(self.session.status(), LibraryWatchStatus::Pending) {
+                self.set_status(LibraryWatchStatus::Watching, cx);
+            }
             return;
         }
         if matches!(
@@ -513,6 +518,38 @@ mod tests {
                 );
             });
         });
+    }
+
+    /// Refresh Status whose list re-read fails ends as a failure with Try again, never as a
+    /// refresh that goes on.
+    #[gpui::test]
+    fn a_refresh_whose_page_read_fails_offers_try_again(cx: &mut gpui::TestAppContext) {
+        use crate::test_harness::{drawn, fault_in};
+        use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+        use engine::commands::OperationKind;
+        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+        library
+            .create_skill("Review", "# Review")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (view, cx) = open_library(cx, &library);
+        fault_in(
+            &[ReadFault::new(
+                OperationKind::ReadResourcePage,
+                FaultAnswer::Fail,
+            )],
+            cx,
+        );
+        view.update_in(cx, |view, window, cx| {
+            view.library
+                .update(cx, |library, cx| library.reload(window, cx));
+        });
+        for _ in 0..10 {
+            cx.executor().advance_clock(super::super::DEBOUNCE_DELAY);
+            settle_library(cx);
+        }
+        assert!(!drawn("resources-updating", cx), "the refresh ended");
+        assert!(drawn("resources-refresh-failed", cx));
+        assert!(drawn("resources-refresh-retry", cx));
     }
 
     #[gpui::test]

@@ -2,7 +2,7 @@
 //! holds the eleven Resources in `apps/desktop/tests/fixtures/library-source/fixture.json`.
 
 use crate::routes::library::harness_line::{NO_HARNESS_YET, SET_UP_HARNESSES};
-use crate::routes::paged_query_collection::TRY_AGAIN;
+use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
 use engine::commands::OperationKind;
@@ -1045,6 +1045,21 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(alert("resources-load-error")))
             .expect(Expectation::Present(Query::button(TRY_AGAIN)))
             .expect(Expectation::Absent(Query::id("resource-empty-state"))),
+        // A re-read fails with the list shown: every row stays, with "Couldn’t refresh" and Try
+        // again above them.
+        Scenario::new(ScenarioRoute::Resources, "refresh-failed", Seed::fixture())?
+            .fault(page(FaultAnswer::Fail).after_rows())
+            .act(Act::keys("cmd-shift-r"))
+            .act(Act::WaitMs(4_000))
+            .expect(Expectation::Present(
+                Query::status(REFRESH_FAILED).with_id("resources-refresh-failed"),
+            ))
+            .expect(Expectation::Present(Query::button(TRY_AGAIN)))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: FIXTURE_RESOURCES,
+            })
+            .expect(Expectation::Never(Query::id("resources-load-error"))),
         // A busy Library is retried quietly until it answers: three busy answers cover every
         // opening read, so the read the list keeps is busy at least once, and it answers within
         // the backoff. No frame offers a retry or shows an alert.

@@ -15,6 +15,7 @@ use crate::routes::settings::harness_presenters::{
     RESTART_NOW, SHOW_DETAILS, SKILLS_FOLDER, YOUR_OWN, more_actions_label,
 };
 use crate::routes::settings::harnesses_view::NONE_FOUND_NOTE;
+use crate::routes::settings::sources_settings::{COULDNT_READ, LOADING_SOURCES};
 use crate::routes::setup::verify_scenarios::continue_setup;
 use crate::verify::scenario::{LibraryFileSeed, Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
@@ -480,9 +481,50 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(Act::ScrollTo(Query::button("Copy path")))
             .expect(Expectation::Present(Query::button("Copy path"))),
     ];
+    scenarios.extend(states()?);
     scenarios.extend(help()?);
     scenarios.extend(more_harnesses()?);
     Ok(scenarios)
+}
+
+/// Harnesses while the first status check runs, and Sources' loading and error states
+/// (`read_upstream`, the sources list's read).
+fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let sources = |answer| ReadFault::new(OperationKind::ReadUpstream, answer);
+    let failed = || Query::status(COULDNT_READ).with_id("sources-failed");
+    Ok(vec![
+        page("harnesses-loading", "Harnesses")?
+            .fault(ReadFault::new(OperationKind::Refresh, FaultAnswer::Hold))
+            .expect(Expectation::Present(Query::id("harness-settings-loading")))
+            .expect(Expectation::Absent(Query::id(
+                "harness-settings-load-error",
+            ))),
+        page("sources-loading", "Sources")?
+            .fault(sources(FaultAnswer::Hold))
+            .expect(Expectation::Present(
+                Query::status(LOADING_SOURCES).with_id("sources-loading"),
+            ))
+            .expect(Expectation::Absent(failed()))
+            .expect(Expectation::Absent(Query::id("sources-empty-text"))),
+        // The first read fails: the failure and its retry, never "No sources yet".
+        page("sources-load-failed", "Sources")?
+            .fault(sources(FaultAnswer::Fail))
+            .expect(Expectation::Present(failed()))
+            .expect(Expectation::Present(Query::button(TRY_AGAIN)))
+            .expect(Expectation::Absent(Query::id("sources-empty-text"))),
+        // Skip changes the source, and the re-read after it fails: its row stays.
+        Scenario::new(
+            ScenarioRoute::Settings,
+            "sources-refresh-failed",
+            Seed::Marketplace(crate::verify::scenario::MarketplaceSeed::NewSkills),
+        )?
+        .fault(sources(FaultAnswer::Fail).after_rows())
+        .act(Act::Click(tree_item("Sources")))
+        .act(Act::Click(Query::button(NEW_SKILLS_SKIP)))
+        .expect(Expectation::Present(failed()))
+        .expect(Expectation::Present(Query::button(TRY_AGAIN)))
+        .expect(Expectation::Present(Query::button(NEW_SKILLS_ADD))),
+    ])
 }
 
 fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {

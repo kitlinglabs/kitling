@@ -4,8 +4,8 @@ use crate::busy_backoff::BUSY_BACKOFF;
 use crate::routes::usage::usage_presenters::tests::overview;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{
-    TempLibrary, drawn, notice_count, nth_keyed as nth, open_library, redraw, settle,
-    settle_library, shell_window,
+    TempLibrary, click, drawn, fault_in, notice_count, nth_keyed as nth, open_library, redraw,
+    settle, settle_library, shell_window,
 };
 use desktop_ui::rendered_node;
 use engine::errors::FailureClass;
@@ -1106,27 +1106,36 @@ fn a_failed_refresh_keeps_the_page(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Try again clears the error at once: the page shows it is loading, never the old error while
-/// the new read runs.
+/// A first read that fails says so, never that nothing was used, and Try again reads it again:
+/// the error gives way to the page loading at once, then to what the read answers.
 #[gpui::test]
-fn retrying_clears_the_error(cx: &mut gpui::TestAppContext) {
-    let (shell, cx) = shell_window(cx);
+fn a_failed_first_read_is_an_error_until_try_again_answers(cx: &mut gpui::TestAppContext) {
+    use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+    use engine::commands::OperationKind;
+    let overview_read = |answer| ReadFault::new(OperationKind::ReadUsageOverview, answer);
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = open_library(cx, &library);
+    fault_in(&[overview_read(FaultAnswer::Fail)], cx);
     show_usage(&shell, cx);
-    let view = usage_view(&shell, cx);
-    view.update(cx, |view, cx| {
-        view.has_library = true;
-        let ticket = view.begin_read_for_test();
-        view.receive_for_test(ticket, Err(failed("the disk went away")), cx);
-    });
-    settle(cx);
+    settle_library(cx);
     assert!(drawn("usage-error", cx), "a first read that fails says so");
-    view.update(cx, |view, cx| {
-        view.begin_read_for_test();
-        cx.notify();
-    });
-    settle(cx);
+    assert!(
+        !drawn("usage-notice", cx),
+        "a failed read is not an empty Library"
+    );
+
+    fault_in(&[overview_read(FaultAnswer::Hold)], cx);
+    click("usage-retry", cx);
+    settle_library(cx);
     assert!(!drawn("usage-error", cx), "retrying clears the error");
     assert!(drawn("usage-loading", cx), "and shows the read running");
+
+    fault_in(&[], cx);
+    usage_view(&shell, cx).update(cx, UsageView::refresh);
+    settle_library(cx);
+    assert!(!drawn("usage-loading", cx), "the read answered");
+    assert!(!drawn("usage-error", cx));
+    assert!(drawn("usage-notice", cx), "an empty Library says so");
 }
 
 /// A busy Library is Kitling's own scheduling, not the person's problem: the read is retried

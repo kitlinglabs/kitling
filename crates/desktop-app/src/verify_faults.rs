@@ -7,7 +7,8 @@
 //!
 //! The verify mount installs [`VerifyFaults`] from the scenario before the frame's window opens.
 //! The supervisor's direct reads (`supervisor::proposals::execute_direct`) consult it, and so do
-//! the Resource page and detail, Prompt, and Context reads its lanes run for the query store
+//! the Resource page and detail, sources, Prompt, and Context reads its lanes run for the query
+//! store
 //! (`supervisor::controller::query_admission`), a version's files, the Library refresh and a
 //! window's change its lanes run (`supervisor::controller::fault_work`), and the catalog
 //! refresh (`crate::catalog::CatalogService::refresh`).
@@ -242,6 +243,7 @@ impl Read {
                 Some(Self::Command(OperationKind::ReadResourcePage))
             }
             LibraryQueryKey::ResourceDetail(_) => Some(Self::Command(OperationKind::ReadResource)),
+            LibraryQueryKey::Sources => Some(Self::Command(OperationKind::ReadUpstream)),
             _ => match ContentRead::for_key(key) {
                 Some(read) => Some(Self::Content(read)),
                 None => None,
@@ -445,6 +447,10 @@ mod tests {
         assert_eq!(
             Read::for_key(&detail),
             Some(Read::Command(OperationKind::ReadResource))
+        );
+        assert_eq!(
+            Read::for_key(&LibraryQueryKey::Sources),
+            Some(Read::Command(OperationKind::ReadUpstream))
         );
         let prompts = LibraryQueryKey::PromptCollection {
             query: String::new(),

@@ -174,9 +174,9 @@ fn notify_watchers(state: &mut super::registry::LibraryRegistry, library: &Libra
 }
 
 pub(super) struct DirectReads {
-    runtime: Arc<LibraryRuntime>,
+    pub(super) runtime: Arc<LibraryRuntime>,
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
-    faults: Option<crate::verify_faults::VerifyFaults>,
+    pub(super) faults: Option<crate::verify_faults::VerifyFaults>,
 }
 
 /// Runs one command at the runtime's current generation, as the app, outside the query store.

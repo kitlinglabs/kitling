@@ -525,9 +525,9 @@ impl Host {
             EvalError::Lane(EvalLaneRefusal::Closed) => {
                 failed(ErrorCode::Busy, "the Library is closing; try again")
             }
-            EvalError::Library(detail) | EvalError::NotSaved(detail) => {
-                failed(ErrorCode::Internal, detail)
-            }
+            EvalError::Library(detail)
+            | EvalError::LibraryBusy(detail)
+            | EvalError::NotSaved(detail) => failed(ErrorCode::Internal, detail),
             EvalError::NoTests => failed(
                 ErrorCode::NotFound,
                 "this skill has no eval cases yet: draft some with eval_cases_draft and add \

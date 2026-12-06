@@ -5,7 +5,10 @@ use crate::routes::evals::evals_presenters::tests::{
 };
 use crate::routes::evals::evals_presenters::{EvalsPage, evals_page};
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{click, notification_counter, settle, shell_window};
+use crate::test_harness::{
+    TempLibrary, advance_quietly, click, drawn, fault_in, notification_counter, open_library,
+    settle, settle_library, shell_window,
+};
 use desktop_ui::rendered_node;
 use domain::eval_result::{GraderFailure, TrialOutcome};
 use domain::harness::HarnessId;
@@ -975,4 +978,24 @@ fn the_list_builds_only_the_rows_in_view(cx: &mut gpui::TestAppContext) {
         drawn(cx).contains(&desktop_ui::keyed_id("evals-row", "skill-150")),
         "the selected row scrolled into view"
     );
+}
+
+/// A busy Library is asked again quietly: the page goes on loading, then shows what it read.
+#[gpui::test]
+fn a_busy_overview_is_read_again_quietly(cx: &mut gpui::TestAppContext) {
+    use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+    use engine::commands::OperationKind;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = open_library(cx, &library);
+    set_up(cx);
+    // The window's runs read the overview too.
+    fault_in(
+        &[ReadFault::new(OperationKind::ReadEvalSkills, FaultAnswer::Busy).times(3)],
+        cx,
+    );
+    show_evals(&shell, cx);
+    settle_library(cx);
+    assert!(drawn("evals-loading", cx), "the first answer is busy");
+    advance_quietly(&["evals-error"], 40, cx);
+    assert!(!drawn("evals-loading", cx), "the page shows");
 }

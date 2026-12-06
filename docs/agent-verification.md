@@ -164,6 +164,10 @@ concatenates them. Prompts and Contexts, whose views sit directly under `routes/
 | resources | `loading` | `fixture "library"`, `read_resource_page` `hold` | status `resource-library-loading`; no error, no empty state |
 | resources | `load-failed` | `fixture "library"`, `read_resource_page` `fail` | alert `resources-load-error` ("Couldn’t load resources") with "Try again"; no empty state |
 | resources | `busy-recovers` | `fixture "library"`, `read_resource_page` `busy` `times: 3` | waits 4 s: the Code Review row; never "Try again", an alert, or `resources-load-error` on any frame |
+| resources | `refresh-failed` | `fixture "library"`, `read_resource_page` `fail` `after_rows` | Refresh Status (`cmd-shift-r`): all 11 rows stay, status `resources-refresh-failed` ("Couldn’t refresh") with "Try again"; never `resources-load-error` |
+| resources | `palette-loading` | `fixture "library"`, `read_prompt_page` `hold` | opens the palette (`cmd-k`), types "qqqq": no "No results" while one search is unanswered, no error |
+| resources | `palette-load-failed` | `fixture "library"`, `read_prompt_page` `fail` | types "sql" in the palette: alert `global-search-prompt-error` with "Try again", and the SQL Review result stays |
+| resources | `palette-busy-recovers` | `fixture "library"`, `read_prompt_page` `busy` `times: 3` | types "qqqq" in the palette, waits 4 s: "No results"; never the alert or "Try again" on any frame |
 | resources | `detail-load-failed` | `fixture "library"`, `read_resource` `fail` | clicks Code Review: alert `resource-detail-load-error` ("Couldn’t open this item") with "Try again" |
 | prompts | `empty` | `fixture "library"` | "New prompt" twice (toolbar and empty-state call to action) |
 | prompts | `loading` | `fixture "library"`, `read_prompt_page` `hold` | status "Loading prompts"; no error, no empty state |
@@ -184,8 +188,16 @@ concatenates them. Prompts and Contexts, whose views sit directly under `routes/
 | usage | `load-failed` | `fixture "library"`, overview read `fail` | the error (`usage-error`) with "Try again"; no skeleton, no empty state |
 | usage | `refresh-failed` | `fixture "library"`, overview read `fail` `after: 4` | three visits away and back (`cmd-1 cmd-5`): the page's content stays, status "Couldn’t refresh" with "Try again"; no full-page error |
 | usage | `busy-recovers` | `fixture "library"`, overview read `busy` `times: 4` | waits 4 s (`wait_ms`): content; never "Try again", `usage-error`, or `usage-refresh-failed` on any frame |
+| evals | `loading` | `fixture "library"`, `read_eval_skills` `hold` | status `evals-loading`; no error, no empty state |
+| evals | `load-failed` | `fixture "library"`, `read_eval_skills` `fail` | the error (`evals-error`); no loading panel, no empty state |
+| evals | `refresh-failed` | `fixture "library"`, `read_eval_skills` `fail` `after: 4` | four visits away and back (`cmd-1 cmd-6`): the results stay, status `evals-refresh-failed` ("Couldn’t refresh") with "Try again"; no `evals-error` |
+| evals | `busy-recovers` | `fixture "library"`, `read_eval_skills` `busy` `times: 4` | waits 4 s: the results; never "Try again", `evals-error`, or `evals-refresh-failed` on any frame |
 | settings | `general` | `fixture "library"` | "Show in Finder", "Copy path", "Run setup again", "Clear history", switch "Open at login" |
 | settings | `harnesses-load-failed` | `fixture "library"`, `refresh` `fail` | opens Harnesses: alert `harness-settings-load-error` ("Couldn’t check your harnesses") with "Try again"; no `harness-settings-loading` panel |
+| settings | `harnesses-loading` | `fixture "library"`, `refresh` `hold` | opens Harnesses: the `harness-settings-loading` panel; no error |
+| settings | `sources-loading` | `fixture "library"`, `read_upstream` `hold` | opens Sources: status `sources-loading`; no failure, no empty state |
+| settings | `sources-load-failed` | `fixture "library"`, `read_upstream` `fail` | opens Sources: status `sources-failed` with "Try again"; no empty state |
+| settings | `sources-refresh-failed` | `marketplace` `new_skills`, `read_upstream` `fail` `after_rows` | opens Sources, skips the new skills: the source's row stays, status `sources-failed` with "Try again" |
 
 A `setup` scenario opens on Setup's first step, as a first run does; every other route starts
 with setup complete.
@@ -227,7 +239,8 @@ be put into its loading, error, and busy states:
 
 - `read`: a Library command kind in snake_case (`LibraryCommand::ReadUsageOverview` is
   `read_usage_overview`; the Resource list's page read is `read_resource_page` and a
-  Resource's detail read `read_resource`), or one of the Prompt and Context reads, which are not Library
+  Resource's detail read `read_resource`; the Evals overview, several commands in one read, is
+  `read_eval_skills`; the Settings → Sources list is `read_upstream`), or one of the Prompt and Context reads, which are not Library
   commands: `read_prompt_page` (the Prompt list), `read_prompt` (one Prompt),
   `read_context_collections` (the Context list), `read_context_documents` (a Context's notes
   list), `read_context_collection` (one Context), `read_context_document` (one note), and
@@ -256,7 +269,7 @@ be put into its loading, error, and busy states:
   holds rows for (a list with at least one entry, or a detail already read). Reads before that
   neither answer the fault nor count toward `after` or `times`, so a `refresh-failed` scenario
   can fail the re-read after a change however many reads opening the route took. Only the
-  query store's reads (Resource, Prompt, Context) have rows; a direct read never matches.
+  query store's reads (Resource, Prompt, Context, Sources) have rows; a direct read never matches.
 
 The verify mount installs them as `desktop_app::verify_faults::VerifyFaults` (a gpui global,
 compiled only for tests and the `verify` feature, never into a release) before the window
@@ -266,7 +279,8 @@ marketplace sharing). Resource page and detail, Prompt, and Context reads run on
 supervisor's lanes for the query store: `ControllerLane::fault_query`
 (`supervisor/controller/query_admission.rs`) answers a faulted one before it runs, settling its
 query with the busy or failed error through `LibraryQueryStore::complete_read`, or never
-settling it for `hold`. `ControllerLane::fault_work` (`supervisor/controller.rs`) answers a
+settling it for `hold`. The Sources list's read is answered the same way where it runs
+(`supervisor/sources.rs`), and the Evals overview's in `supervisor/evals.rs`. `ControllerLane::fault_work` (`supervisor/controller.rs`) answers a
 faulted version's files read through its reply, publishes a faulted `refresh` as a failed
 reconcile's status, and publishes a faulted `mutate` as a failed write. The catalog refresh
 consults them in `CatalogService::refresh`.

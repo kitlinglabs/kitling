@@ -905,6 +905,22 @@ fn the_overview_reads_an_untested_skills_quality() -> TestResult {
 }
 
 #[test]
+fn only_a_busy_library_is_worth_asking_again() {
+    use engine::errors::FailureClass;
+    let failed = |class| {
+        EvalError::from(crate::errors::CommandFailure {
+            class,
+            detail: "the Library is locked".to_owned(),
+        })
+    };
+    let busy = failed(FailureClass::Busy);
+    assert!(matches!(busy, EvalError::LibraryBusy(_)), "{busy:?}");
+    assert_eq!(busy.to_string(), "the Library is locked");
+    let broken = failed(FailureClass::Storage);
+    assert!(matches!(broken, EvalError::Library(_)), "{broken:?}");
+}
+
+#[test]
 fn a_head_the_library_could_not_read_is_read_again() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let cache = HeadCache::default();

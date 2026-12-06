@@ -49,6 +49,7 @@ use domain::eval_suite_reader::DraftCase;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
+use engine::errors::FailureClass;
 use engine::eval_checks::{CheckResult, EvalRunStart, RunSubject, run_check};
 use engine::eval_estimate::{CaseShape, Parallelism, PlannedWork, RunArms, TrialStats};
 use engine::eval_overview::{
@@ -76,6 +77,7 @@ use eval_runner::runner::{ConfirmChanged, EvalProgress, EvalRunRequest, run_eval
 use eval_runner::trial::ArmInput;
 use harnesses::trial::Env;
 
+use crate::errors::CommandFailure;
 use crate::library::LibraryRuntime;
 use crate::preferences::eval_setup::{EvalModel, EvalSetup};
 use crate::scheduling::eval_lane::{EvalLaneRefusal, RunLabel};
@@ -240,6 +242,9 @@ pub enum EvalError {
     Skill(#[from] SkillLoadError),
     #[error("{0}")]
     Library(String),
+    /// The Library had no room for a command: asked again, it answers.
+    #[error("{0}")]
+    LibraryBusy(String),
     #[error("the run's results couldn't be saved: {0}")]
     NotSaved(String),
     #[error(transparent)]
@@ -259,6 +264,15 @@ pub enum EvalError {
     Probe(#[from] ProbeError),
     #[error(transparent)]
     Draft(#[from] eval_runner::helper::HelperError),
+}
+
+impl From<CommandFailure> for EvalError {
+    fn from(failure: CommandFailure) -> Self {
+        match failure.class {
+            FailureClass::Busy => Self::LibraryBusy(failure.detail),
+            _ => Self::Library(failure.detail),
+        }
+    }
 }
 
 /// A harness that can't run trials here, and why.
@@ -1106,7 +1120,7 @@ impl From<EvalError> for EvalRunFailure {
     fn from(error: EvalError) -> Self {
         let kind = match &error {
             EvalError::Lane(_) => EvalRunFailureKind::Busy,
-            EvalError::Library(_) => EvalRunFailureKind::Library,
+            EvalError::Library(_) | EvalError::LibraryBusy(_) => EvalRunFailureKind::Library,
             EvalError::NotSaved(_) => EvalRunFailureKind::NotSaved,
             EvalError::NoHarness { skipped } => EvalRunFailureKind::NoHarness {
                 reasons: skipped.iter().map(cannot_run).collect(),
@@ -1462,7 +1476,7 @@ impl Going<'_> {
 
 fn not_saved(error: EvalError) -> EvalError {
     match error {
-        EvalError::Library(detail) => EvalError::NotSaved(detail),
+        EvalError::Library(detail) | EvalError::LibraryBusy(detail) => EvalError::NotSaved(detail),
         other => other,
     }
 }
@@ -2002,9 +2016,7 @@ pub(crate) fn execute(
     runtime: &LibraryRuntime,
     command: impl FnOnce(engine::ids::Generation) -> LibraryCommand,
 ) -> Result<CommandResult, EvalError> {
-    runtime
-        .execute_current(command)
-        .map_err(|failure| EvalError::Library(failure.detail))
+    runtime.execute_current(command).map_err(EvalError::from)
 }
 
 pub(crate) fn unexpected(what: &str) -> EvalError {

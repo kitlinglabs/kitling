@@ -16,16 +16,21 @@ use async_channel::Receiver;
 use domain::eval_run::EvalRunId;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
+#[cfg(any(test, feature = "test-support", feature = "verify"))]
+use engine::commands::OperationKind;
 use engine::commands::{CommandResult, LibraryCommand};
+use engine::errors::FailureClass;
 use engine::eval_checks::EvalRunStart;
 use engine::eval_estimate::PlannedWork;
 use engine::eval_overview::EvalOverview;
 use engine::eval_records::{EvalRevision, EvalRunRecord};
 use engine::mutations::LibraryMutation;
 use gpui::{App, AppContext as _, Task};
+use runtime::errors::CommandFailure;
 use runtime::evals::waits::RunBudget;
 use runtime::evals::{
-    EvalEnvironment, EvalRunEvent, EvalRunFailure, EvalRunFailureKind, SkippedHarness, WhenBusy,
+    EvalEnvironment, EvalError, EvalRunEvent, EvalRunFailure, EvalRunFailureKind, SkippedHarness,
+    WhenBusy,
 };
 use runtime::outcomes::LibraryMutationUpdate;
 use runtime::preferences::eval_setup::EvalSetup;
@@ -40,6 +45,17 @@ pub struct StartedEvalRun {
     pub done: Receiver<()>,
 }
 
+/// A busy Library keeps its class, so the page asks again instead of showing an error.
+fn read_error(error: EvalError) -> SupervisorRequestError {
+    match error {
+        EvalError::LibraryBusy(detail) => SupervisorRequestError::Command(CommandFailure {
+            class: FailureClass::Busy,
+            detail,
+        }),
+        error => SupervisorRequestError::Failed(error.to_string()),
+    }
+}
+
 impl LibraryRequestHandle {
     pub fn read_eval_overview(
         &self,
@@ -48,12 +64,21 @@ impl LibraryRequestHandle {
         now_ms: i64,
         cx: &App,
     ) -> Task<Result<EvalOverview, SupervisorRequestError>> {
-        let Some(runtime) = self.handle.registered_runtime(&self.library) else {
+        let Some(reads) = self.handle.direct_reads(&self.library, cx) else {
             return SupervisorRequestError::not_open();
         };
         cx.background_spawn(async move {
-            runtime::evals::read_overview(&runtime, &baselines, &context, now_ms)
-                .map_err(|error| SupervisorRequestError::Failed(error.to_string()))
+            // The overview is several commands; a verify scenario faults it by its first.
+            #[cfg(any(test, feature = "test-support", feature = "verify"))]
+            if let Some(answer) = reads
+                .faults
+                .as_ref()
+                .and_then(|faults| faults.answer(OperationKind::ReadEvalSkills))
+            {
+                return Err(read_error(answer.failure().await.into()));
+            }
+            runtime::evals::read_overview(&reads.runtime, &baselines, &context, now_ms)
+                .map_err(read_error)
         })
     }
 

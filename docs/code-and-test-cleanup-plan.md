@@ -12,8 +12,7 @@ code; nothing was measured. Each step names the check that proves it.
 In progress. Its open decisions (D1–D4) were settled on 2026-12-06; see Decisions. Phases 0 and
 1 built (2026-12-06), including `proptest` with the first properties on storage timestamps
 (P0.2), the `cargo xtask refusals` gate (P0.3) and the shared test support every crate's tests
-now use (P0.1, P1.1–P1.7). Left: P7.3–P7.4, the typed requests of P6.4 (after P7.3), Phase 8 and
-Phase 9.
+now use (P0.1, P1.1–P1.7). Every phase is built; the entries below say what each left as it was.
 
 P7.2 built (2026-12-06). Route states are `route_state_tests.rs`; the four JSONL transcript
 formats share `activity/format_contract_tests.rs` (OpenCode reads a database, so its tests stay
@@ -55,7 +54,7 @@ hand-built lines use `muted_line`/`text_line`/`plain_status_line` (which now ret
 element, so callers keep their text size); Discover's `status_line` is gone; Sources' read and
 check failures are `RefreshStatus::failed`; `Tone::text_color` is public. Each route's
 scenarios end on a frame with exactly one level 1 heading and no skipped level
-(`<route>_headings_outline_the_page` in `apps/desktop/src/verify_app_tests.rs`, from
+(checked with each scenario's expectations in `apps/desktop/src/verify_app_tests.rs`, from
 `gpui_verify::outline`).
 
 P3.2 built: the nine `settings_row_with_leading` rows and Evals' `drafting_row` are `SettingRow`
@@ -159,6 +158,32 @@ code behind the deletions was checked with `cargo mutants`: no missed mutant is 
 deleted tests asserted. The two MCP patch tests were checked by reading instead (their code yields
 no mutant that builds): `mcp_{resource,prompt}_update_changes_only_the_fields_it_names` assert the
 same fields. `source_decisions_are_the_users_own` stays until P7.3's actor table replaces it.
+
+P7.3 and P6.4 built (2026-12-06): one engine table says who may make the user's decisions; MCP
+tools build typed `protocol::Request`s, with argument checks tested at unit level; single-route
+shell checks live in their route's tests; busy retries are tested at unit level. Left as they
+were: the runtime's `kitling_skill_tests.rs` and `host/eval_tests.rs`, where no lower test makes
+the same claim (the drafted-task refusals are the only tests of their messages).
+
+P7.4 built (2026-12-06): the slow route scenarios and serial matrices are generated tests with a
+guard, and each scenario runs once for its expectations and its headings. The longest test fell
+from 41 s to 12 s. Left whole because they are cheap: release-fixture migrations (up to 0.2 s),
+the edited tree in `recovery_tests` (0.17 s), `responsive_layout_tests` (up to 0.1 s), the
+spec-parity golden (0.09 s), and the stale-read tests in `execution/tests.rs` (no test there takes
+2 s).
+
+Phase 8 built (2026-12-06). Mutation runs over the code behind the properties found gaps, closed
+with Phase 9's tests. The remaining missed mutants were judged equivalent, defensive or unrelated
+by reading, and the mutants were not run again after the new tests.
+
+Phase 9 built (2026-12-06). Applying into a read-only install folder was covered already
+(`linked_group_failure_still_delivers_the_remaining_harnesses`,
+`a_copy_still_outdated_after_its_delivery_needs_attention`). Setup has no state scenarios: it reads
+no Library, only waits for harness detection. Search has no `refresh-failed`, and Settings no
+`busy-recovers`: its Sources list does not retry a busy Library quietly. The new scenarios found
+two bugs, both fixed: Evals showed an error when the Library was only busy, and Resources stayed on
+"Updating" when the list's re-read failed after Refresh Status. The `usage` `loading` and
+`load-failed` scenarios checked for the absence of an ID nothing draws; they now name the real one.
 
 Starting point:
 
