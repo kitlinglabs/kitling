@@ -185,6 +185,11 @@ two bugs, both fixed: Evals showed an error when the Library was only busy, and 
 "Updating" when the list's re-read failed after Refresh Status. The `usage` `loading` and
 `load-failed` scenarios checked for the absence of an ID nothing draws; they now name the real one.
 
+P7.3 to Phase 9 were verified together with `cargo xtask verify --full` (2026-12-06): every gate
+passed, 1,160/1,160 frames passed, and all 1,112 existing baselines matched; the 12 new scenarios'
+48 baselines were recorded after reading them. In that run the test step took 85 s and the longest
+test, a group of Resources scenarios, 14 s.
+
 Starting point:
 
 - About 470k lines of Rust and 4,227 tests (`#[test]` and `#[gpui::test]`).
