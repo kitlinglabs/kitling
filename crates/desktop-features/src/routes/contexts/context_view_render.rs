@@ -8,9 +8,10 @@ use super::{
     SAVE_CONTEXT_REQUEST, load_command,
 };
 use crate::features::collection_route::{
-    COLLECTION_HEADER_HEIGHT, ListMove, PaneLayout, StackedPane, back_to_list_button,
-    collection_row, list_box, list_column, list_status, load_more_footer, move_list_focus,
-    refresh_failed_row, search_header, toolbar_drag_band,
+    COLLECTION_HEADER_HEIGHT, ListColumn, ListColumnIds, ListMove, PaneLayout, PaneWidths,
+    StackedPane, back_to_list_button, centered_pane, centered_state, collection_row,
+    first_read_loading, move_list_focus, pane_toolbar, render_list_column, route_root,
+    split_or_stacked,
 };
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::{load_failed, refresh_failed};
@@ -24,14 +25,13 @@ use desktop_ui::primitives::button::{
 use desktop_ui::primitives::copy::{COPIED, copy_button};
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
-use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::status::{Tone, badge, text_line};
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
 use domain::prompt_context::ContextFileStatus;
 use gpui::{
     AnyElement, App, Context, Div, IntoElement, Render, Role, SharedString, Stateful, Window, div,
-    prelude::*, px, uniform_list,
+    prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -41,28 +41,23 @@ use gpui_component::{
     h_flex,
     input::Textarea,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
-    resizable::{h_resizable, resizable_panel},
-    scroll::ScrollableElement as _,
     tooltip::Tooltip,
     v_flex,
 };
-use std::ops::Range;
 
 const CONTEXT_ROW_HEIGHT: f32 = RESOURCE_COMPACT_ROW_HEIGHT;
-const CONTEXT_LIST_WIDTH: f32 = 280.;
-const CONTEXT_LIST_MIN_WIDTH: f32 = 200.;
-const CONTEXT_LIST_MAX_WIDTH: f32 = 440.;
-const CONTEXT_DETAIL_MIN_WIDTH: f32 = 380.;
+const CONTEXT_PANES: PaneWidths = PaneWidths {
+    list: 280.,
+    list_min: 200.,
+    list_max: 440.,
+    detail_min: 380.,
+};
 const CONTEXT_READER_MAX_WIDTH: f32 = 820.;
 const CONTEXT_PARTS_MAX_HEIGHT: f32 = 300.;
 const CONTEXTS_LOAD_FAILED: &str = "Couldn’t load contexts";
 const CONTEXT_LOAD_FAILED: &str = "Couldn’t open this context";
 
 impl ContextView {
-    fn shows_list_focus_ring(&self, window: &Window) -> bool {
-        window.last_input_was_keyboard() && self.list_focus_handle.is_focused(window)
-    }
-
     fn render_context_row(
         &self,
         index: usize,
@@ -134,79 +129,59 @@ impl ContextView {
         }
     }
 
-    fn render_list_column(&self, window: &Window, cx: &Context<Self>) -> Div {
+    fn render_list_column(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let count = self.visible.len();
-        let list_has_focus = self.list_focus_handle.is_focused(window);
-        let focus_ring = self.shows_list_focus_ring(window);
-        let list_scroll = self.list_scroll.clone();
-        let list_label = self.list_focus_index.and_then(|index| {
-            self.visible_collection(index).map(|context| {
-                format!("Contexts, item {} of {count}, {}", index + 1, context.title)
+        let list_label = self
+            .list_focus_index
+            .and_then(|index| {
+                self.visible_collection(index).map(|context| {
+                    format!("Contexts, item {} of {count}, {}", index + 1, context.title)
+                })
             })
-        });
+            .unwrap_or_else(|| "Contexts".to_owned());
         let searching = !self.query.read(cx).value().trim().is_empty();
-        let header = search_header("context-search-control", &self.query, "Search contexts", cx);
-        let rows = uniform_list(
-            "context-list-rows",
-            count,
-            cx.processor(move |this, range: Range<usize>, _, cx| {
-                range
-                    .filter_map(|index| {
-                        this.render_context_row(
-                            index,
-                            list_has_focus && this.list_focus_index == Some(index),
-                            focus_ring && this.list_focus_index == Some(index),
-                            cx,
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&list_scroll)
-        .size_full();
-        list_column(self.window_drag.apply(header), cx)
-            // A re-read that failed keeps the Contexts listed and says so above them.
-            .when(self.collections.error().is_some(), |this| {
-                this.child(refresh_failed_row(
-                    "contexts-refresh-failed",
-                    "contexts-refresh-retry",
-                    cx.listener(|this, _, _, cx| this.retry_collections(cx)),
-                ))
-            })
-            .when(
-                count == 0 && !self.collections.is_loading() && self.collections.error().is_none(),
-                |this| {
-                    this.child(list_status(
-                        "contexts-list-empty",
-                        if searching {
-                            "No matching contexts"
-                        } else {
-                            "No contexts in this project"
-                        },
-                        cx,
-                    ))
+        let empty_status =
+            (count == 0 && !self.collections.is_loading() && self.collections.error().is_none())
+                .then_some((
+                    "contexts-list-empty",
+                    if searching {
+                        "No matching contexts"
+                    } else {
+                        "No contexts in this project"
+                    },
+                ));
+        render_list_column(
+            ListColumn {
+                ids: ListColumnIds {
+                    search: "context-search-control",
+                    search_label: "Search contexts",
+                    refresh_failed: "contexts-refresh-failed",
+                    refresh_retry: "contexts-refresh-retry",
+                    list: "context-list",
+                    rows: "context-list-rows",
+                    load_more: "load-more-contexts",
+                    load_more_noun: "contexts",
+                    key_context: CONTEXT_LIST_CONTEXT,
                 },
-            )
-            .child(
-                list_box(
-                    "context-list",
-                    list_label.unwrap_or_else(|| "Contexts".to_owned()),
-                    &self.list_focus_handle,
-                    CONTEXT_LIST_CONTEXT,
-                    Self::open_focused_context,
-                    Self::move_list_focus,
-                    cx,
-                )
-                .child(rows)
-                .vertical_scrollbar(&list_scroll),
-            )
-            .children(load_more_footer(
-                "load-more-contexts",
-                "contexts",
-                &self.collections,
-                cx.listener(|this, _, _, cx| this.load_more_collections(cx)),
-                cx,
-            ))
+                window_drag: &self.window_drag,
+                query: &self.query,
+                collection: &self.collections,
+                count,
+                list_label,
+                focus_handle: &self.list_focus_handle,
+                focus_index: self.list_focus_index,
+                scroll: &self.list_scroll,
+                empty_status,
+                leading_row: None,
+                render_row: Self::render_context_row,
+                open_focused: Self::open_focused_context,
+                move_focus: Self::move_list_focus,
+                retry: Self::retry_collections,
+                load_more: Self::load_more_collections,
+            },
+            window,
+            cx,
+        )
     }
 
     fn render_context_menu(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -318,18 +293,7 @@ impl ContextView {
         } else {
             actions
         };
-        self.window_drag.apply(
-            div()
-                .flex()
-                .items_center()
-                .flex_none()
-                .h(px(COLLECTION_HEADER_HEIGHT))
-                .px_3()
-                .gap_2()
-                .children(self.render_back_to_list(cx))
-                .child(div().flex_1())
-                .child(actions),
-        )
+        pane_toolbar(&self.window_drag, self.render_back_to_list(cx), actions)
     }
 
     fn render_back_to_list(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -816,32 +780,11 @@ impl ContextView {
 
     fn render_detail(&self, cx: &Context<Self>) -> AnyElement {
         if self.detail.is_none() {
-            let body = div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .p_6()
-                .child(self.render_detail_placeholder(cx));
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .children(self.render_back_to_list(cx).map(|back| {
-                    self.window_drag.apply(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .h(px(COLLECTION_HEADER_HEIGHT))
-                            .px_3()
-                            .child(back),
-                    )
-                }))
-                .child(body)
-                .into_any_element();
+            return centered_pane(
+                &self.window_drag,
+                self.render_back_to_list(cx),
+                self.render_detail_placeholder(cx),
+            );
         }
         // Built when the open Context changed: the heading and the lists read the same rows.
         let notes = self.note_rows();
@@ -978,90 +921,60 @@ impl Render for ContextView {
         let has_library = self.data_root.is_some();
         let has_contexts = !self.collections.entries().is_empty();
         let searching = !self.query.read(cx).value().trim().is_empty();
-        let route = div()
-            .id("contexts-route")
-            .role(Role::Main)
-            .aria_label("Contexts")
-            .child(hidden_page_heading("contexts-page-heading", "Contexts"))
-            .relative()
-            .flex()
-            .size_full()
-            .min_w_0()
-            .min_h_0();
+        let route = route_root("contexts-route", "contexts-page-heading", "Contexts");
         if !has_contexts && self.collections.is_loading() && !searching {
-            return route
-                .child(toolbar_drag_band("contexts-titlebar", &self.window_drag))
-                // Inset under the toolbar, as the page's content is, not against its edges.
-                .child(
-                    div()
-                        .flex_1()
-                        .px_4()
-                        .pt(px(desktop_ui::tokens::WINDOW_TOOLBAR_HEIGHT))
-                        .child(loading_panel("contexts-loading", "Loading contexts", cx)),
-                )
-                .into_any_element();
+            return first_read_loading(
+                route,
+                "contexts-titlebar",
+                &self.window_drag,
+                "contexts-loading",
+                "Loading contexts",
+                cx,
+            );
         }
         // A first read that failed is an error, never "No contexts yet".
         if has_library && !has_contexts && !searching && self.collections.error().is_some() {
-            return route
-                .items_center()
-                .justify_center()
-                .child(toolbar_drag_band("contexts-titlebar", &self.window_drag))
-                .child(load_failed(
+            return centered_state(
+                route,
+                "contexts-titlebar",
+                &self.window_drag,
+                None,
+                load_failed(
                     "contexts-load-error",
                     CONTEXTS_LOAD_FAILED,
                     "contexts-retry",
                     cx.listener(|this, _, _, cx| this.retry_collections(cx)),
-                ))
-                .into_any_element();
+                ),
+            );
         }
         if !has_library || (!has_contexts && !searching) {
             // An action's message (an import that failed, say) stays above the invitation.
-            return route
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(toolbar_drag_band("contexts-titlebar", &self.window_drag))
-                .when_some(self.error.clone(), |this, error| {
-                    this.child(
-                        div()
-                            .max_w(px(520.))
-                            .child(Alert::error("contexts-error", error)),
-                    )
-                })
-                .child(Self::render_empty_library(cx))
-                .into_any_element();
+            let banner = self.error.clone().map(|error| {
+                div()
+                    .max_w(px(520.))
+                    .child(Alert::error("contexts-error", error))
+                    .into_any_element()
+            });
+            return centered_state(
+                route,
+                "contexts-titlebar",
+                &self.window_drag,
+                banner,
+                Self::render_empty_library(cx),
+            );
         }
-        if self.pane_layout == PaneLayout::Stacked {
-            let detail =
-                self.stacked_pane == StackedPane::Detail && self.selected_collection_id.is_some();
-            return route
-                .child(if detail {
-                    self.render_detail(cx)
-                } else {
-                    self.render_list_column(window, cx).into_any_element()
-                })
-                .into_any_element();
-        }
-        route
-            .child(
-                h_resizable("context-panes")
-                    .with_state(&self.panel_sizes)
-                    .child(
-                        resizable_panel()
-                            .flex_none()
-                            .size(px(CONTEXT_LIST_WIDTH))
-                            .size_range(px(CONTEXT_LIST_MIN_WIDTH)..px(CONTEXT_LIST_MAX_WIDTH))
-                            .child(self.render_list_column(window, cx)),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size_range(px(CONTEXT_DETAIL_MIN_WIDTH)..gpui::Pixels::MAX)
-                            .child(self.render_detail(cx)),
-                    ),
-            )
-            .into_any_element()
+        let show_detail =
+            self.stacked_pane == StackedPane::Detail && self.selected_collection_id.is_some();
+        split_or_stacked(
+            route,
+            self.pane_layout,
+            show_detail,
+            "context-panes",
+            &self.panel_sizes,
+            CONTEXT_PANES,
+            || self.render_list_column(window, cx),
+            || self.render_detail(cx),
+        )
     }
 }
 

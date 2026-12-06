@@ -9,13 +9,17 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role,
     ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
 };
 use gpui_base::{ObservedElement, TestSupportExt as _};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName,
     button::Button,
     input::{Input, InputEvent, InputState},
+    resizable::{ResizableState, h_resizable, resizable_panel},
+    scroll::ScrollableElement as _,
 };
+use std::ops::Range;
 
 use crate::actions::{
     OpenSelectedResource, SelectFirstResource, SelectLastResource, SelectNextResource,
@@ -25,6 +29,8 @@ use crate::features::retry::refresh_failed;
 use crate::routes::paged_query_collection::{PagedQueryCollection, QueriedPage, REFRESH_FAILED};
 use desktop_app::content_authoring::AuthoringCompletion;
 use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button, icon_button};
+use desktop_ui::primitives::feedback::loading_panel;
+use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::status::{Tone, plain_status_line};
 use desktop_ui::primitives::window_drag::WindowDrag;
@@ -330,6 +336,277 @@ pub(crate) fn load_more_footer<P: QueriedPage>(
             )
             .into_any_element()
     })
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PaneWidths {
+    pub(crate) list: f32,
+    pub(crate) list_min: f32,
+    pub(crate) list_max: f32,
+    pub(crate) detail_min: f32,
+}
+
+pub(crate) fn route_root(
+    id: &'static str,
+    heading_id: &'static str,
+    label: &'static str,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Main)
+        .aria_label(label)
+        .child(hidden_page_heading(heading_id, label))
+        .relative()
+        .flex()
+        .size_full()
+        .min_w_0()
+        .min_h_0()
+}
+
+pub(crate) fn first_read_loading(
+    route: Stateful<Div>,
+    drag_id: &'static str,
+    drag: &WindowDrag,
+    loading_id: &'static str,
+    loading_label: &'static str,
+    cx: &App,
+) -> AnyElement {
+    route
+        .child(toolbar_drag_band(drag_id, drag))
+        // Inset under the toolbar, as the page's content is, not against its edges.
+        .child(
+            div()
+                .flex_1()
+                .px_4()
+                .pt(px(WINDOW_TOOLBAR_HEIGHT))
+                .child(loading_panel(loading_id, loading_label, cx)),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn centered_state(
+    route: Stateful<Div>,
+    drag_id: &'static str,
+    drag: &WindowDrag,
+    banner: Option<AnyElement>,
+    content: impl IntoElement,
+) -> AnyElement {
+    route
+        .when(banner.is_some(), |this| this.flex_col().gap_3())
+        .items_center()
+        .justify_center()
+        .child(toolbar_drag_band(drag_id, drag))
+        .children(banner)
+        .child(content)
+        .into_any_element()
+}
+
+pub(crate) fn pane_toolbar(
+    drag: &WindowDrag,
+    back: Option<impl IntoElement>,
+    actions: impl IntoElement,
+) -> Div {
+    drag.apply(
+        div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .h(px(COLLECTION_HEADER_HEIGHT))
+            .px_3()
+            .gap_2()
+            .children(back)
+            .child(div().flex_1())
+            .child(actions),
+    )
+}
+
+pub(crate) fn with_back_header(
+    drag: &WindowDrag,
+    back: Option<impl IntoElement>,
+    body: impl IntoElement,
+) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .children(back.map(|back| {
+            drag.apply(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(COLLECTION_HEADER_HEIGHT))
+                    .px_3()
+                    .child(back),
+            )
+        }))
+        .child(body)
+        .into_any_element()
+}
+
+pub(crate) fn centered_pane(
+    drag: &WindowDrag,
+    back: Option<impl IntoElement>,
+    content: impl IntoElement,
+) -> AnyElement {
+    let body = div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .p_6()
+        .child(content);
+    with_back_header(drag, back, body)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn split_or_stacked(
+    route: Stateful<Div>,
+    layout: PaneLayout,
+    show_detail_when_stacked: bool,
+    panes_id: &'static str,
+    panel_sizes: &Entity<ResizableState>,
+    widths: PaneWidths,
+    list: impl FnOnce() -> AnyElement,
+    detail: impl FnOnce() -> AnyElement,
+) -> AnyElement {
+    if layout == PaneLayout::Stacked {
+        return route
+            .child(if show_detail_when_stacked {
+                detail()
+            } else {
+                list()
+            })
+            .into_any_element();
+    }
+    route
+        .child(
+            h_resizable(panes_id)
+                .with_state(panel_sizes)
+                .child(
+                    resizable_panel()
+                        .flex_none()
+                        .size(px(widths.list))
+                        .size_range(px(widths.list_min)..px(widths.list_max))
+                        .child(list()),
+                )
+                .child(
+                    resizable_panel()
+                        .size_range(px(widths.detail_min)..Pixels::MAX)
+                        .child(detail()),
+                ),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn list_focus_ring(focus: &FocusHandle, window: &Window) -> bool {
+    window.last_input_was_keyboard() && focus.is_focused(window)
+}
+
+pub(crate) struct ListColumnIds {
+    pub(crate) search: &'static str,
+    pub(crate) search_label: &'static str,
+    pub(crate) refresh_failed: &'static str,
+    pub(crate) refresh_retry: &'static str,
+    pub(crate) list: &'static str,
+    pub(crate) rows: &'static str,
+    pub(crate) load_more: &'static str,
+    pub(crate) load_more_noun: &'static str,
+    pub(crate) key_context: &'static str,
+}
+
+pub(crate) type RenderRowFn<V> = fn(&V, usize, bool, bool, &Context<V>) -> Option<Stateful<Div>>;
+
+pub(crate) struct ListColumn<'a, V: 'static, P: QueriedPage> {
+    pub(crate) ids: ListColumnIds,
+    pub(crate) window_drag: &'a WindowDrag,
+    pub(crate) query: &'a Entity<InputState>,
+    pub(crate) collection: &'a PagedQueryCollection<P>,
+    pub(crate) count: usize,
+    pub(crate) list_label: String,
+    pub(crate) focus_handle: &'a FocusHandle,
+    pub(crate) focus_index: Option<usize>,
+    pub(crate) scroll: &'a UniformListScrollHandle,
+    pub(crate) empty_status: Option<(&'static str, &'static str)>,
+    pub(crate) leading_row: Option<AnyElement>,
+    pub(crate) render_row: RenderRowFn<V>,
+    pub(crate) open_focused: fn(&mut V, &mut Window, &mut Context<V>),
+    pub(crate) move_focus: fn(&mut V, ListMove, &mut Context<V>),
+    pub(crate) retry: fn(&mut V, &mut Context<V>),
+    pub(crate) load_more: fn(&mut V, &mut Context<V>),
+}
+
+pub(crate) fn render_list_column<V: 'static, P: QueriedPage>(
+    spec: ListColumn<'_, V, P>,
+    window: &Window,
+    cx: &Context<V>,
+) -> AnyElement {
+    let list_has_focus = spec.focus_handle.is_focused(window);
+    let focus_ring = list_focus_ring(spec.focus_handle, window);
+    let focus_index = spec.focus_index;
+    let render_row = spec.render_row;
+    let list_scroll = spec.scroll.clone();
+    let header = search_header(spec.ids.search, spec.query, spec.ids.search_label, cx);
+    let rows = uniform_list(
+        spec.ids.rows,
+        spec.count,
+        cx.processor(move |this, range: Range<usize>, _, cx| {
+            range
+                .filter_map(|index| {
+                    render_row(
+                        this,
+                        index,
+                        list_has_focus && focus_index == Some(index),
+                        focus_ring && focus_index == Some(index),
+                        cx,
+                    )
+                })
+                .collect::<Vec<_>>()
+        }),
+    )
+    .track_scroll(&list_scroll)
+    .flex_1()
+    .min_h_0()
+    .w_full();
+    let retry = spec.retry;
+    let load_more = spec.load_more;
+    list_column(spec.window_drag.apply(header), cx)
+        .when(spec.collection.error().is_some(), |this| {
+            this.child(refresh_failed_row(
+                spec.ids.refresh_failed,
+                spec.ids.refresh_retry,
+                cx.listener(move |this, _, _, cx| retry(this, cx)),
+            ))
+        })
+        .when_some(spec.empty_status, |this, (id, text)| {
+            this.child(list_status(id, text, cx))
+        })
+        .child(
+            list_box(
+                spec.ids.list,
+                spec.list_label,
+                spec.focus_handle,
+                spec.ids.key_context,
+                spec.open_focused,
+                spec.move_focus,
+                cx,
+            )
+            .flex()
+            .flex_col()
+            .children(spec.leading_row)
+            .child(rows)
+            .vertical_scrollbar(&list_scroll),
+        )
+        .children(load_more_footer(
+            spec.ids.load_more,
+            spec.ids.load_more_noun,
+            spec.collection,
+            cx.listener(move |this, _, _, cx| load_more(this, cx)),
+            cx,
+        ))
+        .into_any_element()
 }
 
 #[derive(Clone, Copy, Debug)]

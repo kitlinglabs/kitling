@@ -5,9 +5,9 @@
 use super::{PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT, PromptPane, PromptView, prompt_words};
 use crate::actions::{CancelEditor, SaveResource};
 use crate::features::collection_route::{
-    COLLECTION_HEADER_HEIGHT, PaneLayout, StackedPane, back_to_list_button, collection_row,
-    list_box, list_column, list_status, load_more_footer, refresh_failed_row, search_header,
-    toolbar_drag_band,
+    ListColumn, ListColumnIds, PaneLayout, PaneWidths, StackedPane, back_to_list_button,
+    centered_pane, centered_state, collection_row, first_read_loading, pane_toolbar,
+    render_list_column, route_root, split_or_stacked, with_back_header,
 };
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::load_failed;
@@ -19,14 +19,13 @@ use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
-use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::status::text_line;
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
 use domain::identifiers::PromptId;
 use gpui::{
-    AnyElement, Context, Div, Focusable as _, IntoElement, Render, Role, SharedString, Stateful,
-    Window, div, prelude::*, px, uniform_list,
+    AnyElement, Context, Div, Focusable as _, IntoElement, Render, SharedString, Stateful, Window,
+    div, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _,
@@ -36,24 +35,24 @@ use gpui_component::{
     input::{Input, Textarea},
     kbd::Kbd,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu},
-    resizable::{h_resizable, resizable_panel},
-    scroll::ScrollableElement as _,
 };
-use std::ops::Range;
 
 const PROMPT_ROW_HEIGHT: f32 = RESOURCE_COMPACT_ROW_HEIGHT;
-const PROMPT_LIST_WIDTH: f32 = 280.;
-const PROMPT_LIST_MIN_WIDTH: f32 = 200.;
-const PROMPT_LIST_MAX_WIDTH: f32 = 440.;
+const PROMPT_PANES: PaneWidths = PaneWidths {
+    list: 280.,
+    list_min: 200.,
+    list_max: 440.,
+    detail_min: 360.,
+};
 const ADD_NAME_TO_SAVE: &str = "Add a name to save";
-const PROMPT_EDITOR_MIN_WIDTH: f32 = 360.;
 const PROMPT_READER_MAX_WIDTH: f32 = 760.;
 const PROMPTS_LOAD_FAILED: &str = "Couldn’t load prompts";
 const PROMPT_LOAD_FAILED: &str = "Couldn’t open this prompt";
 
 impl PromptView {
+    #[cfg(test)]
     pub(super) fn shows_list_focus_ring(&self, window: &Window) -> bool {
-        window.last_input_was_keyboard() && self.list_focus_handle.is_focused(window)
+        crate::features::collection_route::list_focus_ring(&self.list_focus_handle, window)
     }
 
     fn render_prompt_row(
@@ -202,87 +201,58 @@ impl PromptView {
         )
     }
 
-    fn render_list_column(&self, window: &Window, cx: &Context<Self>) -> Div {
+    fn render_list_column(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let prompt_count = self.prompts.entries().len();
-        let list_has_focus = self.list_focus_handle.is_focused(window);
-        let focus_ring = self.shows_list_focus_ring(window);
-        let list_scroll = self.list_scroll.clone();
-        let list_label = self.list_focus_index.and_then(|index| {
-            self.prompts.entries().get(index).map(|prompt| {
-                format!(
-                    "Prompts, item {} of {prompt_count}, {}",
-                    index + 1,
-                    prompt.name
-                )
+        let list_label = self
+            .list_focus_index
+            .and_then(|index| {
+                self.prompts.entries().get(index).map(|prompt| {
+                    format!(
+                        "Prompts, item {} of {prompt_count}, {}",
+                        index + 1,
+                        prompt.name
+                    )
+                })
             })
-        });
+            .unwrap_or_else(|| "Prompts".to_owned());
         let searching = !self.query.read(cx).value().trim().is_empty();
-        let header = search_header("prompt-search-control", &self.query, "Search prompts", cx);
-        let rows = uniform_list(
-            "prompt-list-rows",
-            prompt_count,
-            cx.processor(move |this, range: Range<usize>, _, cx| {
-                range
-                    .filter_map(|index| {
-                        this.render_prompt_row(
-                            index,
-                            list_has_focus && this.list_focus_index == Some(index),
-                            focus_ring && this.list_focus_index == Some(index),
-                            cx,
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&list_scroll)
-        .flex_1()
-        .min_h_0()
-        .w_full();
-        list_column(self.window_drag.apply(header), cx)
-            // A re-read that failed keeps the prompts listed and says so above them.
-            .when(self.prompts.error().is_some(), |this| {
-                this.child(refresh_failed_row(
-                    "prompts-refresh-failed",
-                    "prompts-refresh-retry",
-                    cx.listener(|this, _, _, cx| this.retry_prompts(cx)),
-                ))
-            })
-            .when(
-                prompt_count == 0
-                    && searching
-                    && !self.prompts.is_loading()
-                    && self.prompts.error().is_none(),
-                |this| {
-                    this.child(list_status(
-                        "prompts-search-empty",
-                        "No matching prompts",
-                        cx,
-                    ))
+        let empty_status = (prompt_count == 0
+            && searching
+            && !self.prompts.is_loading()
+            && self.prompts.error().is_none())
+        .then_some(("prompts-search-empty", "No matching prompts"));
+        render_list_column(
+            ListColumn {
+                ids: ListColumnIds {
+                    search: "prompt-search-control",
+                    search_label: "Search prompts",
+                    refresh_failed: "prompts-refresh-failed",
+                    refresh_retry: "prompts-refresh-retry",
+                    list: "prompt-list",
+                    rows: "prompt-list-rows",
+                    load_more: "load-more-prompts",
+                    load_more_noun: "prompts",
+                    key_context: PROMPT_LIST_CONTEXT,
                 },
-            )
-            .child(
-                list_box(
-                    "prompt-list",
-                    list_label.unwrap_or_else(|| "Prompts".to_owned()),
-                    &self.list_focus_handle,
-                    PROMPT_LIST_CONTEXT,
-                    Self::open_focused_prompt,
-                    Self::move_list_focus,
-                    cx,
-                )
-                .flex()
-                .flex_col()
-                .children(self.render_draft_row(cx))
-                .child(rows)
-                .vertical_scrollbar(&list_scroll),
-            )
-            .children(load_more_footer(
-                "load-more-prompts",
-                "prompts",
-                &self.prompts,
-                cx.listener(|this, _, _, cx| this.load_more_prompts(cx)),
-                cx,
-            ))
+                window_drag: &self.window_drag,
+                query: &self.query,
+                collection: &self.prompts,
+                count: prompt_count,
+                list_label,
+                focus_handle: &self.list_focus_handle,
+                focus_index: self.list_focus_index,
+                scroll: &self.list_scroll,
+                empty_status,
+                leading_row: self.render_draft_row(cx).map(IntoElement::into_any_element),
+                render_row: Self::render_prompt_row,
+                open_focused: Self::open_focused_prompt,
+                move_focus: Self::move_list_focus,
+                retry: Self::retry_prompts,
+                load_more: Self::load_more_prompts,
+            },
+            window,
+            cx,
+        )
     }
 
     fn render_more_menu(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -353,17 +323,7 @@ impl PromptView {
             .when(self.authoring.baseline().is_some(), |this| {
                 this.child(self.render_more_menu(cx))
             });
-        self.window_drag.apply(
-            div()
-                .flex()
-                .items_center()
-                .h(px(COLLECTION_HEADER_HEIGHT))
-                .px_3()
-                .gap_2()
-                .children(self.render_back_to_list(cx))
-                .child(div().flex_1())
-                .child(actions),
-        )
+        pane_toolbar(&self.window_drag, self.render_back_to_list(cx), actions)
     }
 
     fn render_back_to_list(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -435,9 +395,10 @@ impl PromptView {
         let content = match &self.pane {
             PromptPane::Editing(_) => return self.render_editor(cx).into_any_element(),
             PromptPane::Loading(_) => {
-                return self.with_back_header(
+                return with_back_header(
+                    &self.window_drag,
+                    self.render_back_to_list(cx),
                     loading_panel("prompt-loading", "Loading prompt", cx).flex_1(),
-                    cx,
                 );
             }
             PromptPane::LoadFailed { .. } => load_failed(
@@ -469,16 +430,7 @@ impl PromptView {
                 |error| Alert::error("prompt-error", error).into_any_element(),
             ),
         };
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .child(content);
-        self.with_back_header(body, cx)
+        centered_pane(&self.window_drag, self.render_back_to_list(cx), content)
     }
 
     fn render_load_failed(cx: &Context<Self>) -> ErrorState {
@@ -488,26 +440,6 @@ impl PromptView {
             "prompts-retry",
             cx.listener(|this, _, _, cx| this.retry_prompts(cx)),
         )
-    }
-
-    fn with_back_header(&self, body: impl IntoElement, cx: &Context<Self>) -> AnyElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .children(self.render_back_to_list(cx).map(|back| {
-                self.window_drag.apply(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .h(px(COLLECTION_HEADER_HEIGHT))
-                        .px_3()
-                        .child(back),
-                )
-            }))
-            .child(body)
-            .into_any_element()
     }
 
     fn render_usage(&self, cx: &Context<Self>) -> Option<Div> {
@@ -575,28 +507,16 @@ impl Render for PromptView {
         let has_library = self.data_root.is_some();
         let has_prompts = !self.prompts.entries().is_empty();
         let searching = !self.query.read(cx).value().trim().is_empty();
-        let route = div()
-            .id("prompts-route")
-            .role(Role::Main)
-            .aria_label("Prompts")
-            .child(hidden_page_heading("prompts-page-heading", "Prompts"))
-            .relative()
-            .flex()
-            .size_full()
-            .min_w_0()
-            .min_h_0();
+        let route = route_root("prompts-route", "prompts-page-heading", "Prompts");
         if !has_prompts && self.prompts.is_loading() && !searching {
-            return route
-                .child(toolbar_drag_band("prompts-titlebar", &self.window_drag))
-                // Inset under the toolbar, as the page's content is, not against its edges.
-                .child(
-                    div()
-                        .flex_1()
-                        .px_4()
-                        .pt(px(desktop_ui::tokens::WINDOW_TOOLBAR_HEIGHT))
-                        .child(loading_panel("prompts-loading", "Loading prompts", cx)),
-                )
-                .into_any_element();
+            return first_read_loading(
+                route,
+                "prompts-titlebar",
+                &self.window_drag,
+                "prompts-loading",
+                "Loading prompts",
+                cx,
+            );
         }
         // A first read that failed is an error, never "No prompts yet". A draft open in the
         // editor keeps the page, with the failure above the list.
@@ -606,53 +526,38 @@ impl Render for PromptView {
             && self.prompts.error().is_some()
             && !self.pane.is_editing()
         {
-            return route
-                .items_center()
-                .justify_center()
-                .child(toolbar_drag_band("prompts-titlebar", &self.window_drag))
-                .child(Self::render_load_failed(cx))
-                .into_any_element();
+            return centered_state(
+                route,
+                "prompts-titlebar",
+                &self.window_drag,
+                None,
+                Self::render_load_failed(cx),
+            );
         }
         if !has_library
             || (!has_prompts
                 && !searching
                 && matches!(self.pane, PromptPane::Empty | PromptPane::LoadFailed { .. }))
         {
-            return route
-                .items_center()
-                .justify_center()
-                .child(toolbar_drag_band("prompts-titlebar", &self.window_drag))
-                .child(Self::render_empty_library(cx))
-                .into_any_element();
+            return centered_state(
+                route,
+                "prompts-titlebar",
+                &self.window_drag,
+                None,
+                Self::render_empty_library(cx),
+            );
         }
-        if self.pane_layout == PaneLayout::Stacked {
-            let detail =
-                self.stacked_pane == StackedPane::Detail && !matches!(self.pane, PromptPane::Empty);
-            return route
-                .child(if detail {
-                    self.render_pane(cx)
-                } else {
-                    self.render_list_column(window, cx).into_any_element()
-                })
-                .into_any_element();
-        }
-        route
-            .child(
-                h_resizable("prompt-panes")
-                    .with_state(&self.panel_sizes)
-                    .child(
-                        resizable_panel()
-                            .flex_none()
-                            .size(px(PROMPT_LIST_WIDTH))
-                            .size_range(px(PROMPT_LIST_MIN_WIDTH)..px(PROMPT_LIST_MAX_WIDTH))
-                            .child(self.render_list_column(window, cx)),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size_range(px(PROMPT_EDITOR_MIN_WIDTH)..gpui::Pixels::MAX)
-                            .child(self.render_pane(cx)),
-                    ),
-            )
-            .into_any_element()
+        let show_detail =
+            self.stacked_pane == StackedPane::Detail && !matches!(self.pane, PromptPane::Empty);
+        split_or_stacked(
+            route,
+            self.pane_layout,
+            show_detail,
+            "prompt-panes",
+            &self.panel_sizes,
+            PROMPT_PANES,
+            || self.render_list_column(window, cx),
+            || self.render_pane(cx),
+        )
     }
 }
