@@ -146,8 +146,20 @@ mod tests {
 
         ensure_file(&file)?;
         ensure_dir(&directory)?;
-        assert!(ensure_file(&directory).is_err());
-        assert!(ensure_dir(&file).is_err());
+        assert_eq!(
+            ensure_file(&directory).err().map(|error| error.to_string()),
+            Some(format!(
+                "required path is not a regular file: {}",
+                directory.display()
+            ))
+        );
+        assert_eq!(
+            ensure_dir(&file).err().map(|error| error.to_string()),
+            Some(format!(
+                "required path is not a directory: {}",
+                file.display()
+            ))
+        );
         Ok(())
     }
 

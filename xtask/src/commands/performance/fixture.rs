@@ -660,7 +660,13 @@ mod tests {
         let output = temporary.path().join("output-link");
         symlink(&target, &output)?;
 
-        assert!(create_fixture(&manifest_path, &output).is_err());
+        assert_eq!(
+            create_fixture(&manifest_path, &output)
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("fixture output must not be a symlink")
+        );
         assert!(fs::read_dir(target)?.next().is_none());
         Ok(())
     }
@@ -669,7 +675,13 @@ mod tests {
     fn validation_rejects_a_library_root() -> Result<()> {
         let temporary = tempfile::tempdir()?;
         fs::write(temporary.path().join("workspace.db"), b"not a fixture")?;
-        assert!(reject_live_library_root(temporary.path()).is_err());
+        assert_eq!(
+            reject_live_library_root(temporary.path())
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("refusing a live Kitling Library root; use a disposable fixture")
+        );
         Ok(())
     }
 

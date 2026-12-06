@@ -155,13 +155,23 @@ mod tests {
         let repository = tempfile::tempdir()?;
         let inside = repository.path().join("key");
         write_key(&inside, &[7_u8; 32], 0o600)?;
-        assert!(read_key(&inside, repository.path()).is_err());
+        assert_eq!(
+            read_key(&inside, repository.path())
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("the private key must live outside the repository")
+        );
 
         let outside = tempfile::tempdir()?;
         let key = outside.path().join("key");
         write_key(&key, "07".repeat(32).as_bytes(), 0o644)?;
-        assert!(
-            read_key(&key, repository.path()).is_err(),
+        assert_eq!(
+            read_key(&key, repository.path())
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("the private key must be readable by its owner only (chmod 600)"),
             "group and others can read it"
         );
         write_key(&key, "07".repeat(32).as_bytes(), 0o600)?;
@@ -188,7 +198,13 @@ mod tests {
             archive_digest(bytes.as_slice(), Some("notes"))?,
             expected.as_str()
         );
-        assert!(archive_digest(bytes.as_slice(), Some("missing")).is_err());
+        assert_eq!(
+            archive_digest(bytes.as_slice(), Some("missing"))
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("the source folder is not in the archive")
+        );
         Ok(())
     }
 }

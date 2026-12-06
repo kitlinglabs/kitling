@@ -784,7 +784,13 @@ mod tests {
             })?,
         )?;
 
-        assert!(read_app_ledger(&path).is_err());
+        assert_eq!(
+            read_app_ledger(&path)
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("application performance ledger is invalid")
+        );
         Ok(())
     }
 

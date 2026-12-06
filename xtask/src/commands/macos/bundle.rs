@@ -626,7 +626,13 @@ mod tests {
             BundleIdentity::parse("production")?,
             BundleIdentity::Production
         );
-        assert!(BundleIdentity::parse("staging").is_err());
+        assert_eq!(
+            BundleIdentity::parse("staging")
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("KITLING_BUNDLE_IDENTITY must be development or production, got `staging`")
+        );
         Ok(())
     }
 
@@ -720,10 +726,24 @@ mod tests {
         ensure_url_scheme(source)?;
 
         let without = "<key>CFBundleIdentifier</key>\n<string>ai.kitling.desktop</string>";
-        assert!(ensure_url_scheme(without).is_err());
+        let unregistered =
+            Some("Info.plist does not register the kitling:// URL scheme (CFBundleURLTypes)");
+        assert_eq!(
+            ensure_url_scheme(without)
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            unregistered
+        );
         let other = "<key>CFBundleURLSchemes</key>\n<array>\n<string>other</string>\n</array>";
         assert_eq!(plist_url_schemes(other)?, ["other"]);
-        assert!(ensure_url_scheme(other).is_err());
+        assert_eq!(
+            ensure_url_scheme(other)
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            unregistered
+        );
         Ok(())
     }
 

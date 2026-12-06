@@ -94,7 +94,7 @@ pub const CONFIG: Config = Config {
         Check {
             name: "refusals",
             args: &["xtask", "refusals"],
-            hint: "match the refusal's error variant instead of `assert!(x.is_err())` \
+            hint: "match the refusal's error variant instead of a bare `is_err()` assert \
                    (docs/testing.md); after fixing some, lower `KNOWN` as the message says",
         },
         Check {
@@ -185,7 +185,13 @@ mod tests {
         let fixture = root.join(fixtures::LIBRARY_FIXTURE);
         std::fs::create_dir_all(&fixture)?;
         std::fs::write(fixture.join("workspace.db"), "written by an older schema")?;
-        assert!(fixtures::validate_library(&fixture).is_err());
+        assert_eq!(
+            fixtures::validate_library(&fixture)
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("library index enable library write-ahead log: file is not a database")
+        );
 
         let data = root.join("sandbox/data");
         std::fs::create_dir_all(&data)?;
@@ -264,33 +270,55 @@ mod tests {
 
     #[test]
     fn rejects_conflicting_flags() {
-        for arguments in [
-            &["xtask", "verify", "--update-baselines", "--no-shots"][..],
-            &["xtask", "verify", "--adhoc", "a.json", "--scenario", "x"],
-            &["xtask", "verify-stamp"],
+        use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
+        for (arguments, kind) in [
+            (
+                &["xtask", "verify", "--update-baselines", "--no-shots"][..],
+                ArgumentConflict,
+            ),
+            (
+                &["xtask", "verify", "--adhoc", "a.json", "--scenario", "x"],
+                ArgumentConflict,
+            ),
+            (&["xtask", "verify-stamp"], MissingRequiredArgument),
             // A copy runs an ad hoc scenario, never the registry, and never as a gate.
-            &["xtask", "verify", "--library-copy", "/Library"],
-            &[
-                "xtask",
-                "verify",
-                "--library-copy",
-                "/L",
-                "--adhoc",
-                "a.json",
-                "--changed",
-            ],
-            &[
-                "xtask",
-                "verify",
-                "--library-copy",
-                "/L",
-                "--adhoc",
-                "a.json",
-                "--update-baselines",
-            ],
-            &["xtask", "verify", "--release"],
+            (
+                &["xtask", "verify", "--library-copy", "/Library"],
+                MissingRequiredArgument,
+            ),
+            (
+                &[
+                    "xtask",
+                    "verify",
+                    "--library-copy",
+                    "/L",
+                    "--adhoc",
+                    "a.json",
+                    "--changed",
+                ],
+                ArgumentConflict,
+            ),
+            (
+                &[
+                    "xtask",
+                    "verify",
+                    "--library-copy",
+                    "/L",
+                    "--adhoc",
+                    "a.json",
+                    "--update-baselines",
+                ],
+                ArgumentConflict,
+            ),
+            (&["xtask", "verify", "--release"], MissingRequiredArgument),
         ] {
-            assert!(Cli::try_parse_from(arguments).is_err(), "{arguments:?}");
+            assert_eq!(
+                Cli::try_parse_from(arguments)
+                    .map(drop)
+                    .map_err(|error| error.kind()),
+                Err(kind),
+                "{arguments:?}"
+            );
         }
     }
 

@@ -610,6 +610,12 @@ mod tests {
         };
         let mut artifact = test_artifact(fixture);
         artifact.metrics.clear();
-        assert!(validate_artifact(&artifact).is_err());
+        assert_eq!(
+            validate_artifact(&artifact)
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("successful artifact is missing its requested metric")
+        );
     }
 }

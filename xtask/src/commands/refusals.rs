@@ -15,10 +15,13 @@ use super::{EXIT_REGRESSION, arch::collect_rust_files, failure};
 use crate::support::fs::repo_root;
 
 /// Bare refusal asserts left in the workspace. Lower it as they are fixed; never raise it.
-const KNOWN: usize = 127;
+const KNOWN: usize = 107;
 
 /// Where the workspace's Rust code lives; `patches/` is vendored upstream code.
 const ROOTS: [&str; 3] = ["crates", "apps", "xtask"];
+
+/// This gate's own source, left out of the count.
+const SELF: &str = "xtask/src/commands/refusals.rs";
 
 pub fn run() -> Result<()> {
     let root = repo_root()?;
@@ -46,8 +49,10 @@ fn count(root: &Path) -> Result<usize> {
     for dir in ROOTS {
         collect_rust_files(&root.join(dir), &mut files)?;
     }
+    // This file names the pattern in its docs, messages and self-test.
+    let own = root.join(SELF);
     let mut found = 0;
-    for file in files {
+    for file in files.into_iter().filter(|file| *file != own) {
         let source = fs::read_to_string(&file)
             .with_context(|| format!("could not read {}", file.display()))?;
         found += pattern.find_iter(&source).count();
