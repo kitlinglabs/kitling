@@ -13,7 +13,7 @@ use engine::{
         ResourceDraftReadRequest, ResourceHeadsRequest, ResourceRevisionRequest,
     },
     queries::ResourcePageRequest,
-    responder::Responder,
+    responder::Responders,
 };
 use library_backend::SqliteLibraryBackend;
 
@@ -27,12 +27,13 @@ pub enum ReadOutcome {
     Response(OneShotResponse),
 }
 
-fn respond<T: Send + 'static>(
-    responder: Responder<T>,
+/// Answers every caller of the read with `response`.
+fn respond<T: Clone + Send + 'static>(
+    responders: Responders<T>,
     response: Result<T, RequestError>,
 ) -> ExecutionOutcome {
-    ExecutionOutcome::Read(ReadOutcome::Response(OneShotResponse::new(
-        responder, response,
+    ExecutionOutcome::Read(ReadOutcome::Response(OneShotResponse::to_all(
+        responders, response,
     )))
 }
 
@@ -57,7 +58,7 @@ pub(crate) fn execute_interactive_read(
             execute_resource_revisions(coordinator, request)
         }
         InteractiveLibraryRead::RevisionFiles(request) => {
-            let (resource_id, revision_id, responder) = request.into_parts();
+            let (resource_id, revision_id, responders) = request.into_parts();
             let result = execute_current(
                 coordinator,
                 |generation| LibraryCommand::ReadRevisionFiles {
@@ -70,7 +71,7 @@ pub(crate) fn execute_interactive_read(
                     _ => None,
                 },
             );
-            respond(responder, result)
+            respond(responders, result)
         }
         InteractiveLibraryRead::ResourceDraft(request) => {
             execute_resource_draft_read(coordinator, request)
@@ -146,7 +147,7 @@ fn execute_resource_draft_read(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     request: ResourceDraftReadRequest,
 ) -> ExecutionOutcome {
-    let (resource_id, responder) = request.into_parts();
+    let (resource_id, responders) = request.into_parts();
     let result = execute_current(
         coordinator,
         |generation| LibraryCommand::ReadResourceDraft {
@@ -158,7 +159,7 @@ fn execute_resource_draft_read(
             _ => None,
         },
     );
-    respond(responder, result)
+    respond(responders, result)
 }
 
 pub(crate) fn execute_resource_revisions(
@@ -166,7 +167,7 @@ pub(crate) fn execute_resource_revisions(
     request: ResourceRevisionRequest,
 ) -> ExecutionOutcome {
     let include_unpublished = request.include_unpublished();
-    let (resource_id, limit, responder) = request.into_parts();
+    let (resource_id, limit, responders) = request.into_parts();
     let requested_resource_id = resource_id.clone();
     let result = match coordinator.current_generation() {
         Ok(generation) => map_resource_revision_command_result(
@@ -181,7 +182,7 @@ pub(crate) fn execute_resource_revisions(
         ),
         Err(error) => Err(error.into()),
     };
-    respond(responder, result)
+    respond(responders, result)
 }
 
 pub(crate) fn map_resource_revision_command_result<E: std::error::Error + 'static>(
@@ -215,7 +216,7 @@ fn execute_resource_deletion_plans(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     request: ResourceDeletionPlansRequest,
 ) -> ExecutionOutcome {
-    let (members, responder) = request.into_parts();
+    let (members, responders) = request.into_parts();
     let replies = members
         .into_iter()
         .map(|(resource_id, precondition)| {
@@ -233,7 +234,7 @@ fn execute_resource_deletion_plans(
             )
         })
         .collect();
-    respond(responder, Ok(replies))
+    respond(responders, Ok(replies))
 }
 
 /// Every Resource's head in one job, in request order: one that can't be read fails alone.
@@ -241,7 +242,7 @@ fn execute_resource_heads(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     request: ResourceHeadsRequest,
 ) -> ExecutionOutcome {
-    let (resource_ids, responder) = request.into_parts();
+    let (resource_ids, responders) = request.into_parts();
     let replies: HeadReplies = resource_ids
         .into_iter()
         .map(|resource_id| {
@@ -260,5 +261,5 @@ fn execute_resource_heads(
             .map(|revisions| revisions.into_iter().next())
         })
         .collect();
-    respond(responder, Ok(replies))
+    respond(responders, Ok(replies))
 }

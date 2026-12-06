@@ -1470,6 +1470,132 @@ fn history_reads_answer_revision_files(cx: &mut TestAppContext) {
     subscription.unregister();
 }
 
+/// Registers a second window on the Library at `root`, which `handle` already serves.
+fn register_second_window(
+    cx: &TestAppContext,
+    handle: &SupervisorHandle,
+    root: &Path,
+) -> LibrarySubscription {
+    cx.foreground_executor()
+        .block_test(cx.update(|app| handle.register_library(app, root)))
+        .unwrap_or_else(|error| panic!("second window registration: {error}"))
+}
+
+/// The answer `response` holds, which `read` names in a failure.
+fn answered<T>(response: &engine::responder::Response<T>, read: &str) -> T {
+    response
+        .try_recv()
+        .unwrap_or_else(|| panic!("the {read} read was not answered"))
+        .unwrap_or_else(|error| panic!("the {read} read failed: {error}"))
+}
+
+/// Two windows that pressed Remove › Delete N everywhere at once each get the members' versions
+/// and then their deletion plans.
+///
+/// A read replaced by the other window's failed its own: "Couldn't read what it brought", or a
+/// sheet that couldn't check.
+#[gpui::test]
+#[allow(clippy::needless_pass_by_ref_mut)]
+fn two_windows_reading_heads_and_deletion_plans_at_once_each_get_them(cx: &mut TestAppContext) {
+    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let resource_id = create_history_resource(root.path(), "# History");
+    let (handle, first) = register(cx, root.path());
+    let second = register_second_window(cx, &handle, root.path());
+    let windows = [&first, &second];
+
+    let heads = windows.map(|window| {
+        window
+            .request_resource_heads(vec![resource_id.clone()])
+            .unwrap_or_else(|| panic!("the heads read was not admitted"))
+    });
+    settle(cx);
+    let [first_heads, second_heads] = heads.map(|response| answered(&response, "heads"));
+    assert_eq!(first_heads, second_heads);
+    let Some(Ok(Some(head))) = first_heads.into_iter().next() else {
+        panic!("the Resource's head was not read");
+    };
+    let (head, content) = head.into_parts();
+    let precondition = domain::lineage::Precondition::HeadAndBundle {
+        head,
+        bundle_digest: content.bundle_digest,
+    };
+
+    let plans = windows.map(|window| {
+        window
+            .request_resource_deletion_plans(vec![(resource_id.clone(), precondition.clone())])
+            .unwrap_or_else(|| panic!("the deletion plans read was not admitted"))
+    });
+    settle(cx);
+    for (window, response) in ["first", "second"].into_iter().zip(plans) {
+        let plans = answered(&response, "deletion plans");
+        assert!(
+            matches!(plans.as_slice(), [Ok(plan)] if plan.resource_id == resource_id),
+            "the {window} window's plans: {plans:?}"
+        );
+    }
+    first.unregister();
+    second.unregister();
+}
+
+/// Two windows asking for the same Resource's versions, files and draft at once each get them.
+///
+/// A different read of the same Resource (its history beside its version count) gets its own:
+/// a waiting read takes another caller in and never replaces one.
+#[gpui::test]
+#[allow(clippy::needless_pass_by_ref_mut)]
+fn two_windows_reading_one_resource_at_once_each_get_their_answer(cx: &mut TestAppContext) {
+    let library = TwoRevisionLibrary::register(cx);
+    let root = library.root.path();
+    let handle = cx.update(|app| app.global::<ApplicationSupervisor>().handle());
+    let second = register_second_window(cx, &handle, root);
+    let windows = [
+        library.subscription.request_handle(),
+        second.request_handle(),
+    ];
+    let resource_id = &library.resource_id;
+
+    let versions = windows.each_ref().map(|window| {
+        window
+            .request_resource_revisions(resource_id.clone(), 32)
+            .unwrap_or_else(|| panic!("the versions read was not admitted"))
+    });
+    let history = windows[0]
+        .request_resource_history(resource_id.clone(), 32)
+        .unwrap_or_else(|| panic!("the history read was not admitted"));
+    let files = windows.each_ref().map(|window| {
+        window
+            .request_revision_files(resource_id.clone(), library.first.clone())
+            .unwrap_or_else(|| panic!("the files read was not admitted"))
+    });
+    let drafts = windows.each_ref().map(|window| {
+        window
+            .request_resource_draft(resource_id.clone())
+            .unwrap_or_else(|| panic!("the draft read was not admitted"))
+    });
+    settle(cx);
+
+    let [first_versions, second_versions] =
+        versions.map(|response| answered(&response, "versions"));
+    assert_eq!(first_versions, second_versions);
+    assert_eq!(
+        first_versions
+            .iter()
+            .map(|revision| revision.revision_id().clone())
+            .collect::<Vec<_>>(),
+        [library.second.clone(), library.first.clone()]
+    );
+    assert_eq!(answered(&history, "history").len(), 2);
+    let [first_files, second_files] = files.map(|response| answered(&response, "files"));
+    assert_eq!(first_files.revision_id, library.first);
+    assert_eq!(first_files, second_files);
+    assert_eq!(
+        drafts.map(|response| answered(&response, "draft")),
+        [None, None]
+    );
+    second.unregister();
+    library.subscription.unregister();
+}
+
 /// A registered Library holding one Resource with two revisions, `# First` then `# Second`.
 struct TwoRevisionLibrary {
     root: tempfile::TempDir,

@@ -514,8 +514,8 @@ impl ResourceRoute {
     /// Reads the plans of the members at `indices` for the read `generation` (the first one,
     /// or a re-read), all in one request. The members asked about a version the Library no
     /// longer holds are asked again once, together, at their current versions (`followed` once
-    /// they have been): the Library keeps one plan request waiting, so separate requests would
-    /// replace each other.
+    /// they have been), so a sheet's plans take at most two requests however many members
+    /// changed.
     fn read_member_plans(
         &self,
         generation: u64,

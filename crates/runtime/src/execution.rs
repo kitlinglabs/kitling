@@ -20,7 +20,10 @@ use crate::scheduling::{
 use async_channel::Sender;
 use content::ContentOutcome;
 use engine::library_runtime::SerializedLibraryWrite;
-use engine::{coordinator::LibraryCoordinator, responder::Responder};
+use engine::{
+    coordinator::LibraryCoordinator,
+    responder::{Responder, Responders},
+};
 use harness_reconciliation::ReconciliationOutcome;
 use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
 use library_backend::SqliteLibraryBackend;
@@ -72,6 +75,14 @@ impl OneShotResponse {
         response: Result<T, E>,
     ) -> Self {
         Self(Box::new(move || answer(responder, response)))
+    }
+
+    /// Answers every caller of a read that identical requests joined with one result.
+    fn to_all<T: Clone + Send + 'static, E: Clone + Send + 'static>(
+        responders: Responders<T, E>,
+        response: Result<T, E>,
+    ) -> Self {
+        Self(Box::new(move || responders.respond(response)))
     }
 
     /// Answers the request's own responder.

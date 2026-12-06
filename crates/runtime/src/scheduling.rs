@@ -47,8 +47,8 @@ pub type SubscriberId = u64;
 pub const MAX_PENDING_MUTATIONS: usize = 32;
 /// Pending Resource draft writes one scheduler admits before refusing more.
 const MAX_PENDING_DRAFTS: usize = 32;
-/// Distinct identities each keyed read queue (draft, revision and revision-file reads) admits
-/// before refusing more.
+/// Distinct reads each keyed read queue (draft, revision, revision-file, heads and deletion-plan
+/// reads) admits before refusing more; an identical request joins a waiting read instead.
 const MAX_PENDING_KEYED_READS: usize = 32;
 /// Lane wake channels hold one signal: a full channel already guarantees a drain.
 const WORK_WAKE_CAPACITY: usize = 1;
@@ -989,16 +989,14 @@ impl LibraryScheduler {
     #[must_use]
     pub fn enqueue_resource_deletion_plans(&self, request: ResourceDeletionPlansRequest) -> bool {
         self.admit(LibraryExecutionClass::InteractiveRead, |mailbox| {
-            mailbox.pending.enqueue_resource_deletion_plans(request);
-            true
+            mailbox.pending.enqueue_resource_deletion_plans(request)
         })
     }
 
     #[must_use]
     pub fn enqueue_resource_heads(&self, request: ResourceHeadsRequest) -> bool {
         self.admit(LibraryExecutionClass::InteractiveRead, |mailbox| {
-            mailbox.pending.enqueue_resource_heads(request);
-            true
+            mailbox.pending.enqueue_resource_heads(request)
         })
     }
 

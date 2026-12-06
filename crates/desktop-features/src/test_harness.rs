@@ -549,17 +549,8 @@ pub(crate) fn open_library_at<'a>(
                 .handle(),
         );
     });
-    let data_root = data_root.to_path_buf();
     let shell = Rc::new(RefCell::new(None));
-    let slot = Rc::clone(&shell);
-    let (_, cx) = cx.add_window_view(move |window, cx| {
-        let view =
-            cx.new(|cx| test_shell(Some(data_root), ThemePreference::System, false)(window, cx));
-        crate::shell::editor_lifecycle::register_window(&view, window, cx);
-        *slot.borrow_mut() = Some(view.clone());
-        let frame = cx.new(|cx| crate::shell::app_window::AppFrame::new(view, cx));
-        gpui_component::Root::new(frame, window, cx)
-    });
+    let (_, cx) = cx.add_window_view(library_window(data_root.to_path_buf(), Rc::clone(&shell)));
     let view = shell
         .borrow_mut()
         .take()
@@ -570,6 +561,49 @@ pub(crate) fn open_library_at<'a>(
     });
     settle_library(cx);
     (view, cx)
+}
+
+/// Opens another window on `library`, beside the one [`open_library`] opened in `cx`.
+///
+/// It has its own shell and subscription on the same supervisor, as when a person opens a
+/// second window on the Library. Settles until its first Resource page is shown.
+pub(crate) fn open_another_window(
+    cx: &mut VisualTestContext,
+    library: &TempLibrary,
+) -> (Entity<KitlingDesktop>, VisualTestContext) {
+    let shell = Rc::new(RefCell::new(None));
+    let window = cx.add_window(library_window(
+        library.path().to_path_buf(),
+        Rc::clone(&shell),
+    ));
+    let view = shell
+        .borrow_mut()
+        .take()
+        .unwrap_or_else(|| panic!("the window builds its shell"));
+    let mut other = VisualTestContext::from_window(window.into(), cx);
+    view.update_in(&mut other, |view, window, cx| {
+        view.library
+            .update(cx, |library, cx| library.start_library_watcher(window, cx));
+    });
+    settle_library(&mut other);
+    (view, other)
+}
+
+/// The app's main window, as [`open_library`] composes it, whose shell binds `data_root`.
+///
+/// `slot` receives the shell.
+fn library_window(
+    data_root: std::path::PathBuf,
+    slot: Rc<RefCell<Option<Entity<KitlingDesktop>>>>,
+) -> impl FnOnce(&mut Window, &mut Context<gpui_component::Root>) -> gpui_component::Root {
+    move |window, cx| {
+        let view =
+            cx.new(|cx| test_shell(Some(data_root), ThemePreference::System, false)(window, cx));
+        crate::shell::editor_lifecycle::register_window(&view, window, cx);
+        *slot.borrow_mut() = Some(view.clone());
+        let frame = cx.new(|cx| crate::shell::app_window::AppFrame::new(view, cx));
+        gpui_component::Root::new(frame, window, cx)
+    }
 }
 
 /// How many dialogs the window drew at its last draw, counted up from the bottom.

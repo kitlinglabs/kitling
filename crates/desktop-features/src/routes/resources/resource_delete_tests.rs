@@ -1,7 +1,7 @@
 use super::*;
 use crate::routes::library::library_route::project_library_route_resources;
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{TempLibrary, open_library, settle_library};
+use crate::test_harness::{TempLibrary, open_another_window, open_library, settle_library};
 
 #[test]
 fn deletion_only_clears_the_resource_that_completed() {
@@ -294,6 +294,157 @@ fn a_large_source_reads_its_members_versions_in_one_request(cx: &mut gpui::TestA
         Some(1),
         "the versions were not read in one request"
     );
+}
+
+/// Skills `member-0` … created in `library` as one source's `count` members.
+fn source_members(library: &TempLibrary, count: usize) -> Vec<SourceMemberTarget> {
+    (0..count)
+        .map(|index| {
+            let name = format!("member-{index}");
+            let resource_id = library
+                .create_skill(&name, "# Member")
+                .unwrap_or_else(|error| panic!("{error}"));
+            SourceMemberTarget {
+                resource_id,
+                name,
+                kind: ResourceKind::Skill,
+            }
+        })
+        .collect()
+}
+
+/// Remove › Delete N everywhere on `members`, pressed in `view`'s window.
+fn remove_source(
+    view: &gpui::Entity<KitlingDesktop>,
+    members: Vec<SourceMemberTarget>,
+    cx: &mut gpui::VisualTestContext,
+) {
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_source_deletion(members, window, cx);
+        });
+    });
+}
+
+/// The Resources the window's open Delete sheet holds a plan for, in member order; `None` when
+/// no sheet is open.
+fn planned_resources(
+    view: &gpui::Entity<KitlingDesktop>,
+    cx: &gpui::VisualTestContext,
+) -> Option<Vec<ResourceId>> {
+    sheet_state(view, cx, |sheet| {
+        sheet.is_open().then(|| {
+            sheet
+                .members()
+                .iter()
+                .filter_map(|member| match &member.review {
+                    MemberReview::Planned(plan) => Some(plan.resource_id.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+    })
+}
+
+/// Two windows on one Library press Remove › Delete N everywhere at once: each opens its sheet
+/// with every member's plan read, and neither says it couldn't read what the source brought.
+#[gpui::test]
+fn two_windows_removing_a_source_at_once_each_open_a_ready_sheet(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let members = source_members(&library, 3);
+    let ids = members
+        .iter()
+        .map(|member| member.resource_id.clone())
+        .collect::<Vec<_>>();
+    let (first, cx) = open_library(cx, &library);
+    let (second, mut other) = open_another_window(cx, &library);
+    remove_source(&first, members.clone(), cx);
+    remove_source(&second, members, &mut other);
+    settle_library(cx);
+    settle_library(&mut other);
+    for (window, view, cx) in [("first", &first, &mut *cx), ("second", &second, &mut other)] {
+        assert_eq!(notice_count(cx), 0, "the {window} window showed a notice");
+        assert_eq!(
+            planned_resources(view, cx).as_ref(),
+            Some(&ids),
+            "the {window} window's sheet"
+        );
+    }
+}
+
+/// Remove › Delete N everywhere pressed twice before the Library answers opens one sheet with
+/// every plan read, and no notice: the second press doesn't make the first one fail.
+#[gpui::test]
+fn pressing_remove_twice_at_once_opens_one_ready_sheet(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let members = source_members(&library, 3);
+    let ids = members
+        .iter()
+        .map(|member| member.resource_id.clone())
+        .collect::<Vec<_>>();
+    let (view, cx) = open_library(cx, &library);
+    remove_source(&view, members.clone(), cx);
+    remove_source(&view, members, cx);
+    settle_library(cx);
+    assert_eq!(
+        notice_count(cx),
+        0,
+        "a notice said the members couldn't be read"
+    );
+    assert_eq!(planned_resources(&view, cx), Some(ids));
+}
+
+/// Two windows each open the Delete sheet at once, on different Skills: each sheet reads its own
+/// plan, and neither says it couldn't check.
+#[gpui::test]
+fn two_windows_deleting_at_once_each_read_their_own_plan(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let review = library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let deploy = library
+        .create_skill("Deploy", "# Deploy")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (first, cx) = open_library(cx, &library);
+    let (second, mut other) = open_another_window(cx, &library);
+    let windows = [(&first, &review, &mut *cx), (&second, &deploy, &mut other)];
+    for (view, resource_id, cx) in windows {
+        view.update_in(cx, |view, window, cx| {
+            view.resource_route.update(cx, |route, cx| {
+                route.select(Some(resource_id.clone()), cx);
+                route.request_detail(window, cx);
+            });
+        });
+        settle_library(cx);
+    }
+    for (view, cx) in [(&first, &mut *cx), (&second, &mut other)] {
+        view.update_in(cx, |view, window, cx| {
+            view.resource_route.update(cx, |route, cx| {
+                route.request_resource_deletion(window, cx);
+            });
+        });
+    }
+    settle_library(cx);
+    settle_library(&mut other);
+    assert_eq!(planned_resources(&first, cx), Some(vec![review]));
+    assert_eq!(planned_resources(&second, &other), Some(vec![deploy]));
+}
+
+/// A Delete sheet closed and opened again before its first plan answers shows the second read's
+/// plan: the first read's answer, whatever it is, belongs to a sheet that is gone.
+#[gpui::test]
+fn a_sheet_opened_again_before_its_plan_answers_shows_the_new_plan(cx: &mut gpui::TestAppContext) {
+    let (_library, resource_id, view, cx) = open_with_selected_skill(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_resource_deletion(window, cx);
+            route.close_delete_sheet(window, cx);
+            route.request_resource_deletion(window, cx);
+        });
+    });
+    settle_library(cx);
+    assert_eq!(notice_count(cx), 0);
+    assert_eq!(planned_resources(&view, cx), Some(vec![resource_id]));
 }
 
 /// A bulk Delete whose member changed after the sheet read its plan deletes the others and

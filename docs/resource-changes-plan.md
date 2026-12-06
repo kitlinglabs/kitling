@@ -428,7 +428,8 @@ a publication and the Delete sheet's version reads followed (below).
   Resource + precondition, answered `DeletionPlanReplies`, a plan or `RequestError` per member
   in order) replaces the one-Resource request; one interactive-lane job
   (`runtime::execution::reads::execute_resource_deletion_plans`), still one latest-wins slot
-  (`PendingLibraryWork::deletion_plans`). `LibrarySubscription::request_resource_deletion_plans`
+  (`PendingLibraryWork::deletion_plans`; since the fix below, one read per member list that an
+  identical request joins). `LibrarySubscription::request_resource_deletion_plans`
   (test-only counter `deletion_plan_requests`). The Delete sheet (`read_member_plans`) asks for
   every member at once; members whose version changed are read again one at a time and then
   followed up together in one extra request (`follow_member_changes`); per-member review states
@@ -516,7 +517,8 @@ for 32 of 61 → 1 313 / 1 333 ms for all 61), so phase 4 is done.
   `engine::library_runtime::ResourceHeadsRequest` (Resources → `HeadReplies`, a head, none for a
   gone one, or a failure each, in order; unbounded, so a source larger than any queue is read
   whole), one interactive-lane job (`execute_resource_heads`), one latest-wins slot
-  (`PendingLibraryWork::heads`), `LibrarySubscription::request_resource_heads` (test counter
+  (`PendingLibraryWork::heads`; since the fix below, joined like the plans),
+  `LibrarySubscription::request_resource_heads` (test counter
   `head_requests`). Remove (`request_source_deletion`) and the sheet's follow-up of changed
   members (`follow_member_changes`) each send one; `CurrentVersion` went. Test (failed first:
   0 requests): `a_large_source_reads_its_members_versions_in_one_request`;
@@ -575,6 +577,77 @@ for 32 of 61 → 1 313 / 1 333 ms for all 61), so phase 4 is done.
   `settings/sources-new-skills`, `settings/sources-new-skills-skipped`) and the expected missing
   `settings/sources-remove`, `settings/sources-show-members` and phase 3's shots. No baselines
   updated.
+
+**Fix (2026-12-06, fourth session): a window never loses a read to another's request.** Phase
+4's heads and plan reads were each one slot per Library, shared by every window, where the
+newest request replaced the waiting one and the replaced caller was answered `Superseded`.
+Confirmed with tests through the real supervisor, every one failing first.
+
+- How it showed (tests in brackets):
+  - Two windows press Remove › Delete N everywhere at once, or one window presses it twice
+    before the Library answers: the earlier press says "Couldn't read what it brought"; the
+    other opens its sheet (`two_windows_removing_a_source_at_once_each_open_a_ready_sheet`,
+    `pressing_remove_twice_at_once_opens_one_ready_sheet`; supervisor:
+    `two_windows_reading_heads_and_deletion_plans_at_once_each_get_them`).
+  - Two windows open a Delete sheet at once, on any Resources (the Library's Delete, Usage's,
+    Remove's): the earlier sheet shows each member "Couldn’t check where it’s installed."
+    (`two_windows_deleting_at_once_each_read_their_own_plan`). By the code, a Remove copy
+    planned in one window while another opens a sheet ended "Couldn't remove copy" the same
+    way (not tested separately: same request, same slot).
+  - Not inside one sheet: its reads never overlap (changed members are followed only after
+    the first answer; Check again and Try again show only once every member answered), and a
+    sheet closed and opened again before its plan answers drops the old answer by its
+    generation (`a_sheet_opened_again_before_its_plan_answers_shows_the_new_plan`, which
+    passed before the fix too).
+- Audit of every newest-wins slot in the scheduler (`pending.rs`, `scheduling.rs`). The
+  supervisor test `two_windows_reading_one_resource_at_once_each_get_their_answer` failed first
+  (its versions read was answered `Superseded`); what a replaced read showed is read from the
+  callers' code:
+
+  | Slot | Waits per | Who asks | Superseding was |
+  |---|---|---|---|
+  | `heads` (`Option`) | Library | every window's Remove, every sheet's follow-up | wrong: different callers |
+  | `deletion_plans` (`Option`) | Library | every window's Delete sheet, Usage's Delete, Remove copy | wrong: different callers |
+  | `revision_reads` | Resource | the detail's Versions fact (`request_head_origin`) and Version history (with attempts), in every window | wrong: two windows, and in one window the history and the Versions fact of one Resource, which ask for different reads (a replaced history shows its load error; a replaced Versions fact waits for the next detail) |
+  | `revision_file_reads` | Resource + revision | the instruction editor's reload, in every window | wrong: two windows on one instruction, and the replaced one doesn't reload |
+  | `draft_reads` | Resource | draft recovery in the inspector and the editor sheet, in every window | wrong: the replaced editor shows "A newer request replaced this one." instead of offering recovery |
+  | `draft_writes` | Resource + draft | one editor (a draft id is a UUID per edit session) | right: the same editor's newer write; kept |
+  | `pages`, `resources` (details) | request / Resource | nobody waits on a reply: the result goes to the query store every window reads | right: coalescing; kept |
+  | content reads (Prompts, Contexts) | window + query family | one window | right: keyed by subscriber; kept |
+  | reconcile, activity, adoption, Harness reconciliations, automatic slots | merged | no reply per caller | right: merged; kept |
+  | mutations | FIFO | | never superseded |
+
+- Fix: the five wrong slots are `KeyedQueue`s (the old `LatestByKey`, whose collision rule is
+  now chosen per queue: pages and details coalesce, draft writes replace, reads join). A read
+  waits per what it reads: heads per Resource list, plans per member list (Resource and
+  precondition), versions per Resource, page size and attempts (`RevisionReadKey`), files per
+  revision, drafts per Resource. An identical request joins the waiting read
+  (`engine::library_runtime::JoinedRead`, `engine::responder::Responders`), and the one
+  execution answers every caller (`OneShotResponse::to_all`). Bounds: at most
+  `MAX_PENDING_KEYED_READS` (32) distinct reads per queue and `MAX_CALLERS_PER_READ` (16)
+  callers per read; one more is refused like a full queue (a Delete says the Library is busy;
+  every other caller handles a refusal as it already did). Superseding is left only for draft
+  writes. The verify faults answer every joined caller. "Couldn't read what it brought" now
+  shows only when the read itself failed or every member is gone.
+- Tests: those named above, plus `pending.rs`' `identical_revision_reads_share_one_read_*`,
+  `draft_reads_share_one_read_*`, `deletion_plan_requests_join_the_same_read_*`,
+  `a_read_answers_a_bounded_number_of_callers_and_reads` (they replace the latest-wins tests
+  of these reads) and `responder::tests::every_joined_caller_gets_the_one_answer`.
+- Checks. Before the fix: `cargo nextest run -p desktop-app -E 'test(/two_windows_reading/)'`
+  2 failed (both reads answered `Superseded`); `-p desktop-features -E
+  'test(/two_windows_|pressing_remove_twice/)'` 3 failed (a "Couldn't read what it brought"
+  notice in the first window, the same after a double press, and the first sheet without its
+  plan); the reopen test passed. After: `cargo clippy -p engine -p runtime -p desktop-app -p
+  desktop-features --all-targets --locked -- -D warnings` clean; nextest `-p engine` responder
+  and library_runtime 7 passed, `-p runtime` scheduling and execution 144, `-p desktop-app`
+  supervisor, history, revision, restore, fault and draft filters 85, `-p desktop-features`
+  delete, usage, delete sheet, version history, draft, instruction history, sources and editor
+  filters 363, all passed. One `cargo xtask verify --changed`: fmt, arch, clippy (changed
+  packages all targets, workspace) and tests (3930) passed, 1108 frames passed; exit 4 only for
+  the known baseline regressions (`resources/add-eval-menu`, `resources/turn-off-menu`,
+  `settings/sources-harness-plugin`, `settings/sources-new-skills`,
+  `settings/sources-new-skills-skipped`) and the expected missing `settings/sources-remove`,
+  `settings/sources-show-members` and phase 3's shots. No baselines updated.
 
 Nothing below is built yet beyond what phases 3 and 4 list above.
 

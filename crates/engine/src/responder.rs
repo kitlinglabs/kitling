@@ -74,6 +74,52 @@ impl<T, E: From<RequestError>> Responder<T, E> {
     }
 }
 
+/// The responders of identical requests that one read answers together.
+///
+/// The scheduler joins a request to a waiting one that asks for the same read, in admission
+/// order, so the read runs once and every caller gets the answer.
+#[derive(Debug)]
+pub struct Responders<T, E = RequestError> {
+    first: Responder<T, E>,
+    joined: Vec<Responder<T, E>>,
+}
+
+impl<T, E> Responders<T, E> {
+    /// The responders of one request, before any other joins it.
+    #[must_use]
+    pub const fn new(first: Responder<T, E>) -> Self {
+        Self {
+            first,
+            joined: Vec::new(),
+        }
+    }
+
+    /// How many callers wait for this answer.
+    #[must_use]
+    pub const fn callers(&self) -> usize {
+        self.joined.len() + 1
+    }
+
+    /// Takes in the callers of `other`, which waits for the same answer.
+    pub fn join(&mut self, other: Self) {
+        self.joined.push(other.first);
+        self.joined.extend(other.joined);
+    }
+}
+
+impl<T: Clone, E: Clone> Responders<T, E> {
+    /// Delivers the answer to every caller without waiting. A caller that stopped waiting is
+    /// not an error.
+    pub fn respond(self, result: Result<T, E>) {
+        for responder in self.joined {
+            let delivery = responder.respond(result.clone());
+            tracing::debug!(outcome = delivery.as_str(), "joined request answered");
+        }
+        let delivery = self.first.respond(result);
+        tracing::debug!(outcome = delivery.as_str(), "joined request answered");
+    }
+}
+
 impl<T, E: From<RequestError>> Response<T, E> {
     /// Waits for the answer. A responder dropped without answering yields
     /// [`RequestError::Cancelled`].
@@ -142,5 +188,21 @@ mod tests {
         drop(response);
         assert!(responder.is_closed());
         assert_eq!(responder.respond(Ok(1)), Delivery::ReceiverClosed);
+    }
+
+    #[test]
+    fn every_joined_caller_gets_the_one_answer() {
+        let (first, first_response) = channel::<u8, RequestError>();
+        let (second, second_response) = channel::<u8, RequestError>();
+        let (gone, gone_response) = channel::<u8, RequestError>();
+        drop(gone_response);
+        let mut responders = Responders::new(first);
+        let mut others = Responders::new(second);
+        others.join(Responders::new(gone));
+        responders.join(others);
+        assert_eq!(responders.callers(), 3);
+        responders.respond(Ok(7));
+        assert_eq!(first_response.try_recv(), Some(Ok(7)));
+        assert_eq!(second_response.try_recv(), Some(Ok(7)));
     }
 }

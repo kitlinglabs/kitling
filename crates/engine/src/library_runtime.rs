@@ -15,21 +15,36 @@ use domain::{
 };
 
 use crate::{
-    errors::RequestError, queries::ResourcePageRequest, read_models::RevisionFiles,
-    responder::Responder, usage::ActivityScanRequest,
+    errors::RequestError,
+    queries::ResourcePageRequest,
+    read_models::RevisionFiles,
+    responder::{Responder, Responders},
+    usage::ActivityScanRequest,
 };
 use domain::{draft::ResourceDraftWriteOutcome, identifiers::ResourceId};
+
+/// A read that answers every caller of identical requests at once.
+///
+/// The scheduler joins a request to a waiting one that asks for the same read instead of
+/// replacing it, so no caller loses its answer and the read runs once.
+pub trait JoinedRead {
+    /// How many callers this read answers.
+    fn callers(&self) -> usize;
+
+    /// Answers `other`'s callers with this read too. `other` asks for the same read.
+    fn join(&mut self, other: Self);
+}
 
 /// The deletion plan of each Resource of a [`ResourceDeletionPlansRequest`], in member order:
 /// a plan, or why that Resource could not be planned.
 pub type DeletionPlanReplies =
     Vec<Result<crate::insights::deletion::ResourceDeletionPlan, RequestError>>;
 
-/// One one-shot request for the deletion plans of several Resources (a Delete sheet's members),
-/// read in one job and answered together, a plan or failure per Resource.
+/// One request for the deletion plans of several Resources (a Delete sheet's members), read in
+/// one job and answered together, a plan or failure per Resource.
 pub struct ResourceDeletionPlansRequest {
     members: Vec<(ResourceId, Precondition)>,
-    response: Responder<DeletionPlanReplies>,
+    responses: Responders<DeletionPlanReplies>,
 }
 
 impl ResourceDeletionPlansRequest {
@@ -39,23 +54,37 @@ impl ResourceDeletionPlansRequest {
         members: Vec<(ResourceId, Precondition)>,
         response: Responder<DeletionPlanReplies>,
     ) -> Self {
-        Self { members, response }
+        Self {
+            members,
+            responses: Responders::new(response),
+        }
     }
 
-    /// Splits the request into its members and response channel.
+    /// The Resources asked about, each at its precondition, in member order.
+    #[must_use]
+    pub const fn members(&self) -> &[(ResourceId, Precondition)] {
+        self.members.as_slice()
+    }
+
+    /// Splits the request into its members and the callers its answer goes to.
     #[must_use]
     pub fn into_parts(
         self,
     ) -> (
         Vec<(ResourceId, Precondition)>,
-        Responder<DeletionPlanReplies>,
+        Responders<DeletionPlanReplies>,
     ) {
-        (self.members, self.response)
+        (self.members, self.responses)
+    }
+}
+
+impl JoinedRead for ResourceDeletionPlansRequest {
+    fn callers(&self) -> usize {
+        self.responses.callers()
     }
 
-    /// Answers this replaced request's responder with `Superseded`.
-    pub fn supersede(self) {
-        supersede(self.response);
+    fn join(&mut self, other: Self) {
+        self.responses.join(other.responses);
     }
 }
 
@@ -63,14 +92,14 @@ impl ResourceDeletionPlansRequest {
 /// revision, `None` when it has none (it is gone), or why it could not be read.
 pub type HeadReplies = Vec<Result<Option<ResourceRevision>, RequestError>>;
 
-/// One one-shot request for the heads of several Resources, read in one job and answered
-/// together, a head or failure per Resource.
+/// One request for the heads of several Resources, read in one job and answered together, a
+/// head or failure per Resource.
 ///
 /// Remove reads its source's members with one before their Delete sheet opens. It has no bound
 /// on members, so a source larger than any queue bound is read whole.
 pub struct ResourceHeadsRequest {
     resource_ids: Vec<ResourceId>,
-    response: Responder<HeadReplies>,
+    responses: Responders<HeadReplies>,
 }
 
 impl ResourceHeadsRequest {
@@ -79,19 +108,30 @@ impl ResourceHeadsRequest {
     pub const fn new(resource_ids: Vec<ResourceId>, response: Responder<HeadReplies>) -> Self {
         Self {
             resource_ids,
-            response,
+            responses: Responders::new(response),
         }
     }
 
-    /// Splits the request into its Resources and response channel.
+    /// The Resources asked about, in order.
     #[must_use]
-    pub fn into_parts(self) -> (Vec<ResourceId>, Responder<HeadReplies>) {
-        (self.resource_ids, self.response)
+    pub const fn resource_ids(&self) -> &[ResourceId] {
+        self.resource_ids.as_slice()
     }
 
-    /// Answers this replaced request's responder with `Superseded`.
-    pub fn supersede(self) {
-        supersede(self.response);
+    /// Splits the request into its Resources and the callers its answer goes to.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<ResourceId>, Responders<HeadReplies>) {
+        (self.resource_ids, self.responses)
+    }
+}
+
+impl JoinedRead for ResourceHeadsRequest {
+    fn callers(&self) -> usize {
+        self.responses.callers()
+    }
+
+    fn join(&mut self, other: Self) {
+        self.responses.join(other.responses);
     }
 }
 
@@ -133,10 +173,10 @@ impl ResourceDraftKey {
     }
 }
 
-/// One bounded, latest-wins draft read request.
+/// One read of a Resource's recoverable local draft.
 pub struct ResourceDraftReadRequest {
     resource_id: ResourceId,
-    response: Responder<Option<ResourceDraft>>,
+    responses: Responders<Option<ResourceDraft>>,
 }
 
 impl ResourceDraftReadRequest {
@@ -145,34 +185,39 @@ impl ResourceDraftReadRequest {
     pub const fn new(resource_id: ResourceId, response: Responder<Option<ResourceDraft>>) -> Self {
         Self {
             resource_id,
-            response,
+            responses: Responders::new(response),
         }
     }
 
-    /// Returns the Resource identity used for keyed coalescing.
+    /// Returns the Resource identity, which says what the read is.
     #[must_use]
     pub const fn resource_id(&self) -> &ResourceId {
         &self.resource_id
     }
 
-    /// Splits the request into its Resource identity and response channel.
+    /// Splits the request into its Resource identity and the callers its answer goes to.
     #[must_use]
-    pub fn into_parts(self) -> (ResourceId, Responder<Option<ResourceDraft>>) {
-        (self.resource_id, self.response)
-    }
-
-    /// Answers this replaced request's responder with `Superseded`.
-    pub fn supersede(self) {
-        supersede(self.response);
+    pub fn into_parts(self) -> (ResourceId, Responders<Option<ResourceDraft>>) {
+        (self.resource_id, self.responses)
     }
 }
 
-/// One bounded, latest-wins immutable revision-history read.
+impl JoinedRead for ResourceDraftReadRequest {
+    fn callers(&self) -> usize {
+        self.responses.callers()
+    }
+
+    fn join(&mut self, other: Self) {
+        self.responses.join(other.responses);
+    }
+}
+
+/// One bounded immutable revision-history read.
 pub struct ResourceRevisionRequest {
     resource_id: ResourceId,
     limit: usize,
     include_unpublished: bool,
-    response: Responder<Vec<ResourceRevision>>,
+    responses: Responders<Vec<ResourceRevision>>,
 }
 
 impl ResourceRevisionRequest {
@@ -189,7 +234,7 @@ impl ResourceRevisionRequest {
             resource_id,
             limit: limit.clamp(1, MAX_RESOURCE_REVISION_PAGE_SIZE),
             include_unpublished: false,
-            response,
+            responses: Responders::new(response),
         }
     }
 
@@ -206,7 +251,7 @@ impl ResourceRevisionRequest {
         self.include_unpublished
     }
 
-    /// Returns the Resource identity used for keyed coalescing.
+    /// Returns the Resource identity.
     #[must_use]
     pub const fn resource_id(&self) -> &ResourceId {
         &self.resource_id
@@ -218,23 +263,28 @@ impl ResourceRevisionRequest {
         self.limit
     }
 
-    /// Splits the request into its bounded command inputs and response channel.
+    /// Splits the request into its bounded command inputs and the callers its answer goes to.
     #[must_use]
-    pub fn into_parts(self) -> (ResourceId, usize, Responder<Vec<ResourceRevision>>) {
-        (self.resource_id, self.limit, self.response)
-    }
-
-    /// Answers this replaced request's responder with `Superseded`.
-    pub fn supersede(self) {
-        supersede(self.response);
+    pub fn into_parts(self) -> (ResourceId, usize, Responders<Vec<ResourceRevision>>) {
+        (self.resource_id, self.limit, self.responses)
     }
 }
 
-/// One latest-wins read of the verified files of one revision, for diffing.
+impl JoinedRead for ResourceRevisionRequest {
+    fn callers(&self) -> usize {
+        self.responses.callers()
+    }
+
+    fn join(&mut self, other: Self) {
+        self.responses.join(other.responses);
+    }
+}
+
+/// One read of the verified files of one revision, for diffing.
 pub struct RevisionFilesRequest {
     resource_id: ResourceId,
     revision_id: RevisionId,
-    response: Responder<RevisionFiles>,
+    responses: Responders<RevisionFiles>,
 }
 
 impl RevisionFilesRequest {
@@ -248,26 +298,31 @@ impl RevisionFilesRequest {
         Self {
             resource_id,
             revision_id,
-            response,
+            responses: Responders::new(response),
         }
     }
 
-    /// Returns the Resource and revision identity used for keyed coalescing, so the head and a
-    /// compared revision can be read together.
+    /// Returns the Resource and revision identity, which say what the read is, so the head and
+    /// a compared revision can be read together.
     #[must_use]
     pub fn key(&self) -> (ResourceId, RevisionId) {
         (self.resource_id.clone(), self.revision_id.clone())
     }
 
-    /// Splits the request into its identities and response channel.
+    /// Splits the request into its identities and the callers its answer goes to.
     #[must_use]
-    pub fn into_parts(self) -> (ResourceId, RevisionId, Responder<RevisionFiles>) {
-        (self.resource_id, self.revision_id, self.response)
+    pub fn into_parts(self) -> (ResourceId, RevisionId, Responders<RevisionFiles>) {
+        (self.resource_id, self.revision_id, self.responses)
+    }
+}
+
+impl JoinedRead for RevisionFilesRequest {
+    fn callers(&self) -> usize {
+        self.responses.callers()
     }
 
-    /// Answers this replaced request's responder with `Superseded`.
-    pub fn supersede(self) {
-        supersede(self.response);
+    fn join(&mut self, other: Self) {
+        self.responses.join(other.responses);
     }
 }
 

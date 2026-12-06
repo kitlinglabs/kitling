@@ -251,14 +251,14 @@ impl ControllerLane {
             ScheduledLibraryWork::InteractiveRead(InteractiveLibraryRead::RevisionFiles(
                 request,
             )) => {
-                let (_, _, responder) = request.into_parts();
-                answer_faulted(responder, error, cx);
+                let (_, _, responders) = request.into_parts();
+                answer_faulted(responders, error, cx);
             }
             ScheduledLibraryWork::InteractiveRead(InteractiveLibraryRead::ResourceRevisions(
                 request,
             )) => {
-                let (_, _, responder) = request.into_parts();
-                answer_faulted(responder, error, cx);
+                let (_, _, responders) = request.into_parts();
+                answer_faulted(responders, error, cx);
             }
             ScheduledLibraryWork::SerializedWrite(SerializedLibraryWrite::Mutation(
                 MutationRequest::Library {
@@ -363,20 +363,20 @@ const fn work_milestone(work: &ScheduledLibraryWork) -> Milestone {
     }
 }
 
-/// Answers a faulted read through its own reply: with `error`, or, for a held fault (`None`),
-/// never, so its reader waits without ever being woken.
+/// Answers a faulted read through its callers' own replies: with `error`, or, for a held fault
+/// (`None`), never, so its readers wait without ever being woken.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
-fn answer_faulted<T: Send + 'static>(
-    responder: engine::responder::Responder<T>,
+fn answer_faulted<T: Clone + Send + 'static>(
+    responders: engine::responder::Responders<T>,
     error: Option<engine::errors::RequestError>,
     cx: &AsyncApp,
 ) {
     match error {
-        Some(error) => runtime::execution::answer(responder, Err(error)),
+        Some(error) => responders.respond(Err(error)),
         None => cx
             .background_executor()
             .spawn(async move {
-                let _held = responder;
+                let _held = responders;
                 std::future::pending::<()>().await;
             })
             .detach(),

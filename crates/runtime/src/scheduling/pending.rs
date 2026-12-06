@@ -1,18 +1,25 @@
 //! Pending Library work: plain queue state owned by the scheduler mailbox.
 //!
 //! Everything here is mutated only under the mailbox's one lock. User mutations keep FIFO order;
-//! draft, revision and detail reads coalesce per identity; maintenance coalesces into one
-//! reconcile and one activity request.
+//! page and detail reads coalesce per identity, as their answers reach every window through the
+//! query store. A read answered to its own caller (a draft, revisions, a revision's files,
+//! heads, deletion plans) waits per read: an identical request joins it, so one execution
+//! answers every caller and none loses its answer to another's. Draft writes are latest-wins
+//! per draft, which belongs to one editor. Maintenance coalesces into one reconcile and one
+//! activity request.
 
 use std::{
     collections::{HashMap, VecDeque},
     hash::Hash,
 };
 
-use domain::identifiers::{DraftId, ResourceId, RevisionId};
+use domain::{
+    identifiers::{DraftId, ResourceId, RevisionId},
+    lineage::Precondition,
+};
 use engine::{
     library_runtime::{
-        BackgroundLibraryMaintenance, InteractiveLibraryRead, ReconcileRequest,
+        BackgroundLibraryMaintenance, InteractiveLibraryRead, JoinedRead, ReconcileRequest,
         ResourceDeletionPlansRequest, ResourceDraftReadRequest, ResourceDraftWriteRequest,
         ResourceHeadsRequest, ResourceRevisionRequest, RevisionFilesRequest,
         SerializedLibraryWrite, SourceRefreshRequest,
@@ -22,6 +29,9 @@ use engine::{
 };
 
 const MAX_PENDING_QUERY_READS: usize = 64;
+/// Callers one waiting read answers at most: windows asking for the same read, and a caller
+/// asking again before it answers. One more is refused, as a full queue refuses a new read.
+const MAX_CALLERS_PER_READ: usize = 16;
 /// Primary turns one write lane serves in a row while secondary work waits.
 pub(super) const MAX_CONSECUTIVE_PRIMARY_TURNS: usize = 4;
 
@@ -146,13 +156,14 @@ impl MaintenanceSlots {
     }
 }
 
-/// Keyed latest-wins requests served in first-admission order.
-struct LatestByKey<K, V> {
+/// Keyed requests served in first-admission order, one waiting per key: a request for a key
+/// already waiting merges into the waiting one.
+struct KeyedQueue<K, V> {
     requests: HashMap<K, V>,
     order: VecDeque<K>,
 }
 
-impl<K, V> Default for LatestByKey<K, V> {
+impl<K, V> Default for KeyedQueue<K, V> {
     fn default() -> Self {
         Self {
             requests: HashMap::new(),
@@ -161,18 +172,23 @@ impl<K, V> Default for LatestByKey<K, V> {
     }
 }
 
-impl<K: Hash + Eq + Clone, V> LatestByKey<K, V> {
-    /// Replaces a pending request for `key`, superseding the replaced one; refuses a new key once
-    /// `bound` identities are pending.
-    fn admit(&mut self, key: K, request: V, bound: usize, supersede: impl FnOnce(V)) -> bool {
-        if let Some(previous) = self.requests.insert(key.clone(), request) {
-            supersede(previous);
-            return true;
+impl<K: Hash + Eq + Clone, V> KeyedQueue<K, V> {
+    /// Admits `request` for `key`. A request already waiting for `key` takes it in through
+    /// `merge`, which says whether it was admitted; a new key is refused once `bound` keys wait.
+    fn admit(
+        &mut self,
+        key: K,
+        request: V,
+        bound: usize,
+        merge: impl FnOnce(&mut V, V) -> bool,
+    ) -> bool {
+        if let Some(waiting) = self.requests.get_mut(&key) {
+            return merge(waiting, request);
         }
-        if self.requests.len() > bound {
-            self.requests.remove(&key);
+        if self.requests.len() >= bound {
             return false;
         }
+        self.requests.insert(key.clone(), request);
         self.order.push_back(key);
         true
     }
@@ -191,26 +207,55 @@ impl<K: Hash + Eq + Clone, V> LatestByKey<K, V> {
     }
 }
 
-impl<K: Hash + Eq + Clone> LatestByKey<K, ()> {
+impl<K: Hash + Eq + Clone> KeyedQueue<K, ()> {
     /// The oldest pending identity of a queue whose key is the whole request.
     fn pop_key(&mut self) -> Option<K> {
         self.pop_entry().map(|(key, ())| key)
     }
 }
 
+/// `newer` asks for the read `waiting` makes: that read answers its caller too, unless it
+/// already answers [`MAX_CALLERS_PER_READ`].
+fn join_read<R: JoinedRead>(waiting: &mut R, newer: R) -> bool {
+    if waiting.callers() >= MAX_CALLERS_PER_READ {
+        return false;
+    }
+    waiting.join(newer);
+    true
+}
+
+/// A newer write of the same draft, which one editor owns, replaces the waiting one; its caller
+/// hears that it was superseded.
+fn replace_draft_write(
+    waiting: &mut ResourceDraftWriteRequest,
+    newer: ResourceDraftWriteRequest,
+) -> bool {
+    std::mem::replace(waiting, newer).supersede();
+    true
+}
+
+/// What a revision read returns: the same Resource, page size and listing of unpublished
+/// attempts make the same read.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct RevisionReadKey {
+    resource_id: ResourceId,
+    limit: usize,
+    include_unpublished: bool,
+}
+
 /// Every class of queued work for one Library, bounded per class.
 pub(super) struct PendingLibraryWork<M> {
     maintenance: MaintenanceSlots,
-    pages: LatestByKey<ResourcePageRequest, ()>,
-    resources: LatestByKey<ResourceId, ()>,
-    revision_reads: LatestByKey<ResourceId, ResourceRevisionRequest>,
-    revision_file_reads: LatestByKey<(ResourceId, RevisionId), RevisionFilesRequest>,
-    draft_reads: LatestByKey<ResourceId, ResourceDraftReadRequest>,
-    draft_writes: LatestByKey<(ResourceId, DraftId), ResourceDraftWriteRequest>,
-    /// One Delete sheet's plans at a time: a newer request replaces a waiting one.
-    deletion_plans: Option<ResourceDeletionPlansRequest>,
-    /// One read of several Resources' heads at a time: a newer request replaces a waiting one.
-    heads: Option<ResourceHeadsRequest>,
+    pages: KeyedQueue<ResourcePageRequest, ()>,
+    resources: KeyedQueue<ResourceId, ()>,
+    revision_reads: KeyedQueue<RevisionReadKey, ResourceRevisionRequest>,
+    revision_file_reads: KeyedQueue<(ResourceId, RevisionId), RevisionFilesRequest>,
+    draft_reads: KeyedQueue<ResourceId, ResourceDraftReadRequest>,
+    draft_writes: KeyedQueue<(ResourceId, DraftId), ResourceDraftWriteRequest>,
+    /// Delete sheets' plans, one read per member list.
+    deletion_plans: KeyedQueue<Vec<(ResourceId, Precondition)>, ResourceDeletionPlansRequest>,
+    /// Several Resources' heads at once (Remove's members), one read per list.
+    heads: KeyedQueue<Vec<ResourceId>, ResourceHeadsRequest>,
     mutations: VecDeque<M>,
     /// User mutations are primary; local draft writes are secondary.
     write_turns: FairTurns,
@@ -230,14 +275,14 @@ impl<M> PendingLibraryWork<M> {
     ) -> Self {
         Self {
             maintenance: MaintenanceSlots::default(),
-            pages: LatestByKey::default(),
-            resources: LatestByKey::default(),
-            revision_reads: LatestByKey::default(),
-            revision_file_reads: LatestByKey::default(),
-            draft_reads: LatestByKey::default(),
-            draft_writes: LatestByKey::default(),
-            deletion_plans: None,
-            heads: None,
+            pages: KeyedQueue::default(),
+            resources: KeyedQueue::default(),
+            revision_reads: KeyedQueue::default(),
+            revision_file_reads: KeyedQueue::default(),
+            draft_reads: KeyedQueue::default(),
+            draft_writes: KeyedQueue::default(),
+            deletion_plans: KeyedQueue::default(),
+            heads: KeyedQueue::default(),
             mutations: VecDeque::new(),
             write_turns: FairTurns::default(),
             interactive_cursor: 0,
@@ -279,51 +324,45 @@ impl<M> PendingLibraryWork<M> {
     }
 
     /// Coalesces only an identical page request; independent query keys remain schedulable.
+    /// Pages reach every window through the query store, so one read serves them all.
     pub(super) fn enqueue_page(&mut self, request: ResourcePageRequest) -> bool {
-        self.pages.admit(request, (), MAX_PENDING_QUERY_READS, drop)
+        self.pages
+            .admit(request, (), MAX_PENDING_QUERY_READS, |(), ()| true)
     }
 
     /// Coalesces only an identical detail identity; details for independent Resources remain
     /// schedulable together.
     pub(super) fn enqueue_resource(&mut self, resource_id: ResourceId) -> bool {
         self.resources
-            .admit(resource_id, (), MAX_PENDING_QUERY_READS, drop)
+            .admit(resource_id, (), MAX_PENDING_QUERY_READS, |(), ()| true)
     }
 
-    /// Replaces a pending revision read for the same Resource with the newest request.
+    /// Joins a waiting read of the same revisions; another page size or listing is its own read.
     pub(super) fn enqueue_resource_revisions(&mut self, request: ResourceRevisionRequest) -> bool {
-        let key = request.resource_id().clone();
-        self.revision_reads.admit(
-            key,
-            request,
-            self.max_pending_keyed_reads,
-            ResourceRevisionRequest::supersede,
-        )
+        let key = RevisionReadKey {
+            resource_id: request.resource_id().clone(),
+            limit: request.limit(),
+            include_unpublished: request.include_unpublished(),
+        };
+        self.revision_reads
+            .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
-    /// Replaces a pending read of the same revision's files with the newest request.
+    /// Joins a waiting read of the same revision's files.
     pub(super) fn enqueue_revision_files(&mut self, request: RevisionFilesRequest) -> bool {
         let key = request.key();
-        self.revision_file_reads.admit(
-            key,
-            request,
-            self.max_pending_keyed_reads,
-            RevisionFilesRequest::supersede,
-        )
+        self.revision_file_reads
+            .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
-    /// Replaces a pending draft read for the same Resource with the newest request.
+    /// Joins a waiting read of the same Resource's draft.
     pub(super) fn enqueue_resource_draft_read(
         &mut self,
         request: ResourceDraftReadRequest,
     ) -> bool {
         let key = request.resource_id().clone();
-        self.draft_reads.admit(
-            key,
-            request,
-            self.max_pending_keyed_reads,
-            ResourceDraftReadRequest::supersede,
-        )
+        self.draft_reads
+            .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
     /// Replaces a pending persist or clear for the same Resource and draft identity.
@@ -333,29 +372,25 @@ impl<M> PendingLibraryWork<M> {
     ) -> bool {
         let key = request.key();
         let key = (key.resource_id().clone(), key.draft_id().clone());
-        self.draft_writes.admit(
-            key,
-            request,
-            self.max_pending_drafts,
-            ResourceDraftWriteRequest::supersede,
-        )
+        self.draft_writes
+            .admit(key, request, self.max_pending_drafts, replace_draft_write)
     }
 
-    /// Replaces a pending deletion plans request and completes the replaced response safely.
+    /// Joins a waiting read of the same members' plans; other members are their own read.
     pub(super) fn enqueue_resource_deletion_plans(
         &mut self,
         request: ResourceDeletionPlansRequest,
-    ) {
-        if let Some(previous) = self.deletion_plans.replace(request) {
-            previous.supersede();
-        }
+    ) -> bool {
+        let key = request.members().to_vec();
+        self.deletion_plans
+            .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
-    /// Replaces a pending heads request and completes the replaced response safely.
-    pub(super) fn enqueue_resource_heads(&mut self, request: ResourceHeadsRequest) {
-        if let Some(previous) = self.heads.replace(request) {
-            previous.supersede();
-        }
+    /// Joins a waiting read of the same Resources' heads; other Resources are their own read.
+    pub(super) fn enqueue_resource_heads(&mut self, request: ResourceHeadsRequest) -> bool {
+        let key = request.resource_ids().to_vec();
+        self.heads
+            .admit(key, request, self.max_pending_keyed_reads, join_read)
     }
 
     /// Appends a mutation until the bounded FIFO is full.
@@ -399,13 +434,13 @@ impl<M> PendingLibraryWork<M> {
                     .map(InteractiveLibraryRead::ResourceRevisions),
                 4 => self
                     .deletion_plans
-                    .take()
+                    .pop()
                     .map(InteractiveLibraryRead::ResourceDeletionPlans),
                 5 => self
                     .revision_file_reads
                     .pop()
                     .map(InteractiveLibraryRead::RevisionFiles),
-                6 => self.heads.take().map(InteractiveLibraryRead::ResourceHeads),
+                6 => self.heads.pop().map(InteractiveLibraryRead::ResourceHeads),
                 _ => None,
             };
             if read.is_some() {
@@ -726,10 +761,11 @@ mod tests {
     }
 
     #[test]
-    fn revision_reads_are_bounded_latest_wins_and_independent_from_committed_mutations() {
+    fn identical_revision_reads_share_one_read_independent_from_committed_mutations() {
         let mut queue = PendingLibraryWork::<u8>::with_limits(8, 2, 2);
         let (first_sender, first_receiver) = engine::responder::channel();
-        let (latest_sender, latest_receiver) = engine::responder::channel();
+        let (joined_sender, joined_receiver) = engine::responder::channel();
+        let (wider_sender, wider_receiver) = engine::responder::channel();
         let first_request =
             ResourceRevisionRequest::new(test_id::<ResourceId>("resource"), 0, first_sender);
         assert_eq!(first_request.limit(), 1);
@@ -737,14 +773,18 @@ mod tests {
         assert!(
             queue.enqueue_resource_revisions(ResourceRevisionRequest::new(
                 test_id::<ResourceId>("resource"),
-                usize::MAX,
-                latest_sender,
+                1,
+                joined_sender,
             ))
         );
-        assert!(matches!(
-            first_receiver.try_recv(),
-            Some(Err(RequestError::Superseded))
-        ));
+        assert!(
+            queue.enqueue_resource_revisions(ResourceRevisionRequest::new(
+                test_id::<ResourceId>("resource"),
+                usize::MAX,
+                wider_sender,
+            ))
+        );
+        assert!(first_receiver.try_recv().is_none());
         for mutation in 0..6 {
             assert!(queue.enqueue_mutation(mutation));
         }
@@ -753,10 +793,18 @@ mod tests {
         else {
             panic!("bounded revision work was not retained");
         };
-        let (resource_id, limit, _responder) = request.into_parts();
-        assert_eq!(resource_id.as_str(), "resource");
-        assert_eq!(limit, MAX_RESOURCE_REVISION_PAGE_SIZE);
-        assert!(latest_receiver.try_recv().is_none());
+        let (resource_id, limit, responders) = request.into_parts();
+        assert_eq!((resource_id.as_str(), limit), ("resource", 1));
+        responders.respond(Ok(Vec::new()));
+        assert_eq!(first_receiver.try_recv(), Some(Ok(Vec::new())));
+        assert_eq!(joined_receiver.try_recv(), Some(Ok(Vec::new())));
+        assert!(wider_receiver.try_recv().is_none());
+        let Some(InteractiveLibraryRead::ResourceRevisions(request)) =
+            queue.take_interactive_read()
+        else {
+            panic!("a wider revision read was not kept as its own read");
+        };
+        assert_eq!(request.limit(), MAX_RESOURCE_REVISION_PAGE_SIZE);
         for expected in 0..6 {
             assert!(matches!(
                 queue.take_serialized_write(),
@@ -791,10 +839,10 @@ mod tests {
     }
 
     #[test]
-    fn draft_reads_and_writes_are_latest_wins_per_identity() {
+    fn draft_reads_share_one_read_and_draft_writes_are_latest_wins_per_draft() {
         let mut queue = PendingLibraryWork::<u8>::with_limits(2, 2, 2);
         let (first_read_sender, first_read_receiver) = engine::responder::channel();
-        let (second_read_sender, _second_read_receiver) = engine::responder::channel();
+        let (second_read_sender, second_read_receiver) = engine::responder::channel();
         assert!(
             queue.enqueue_resource_draft_read(ResourceDraftReadRequest::new(
                 test_id::<ResourceId>("resource"),
@@ -807,10 +855,7 @@ mod tests {
                 second_read_sender,
             ))
         );
-        assert!(matches!(
-            first_read_receiver.try_recv(),
-            Some(Err(RequestError::Superseded))
-        ));
+        assert!(first_read_receiver.try_recv().is_none());
 
         let (first_write_sender, first_write_receiver) = engine::responder::channel();
         let (second_write_sender, _second_write_receiver) = engine::responder::channel();
@@ -840,10 +885,15 @@ mod tests {
         };
         assert_eq!(draft.generation().value(), 2);
         assert_eq!(draft.content(), "second");
-        assert!(matches!(
-            queue.take_interactive_read(),
-            Some(InteractiveLibraryRead::ResourceDraft(_))
-        ));
+        let Some(InteractiveLibraryRead::ResourceDraft(read)) = queue.take_interactive_read()
+        else {
+            panic!("the draft read was not retained");
+        };
+        let (_, responders) = read.into_parts();
+        responders.respond(Ok(None));
+        assert_eq!(first_read_receiver.try_recv(), Some(Ok(None)));
+        assert_eq!(second_read_receiver.try_recv(), Some(Ok(None)));
+        assert!(queue.take_interactive_read().is_none());
     }
 
     #[test]
@@ -886,17 +936,15 @@ mod tests {
     }
 
     #[test]
-    fn deletion_plan_requests_are_latest_wins_and_complete_the_replaced_response() {
+    fn deletion_plan_requests_join_the_same_read_and_keep_other_members_apart() {
         let mut queue = queue::<u8>(2);
         let (first_sender, first_receiver) = engine::responder::channel();
-        let (second_sender, _second_receiver) = engine::responder::channel();
-        queue.enqueue_resource_deletion_plans(ResourceDeletionPlansRequest::new(
-            vec![(
-                test_id::<ResourceId>("first"),
-                precondition("first-head", "first-digest"),
-            )],
-            first_sender,
-        ));
+        let (second_sender, second_receiver) = engine::responder::channel();
+        let (again_sender, again_receiver) = engine::responder::channel();
+        let first = vec![(
+            test_id::<ResourceId>("first"),
+            precondition("first-head", "first-digest"),
+        )];
         let second = vec![
             (
                 test_id::<ResourceId>("second"),
@@ -907,21 +955,69 @@ mod tests {
                 precondition("third-head", "third-digest"),
             ),
         ];
-        queue.enqueue_resource_deletion_plans(ResourceDeletionPlansRequest::new(
-            second.clone(),
-            second_sender,
-        ));
-        assert!(matches!(
-            first_receiver.try_recv(),
-            Some(Err(RequestError::Superseded))
-        ));
+        for (members, sender) in [
+            (first.clone(), first_sender),
+            (second.clone(), second_sender),
+            (first.clone(), again_sender),
+        ] {
+            assert!(
+                queue.enqueue_resource_deletion_plans(ResourceDeletionPlansRequest::new(
+                    members, sender,
+                ))
+            );
+        }
         let Some(InteractiveLibraryRead::ResourceDeletionPlans(request)) =
             queue.take_interactive_read()
         else {
-            panic!("latest deletion plans were not queued");
+            panic!("the first deletion plans were not queued");
         };
-        let (members, _) = request.into_parts();
-        assert_eq!(members, second);
+        let (members, responders) = request.into_parts();
+        assert_eq!(members, first);
+        responders.respond(Ok(Vec::new()));
+        assert_eq!(first_receiver.try_recv(), Some(Ok(Vec::new())));
+        assert_eq!(again_receiver.try_recv(), Some(Ok(Vec::new())));
+        assert!(second_receiver.try_recv().is_none());
+        let Some(InteractiveLibraryRead::ResourceDeletionPlans(request)) =
+            queue.take_interactive_read()
+        else {
+            panic!("other members' plans were not kept as their own read");
+        };
+        assert_eq!(request.members(), second.as_slice());
+    }
+
+    #[test]
+    fn a_read_answers_a_bounded_number_of_callers_and_reads() {
+        let mut queue = queue::<u8>(1);
+        let mut receivers = Vec::new();
+        for _ in 0..MAX_CALLERS_PER_READ {
+            let (sender, receiver) = engine::responder::channel();
+            assert!(queue.enqueue_resource_heads(ResourceHeadsRequest::new(
+                vec![test_id::<ResourceId>("member")],
+                sender,
+            )));
+            receivers.push(receiver);
+        }
+        let (sender, _refused) = engine::responder::channel();
+        assert!(!queue.enqueue_resource_heads(ResourceHeadsRequest::new(
+            vec![test_id::<ResourceId>("member")],
+            sender,
+        )));
+        let (sender, _other) = engine::responder::channel();
+        assert!(!queue.enqueue_resource_heads(ResourceHeadsRequest::new(
+            vec![test_id::<ResourceId>("other")],
+            sender,
+        )));
+        let Some(InteractiveLibraryRead::ResourceHeads(request)) = queue.take_interactive_read()
+        else {
+            panic!("the heads read was not queued");
+        };
+        request.into_parts().1.respond(Ok(Vec::new()));
+        assert!(
+            receivers
+                .iter()
+                .all(|receiver| receiver.try_recv() == Some(Ok(Vec::new())))
+        );
+        assert!(queue.take_interactive_read().is_none());
     }
 
     #[test]
