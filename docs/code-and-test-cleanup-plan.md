@@ -96,6 +96,26 @@ the `has_global` guard moved into `ApplicationSupervisor::install_registry`. P4.
 with `cargo xtask verify --changed=origin/main` (1,763 nextest tests across `desktop-app`,
 `desktop-features`, and `kitling`; 1,112/1,112 verify scenarios and baselines matching).
 
+Phase 5 built (2026-12-06). P5.1 built: `SqliteResultExt::context` and `query_vec` in `storage`
+(leaving frozen migration steps untouched). P5.2 built: `source_from_row` deleted in favour of
+`sources_from_rows`, `resource_authority` forwarders moved into `impl LibraryStore`,
+`decode_required_resource_payload`, `string_enum!` for `SourceStatus`, unified `stored_harness` /
+`stored_scope`, `OperationLedgerState::as_wire` deleted, and `hydrate: bool` removed from
+`read_authoritative_resources`. P5.3 built: `SqliteLibraryBackendError::{conflict, invalid,
+validation}` constructors replacing ~105 sites and `refused` deleted (`Index` and `Library` kept
+separate per D1). P5.4 built: `current_with_precondition`, `read_verified_copy`, `name_taken`,
+and `deliver_and_guard` in `taken_instruction.rs` (keeping `#[cfg(test)]` hook points). P5.5
+built: `adopt_reviewed_edit` folded into `adopt_edit`, shared `target_of`, single
+`source_deletion_view` build per source and imported `DeletionArtifactState` in `deletion.rs`,
+and `copy_kept: bool` removed. P5.6 built: `UpdateResourceInput::of(&resource, content)` in
+`domain` used across crates. P5.7 built: storage usage ledger takes and returns typed
+`engine::insights::activity` and `engine::usage` records directly, deleting the string mirrors
+and redundant re-validation. P5.8 built: `SqliteLibraryBackendError::Display` drops the
+`"SQLite … failed: "` prefix for refusal `LibraryError` variants while keeping it on real
+database failures, with updated assertions and doc example in `apps/cli/src/mcp/errors.rs`.
+Verified with `cargo xtask verify --changed=origin/main` (4,134 nextest tests across 13 crates;
+1,112/1,112 verify scenarios and baselines matching).
+
 Starting point:
 
 - About 470k lines of Rust and 4,227 tests (`#[test]` and `#[gpui::test]`).
