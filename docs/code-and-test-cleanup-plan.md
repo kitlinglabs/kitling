@@ -38,7 +38,7 @@ The `watch_task_tests` own-harness-write cases keep `300ms`: their window,
 on. Real waits left: the native-watcher poll in `library_watch_tests`, `owner.rs` and
 `verify_requires_feature.rs` cross-process polls.
 
-Phase 3 in progress (2026-12-06). P3.1 built: 31 hand-built headings use `heading` at the D3
+Phase 3 built (2026-12-06). P3.1 built: 31 hand-built headings use `heading` at the D3
 levels (Evals' loading, failed and empty pages get a hidden level 1; install questions move to
 2/3; an edited Resource name keeps its level 2 through the new `hidden_heading`); about 20
 hand-built lines use `muted_line`/`text_line`/`plain_status_line` (which now returns its
@@ -59,9 +59,28 @@ the request banner stays a named group of stacked lines), `copy_button` with one
 `CopiedFeedback` and `COPIED_DURATION` (Prompts, Contexts, the inspector; each copy or leaving
 a Resource drops the earlier timer), `list_row_selection` (3 rows), `tab_moves_focus` (5
 pairs), `sheet_footer` (14 footers) and `warning_line` (share and delete sheets; the
-eval-setup problem line is a `status_line` and stays). No visual change. P3.4 not started.
+eval-setup problem line is a `status_line` and stays). No visual change.
 Discover's own `COPIED`/`mark_copied` (no timer) and the Resource editor sheet's
 space-between footer were left as they are.
+
+P3.4 built: `features::page_header::PageHeader` (tag and project headers), `features::retry::`
+`{load_failed, refresh_failed}` across all initial-load and refresh failure sites (literal
+"Try again" replaced with `TRY_AGAIN`), `features::menu::{more_actions_button, view_item,
+checked_items}`, `load_more_footer(id, noun, collection, ..)` replacing the 7-argument
+`load_more_button`, and `collection_row` appending `", unsaved changes"` itself. P3.5 built:
+shared Prompts and Contexts route frame in `features::collection_route` (`route_root`,
+`first_read_loading`, `centered_state`, `pane_toolbar`, `with_back_header`, `centered_pane`,
+`PaneWidths` + `split_or_stacked`, `render_list_column`); Contexts rows keep no divider (no
+visual change). P3.6 built: `features::agent_facts::AgentActions` plus shared CLI/MCP render
+helpers for Settings' `AgentSetupView` and Setup's `SetupAgentsView` (copy tooltip unified to
+"Copy config" / "Copy command"), and `setup_view::setup_item_row` for Setup's three mark-tile
+rows. P3.7 built: `presenters::{CANCEL, TRY_AGAIN, counted}`, shared `held_update` across the
+evals callout and Library update banner, mixed straight apostrophes aligned in resources and
+project headers, thin forwarders deleted (`settings_divider`, `settings_action_button`,
+`back_to_list_button`, `library_search_field`), and `ClaimActivationKeys::claim_activation_keys`
+drops its always-`true` argument (`crates/desktop-ui/README.md` updated). P3.8 built:
+`used_recency_label` replaced by `relative_time::ago(AgoStyle::Short)` taking `now_ms`, with
+a boundary test across 24–48 hours. All 1,112 verify scenarios and baselines pass.
 
 Starting point:
 
