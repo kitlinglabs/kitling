@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::test_harness::{
-    HistoryStep, advance_past_every_retry, any_keyed_row, click, drawn, fault, fault_in,
-    reopen_shell, step_history,
+    HistoryStep, advance_past_every_retry, any_keyed_row, drawn, fault_in, reopen_shell,
+    step_history,
 };
 
 #[gpui::test]
@@ -285,21 +285,8 @@ fn open_prompts(
     Entity<PromptView>,
     &mut gpui::VisualTestContext,
 ) {
-    use crate::test_harness::{TempLibrary, open_library, settle_library};
-    let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    let beta = library
-        .create_prompt("Beta", "Beta content")
-        .unwrap_or_else(|error| panic!("prompt: {error}"));
-    let alpha = library
-        .create_prompt("Alpha", "Alpha content")
-        .unwrap_or_else(|error| panic!("prompt: {error}"));
-    let (shell, cx) = open_library(cx, &library);
-    let view = shell.update_in(cx, |shell, window, cx| {
-        shell.show_prompts(&crate::actions::ShowPrompts, window, cx);
-        shell.prompt_view(window, cx)
-    });
-    settle_library(cx);
-    (library, [alpha, beta], view, cx)
+    let (library, prompts, _, view, cx) = open_prompts_in_shell(cx);
+    (library, prompts, view, cx)
 }
 
 fn body_focused(view: &Entity<PromptView>, cx: &mut gpui::VisualTestContext) -> bool {
@@ -995,119 +982,51 @@ fn history_never_reopens_a_prompt_deleted_elsewhere(cx: &mut gpui::TestAppContex
 // The page's read states (docs/testing.md, "Routes that read data"), with the Library's reads
 // faulted as a verify scenario faults them.
 
+use crate::routes::route_state_tests::{
+    ItemStates, ListStates, OpenRoute, item_state_tests, list_state_tests,
+};
+use crate::shell::desktop_shell::KitlingDesktop;
+use desktop_app::supervisor::SupervisorHandle;
 use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault};
-use std::time::Duration;
 
-fn page_fault(answer: FaultAnswer) -> ReadFault {
-    ReadFault::content(ContentRead::PromptPage, answer)
+fn open_route(cx: &mut gpui::TestAppContext) -> OpenRoute<'_> {
+    let (library, _, shell, _, cx) = open_prompts_in_shell(cx);
+    (library, shell, cx)
 }
 
-#[gpui::test]
-fn a_first_load_failure_is_never_an_empty_state(cx: &mut gpui::TestAppContext) {
-    fault(&[page_fault(FaultAnswer::Fail)], cx);
-    let (_library, _, _view, cx) = open_prompts(cx);
-    assert!(
-        !drawn("prompts-empty-state", cx),
-        "a failed read is not empty"
-    );
-    cx.update(|window, _| {
-        let error = desktop_ui::rendered_node(window, "prompts-load-error");
-        assert_eq!(error.role(), Some(gpui::Role::Alert));
-        assert!(
-            error
-                .label()
-                .is_some_and(|label| label.starts_with("Couldn’t load prompts")),
-            "{:?}",
-            error.label()
-        );
-        let retry = desktop_ui::rendered_node(window, "prompts-retry");
-        assert_eq!(retry.label(), Some(crate::presenters::TRY_AGAIN));
-    });
-}
+const LIST: ListStates = ListStates {
+    open: open_route,
+    page_fault: |answer| ReadFault::content(ContentRead::PromptPage, answer),
+    invalidate: SupervisorHandle::invalidate_prompt_queries_for_test,
+    rows_drawn: |cx| any_keyed_row("prompt-row-item", cx),
+    empty: "prompts-empty-state",
+    loading: "prompts-loading",
+    load_error: "prompts-load-error",
+    load_error_title: "Couldn’t load prompts",
+    retry: "prompts-retry",
+    refresh_failed: "prompts-refresh-failed",
+    refresh_retry: "prompts-refresh-retry",
+    alerts: &["prompt-list-error"],
+};
 
-#[gpui::test]
-fn retrying_the_prompts_clears_the_error(cx: &mut gpui::TestAppContext) {
-    fault(&[page_fault(FaultAnswer::Fail)], cx);
-    let (_library, _, _view, cx) = open_prompts(cx);
-    assert!(drawn("prompts-load-error", cx));
-    fault_in(&[page_fault(FaultAnswer::Hold)], cx);
-    click("prompts-retry", cx);
-    crate::test_harness::settle_library(cx);
-    assert!(
-        !drawn("prompts-load-error", cx),
-        "retrying clears the error"
-    );
-    assert!(drawn("prompts-loading", cx), "and shows the read running");
-}
+list_state_tests!(LIST);
 
-#[gpui::test]
-fn a_failed_refresh_keeps_the_prompts(cx: &mut gpui::TestAppContext) {
-    let (_library, _, shell, _view, cx) = open_prompts_in_shell(cx);
-    assert!(any_keyed_row("prompt-row-item", cx));
-    fault_in(&[page_fault(FaultAnswer::Fail)], cx);
-    let library = shell.read_with(cx, |shell, cx| {
-        shell.library.read(cx).session().subscription().map_or_else(
-            || panic!("the Library is attached"),
-            |subscription| subscription.library_id().clone(),
-        )
-    });
-    cx.update(|_, cx| {
-        cx.global::<desktop_app::supervisor::ApplicationSupervisor>()
-            .handle()
-            .invalidate_prompt_queries_for_test(&library);
-    });
-    crate::test_harness::settle_library(cx);
-    assert!(any_keyed_row("prompt-row-item", cx), "the prompts stay");
-    assert!(!drawn("prompts-load-error", cx), "no full-page error");
-    assert!(!drawn("prompt-list-error", cx), "no alert over the list");
-    cx.update(|window, _| {
-        let status = desktop_ui::rendered_node(window, "prompts-refresh-failed");
-        assert_eq!(status.role(), Some(gpui::Role::Status));
-        assert_eq!(
-            status.label(),
-            Some(crate::routes::paged_query_collection::REFRESH_FAILED)
-        );
-        assert_eq!(
-            desktop_ui::rendered_node(window, "prompts-refresh-retry").label(),
-            Some(crate::presenters::TRY_AGAIN)
-        );
-    });
-}
+const ITEM: ItemStates = ItemStates {
+    open: open_route,
+    read: ContentRead::Prompt,
+    is_open: |shell, cx| {
+        let view = shell.update_in(cx, KitlingDesktop::prompt_view);
+        view.read_with(cx, |view, cx| {
+            view.pane.is_editing() && view.title.read(cx).value().as_str() == "Alpha"
+        })
+    },
+    waiting: "prompt-pane-empty",
+    load_error: "prompt-load-error",
+    retry: "prompt-retry",
+    alerts: &["prompt-error"],
+};
 
-fn assert_quiet(cx: &mut gpui::VisualTestContext, step: usize) {
-    for id in [
-        "prompts-load-error",
-        "prompts-refresh-failed",
-        "prompt-list-error",
-        "prompts-empty-state",
-    ] {
-        assert!(!drawn(id, cx), "{id} drawn at step {step}");
-    }
-}
-
-#[gpui::test]
-fn busy_prompts_are_retried_quietly_until_they_load(cx: &mut gpui::TestAppContext) {
-    fault(&[page_fault(FaultAnswer::Busy).times(2)], cx);
-    let (_library, _, _view, cx) = open_prompts(cx);
-    for step in 0..20 {
-        assert_quiet(cx, step);
-        cx.executor().advance_clock(Duration::from_millis(100));
-        crate::test_harness::settle_library(cx);
-    }
-    assert!(any_keyed_row("prompt-row-item", cx), "the prompts load");
-}
-
-#[gpui::test]
-fn prompts_busy_past_every_retry_become_an_error(cx: &mut gpui::TestAppContext) {
-    fault(&[page_fault(FaultAnswer::Busy)], cx);
-    let (_library, _, _view, cx) = open_prompts(cx);
-    for _ in 0..6 {
-        cx.executor().advance_clock(Duration::from_secs(5));
-        crate::test_harness::settle_library(cx);
-    }
-    assert!(drawn("prompts-load-error", cx));
-    assert!(drawn("prompts-retry", cx));
-}
+item_state_tests!(ITEM);
 
 /// A request queue too full to take the read is busy too: retried quietly, never an error.
 #[gpui::test]
@@ -1130,11 +1049,7 @@ fn a_full_prompt_queue_is_retried_quietly(cx: &mut gpui::TestAppContext) {
         let update = view.prompts.refresh("Alpha".to_owned());
         view.prompts_changed(update, cx);
     });
-    for step in 0..20 {
-        assert_quiet(cx, step);
-        cx.executor().advance_clock(Duration::from_millis(100));
-        crate::test_harness::settle_library(cx);
-    }
+    LIST.retries_quietly(cx);
     view.read_with(cx, |view, _| {
         assert_eq!(view.prompts.error(), None);
         assert!(!view.prompts.is_loading(), "the read was asked again");
@@ -1142,64 +1057,8 @@ fn a_full_prompt_queue_is_retried_quietly(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A prompt whose read fails says so in its pane, with a way to read it again, instead of an
-/// alert beside "No prompt open".
-#[gpui::test]
-fn a_prompt_that_fails_to_open_offers_a_retry(cx: &mut gpui::TestAppContext) {
-    fault(
-        &[ReadFault::content(ContentRead::Prompt, FaultAnswer::Fail)],
-        cx,
-    );
-    let (_library, [alpha, _], view, cx) = open_prompts(cx);
-    assert!(
-        !drawn("prompt-pane-empty", cx),
-        "a failed read is not empty"
-    );
-    assert!(!drawn("prompt-error", cx), "no alert beside it");
-    cx.update(|window, _| {
-        let error = desktop_ui::rendered_node(window, "prompt-load-error");
-        assert_eq!(error.role(), Some(gpui::Role::Alert));
-        assert_eq!(
-            desktop_ui::rendered_node(window, "prompt-retry").label(),
-            Some(crate::presenters::TRY_AGAIN)
-        );
-    });
-    fault_in(&[], cx);
-    click("prompt-retry", cx);
-    crate::test_harness::settle_library(cx);
-    view.read_with(cx, |view, cx| {
-        assert!(view.pane.is_editing(), "the retry opened it");
-        assert_eq!(view.title.read(cx).value().as_str(), alpha.name);
-    });
-}
-
-fn advance_quietly(steps: usize, cx: &mut gpui::VisualTestContext) {
-    crate::test_harness::advance_quietly(&["prompt-load-error", "prompt-error"], steps, cx);
-}
-
 fn prompt_fault(answer: FaultAnswer) -> ReadFault {
     ReadFault::content(ContentRead::Prompt, answer)
-}
-
-#[gpui::test]
-fn a_busy_prompt_opens_once_the_library_has_room(cx: &mut gpui::TestAppContext) {
-    fault(&[prompt_fault(FaultAnswer::Busy).times(2)], cx);
-    let (_library, [alpha, _], view, cx) = open_prompts(cx);
-    advance_quietly(20, cx);
-    view.read_with(cx, |view, cx| {
-        assert!(view.pane.is_editing());
-        assert_eq!(view.title.read(cx).value().as_str(), alpha.name);
-    });
-}
-
-#[gpui::test]
-fn a_prompt_busy_past_every_retry_fails_to_open(cx: &mut gpui::TestAppContext) {
-    fault(&[prompt_fault(FaultAnswer::Busy)], cx);
-    let (_library, _, _view, cx) = open_prompts(cx);
-    assert!(!drawn("prompt-load-error", cx), "busy is not yet a failure");
-    advance_past_every_retry(cx);
-    assert!(drawn("prompt-load-error", cx));
-    assert!(drawn("prompt-retry", cx));
 }
 
 #[gpui::test]
@@ -1212,7 +1071,7 @@ fn a_busy_row_copy_copies_once_the_library_has_room(cx: &mut gpui::TestAppContex
         view.copy_prompt(&chosen.id, window, cx);
     });
     crate::test_harness::settle_library(cx);
-    advance_quietly(20, cx);
+    ITEM.retries_quietly(cx);
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
         Some(chosen.content.clone())

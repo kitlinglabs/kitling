@@ -8,6 +8,8 @@ pub(crate) mod paged_query_collection;
 pub(crate) mod prompts;
 pub(crate) mod resource_editor;
 pub(crate) mod resources;
+#[cfg(test)]
+pub(crate) mod route_state_tests;
 pub(crate) mod search;
 pub(crate) mod settings;
 pub(crate) mod setup;

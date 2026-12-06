@@ -1592,34 +1592,38 @@ mod tests {
         ));
     }
 
-    use crate::test_harness::{
-        TempLibrary, advance_quietly, click, drawn, fault, fault_in, open_library, redraw,
-        settle_library,
-    };
-    use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+    use crate::routes::route_state_tests::{ListStates, OpenRoute, list_state_tests};
+    use crate::test_harness::{TempLibrary, open_library, redraw};
+    use desktop_app::verify_faults::ReadFault;
     use engine::commands::OperationKind;
-    use std::time::Duration;
 
-    fn open_resources<'a>(
-        faults: &[ReadFault],
-        cx: &'a mut gpui::TestAppContext,
-    ) -> (
-        TempLibrary,
-        Entity<crate::shell::desktop_shell::KitlingDesktop>,
-        &'a mut gpui::VisualTestContext,
-    ) {
+    fn open_route(cx: &mut gpui::TestAppContext) -> OpenRoute<'_> {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
         library
             .create_skill("Review", "# Review")
             .unwrap_or_else(|error| panic!("skill: {error}"));
-        fault(faults, cx);
         let (shell, cx) = open_library(cx, &library);
         (library, shell, cx)
     }
 
-    fn page_fault(answer: FaultAnswer) -> ReadFault {
-        ReadFault::new(OperationKind::ReadResourcePage, answer)
-    }
+    const LIST: ListStates = ListStates {
+        open: open_route,
+        page_fault: |answer| ReadFault::new(OperationKind::ReadResourcePage, answer),
+        invalidate: |supervisor, library| {
+            supervisor.invalidate_resource_queries_for_test(library, true);
+        },
+        rows_drawn: review_drawn,
+        empty: "resource-empty-state",
+        loading: "resource-library-loading",
+        load_error: "resources-load-error",
+        load_error_title: "Couldn’t load resources",
+        retry: "resources-retry",
+        refresh_failed: "resources-refresh-failed",
+        refresh_retry: "resources-refresh-retry",
+        alerts: &["library-data-error"],
+    };
+
+    list_state_tests!(LIST);
 
     fn review_drawn(cx: &mut gpui::VisualTestContext) -> bool {
         redraw(cx);
@@ -1631,112 +1635,6 @@ mod tests {
                         .is_some_and(|label| label.starts_with("Review, Skill"))
                 })
         })
-    }
-
-    fn invalidate_pages(
-        shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
-        cx: &mut gpui::VisualTestContext,
-    ) {
-        let library = shell.read_with(cx, |shell, cx| {
-            shell.library.read(cx).session().subscription().map_or_else(
-                || panic!("the Library is attached"),
-                |subscription| subscription.library_id().clone(),
-            )
-        });
-        cx.update(|_, cx| {
-            cx.global::<desktop_app::supervisor::ApplicationSupervisor>()
-                .handle()
-                .invalidate_resource_queries_for_test(&library, true);
-        });
-        settle_library(cx);
-    }
-
-    /// The first page fails with nothing loaded: the error and its retry, never an empty
-    /// Library and never the danger banner.
-    #[gpui::test]
-    fn a_first_load_failure_is_never_an_empty_state(cx: &mut gpui::TestAppContext) {
-        let (_library, _, cx) = open_resources(&[page_fault(FaultAnswer::Fail)], cx);
-        assert!(
-            !drawn("resource-empty-state", cx),
-            "a failed read is not empty"
-        );
-        cx.update(|window, _| {
-            let error = desktop_ui::rendered_node(window, "resources-load-error");
-            assert_eq!(error.role(), Some(Role::Alert));
-            assert_eq!(
-                error.label(),
-                Some("Couldn’t load resources. Nothing in your Library changed.")
-            );
-            let retry = desktop_ui::rendered_node(window, "resources-retry");
-            assert_eq!(retry.role(), Some(Role::Button));
-            assert_eq!(retry.label(), Some(crate::presenters::TRY_AGAIN));
-        });
-    }
-
-    #[gpui::test]
-    fn retrying_the_resources_clears_the_error(cx: &mut gpui::TestAppContext) {
-        let (_library, _, cx) = open_resources(&[page_fault(FaultAnswer::Fail)], cx);
-        assert!(drawn("resources-load-error", cx));
-        fault_in(&[page_fault(FaultAnswer::Hold)], cx);
-        click("resources-retry", cx);
-        settle_library(cx);
-        assert!(
-            !drawn("resources-load-error", cx),
-            "retrying clears the error"
-        );
-        assert!(
-            drawn("resource-library-loading", cx),
-            "and shows the read running"
-        );
-    }
-
-    #[gpui::test]
-    fn a_failed_refresh_keeps_the_resources(cx: &mut gpui::TestAppContext) {
-        let (_library, shell, cx) = open_resources(&[], cx);
-        assert!(review_drawn(cx));
-        fault_in(&[page_fault(FaultAnswer::Fail)], cx);
-        invalidate_pages(&shell, cx);
-        assert!(review_drawn(cx), "the rows stay");
-        assert!(!drawn("resources-load-error", cx), "no full-page error");
-        cx.update(|window, _| {
-            let status = desktop_ui::rendered_node(window, "resources-refresh-failed");
-            assert_eq!(status.role(), Some(Role::Status));
-            assert_eq!(
-                status.label(),
-                Some(crate::routes::paged_query_collection::REFRESH_FAILED)
-            );
-            assert_eq!(
-                desktop_ui::rendered_node(window, "resources-refresh-retry").label(),
-                Some(crate::presenters::TRY_AGAIN)
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn busy_resources_are_retried_quietly_until_they_load(cx: &mut gpui::TestAppContext) {
-        let (_library, _, cx) = open_resources(&[page_fault(FaultAnswer::Busy).times(2)], cx);
-        advance_quietly(
-            &[
-                "resources-load-error",
-                "resources-refresh-failed",
-                "library-data-error",
-                "resource-empty-state",
-            ],
-            20,
-            cx,
-        );
-        assert!(review_drawn(cx), "the page loads");
-    }
-
-    #[gpui::test]
-    fn resources_busy_past_every_retry_become_an_error(cx: &mut gpui::TestAppContext) {
-        let (_library, _, cx) = open_resources(&[page_fault(FaultAnswer::Busy)], cx);
-        for _ in 0..6 {
-            cx.executor().advance_clock(Duration::from_secs(5));
-            settle_library(cx);
-        }
-        assert!(drawn("resources-load-error", cx));
-        assert!(drawn("resources-retry", cx));
     }
 
     #[gpui::test]

@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::test_harness::{
-    HistoryStep, advance_past_every_retry, any_keyed_row, click, drawn, fault, fault_in,
-    reopen_shell, step_history,
+    HistoryStep, advance_past_every_retry, any_keyed_row, click, drawn, fault_in, reopen_shell,
+    step_history,
 };
 use domain::content_proposal::{ContextSave, NoteChange};
 use domain::identifiers::{ContextCollectionId, ContextFileId, ProjectId};
@@ -282,6 +282,20 @@ fn open_work_context<'a>(
     Entity<ContextView>,
     &'a mut VisualTestContext,
 ) {
+    let (work, _, view, cx) = open_work_in_shell(cx, library, notes);
+    (work, view, cx)
+}
+
+fn open_work_in_shell<'a>(
+    cx: &'a mut TestAppContext,
+    library: &crate::test_harness::TempLibrary,
+    notes: &[(&str, &str)],
+) -> (
+    ContextCollection,
+    Entity<KitlingDesktop>,
+    Entity<ContextView>,
+    &'a mut VisualTestContext,
+) {
     let work = library
         .save_context(ContextSave {
             title: Some("Work".into()),
@@ -298,7 +312,7 @@ fn open_work_context<'a>(
         shell.context_view(window, cx)
     });
     crate::test_harness::settle_library(cx);
-    (work, view, cx)
+    (work, shell, view, cx)
 }
 
 fn document_id(context: &ContextCollection, path: &str) -> String {
@@ -773,7 +787,7 @@ fn a_context_deleted_while_the_list_fails_to_refresh_stays_gone(cx: &mut TestApp
             );
         (open, other)
     });
-    fault_in(&[page_fault(FaultAnswer::Fail).after_rows()], cx);
+    fault_in(&[(LIST.page_fault)(FaultAnswer::Fail).after_rows()], cx);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             assert!(view.submit_mutation(
@@ -1278,194 +1292,55 @@ fn tab_leaves_the_note_editor_without_editing_it(cx: &mut TestAppContext) {
 // The page's read states (docs/testing.md, "Routes that read data"), with the Library's reads
 // faulted as a verify scenario faults them.
 
+use crate::routes::route_state_tests::{
+    ItemStates, ListStates, OpenRoute, item_state_tests, list_state_tests,
+};
+use crate::shell::desktop_shell::KitlingDesktop;
+use desktop_app::supervisor::SupervisorHandle;
 use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault};
-use std::time::Duration;
 
-fn page_fault(answer: FaultAnswer) -> ReadFault {
-    ReadFault::content(ContentRead::ContextCollections, answer)
-}
-
-#[gpui::test]
-fn a_first_load_failure_is_never_an_empty_state(cx: &mut TestAppContext) {
+fn open_route(cx: &mut TestAppContext) -> OpenRoute<'_> {
     let library =
         crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    fault(&[page_fault(FaultAnswer::Fail)], cx);
-    let (_, _view, cx) = open_work_context(cx, &library, &[]);
-    assert!(
-        !drawn("contexts-empty-state", cx),
-        "a failed read is not empty"
-    );
-    assert!(!drawn("contexts-error", cx), "no alert above it");
-    cx.update(|window, _| {
-        let error = desktop_ui::rendered_node(window, "contexts-load-error");
-        assert_eq!(error.role(), Some(gpui::Role::Alert));
-        assert!(
-            error
-                .label()
-                .is_some_and(|label| label.starts_with("Couldn’t load contexts")),
-            "{:?}",
-            error.label()
-        );
-        let retry = desktop_ui::rendered_node(window, "contexts-retry");
-        assert_eq!(retry.label(), Some(crate::presenters::TRY_AGAIN));
-    });
+    let (_, shell, _, cx) = open_work_in_shell(cx, &library, &[]);
+    (library, shell, cx)
 }
 
-#[gpui::test]
-fn retrying_the_contexts_clears_the_error(cx: &mut TestAppContext) {
-    let library =
-        crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    fault(&[page_fault(FaultAnswer::Fail)], cx);
-    let (_, _view, cx) = open_work_context(cx, &library, &[]);
-    assert!(drawn("contexts-load-error", cx));
-    fault_in(&[page_fault(FaultAnswer::Hold)], cx);
-    click("contexts-retry", cx);
-    crate::test_harness::settle_library(cx);
-    assert!(
-        !drawn("contexts-load-error", cx),
-        "retrying clears the error"
-    );
-    assert!(drawn("contexts-loading", cx), "and shows the read running");
-}
+const LIST: ListStates = ListStates {
+    open: open_route,
+    page_fault: |answer| ReadFault::content(ContentRead::ContextCollections, answer),
+    invalidate: SupervisorHandle::invalidate_context_queries_for_test,
+    rows_drawn: |cx| any_keyed_row("context-row-item", cx),
+    empty: "contexts-empty-state",
+    loading: "contexts-loading",
+    load_error: "contexts-load-error",
+    load_error_title: "Couldn’t load contexts",
+    retry: "contexts-retry",
+    refresh_failed: "contexts-refresh-failed",
+    refresh_retry: "contexts-refresh-retry",
+    alerts: &["context-list-error", "contexts-error"],
+};
 
-#[gpui::test]
-fn a_failed_refresh_keeps_the_contexts(cx: &mut TestAppContext) {
-    let library =
-        crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    library
-        .save_context(ContextSave {
-            title: Some("Work".into()),
-            ..ContextSave::default()
+list_state_tests!(LIST);
+
+const ITEM: ItemStates = ItemStates {
+    open: open_route,
+    read: ContentRead::ContextCollection,
+    is_open: |shell, cx| {
+        let view = shell.update_in(cx, KitlingDesktop::context_view);
+        view.read_with(cx, |view, _| {
+            view.detail
+                .as_ref()
+                .is_some_and(|detail| detail.title == "Work")
         })
-        .unwrap_or_else(|error| panic!("save the Work context: {error}"));
-    let (shell, cx) = crate::test_harness::open_library(cx, &library);
-    shell.update_in(cx, |shell, window, cx| {
-        shell.show_contexts(&crate::actions::ShowContexts, window, cx);
-    });
-    crate::test_harness::settle_library(cx);
-    assert!(any_keyed_row("context-row-item", cx));
-    fault_in(&[page_fault(FaultAnswer::Fail)], cx);
-    cx.update(|_, cx| {
-        let library = shell
-            .read(cx)
-            .library
-            .read(cx)
-            .session()
-            .subscription()
-            .map_or_else(
-                || panic!("the Library is attached"),
-                |subscription| subscription.library_id().clone(),
-            );
-        cx.global::<desktop_app::supervisor::ApplicationSupervisor>()
-            .handle()
-            .invalidate_context_queries_for_test(&library);
-    });
-    crate::test_harness::settle_library(cx);
-    assert!(any_keyed_row("context-row-item", cx), "the Contexts stay");
-    assert!(!drawn("contexts-load-error", cx), "no full-page error");
-    assert!(!drawn("context-list-error", cx), "no alert over the list");
-    cx.update(|window, _| {
-        let status = desktop_ui::rendered_node(window, "contexts-refresh-failed");
-        assert_eq!(status.role(), Some(gpui::Role::Status));
-        assert_eq!(
-            status.label(),
-            Some(crate::routes::paged_query_collection::REFRESH_FAILED)
-        );
-        assert_eq!(
-            desktop_ui::rendered_node(window, "contexts-refresh-retry").label(),
-            Some(crate::presenters::TRY_AGAIN)
-        );
-    });
-}
+    },
+    waiting: "context-loading",
+    load_error: "context-load-error",
+    retry: "context-retry",
+    alerts: &["context-refresh-failed", "context-error"],
+};
 
-fn assert_quiet(cx: &mut VisualTestContext, step: usize) {
-    for id in [
-        "contexts-load-error",
-        "contexts-refresh-failed",
-        "context-list-error",
-        "contexts-error",
-        "contexts-empty-state",
-    ] {
-        assert!(!drawn(id, cx), "{id} drawn at step {step}");
-    }
-}
-
-#[gpui::test]
-fn busy_contexts_are_retried_quietly_until_they_load(cx: &mut TestAppContext) {
-    let library =
-        crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    fault(&[page_fault(FaultAnswer::Busy).times(2)], cx);
-    let (_, _view, cx) = open_work_context(cx, &library, &[]);
-    for step in 0..20 {
-        assert_quiet(cx, step);
-        cx.executor().advance_clock(Duration::from_millis(100));
-        crate::test_harness::settle_library(cx);
-    }
-    assert!(any_keyed_row("context-row-item", cx), "the Contexts load");
-}
-
-#[gpui::test]
-fn contexts_busy_past_every_retry_become_an_error(cx: &mut TestAppContext) {
-    let library =
-        crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    fault(&[page_fault(FaultAnswer::Busy)], cx);
-    let (_, _view, cx) = open_work_context(cx, &library, &[]);
-    for _ in 0..6 {
-        cx.executor().advance_clock(Duration::from_secs(5));
-        crate::test_harness::settle_library(cx);
-    }
-    assert!(drawn("contexts-load-error", cx));
-    assert!(drawn("contexts-retry", cx));
-}
-
-/// A Context whose read fails says so in its pane, with a way to read it again, instead of an
-/// alert over a spinner that never ends.
-#[gpui::test]
-fn a_context_that_fails_to_open_offers_a_retry(cx: &mut TestAppContext) {
-    let library =
-        crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    fault(
-        &[ReadFault::content(
-            ContentRead::ContextCollection,
-            FaultAnswer::Fail,
-        )],
-        cx,
-    );
-    let (work, view, cx) = open_work_context(cx, &library, &[]);
-    assert!(!drawn("context-loading", cx), "the read is over");
-    assert!(!drawn("context-error", cx), "no alert");
-    cx.update(|window, _| {
-        let error = desktop_ui::rendered_node(window, "context-load-error");
-        assert_eq!(error.role(), Some(gpui::Role::Alert));
-        assert_eq!(
-            desktop_ui::rendered_node(window, "context-retry").label(),
-            Some(crate::presenters::TRY_AGAIN)
-        );
-    });
-    fault_in(&[], cx);
-    click("context-retry", cx);
-    crate::test_harness::settle_library(cx);
-    view.read_with(cx, |view, _| {
-        assert_eq!(
-            view.detail.as_ref().map(|detail| detail.id.clone()),
-            Some(work.id.clone()),
-            "the retry opened it"
-        );
-    });
-    assert!(!drawn("context-load-error", cx));
-}
-
-fn advance_quietly(steps: usize, cx: &mut VisualTestContext) {
-    crate::test_harness::advance_quietly(
-        &[
-            "context-load-error",
-            "context-refresh-failed",
-            "context-error",
-        ],
-        steps,
-        cx,
-    );
-}
+item_state_tests!(ITEM);
 
 fn invalidate_contexts(view: &Entity<ContextView>, cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
@@ -1478,46 +1353,6 @@ fn invalidate_contexts(view: &Entity<ContextView>, cx: &mut VisualTestContext) {
             .invalidate_context_queries_for_test(&library);
     });
     crate::test_harness::settle_library(cx);
-}
-
-#[gpui::test]
-fn a_busy_context_opens_once_the_library_has_room(cx: &mut TestAppContext) {
-    let library =
-        crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    fault(
-        &[ReadFault::content(ContentRead::ContextCollection, FaultAnswer::Busy).times(2)],
-        cx,
-    );
-    let (work, view, cx) = open_work_context(cx, &library, &[]);
-    advance_quietly(20, cx);
-    view.read_with(cx, |view, _| {
-        assert_eq!(
-            view.detail.as_ref().map(|detail| detail.id.clone()),
-            Some(work.id.clone())
-        );
-    });
-}
-
-#[gpui::test]
-fn a_context_busy_past_every_retry_fails_to_open(cx: &mut TestAppContext) {
-    let library =
-        crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
-    fault(
-        &[ReadFault::content(
-            ContentRead::ContextCollection,
-            FaultAnswer::Busy,
-        )],
-        cx,
-    );
-    let (_, _view, cx) = open_work_context(cx, &library, &[]);
-    assert!(
-        !drawn("context-load-error", cx),
-        "busy is not yet a failure"
-    );
-    advance_past_every_retry(cx);
-    assert!(drawn("context-load-error", cx));
-    assert!(drawn("context-retry", cx));
-    assert!(!drawn("context-error", cx), "no alert besides");
 }
 
 /// An open Context whose re-read fails stays shown, with "Couldn’t refresh" and Try again
@@ -1534,7 +1369,7 @@ fn a_failed_re_read_keeps_the_open_context(cx: &mut TestAppContext) {
         cx,
     );
     invalidate_contexts(&view, cx);
-    advance_quietly(20, cx);
+    ITEM.retries_quietly(cx);
 
     fault_in(
         &[ReadFault::content(
@@ -1586,7 +1421,7 @@ fn a_busy_note_opens_quietly_or_fails_in_plain_words(cx: &mut TestAppContext) {
         view.select_document(&brief, window, cx);
     });
     crate::test_harness::settle_library(cx);
-    advance_quietly(20, cx);
+    ITEM.retries_quietly(cx);
     assert_eq!(
         view.read_with(cx, |view, cx| view
             .document_body
@@ -1628,7 +1463,7 @@ fn a_busy_context_copy_copies_quietly_or_fails_in_plain_words(cx: &mut TestAppCo
     );
     view.update(cx, ContextView::copy_context);
     crate::test_harness::settle_library(cx);
-    advance_quietly(20, cx);
+    ITEM.retries_quietly(cx);
     let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert!(
         copied.is_some_and(|text| text.contains("Rules")),
