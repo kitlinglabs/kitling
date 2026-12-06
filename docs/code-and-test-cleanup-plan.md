@@ -13,6 +13,19 @@ In progress. Its open decisions (D1–D4) were settled on 2026-12-06; see Decisi
 (2026-12-06): P0.2 (`proptest`, with the first properties on storage timestamps), P0.3 (the
 `cargo xtask refusals` gate), P0.4, and P1.3 (library-backend, about −1,100 lines).
 
+Phase 2, partly built (2026-12-06): P2.1 for runtime, library-backend, domain and harnesses
+(bare refusals 343 → 127; library-backend actor refusals go through `assert_actor_refused`); P2.2
+for git (`real_git` fails unless `KITLING_TESTS_ALLOW_MISSING_GIT=1`, see
+[testing.md](testing.md)) and the three unreadable-folder tests (`lock_unreadable` fails as
+root); P2.3 for runtime (IPC idle waits for end of stream, fake git reports through a named
+pipe, timeouts cut to 50 ms, agent-spend status pins its clock); P2.4 for
+`cursor_transcripts_report_reads_of_skill_files`. Not yet done: P2.1 in storage, engine,
+eval-runner, CLI, desktop crates and xtask (including the self-test strings in
+`refusals.rs`); the rest of P2.2–P2.4 (storage writer-lock and `lock_holder_child`, eval-runner
+timeouts, hosted sign-in polling, desktop waits, `claude_tests` inode, `session_folders` `now`,
+`trust_flags_corpus` timing, the other renames, weak `events.len() == 1` counts), and the
+`library-backend` `index.rs` 100 ms sleep (no seam to observe a waiting reader).
+
 Starting point:
 
 - About 470k lines of Rust and 4,227 tests (`#[test]` and `#[gpui::test]`).
