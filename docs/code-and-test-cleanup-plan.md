@@ -116,6 +116,28 @@ database failures, with updated assertions and doc example in `apps/cli/src/mcp/
 Verified with `cargo xtask verify --changed=origin/main` (4,134 nextest tests across 13 crates;
 1,112/1,112 verify scenarios and baselines matching).
 
+Phase 6 built (2026-12-06; P6.4 typed MCP `protocol::Request` construction held for P7.3 per
+D2). P6.1 built: `#[serde(flatten)] TargetQuery` in `InstallPlan`/`InstallApply` (deleting
+`install_target()`), `PageDto::of`, `ErrorBody::usage`, `From<ErrorBody> for Response`,
+`ErrorCode::as_str`, `parse_content_etag` returning `ContentPrecondition`, and small
+`into_engine` helpers (`crates/protocol/tests/wire.rs` goldens byte-identical). P6.2 built:
+`invalid` and `app_only` in `engine::commands::execute_application`, dropped the four no-op
+`map_err` calls in `LibraryCoordinator`, factored `AdmittedSlot::fail` for fail-and-settle,
+added `EvalRanOn::of`, and replaced `map_or_else` defaults with `map_or_default`. P6.3 built:
+folded `chosen_etag` into `etag_for_change`, added `required_name`/`required_body`, flattened
+`TrialLimits` into both eval commands, and added `harness_prefixed`. P6.4 (part 1) built:
+`required_kind`, `Calls::send_as_kind`, `From<Response> for Failure`, `fields`, and `kind_ops`
+in `apps/cli/src/mcp/calls.rs`. P6.5 built: `LibraryRuntime::execute_current`, shared
+`CommandFailure::unexpected`, shared `runtime::now_ms`, `save_setting` in `preferences`,
+`Host::resolve_selector` and `HostError::unexpected`, `ReconcileRequest.sources:
+Option<SourceRefreshRequest>` in `engine`, and `enqueue_refresh` / `enqueue_reconcile_sources` /
+typed `enqueue_reconcile` in `LibraryScheduler`. P6.6 built: `AppendOutcome::merge`, default
+`RecordInterpreter::replay_offset`, `EventSink::append_keyed` (event keys byte-identical),
+shared `receipt_targets`, `ActivityDetectionMethod::wire_id`, and `Option::max` replacing
+`clamped_since_ms`. P6.7 built: unified `git(root, args)` in `gpui-verify-xtask` capturing
+stderr across all four git call sites. Verified with `cargo xtask verify --changed=origin/main`
+(4,040 nextest tests across 13 crates; 1,112/1,112 verify scenarios and baselines matching).
+
 Starting point:
 
 - About 470k lines of Rust and 4,227 tests (`#[test]` and `#[gpui::test]`).
