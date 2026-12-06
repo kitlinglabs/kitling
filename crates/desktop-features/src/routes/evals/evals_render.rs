@@ -13,7 +13,7 @@ use crate::actions::{
     CloseTry, NextTry, OpenTry, PreviousTry, RunEvals, SelectNextResource, SelectPreviousResource,
     StopEvals,
 };
-use crate::features::retry::refresh_failed;
+use crate::features::retry::{load_failed, refresh_failed};
 use crate::routes::paged_query_collection::REFRESH_FAILED;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
@@ -1662,11 +1662,14 @@ impl EvalsView {
             return setup.clone().into_any_element();
         }
         let Some(page) = self.page.clone() else {
-            if let Some(error) = self.error.clone() {
-                return v_flex()
-                    .p_6()
-                    .child(Alert::error("evals-error", error))
-                    .into_any_element();
+            if self.read_failed {
+                return load_failed(
+                    "evals-error",
+                    copy::LOAD_FAILED,
+                    "evals-retry",
+                    cx.listener(|this, _, _, cx| this.retry_first_read(cx)),
+                )
+                .into_any_element();
             }
             return v_flex()
                 .p_6()
@@ -1675,7 +1678,7 @@ impl EvalsView {
         };
         let body = self.render_page(&page, cx);
         // A re-read that failed keeps the page and says so above it.
-        if self.error.is_none() {
+        if !self.read_failed {
             return body;
         }
         v_flex()

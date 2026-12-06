@@ -7,11 +7,18 @@ use gpui::{AppContext as _, TestAppContext};
 use runtime::preferences::AgentWritePolicy;
 
 use crate::routes::settings::settings_route::SettingsRoute;
+use crate::shell::navigation::SettingsPage;
+use crate::test_harness::{
+    TempLibrary, advance_past_every_retry, advance_quietly, click, drawn, fault, fault_in,
+    open_library, settle_library,
+};
 use desktop_app::account_session::AccountRuntime;
 use desktop_app::preference_writer::{
     PreferenceError, change_appearance, current_agent_writes, set_agent_writes_with,
 };
 use desktop_app::preferences::{AppearancePreferences, ThemePreference};
+use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+use engine::commands::OperationKind;
 
 fn dark(appearance: &mut AppearancePreferences) {
     appearance.theme = ThemePreference::Dark;
@@ -184,5 +191,49 @@ fn an_unchanged_preference_does_not_notify_the_route(cx: &mut TestAppContext) {
         notified.get(),
         after_first,
         "the same policy again changes nothing shown"
+    );
+}
+
+fn open_sources<'a>(
+    cx: &'a mut TestAppContext,
+    library: &TempLibrary,
+) -> &'a mut gpui::VisualTestContext {
+    let (shell, cx) = open_library(cx, library);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_settings_page(SettingsPage::Sources, window, cx);
+    });
+    settle_library(cx);
+    cx
+}
+
+/// A busy Library is asked again quietly: the page goes on loading, then shows what it read.
+#[gpui::test]
+fn busy_sources_are_read_again_quietly(cx: &mut TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let read = OperationKind::ReadUpstream;
+    fault(&[ReadFault::new(read, FaultAnswer::Busy).times(3)], cx);
+    let cx = open_sources(cx, &library);
+    assert!(drawn("sources-loading", cx), "the first answer is busy");
+    advance_quietly(&["sources-failed"], 40, cx);
+    assert!(drawn("sources-empty-text", cx), "the page shows");
+}
+
+/// Sources still busy after every quiet retry are a failure, and Try again starts over.
+#[gpui::test]
+fn sources_busy_past_every_retry_offer_try_again(cx: &mut TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let read = OperationKind::ReadUpstream;
+    fault(&[ReadFault::new(read, FaultAnswer::Busy)], cx);
+    let cx = open_sources(cx, &library);
+    advance_past_every_retry(cx);
+    assert!(drawn("sources-failed", cx));
+
+    fault_in(&[ReadFault::new(read, FaultAnswer::Busy).times(2)], cx);
+    click("sources-retry", cx);
+    advance_past_every_retry(cx);
+    advance_quietly(&["sources-failed"], 1, cx);
+    assert!(
+        drawn("sources-empty-text", cx),
+        "its busy answers are retried too"
     );
 }

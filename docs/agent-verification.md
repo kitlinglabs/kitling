@@ -189,7 +189,7 @@ concatenates them. Prompts and Contexts, whose views sit directly under `routes/
 | usage | `refresh-failed` | `fixture "library"`, overview read `fail` `after: 4` | three visits away and back (`cmd-1 cmd-5`): the page's content stays, status "Couldn’t refresh" with "Try again"; no full-page error |
 | usage | `busy-recovers` | `fixture "library"`, overview read `busy` `times: 4` | waits 4 s (`wait_ms`): content; never "Try again", `usage-error`, or `usage-refresh-failed` on any frame |
 | evals | `loading` | `fixture "library"`, `read_eval_skills` `hold` | status `evals-loading`; no error, no empty state |
-| evals | `load-failed` | `fixture "library"`, `read_eval_skills` `fail` | the error (`evals-error`); no loading panel, no empty state |
+| evals | `load-failed` | `fixture "library"`, `read_eval_skills` `fail` | alert `evals-error` ("Couldn’t load eval results") with "Try again"; no loading panel, no empty state |
 | evals | `refresh-failed` | `fixture "library"`, `read_eval_skills` `fail` `after: 4` | four visits away and back (`cmd-1 cmd-6`): the results stay, status `evals-refresh-failed` ("Couldn’t refresh") with "Try again"; no `evals-error` |
 | evals | `busy-recovers` | `fixture "library"`, `read_eval_skills` `busy` `times: 4` | waits 4 s: the results; never "Try again", `evals-error`, or `evals-refresh-failed` on any frame |
 | settings | `general` | `fixture "library"` | "Show in Finder", "Copy path", "Run setup again", "Clear history", switch "Open at login" |
@@ -197,6 +197,7 @@ concatenates them. Prompts and Contexts, whose views sit directly under `routes/
 | settings | `harnesses-loading` | `fixture "library"`, `refresh` `hold` | opens Harnesses: the `harness-settings-loading` panel; no error |
 | settings | `sources-loading` | `fixture "library"`, `read_upstream` `hold` | opens Sources: status `sources-loading`; no failure, no empty state |
 | settings | `sources-load-failed` | `fixture "library"`, `read_upstream` `fail` | opens Sources: status `sources-failed` with "Try again"; no empty state |
+| settings | `sources-busy-recovers` | `fixture "library"`, `read_upstream` `busy` `times: 3` | opens Sources, waits 4 s: the empty state (the fixture has no sources); never `sources-failed` or "Try again" on any frame |
 | settings | `sources-refresh-failed` | `marketplace` `new_skills`, `read_upstream` `fail` `after_rows` | opens Sources, skips the new skills: the source's row stays, status `sources-failed` with "Try again" |
 
 A `setup` scenario opens on Setup's first step, as a first run does; every other route starts

@@ -44,8 +44,7 @@ use super::eval_sheet::{AfterSave, title as sheet_title};
 use super::eval_sheet_view::{EVAL_SHEET_WIDTH, EvalSheet, EvalSheetEvent, SheetTarget};
 use super::evals_presenters::{
     AutomaticRunAsk, CheckKind, EvalsPage, PageRuns, RunNotice, automatic_run_ask, change_failed,
-    check_failed, evals_page, finish_notice, finish_notification, follow_up_failed, read_failed,
-    saved_notice,
+    check_failed, evals_page, finish_notice, finish_notification, follow_up_failed, saved_notice,
 };
 use super::model_picker::ModelValue;
 use super::run_popover::{
@@ -117,7 +116,8 @@ pub(crate) struct EvalsView {
     /// frame derives it once, however many trial events landed meanwhile, and never while
     /// the page doesn't show.
     runs_moved: bool,
-    pub(super) error: Option<SharedString>,
+    /// The last read of the overview failed.
+    pub(super) read_failed: bool,
     read_task: Option<Task<()>>,
     busy: BusyRetry,
     checks_writing: usize,
@@ -178,7 +178,7 @@ impl EvalsView {
                 view.overview = None;
                 view.page = None;
                 view.list = super::evals_render::ListLayout::default();
-                view.error = None;
+                view.read_failed = false;
                 view.selected = None;
                 cx.notify();
             }
@@ -210,7 +210,7 @@ impl EvalsView {
             now_ms: 0,
             page: None,
             runs_moved: false,
-            error: None,
+            read_failed: false,
             read_task: None,
             busy: BusyRetry::default(),
             checks_writing: 0,
@@ -349,6 +349,12 @@ impl EvalsView {
         self.read_overview(cx);
     }
 
+    /// Try again on a first read that failed: the page goes back to loading.
+    pub(super) fn retry_first_read(&mut self, cx: &mut Context<Self>) {
+        self.read_failed = false;
+        self.refresh(cx);
+    }
+
     fn read_overview(&mut self, cx: &mut Context<Self>) {
         let Some(handle) = self.request_handle.clone() else {
             cx.notify();
@@ -380,7 +386,7 @@ impl EvalsView {
         }
         match result {
             Ok(overview) => {
-                self.error = None;
+                self.read_failed = false;
                 self.overview = Some(Rc::new(overview));
                 self.now_ms = now_ms;
                 // A run that ended while Kitling was in the background posts its notification
@@ -423,7 +429,10 @@ impl EvalsView {
             {
                 return;
             }
-            Err(error) => self.error = Some(read_failed(&error.to_string()).into()),
+            Err(error) => {
+                tracing::warn!(%error, "could not read the eval results");
+                self.read_failed = true;
+            }
         }
         cx.notify();
     }

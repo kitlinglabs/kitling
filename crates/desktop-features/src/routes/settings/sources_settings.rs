@@ -784,7 +784,7 @@ impl SourcesSettingsView {
             COULDNT_READ,
             "sources-retry",
             move |_, _, cx| {
-                library.update(cx, |library, cx| library.retry_sources(cx));
+                library.update(cx, LibrarySessionController::retry_sources);
             },
         )
         .into_any_element()

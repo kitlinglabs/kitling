@@ -51,10 +51,11 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))
             .expect(Expectation::Absent(load_error()))
             .expect(Expectation::Absent(Query::id("evals-no-tests"))),
-        // The first read fails: the error, never the empty state.
+        // The first read fails: the error and its retry, never the empty state.
         Scenario::new(ScenarioRoute::Evals, "load-failed", Seed::fixture())?
             .fault(overview(FaultAnswer::Fail))
             .expect(Expectation::Present(load_error()))
+            .expect(Expectation::Present(Query::button(TRY_AGAIN)))
             .expect(Expectation::Absent(Query::id("evals-loading")))
             .expect(Expectation::Absent(Query::id("evals-no-tests"))),
         // A re-read fails after the page showed: the results stay, with "Couldn’t refresh" and

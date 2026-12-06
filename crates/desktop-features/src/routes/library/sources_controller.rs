@@ -5,6 +5,7 @@
 //! fetches run off the foreground through the supervisor; nothing runs when a Library opens.
 
 use super::LibrarySessionController;
+use crate::busy_backoff::is_busy;
 use crate::routes::library::add_from_git::{
     ADD_TITLE, AddFromGitSheet, Begun, FetchToken, ProposedRequest, REQUEST_TITLE, host,
 };
@@ -51,7 +52,8 @@ impl LibrarySessionController {
             .map(|subscription| subscription.library_id().clone())
     }
 
-    pub(super) fn watch_sources(&self, library: &LibraryId, cx: &mut Context<Self>) {
+    pub(super) fn watch_sources(&mut self, library: &LibraryId, cx: &mut Context<Self>) {
+        self.sources_busy_retry.reset();
         self.sources.update(cx, SourcesState::reset);
         if let Some(handle) = self.request_handle() {
             let runs = desktop_app::eval_runs::EvalRuns::for_library(&handle, cx);
@@ -65,7 +67,12 @@ impl LibrarySessionController {
         self.show_library_skills(cx);
     }
 
-    pub(crate) fn retry_sources(&self, cx: &mut Context<Self>) {
+    pub(crate) fn retry_sources(&mut self, cx: &mut Context<Self>) {
+        self.sources_busy_retry.reset();
+        self.read_sources(cx);
+    }
+
+    fn read_sources(&mut self, cx: &mut Context<Self>) {
         if let Some(library) = self.library_id() {
             cx.global::<ApplicationSupervisor>()
                 .handle()
@@ -74,7 +81,7 @@ impl LibrarySessionController {
         }
     }
 
-    pub(super) fn show_sources(&self, cx: &mut Context<Self>) {
+    pub(super) fn show_sources(&mut self, cx: &mut Context<Self>) {
         let Some((library, snapshot)) =
             self.query_snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
         else {
@@ -84,6 +91,17 @@ impl LibrarySessionController {
             cx.global::<ApplicationSupervisor>()
                 .handle()
                 .request_sources(&library, cx);
+        }
+        // A busy Library is asked again quietly, with what the page shows left as it is.
+        match snapshot.state {
+            QueryLoadState::Failed | QueryLoadState::RefreshFailed
+                if snapshot.error.as_ref().is_some_and(is_busy)
+                    && self.sources_busy_retry.schedule(cx, Self::read_sources) =>
+            {
+                return;
+            }
+            QueryLoadState::Ready => self.sources_busy_retry.reset(),
+            _ => {}
         }
         self.sources
             .update(cx, |sources, cx| sources.show(snapshot, cx));

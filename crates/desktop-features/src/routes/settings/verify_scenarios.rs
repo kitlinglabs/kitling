@@ -512,6 +512,13 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(failed()))
             .expect(Expectation::Present(Query::button(TRY_AGAIN)))
             .expect(Expectation::Absent(Query::id("sources-empty-text"))),
+        // A busy Library is retried quietly until it answers (the fixture has no sources).
+        page("sources-busy-recovers", "Sources")?
+            .fault(sources(FaultAnswer::Busy).times(3))
+            .act(Act::WaitMs(4_000))
+            .expect(Expectation::Present(Query::id("sources-empty-text")))
+            .expect(Expectation::Never(failed()))
+            .expect(Expectation::Never(Query::button(TRY_AGAIN))),
         // Skip changes the source, and the re-read after it fails: its row stays.
         Scenario::new(
             ScenarioRoute::Settings,

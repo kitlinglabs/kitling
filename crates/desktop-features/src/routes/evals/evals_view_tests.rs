@@ -999,3 +999,23 @@ fn a_busy_overview_is_read_again_quietly(cx: &mut gpui::TestAppContext) {
     advance_quietly(&["evals-error"], 40, cx);
     assert!(!drawn("evals-loading", cx), "the page shows");
 }
+
+#[gpui::test]
+fn a_failed_first_read_offers_try_again(cx: &mut gpui::TestAppContext) {
+    use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+    use engine::commands::OperationKind;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = open_library(cx, &library);
+    set_up(cx);
+    let overview = |answer| ReadFault::new(OperationKind::ReadEvalSkills, answer);
+    fault_in(&[overview(FaultAnswer::Fail)], cx);
+    show_evals(&shell, cx);
+    settle_library(cx);
+    assert!(drawn("evals-error", cx));
+
+    fault_in(&[overview(FaultAnswer::Hold)], cx);
+    click("evals-retry", cx);
+    settle_library(cx);
+    assert!(!drawn("evals-error", cx), "retrying clears the error");
+    assert!(drawn("evals-loading", cx), "and shows the read running");
+}

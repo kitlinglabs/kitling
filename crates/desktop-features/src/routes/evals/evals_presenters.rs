@@ -56,6 +56,7 @@ pub(super) const PICKER_NOTE: &str =
 pub(super) const ADD_EVAL: &str = "Add eval";
 pub(super) const EDIT_EVAL: &str = "Edit eval";
 pub(super) const LOADING: &str = "Reading eval results…";
+pub(super) const LOAD_FAILED: &str = "Couldn’t load eval results";
 pub(super) const RUN: &str = "Run eval";
 pub(super) const STOP: &str = "Stop run";
 pub(super) const OPEN_IN_LIBRARY: &str = "Open in Library";
@@ -1642,10 +1643,6 @@ pub(super) fn finish_notice(
         },
     };
     Some(notice)
-}
-
-pub(super) fn read_failed(error: &str) -> String {
-    format!("Kitling couldn't read eval results: {error}")
 }
 
 pub(super) fn follow_up_failed(error: &LibraryMutationError) -> String {

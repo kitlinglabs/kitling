@@ -667,8 +667,13 @@ impl SupervisorHandle {
         let library = library.clone();
         cx.spawn(async move |_| {
             let result = read.await.map_err(|failure| {
-                runtime::errors::SupervisorError::Request(engine::errors::RequestError::Storage {
-                    detail: failure.detail,
+                let detail = failure.detail;
+                runtime::errors::SupervisorError::Request(match failure.class {
+                    // Asked again quietly, so it keeps its class.
+                    engine::errors::FailureClass::Busy => {
+                        engine::errors::RequestError::Busy { reason: detail }
+                    }
+                    _ => engine::errors::RequestError::Storage { detail },
                 })
             });
             let Some(state) = state.upgrade() else {

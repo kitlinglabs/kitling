@@ -179,8 +179,7 @@ by reading, and the mutants were not run again after the new tests.
 Phase 9 built (2026-12-06). Applying into a read-only install folder was covered already
 (`linked_group_failure_still_delivers_the_remaining_harnesses`,
 `a_copy_still_outdated_after_its_delivery_needs_attention`). Setup has no state scenarios: it reads
-no Library, only waits for harness detection. Search has no `refresh-failed`, and Settings no
-`busy-recovers`: its Sources list does not retry a busy Library quietly. The new scenarios found
+no Library, only waits for harness detection. Search has no `refresh-failed`. The new scenarios found
 two bugs, both fixed: Evals showed an error when the Library was only busy, and Resources stayed on
 "Updating" when the list's re-read failed after Refresh Status. The `usage` `loading` and
 `load-failed` scenarios checked for the absence of an ID nothing draws; they now name the real one.
@@ -189,6 +188,16 @@ P7.3 to Phase 9 were verified together with `cargo xtask verify --full` (2026-12
 passed, 1,160/1,160 frames passed, and all 1,112 existing baselines matched; the 12 new scenarios'
 48 baselines were recorded after reading them. In that run the test step took 85 s and the longest
 test, a group of Resources scenarios, 14 s.
+
+Follow-ups built (2026-12-06), each behaviour change agreed first: a failed first load of Evals
+offers Try again; Settings → Sources retries a busy Library quietly (`sources-busy-recovers`); and
+a skill inside another skill's folder is no longer listed as its own member when a sibling's name
+sorts between them (`a`, `a-b`, `a/c`). Storage refuses members that nest.
+
+The capability property later drew a case its first 1,024 had missed: leaving capabilities out of
+a file could empty another field whose value YAML cannot read (`name: !!int abc`). Such a file is
+now left as it is, or refused (`a_value_that_cannot_be_read_is_never_emptied`). Every `proptest!`
+property then passed at 10,000 cases, and the activity scans at 5,000.
 
 Starting point:
 
