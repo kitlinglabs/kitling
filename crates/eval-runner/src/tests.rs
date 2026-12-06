@@ -236,12 +236,37 @@ fn no_load_passes_a_should_not_load_case_and_a_dash_prompt_stays_a_prompt() -> T
     Ok(())
 }
 
-/// A crash, a sign-out, and a timeout before the harness started are infrastructure. A trigger
-/// trial that started and then timed out is graded: it didn't load the skill in time, which is
-/// its answer (a should-load case fails, a shouldn't passes). A task trial that started and
-/// timed out fails with why: a hang never passes.
-#[test]
-fn crash_timeout_and_login_are_infrastructure() -> TestResult {
+/// How a trial ends without an answer. A crash, a sign-out, and a timeout before the harness
+/// started are infrastructure. A trigger trial that started and then timed out is graded: it
+/// didn't load the skill in time, which is its answer (a should-load case fails, a shouldn't
+/// passes). A task trial that started and timed out fails with why: a hang never passes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ending {
+    Crashed,
+    NeverStarted,
+    StartedShouldLoad,
+    StartedShouldNotLoad,
+    StartedTask,
+    SignedOut,
+}
+
+const ENDINGS: [Ending; 6] = [
+    Ending::Crashed,
+    Ending::NeverStarted,
+    Ending::StartedShouldLoad,
+    Ending::StartedShouldNotLoad,
+    Ending::StartedTask,
+    Ending::SignedOut,
+];
+
+/// A fake that never prints times out at once.
+const NEVER_STARTED_TIMEOUT: Duration = Duration::from_millis(50);
+
+/// A fake that prints its init line first has printed it by then, even on a loaded machine;
+/// a shorter deadline could pass before the shell starts and look like a trial that never did.
+const STARTED_TIMEOUT: Duration = Duration::from_millis(200);
+
+fn trial_ending(ending: Ending) -> TestResult {
     let fixture = skill_with(&[
         ("evals/writes/prompt.md", "Write a haiku about rain."),
         (
@@ -249,96 +274,115 @@ fn crash_timeout_and_login_are_infrastructure() -> TestResult {
             "---\ntype: file_exists\npath: poem.md\n---\n",
         ),
     ])?;
+    let folder = fixture.folder.path();
     let never = AtomicBool::new(false);
-
-    let crash = fake_harness(fixture.folder.path(), "echo 'segfault in node' >&2\nexit 3")?;
-    let TrialOutcome::Infrastructure {
-        reason: InfrastructureReason::Crashed { exit_code, detail },
-    } = trial(&fixture, &crash, "asks", Duration::from_secs(20), &never)?
-    else {
-        panic!("a crash is infrastructure");
-    };
-    assert_eq!((exit_code, detail.as_str()), (Some(3), "segfault in node"));
-
-    let timed_out = TrialOutcome::Infrastructure {
-        reason: InfrastructureReason::TimedOut { seconds: 0 },
-    };
-    let never_started = fake_harness(fixture.folder.path(), "sleep 30")?;
-    let started = Instant::now();
-    assert_eq!(
-        trial(
-            &fixture,
-            &never_started,
-            "asks",
-            Duration::from_millis(500),
-            &never
-        )?,
-        timed_out,
-        "a trigger trial that never started is infrastructure"
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "the timeout kills the child"
-    );
-
-    let slow = fake_harness(
-        fixture.folder.path(),
-        &format!("{}\nsleep 30", printing(&[INIT])),
-    )?;
-    let TrialOutcome::Fail { failed } =
-        trial(&fixture, &slow, "asks", Duration::from_millis(500), &never)?
-    else {
-        panic!("a started should-load trial that timed out fails");
-    };
-    assert_eq!(
-        failed
-            .iter()
-            .map(|failure| failure.observed.as_str())
-            .collect::<Vec<_>>(),
-        ["the skill didn't load"]
-    );
-    assert_eq!(
-        trial(
-            &fixture,
-            &slow,
-            "unrelated",
-            Duration::from_millis(500),
-            &never
-        )?,
-        TrialOutcome::Pass,
-        "a started shouldn't-load trial that timed out passes"
-    );
-    assert_eq!(
-        trial(
-            &fixture,
-            &slow,
-            "writes",
-            Duration::from_millis(500),
-            &never
-        )?,
-        TrialOutcome::Fail {
-            failed: vec![domain::eval_result::GraderFailure {
-                check: engine::eval_ending::UNFINISHED_CHECK.to_owned(),
-                observed: "didn't finish within 0 s".to_owned(),
-            }]
-        },
-        "a started task trial's timeout fails"
-    );
-
-    let logged_out = fake_harness(fixture.folder.path(), &printing(&[INIT, NOT_LOGGED_IN]))?;
-    assert_eq!(
-        trial(
-            &fixture,
-            &logged_out,
-            "asks",
-            Duration::from_secs(20),
-            &never
-        )?,
-        TrialOutcome::Infrastructure {
-            reason: InfrastructureReason::NotLoggedIn
+    let slow = || fake_harness(folder, &format!("{}\nsleep 30", printing(&[INIT])));
+    match ending {
+        Ending::Crashed => {
+            let crash = fake_harness(folder, "echo 'segfault in node' >&2\nexit 3")?;
+            let TrialOutcome::Infrastructure {
+                reason: InfrastructureReason::Crashed { exit_code, detail },
+            } = trial(&fixture, &crash, "asks", Duration::from_secs(20), &never)?
+            else {
+                panic!("a crash is infrastructure");
+            };
+            assert_eq!((exit_code, detail.as_str()), (Some(3), "segfault in node"));
         }
-    );
+        Ending::NeverStarted => {
+            let never_started = fake_harness(folder, "sleep 30")?;
+            let started = Instant::now();
+            assert_eq!(
+                trial(
+                    &fixture,
+                    &never_started,
+                    "asks",
+                    NEVER_STARTED_TIMEOUT,
+                    &never
+                )?,
+                TrialOutcome::Infrastructure {
+                    reason: InfrastructureReason::TimedOut { seconds: 0 },
+                },
+                "a trigger trial that never started is infrastructure"
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the timeout kills the child"
+            );
+        }
+        Ending::StartedShouldLoad => {
+            let TrialOutcome::Fail { failed } =
+                trial(&fixture, &slow()?, "asks", STARTED_TIMEOUT, &never)?
+            else {
+                panic!("a started should-load trial that timed out fails");
+            };
+            assert_eq!(
+                failed
+                    .iter()
+                    .map(|failure| failure.observed.as_str())
+                    .collect::<Vec<_>>(),
+                ["the skill didn't load"]
+            );
+        }
+        Ending::StartedShouldNotLoad => assert_eq!(
+            trial(&fixture, &slow()?, "unrelated", STARTED_TIMEOUT, &never)?,
+            TrialOutcome::Pass,
+            "a started shouldn't-load trial that timed out passes"
+        ),
+        Ending::StartedTask => assert_eq!(
+            trial(&fixture, &slow()?, "writes", STARTED_TIMEOUT, &never)?,
+            TrialOutcome::Fail {
+                failed: vec![domain::eval_result::GraderFailure {
+                    check: engine::eval_ending::UNFINISHED_CHECK.to_owned(),
+                    observed: "didn't finish within 0 s".to_owned(),
+                }]
+            },
+            "a started task trial's timeout fails"
+        ),
+        Ending::SignedOut => {
+            let logged_out = fake_harness(folder, &printing(&[INIT, NOT_LOGGED_IN]))?;
+            assert_eq!(
+                trial(
+                    &fixture,
+                    &logged_out,
+                    "asks",
+                    Duration::from_secs(20),
+                    &never
+                )?,
+                TrialOutcome::Infrastructure {
+                    reason: InfrastructureReason::NotLoggedIn
+                }
+            );
+        }
+    }
     Ok(())
+}
+
+macro_rules! endings {
+    ($($name:ident: $ending:ident;)*) => {
+        $(
+            #[test]
+            fn $name() -> TestResult {
+                trial_ending(Ending::$ending)
+            }
+        )*
+
+        #[test]
+        fn every_ending_has_its_test() {
+            let tested = [$(Ending::$ending),*];
+            for ending in ENDINGS {
+                assert!(tested.contains(&ending), "{ending:?} has no test");
+            }
+        }
+    };
+}
+
+endings! {
+    a_crash_is_infrastructure: Crashed;
+    a_trial_that_never_started_is_infrastructure: NeverStarted;
+    a_started_should_load_trial_that_timed_out_fails: StartedShouldLoad;
+    a_started_should_not_load_trial_that_timed_out_passes: StartedShouldNotLoad;
+    a_started_task_trial_that_timed_out_fails_as_unfinished: StartedTask;
+    a_sign_out_is_infrastructure: SignedOut;
 }
 
 #[test]
@@ -1077,7 +1121,7 @@ read -r _prompt
 printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","kind":"read","title":"Read","locations":[{"path":"%s/.cursor/skills/haiku-writer/SKILL.md"}]}}}\n' "$HOME"
 printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Rain"}}}}'
 printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
-sleep 5
+sleep 30
 "#,
     )?;
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
@@ -1092,6 +1136,8 @@ sleep 5
         version: "2026.07.13".to_owned(),
         user_configuration: None,
     };
+    // An agent stays up after its turn; the trial stops it rather than waiting for it to exit.
+    let started = Instant::now();
     assert_eq!(
         trial(
             &fixture,
@@ -1116,6 +1162,10 @@ sleep 5
                 observed: "the skill loaded".to_owned(),
             }]
         }
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the trials waited for the agent to exit"
     );
     Ok(())
 }
@@ -1395,7 +1445,11 @@ mod process_supervision {
                 panic!("the parser failed")
             })
         }));
-        assert!(result.is_err(), "the panic reaches the caller");
+        assert_eq!(
+            super::panic_message(result).as_deref(),
+            Some("the parser failed"),
+            "the panic reaches the caller"
+        );
         let pid = pid_in(&folder).ok_or("the child recorded its pid")?;
         let left = !gone(pid);
         if left {
@@ -1438,9 +1492,22 @@ fn a_panicking_trial_leaves_no_scratch_folder() -> TestResult {
             &AtomicBool::new(false),
         )
     }));
-    assert!(result.is_err(), "the panic reaches the caller");
+    assert_eq!(
+        panic_message(result).as_deref(),
+        Some("the environment lookup failed"),
+        "the panic reaches the caller"
+    );
     assert_eq!(fs::read_dir(&scratch)?.count(), 0);
     Ok(())
+}
+
+/// The message a caught panic carried, if it panicked with one.
+fn panic_message<T>(caught: std::thread::Result<T>) -> Option<String> {
+    let payload = caught.err()?;
+    payload
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
 }
 
 /// A judge that can't answer (here, its command is gone) leaves the criterion ungraded rather
@@ -1736,7 +1803,7 @@ fn an_mcp_trial_past_its_deadline_fails_as_unfinished_and_leaves_nothing() -> Te
         &setup,
         &kitling_server(&folder.path().join("sandbox")),
         &scratch,
-        Duration::from_millis(500),
+        STARTED_TIMEOUT,
     );
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(run.infrastructure, None);

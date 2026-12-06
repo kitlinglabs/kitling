@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -436,8 +436,10 @@ impl Passes<'_, '_> {
         let workers = usize::try_from(self.request.parallelism.workers_per_harness.get())
             .unwrap_or(usize::MAX);
         let refused = AtomicBool::new(false);
-        // Each harness's workers take its trials in plan order.
-        let next: Vec<AtomicUsize> = queues.iter().map(|_| AtomicUsize::new(0)).collect();
+        // Each harness's workers take its trials in plan order. Taking the next trial and
+        // reserving its tokens is one step under the queue's lock, so a worker that took a later
+        // trial can never reserve and start it before an earlier one.
+        let next: Vec<Mutex<usize>> = queues.iter().map(|_| Mutex::new(0)).collect();
         let (request, env, cancel, pausing) = (self.request, self.env, self.cancel, self.pausing);
         std::thread::scope(|scope| {
             let (sender, received) = mpsc::channel::<Worked<'_>>();
@@ -446,16 +448,21 @@ impl Passes<'_, '_> {
                     let (sender, refused) = (sender.clone(), &refused);
                     scope.spawn(move || {
                         while !cancel.load(Ordering::Relaxed) && !refused.load(Ordering::Relaxed) {
-                            let Some(trial) = queue.get(next.fetch_add(1, Ordering::Relaxed))
-                            else {
-                                return;
+                            let (trial, reserved) = {
+                                let mut taken = next.lock().unwrap_or_else(PoisonError::into_inner);
+                                let Some(trial) = queue.get(*taken) else {
+                                    return;
+                                };
+                                let Some(reserved) = pausing.before_trial(&sender, cancel) else {
+                                    return;
+                                };
+                                if sender.send(Worked::Started(trial)).is_err() {
+                                    return;
+                                }
+                                *taken += 1;
+                                drop(taken);
+                                (trial, reserved)
                             };
-                            let Some(reserved) = pausing.before_trial(&sender, cancel) else {
-                                return;
-                            };
-                            if sender.send(Worked::Started(trial)).is_err() {
-                                return;
-                            }
                             let Some((record, transcript, judge_tokens)) = pausing
                                 .run_until_result(&sender, cancel, || {
                                     run_one(request, trial, env, cancel)
