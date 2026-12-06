@@ -9,9 +9,8 @@ use super::{
 };
 use crate::features::collection_route::{
     COLLECTION_HEADER_HEIGHT, ListColumn, ListColumnIds, ListMove, PaneLayout, PaneWidths,
-    StackedPane, back_to_list_button, centered_pane, centered_state, collection_row,
-    first_read_loading, move_list_focus, pane_toolbar, render_list_column, route_root,
-    split_or_stacked,
+    StackedPane, centered_pane, centered_state, collection_row, first_read_loading,
+    move_list_focus, pane_toolbar, render_list_column, route_root, split_or_stacked,
 };
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::{load_failed, refresh_failed};
@@ -298,8 +297,13 @@ impl ContextView {
 
     fn render_back_to_list(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         (self.pane_layout == PaneLayout::Stacked).then(|| {
-            back_to_list_button("back-to-contexts", "Back to contexts", cx)
-                .on_click(cx.listener(|this, _, window, cx| this.show_list(window, cx)))
+            icon_button(
+                "back-to-contexts",
+                "Back to contexts",
+                IconName::ArrowLeft,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.show_list(window, cx)))
         })
     }
 
@@ -387,7 +391,7 @@ impl ContextView {
             .h(px(CONTEXT_ROW_HEIGHT))
             .justify_start()
             .accessibility_label(name.clone())
-            .claim_activation_keys(true)
+            .claim_activation_keys()
             .selected(selected)
             .when(selected, |this| this.bg(theme.list_active))
             .on_click(cx.listener(move |this, _, window, cx| {

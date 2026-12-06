@@ -6,6 +6,7 @@
 //! under How this was measured; color never carries a meaning alone.
 
 use crate::features::relative_time::{AgoStyle, ago};
+use crate::presenters::counted;
 use desktop_app::eval_runs::{EvalRun, TrialProgress};
 use desktop_app::library_session::LibraryMutationSubmissionError;
 use domain::eval_result::{CaseCounts, TrialOutcome};
@@ -732,11 +733,7 @@ pub(super) fn unfinished_line(card: &EvalSkillCard) -> Option<String> {
 }
 
 fn tests(count: usize) -> String {
-    if count == 1 {
-        "1 case".to_owned()
-    } else {
-        format!("{count} cases")
-    }
+    counted(count, "case", "cases")
 }
 
 pub(super) fn quality_value(card: &EvalSkillCard) -> String {
@@ -974,11 +971,7 @@ impl FooterLine {
 }
 
 pub(super) fn trials(count: u32) -> String {
-    if count == 1 {
-        "1 trial".to_owned()
-    } else {
-        format!("{count} trials")
-    }
+    counted(count, "trial", "trials")
 }
 
 fn rounded_duration(duration: Duration) -> String {
@@ -1750,10 +1743,10 @@ pub(super) fn update_waits_unfinished(trials: Option<UnfinishedTrials>) -> Strin
     let Some(UnfinishedTrials { count, how }) = trials else {
         return "Update waits: its check couldn't finish".to_owned();
     };
-    let trials = if count == 1 { "trial" } else { "trials" };
+    let count = counted(count, "trial", "trials");
     match how {
-        HowUnfinished::TimedOut => format!("Update waits: {count} {trials} timed out"),
-        HowUnfinished::Stopped => format!("Update waits: {count} {trials} didn't finish"),
+        HowUnfinished::TimedOut => format!("Update waits: {count} timed out"),
+        HowUnfinished::Stopped => format!("Update waits: {count} didn't finish"),
     }
 }
 
@@ -1766,15 +1759,87 @@ pub(super) fn check_stopped_line(head: u32) -> String {
     )
 }
 
-fn check_stopped_callout(card: &EvalSkillCard) -> Callout {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HeldReason {
+    CheckStopped,
+    Regressed,
+    Unfinished,
+    TooClose,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HeldAction {
+    SeeCases,
+    RunCheckAgain,
+    UseUpdateAnyway,
+}
+
+pub(super) struct HeldUpdate {
+    pub(super) title: String,
+    pub(super) body: String,
+    pub(super) actions: [HeldAction; 2],
+}
+
+pub(super) fn held_update(
+    reason: HeldReason,
+    head: u32,
+    head_label: &str,
+    failing: Option<u32>,
+    unfinished: Option<UnfinishedTrials>,
+) -> HeldUpdate {
+    match reason {
+        HeldReason::CheckStopped => HeldUpdate {
+            title: CHECK_STOPPED.to_owned(),
+            body: check_stopped_line(head),
+            actions: [HeldAction::RunCheckAgain, HeldAction::UseUpdateAnyway],
+        },
+        HeldReason::Regressed => HeldUpdate {
+            title: update_regressed(head, failing),
+            body: UPDATE_DIDNT_APPLY.to_owned(),
+            actions: [HeldAction::SeeCases, HeldAction::UseUpdateAnyway],
+        },
+        HeldReason::Unfinished => HeldUpdate {
+            title: update_waits_unfinished(unfinished),
+            body: UNFINISHED_COUNTS_AS_FAILED.to_owned(),
+            actions: [HeldAction::RunCheckAgain, HeldAction::UseUpdateAnyway],
+        },
+        HeldReason::TooClose => HeldUpdate {
+            title: UPDATE_WAITS_TOO_CLOSE.to_owned(),
+            body: too_close_line(head_label, failing),
+            actions: [HeldAction::SeeCases, HeldAction::UseUpdateAnyway],
+        },
+    }
+}
+
+fn held_callout(reason: HeldReason, card: &EvalSkillCard) -> Callout {
+    let head = card.head.as_ref().map_or(0, |(_, number)| *number);
+    let update = held_update(
+        reason,
+        head,
+        &card_version(card),
+        card.update_check_failing,
+        card.update_check_unfinished,
+    );
     Callout {
         alert: Some(CalloutAlert {
-            title: CHECK_STOPPED.to_owned(),
-            message: check_stopped_line(card.head.as_ref().map_or(0, |(_, number)| *number)),
+            title: update.title,
+            message: update.body,
         }),
-        actions: vec![CalloutAction::RunCheckAgain, CalloutAction::UseUpdateAnyway],
+        actions: update
+            .actions
+            .into_iter()
+            .map(|action| match action {
+                HeldAction::SeeCases => CalloutAction::SeeCases,
+                HeldAction::RunCheckAgain => CalloutAction::RunCheckAgain,
+                HeldAction::UseUpdateAnyway => CalloutAction::UseUpdateAnyway,
+            })
+            .collect(),
         details: None,
     }
+}
+
+fn check_stopped_callout(card: &EvalSkillCard) -> Callout {
+    held_callout(HeldReason::CheckStopped, card)
 }
 
 /// The callout for a skill that needs the person, in the order [`EvalSkillCard::needs_you`]
@@ -1795,38 +1860,13 @@ pub(super) fn callout(card: &EvalSkillCard) -> Option<Callout> {
             details: Some(error.detail.clone()),
         });
     }
-    if card.update_waiting == Some(engine::upstream::PauseReason::Regressed) {
-        return Some(Callout {
-            alert: Some(CalloutAlert {
-                title: update_regressed(
-                    card.head.as_ref().map_or(0, |(_, number)| *number),
-                    card.update_check_failing,
-                ),
-                message: UPDATE_DIDNT_APPLY.to_owned(),
-            }),
-            actions: vec![CalloutAction::SeeCases, CalloutAction::UseUpdateAnyway],
-            details: None,
-        });
-    }
-    if card.update_waiting == Some(engine::upstream::PauseReason::Unfinished) {
-        return Some(Callout {
-            alert: Some(CalloutAlert {
-                title: update_waits_unfinished(card.update_check_unfinished),
-                message: UNFINISHED_COUNTS_AS_FAILED.to_owned(),
-            }),
-            actions: vec![CalloutAction::RunCheckAgain, CalloutAction::UseUpdateAnyway],
-            details: None,
-        });
-    }
-    if card.update_waiting == Some(engine::upstream::PauseReason::TooClose) {
-        return Some(Callout {
-            alert: Some(CalloutAlert {
-                title: UPDATE_WAITS_TOO_CLOSE.to_owned(),
-                message: too_close_cases(card),
-            }),
-            actions: vec![CalloutAction::SeeCases, CalloutAction::UseUpdateAnyway],
-            details: None,
-        });
+    if let Some(reason) = match card.update_waiting {
+        Some(engine::upstream::PauseReason::Regressed) => Some(HeldReason::Regressed),
+        Some(engine::upstream::PauseReason::Unfinished) => Some(HeldReason::Unfinished),
+        Some(engine::upstream::PauseReason::TooClose) => Some(HeldReason::TooClose),
+        _ => None,
+    } {
+        return Some(held_callout(reason, card));
     }
     card.summary.scored?;
     // A version found worse, or one that moved down too close to call: the person decides. The

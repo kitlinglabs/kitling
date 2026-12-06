@@ -27,7 +27,7 @@ pub(crate) const MAKE_IT_A_MARKETPLACE: &str = "Make it a marketplace";
 pub(crate) const HAS_OTHER_CODE: &str = "This repo has other code. To share skills with people working in it, add it as a Project instead.";
 pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
 pub(crate) const DONE: &str = "Done";
-pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) use crate::presenters::CANCEL;
 pub(crate) const LOADING_MARKETPLACES: &str = "Finding marketplaces";
 pub(crate) const COULDNT_FIND_MARKETPLACES: &str = "Couldn't look for marketplaces.";
 pub(crate) const UPDATE_IT_THERE: &str = "Update it there";

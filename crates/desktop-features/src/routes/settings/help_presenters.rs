@@ -44,7 +44,7 @@ pub(crate) const PUBLIC_NOTE: &str =
     "GitHub issues are public. Your skills’ names and contents are never included.";
 pub(crate) const COPY_REPORT: &str = "Copy report";
 pub(crate) const COPIED_REPORT: &str = "Copied";
-pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) use crate::presenters::CANCEL;
 pub(crate) const OPEN_GITHUB_ISSUE: &str = "Open GitHub issue";
 pub(crate) const ON_CLIPBOARD: &str = "The report is on your clipboard. Paste it into the issue.";
 pub(crate) const BROWSER_UNAVAILABLE: &str =
@@ -97,9 +97,7 @@ pub(crate) fn arch_label(arch: &str) -> String {
     }
 }
 
-fn counted(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
-}
+use crate::presenters::counted;
 
 #[must_use]
 pub(crate) fn diagnostics_lines(diagnostics: &Diagnostics) -> Vec<String> {

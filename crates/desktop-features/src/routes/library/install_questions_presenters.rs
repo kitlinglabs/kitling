@@ -606,9 +606,7 @@ impl BatchAnswers {
     }
 }
 
-fn counted(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
-}
+use crate::presenters::counted;
 
 fn plural_of(mut kinds: impl Iterator<Item = ResourceKind>) -> &'static str {
     let Some(first) = kinds.next() else {

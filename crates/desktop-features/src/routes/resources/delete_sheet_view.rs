@@ -142,7 +142,7 @@ impl DeleteSheetView {
                     app_button(("delete-sheet-reveal", index), ButtonRole::Neutral)
                         .small()
                         .label(SHOW_IN_FINDER)
-                        .claim_activation_keys(true)
+                        .claim_activation_keys()
                         .on_click(move |_, _, cx| cx.reveal_path(&path)),
                 )
             })
@@ -186,7 +186,7 @@ impl DeleteSheetView {
                     app_button("delete-sheet-try-again", ButtonRole::Neutral)
                         .small()
                         .label(TRY_AGAIN)
-                        .claim_activation_keys(true)
+                        .claim_activation_keys()
                         .loading(sheet.busy())
                         .on_click(on(&self.route, ResourceRoute::check_delete_sheet_again)),
                 )
@@ -287,7 +287,7 @@ impl DeleteSheetView {
             }
             SheetAction::CheckAgain => app_button("delete-sheet-check-again", ButtonRole::Primary)
                 .label(CHECK_AGAIN)
-                .claim_activation_keys(true)
+                .claim_activation_keys()
                 .loading(busy)
                 .disabled(busy)
                 .on_click(on(&self.route, ResourceRoute::check_delete_sheet_again)),
@@ -297,7 +297,7 @@ impl DeleteSheetView {
             .child(
                 app_button("delete-sheet-cancel", ButtonRole::Neutral)
                     .label(CANCEL)
-                    .claim_activation_keys(true)
+                    .claim_activation_keys()
                     .track_focus(&self.cancel)
                     .on_click(on(&self.route, ResourceRoute::close_delete_sheet)),
             )

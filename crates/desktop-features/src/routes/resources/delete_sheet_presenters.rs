@@ -12,10 +12,10 @@ use engine::insights::deletion::{
     DeletionArtifactPlan, DeletionArtifactState, DeletionBlock, ResourceDeletionPlan,
 };
 
-pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) use crate::presenters::CANCEL;
 pub(crate) const CHECK_AGAIN: &str = "Check again";
 pub(crate) const DELETE_EVERYWHERE: &str = "Delete everywhere";
-pub(crate) const TRY_AGAIN: &str = "Try again";
+pub(crate) use crate::presenters::TRY_AGAIN;
 pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
 pub(crate) const CHECKING: &str = "Checking where it’s installed";
 pub(crate) const CHANGED_SINCE_OPENED: &str = "This changed since you opened it.";

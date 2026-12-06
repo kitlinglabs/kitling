@@ -14,7 +14,6 @@ use gpui::{
 use gpui_base::{ObservedElement, TestSupportExt as _};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName,
-    button::Button,
     input::{Input, InputEvent, InputState},
     resizable::{ResizableState, h_resizable, resizable_panel},
     scroll::ScrollableElement as _,
@@ -185,14 +184,6 @@ pub enum StackedPane {
     #[default]
     List,
     Detail,
-}
-
-pub fn back_to_list_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    cx: &App,
-) -> Button {
-    icon_button(id, label, IconName::ArrowLeft, cx)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

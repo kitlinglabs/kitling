@@ -2164,7 +2164,10 @@ fn remove_copy_steps_replace_the_action_and_keep_focus(cx: &mut gpui::TestAppCon
     finish(PluginCopyPhase::Failed(COPY_NOT_REMOVED), cx);
     let status = node(("resource-plugin-provided-status", 0_usize), cx);
     assert_eq!(status.role(), Some(gpui::Role::Status));
-    assert_eq!(status.label(), Some("Couldn't remove copy"));
+    assert_eq!(
+        status.label(),
+        Some(crate::routes::resources::resource_presenters::COPY_NOT_REMOVED)
+    );
     assert_eq!(
         node(("resource-plugin-provided-remove", 0_usize), cx).label(),
         Some("Try again"),
@@ -2231,7 +2234,10 @@ fn remove_copy_without_a_library_says_why_on_its_line(cx: &mut gpui::TestAppCont
     cx.update(|window, _| {
         let status =
             desktop_ui::rendered_node(window, ("resource-plugin-provided-status", 0_usize));
-        assert_eq!(status.label(), Some("Couldn't remove copy"));
+        assert_eq!(
+            status.label(),
+            Some(crate::routes::resources::resource_presenters::COPY_NOT_REMOVED)
+        );
         assert_eq!(
             desktop_ui::rendered_node(window, ("resource-plugin-provided-remove", 0_usize)).label(),
             Some("Try again")

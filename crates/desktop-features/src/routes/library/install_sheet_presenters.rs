@@ -14,8 +14,8 @@ pub(crate) const INSTALL_BUSY: &str = "Installing";
 pub(crate) const APPROVE_CONFIRM: &str = "Approve";
 pub(crate) const APPROVE_BUSY: &str = "Approving";
 pub(crate) const INSTALL_CANCEL: &str = "Cancel";
-pub(crate) const TRY_AGAIN: &str = "Try again";
-pub(crate) const RETRY: &str = "Try again";
+pub(crate) use crate::presenters::TRY_AGAIN;
+pub(crate) const RETRY: &str = TRY_AGAIN;
 pub(crate) const ALLOW: &str = "Allow";
 pub(crate) const DONT_ALLOW: &str = "Don't allow";
 pub(crate) const INSTALL_FAILED: &str = "Couldn't install. Nothing changed.";
@@ -373,19 +373,20 @@ pub(crate) fn permission_label(file: Option<&str>, ask: &PermissionsAsk) -> Stri
 }
 
 pub(crate) fn unanswered_line(unanswered: usize) -> String {
-    if unanswered == 1 {
-        "1 question left".to_owned()
-    } else {
-        format!("{unanswered} questions left")
-    }
+    format!(
+        "{} left",
+        crate::presenters::counted(unanswered, "question", "questions")
+    )
 }
 
 pub(crate) fn details_label(preview: &InstallPreview, open: bool) -> String {
     let verb = if open { "Hide details" } else { "Show details" };
     match preview.flags.len() {
         0 => verb.to_owned(),
-        1 => format!("{verb} · 1 flag"),
-        flags => format!("{verb} · {flags} flags"),
+        flags => format!(
+            "{verb} · {}",
+            crate::presenters::counted(flags, "flag", "flags")
+        ),
     }
 }
 

@@ -9,6 +9,18 @@ use runtime::errors::RequestQueue;
 use runtime::errors::SupervisorError;
 use runtime::outcomes::{CreatedResourceDelivery, LibraryMutationError};
 
+pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) const TRY_AGAIN: &str = "Try again";
+
+pub(crate) fn counted(
+    count: impl TryInto<u64> + std::fmt::Display + Copy,
+    one: &str,
+    many: &str,
+) -> String {
+    let singular = count.try_into().ok() == Some(1);
+    format!("{count} {}", if singular { one } else { many })
+}
+
 pub(crate) const fn submission_error_message(
     error: desktop_app::library_session::LibraryMutationSubmissionError,
 ) -> &'static str {

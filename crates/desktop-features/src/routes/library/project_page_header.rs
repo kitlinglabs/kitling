@@ -23,7 +23,7 @@ use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, menu::DropdownMen
 pub(crate) const PROJECT_PAGE_LEAD: &str =
     "Only what this project adds. Everything in All resources works here too.";
 pub(crate) const PROJECT_NOT_COPIED_TITLE: &str =
-    "Your other AI harnesses don't have these files yet";
+    "Your other AI harnesses don’t have these files yet";
 pub(crate) const PROJECT_REVIEW_AND_COPY: &str = "Review and copy";
 pub(crate) const PROJECT_MISSING_TITLE: &str = "Folder not found";
 pub(crate) const PROJECT_MISSING_BODY: &str =

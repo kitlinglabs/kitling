@@ -1064,7 +1064,7 @@ pub(crate) const COPY_EDITED: &str = "Has its own edits";
 /// Remove copy found the copy changed, shared, or no longer provided: nothing was removed.
 pub(crate) const COPY_CHANGED: &str = "Copy changed. Nothing removed.";
 /// Remove copy could not run or the Library refused it: nothing was removed.
-pub(crate) const COPY_NOT_REMOVED: &str = "Couldn't remove copy";
+pub(crate) const COPY_NOT_REMOVED: &str = "Couldn’t remove copy";
 
 /// Where a Remove copy stands, kept by the Resources route for one Target of one Resource.
 #[derive(Clone, Debug, Eq, PartialEq)]

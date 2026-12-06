@@ -5,9 +5,9 @@
 use super::{PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT, PromptPane, PromptView, prompt_words};
 use crate::actions::{CancelEditor, SaveResource};
 use crate::features::collection_route::{
-    ListColumn, ListColumnIds, PaneLayout, PaneWidths, StackedPane, back_to_list_button,
-    centered_pane, centered_state, collection_row, first_read_loading, pane_toolbar,
-    render_list_column, route_root, split_or_stacked, with_back_header,
+    ListColumn, ListColumnIds, PaneLayout, PaneWidths, StackedPane, centered_pane, centered_state,
+    collection_row, first_read_loading, pane_toolbar, render_list_column, route_root,
+    split_or_stacked, with_back_header,
 };
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::load_failed;
@@ -328,8 +328,13 @@ impl PromptView {
 
     fn render_back_to_list(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         (self.pane_layout == PaneLayout::Stacked).then(|| {
-            back_to_list_button("back-to-prompts", "Back to prompts", cx)
-                .on_click(cx.listener(|this, _, window, cx| this.show_list(window, cx)))
+            icon_button(
+                "back-to-prompts",
+                "Back to prompts",
+                IconName::ArrowLeft,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.show_list(window, cx)))
         })
     }
 

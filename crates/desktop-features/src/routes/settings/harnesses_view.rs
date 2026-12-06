@@ -16,7 +16,6 @@ use crate::routes::settings::harness_presenters::{
     ON_THIS_MAC, ON_THIS_MAC_DETAIL, REMOVE, REMOVE_DETAIL, REMOVED_WAITS, RESTART_NOW, YOUR_OWN,
 };
 use crate::routes::settings::settings_route::SettingsRoute;
-use crate::routes::settings::settings_view::settings_action_button;
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::library_status::library_watch_needs_retry;
 use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability};
@@ -418,13 +417,14 @@ impl HarnessesView {
 
     fn harness_instructions_button(harness: HarnessId, cx: &Context<Self>) -> impl IntoElement {
         let harness_name = runtime::harness_catalog::display_name(harness);
-        settings_action_button(
+        app_button(
             gpui::SharedString::from(format!(
                 "open-harness-instructions-{}",
                 harness.wire_value()
             )),
-            "Instructions",
+            ButtonRole::Neutral,
         )
+        .label("Instructions")
         .accessibility_label(format!("Instructions for {harness_name}"))
         .on_click(cx.listener(move |_, _, _, cx| {
             cx.emit(HarnessesEvent::OpenInstructions(harness));
@@ -651,10 +651,11 @@ impl HarnessesView {
     }
 
     fn restart_button(id: &str, cx: &Context<Self>) -> impl IntoElement {
-        settings_action_button(
+        app_button(
             SharedString::from(format!("harness-restart-{id}")),
-            RESTART_NOW,
+            ButtonRole::Neutral,
         )
+        .label(RESTART_NOW)
         .on_click(cx.listener(|_, _, _, cx| cx.restart()))
     }
 
@@ -702,11 +703,11 @@ impl HarnessesView {
             )
             .described(ADD_A_HARNESS_DETAIL)
             .field(
-                settings_action_button("harness-add", ADD_HARNESS).on_click(cx.listener(
-                    |view, _, window, cx| {
+                app_button("harness-add", ButtonRole::Neutral)
+                    .label(ADD_HARNESS)
+                    .on_click(cx.listener(|view, _, window, cx| {
                         view.open_sheet(None, window, cx);
-                    },
-                )),
+                    })),
             )
             .into_any_element();
         let rows = listed.chain(loaded).chain([add]).collect::<Vec<_>>();

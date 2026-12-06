@@ -323,19 +323,14 @@ fn added_status(items: usize, replaced: &[Replaced], undo: UndoReplace) -> (Stri
 }
 
 fn items_label(count: usize) -> String {
-    if count == 1 {
-        "1 item".to_owned()
-    } else {
-        format!("{count} items")
-    }
+    crate::presenters::counted(count, "item", "items")
 }
 
 fn plugins_label(count: usize, prefix: &str) -> String {
-    if count == 1 {
-        format!("{prefix}1 plugin")
-    } else {
-        format!("{prefix}{count} plugins")
-    }
+    format!(
+        "{prefix}{}",
+        crate::presenters::counted(count, "plugin", "plugins")
+    )
 }
 
 pub(crate) fn preview_count(preview: &GitPreview) -> usize {

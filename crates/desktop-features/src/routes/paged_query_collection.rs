@@ -26,9 +26,9 @@ const CONTEXT_UNAVAILABLE: &str =
     "Context access is unavailable while the Library is reconnecting.";
 const CONTEXT_QUEUE_FULL: &str = "The Context request queue stayed full past every quiet retry.";
 
+pub(crate) use crate::presenters::TRY_AGAIN;
 pub(crate) const LOAD_FAILED_DESCRIPTION: &str = "Nothing in your Library changed.";
 pub(crate) const REFRESH_FAILED: &str = "Couldn’t refresh";
-pub(crate) const TRY_AGAIN: &str = "Try again";
 
 pub(crate) trait QueriedPage: CollectionPage + CollectionPageContents {
     const UNAVAILABLE: &'static str;

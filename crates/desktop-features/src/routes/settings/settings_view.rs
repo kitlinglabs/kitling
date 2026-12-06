@@ -79,13 +79,6 @@ const LIBRARY_KEPT_ON_THIS_MAC: &str = "Kept on this Mac.";
 const SETTINGS_CONTENT_MAX_WIDTH: f32 = 680.;
 const SETTINGS_PAGE_PADDING: f32 = 32.;
 
-pub(crate) fn settings_action_button(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-) -> Button {
-    app_button(id, ButtonRole::Neutral).label(label)
-}
-
 /// The main region a Settings page renders in, scrolling with an overlay scrollbar: a column
 /// centred beside the navigation, with the page's level 1 heading, an optional description, an
 /// optional control above them, and the page body. Settings pages carry no description; a
@@ -221,10 +214,6 @@ fn settings_path_row(
                     .with_size(gpui_component::Size::Small),
             )
         })
-}
-
-fn settings_divider() -> Separator {
-    Separator::horizontal()
 }
 
 pub(crate) fn settings_error(id: &'static str, error: SharedString) -> Alert {
@@ -814,7 +803,8 @@ impl SettingsView {
                     .child(displayed_scan_status),
             )
             .field(
-                settings_action_button("check-ai-tools-settings", "Check now")
+                app_button("check-ai-tools-settings", ButtonRole::Neutral)
+                    .label("Check now")
                     .loading(source_scan_busy)
                     .disabled(!refresh_available || source_scan_busy)
                     .tooltip(refresh_tooltip)
@@ -864,7 +854,7 @@ impl SettingsView {
                         this.set_automatic_source_checks(*enabled, cx);
                     })),
             ))
-            .child(settings_divider())
+            .child(Separator::horizontal())
             .child(self.render_data_refresh_status(refresh_available, cx))
     }
 
@@ -993,7 +983,8 @@ impl SettingsView {
             })
             .when_some(reveal_path, |this, path| {
                 this.child(
-                    settings_action_button("show-library-in-finder", reveal_label)
+                    app_button("show-library-in-finder", ButtonRole::Neutral)
+                        .label(reveal_label)
                         .on_click(move |_, _, cx| cx.reveal_path(&path)),
                 )
             })
@@ -1012,17 +1003,18 @@ impl SettingsView {
                     .accessibility_description(LIBRARY_KEPT_ON_THIS_MAC)
                     .field(self.render_library_actions(cx)),
             )
-            .child(settings_divider())
+            .child(Separator::horizontal())
             .child(settings_row(
                 "setup-again-row",
                 "Setup",
                 "Choose your AI harnesses and where your plugins come from again.",
-                settings_action_button("settings-run-setup-again", "Run setup again")
+                app_button("settings-run-setup-again", ButtonRole::Neutral)
+                    .label("Run setup again")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSetup), cx)),
             ))
-            .child(settings_divider())
+            .child(Separator::horizontal())
             .child(self.library_file.clone())
-            .child(settings_divider())
+            .child(Separator::horizontal())
             .child(self.render_usage_history_settings(cx))
     }
 
@@ -1224,7 +1216,8 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| this.restart_after_update(cx))),
             ),
             _ if !status.is_busy() => Some(
-                settings_action_button("about-update-check", "Check now")
+                app_button("about-update-check", ButtonRole::Neutral)
+                    .label("Check now")
                     .on_click(cx.listener(|this, _, _, cx| this.check_for_update(cx))),
             ),
             _ => None,
@@ -1307,7 +1300,8 @@ impl SettingsView {
                 .description(released.clone())
                 .accessibility_description(released)
                 .field(
-                    settings_action_button("about-whats-new-show", help::SHOW)
+                    app_button("about-whats-new-show", ButtonRole::Neutral)
+                        .label(help::SHOW)
                         .accessibility_label(help::whats_new_title(notes.version))
                         .on_click(|_, window, cx| super::whats_new::show_current(window, cx)),
                 )
@@ -1318,10 +1312,10 @@ impl SettingsView {
                 settings_group("settings-section-About")
                     .accessibility_label("Kitling")
                     .child(identity)
-                    .child(settings_divider())
+                    .child(Separator::horizontal())
                     .child(update_row)
                     .when_some(whats_new, |group, row| {
-                        group.child(settings_divider()).child(row)
+                        group.child(Separator::horizontal()).child(row)
                     }),
             )
             .child(self.render_help_settings(cx))
@@ -1333,12 +1327,14 @@ impl SettingsView {
             "about-report-row",
             help::REPORT_A_PROBLEM,
             help::REPORT_A_PROBLEM_DESCRIPTION,
-            settings_action_button("about-report", help::REPORT)
+            app_button("about-report", ButtonRole::Neutral)
+                .label(help::REPORT)
                 .accessibility_label(help::REPORT_A_PROBLEM)
                 .on_click(cx.listener(|this, _, window, cx| this.report_problem(window, cx))),
         );
         let save = |label: &'static str, saving: bool| {
-            settings_action_button("about-save-logs", label)
+            app_button("about-save-logs", ButtonRole::Neutral)
+                .label(label)
                 .loading(saving)
                 .disabled(saving)
                 .on_click(cx.listener(|this, _, _, cx| this.save_logs(cx)))
@@ -1359,7 +1355,8 @@ impl SettingsView {
                         )
                         .into_any_element(),
                     ),
-                    settings_action_button("about-logs-show", help::SHOW_IN_FINDER)
+                    app_button("about-logs-show", ButtonRole::Neutral)
+                        .label(help::SHOW_IN_FINDER)
                         .on_click(move |_, _, cx| {
                             desktop_app::host::Host::get(cx).help.show_in_finder(&path);
                         })
@@ -1391,7 +1388,7 @@ impl SettingsView {
             .field(field);
         settings_panel(help::HELP)
             .child(report)
-            .child(settings_divider())
+            .child(Separator::horizontal())
             .child(logs)
     }
 }

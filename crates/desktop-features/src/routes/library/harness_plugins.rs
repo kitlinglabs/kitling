@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 pub(crate) const ADD_PLUGINS_TITLE: &str = "Add plugins to your other harnesses";
 const EACH_REVIEWED: &str = "Anything to decide is asked once, before any of them install.";
-const CANCEL: &str = "Cancel";
+use crate::presenters::{CANCEL, TRY_AGAIN, counted};
 
 #[derive(Default)]
 pub(crate) struct HarnessPlugins {
@@ -182,11 +182,7 @@ impl QueueSummary {
 }
 
 fn add_label(count: usize) -> String {
-    if count == 1 {
-        "Add 1 plugin".to_owned()
-    } else {
-        format!("Add {count} plugins")
-    }
+    format!("Add {}", counted(count, "plugin", "plugins"))
 }
 
 pub(crate) struct PluginPicker {
@@ -383,7 +379,6 @@ impl Render for PluginPickerFooter {
 }
 
 const CLOSE: &str = "Close";
-const TRY_AGAIN: &str = "Try again";
 
 pub(crate) struct QueueSummaryView {
     summary: QueueSummary,

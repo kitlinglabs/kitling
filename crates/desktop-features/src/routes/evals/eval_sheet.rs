@@ -35,8 +35,7 @@ pub(super) const NO_DRAFTER: &str = "Drafting needs Claude Code, which isn't ins
 pub(super) const READING: &str = "Reading the skill…";
 pub(super) const TAKING_LONGER: &str = "Taking longer than usual.";
 pub(super) const WRITE_YOUR_OWN: &str = "Write your own cases";
-pub(super) const TRY_AGAIN: &str = "Try again";
-pub(super) const CANCEL: &str = "Cancel";
+pub(super) use crate::presenters::{CANCEL, TRY_AGAIN};
 pub(super) const SAVING: &str = "Saving…";
 pub(super) const SAVE_AND_RUN_QUICK_CHECK: &str = "Save and run quick check";
 pub(super) const ADD_CASE: &str = "Add a case";

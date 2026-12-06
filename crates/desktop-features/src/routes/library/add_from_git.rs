@@ -28,7 +28,7 @@ pub(crate) const FOLDER_LABEL: &str = "Folder";
 pub(crate) const CONTINUE: &str = "Continue";
 pub(crate) const REVIEW_FILES: &str = "Review files";
 pub(crate) const GETTING_FILES: &str = "Getting files";
-pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) use crate::presenters::CANCEL;
 pub(crate) const DECLINE: &str = "Decline";
 pub(crate) const NEW_HOST: &str = "⚑ New host";
 

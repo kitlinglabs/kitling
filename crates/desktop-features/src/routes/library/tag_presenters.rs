@@ -20,7 +20,7 @@ pub(crate) const REMOVE_TAG_FILTER: &str = "Remove tag filter";
 pub(crate) const NEW_TAG: &str = "New tag";
 pub(crate) const ADD_TAG: &str = "Add";
 pub(crate) const RENAME: &str = "Rename";
-pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) use crate::presenters::CANCEL;
 
 pub(crate) fn tag_filter_label(filter: &ResourceTagFilter) -> String {
     match filter {

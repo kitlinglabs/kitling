@@ -31,7 +31,7 @@ pub(super) const TRIALS_ROW: &str = "How thorough";
 pub(super) const CASES_ROW: &str = "Cases";
 pub(super) const RUN_IN_ROW: &str = "Run in";
 pub(super) const COMPARE_ROW: &str = "Compare";
-pub(super) const CANCEL: &str = "Cancel";
+pub(super) use crate::presenters::CANCEL;
 pub(super) const DONE: &str = "Done";
 pub(super) const CHANGE_MODEL: &str = "Change model";
 pub(super) const OWN_MODEL: &str = "Its own model";

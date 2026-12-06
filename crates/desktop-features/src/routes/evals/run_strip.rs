@@ -284,7 +284,7 @@ pub(super) fn queued_row(starts_in: Option<Duration>) -> String {
 }
 
 pub(super) const QUEUED: &str = "Queued";
-pub(super) const CANCEL_QUEUED: &str = "Cancel";
+pub(super) const CANCEL_QUEUED: &str = crate::presenters::CANCEL;
 
 /// Under the Run popover's estimate while another run goes: "Starts after api-design, in about
 /// 6 min." (or without a time when the runs before can't say).
@@ -470,17 +470,15 @@ pub(super) fn short_time(left: Duration) -> String {
 }
 
 fn long_time(left: Duration) -> String {
+    use crate::presenters::counted;
     let minutes = left.as_secs().div_ceil(60).max(1);
-    let unit = |count: u64, one: &str, many: &str| {
-        format!("{count} {}", if count == 1 { one } else { many })
-    };
     match (minutes / 60, minutes % 60) {
-        (0, minutes) => unit(minutes, "minute", "minutes"),
-        (hours, 0) => unit(hours, "hour", "hours"),
+        (0, minutes) => counted(minutes, "minute", "minutes"),
+        (hours, 0) => counted(hours, "hour", "hours"),
         (hours, minutes) => format!(
             "{} {}",
-            unit(hours, "hour", "hours"),
-            unit(minutes, "minute", "minutes")
+            counted(hours, "hour", "hours"),
+            counted(minutes, "minute", "minutes")
         ),
     }
 }

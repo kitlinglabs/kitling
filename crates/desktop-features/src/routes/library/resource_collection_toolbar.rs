@@ -856,7 +856,21 @@ impl ResourceCollectionView {
                         if search_collapsed {
                             bar.child(Self::render_search_toggle(&search, cx))
                         } else {
-                            bar.child(library_search_field(&search, cx))
+                            bar.child(
+                                search_field(
+                                    "resource-search-control",
+                                    &search,
+                                    "Search resources",
+                                    cx,
+                                )
+                                // Grows into the row's free width, so a wrapped row starts flush with the result count
+                                // rather than leaving the slack on the field's leading side. Its minimum leaves room for
+                                // the Select icon, so a 720 px window keeps the toolbar on one row.
+                                .flex_1()
+                                .min_w(px(120.))
+                                .max_w(px(360.))
+                                .test_support(),
+                            )
                         }
                     })
                     .child(Self::render_resource_sort_filter(
@@ -1077,16 +1091,4 @@ const fn activity_period_short_label(period: ActivityWindow) -> &'static str {
         ActivityWindow::Days90 => "90 days",
         ActivityWindow::Lifetime => "All time",
     }
-}
-
-fn library_search_field(search: &Entity<InputState>, cx: &App) -> gpui::AnyElement {
-    search_field("resource-search-control", search, "Search resources", cx)
-        // Grows into the row's free width, so a wrapped row starts flush with the result count
-        // rather than leaving the slack on the field's leading side. Its minimum leaves room for
-        // the Select icon, so a 720 px window keeps the toolbar on one row.
-        .flex_1()
-        .min_w(px(120.))
-        .max_w(px(360.))
-        .test_support()
-        .into_any_element()
 }

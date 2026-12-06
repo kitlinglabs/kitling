@@ -102,11 +102,7 @@ pub(crate) fn pending_answer<'a>(
 }
 
 fn tools(count: usize) -> String {
-    if count == 1 {
-        "1 tool".to_owned()
-    } else {
-        format!("{count} tools")
-    }
+    crate::presenters::counted(count, "tool", "tools")
 }
 
 pub(crate) fn request_banner(

@@ -25,26 +25,18 @@ pub fn init(cx: &mut App) {
 
 pub trait ClaimActivationKeys: Sized {
     #[must_use]
-    fn claim_activation_keys(self, claim: bool) -> Self;
+    fn claim_activation_keys(self) -> Self;
 }
 
 impl ClaimActivationKeys for gpui_base::Button {
-    fn claim_activation_keys(self, claim: bool) -> Self {
-        if claim {
-            self.key_context(ACTIVATION_CONTEXT)
-        } else {
-            self
-        }
+    fn claim_activation_keys(self) -> Self {
+        self.key_context(ACTIVATION_CONTEXT)
     }
 }
 
 impl ClaimActivationKeys for Button {
-    fn claim_activation_keys(self, claim: bool) -> Self {
-        if claim {
-            self.key_context(ACTIVATION_CONTEXT)
-        } else {
-            self
-        }
+    fn claim_activation_keys(self) -> Self {
+        self.key_context(ACTIVATION_CONTEXT)
     }
 }
 
@@ -144,7 +136,7 @@ pub fn icon_button(
         .icon(icon.into())
         .accessibility_label(label.clone())
         .tooltip(label)
-        .claim_activation_keys(true)
+        .claim_activation_keys()
 }
 
 /// The first keystroke of the keymap binding that triggers `action` in the key `context`.

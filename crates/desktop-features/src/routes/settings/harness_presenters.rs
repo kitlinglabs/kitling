@@ -40,7 +40,7 @@ pub(crate) const PROJECT_HINT: &str = "Optional. Where the app looks inside a pr
 pub(crate) const CHOOSE: &str = "Choose";
 pub(crate) const CHOOSE_PROMPT: &str = "Choose skills folder";
 pub(crate) const SAVE: &str = "Save";
-pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) use crate::presenters::CANCEL;
 pub(crate) const PROJECT_FOLDER_PROBLEM: &str =
     "Use a folder inside the project, like .hermes/skills.";
 pub(crate) const NOWHERE_TO_SAVE: &str = "Kitling can’t save harnesses on this Mac.";

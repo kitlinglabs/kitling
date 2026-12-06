@@ -11,9 +11,8 @@ use engine::upstream::PauseReason;
 use runtime::harness_catalog::display_name;
 
 use super::evals_presenters::{
-    CHECK_STOPPED, RUN_CHECK_AGAIN, SEE_CASES, UNFINISHED_COUNTS_AS_FAILED, UPDATE_DIDNT_APPLY,
-    UPDATE_WAITS_TOO_CLOSE, USE_UPDATE_ANYWAY, check_stopped_line, too_close_line,
-    update_regressed, update_waits_unfinished,
+    HeldAction, HeldReason, RUN_CHECK_AGAIN, SEE_CASES, UPDATE_WAITS_TOO_CLOSE, USE_UPDATE_ANYWAY,
+    held_update, update_waits_unfinished,
 };
 use super::run_strip::{LONGER_THAN_USUAL, clock_time, short_time};
 
@@ -125,6 +124,32 @@ pub(crate) fn library_banner(
     zone: chrono::FixedOffset,
 ) -> Option<UpdateCheckBanner> {
     let update = waiting.head + 1;
+    let held = |reason: HeldReason| {
+        let mut held = held_update(
+            reason,
+            waiting.head,
+            &format!("v{}", waiting.head),
+            waiting.failing,
+            waiting.unfinished,
+        );
+        if matches!(reason, HeldReason::Unfinished | HeldReason::TooClose) {
+            held.title.push('.');
+        }
+        UpdateCheckBanner {
+            title: held.title,
+            body: held.body,
+            checking: false,
+            actions: held
+                .actions
+                .into_iter()
+                .map(|action| match action {
+                    HeldAction::SeeCases => UpdateCheckAction::SeeCases,
+                    HeldAction::RunCheckAgain => UpdateCheckAction::RunCheckAgain,
+                    HeldAction::UseUpdateAnyway => UpdateCheckAction::UseUpdateAnyway,
+                })
+                .collect(),
+        }
+    };
     let banner = match waiting.because {
         PauseReason::Checking => {
             let title = format!("Update to v{update} waits for its check");
@@ -154,15 +179,7 @@ pub(crate) fn library_banner(
                     }
                 }
                 // Stopped, or it couldn't start: nothing runs it until the person asks.
-                None if waiting.check_stopped => UpdateCheckBanner {
-                    title: CHECK_STOPPED.to_owned(),
-                    body: check_stopped_line(waiting.head),
-                    checking: false,
-                    actions: vec![
-                        UpdateCheckAction::RunCheckAgain,
-                        UpdateCheckAction::UseUpdateAnyway,
-                    ],
-                },
+                None if waiting.check_stopped => held(HeldReason::CheckStopped),
                 None => UpdateCheckBanner {
                     title,
                     body: format!("Its check runs {cases}, in {on}."),
@@ -171,33 +188,9 @@ pub(crate) fn library_banner(
                 },
             }
         }
-        PauseReason::Regressed => UpdateCheckBanner {
-            title: update_regressed(waiting.head, waiting.failing),
-            body: UPDATE_DIDNT_APPLY.to_owned(),
-            checking: false,
-            actions: vec![
-                UpdateCheckAction::SeeCases,
-                UpdateCheckAction::UseUpdateAnyway,
-            ],
-        },
-        PauseReason::Unfinished => UpdateCheckBanner {
-            title: format!("{}.", update_waits_unfinished(waiting.unfinished)),
-            body: UNFINISHED_COUNTS_AS_FAILED.to_owned(),
-            checking: false,
-            actions: vec![
-                UpdateCheckAction::RunCheckAgain,
-                UpdateCheckAction::UseUpdateAnyway,
-            ],
-        },
-        PauseReason::TooClose => UpdateCheckBanner {
-            title: format!("{UPDATE_WAITS_TOO_CLOSE}."),
-            body: too_close_line(&format!("v{}", waiting.head), waiting.failing),
-            checking: false,
-            actions: vec![
-                UpdateCheckAction::SeeCases,
-                UpdateCheckAction::UseUpdateAnyway,
-            ],
-        },
+        PauseReason::Regressed => held(HeldReason::Regressed),
+        PauseReason::Unfinished => held(HeldReason::Unfinished),
+        PauseReason::TooClose => held(HeldReason::TooClose),
         PauseReason::WentBack | PauseReason::Chosen => return None,
     };
     Some(banner)

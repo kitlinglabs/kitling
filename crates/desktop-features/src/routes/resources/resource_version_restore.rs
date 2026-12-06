@@ -51,10 +51,10 @@ pub(crate) fn restore_notice(name: &str, after: AfterRestore, attempt_by: Option
     }
 }
 
-const RESUME_FAILED: &str = "Couldn't resume updates. Try again.";
-const USE_UPDATE_FAILED: &str = "Couldn't use the update. Try again.";
-const RUN_CHECK_AGAIN_FAILED: &str = "Couldn't run the check again. Try again.";
-const UNDO_FAILED: &str = "Couldn't undo. Try again.";
+const RESUME_FAILED: &str = "Couldn’t resume updates. Try again.";
+const USE_UPDATE_FAILED: &str = "Couldn’t use the update. Try again.";
+const RUN_CHECK_AGAIN_FAILED: &str = "Couldn’t run the check again. Try again.";
+const UNDO_FAILED: &str = "Couldn’t undo. Try again.";
 
 #[derive(Clone, Debug)]
 enum FollowFailure {

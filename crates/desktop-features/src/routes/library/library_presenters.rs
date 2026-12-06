@@ -113,14 +113,10 @@ pub(crate) fn resource_list_insight_label(insights: &ResourceInsightSummary) -> 
 pub(crate) fn resource_list_insight_parts(insights: &ResourceInsightSummary) -> Vec<String> {
     let mut parts: Vec<String> = resource_recency_part(insights).into_iter().collect();
     if insights.last_observed_at_ms.is_some() && insights.load_count > 0 {
-        parts.push(format!(
-            "{} {}",
+        parts.push(crate::presenters::counted(
             insights.load_count,
-            if insights.load_count == 1 {
-                "use"
-            } else {
-                "uses"
-            }
+            "use",
+            "uses",
         ));
     }
     parts
@@ -138,16 +134,13 @@ fn resource_recency_part(insights: &ResourceInsightSummary) -> Option<String> {
 }
 
 pub(crate) fn resource_count_label(count: usize) -> String {
-    format!(
-        "{count} {}",
-        if count == 1 { "resource" } else { "resources" }
-    )
+    crate::presenters::counted(count, "resource", "resources")
 }
 
 pub(crate) fn resource_list_label(scope: &str, count: usize) -> String {
     format!(
-        "{scope}, {count} {}",
-        if count == 1 { "item" } else { "items" }
+        "{scope}, {}",
+        crate::presenters::counted(count, "item", "items")
     )
 }
 

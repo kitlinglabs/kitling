@@ -698,7 +698,7 @@ impl SetupView {
                         match exit {
                             FooterExit::SetUpLater => app_button("setup-skip", ButtonRole::Neutral)
                                 .label("Set up later")
-                                .claim_activation_keys(true)
+                                .claim_activation_keys()
                                 .debug_selector(|| "setup-skip".to_owned())
                                 .on_click(move |_, window, cx| {
                                     setup_focus.dispatch_action(&SkipSetup, window, cx);
@@ -711,7 +711,7 @@ impl SetupView {
                                 };
                                 app_button(id, ButtonRole::Neutral)
                                     .label(label)
-                                    .claim_activation_keys(true)
+                                    .claim_activation_keys()
                                     .on_click(cx.listener(|this, _, _, cx| this.leave(cx)))
                             }
                         }
@@ -730,7 +730,7 @@ impl SetupView {
                         this.child(
                             app_button("setup-open-library", ButtonRole::Neutral)
                                 .label("Open Library")
-                                .claim_activation_keys(true)
+                                .claim_activation_keys()
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     cx.emit(SetupEvent::ReturnToLibrary);
                                 })),
@@ -740,7 +740,7 @@ impl SetupView {
                         app_button("setup-back", ButtonRole::Neutral)
                             .label("Back")
                             .icon(IconName::ChevronLeft)
-                            .claim_activation_keys(true)
+                            .claim_activation_keys()
                             .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
                     }))
                     .child(
@@ -754,7 +754,7 @@ impl SetupView {
                         )
                         .label(label)
                         .min_w(px(132.))
-                        .claim_activation_keys(true)
+                        .claim_activation_keys()
                         .loading(self.saving.is_some())
                         .disabled(!enabled || self.saving.is_some())
                         .when_some(continue_key.filter(|_| enabled), |button, keystroke| {
