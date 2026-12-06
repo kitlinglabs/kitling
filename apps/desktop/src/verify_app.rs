@@ -1030,9 +1030,81 @@ fn seeded_arm(
     }
 }
 
+fn head(
+    store: &storage::library_store::LibraryStore,
+    resource_id: &domain::identifiers::ResourceId,
+) -> Result<domain::identifiers::RevisionId, HookError> {
+    Ok(store
+        .resource_head(resource_id)?
+        .ok_or_else(|| format!("{resource_id} has no head"))?
+        .revision_id)
+}
+
+fn loaded_eval(
+    store: &storage::library_store::LibraryStore,
+    resource_id: &domain::identifiers::ResourceId,
+    revision: &domain::identifiers::RevisionId,
+) -> Result<
+    (
+        domain::eval_suite::EvalSuite,
+        domain::eval_suite::DeliveredDigest,
+    ),
+    HookError,
+> {
+    let loaded = runtime::evals::loaded_head(store.eval_revision(resource_id, revision)?)?;
+    let suite = loaded
+        .suite
+        .ok_or_else(|| format!("{resource_id}'s eval doesn't read"))?;
+    let delivered = loaded
+        .delivered
+        .ok_or_else(|| format!("{resource_id} delivers nothing"))?;
+    Ok((suite, delivered))
+}
+
+fn eval_case_files<'a>(
+    cases: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> Vec<(String, Vec<u8>)> {
+    cases
+        .into_iter()
+        .flat_map(|(case, prompt, grader)| {
+            [
+                (
+                    format!("evals/{case}/prompt.md"),
+                    prompt.as_bytes().to_vec(),
+                ),
+                (
+                    format!("evals/{case}/graders/01.md"),
+                    grader.as_bytes().to_vec(),
+                ),
+            ]
+        })
+        .collect()
+}
+
+fn seeded_run(
+    id: &str,
+    resource_id: domain::identifiers::ResourceId,
+    minutes_ago: (i64, i64),
+    trigger: domain::eval_run::EvalTrigger,
+    started_by: Option<&str>,
+    arms: Vec<engine::eval_records::EvalArmRecord>,
+) -> Result<engine::eval_records::EvalRunRecord, HookError> {
+    let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
+    Ok(engine::eval_records::EvalRunRecord {
+        run_id: domain::eval_run::EvalRunId::try_new(id)?,
+        resource_id,
+        started_at_ms: now - minutes_ago.0 * 60_000,
+        finished_at_ms: now - minutes_ago.1 * 60_000,
+        trigger,
+        started_by: started_by.map(str::to_owned),
+        status: domain::eval_run::EvalRunStatus::Done,
+        arms,
+        reused: Vec::new(),
+    })
+}
+
 fn seed_quick_check(library: &Path) -> Result<(), HookError> {
     use domain::eval_result::Arm;
-    use engine::eval_records::EvalRunRecord;
     const CASES: [(&str, &str, &str, bool); 4] = [
         (
             "loads-for-a-release-checklist",
@@ -1059,37 +1131,22 @@ fn seed_quick_check(library: &Path) -> Result<(), HookError> {
             true,
         ),
     ];
-    let (resource_id, head) = test_plan(library)?;
-    let files: Vec<(String, Vec<u8>)> = CASES
-        .iter()
-        .flat_map(|(case, prompt, grader, _)| {
-            [
-                (
-                    format!("evals/{case}/prompt.md"),
-                    prompt.as_bytes().to_vec(),
-                ),
-                (
-                    format!("evals/{case}/graders/01.md"),
-                    grader.as_bytes().to_vec(),
-                ),
-            ]
-        })
-        .collect();
+    let (resource_id, revision) = test_plan(library)?;
+    let files = eval_case_files(
+        CASES
+            .iter()
+            .map(|(case, prompt, grader, _)| (*case, *prompt, *grader)),
+    );
     storage::authoring::ResourceAuthoring::default().save_eval_suite(
         library,
         &resource_id,
         &files,
-        &head,
+        &revision,
         domain::revision::RevisionOrigin::EditedInKitling,
     )?;
     let mut store = storage::library_store::LibraryStore::open(library)?;
-    let head = store
-        .resource_head(&resource_id)?
-        .ok_or("Test Plan has no head")?
-        .revision_id;
-    let loaded = runtime::evals::loaded_head(store.eval_revision(&resource_id, &head)?)?;
-    let suite = loaded.suite.ok_or("Test Plan's eval doesn't read")?;
-    let delivered = loaded.delivered.ok_or("Test Plan delivers nothing")?;
+    let revision = head(&store, &resource_id)?;
+    let (suite, delivered) = loaded_eval(&store, &resource_id, &revision)?;
     let trials = suite
         .cases()
         .iter()
@@ -1105,18 +1162,19 @@ fn seed_quick_check(library: &Path) -> Result<(), HookError> {
             )
         })
         .collect();
-    let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
-    let run = EvalRunRecord {
-        run_id: domain::eval_run::EvalRunId::try_new("seeded-quick-check")?,
+    let run = seeded_run(
+        "seeded-quick-check",
         resource_id,
-        started_at_ms: now - 10 * 60_000,
-        finished_at_ms: now - 60_000,
-        trigger: domain::eval_run::EvalTrigger::Manual,
-        started_by: None,
-        status: domain::eval_run::EvalRunStatus::Done,
-        arms: vec![seeded_arm(Arm::Revision(head), &suite, delivered, trials)],
-        reused: Vec::new(),
-    };
+        (10, 1),
+        domain::eval_run::EvalTrigger::Manual,
+        None,
+        vec![seeded_arm(
+            Arm::Revision(revision),
+            &suite,
+            delivered,
+            trials,
+        )],
+    )?;
     record_run(&mut store, &run)?;
     Ok(())
 }
@@ -1193,10 +1251,7 @@ fn add_test_plan_line(
     let resource = store
         .resource(resource_id.as_str())?
         .ok_or("Test Plan is not in the Library")?;
-    let before = store
-        .resource_head(resource_id)?
-        .ok_or("Test Plan has no head")?
-        .revision_id;
+    let before = head(&store, resource_id)?;
     drop(store);
     authoring.update_resource(
         library,
@@ -1221,42 +1276,28 @@ fn add_test_plan_line(
 
 fn seed_worse(library: &Path) -> Result<(), HookError> {
     use domain::eval_result::Arm;
-    use engine::eval_records::EvalRunRecord;
-    let files: Vec<(String, Vec<u8>)> = WORSE_CASES
-        .iter()
-        .flat_map(|(case, prompt, _, _)| {
-            [
-                (
-                    format!("evals/{case}/prompt.md"),
-                    prompt.as_bytes().to_vec(),
-                ),
-                (
-                    format!("evals/{case}/graders/01.md"),
-                    b"---\ntype: skill_loaded\nexpect: should-load\n---\n".to_vec(),
-                ),
-            ]
-        })
-        .collect();
-    let (resource_id, head) = test_plan(library)?;
+    let files = eval_case_files(WORSE_CASES.iter().map(|(case, prompt, _, _)| {
+        (
+            *case,
+            *prompt,
+            "---\ntype: skill_loaded\nexpect: should-load\n---\n",
+        )
+    }));
+    let (resource_id, revision) = test_plan(library)?;
     let authoring = storage::authoring::ResourceAuthoring::default();
     authoring.save_eval_suite(
         library,
         &resource_id,
         &files,
-        &head,
+        &revision,
         domain::revision::RevisionOrigin::EditedInKitling,
     )?;
     let before = add_test_plan_line(library, &resource_id, &authoring)?;
     let mut store = storage::library_store::LibraryStore::open(library)?;
-    let after = store
-        .resource_head(&resource_id)?
-        .ok_or("Test Plan has no head")?
-        .revision_id;
+    let after = head(&store, &resource_id)?;
     let mut arms = Vec::new();
     for (revision, version) in [(before, 0), (after, 1)] {
-        let loaded = runtime::evals::loaded_head(store.eval_revision(&resource_id, &revision)?)?;
-        let suite = loaded.suite.ok_or("Test Plan's eval doesn't read")?;
-        let delivered = loaded.delivered.ok_or("Test Plan delivers nothing")?;
+        let (suite, delivered) = loaded_eval(&store, &resource_id, &revision)?;
         let trials = suite
             .cases()
             .iter()
@@ -1282,18 +1323,14 @@ fn seed_worse(library: &Path) -> Result<(), HookError> {
             trials,
         ));
     }
-    let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
-    let run = EvalRunRecord {
-        run_id: domain::eval_run::EvalRunId::try_new("seeded-worse")?,
+    let run = seeded_run(
+        "seeded-worse",
         resource_id,
-        started_at_ms: now - 25 * 60_000,
-        finished_at_ms: now - 60_000,
-        trigger: domain::eval_run::EvalTrigger::Manual,
-        started_by: None,
-        status: domain::eval_run::EvalRunStatus::Done,
+        (25, 1),
+        domain::eval_run::EvalTrigger::Manual,
+        None,
         arms,
-        reused: Vec::new(),
-    };
+    )?;
     record_run(&mut store, &run)?;
     Ok(())
 }
@@ -1305,10 +1342,10 @@ enum WaitingCheck {
     Checking,
 }
 
-fn markdown(path: String, content: &str) -> storage::authoring::AdoptedResourceFile {
+fn markdown(path: String, content: impl Into<Vec<u8>>) -> storage::authoring::AdoptedResourceFile {
     storage::authoring::AdoptedResourceFile {
         relative_path: path,
-        content: content.as_bytes().to_vec(),
+        content: content.into(),
         executable: false,
         media_type: "text/markdown".to_owned(),
     }
@@ -1329,47 +1366,40 @@ fn release_notes_eval_files() -> Vec<storage::authoring::AdoptedResourceFile> {
             "Write release notes that put the breaking changes first.",
         ),
     ];
-    CASES
-        .iter()
-        .flat_map(|(case, prompt)| {
-            [
-                markdown(format!("evals/{case}/prompt.md"), prompt),
-                markdown(
-                    format!("evals/{case}/graders/01.md"),
-                    "---\ntype: regex\npattern: Release notes\n---\n",
-                ),
-            ]
-        })
-        .collect()
+    eval_case_files(CASES.iter().map(|(case, prompt)| {
+        (
+            *case,
+            *prompt,
+            "---\ntype: regex\npattern: Release notes\n---\n",
+        )
+    }))
+    .into_iter()
+    .map(|(path, content)| markdown(path, content))
+    .collect()
 }
 
 fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), HookError> {
     use domain::eval_result::{Arm, InfrastructureReason, TrialOutcome};
-    use engine::eval_records::{CheckSwitch, EvalChecks, EvalRunRecord};
+    use engine::eval_records::{CheckSwitch, EvalChecks};
     let eval_files = release_notes_eval_files();
     install_release_notes(library, eval_files.clone())?;
     let mut store = storage::library_store::LibraryStore::open(library)?;
-    let (resource_id, head) = fixture_skill(&store, "Release notes")?;
-    let head_revision = head.clone();
-    let loaded = runtime::evals::loaded_head(store.eval_revision(&resource_id, &head)?)?;
-    let suite = loaded.suite.ok_or("Release notes' eval doesn't read")?;
-    let delivered = loaded.delivered.ok_or("Release notes delivers nothing")?;
-    let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
+    let (resource_id, revision) = fixture_skill(&store, "Release notes")?;
+    let head_revision = revision.clone();
+    let (suite, delivered) = loaded_eval(&store, &resource_id, &revision)?;
     let trial = |case: &domain::eval_suite::EvalCase, trial_no, outcome| {
         seeded_trial(case, trial_no, outcome, metrics(20_000, 1_500, 90_000))
     };
     let arm = |arm, delivered, trials| seeded_arm(arm, &suite, delivered, trials);
     // The version in use passed every case every time: what its check asks of an update.
-    let tested = EvalRunRecord {
-        run_id: domain::eval_run::EvalRunId::try_new("seeded-release-notes")?,
-        resource_id: resource_id.clone(),
-        started_at_ms: now - 60 * 60_000,
-        finished_at_ms: now - 50 * 60_000,
-        trigger: domain::eval_run::EvalTrigger::Manual,
-        started_by: None,
-        status: domain::eval_run::EvalRunStatus::Done,
-        arms: vec![arm(
-            Arm::Revision(head),
+    let tested = seeded_run(
+        "seeded-release-notes",
+        resource_id.clone(),
+        (60, 50),
+        domain::eval_run::EvalTrigger::Manual,
+        None,
+        vec![arm(
+            Arm::Revision(revision),
             delivered,
             suite
                 .cases()
@@ -1377,8 +1407,7 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
                 .flat_map(|case| (1..=3).map(move |n| trial(case, n, TrialOutcome::Pass)))
                 .collect(),
         )],
-        reused: Vec::new(),
-    };
+    )?;
     record_run(&mut store, &tested)?;
     // The update has no Revision until it applies; its check reused the version's trials and
     // ran the update's once each: all timed out, or one case failed (too close to call).
@@ -1390,15 +1419,13 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
             reason: InfrastructureReason::TimedOut { seconds: 300 },
         },
     };
-    let check = EvalRunRecord {
-        run_id: domain::eval_run::EvalRunId::try_new("seeded-update-check")?,
-        resource_id: resource_id.clone(),
-        started_at_ms: now - 20 * 60_000,
-        finished_at_ms: now - 4 * 60_000,
-        trigger: domain::eval_run::EvalTrigger::BeforeUpdate,
-        started_by: None,
-        status: domain::eval_run::EvalRunStatus::Done,
-        arms: vec![arm(
+    let check = seeded_run(
+        "seeded-update-check",
+        resource_id.clone(),
+        (20, 4),
+        domain::eval_run::EvalTrigger::BeforeUpdate,
+        None,
+        vec![arm(
             Arm::Revision(update),
             domain::eval_suite::DeliveredDigest::try_new(format!("sha256:{}", "7".repeat(64)))?,
             suite
@@ -1408,8 +1435,7 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
                 .map(|(index, case)| trial(case, 1, update_outcome(index)))
                 .collect(),
         )],
-        reused: Vec::new(),
-    };
+    )?;
     if waiting != WaitingCheck::Checking {
         record_run(&mut store, &check)?;
     }
@@ -1532,10 +1558,10 @@ fn seed_saved_copy(library: &Path) -> Result<(), HookError> {
         },
         &Precondition::Head(first_head),
     )?;
-    let head = storage::library_store::LibraryStore::open(library)?
-        .resource_head(&resource.id)?
-        .map(|head| head.revision_id)
-        .ok_or("Code Review has no head after update")?;
+    let revision = head(
+        &storage::library_store::LibraryStore::open(library)?,
+        &resource.id,
+    )?;
     let cursor_content = v2_content.replace(
         "4. Point out naming or structure that will confuse the next reader.",
         "4. Point out naming, structure, or API changes that will confuse the next reader.\n5. Check that database migrations stay backward-compatible.",
@@ -1558,7 +1584,7 @@ fn seed_saved_copy(library: &Path) -> Result<(), HookError> {
     let SavedCopyOutcome::Saved(_) = authoring.save_copy_revision(
         library,
         &resource_id,
-        &head,
+        &revision,
         (&source, HarnessId::Cursor),
         vec![AdoptedResourceFile {
             relative_path: "SKILL.md".into(),
@@ -1577,10 +1603,10 @@ fn seed_saved_copy(library: &Path) -> Result<(), HookError> {
 fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
     use domain::eval_result::{Arm, GraderFailure, TrialOutcome};
     use domain::lineage::Precondition;
-    use engine::eval_records::{AgentEvalSpend, AgentEvalSpendEntry, EvalArmRecord, EvalRunRecord};
+    use engine::eval_records::{AgentEvalSpend, AgentEvalSpendEntry, EvalArmRecord};
     const AGENT: &str = "agent:claude-code";
     let store = storage::library_store::LibraryStore::open(library)?;
-    let (resource_id, head) = fixture_skill(&store, "Code Review")?;
+    let (resource_id, published_head) = fixture_skill(&store, "Code Review")?;
     let resource = store
         .resource(resource_id.as_str())?
         .ok_or("Code Review is not in the fixture")?;
@@ -1592,7 +1618,7 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
     let template = template
         .arms
         .into_iter()
-        .find(|arm| arm.arm == Arm::Revision(head.clone()))
+        .find(|arm| arm.arm == Arm::Revision(published_head.clone()))
         .ok_or("Code Review's run did not test its published version")?;
     drop(store);
     let authoring = storage::authoring::ResourceAuthoring::default();
@@ -1608,7 +1634,7 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
                 tags: resource.tags.clone(),
                 invocation_policy: resource.invocation_policy,
             },
-            &Precondition::Head(head.clone()),
+            &Precondition::Head(published_head.clone()),
             AGENT,
         )?);
     }
@@ -1621,7 +1647,7 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
             .ok_or_else(|| HookError::from("a seeded version delivers nothing"))
     };
     let digests = [
-        delivered(&head)?,
+        delivered(&published_head)?,
         delivered(attempts[1].revision_id())?,
         delivered(attempts[2].revision_id())?,
     ];
@@ -1692,18 +1718,15 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
     };
     // The sandbox's pinned clock, which the Evals page reads these runs' ages against.
     let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
-    let run = |id: &str, minutes_ago: i64, arms| -> Result<EvalRunRecord, HookError> {
-        Ok(EvalRunRecord {
-            run_id: domain::eval_run::EvalRunId::try_new(id)?,
-            resource_id: resource_id.clone(),
-            started_at_ms: now - (minutes_ago + 1) * 60_000,
-            finished_at_ms: now - minutes_ago * 60_000,
-            trigger: domain::eval_run::EvalTrigger::Agent,
-            started_by: Some(AGENT.to_owned()),
-            status: domain::eval_run::EvalRunStatus::Done,
+    let run = |id: &str, minutes_ago: i64, arms| {
+        seeded_run(
+            id,
+            resource_id.clone(),
+            (minutes_ago + 1, minutes_ago),
+            domain::eval_run::EvalTrigger::Agent,
+            Some(AGENT),
             arms,
-            reused: Vec::new(),
-        })
+        )
     };
     // The second attempt did better than the published version, the third worse.
     record_run(
@@ -1712,7 +1735,7 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
             "seeded-agent-better",
             30,
             vec![
-                repeated(arm(&head, false))?,
+                repeated(arm(&published_head, false))?,
                 repeated(arm(attempts[1].revision_id(), true))?,
             ],
         )?,
@@ -1723,12 +1746,16 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
             "seeded-agent-worse",
             20,
             vec![
-                repeated(arm(&head, true))?,
+                repeated(arm(&published_head, true))?,
                 repeated(arm(attempts[2].revision_id(), false))?,
             ],
         )?,
     )?;
-    let published = run("seeded-agent-published", 2, vec![arm(&head, true)])?;
+    let published = run(
+        "seeded-agent-published",
+        2,
+        vec![arm(&published_head, true)],
+    )?;
     record_run(&mut store, &published)?;
     store.record_agent_eval_spend(&AgentEvalSpendEntry {
         day: runtime::agent_spend::spend_day(&chrono::Local::now()),
