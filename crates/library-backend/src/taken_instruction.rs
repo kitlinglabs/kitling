@@ -800,13 +800,7 @@ impl SqliteLibraryBackend {
         for copy in copies {
             if let SyncableReason::Residual(reason) = &copy.reason {
                 match reason {
-                    TakenCopyReason::NameInUse(other) => {
-                        return Err(SqliteLibraryBackendError::conflict(format!(
-                            "the {} “{}” already uses this name there",
-                            other.kind.wire_value(),
-                            other.name
-                        )));
-                    }
+                    TakenCopyReason::NameInUse(other) => return Err(name_taken(other)),
                     TakenCopyReason::UntrustedProject { project, .. } => {
                         return Err(SqliteLibraryBackendError::conflict(format!(
                             "the copy is in {project}, which this Mac doesn't trust"
@@ -998,46 +992,17 @@ impl SqliteLibraryBackend {
         targets: &[&HarnessTarget],
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let resource = self.current_resource(resource_id)?;
-        let head = self.current_head_revision(resource_id)?;
-        let plan = self.plain_install_plan(
-            resource_id,
-            resource.kind,
-            target,
-            &Precondition::HeadAndBundle {
-                head: head.clone(),
-                bundle_digest: resource.bundle_digest.clone(),
-            },
-        )?;
+        let (resource, head, precondition) = self.current_with_precondition(resource_id)?;
+        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
         #[cfg(test)]
         self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
         if let Some((_, other)) = self
             .other_holder_for_receipt(resource_id, receipt)
             .or_else(|| self.other_holder(resource_id, &target.id, &plan.plan.changes))
         {
-            return Err(SqliteLibraryBackendError::conflict(format!(
-                "the {} “{}” already uses this name there",
-                other.kind.wire_value(),
-                other.name
-            )));
+            return Err(name_taken(&other));
         }
-        let artifact = Path::new(&receipt.artifact_root);
-        let artifact_root = plan_artifact_root(&plan, artifact);
-        let raw = read_raw_copy(artifact)?;
-        if raw.target_fingerprint(&artifact_root).as_deref()
-            != Some(plan.expected_target_fingerprint())
-        {
-            return Err(SqliteLibraryBackendError::conflict(
-                "the copy changed before it could be saved",
-            ));
-        }
-        if let Err(why) =
-            crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
-        {
-            return Err(SqliteLibraryBackendError::conflict(format!(
-                "the copy can't be read: {why}"
-            )));
-        }
+        let raw = read_verified_copy(Path::new(&receipt.artifact_root), &plan, &resource)?;
         let files = self
             .copy_edit_from_raw(&resource, receipt, target, &raw.files, raw.single_file)
             .unwrap_or_else(|| raw.into_copy_files(&resource));
@@ -1045,23 +1010,7 @@ impl SqliteLibraryBackend {
         self.save_copy_version(resource_id, &head, &origin, target.harness, files)?;
         #[cfg(test)]
         self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
-        let mut last = self.apply_planned_install(library, &resource, plan, true, operation)?;
-        if matches!(last, Some(OperationResult::Completed(_))) {
-            self.sync_guard
-                .record_overwrite(resource_id, &target.id, self.edit_flow.now());
-        }
-        for other in targets.iter().filter(|other| other.id != target.id) {
-            if let Some(installed) =
-                self.install_current(library, resource_id, other, true, operation)?
-            {
-                if matches!(installed, OperationResult::Completed(_)) {
-                    self.sync_guard
-                        .record_overwrite(resource_id, &other.id, self.edit_flow.now());
-                }
-                last = Some(installed);
-            }
-        }
-        Ok(last)
+        self.deliver_and_guard(library, &resource, plan, target, targets, operation)
     }
 
     fn take_over_unmanaged_copy(
@@ -1074,70 +1023,27 @@ impl SqliteLibraryBackend {
         let Some(&first) = targets.first() else {
             return Ok(None);
         };
-        let resource = self.current_resource(resource_id)?;
-        let head = self.current_head_revision(resource_id)?;
-        let plan = self.plain_install_plan(
-            resource_id,
-            resource.kind,
-            first,
-            &Precondition::HeadAndBundle {
-                head: head.clone(),
-                bundle_digest: resource.bundle_digest.clone(),
-            },
-        )?;
+        let (resource, head, precondition) = self.current_with_precondition(resource_id)?;
+        let plan = self.plain_install_plan(resource_id, resource.kind, first, &precondition)?;
         #[cfg(test)]
         self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
         if plan.replaces_unverified_files() {
             if let Some((_, other)) = self.other_holder(resource_id, &first.id, &plan.plan.changes)
             {
-                return Err(SqliteLibraryBackendError::conflict(format!(
-                    "the {} “{}” already uses this name there",
-                    other.kind.wire_value(),
-                    other.name
-                )));
+                return Err(name_taken(&other));
             }
             let rendered_root = self
                 .rendered_artifact_root(resource_id, first)?
                 .ok_or_else(|| SqliteLibraryBackendError::conflict("the copy could not be read"))?;
             let artifact_root = plan_artifact_root(&plan, &rendered_root);
-            let raw = read_raw_copy(&artifact_root)?;
-            if raw.target_fingerprint(&artifact_root).as_deref()
-                != Some(plan.expected_target_fingerprint())
-            {
-                return Err(SqliteLibraryBackendError::conflict(
-                    "the copy changed before it could be saved",
-                ));
-            }
-            if let Err(why) =
-                crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
-            {
-                return Err(SqliteLibraryBackendError::conflict(format!(
-                    "the copy can't be read: {why}"
-                )));
-            }
+            let raw = read_verified_copy(&artifact_root, &plan, &resource)?;
             let files = raw.into_copy_files(&resource);
             let origin = target_copy_origin(&artifact_root, first, &resource, &files.copy_digest);
             self.save_copy_version(resource_id, &head, &origin, first.harness, files)?;
             #[cfg(test)]
             self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
         }
-        let mut last = self.apply_planned_install(library, &resource, plan, true, operation)?;
-        if matches!(last, Some(OperationResult::Completed(_))) {
-            self.sync_guard
-                .record_overwrite(resource_id, &first.id, self.edit_flow.now());
-        }
-        for &other in targets.iter().skip(1) {
-            if let Some(installed) =
-                self.install_current(library, resource_id, other, true, operation)?
-            {
-                if matches!(installed, OperationResult::Completed(_)) {
-                    self.sync_guard
-                        .record_overwrite(resource_id, &other.id, self.edit_flow.now());
-                }
-                last = Some(installed);
-            }
-        }
-        Ok(last)
+        self.deliver_and_guard(library, &resource, plan, first, targets, operation)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1152,16 +1058,11 @@ impl SqliteLibraryBackend {
         let Some(source) = sources.first() else {
             return Ok(None);
         };
-        let resource = self.current_resource(resource_id)?;
-        let head = self.current_head_revision(resource_id)?;
+        let (resource, head, precondition) = self.current_with_precondition(resource_id)?;
         // Beside Kitling's plugin (a folder Claude Code and Cursor may both read): the copy
         // leaves its folder as one availability group, and the plugin's copy and each other
         // Harness's own take its place.
         if let Some(plugin_source) = self.beside_plugin_source(&resource, sources) {
-            let precondition = Precondition::HeadAndBundle {
-                head: head.clone(),
-                bundle_digest: resource.bundle_digest.clone(),
-            };
             for target in targets {
                 if let Ok(plan) =
                     self.plain_install_plan(resource_id, resource.kind, target, &precondition)
@@ -1169,21 +1070,10 @@ impl SqliteLibraryBackend {
                     && let Some((_, other)) =
                         self.other_holder(resource_id, &target.id, &plan.plan.changes)
                 {
-                    return Err(SqliteLibraryBackendError::conflict(format!(
-                        "the {} “{}” already uses this name there",
-                        other.kind.wire_value(),
-                        other.name
-                    )));
+                    return Err(name_taken(&other));
                 }
             }
-            let raw = read_raw_copy(Path::new(&plugin_source.real_path))?;
-            if let Err(why) =
-                crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
-            {
-                return Err(SqliteLibraryBackendError::conflict(format!(
-                    "the copy can't be read: {why}"
-                )));
-            }
+            let raw = read_readable_copy(Path::new(&plugin_source.real_path), &resource)?;
             let files = raw.into_copy_files(&resource);
             self.save_copy_version(
                 resource_id,
@@ -1224,30 +1114,11 @@ impl SqliteLibraryBackend {
             .iter()
             .find(|source| source.harness == first.harness)
             .unwrap_or(source);
-        let precondition = Precondition::HeadAndBundle {
-            head: head.clone(),
-            bundle_digest: resource.bundle_digest.clone(),
-        };
         let plan = match self.plain_install_plan(resource_id, resource.kind, first, &precondition) {
             Ok(plan) => {
                 #[cfg(test)]
                 self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
-                let artifact_root = plan_artifact_root(&plan, Path::new(&source.real_path));
-                let raw = read_raw_copy(Path::new(&source.real_path))?;
-                if raw.target_fingerprint(&artifact_root).as_deref()
-                    != Some(plan.expected_target_fingerprint())
-                {
-                    return Err(SqliteLibraryBackendError::conflict(
-                        "the copy changed before it could be saved",
-                    ));
-                }
-                if let Err(why) =
-                    crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
-                {
-                    return Err(SqliteLibraryBackendError::conflict(format!(
-                        "the copy can't be read: {why}"
-                    )));
-                }
+                let raw = read_verified_copy(Path::new(&source.real_path), &plan, &resource)?;
                 let files = raw.into_copy_files(&resource);
                 let copy_digest = files.copy_digest.clone();
                 self.save_copy_version(resource_id, &head, source, source.harness, files)?;
@@ -1263,14 +1134,7 @@ impl SqliteLibraryBackend {
             // copy on disk: read, back up, update the baseline, then plan and verify the
             // plan's fingerprint matches the exact bytes just saved.
             Err(error) if changed_copy(&error).is_some() => {
-                let raw = read_raw_copy(Path::new(&source.real_path))?;
-                if let Err(why) =
-                    crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
-                {
-                    return Err(SqliteLibraryBackendError::conflict(format!(
-                        "the copy can't be read: {why}"
-                    )));
-                }
+                let raw = read_readable_copy(Path::new(&source.real_path), &resource)?;
                 let snapshot = raw.fingerprint_snapshot();
                 let files = raw.into_copy_files(&resource);
                 let copy_digest = files.copy_digest.clone();
@@ -1300,12 +1164,25 @@ impl SqliteLibraryBackend {
         #[cfg(test)]
         self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
         let current = self.current_resource(resource_id)?;
-        let mut last = self.apply_planned_install(library, &current, plan, true, operation)?;
+        self.deliver_and_guard(library, &current, plan, first, targets, operation)
+    }
+
+    fn deliver_and_guard(
+        &mut self,
+        library: &LibraryId,
+        resource: &Resource,
+        plan: TargetInstallPlan,
+        first: &HarnessTarget,
+        targets: &[&HarnessTarget],
+        operation: &OperationContext,
+    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
+        let resource_id = &resource.id;
+        let mut last = self.apply_planned_install(library, resource, plan, true, operation)?;
         if matches!(last, Some(OperationResult::Completed(_))) {
             self.sync_guard
                 .record_overwrite(resource_id, &first.id, self.edit_flow.now());
         }
-        for &other in targets.iter().skip(1) {
+        for &other in targets.iter().filter(|other| other.id != first.id) {
             if let Some(installed) =
                 self.install_current(library, resource_id, other, true, operation)?
             {
@@ -1438,17 +1315,8 @@ impl SqliteLibraryBackend {
         copy_kept: bool,
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let resource = self.current_resource(resource_id)?;
-        let head = self.current_head_revision(resource_id)?;
-        let plan = self.plain_install_plan(
-            resource_id,
-            resource.kind,
-            target,
-            &Precondition::HeadAndBundle {
-                head,
-                bundle_digest: resource.bundle_digest.clone(),
-            },
-        )?;
+        let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
+        let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
         self.apply_planned_install(library, &resource, plan, copy_kept, operation)
     }
 
@@ -1513,6 +1381,19 @@ impl SqliteLibraryBackend {
         Ok(Some(
             Path::new(&rendered.root_path).join(&rendered.artifact_relative_path),
         ))
+    }
+
+    fn current_with_precondition(
+        &self,
+        resource_id: &ResourceId,
+    ) -> Result<(Resource, RevisionId, Precondition), SqliteLibraryBackendError> {
+        let resource = self.current_resource(resource_id)?;
+        let head = self.current_head_revision(resource_id)?;
+        let precondition = Precondition::HeadAndBundle {
+            head: head.clone(),
+            bundle_digest: resource.bundle_digest.clone(),
+        };
+        Ok((resource, head, precondition))
     }
 
     fn current_head_revision(
@@ -1690,12 +1571,56 @@ fn target_fingerprint_for_manifests<'a>(
     Some(harnesses::fingerprint::target_fingerprint(&entries))
 }
 
+fn name_taken(other: &OtherResource) -> SqliteLibraryBackendError {
+    SqliteLibraryBackendError::conflict(format!(
+        "the {} “{}” already uses this name there",
+        other.kind.wire_value(),
+        other.name
+    ))
+}
+
 /// Reads the raw copy at `path` before any Library-form conversion. Refused when it cannot be read.
 fn read_raw_copy(path: &Path) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
     let single_file = path.is_file();
     let files = harnesses::folder_import::read_copy(path)
         .map_err(|_| SqliteLibraryBackendError::conflict("the copy could not be read"))?;
     Ok(RawCopyFiles { single_file, files })
+}
+
+fn read_readable_copy(
+    path: &Path,
+    resource: &Resource,
+) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
+    let raw = read_raw_copy(path)?;
+    if let Err(why) = crate::edit_review::check_copy_readable(&raw.files, raw.single_file, resource)
+    {
+        return Err(SqliteLibraryBackendError::conflict(format!(
+            "the copy can't be read: {why}"
+        )));
+    }
+    Ok(raw)
+}
+
+fn read_verified_copy(
+    path: &Path,
+    plan: &TargetInstallPlan,
+    resource: &Resource,
+) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
+    let artifact_root = plan_artifact_root(plan, path);
+    let raw = read_raw_copy(path)?;
+    if raw.target_fingerprint(&artifact_root).as_deref() != Some(plan.expected_target_fingerprint())
+    {
+        return Err(SqliteLibraryBackendError::conflict(
+            "the copy changed before it could be saved",
+        ));
+    }
+    if let Err(why) = crate::edit_review::check_copy_readable(&raw.files, raw.single_file, resource)
+    {
+        return Err(SqliteLibraryBackendError::conflict(format!(
+            "the copy can't be read: {why}"
+        )));
+    }
+    Ok(raw)
 }
 
 /// Reads the copy at `path` as `resource` would keep it. Refused when it cannot be read.
