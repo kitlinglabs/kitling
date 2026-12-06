@@ -478,8 +478,8 @@ impl SqliteLibraryBackend {
             if let Ok(mut failure_point) = self.failure_point.lock() {
                 *failure_point = None;
             }
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                format!("injected failure after {point:?}"),
+            return Err(SqliteLibraryBackendError::invalid(format!(
+                "injected failure after {point:?}"
             )));
         }
         Ok(())
@@ -556,6 +556,18 @@ pub enum SqliteLibraryBackendError {
 }
 
 impl SqliteLibraryBackendError {
+    pub(crate) fn conflict(message: impl Into<String>) -> Self {
+        Self::Index(LibraryError::Conflict(message.into()))
+    }
+
+    pub(crate) fn invalid(message: impl Into<String>) -> Self {
+        Self::Index(LibraryError::Invalid(message.into()))
+    }
+
+    pub(crate) fn validation(error: impl Error + Send + Sync + 'static) -> Self {
+        Self::Index(LibraryError::Validation(Box::new(error)))
+    }
+
     #[must_use]
     pub fn is_permissions_unreadable(&self) -> bool {
         match self {
@@ -1046,9 +1058,7 @@ impl SqliteLibraryBackend {
             .check(&resource.id, head.as_ref(), resource)
             .map_err(SqliteLibraryBackendError::StaleResource)?;
         head.ok_or_else(|| {
-            SqliteLibraryBackendError::Index(LibraryError::Conflict(
-                "resource has no selected revision head".to_owned(),
-            ))
+            SqliteLibraryBackendError::conflict("resource has no selected revision head".to_owned())
         })
     }
 
@@ -1066,9 +1076,7 @@ impl SqliteLibraryBackend {
             .check(&resource.id, head.as_ref(), resource)
             .map_err(SqliteLibraryBackendError::StaleResource)?;
         head.ok_or_else(|| {
-            SqliteLibraryBackendError::Index(LibraryError::Conflict(
-                "resource has no selected revision head".to_owned(),
-            ))
+            SqliteLibraryBackendError::conflict("resource has no selected revision head".to_owned())
         })
     }
 

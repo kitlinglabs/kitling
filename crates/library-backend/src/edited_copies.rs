@@ -566,9 +566,7 @@ impl SqliteLibraryBackend {
                 .iter()
                 .find(|target| target.id == receipt.target_id)
                 .ok_or_else(|| {
-                    SqliteLibraryBackendError::Index(storage::LibraryError::Conflict(
-                        "the AI harness is no longer available".to_owned(),
-                    ))
+                    SqliteLibraryBackendError::conflict("the AI harness is no longer available")
                 })
         };
         self.adopt_delivered_copy(
@@ -600,9 +598,7 @@ impl SqliteLibraryBackend {
                 .iter()
                 .find(|target| target.id == receipt.target_id)
                 .ok_or_else(|| {
-                    SqliteLibraryBackendError::Index(storage::LibraryError::Conflict(
-                        "the AI harness is no longer available".to_owned(),
-                    ))
+                    SqliteLibraryBackendError::conflict("the AI harness is no longer available")
                 })
         };
         match edit.source {

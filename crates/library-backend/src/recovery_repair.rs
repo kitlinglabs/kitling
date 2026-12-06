@@ -72,26 +72,26 @@ impl SqliteLibraryBackend {
     ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
         let reason = reason.trim();
         if operation_id.trim().is_empty() {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                "recovery operation identity must not be empty".into(),
-            )));
+            return Err(SqliteLibraryBackendError::invalid(
+                "recovery operation identity must not be empty",
+            ));
         }
         if reason.is_empty() {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                "recovery resolution requires a review reason".into(),
-            )));
+            return Err(SqliteLibraryBackendError::invalid(
+                "recovery resolution requires a review reason",
+            ));
         }
         if reason.len() > 4_096 {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                "recovery resolution reason is too long".into(),
-            )));
+            return Err(SqliteLibraryBackendError::invalid(
+                "recovery resolution reason is too long",
+            ));
         }
         let recovery_record = self
             .with_index_store(|store| store.operation(operation_id))?
             .ok_or_else(|| {
-                SqliteLibraryBackendError::Index(LibraryError::Invalid(format!(
+                SqliteLibraryBackendError::invalid(format!(
                     "recovery operation {operation_id} was not found"
-                )))
+                ))
             })?;
         let details = recovery::operation_details(&recovery_record)?;
         // Every resolution that records the operation failed must first see an inspection that
@@ -166,9 +166,9 @@ impl SqliteLibraryBackend {
             }
             RecoveryResolution::RestorePrevious => {
                 if recovery_record.kind != "install" {
-                    return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                        "restore-previous recovery is only valid for install operations".into(),
-                    )));
+                    return Err(SqliteLibraryBackendError::invalid(
+                        "restore-previous recovery is only valid for install operations",
+                    ));
                 }
                 self.resolve_install_journal(
                     &recovery_record.details_json,
@@ -177,9 +177,9 @@ impl SqliteLibraryBackend {
             }
             RecoveryResolution::CleanupStaged => {
                 if recovery_record.kind != "install" {
-                    return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                        "cleanup-staged recovery is only valid for install operations".into(),
-                    )));
+                    return Err(SqliteLibraryBackendError::invalid(
+                        "cleanup-staged recovery is only valid for install operations",
+                    ));
                 }
                 self.resolve_install_journal(
                     &recovery_record.details_json,
@@ -212,9 +212,9 @@ impl SqliteLibraryBackend {
             }
             RecoveryResolution::FinalizeCommitted => {
                 if recovery_record.kind != "install" {
-                    return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                        "finalize-committed recovery is only valid for install operations".into(),
-                    )));
+                    return Err(SqliteLibraryBackendError::invalid(
+                        "finalize-committed recovery is only valid for install operations",
+                    ));
                 }
                 self.resolve_install_journal(
                     &recovery_record.details_json,
@@ -413,10 +413,8 @@ impl SqliteLibraryBackend {
             &context.plan,
         );
         if journal_plan != RecoveryJournalPlan::None {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                format!(
-                    "install journal requires explicit {journal_plan:?} resolution before completion"
-                ),
+            return Err(SqliteLibraryBackendError::invalid(format!(
+                "install journal requires explicit {journal_plan:?} resolution before completion"
             )));
         }
         Ok(())

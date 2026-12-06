@@ -19,12 +19,9 @@ use engine::{
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use storage::{
-    LibraryError,
-    library_store::{
-        ActivityObserverCursor, ActivityObserverFileScan, LibraryStore, ResourceActivityEvent,
-        ResourceTokenFootprint, UsageSessionOfferRecord, UsageSessionRecord,
-    },
+use storage::library_store::{
+    ActivityObserverCursor, ActivityObserverFileScan, LibraryStore, ResourceActivityEvent,
+    ResourceTokenFootprint, UsageSessionOfferRecord, UsageSessionRecord,
 };
 
 pub(super) fn activity_coverage_status(
@@ -161,24 +158,16 @@ impl UsageRepository for SqliteLibraryBackend {
                 Ok(UsageFileScanState {
                     source: UsageSourceKey::new(
                         parse_harness_wire(&file_scan.harness).ok_or_else(|| {
-                            SqliteLibraryBackendError::Index(LibraryError::Invalid(format!(
+                            SqliteLibraryBackendError::invalid(format!(
                                 "unknown activity harness {}",
                                 file_scan.harness
-                            )))
+                            ))
                         })?,
-                        UsageSourceId::try_new(file_scan.source_id).map_err(|error| {
-                            SqliteLibraryBackendError::Index(LibraryError::Validation(Box::new(
-                                error,
-                            )))
-                        })?,
+                        UsageSourceId::try_new(file_scan.source_id)
+                            .map_err(SqliteLibraryBackendError::validation)?,
                     ),
-                    relative_path: UsageChangedPath::try_new(file_scan.relative_path).map_err(
-                        |error| {
-                            SqliteLibraryBackendError::Index(LibraryError::Validation(Box::new(
-                                error,
-                            )))
-                        },
-                    )?,
+                    relative_path: UsageChangedPath::try_new(file_scan.relative_path)
+                        .map_err(SqliteLibraryBackendError::validation)?,
                     offset: file_scan.offset,
                     device: file_scan.device,
                     inode: file_scan.inode,
@@ -275,21 +264,17 @@ fn usage_checkpoint_from_storage(
     cursor: ActivityObserverCursor,
 ) -> Result<UsageCheckpoint, SqliteLibraryBackendError> {
     let harness = parse_harness_wire(&cursor.harness).ok_or_else(|| {
-        SqliteLibraryBackendError::Index(LibraryError::Invalid(format!(
-            "unknown activity harness {}",
-            cursor.harness
-        )))
+        SqliteLibraryBackendError::invalid(format!("unknown activity harness {}", cursor.harness))
     })?;
-    let source_id = UsageSourceId::try_new(cursor.source_id).map_err(|error| {
-        SqliteLibraryBackendError::Index(LibraryError::Validation(Box::new(error)))
-    })?;
+    let source_id =
+        UsageSourceId::try_new(cursor.source_id).map_err(SqliteLibraryBackendError::validation)?;
     let coverage = match cursor.status.as_str() {
         "complete" => UsageSourceCoverage::Complete {
             available_since_ms: Some(cursor.observing_since_ms),
             covered_through_ms: cursor.last_scan_at_ms.ok_or_else(|| {
-                SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                    "complete activity checkpoint has no high-water mark".into(),
-                ))
+                SqliteLibraryBackendError::invalid(
+                    "complete activity checkpoint has no high-water mark",
+                )
             })?,
         },
         "partial" => UsageSourceCoverage::Partial {
@@ -302,8 +287,8 @@ fn usage_checkpoint_from_storage(
         },
         "unsupported" => UsageSourceCoverage::Unsupported,
         status => {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                format!("unknown activity coverage status {status}"),
+            return Err(SqliteLibraryBackendError::invalid(format!(
+                "unknown activity coverage status {status}"
             )));
         }
     };

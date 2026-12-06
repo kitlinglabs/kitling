@@ -279,21 +279,21 @@ pub(crate) fn mutation_ledger_details(
         ),
         // `execute_mutation` applies Replace as the `Install` it plans, never under its own kind.
         LibraryMutation::ReplaceInstructionFile { .. } => {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                "a replaced instruction file is recorded as its install".into(),
-            )));
+            return Err(SqliteLibraryBackendError::invalid(
+                "a replaced instruction file is recorded as its install",
+            ));
         }
         // SyncCopies is recorded as the saved copy and installs it applies.
         LibraryMutation::SyncCopies { .. } => {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                "a synced copy is recorded as its installs".into(),
-            )));
+            return Err(SqliteLibraryBackendError::invalid(
+                "a synced copy is recorded as its installs",
+            ));
         }
         // A deletion run records each of its Resources as its own deletion.
         LibraryMutation::DeleteResources { .. } => {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                "a deletion run is recorded as each Resource's deletion".into(),
-            )));
+            return Err(SqliteLibraryBackendError::invalid(
+                "a deletion run is recorded as each Resource's deletion",
+            ));
         }
         LibraryMutation::DismissAutoSyncNotice => (
             operation_kinds::INCLUDE_TARGET,
@@ -460,9 +460,7 @@ fn create_request_digest(
 ) -> Result<String, SqliteLibraryBackendError> {
     let encoded = serde_json::to_vec(&serde_json::json!({"input": input, "projectId": project_id}))
         .map_err(|source| {
-            SqliteLibraryBackendError::Index(LibraryError::Invalid(format!(
-                "could not encode create request: {source}"
-            )))
+            SqliteLibraryBackendError::invalid(format!("could not encode create request: {source}"))
         })?;
     Ok(domain::digest::sha256_hex(encoded))
 }
@@ -570,9 +568,9 @@ impl SqliteLibraryBackend {
                 )?;
                 let resource_id = attempt.resource_id.clone();
                 let head = attempt.parents.as_slice().first().cloned().ok_or_else(|| {
-                    SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                        "an attempt was saved without the head it was tried on".into(),
-                    ))
+                    SqliteLibraryBackendError::invalid(
+                        "an attempt was saved without the head it was tried on",
+                    )
                 })?;
                 let current = self
                     .with_index_store(|store| store.resource(resource_id.as_str()))?
@@ -688,9 +686,9 @@ impl SqliteLibraryBackend {
             }
             LibraryMutation::ClearActivityHistory { effective_at_ms } => {
                 if *effective_at_ms < 0 {
-                    return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                        "activity history baseline must not be negative".into(),
-                    )));
+                    return Err(SqliteLibraryBackendError::invalid(
+                        "activity history baseline must not be negative",
+                    ));
                 }
                 let (events_removed, effective_at_ms) =
                     self.with_index_store(|store| store.clear_activity_history(*effective_at_ms))?;
@@ -773,19 +771,19 @@ impl SqliteLibraryBackend {
                 target_id,
             } => self.exclude_target(resource_id, target_id, operation)?,
             LibraryMutation::ReplaceInstructionFile { .. } => {
-                return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                    "a replaced instruction file is applied as its install".into(),
-                )));
+                return Err(SqliteLibraryBackendError::invalid(
+                    "a replaced instruction file is applied as its install",
+                ));
             }
             LibraryMutation::SyncCopies { .. } => {
-                return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                    "a synced copy is applied as its installs".into(),
-                )));
+                return Err(SqliteLibraryBackendError::invalid(
+                    "a synced copy is applied as its installs",
+                ));
             }
             LibraryMutation::DeleteResources { .. } => {
-                return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                    "a deletion run is applied as each Resource's deletion".into(),
-                )));
+                return Err(SqliteLibraryBackendError::invalid(
+                    "a deletion run is applied as each Resource's deletion",
+                ));
             }
             LibraryMutation::DismissAutoSyncNotice => {
                 self.with_index_store(|store| store.dismiss_auto_sync_notice())?;
@@ -862,20 +860,18 @@ impl SqliteLibraryBackend {
         request_digest: &str,
     ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
         if existing.request_digest != request_digest {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
-                "idempotency key was already used for a different create request".into(),
-            )));
+            return Err(SqliteLibraryBackendError::conflict(
+                "idempotency key was already used for a different create request",
+            ));
         }
-        let resource_id =
-            domain::identifiers::ResourceId::try_new(existing.resource_id).map_err(|error| {
-                SqliteLibraryBackendError::Index(LibraryError::Validation(Box::new(error)))
-            })?;
+        let resource_id = domain::identifiers::ResourceId::try_new(existing.resource_id)
+            .map_err(SqliteLibraryBackendError::validation)?;
         let exists =
             self.with_index_store(|store| Ok(store.resource_head(&resource_id)?.is_some()))?;
         if !exists {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
-                "the Resource created with this idempotency key no longer exists".into(),
-            )));
+            return Err(SqliteLibraryBackendError::conflict(
+                "the Resource created with this idempotency key no longer exists",
+            ));
         }
         Ok(MutationOutcome::Resource { resource_id })
     }
@@ -898,9 +894,9 @@ impl SqliteLibraryBackend {
                 )),
             })
             .ok_or_else(|| {
-                SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                    "project mutation committed without a matching catalogue entry".into(),
-                ))
+                SqliteLibraryBackendError::invalid(
+                    "project mutation committed without a matching catalogue entry",
+                )
             })
     }
 }

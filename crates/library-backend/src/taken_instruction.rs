@@ -34,7 +34,6 @@ use engine::{
     target_application::{TargetApplication, TargetApplicationError, TargetInstallPlan},
 };
 use std::path::{Path, PathBuf};
-use storage::LibraryError;
 use storage::authoring::CopyOrigin;
 
 impl SqliteLibraryBackend {
@@ -128,7 +127,7 @@ impl SqliteLibraryBackend {
                     .iter()
                     .any(|file| file.manifest.digest == taken.digest)
             {
-                return Err(refused(
+                return Err(SqliteLibraryBackendError::conflict(
                     "the instruction file changed before it could be saved",
                 ));
             }
@@ -149,7 +148,7 @@ impl SqliteLibraryBackend {
             let kept_by_self = self
                 .with_index_store(|store| store.revision_holds_file(resource_id, &taken.digest))?;
             if !kept_by_self {
-                return Err(refused(
+                return Err(SqliteLibraryBackendError::conflict(
                     "the instruction file's content is not in the Library yet, so it is not replaced",
                 ));
             }
@@ -183,7 +182,7 @@ impl SqliteLibraryBackend {
     ) -> Result<(InstallPlan, Vec<ResourceId>), SqliteLibraryBackendError> {
         let taken = self.inspect_taken_instruction(resource_id, target_id)?;
         if taken.copies.is_empty() && !taken.adopted && !taken.kept_by_self {
-            return Err(refused(
+            return Err(SqliteLibraryBackendError::conflict(
                 "the instruction file's content is not in the Library yet, so it is not replaced",
             ));
         }
@@ -207,15 +206,21 @@ impl SqliteLibraryBackend {
             .iter()
             .find(|resource| resource.id == *resource_id)
             .cloned()
-            .ok_or_else(|| refused("the Instruction is no longer in the Library"))?;
+            .ok_or_else(|| {
+                SqliteLibraryBackendError::conflict("the Instruction is no longer in the Library")
+            })?;
         let target = snapshot
             .targets
             .iter()
             .find(|target| target.id.as_str() == target_id)
             .filter(|target| target.scope == Scope::User)
             .cloned()
-            .ok_or_else(|| refused("the AI harness is no longer available"))?;
-        let head = head.ok_or_else(|| refused("the Instruction has no current version"))?;
+            .ok_or_else(|| {
+                SqliteLibraryBackendError::conflict("the AI harness is no longer available")
+            })?;
+        let head = head.ok_or_else(|| {
+            SqliteLibraryBackendError::conflict("the Instruction has no current version")
+        })?;
         let plan = self.plain_install_plan(
             resource_id,
             ResourceKind::Instruction,
@@ -230,12 +235,13 @@ impl SqliteLibraryBackend {
             .changes
             .iter()
             .find(|change| Some(change.path.as_str()) == plan.instruction_file_taken(&resource))
-            .ok_or_else(|| refused("the instruction file is no longer taken"))?;
+            .ok_or_else(|| {
+                SqliteLibraryBackendError::conflict("the instruction file is no longer taken")
+            })?;
         let taken_path = PathBuf::from(&taken.path);
-        let digest = taken
-            .before_digest
-            .clone()
-            .ok_or_else(|| refused("the instruction file is no longer taken"))?;
+        let digest = taken.before_digest.clone().ok_or_else(|| {
+            SqliteLibraryBackendError::conflict("the instruction file is no longer taken")
+        })?;
         let copies = snapshot
             .installation_receipts
             .iter()
@@ -765,7 +771,9 @@ impl SqliteLibraryBackend {
             .filter(|copy| copy.target_ids.iter().any(|id| target_ids.contains(id)))
             .collect::<Vec<_>>();
         if copies.is_empty() {
-            return Err(refused("the copy is no longer differing"));
+            return Err(SqliteLibraryBackendError::conflict(
+                "the copy is no longer differing",
+            ));
         }
         self.refuse_non_syncable_copies(&detail, &copies)?;
         let mut last = None;
@@ -774,7 +782,9 @@ impl SqliteLibraryBackend {
                 last = Some(result);
             }
         }
-        last.ok_or_else(|| refused("the copy already holds Kitling's version"))
+        last.ok_or_else(|| {
+            SqliteLibraryBackendError::conflict("the copy already holds Kitling's version")
+        })
     }
 
     /// Refuses automatic sync for any copy that must never be backed up or overwritten:
@@ -791,22 +801,24 @@ impl SqliteLibraryBackend {
             if let SyncableReason::Residual(reason) = &copy.reason {
                 match reason {
                     TakenCopyReason::NameInUse(other) => {
-                        return Err(refused(&format!(
+                        return Err(SqliteLibraryBackendError::conflict(format!(
                             "the {} “{}” already uses this name there",
                             other.kind.wire_value(),
                             other.name
                         )));
                     }
                     TakenCopyReason::UntrustedProject { project, .. } => {
-                        return Err(refused(&format!(
+                        return Err(SqliteLibraryBackendError::conflict(format!(
                             "the copy is in {project}, which this Mac doesn't trust"
                         )));
                     }
                     TakenCopyReason::Unreadable(why) => {
-                        return Err(refused(&format!("the copy can't be read: {why}")));
+                        return Err(SqliteLibraryBackendError::conflict(format!(
+                            "the copy can't be read: {why}"
+                        )));
                     }
                     TakenCopyReason::CouldntUpdate(why) => {
-                        return Err(refused(why));
+                        return Err(SqliteLibraryBackendError::conflict(why));
                     }
                 }
             }
@@ -815,7 +827,9 @@ impl SqliteLibraryBackend {
                     .sync_guard
                     .is_blocked(&detail.resource.id, &target.id, now)
                 {
-                    return Err(refused(&SyncGuard::blocked_reason(target.harness)));
+                    return Err(SqliteLibraryBackendError::conflict(
+                        SyncGuard::blocked_reason(target.harness),
+                    ));
                 }
             }
         }
@@ -842,7 +856,7 @@ impl SqliteLibraryBackend {
                 continue;
             };
             if !engine::target_application::automatic_target_is_eligible(detail, target) {
-                return Err(refused(
+                return Err(SqliteLibraryBackendError::conflict(
                     "this AI harness is not eligible for automatic sync",
                 ));
             }
@@ -850,13 +864,15 @@ impl SqliteLibraryBackend {
                 .sync_guard
                 .is_blocked(resource_id, &target.id, self.edit_flow.now())
             {
-                return Err(refused(&SyncGuard::blocked_reason(target.harness)));
+                return Err(SqliteLibraryBackendError::conflict(
+                    SyncGuard::blocked_reason(target.harness),
+                ));
             }
             let taken = self.inspect_taken_instruction(resource_id, target_id)?;
             if !taken.copies.is_empty()
                 || other_instruction_holds_path(resource_id, &taken.snapshot, &taken.taken_path)
             {
-                return Err(refused(
+                return Err(SqliteLibraryBackendError::conflict(
                     "another Instruction already holds this instruction file",
                 ));
             }
@@ -866,7 +882,7 @@ impl SqliteLibraryBackend {
                 raw.single_file,
                 &taken.resource,
             ) {
-                return Err(refused(&format!(
+                return Err(SqliteLibraryBackendError::conflict(format!(
                     "the instruction file can't be read: {why}"
                 )));
             }
@@ -879,7 +895,9 @@ impl SqliteLibraryBackend {
             }
             last = Some(installed);
         }
-        last.ok_or_else(|| refused("the instruction file is no longer taken"))
+        last.ok_or_else(|| {
+            SqliteLibraryBackendError::conflict("the instruction file is no longer taken")
+        })
     }
 
     /// Use Kitling's version for one taken copy: saves its bytes as a saved copy without moving
@@ -997,7 +1015,7 @@ impl SqliteLibraryBackend {
             .other_holder_for_receipt(resource_id, receipt)
             .or_else(|| self.other_holder(resource_id, &target.id, &plan.plan.changes))
         {
-            return Err(refused(&format!(
+            return Err(SqliteLibraryBackendError::conflict(format!(
                 "the {} “{}” already uses this name there",
                 other.kind.wire_value(),
                 other.name
@@ -1009,12 +1027,16 @@ impl SqliteLibraryBackend {
         if raw.target_fingerprint(&artifact_root).as_deref()
             != Some(plan.expected_target_fingerprint())
         {
-            return Err(refused("the copy changed before it could be saved"));
+            return Err(SqliteLibraryBackendError::conflict(
+                "the copy changed before it could be saved",
+            ));
         }
         if let Err(why) =
             crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
         {
-            return Err(refused(&format!("the copy can't be read: {why}")));
+            return Err(SqliteLibraryBackendError::conflict(format!(
+                "the copy can't be read: {why}"
+            )));
         }
         let files = self
             .copy_edit_from_raw(&resource, receipt, target, &raw.files, raw.single_file)
@@ -1068,7 +1090,7 @@ impl SqliteLibraryBackend {
         if plan.replaces_unverified_files() {
             if let Some((_, other)) = self.other_holder(resource_id, &first.id, &plan.plan.changes)
             {
-                return Err(refused(&format!(
+                return Err(SqliteLibraryBackendError::conflict(format!(
                     "the {} “{}” already uses this name there",
                     other.kind.wire_value(),
                     other.name
@@ -1076,18 +1098,22 @@ impl SqliteLibraryBackend {
             }
             let rendered_root = self
                 .rendered_artifact_root(resource_id, first)?
-                .ok_or_else(|| refused("the copy could not be read"))?;
+                .ok_or_else(|| SqliteLibraryBackendError::conflict("the copy could not be read"))?;
             let artifact_root = plan_artifact_root(&plan, &rendered_root);
             let raw = read_raw_copy(&artifact_root)?;
             if raw.target_fingerprint(&artifact_root).as_deref()
                 != Some(plan.expected_target_fingerprint())
             {
-                return Err(refused("the copy changed before it could be saved"));
+                return Err(SqliteLibraryBackendError::conflict(
+                    "the copy changed before it could be saved",
+                ));
             }
             if let Err(why) =
                 crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
             {
-                return Err(refused(&format!("the copy can't be read: {why}")));
+                return Err(SqliteLibraryBackendError::conflict(format!(
+                    "the copy can't be read: {why}"
+                )));
             }
             let files = raw.into_copy_files(&resource);
             let origin = target_copy_origin(&artifact_root, first, &resource, &files.copy_digest);
@@ -1143,7 +1169,7 @@ impl SqliteLibraryBackend {
                     && let Some((_, other)) =
                         self.other_holder(resource_id, &target.id, &plan.plan.changes)
                 {
-                    return Err(refused(&format!(
+                    return Err(SqliteLibraryBackendError::conflict(format!(
                         "the {} “{}” already uses this name there",
                         other.kind.wire_value(),
                         other.name
@@ -1154,7 +1180,9 @@ impl SqliteLibraryBackend {
             if let Err(why) =
                 crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
             {
-                return Err(refused(&format!("the copy can't be read: {why}")));
+                return Err(SqliteLibraryBackendError::conflict(format!(
+                    "the copy can't be read: {why}"
+                )));
             }
             let files = raw.into_copy_files(&resource);
             self.save_copy_version(
@@ -1168,7 +1196,9 @@ impl SqliteLibraryBackend {
             self.run_copy_sync_hook(CopySyncHookPoint::AfterSave);
             let plan = self
                 .native_copy_removal(resource_id, &plugin_source.id)?
-                .ok_or_else(|| refused("the copy changed while it was taken over"))?;
+                .ok_or_else(|| {
+                    SqliteLibraryBackendError::conflict("the copy changed while it was taken over")
+                })?;
             let removed = self.execute_mutation(
                 library,
                 &LibraryMutation::RemoveAvailability {
@@ -1207,12 +1237,16 @@ impl SqliteLibraryBackend {
                 if raw.target_fingerprint(&artifact_root).as_deref()
                     != Some(plan.expected_target_fingerprint())
                 {
-                    return Err(refused("the copy changed before it could be saved"));
+                    return Err(SqliteLibraryBackendError::conflict(
+                        "the copy changed before it could be saved",
+                    ));
                 }
                 if let Err(why) =
                     crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
                 {
-                    return Err(refused(&format!("the copy can't be read: {why}")));
+                    return Err(SqliteLibraryBackendError::conflict(format!(
+                        "the copy can't be read: {why}"
+                    )));
                 }
                 let files = raw.into_copy_files(&resource);
                 let copy_digest = files.copy_digest.clone();
@@ -1233,7 +1267,9 @@ impl SqliteLibraryBackend {
                 if let Err(why) =
                     crate::edit_review::check_copy_readable(&raw.files, raw.single_file, &resource)
                 {
-                    return Err(refused(&format!("the copy can't be read: {why}")));
+                    return Err(SqliteLibraryBackendError::conflict(format!(
+                        "the copy can't be read: {why}"
+                    )));
                 }
                 let snapshot = raw.fingerprint_snapshot();
                 let files = raw.into_copy_files(&resource);
@@ -1253,7 +1289,9 @@ impl SqliteLibraryBackend {
                 if snapshot.target_fingerprint(&artifact_root).as_deref()
                     != Some(plan.expected_target_fingerprint())
                 {
-                    return Err(refused("the copy changed before it could be saved"));
+                    return Err(SqliteLibraryBackendError::conflict(
+                        "the copy changed before it could be saved",
+                    ));
                 }
                 plan
             }
@@ -1483,7 +1521,9 @@ impl SqliteLibraryBackend {
     ) -> Result<RevisionId, SqliteLibraryBackendError> {
         self.with_index_store(|store| store.resource_head(resource_id))?
             .map(|head| head.revision_id)
-            .ok_or_else(|| refused("the Resource has no current version"))
+            .ok_or_else(|| {
+                SqliteLibraryBackendError::conflict("the Resource has no current version")
+            })
     }
 
     pub(super) fn current_resource(
@@ -1491,7 +1531,9 @@ impl SqliteLibraryBackend {
         resource_id: &ResourceId,
     ) -> Result<Resource, SqliteLibraryBackendError> {
         self.with_index_store(|store| store.resource_metadata(resource_id.as_str()))?
-            .ok_or_else(|| refused("the Resource is no longer in the Library"))
+            .ok_or_else(|| {
+                SqliteLibraryBackendError::conflict("the Resource is no longer in the Library")
+            })
     }
 }
 
@@ -1506,10 +1548,6 @@ struct TakenInstructionReplacement {
     copies: Vec<ResourceId>,
     adopted: bool,
     kept_by_self: bool,
-}
-
-fn refused(reason: &str) -> SqliteLibraryBackendError {
-    SqliteLibraryBackendError::Index(LibraryError::Conflict(reason.to_owned()))
 }
 
 struct SyncableCopy {
@@ -1656,7 +1694,7 @@ fn target_fingerprint_for_manifests<'a>(
 fn read_raw_copy(path: &Path) -> Result<RawCopyFiles, SqliteLibraryBackendError> {
     let single_file = path.is_file();
     let files = harnesses::folder_import::read_copy(path)
-        .map_err(|_| refused("the copy could not be read"))?;
+        .map_err(|_| SqliteLibraryBackendError::conflict("the copy could not be read"))?;
     Ok(RawCopyFiles { single_file, files })
 }
 

@@ -301,9 +301,8 @@ pub(super) fn resolved_resource(
     kind: domain::resource::ResourceKind,
     row: ResolvedResourceRow,
 ) -> Result<ResolvedResource, SqliteLibraryBackendError> {
-    let invalid = |error: domain::errors::ValidationError| {
-        SqliteLibraryBackendError::Index(LibraryError::Validation(Box::new(error)))
-    };
+    let invalid =
+        |error: domain::errors::ValidationError| SqliteLibraryBackendError::validation(error);
     Ok(ResolvedResource {
         resource_id: ResourceId::try_new(row.resource_id).map_err(invalid)?,
         kind,

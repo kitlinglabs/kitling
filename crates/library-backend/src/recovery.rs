@@ -9,7 +9,6 @@ use engine::{
     recovery::{RecoveryJournalPlan, RecoveryRecommendation},
 };
 use harnesses::{adapter::supports_resource_kind, filesystem::JournalRecoveryPlan};
-use storage::LibraryError;
 
 use super::SqliteLibraryBackendError;
 
@@ -74,9 +73,7 @@ pub(super) const fn recommend(observed: Observed) -> RecoveryRecommendation {
 }
 
 pub(crate) fn invalid_recovery_details(message: &str) -> SqliteLibraryBackendError {
-    SqliteLibraryBackendError::Index(LibraryError::Invalid(format!(
-        "recovery operation details are invalid: {message}"
-    )))
+    SqliteLibraryBackendError::invalid(format!("recovery operation details are invalid: {message}"))
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]

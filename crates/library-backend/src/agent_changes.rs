@@ -74,9 +74,9 @@ fn hold_back(
     )
     .or_else(|_| strip_capabilities(after, YamlShape::Frontmatter, &keys))
     .map_err(|_| {
-        SqliteLibraryBackendError::Index(LibraryError::Invalid(
-            "the permissions this change adds could not be held back for approval".into(),
-        ))
+        SqliteLibraryBackendError::invalid(
+            "the permissions this change adds could not be held back for approval",
+        )
     })?;
     Ok(Some(ProposedPermissions {
         requested: std::mem::replace(after, held),

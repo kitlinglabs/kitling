@@ -12,7 +12,6 @@ use domain::installation::HarnessTarget;
 use domain::resource::Scope;
 use engine::mutations::MutationOutcome;
 use engine::ports::HarnessTargetGateway as _;
-use storage::LibraryError;
 use storage::authoring::LibraryWriteSession;
 
 impl SqliteLibraryBackend {
@@ -28,9 +27,9 @@ impl SqliteLibraryBackend {
             .find(|project| project.id == project_id)
             .map(|project| project.path.clone())
         else {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+            return Err(SqliteLibraryBackendError::invalid(
                 "the Project was not found".to_owned(),
-            )));
+            ));
         };
         self.apply_inventory(&mut snapshot);
         let targets = snapshot
@@ -87,8 +86,8 @@ impl SqliteLibraryBackend {
                 // Anything else leaves Kitling's copy in place: the Project and its receipts
                 // stay, so the copy is still tracked and a later removal can finish.
                 Err(error) => {
-                    return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
-                        format!("a copy in the Project could not be removed: {error}"),
+                    return Err(SqliteLibraryBackendError::conflict(format!(
+                        "a copy in the Project could not be removed: {error}"
                     )));
                 }
             }

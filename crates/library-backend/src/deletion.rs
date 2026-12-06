@@ -589,9 +589,7 @@ impl SqliteLibraryBackend {
         resource_id: &ResourceId,
         precondition: &domain::lineage::Precondition,
     ) -> Result<ResourceDeletionMetadata, SqliteLibraryBackendError> {
-        plan_validation.map_err(|error| {
-            SqliteLibraryBackendError::Index(LibraryError::Validation(Box::new(error)))
-        })?;
+        plan_validation.map_err(SqliteLibraryBackendError::validation)?;
         let metadata = self.load_resource_deletion_metadata_locked(resource_id)?;
         self.check_resource_precondition_locked(&metadata.0, precondition)?;
         Ok(metadata)
@@ -662,14 +660,14 @@ impl SqliteLibraryBackend {
             .chain(self.linked_alias_artifacts(&resource, &targets, &installations))
             .find(|artifact| artifact.artifact_id == plan.artifact.artifact_id)
             .ok_or_else(|| {
-                SqliteLibraryBackendError::Index(LibraryError::Conflict(
+                SqliteLibraryBackendError::conflict(
                     "availability changed after removal was prepared".to_owned(),
-                ))
+                )
             })?;
         if current_artifact != plan.artifact {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
+            return Err(SqliteLibraryBackendError::conflict(
                 "availability changed after removal was prepared".to_owned(),
-            )));
+            ));
         }
 
         let selected_receipts = installations
@@ -691,9 +689,9 @@ impl SqliteLibraryBackend {
         if selected_receipts.len() != plan.artifact.installation_ids.len()
             || selected_sources.len() != plan.artifact.source_ids.len()
         {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
+            return Err(SqliteLibraryBackendError::conflict(
                 "availability contributors changed after removal was prepared".to_owned(),
-            )));
+            ));
         }
 
         let (recoverable, library) = self.recoverable_content(&resource);
@@ -764,9 +762,9 @@ impl SqliteLibraryBackend {
             && receipt_removals.is_empty()
             && source_alias_removals.is_empty()
         {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+            return Err(SqliteLibraryBackendError::invalid(
                 "availability removal target is unavailable".to_owned(),
-            )));
+            ));
         }
 
         self.checkpoint_external_effect(operation)?;
@@ -987,9 +985,9 @@ impl SqliteLibraryBackend {
             actual_roots.insert(view.artifact_root.to_string_lossy().into_owned());
         }
         if actual_roots.len() != plan.artifacts.len() {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
+            return Err(SqliteLibraryBackendError::conflict(
                 "native artifacts changed after deletion was prepared".to_owned(),
-            )));
+            ));
         }
 
         let mut removed_roots = HashSet::with_capacity(actual_roots.len());
@@ -1015,25 +1013,25 @@ impl SqliteLibraryBackend {
                 .iter()
                 .find(|artifact| artifact.artifact_id == artifact_id)
                 .ok_or_else(|| {
-                    SqliteLibraryBackendError::Index(LibraryError::Conflict(
+                    SqliteLibraryBackendError::conflict(
                         "native artifact changed after deletion was prepared".to_owned(),
-                    ))
+                    )
                 })?;
             let receipt_fingerprint = physical_receipt_fingerprint(&receipts[0])
                 .unwrap_or_else(|| receipts[0].digest.clone());
             if planned.display_path != *artifact_root {
-                return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
+                return Err(SqliteLibraryBackendError::conflict(
                     "native artifact fingerprint changed after deletion was prepared".to_owned(),
-                )));
+                ));
             }
             if receipts
                 .iter()
                 .filter_map(physical_receipt_fingerprint)
                 .any(|fingerprint| fingerprint != receipt_fingerprint)
             {
-                return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                return Err(SqliteLibraryBackendError::invalid(
                     "multiple installation receipts disagree about one native artifact".to_owned(),
-                )));
+                ));
             }
             let artifact_path = Path::new(artifact_root);
             let artifact_exists = match fs::symlink_metadata(artifact_path) {
@@ -1054,18 +1052,18 @@ impl SqliteLibraryBackend {
                     planned.state,
                     engine::insights::deletion::DeletionArtifactState::Missing
                 ) {
-                    return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                    return Err(SqliteLibraryBackendError::invalid(
                         "native artifact appeared after deletion was prepared".to_owned(),
-                    )));
+                    ));
                 }
                 let confirmed_change = planned.state == DeletionArtifactState::ConfirmedChanged;
                 if !confirmed_change
                     && planned.expected_fingerprint.as_deref() != Some(receipt_fingerprint.as_str())
                 {
-                    return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
+                    return Err(SqliteLibraryBackendError::conflict(
                         "native artifact fingerprint changed after deletion was prepared"
                             .to_owned(),
-                    )));
+                    ));
                 }
                 let mut aliases = Vec::new();
                 for receipt in receipts
@@ -1076,9 +1074,9 @@ impl SqliteLibraryBackend {
                         .iter()
                         .find(|target| target.id == receipt.target_id)
                         .ok_or_else(|| {
-                            SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                            SqliteLibraryBackendError::invalid(
                                 "linked alias target is no longer available".to_owned(),
-                            ))
+                            )
                         })?;
                     aliases.push((alias_target.clone(), (*receipt).clone()));
                 }
@@ -1086,17 +1084,17 @@ impl SqliteLibraryBackend {
                     .iter()
                     .find(|receipt| receipt.linked_alias.is_none())
                     .ok_or_else(|| {
-                        SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                        SqliteLibraryBackendError::invalid(
                             "linked installation has no regular owner".to_owned(),
-                        ))
+                        )
                     })?;
                 let owner_target = targets
                     .iter()
                     .find(|target| target.id == owner.target_id)
                     .ok_or_else(|| {
-                        SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                        SqliteLibraryBackendError::invalid(
                             "linked owner target is no longer available".to_owned(),
-                        ))
+                        )
                     })?;
                 if confirmed_change {
                     // The first verification: the copy still holds the changed bytes the person
@@ -1108,9 +1106,9 @@ impl SqliteLibraryBackend {
                         .clone()
                         .filter(|expected| current.as_ref() == Some(expected))
                     else {
-                        return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
+                        return Err(SqliteLibraryBackendError::conflict(
                             "native artifact changed after deletion was prepared".to_owned(),
-                        )));
+                        ));
                     };
                     changed_copy_links.extend(aliases);
                     trash_moves.push((owner_target.clone(), (*owner).clone(), expected));
@@ -1131,9 +1129,9 @@ impl SqliteLibraryBackend {
                 .iter()
                 .find(|artifact| artifact.artifact_id == artifact_id)
                 .ok_or_else(|| {
-                    SqliteLibraryBackendError::Index(LibraryError::Conflict(
+                    SqliteLibraryBackendError::conflict(
                         "native source changed after deletion was prepared".to_owned(),
-                    ))
+                    )
                 })?;
             // A confirmed changed copy must still be the change the plan recorded: the view's
             // fingerprint is the copy's bytes now.
@@ -1148,9 +1146,9 @@ impl SqliteLibraryBackend {
                 || planned.expected_fingerprint != view.expected_fingerprint
                 || !states_agree
             {
-                return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
+                return Err(SqliteLibraryBackendError::conflict(
                     "native source changed after deletion was prepared".to_owned(),
-                )));
+                ));
             }
             source_alias_removals.extend(reviewed_source_alias_removal(
                 planned,
@@ -1169,14 +1167,14 @@ impl SqliteLibraryBackend {
                     if view.link_only_target.is_some() => {}
                 engine::insights::deletion::DeletionArtifactState::Clean => {
                     let target = view.target.as_ref().ok_or_else(|| {
-                        SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                        SqliteLibraryBackendError::invalid(
                             "native source target is unavailable".to_owned(),
-                        ))
+                        )
                     })?;
                     let installation = view.installation.as_ref().ok_or_else(|| {
-                        SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                        SqliteLibraryBackendError::invalid(
                             "native source fingerprint is unavailable".to_owned(),
-                        ))
+                        )
                     })?;
                     source_removals.push((target.clone(), installation.clone()));
                 }
@@ -1188,27 +1186,27 @@ impl SqliteLibraryBackend {
                         view.installation.as_ref(),
                         view.expected_fingerprint.as_ref(),
                     ) else {
-                        return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                        return Err(SqliteLibraryBackendError::invalid(
                             "changed native source is unavailable".to_owned(),
-                        )));
+                        ));
                     };
                     trash_moves.push((target.clone(), installation.clone(), expected.clone()));
                 }
                 engine::insights::deletion::DeletionArtifactState::Modified
                 | engine::insights::deletion::DeletionArtifactState::ConfirmedChanged
                 | engine::insights::deletion::DeletionArtifactState::Blocked => {
-                    return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                    return Err(SqliteLibraryBackendError::invalid(
                         "native source is not safe to remove".to_owned(),
-                    )));
+                    ));
                 }
             }
             removed_roots.insert(artifact_root);
         }
 
         if !trash_moves.is_empty() && !self.trash.is_available() {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+            return Err(SqliteLibraryBackendError::invalid(
                 "there is no Trash to move the changed copies to on this system".to_owned(),
-            )));
+            ));
         }
         Ok(PreparedDeletion {
             bundle_digest: resource.bundle_digest.as_str().to_owned(),

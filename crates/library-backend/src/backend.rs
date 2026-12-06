@@ -240,9 +240,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             .into_iter()
             .map(ResourceId::try_new)
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| {
-                SqliteLibraryBackendError::Index(LibraryError::Validation(Box::new(error)))
-            })?;
+            .map_err(SqliteLibraryBackendError::validation)?;
         Ok(OperationResult::Completed(ids))
     }
 
@@ -1333,9 +1331,9 @@ impl LibraryBackend for SqliteLibraryBackend {
         let record = self
             .with_index_store(|store| store.operation(operation_id))?
             .ok_or_else(|| {
-                SqliteLibraryBackendError::Index(LibraryError::Invalid(format!(
+                SqliteLibraryBackendError::invalid(format!(
                     "recovery operation {operation_id} was not found"
-                )))
+                ))
             })?;
         let inspection = self.inspect_operation(&record)?;
         if operation.is_cancelled() {

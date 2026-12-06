@@ -470,10 +470,10 @@ impl SqliteLibraryBackend {
             let head = self
                 .with_projection_index_store(|store| store.resource_head(&member.resource_id))?
                 .ok_or_else(|| {
-                    SqliteLibraryBackendError::Index(LibraryError::Conflict(format!(
+                    SqliteLibraryBackendError::conflict(format!(
                         "resource {} has no head",
                         member.resource_id
-                    )))
+                    ))
                 })?;
             let baseline = upstream_baseline_manifest(
                 &self.data_root,

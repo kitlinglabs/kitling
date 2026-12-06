@@ -14,7 +14,6 @@ use harnesses::{
 };
 use std::fs;
 use std::path::{Path, PathBuf};
-use storage::LibraryError;
 
 pub(crate) fn rendered_copy_digest(
     resource: &domain::resource::Resource,
@@ -529,28 +528,28 @@ pub(super) fn reviewed_source_alias_removal(
     phase: &str,
 ) -> Result<Option<(PathBuf, PathBuf, PathBuf)>, SqliteLibraryBackendError> {
     if !reviewed_source_path(planned, source) {
-        return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
-            format!("native source path changed after {phase} was prepared"),
+        return Err(SqliteLibraryBackendError::conflict(format!(
+            "native source path changed after {phase} was prepared"
         )));
     }
     let current_alias = tracked_source_alias(source);
     if reviewed_source_alias_state(planned, source) != Some(current_alias.is_some()) {
-        return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
-            format!("native source alias shape changed after {phase} was prepared"),
+        return Err(SqliteLibraryBackendError::conflict(format!(
+            "native source alias shape changed after {phase} was prepared"
         )));
     }
     let Some(alias) = current_alias else {
         return Ok(None);
     };
     let root = source_alias_root(alias, allowed_roots).ok_or_else(|| {
-        SqliteLibraryBackendError::Index(LibraryError::Invalid(
+        SqliteLibraryBackendError::invalid(
             "native source alias is outside its allowed root".to_owned(),
-        ))
+        )
     })?;
     validate_symlink_alias(&root, alias, artifact_root).map_err(|error| {
-        SqliteLibraryBackendError::Index(LibraryError::Conflict(format!(
+        SqliteLibraryBackendError::conflict(format!(
             "native source alias changed after {phase} was prepared: {error}"
-        )))
+        ))
     })?;
     Ok(Some((
         root,
