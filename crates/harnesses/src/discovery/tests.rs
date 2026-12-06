@@ -1,6 +1,7 @@
 use super::bundle::{read_bounded, read_bundle_with_limits};
 use super::candidate_metadata::{body_description, read_candidate, suggested_skill_description};
 use super::*;
+use crate::test_fixtures::TestResult;
 use domain::discovery::{
     DiscoveryDiagnostic, DiscoveryDiagnosticKind, DiscoveryStatus, MetadataRepair,
 };
@@ -9,8 +10,7 @@ use std::fs;
 use tempfile::tempdir;
 
 #[test]
-fn discovery_excludes_transaction_sidecars_but_keeps_other_hidden_skills()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn discovery_excludes_transaction_sidecars_but_keeps_other_hidden_skills() -> TestResult {
     let home = tempdir()?;
     let root = home.path().join(".cursor/skills");
     let id = "3252acbc-93d0-4a73-9b03-2dd6de363d05";
@@ -59,8 +59,7 @@ fn discovery_excludes_transaction_sidecars_but_keeps_other_hidden_skills()
 }
 
 #[test]
-fn single_harness_discovery_filters_candidates_to_its_harness()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn single_harness_discovery_filters_candidates_to_its_harness() -> TestResult {
     let home = tempdir()?;
     let cursor_skill = home.path().join(".cursor/skills/review");
     let codex_skill = home.path().join(".codex/skills/ship");
@@ -92,8 +91,7 @@ fn single_harness_discovery_filters_candidates_to_its_harness()
 }
 
 #[test]
-fn harness_managed_skill_folders_are_never_discovered()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn harness_managed_skill_folders_are_never_discovered() -> TestResult {
     let home = tempdir()?;
     let codex_skills = home.path().join(".codex/skills");
     let claude_skills = home.path().join(".claude/skills");
@@ -111,7 +109,7 @@ fn harness_managed_skill_folders_are_never_discovered()
     }
     fs::write(claude_skills.join("synced/org_user/manifest.json"), "{}")?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let names = |harness| -> std::result::Result<Vec<String>, Box<dyn std::error::Error>> {
+    let names = |harness| -> TestResult<Vec<String>> {
         let mut names = discover_native_resources_for_harness(&environment, &[], harness)?
             .candidates
             .into_iter()
@@ -128,8 +126,7 @@ fn harness_managed_skill_folders_are_never_discovered()
 }
 
 #[test]
-fn incremental_content_edit_reuses_other_bundles_and_matches_forced_discovery()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn incremental_content_edit_reuses_other_bundles_and_matches_forced_discovery() -> TestResult {
     let home = tempdir()?;
     let environment = HarnessEnvironment::for_home(home.path());
     let root = home.path().join(".cursor/skills");
@@ -211,8 +208,7 @@ fn assert_private_diagnostics(diagnostics: &[DiscoveryDiagnostic], root: &Path, 
 }
 
 #[test]
-fn oversized_bundle_files_are_skipped_before_content_reads()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn oversized_bundle_files_are_skipped_before_content_reads() -> TestResult {
     let bundle = tempdir()?;
     let secret = "oversized-file-secret";
     fs::write(bundle.path().join("oversized.md"), secret.as_bytes())?;
@@ -233,8 +229,7 @@ fn oversized_bundle_files_are_skipped_before_content_reads()
 }
 
 #[test]
-fn file_count_overflow_stops_traversal_before_content_reads()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn file_count_overflow_stops_traversal_before_content_reads() -> TestResult {
     let bundle = tempdir()?;
     let secret = "file-count-secret";
     for index in 0..3 {
@@ -258,8 +253,7 @@ fn file_count_overflow_stops_traversal_before_content_reads()
 }
 
 #[test]
-fn total_byte_overflow_is_rejected_from_metadata_before_content_reads()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn total_byte_overflow_is_rejected_from_metadata_before_content_reads() -> TestResult {
     let bundle = tempdir()?;
     let secret = "total-byte-secret";
     fs::write(bundle.path().join("first.md"), format!("{secret}-one"))?;
@@ -279,8 +273,7 @@ fn total_byte_overflow_is_rejected_from_metadata_before_content_reads()
 }
 
 #[test]
-fn missing_entrypoint_blocks_automatic_adoption()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn missing_entrypoint_blocks_automatic_adoption() -> TestResult {
     let bundle = tempdir()?;
     fs::write(bundle.path().join("supporting.md"), b"supporting content")?;
     let entrypoint = bundle.path().join("SKILL.md");
@@ -317,8 +310,7 @@ fn missing_entrypoint_blocks_automatic_adoption()
 
 #[cfg(unix)]
 #[test]
-fn bounded_reads_reject_fifos_and_nested_symlinks_without_blocking()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn bounded_reads_reject_fifos_and_nested_symlinks_without_blocking() -> TestResult {
     let bundle = tempdir()?;
     let fifo = bundle.path().join("pipe.md");
     assert!(
@@ -338,8 +330,7 @@ fn bounded_reads_reject_fifos_and_nested_symlinks_without_blocking()
 }
 
 #[test]
-fn bounded_reads_include_only_one_probe_byte_beyond_the_limit()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn bounded_reads_include_only_one_probe_byte_beyond_the_limit() -> TestResult {
     let bundle = tempdir()?;
     let file = bundle.path().join("bounded.md");
     fs::write(&file, b"0123456789")?;
@@ -354,8 +345,7 @@ fn bounded_reads_include_only_one_probe_byte_beyond_the_limit()
 
 #[cfg(unix)]
 #[test]
-fn special_discovery_roots_are_skipped_without_content_reads()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn special_discovery_roots_are_skipped_without_content_reads() -> TestResult {
     let special = Path::new("/dev/null");
     if !special.exists() {
         return Ok(());
@@ -377,8 +367,7 @@ fn special_discovery_roots_are_skipped_without_content_reads()
 }
 
 #[test]
-fn discovers_nested_skills_without_following_symlinks()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn discovers_nested_skills_without_following_symlinks() -> TestResult {
     let home = tempdir()?;
     let skill = home.path().join(".cursor/skills/review");
     fs::create_dir_all(skill.join("references"))?;
@@ -401,8 +390,7 @@ fn discovers_nested_skills_without_following_symlinks()
 }
 
 #[test]
-fn treats_skill_entrypoint_directory_as_one_bundle()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn treats_skill_entrypoint_directory_as_one_bundle() -> TestResult {
     let home = tempdir()?;
     let skill = home.path().join(".cursor/skills/review");
     fs::create_dir_all(skill.join("references/nested"))?;
@@ -429,8 +417,7 @@ fn treats_skill_entrypoint_directory_as_one_bundle()
 /// lets the model run a command unless `disable-model-invocation: true` says otherwise. Codex
 /// declares no such field, and its custom prompts stay user-only.
 #[test]
-fn a_command_without_a_model_invocation_field_reads_as_its_harness_does()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn a_command_without_a_model_invocation_field_reads_as_its_harness_does() -> TestResult {
     let home = tempdir()?;
     let commands = home.path().join(".claude/commands");
     fs::create_dir_all(&commands)?;
@@ -468,8 +455,7 @@ fn a_command_without_a_model_invocation_field_reads_as_its_harness_does()
 }
 
 #[test]
-fn parses_native_invocation_metadata_without_rewriting_source()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn parses_native_invocation_metadata_without_rewriting_source() -> TestResult {
     let home = tempdir()?;
     let skill = home.path().join(".claude/skills/review");
     fs::create_dir_all(&skill)?;
@@ -488,8 +474,7 @@ fn parses_native_invocation_metadata_without_rewriting_source()
 }
 
 #[test]
-fn parses_codex_invocation_policy_from_supplemental_metadata()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn parses_codex_invocation_policy_from_supplemental_metadata() -> TestResult {
     let home = tempdir()?;
     let disabled = home.path().join(".agents/skills/disabled");
     let enabled = home.path().join(".agents/skills/enabled");
@@ -531,8 +516,7 @@ fn parses_codex_invocation_policy_from_supplemental_metadata()
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn discovers_deepseek_direct_skill_and_instruction_surfaces()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn discovers_deepseek_direct_skill_and_instruction_surfaces() -> TestResult {
     let home = tempdir()?;
     let deepseek_skills = home.path().join(".dsh/skills");
     let review = deepseek_skills.join("review");
@@ -641,8 +625,7 @@ fn discovers_deepseek_direct_skill_and_instruction_surfaces()
 }
 
 #[test]
-fn shared_agents_are_discovered_by_cursor_but_not_gated_harnesses()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn shared_agents_are_discovered_by_cursor_but_not_gated_harnesses() -> TestResult {
     let home = tempdir()?;
     let skill = home.path().join(".agents/skills/shared");
     fs::create_dir_all(&skill)?;
@@ -690,8 +673,7 @@ fn pi_candidate_names(
 }
 
 #[test]
-fn discovers_pi_user_skill_command_and_instruction_surfaces()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn discovers_pi_user_skill_command_and_instruction_surfaces() -> TestResult {
     let home = tempdir()?;
     let pi = home.path().join(".pi/agent");
     let skill = |path: &Path, name: &str| -> std::io::Result<()> {
@@ -753,24 +735,22 @@ fn discovers_pi_user_skill_command_and_instruction_surfaces()
 }
 
 #[test]
-fn pi_instruction_is_the_first_context_file_pi_loads()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn pi_instruction_is_the_first_context_file_pi_loads() -> TestResult {
     let home = tempdir()?;
     let pi = home.path().join(".pi/agent");
     fs::create_dir_all(&pi)?;
     fs::write(pi.join("CLAUDE.md"), "# Pi via CLAUDE.md\n")?;
-    let instruction_paths =
-        |home: &Path| -> std::result::Result<Vec<String>, Box<dyn std::error::Error>> {
-            let scan = discover_native_resources(&HarnessEnvironment::for_home(home), &[])?;
-            Ok(scan
-                .candidates
-                .iter()
-                .filter(|candidate| candidate.item.kind == ResourceKind::Instruction)
-                .flat_map(|candidate| candidate.item.locations.iter())
-                .filter(|location| location.harness == HarnessId::Pi)
-                .map(|location| location.logical_path.clone())
-                .collect())
-        };
+    let instruction_paths = |home: &Path| -> TestResult<Vec<String>> {
+        let scan = discover_native_resources(&HarnessEnvironment::for_home(home), &[])?;
+        Ok(scan
+            .candidates
+            .iter()
+            .filter(|candidate| candidate.item.kind == ResourceKind::Instruction)
+            .flat_map(|candidate| candidate.item.locations.iter())
+            .filter(|location| location.harness == HarnessId::Pi)
+            .map(|location| location.logical_path.clone())
+            .collect())
+    };
 
     assert_eq!(
         instruction_paths(home.path())?,
@@ -785,8 +765,7 @@ fn pi_instruction_is_the_first_context_file_pi_loads()
 }
 
 #[test]
-fn discovers_pi_project_skill_and_prompt_surfaces()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn discovers_pi_project_skill_and_prompt_surfaces() -> TestResult {
     let home = tempdir()?;
     fs::create_dir_all(home.path().join(".pi/agent"))?;
     let project = tempdir()?;
@@ -837,8 +816,7 @@ fn discovers_pi_project_skill_and_prompt_surfaces()
 }
 
 #[test]
-fn cursor_discovers_documented_user_compatibility_roots()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn cursor_discovers_documented_user_compatibility_roots() -> TestResult {
     let home = tempdir()?;
     let roots = [
         (".agents", "agents-skill"),
@@ -872,8 +850,7 @@ fn cursor_discovers_documented_user_compatibility_roots()
 }
 
 #[test]
-fn deepseek_does_not_scan_project_shared_agents_without_dsh()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn deepseek_does_not_scan_project_shared_agents_without_dsh() -> TestResult {
     let home = tempdir()?;
     let project = tempdir()?;
     let skill = project.path().join(".agents/skills/shared");
@@ -904,8 +881,7 @@ fn deepseek_does_not_scan_project_shared_agents_without_dsh()
 }
 
 #[test]
-fn overridden_codex_watch_roots_follow_adapter_layouts()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn overridden_codex_watch_roots_follow_adapter_layouts() -> TestResult {
     let home = tempdir()?;
     let custom = home.path().join("custom-config");
     fs::create_dir(&custom)?;
@@ -948,8 +924,7 @@ fn dirty_paths_touch_their_ancestors_descendants_and_themselves() {
 }
 
 #[test]
-fn project_watch_roots_exclude_the_repo_root_and_unbounded_sources()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn project_watch_roots_exclude_the_repo_root_and_unbounded_sources() -> TestResult {
     let project = tempdir()?;
     let project_path = project.path().to_path_buf();
     fs::create_dir(project_path.join(".dsh"))?;
@@ -973,8 +948,7 @@ fn project_watch_roots_exclude_the_repo_root_and_unbounded_sources()
 }
 
 #[test]
-fn active_primary_roots_discover_shared_deepseek_skill_with_real_logical_path()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn active_primary_roots_discover_shared_deepseek_skill_with_real_logical_path() -> TestResult {
     let home = tempdir()?;
     let shared = home.path().join(".agents/skills/shared");
     fs::create_dir_all(home.path().join(".dsh"))?;
@@ -1004,8 +978,7 @@ fn active_primary_roots_discover_shared_deepseek_skill_with_real_logical_path()
 }
 
 #[test]
-fn deepseek_honors_custom_shared_agents_root_after_primary_activation()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn deepseek_honors_custom_shared_agents_root_after_primary_activation() -> TestResult {
     let home = tempdir()?;
     let shared_home = home.path().join("custom-agents");
     let skill = shared_home.join("skills/custom-shared");
@@ -1036,8 +1009,7 @@ fn deepseek_honors_custom_shared_agents_root_after_primary_activation()
 
 #[cfg(unix)]
 #[test]
-fn individual_symlinked_skill_is_a_valid_harness_location()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn individual_symlinked_skill_is_a_valid_harness_location() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let home = tempdir()?;
@@ -1086,8 +1058,7 @@ fn individual_symlinked_skill_is_a_valid_harness_location()
 
 #[cfg(unix)]
 #[test]
-fn broken_resource_symlink_is_skipped_without_failing_discovery()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn broken_resource_symlink_is_skipped_without_failing_discovery() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let home = tempdir()?;
@@ -1110,8 +1081,7 @@ fn broken_resource_symlink_is_skipped_without_failing_discovery()
 
 #[cfg(unix)]
 #[test]
-fn symlinks_inside_a_symlinked_skill_remain_blocked()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn symlinks_inside_a_symlinked_skill_remain_blocked() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let home = tempdir()?;
@@ -1144,8 +1114,7 @@ fn symlinks_inside_a_symlinked_skill_remain_blocked()
 }
 
 #[test]
-fn codex_agent_document_metadata_is_importable()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn codex_agent_document_metadata_is_importable() -> TestResult {
     let home = tempdir()?;
     let agents = home.path().join(".codex/agents");
     fs::create_dir_all(&agents)?;
@@ -1164,8 +1133,7 @@ fn codex_agent_document_metadata_is_importable()
 }
 
 #[test]
-fn uppercase_skill_entrypoint_preserves_actual_manifest_path()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn uppercase_skill_entrypoint_preserves_actual_manifest_path() -> TestResult {
     let home = tempdir()?;
     let skill = home.path().join(".cursor/skills/uppercase");
     fs::create_dir_all(&skill)?;
@@ -1184,8 +1152,7 @@ fn uppercase_skill_entrypoint_preserves_actual_manifest_path()
 }
 
 #[test]
-fn missing_skill_description_is_auto_repairable_without_changing_source()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn missing_skill_description_is_auto_repairable_without_changing_source() -> TestResult {
     let home = tempdir()?;
     let skill = home.path().join(".agents/skills/internal-maintenance");
     fs::create_dir_all(home.path().join(".codex"))?;
@@ -1228,8 +1195,7 @@ fn suggested_skill_description_names_the_owning_harness() {
 }
 
 #[test]
-fn full_discovery_covers_all_user_roots_and_registered_project_roots()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn full_discovery_covers_all_user_roots_and_registered_project_roots() -> TestResult {
     let home = tempdir()?;
     let shared = home.path().join(".agents/skills/shared");
     let codex = home.path().join(".codex/skills/private");
@@ -1289,8 +1255,7 @@ fn full_discovery_covers_all_user_roots_and_registered_project_roots()
 }
 
 #[test]
-fn identical_bundles_across_harnesses_are_one_library_candidate()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn identical_bundles_across_harnesses_are_one_library_candidate() -> TestResult {
     let home = tempdir()?;
     let content = "---\nname: shared\ndescription: Shared skill\n---\n\n# Shared\n";
     for root in [
@@ -1321,8 +1286,7 @@ fn identical_bundles_across_harnesses_are_one_library_candidate()
 }
 
 #[test]
-fn invalid_codex_agents_are_reported_for_review()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn invalid_codex_agents_are_reported_for_review() -> TestResult {
     let home = tempdir()?;
     let agents = home.path().join(".codex/agents");
     fs::create_dir_all(&agents)?;
@@ -1335,8 +1299,7 @@ fn invalid_codex_agents_are_reported_for_review()
 }
 
 #[test]
-fn flat_files_are_independent_single_file_bundles_and_deleted_entries_disappear()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn flat_files_are_independent_single_file_bundles_and_deleted_entries_disappear() -> TestResult {
     let home = tempdir()?;
     let agents = home.path().join(".claude/agents");
     let commands = home.path().join(".claude/commands");
@@ -1403,8 +1366,7 @@ fn flat_files_are_independent_single_file_bundles_and_deleted_entries_disappear(
 }
 
 #[test]
-fn nameless_opencode_agents_use_the_file_stem_as_the_resource_name()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn nameless_opencode_agents_use_the_file_stem_as_the_resource_name() -> TestResult {
     let home = tempdir()?;
     let agents = home.path().join(".config/opencode/agents");
     fs::create_dir_all(&agents)?;
@@ -1479,8 +1441,7 @@ fn skill_frontmatter_names_and_descriptions_parse() {
 
 #[cfg(unix)]
 #[test]
-fn executable_bundle_files_are_preserved_for_local_adoption()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn executable_bundle_files_are_preserved_for_local_adoption() -> TestResult {
     use std::os::unix::fs::PermissionsExt;
 
     let home = tempdir()?;
@@ -1511,8 +1472,7 @@ fn executable_bundle_files_are_preserved_for_local_adoption()
 
 #[cfg(unix)]
 #[test]
-fn shared_physical_bundle_is_reported_once_with_each_tool_location()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn shared_physical_bundle_is_reported_once_with_each_tool_location() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let home = tempdir()?;
@@ -1560,8 +1520,7 @@ fn shared_physical_bundle_is_reported_once_with_each_tool_location()
 /// cloned repository cannot make Kitling adopt files from elsewhere on the machine.
 #[cfg(unix)]
 #[test]
-fn a_project_harness_folder_linked_outside_the_project_is_not_discovered()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn a_project_harness_folder_linked_outside_the_project_is_not_discovered() -> TestResult {
     let home = tempdir()?;
     let root = tempdir()?;
     let project = root.path().join("project");
@@ -1594,8 +1553,7 @@ fn a_project_harness_folder_linked_outside_the_project_is_not_discovered()
 
 #[cfg(unix)]
 #[test]
-fn a_project_harness_folder_linked_inside_the_project_is_discovered()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn a_project_harness_folder_linked_inside_the_project_is_discovered() -> TestResult {
     let home = tempdir()?;
     let root = tempdir()?;
     let project = root.path().join("project");
@@ -1649,8 +1607,7 @@ fn a_project_harness_folder_linked_inside_the_project_is_discovered()
 }
 
 #[test]
-fn commands_without_a_description_use_their_first_line_of_prose()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn commands_without_a_description_use_their_first_line_of_prose() -> TestResult {
     let home = tempdir()?;
     let commands = home.path().join(".claude/commands");
     fs::create_dir_all(&commands)?;
@@ -1736,8 +1693,7 @@ fn instruction_logical_paths(scan: &DiscoveryScan) -> Vec<(PathBuf, bool)> {
 }
 
 #[test]
-fn only_each_harness_global_instruction_file_is_discovered()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn only_each_harness_global_instruction_file_is_discovered() -> TestResult {
     let home = tempdir()?;
     let globals = [
         ".claude/CLAUDE.md",
@@ -1784,8 +1740,7 @@ fn only_each_harness_global_instruction_file_is_discovered()
 }
 
 #[test]
-fn project_instruction_files_are_never_discovered_but_project_skills_are()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn project_instruction_files_are_never_discovered_but_project_skills_are() -> TestResult {
     let home = tempdir()?;
     let project = tempdir()?;
     write_instruction_files(
@@ -1850,8 +1805,7 @@ fn write_skill(folder: &Path, name: &str) -> std::io::Result<()> {
 
 #[cfg(unix)]
 #[test]
-fn an_unreadable_bundle_is_reported_alone_and_keeps_its_last_reading()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn an_unreadable_bundle_is_reported_alone_and_keeps_its_last_reading() -> TestResult {
     use std::os::unix::fs::PermissionsExt as _;
     let home = tempdir()?;
     let environment = HarnessEnvironment::for_home(home.path());
@@ -1901,8 +1855,7 @@ fn an_unreadable_bundle_is_reported_alone_and_keeps_its_last_reading()
 
 #[cfg(unix)]
 #[test]
-fn a_lasting_skipped_entry_does_not_turn_off_reuse()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn a_lasting_skipped_entry_does_not_turn_off_reuse() -> TestResult {
     let home = tempdir()?;
     let environment = HarnessEnvironment::for_home(home.path());
     let root = home.path().join(".cursor/skills");
@@ -1930,8 +1883,7 @@ fn a_lasting_skipped_entry_does_not_turn_off_reuse()
 }
 
 #[test]
-fn the_skill_walk_skips_version_control_and_packages_and_stops_at_its_depth_limit()
--> std::result::Result<(), Box<dyn std::error::Error>> {
+fn the_skill_walk_skips_version_control_and_packages_and_stops_at_its_depth_limit() -> TestResult {
     let home = tempdir()?;
     let root = home.path().join(".cursor/skills");
     write_skill(&root.join("group/nested"), "nested")?;

@@ -1,6 +1,7 @@
 use super::catalog::*;
 use super::plugin::*;
 use super::{CatalogError, MAX_CATALOG_BYTES};
+use crate::test_fixtures::TestResult;
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
 use domain::upstream::{
@@ -227,8 +228,7 @@ fn a_catalog_naming_itself_after_a_known_marketplace_is_flagged() {
 }
 
 #[test]
-fn a_plugin_location_is_a_catalog_folder_or_its_own_repository()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_plugin_location_is_a_catalog_folder_or_its_own_repository() -> TestResult {
     let catalog = ProposedSource::parse(
         "https://github.com/acme/plugins",
         Some("main"),
@@ -416,7 +416,7 @@ fn a_root_skill_is_a_plugin_of_one_skill() -> Result<(), CatalogError> {
 /// manifests, hooks, servers, settings, programs, agents, or commands; so a manifest change
 /// alone (a version bump) never changes the skill.
 #[test]
-fn a_root_skill_leaves_out_the_plugins_components() -> Result<(), Box<dyn std::error::Error>> {
+fn a_root_skill_leaves_out_the_plugins_components() -> TestResult {
     let snapshot = |version: &str| {
         UpstreamSnapshot::new(
             CommitId::parse(&"a".repeat(40))?,

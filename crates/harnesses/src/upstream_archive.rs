@@ -283,6 +283,7 @@ fn skipped(checks: &EntryChecks, path: &str) -> ArchiveRefusal {
 mod tests {
     use super::*;
     use crate::bundle_entries::MAX_BUNDLE_FILE_BYTES;
+    use crate::test_fixtures::TestResult;
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write as _;
 
@@ -303,7 +304,7 @@ mod tests {
         header
     }
 
-    fn tarball(items: &[Item<'_>]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    fn tarball(items: &[Item<'_>]) -> TestResult<Vec<u8>> {
         let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
         let mut global = header(EntryType::XGlobalHeader, 0, 0o644);
         let comment = b"52 comment=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n";
@@ -345,8 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_source_folder_with_modes_and_ignores_the_rest()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn reads_the_source_folder_with_modes_and_ignores_the_rest() -> TestResult {
         let bytes = tarball(&[
             Item::Dir("skills"),
             Item::Dir("skills/notes"),
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn a_symlink_under_the_source_refuses_the_archive() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_symlink_under_the_source_refuses_the_archive() -> TestResult {
         let bytes = tarball(&[
             Item::File("skill/SKILL.md", b"# Notes\n", 0o644),
             Item::Symlink("skill/secrets", "/Users/me/.ssh/id_ed25519"),
@@ -383,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn a_path_escape_refuses_the_archive() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_path_escape_refuses_the_archive() -> TestResult {
         for name in [
             format!("{ROOT}/skill/../../etc/passwd"),
             "/etc/passwd".to_owned(),
@@ -411,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_file_refuses_the_archive() -> Result<(), Box<dyn std::error::Error>> {
+    fn an_oversized_file_refuses_the_archive() -> TestResult {
         let big = vec![0_u8; usize::try_from(MAX_BUNDLE_FILE_BYTES)? + 1];
         let bytes = tarball(&[
             Item::File("skill/SKILL.md", b"# Notes\n", 0o644),
@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn reading_stops_at_the_byte_caps() -> Result<(), Box<dyn std::error::Error>> {
+    fn reading_stops_at_the_byte_caps() -> TestResult {
         let bytes = tarball(&[Item::File("skill/SKILL.md", &[b'x'; 4096], 0o644)])?;
         let compressed = ArchiveLimits {
             compressed_bytes: 16,
@@ -447,8 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn collisions_missing_folders_and_garbage_are_refused() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn collisions_missing_folders_and_garbage_are_refused() -> TestResult {
         let colliding = tarball(&[
             Item::File("skill/SKILL.md", b"a", 0o644),
             Item::File("skill/skill.md", b"b", 0o644),

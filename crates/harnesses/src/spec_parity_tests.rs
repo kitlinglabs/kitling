@@ -22,13 +22,14 @@ use domain::{
     library::Project,
     resource::{
         InstructionConfig, InvocationPolicy, InvocationSetting, RepresentationFormat, Resource,
-        ResourceFields, ResourceFile, ResourceKind, ResourceOrigin, Scope,
+        ResourceFields, ResourceKind, Scope,
     },
 };
-use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
+use engine::canonical_bundle::CanonicalBundleFile;
 
 use crate::catalog::render_shared_skill;
 use crate::spec::spec;
+use crate::test_fixtures::{bundle, resource_fields, user_target};
 use crate::{catalog::TargetArtifact, inventory::HarnessEnvironment};
 
 const GOLDEN: &str = concat!(
@@ -93,44 +94,13 @@ fn resource(
     let fields = ResourceFields {
         invocation_policy: policy,
         instruction,
-        id: crate::test_id("resource-1"),
         name: "Code Reviewer".to_owned(),
-        slug: crate::test_id("code-reviewer"),
         description: "Reviews: code # carefully".to_owned(),
-        kind,
-        version: "1".to_owned(),
-        author: "Kitling".to_owned(),
-        tags: Vec::new(),
-        created_at: "2026-01-01T00:00:00Z".to_owned(),
-        updated_at: "2026-01-01T00:00:00Z".to_owned(),
-        origin: ResourceOrigin::Created,
         format,
-        entrypoint_path: entrypoint_path.to_owned(),
-        entrypoint_content: content.to_owned(),
-        bundle_digest: crate::test_id("digest"),
-        files: vec![ResourceFile {
-            relative_path: entrypoint_path.to_owned(),
-            digest: "digest".to_owned(),
-            size: u64::try_from(content.len()).unwrap_or(u64::MAX),
-            media_type: "text/markdown".to_owned(),
-            executable: false,
-        }],
-        sources: Vec::new(),
+        ..resource_fields(kind, "code-reviewer", entrypoint_path, content)
     };
     Resource::try_from_fields(fields)
         .unwrap_or_else(|error| panic!("fixture resource must be valid: {error:?}"))
-}
-
-fn bundle(resource: &Resource, extra: &[CanonicalBundleFile]) -> CanonicalBundle {
-    let mut files = vec![CanonicalBundleFile {
-        relative_path: resource.entrypoint_path.clone(),
-        content: resource.entrypoint_content.as_bytes().to_vec(),
-        executable: false,
-        media_type: "text/markdown".to_owned(),
-    }];
-    files.extend_from_slice(extra);
-    CanonicalBundle::from_verified_files(files)
-        .unwrap_or_else(|error| panic!("fixture bundle must be valid: {error}"))
 }
 
 type Fixture = (
@@ -819,18 +789,14 @@ fn dump_rendering(output: &mut String) {
                     for scope in SCOPES {
                         let target = HarnessTarget {
                             id: crate::test_id(format!("{}:{scope:?}", adapter.wire_id())),
-                            harness,
                             scope,
-                            label: "Target".to_owned(),
-                            root_path: "/root".to_owned(),
                             install_roots: ResourceInstallRoots {
                                 skill: Some("/skills-root".to_owned()),
                                 agent: Some("/agents-root".to_owned()),
                                 command: None,
                                 instruction: Some("/instructions-root".to_owned()),
                             },
-                            project_id: None,
-                            available: true,
+                            ..user_target(harness, "/root")
                         };
                         let _ = writeln!(output, "  render {scope:?}");
                         match crate::catalog::render(&resource, &bundle, &target) {
@@ -851,13 +817,8 @@ fn dump_rendering(output: &mut String) {
                     ] {
                         let target = HarnessTarget {
                             id: crate::test_id("shared"),
-                            harness: pair[0],
-                            scope: Scope::User,
                             label: "Shared".to_owned(),
-                            root_path: "/root".to_owned(),
-                            install_roots: ResourceInstallRoots::default(),
-                            project_id: None,
-                            available: true,
+                            ..user_target(pair[0], "/root")
                         };
                         let _ = writeln!(
                             output,

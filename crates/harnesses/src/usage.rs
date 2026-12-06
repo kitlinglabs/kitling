@@ -738,13 +738,15 @@ fn clamped_since_ms(history_start_ms: Option<i64>, cursor_ms: Option<i64>) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::TestResult;
     use domain::{
         identifiers::ResourceId,
         installation::{InstallationReceipt, InstallationStatus},
         resource::{ResourceKind, Scope},
     };
-    use engine::usage::UsageChangedPath;
+    use engine::usage::{UsageChangedPath, UsageResourceBinding};
     use std::{fs, path::PathBuf};
+    use tempfile::TempDir;
 
     fn records_offered_skills(id: &str) -> bool {
         UsageParser::try_from(id.to_owned()).is_ok_and(UsageParser::records_offered_skills)
@@ -754,16 +756,51 @@ mod tests {
         UsageParser::try_from(id.to_owned()).is_ok_and(UsageParser::times_loads)
     }
 
-    fn source_for(
-        gateway: &NativeUsageEvidenceGateway,
+    /// A gateway over every supported harness in a new home, `harness`'s usage source, and the
+    /// folder that source watches.
+    fn usage_source(
         harness: HarnessId,
-    ) -> Result<UsageSourceDescriptor, &'static str> {
-        gateway
+    ) -> TestResult<(
+        TempDir,
+        NativeUsageEvidenceGateway,
+        UsageSourceDescriptor,
+        PathBuf,
+    )> {
+        let home = tempfile::tempdir()?;
+        let gateway = NativeUsageEvidenceGateway::for_harnesses(
+            HarnessEnvironment::for_home(home.path()),
+            supported_harnesses(),
+        );
+        let source = gateway
             .source_catalog()
             .sources()
             .find(|source| source.key.harness == harness)
             .cloned()
-            .ok_or("missing usage source")
+            .ok_or("missing usage source")?;
+        let root = source
+            .watch_roots
+            .first()
+            .cloned()
+            .ok_or("missing usage root")?;
+        Ok((home, gateway, source, root))
+    }
+
+    /// A full scan of `source` from no checkpoint and no history start.
+    fn full_scan(
+        source: UsageSourceDescriptor,
+        resources: Vec<UsageResourceBinding>,
+        observed_at_ms: i64,
+    ) -> UsageSourceScan {
+        UsageSourceScan {
+            source,
+            resources,
+            checkpoint: None,
+            file_states: Vec::new(),
+            history_start_ms: None,
+            observed_at_ms,
+            full_scan: true,
+            changed_paths: Vec::new(),
+        }
     }
 
     #[test]
@@ -811,34 +848,13 @@ mod tests {
     /// and a top-level session is one session. A missing database is `SourceMissing`; one
     /// without the session tables is `SourceUnreadable`, never an error that stops the scan.
     #[test]
-    fn opencode_database_reports_skill_calls_and_sessions() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::OpenCode)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing OpenCode usage root")?;
+    fn opencode_database_reports_skill_calls_and_sessions() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::OpenCode)?;
         let mut review = agent_binding("review", HarnessId::OpenCode);
         review.kind = ResourceKind::Skill;
         let directory = review.installations[0].artifact_root.clone();
-        let scan = |source: UsageSourceDescriptor, resources| UsageSourceScan {
-            source,
-            resources,
-            checkpoint: None,
-            file_states: Vec::new(),
-            history_start_ms: None,
-            observed_at_ms: 9_000,
-            full_scan: true,
-            changed_paths: Vec::new(),
-        };
 
-        let missing = gateway.observe(&scan(source.clone(), vec![review.clone()]))?;
+        let missing = gateway.observe(&full_scan(source.clone(), vec![review.clone()], 9_000))?;
         assert!(matches!(
             missing.checkpoint.coverage,
             UsageSourceCoverage::Unavailable {
@@ -850,7 +866,8 @@ mod tests {
         fs::create_dir_all(&root)?;
         let database = rusqlite::Connection::open(root.join("opencode.db"))?;
         database.execute_batch("CREATE TABLE session (id TEXT);")?;
-        let old_layout = gateway.observe(&scan(source.clone(), vec![review.clone()]))?;
+        let old_layout =
+            gateway.observe(&full_scan(source.clone(), vec![review.clone()], 9_000))?;
         assert!(matches!(
             old_layout.checkpoint.coverage,
             UsageSourceCoverage::Unavailable {
@@ -877,7 +894,7 @@ mod tests {
             })
             .to_string()],
         )?;
-        let batch = gateway.observe(&scan(source, vec![review]))?;
+        let batch = gateway.observe(&full_scan(source, vec![review], 9_000))?;
 
         let [observation] = batch.observations.as_slice() else {
             return Err(format!("one load expected, got {:?}", batch.observations).into());
@@ -898,18 +915,8 @@ mod tests {
     }
 
     #[test]
-    fn pi_sessions_report_skill_command_loads() -> Result<(), Box<dyn std::error::Error>> {
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::Pi)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Pi usage root")?;
+    fn pi_sessions_report_skill_command_loads() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::Pi)?;
         let mut review = agent_binding("review", HarnessId::Pi);
         review.kind = ResourceKind::Skill;
         let skill_file = PathBuf::from(&review.installations[0].artifact_root);
@@ -937,16 +944,7 @@ mod tests {
                 .collect::<String>(),
         )?;
 
-        let batch = gateway.observe(&UsageSourceScan {
-            source,
-            resources: vec![review],
-            checkpoint: None,
-            file_states: Vec::new(),
-            history_start_ms: None,
-            observed_at_ms: 1_795_168_900_000,
-            full_scan: true,
-            changed_paths: Vec::new(),
-        })?;
+        let batch = gateway.observe(&full_scan(source, vec![review], 1_795_168_900_000))?;
 
         let [observation] = batch.observations.as_slice() else {
             return Err(format!("one load expected, got {:?}", batch.observations).into());
@@ -965,18 +963,8 @@ mod tests {
     }
 
     #[test]
-    fn cursor_transcripts_report_reads_of_skill_files() -> Result<(), Box<dyn std::error::Error>> {
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::Cursor)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Cursor usage root")?;
+    fn cursor_transcripts_report_reads_of_skill_files() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::Cursor)?;
         let mut review = agent_binding("review", HarnessId::Cursor);
         review.kind = ResourceKind::Skill;
         let skill_file = PathBuf::from(&review.installations[0].artifact_root);
@@ -994,16 +982,7 @@ mod tests {
                 + "\n",
         )?;
 
-        let batch = gateway.observe(&UsageSourceScan {
-            source,
-            resources: vec![review],
-            checkpoint: None,
-            file_states: Vec::new(),
-            history_start_ms: None,
-            observed_at_ms: 2_000,
-            full_scan: true,
-            changed_paths: Vec::new(),
-        })?;
+        let batch = gateway.observe(&full_scan(source, vec![review], 2_000))?;
 
         let [observation] = batch.observations.as_slice() else {
             return Err(format!("one load expected, got {:?}", batch.observations).into());
@@ -1059,32 +1038,17 @@ mod tests {
     }
 
     #[test]
-    fn localized_scan_without_complete_baseline_remains_partial_and_resumable()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::Codex)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Codex usage root")?;
+    fn localized_scan_without_complete_baseline_remains_partial_and_resumable() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::Codex)?;
         let relative_path = PathBuf::from("2026/08/22/rollout.jsonl");
         fs::create_dir_all(root.join(relative_path.parent().ok_or("missing rollout parent")?))?;
         fs::write(root.join(&relative_path), b"")?;
 
         let scan = UsageSourceScan {
-            source,
-            resources: Vec::new(),
-            checkpoint: None,
-            file_states: Vec::new(),
             history_start_ms: Some(100),
-            observed_at_ms: 2_000,
             full_scan: false,
             changed_paths: vec![UsageChangedPath::try_new(relative_path)?],
+            ..full_scan(source, Vec::new(), 2_000)
         };
         let batch = gateway.observe(&scan)?;
 
@@ -1102,18 +1066,8 @@ mod tests {
     }
 
     #[test]
-    fn localized_scan_preserves_a_complete_baseline() -> Result<(), Box<dyn std::error::Error>> {
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::Codex)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Codex usage root")?;
+    fn localized_scan_preserves_a_complete_baseline() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::Codex)?;
         let relative_path = PathBuf::from("2026/08/22/rollout.jsonl");
         fs::create_dir_all(root.join(relative_path.parent().ok_or("missing rollout parent")?))?;
         fs::write(root.join(&relative_path), b"")?;
@@ -1130,14 +1084,11 @@ mod tests {
         };
 
         let scan = UsageSourceScan {
-            source,
-            resources: Vec::new(),
             checkpoint: Some(checkpoint.clone()),
-            file_states: Vec::new(),
             history_start_ms: Some(100),
-            observed_at_ms: 2_000,
             full_scan: false,
             changed_paths: vec![UsageChangedPath::try_new(relative_path)?],
+            ..full_scan(source, Vec::new(), 2_000)
         };
         let batch = gateway.observe(&scan)?;
 
@@ -1148,18 +1099,8 @@ mod tests {
     }
 
     #[test]
-    fn older_claude_rules_read_the_history_again() -> Result<(), Box<dyn std::error::Error>> {
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::ClaudeCode)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Claude Code usage root")?;
+    fn older_claude_rules_read_the_history_again() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::ClaudeCode)?;
         let session = root.join("-Users-me-project/5b19752c.jsonl");
         fs::create_dir_all(session.parent().ok_or("missing project folder")?)?;
         fs::write(
@@ -1173,8 +1114,6 @@ mod tests {
             ),
         )?;
         let scan = |observer_version| UsageSourceScan {
-            source: source.clone(),
-            resources: Vec::new(),
             checkpoint: Some(UsageCheckpoint {
                 source: source.key.clone(),
                 observer_version,
@@ -1187,11 +1126,8 @@ mod tests {
                     covered_through_ms: 4_000_000_000_000,
                 },
             }),
-            file_states: Vec::new(),
-            history_start_ms: None,
-            observed_at_ms: 4_000_000_001_000,
             full_scan: false,
-            changed_paths: Vec::new(),
+            ..full_scan(source.clone(), Vec::new(), 4_000_000_001_000)
         };
         let current = TranscriptFormat::ClaudeCodeProjects.observer_version();
         assert!(gateway.observe(&scan(current))?.sessions.is_empty());
@@ -1202,19 +1138,8 @@ mod tests {
     }
 
     #[test]
-    fn serialized_cursor_stays_bounded_after_many_files() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::Codex)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Codex usage root")?;
+    fn serialized_cursor_stays_bounded_after_many_files() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::Codex)?;
         for index in 0..130 {
             let relative_path = PathBuf::from(format!("2026/08/22/rollout-{index:03}.jsonl"));
             let path = root.join(&relative_path);
@@ -1225,14 +1150,10 @@ mod tests {
         let mut checkpoint = None;
         for page in 0..10 {
             let batch = gateway.observe(&UsageSourceScan {
-                source: source.clone(),
-                resources: Vec::new(),
                 checkpoint: checkpoint.clone(),
-                file_states: Vec::new(),
                 history_start_ms: Some(100),
-                observed_at_ms: 2_000,
                 full_scan: page == 0,
-                changed_paths: Vec::new(),
+                ..full_scan(source.clone(), Vec::new(), 2_000)
             })?;
             assert!(batch.checkpoint.cursor.len() < 512);
             assert!(!batch.checkpoint.cursor.contains("files"));
@@ -1250,25 +1171,14 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn changed_file_scan_replays_from_zero_without_persisted_file_cursor()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn changed_file_scan_replays_from_zero_without_persisted_file_cursor() -> TestResult {
         use std::os::unix::fs::MetadataExt;
 
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::Codex)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Codex usage root")?;
+        let (home, gateway, source, root) = usage_source(HarnessId::Codex)?;
         let relative_path = PathBuf::from("2026/08/22/rollout.jsonl");
         let path = root.join(&relative_path);
         fs::create_dir_all(path.parent().ok_or("missing rollout parent")?)?;
-        let skill_path = temporary.path().join("skill/SKILL.md");
+        let skill_path = home.path().join("skill/SKILL.md");
         let content = format!(
             "{}\n",
             serde_json::json!({
@@ -1298,8 +1208,7 @@ mod tests {
 
         let source_key = source.key.clone();
         let batch = gateway.observe(&UsageSourceScan {
-            source,
-            resources: vec![engine::usage::UsageResourceBinding {
+            resources: vec![UsageResourceBinding {
                 resource_id: crate::test_id::<ResourceId>("skill"),
                 name: "Skill".to_owned(),
                 slug: "skill".to_owned(),
@@ -1334,11 +1243,10 @@ mod tests {
                     covered_through_ms: 1_000,
                 },
             }),
-            file_states: Vec::new(),
             history_start_ms: Some(100),
-            observed_at_ms: 2_000,
             full_scan: false,
             changed_paths: vec![UsageChangedPath::try_new(relative_path)?],
+            ..full_scan(source, Vec::new(), 2_000)
         })?;
 
         assert_eq!(batch.observations.len(), 1);
@@ -1348,8 +1256,8 @@ mod tests {
         Ok(())
     }
 
-    fn agent_binding(slug: &str, harness: HarnessId) -> engine::usage::UsageResourceBinding {
-        engine::usage::UsageResourceBinding {
+    fn agent_binding(slug: &str, harness: HarnessId) -> UsageResourceBinding {
+        UsageResourceBinding {
             resource_id: crate::test_id::<ResourceId>(slug),
             name: slug.to_owned(),
             slug: slug.to_owned(),
@@ -1376,19 +1284,8 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_source_observes_agents_delivered_to_claude_code()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::ClaudeCode)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Claude Code usage root")?;
+    fn claude_code_source_observes_agents_delivered_to_claude_code() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::ClaudeCode)?;
         let session = root.join("-Users-me-project/session.jsonl");
         fs::create_dir_all(session.parent().ok_or("missing session parent")?)?;
         let calls = ["reviewer", "codex-only"]
@@ -1412,19 +1309,14 @@ mod tests {
             .collect::<String>();
         fs::write(&session, calls)?;
 
-        let batch = gateway.observe(&UsageSourceScan {
+        let batch = gateway.observe(&full_scan(
             source,
-            resources: vec![
+            vec![
                 agent_binding("reviewer", HarnessId::ClaudeCode),
                 agent_binding("codex-only", HarnessId::Codex),
             ],
-            checkpoint: None,
-            file_states: Vec::new(),
-            history_start_ms: None,
-            observed_at_ms: 2_000,
-            full_scan: true,
-            changed_paths: Vec::new(),
-        })?;
+            2_000,
+        ))?;
 
         assert_eq!(batch.observations.len(), 1);
         let observation = &batch.observations[0];
@@ -1457,19 +1349,8 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_skill_listings_become_offers_of_the_session()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::ClaudeCode)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Claude Code usage root")?;
+    fn claude_code_skill_listings_become_offers_of_the_session() -> TestResult {
+        let (_home, gateway, source, root) = usage_source(HarnessId::ClaudeCode)?;
         let session = root.join("-Users-me-project/session.jsonl");
         fs::create_dir_all(session.parent().ok_or("missing session parent")?)?;
         fs::write(
@@ -1490,16 +1371,7 @@ mod tests {
         )?;
         let mut review = agent_binding("review", HarnessId::ClaudeCode);
         review.kind = ResourceKind::Skill;
-        let batch = gateway.observe(&UsageSourceScan {
-            source,
-            resources: vec![review],
-            checkpoint: None,
-            file_states: Vec::new(),
-            history_start_ms: None,
-            observed_at_ms: 2_000,
-            full_scan: true,
-            changed_paths: Vec::new(),
-        })?;
+        let batch = gateway.observe(&full_scan(source, vec![review], 2_000))?;
 
         let [offer] = batch.offers.as_slice() else {
             return Err(format!("one offer expected, got {:?}", batch.offers).into());
@@ -1521,21 +1393,10 @@ mod tests {
     }
 
     #[test]
-    fn a_resource_added_after_the_first_scan_gets_its_earlier_loads()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_resource_added_after_the_first_scan_gets_its_earlier_loads() -> TestResult {
         // 2026-10-01T00:00:00Z, after the session below.
         const FIRST_SCAN_MS: i64 = 1_790_812_800_000;
-        let temporary = tempfile::tempdir()?;
-        let gateway = NativeUsageEvidenceGateway::for_harnesses(
-            HarnessEnvironment::for_home(temporary.path()),
-            supported_harnesses(),
-        );
-        let source = source_for(&gateway, HarnessId::ClaudeCode)?;
-        let root = source
-            .watch_roots
-            .first()
-            .cloned()
-            .ok_or("missing Claude Code usage root")?;
+        let (_home, gateway, source, root) = usage_source(HarnessId::ClaudeCode)?;
         let session = root.join("-Users-me-project/session.jsonl");
         fs::create_dir_all(session.parent().ok_or("missing session parent")?)?;
         let call = serde_json::json!({
@@ -1550,18 +1411,14 @@ mod tests {
             }]}
         });
         fs::write(&session, format!("{call}\n"))?;
-        let scan = |resources: Vec<engine::usage::UsageResourceBinding>,
+        let scan = |resources: Vec<UsageResourceBinding>,
                     previous: Option<&UsageObservationBatch>,
                     observed_at_ms: i64| {
             gateway.observe(&UsageSourceScan {
-                source: source.clone(),
-                resources,
                 checkpoint: previous.map(|batch| batch.checkpoint.clone()),
                 file_states: previous.map_or_default(|batch| batch.file_states.clone()),
-                history_start_ms: None,
-                observed_at_ms,
                 full_scan: previous.is_none(),
-                changed_paths: Vec::new(),
+                ..full_scan(source.clone(), resources, observed_at_ms)
             })
         };
 

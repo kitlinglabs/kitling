@@ -1,4 +1,5 @@
 use super::event_collector::MAX_ACTIVITY_LINE_BYTES;
+use super::test_support::{io, observe, temporary};
 use super::*;
 use crate::error::{HarnessError, Result};
 use chrono::DateTime;
@@ -7,84 +8,34 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn observe_codex_activity(
-    sessions_root: &Path,
-    resources: &[ActivityResource],
-    since_ms: Option<i64>,
-    limits: ActivityLimits,
-) -> Result<ActivityReport> {
-    observe_codex_activity_page(sessions_root, resources, since_ms, None, limits)
-}
-
-fn observe_codex_activity_page(
-    sessions_root: &Path,
-    resources: &[ActivityResource],
-    since_ms: Option<i64>,
-    continuation: Option<&ActivityContinuation>,
-    limits: ActivityLimits,
-) -> Result<ActivityReport> {
-    observe_activity_page(
-        TranscriptFormat::CodexRollout,
-        sessions_root,
-        resources,
-        since_ms,
-        continuation,
-        limits,
-    )
-}
-
-fn observe_codex_activity_changes(
-    sessions_root: &Path,
-    resources: &[ActivityResource],
-    since_ms: Option<i64>,
-    changed_paths: &[PathBuf],
-    cursors: &[ActivityFileCursor],
-    limits: ActivityLimits,
-) -> Result<ActivityReport> {
-    observe_activity_changes(
-        TranscriptFormat::CodexRollout,
-        sessions_root,
-        resources,
-        since_ms,
-        changed_paths,
-        cursors,
-        limits,
-    )
-}
+const CODEX: TranscriptFormat = TranscriptFormat::CodexRollout;
+const ROLLOUT: &str = "2026/08/22/rollout.jsonl";
 
 fn write_rollout(root: &Path, records: &[Value]) -> Result<()> {
-    write_rollout_at(root, "2026/08/22/rollout.jsonl", records)
+    write_rollout_at(root, ROLLOUT, records)
 }
 
+/// Unlike `write_jsonl`, leaves the final record without a newline.
 fn write_rollout_at(root: &Path, relative: &str, records: &[Value]) -> Result<()> {
-    let path = root.join(relative);
-    fs::create_dir_all(
-        path.parent()
-            .ok_or_else(|| HarnessError::InvalidRoot(path.clone()))?,
-    )
-    .map_err(|source| HarnessError::Io {
-        path: root.to_path_buf(),
-        source,
-    })?;
     let content = records
         .iter()
         .map(Value::to_string)
         .collect::<Vec<_>>()
         .join("\n");
-    fs::write(&path, content).map_err(|source| HarnessError::Io { path, source })
+    write_bytes(root, relative, content.as_bytes())
 }
 
 fn write_rollout_raw(root: &Path, content: &[u8]) -> Result<()> {
-    let path = root.join("2026/08/22/rollout.jsonl");
-    fs::create_dir_all(
-        path.parent()
-            .ok_or_else(|| HarnessError::InvalidRoot(path.clone()))?,
-    )
-    .map_err(|source| HarnessError::Io {
-        path: root.to_path_buf(),
-        source,
-    })?;
-    fs::write(&path, content).map_err(|source| HarnessError::Io { path, source })
+    write_bytes(root, ROLLOUT, content)
+}
+
+fn write_bytes(root: &Path, relative: &str, content: &[u8]) -> Result<()> {
+    let path = root.join(relative);
+    let parent = path
+        .parent()
+        .ok_or_else(|| HarnessError::InvalidRoot(path.clone()))?;
+    fs::create_dir_all(parent).map_err(io(parent))?;
+    fs::write(&path, content).map_err(io(&path))
 }
 
 fn exec_record(timestamp: &str, call_id: &str, status: &str, input: &str) -> Value {
@@ -116,10 +67,7 @@ fn user_message(timestamp: &str, turn_id: &str, text: &str) -> Value {
 
 #[test]
 fn confirms_same_turn_skill_link_and_injected_block() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let skill_path = temporary.path().join(".agents/skills/router/SKILL.md");
     let path = skill_path.to_string_lossy().into_owned();
     write_rollout(
@@ -139,16 +87,11 @@ fn confirms_same_turn_skill_link_and_injected_block() -> Result<()> {
             ),
         ],
     )?;
-    let report = observe_codex_activity(
+    let report = observe(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "resource-router".to_owned(),
-            native_paths: vec![skill_path],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("resource-router", [skill_path])],
         None,
-        ActivityLimits::default(),
     )?;
     assert_eq!(report.events.len(), 1);
     assert_eq!(report.events[0].confidence, ActivityConfidence::Confirmed);
@@ -161,10 +104,7 @@ fn confirms_same_turn_skill_link_and_injected_block() -> Result<()> {
 
 #[test]
 fn does_not_confirm_skill_links_without_same_turn_injection() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let skill_path = temporary.path().join(".agents/skills/router/SKILL.md");
     let path = skill_path.to_string_lossy();
     write_rollout(
@@ -184,16 +124,11 @@ fn does_not_confirm_skill_links_without_same_turn_injection() -> Result<()> {
             ),
         ],
     )?;
-    let report = observe_codex_activity(
+    let report = observe(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "resource-router".to_owned(),
-            native_paths: vec![skill_path],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("resource-router", [skill_path])],
         None,
-        ActivityLimits::default(),
     )?;
     assert!(report.events.is_empty());
     Ok(())
@@ -201,10 +136,7 @@ fn does_not_confirm_skill_links_without_same_turn_injection() -> Result<()> {
 
 #[test]
 fn observes_only_completed_exact_path_matches_without_transcript_data() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let skill_path = temporary.path().join(".agents/skills/router/SKILL.md");
     write_rollout(
         temporary.path(),
@@ -229,20 +161,15 @@ fn observes_only_completed_exact_path_matches_without_transcript_data() -> Resul
             ),
         ],
     )?;
-    let report = observe_codex_activity(
+    let report = observe(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "resource-router".to_owned(),
-            native_paths: vec![skill_path],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("resource-router", [skill_path])],
         Some(
             DateTime::parse_from_rfc3339("2026-08-22T00:30:00Z")
                 .map_err(|_| HarnessError::InvalidRoot(PathBuf::from("timestamp")))?
                 .timestamp_millis(),
         ),
-        ActivityLimits::default(),
     )?;
     assert_eq!(report.events.len(), 1);
     assert_eq!(report.events[0].resource_key, "resource-router");
@@ -258,10 +185,7 @@ fn observes_only_completed_exact_path_matches_without_transcript_data() -> Resul
 
 #[test]
 fn streams_selected_file_to_captured_eof_and_deduplicates_call_events() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let skill_path = temporary.path().join(".agents/skills/router/SKILL.md");
     let record = exec_record(
         "2026-08-22T00:00:00Z",
@@ -270,14 +194,11 @@ fn streams_selected_file_to_captured_eof_and_deduplicates_call_events() -> Resul
         &format!("cat {}", skill_path.to_string_lossy()),
     );
     write_rollout(temporary.path(), &[record.clone(), record])?;
-    let report = observe_codex_activity(
+    let report = observe_activity_page(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "resource-router".to_owned(),
-            native_paths: vec![skill_path],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("resource-router", [skill_path])],
+        None,
         None,
         ActivityLimits {
             max_files: 1,
@@ -293,17 +214,16 @@ fn streams_selected_file_to_captured_eof_and_deduplicates_call_events() -> Resul
 
 #[test]
 fn bounds_oversized_rollout_lines_without_blocking_following_records() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let mut content = vec![b'x'; MAX_ACTIVITY_LINE_BYTES.saturating_add(1)];
     content.extend_from_slice(b"\n{}\n");
     write_rollout_raw(temporary.path(), &content)?;
 
-    let report = observe_codex_activity(
+    let report = observe_activity_page(
+        CODEX,
         temporary.path(),
         &[],
+        None,
         None,
         ActivityLimits {
             max_files: 1,
@@ -321,10 +241,7 @@ fn bounds_oversized_rollout_lines_without_blocking_following_records() -> Result
 
 #[test]
 fn selects_newest_files_and_prunes_dates_before_the_file_budget() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     write_rollout_at(temporary.path(), "2025/01/01/old.jsonl", &[])?;
     write_rollout_at(temporary.path(), "2026/08/21/middle.jsonl", &[])?;
     write_rollout_at(temporary.path(), "2026/08/22/new.jsonl", &[])?;
@@ -364,10 +281,7 @@ fn selects_newest_files_and_prunes_dates_before_the_file_budget() -> Result<()> 
 
 #[test]
 fn file_and_event_limits_report_truncation_only_when_data_remains() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let skill_path = temporary.path().join("skill/SKILL.md");
     write_rollout(
         temporary.path(),
@@ -384,14 +298,11 @@ fn file_and_event_limits_report_truncation_only_when_data_remains() -> Result<()
         max_directory_entries: 100,
         ..ActivityLimits::default()
     };
-    let report = observe_codex_activity(
+    let report = observe_activity_page(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "skill".to_owned(),
-            native_paths: vec![skill_path.clone()],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("skill", [skill_path.clone()])],
+        None,
         None,
         limits,
     )?;
@@ -415,14 +326,11 @@ fn file_and_event_limits_report_truncation_only_when_data_remains() -> Result<()
             ),
         ],
     )?;
-    let report = observe_codex_activity(
+    let report = observe_activity_page(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "skill".to_owned(),
-            native_paths: vec![skill_path],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("skill", [skill_path])],
+        None,
         None,
         limits,
     )?;
@@ -434,12 +342,7 @@ fn file_and_event_limits_report_truncation_only_when_data_remains() -> Result<()
 #[test]
 fn recognizes_structured_path_boundaries_without_prefix_matches() {
     let path = "/tmp/skills/router/SKILL.md";
-    let resources = [ActivityResource {
-        resource_key: "router".to_owned(),
-        native_paths: vec![PathBuf::from(path)],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }];
+    let resources = [ActivityResource::paths("router", [PathBuf::from(path)])];
     let matcher = ActivityPathMatcher::new(&resources);
     assert_eq!(
         matcher.matched_resource(&format!("--file={path}")),
@@ -465,18 +368,8 @@ fn path_matcher_rejects_ambiguous_resources_but_deduplicates_one_resource() {
     let shared = PathBuf::from("/tmp/skills/shared/SKILL.md");
     let other = PathBuf::from("/tmp/skills/other/SKILL.md");
     let resources = [
-        ActivityResource {
-            resource_key: "shared".to_owned(),
-            native_paths: vec![shared.clone(), shared.clone()],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        },
-        ActivityResource {
-            resource_key: "other".to_owned(),
-            native_paths: vec![other.clone()],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        },
+        ActivityResource::paths("shared", [shared.clone(), shared.clone()]),
+        ActivityResource::paths("other", [other.clone()]),
     ];
     let matcher = ActivityPathMatcher::new(&resources);
     assert_eq!(
@@ -496,12 +389,7 @@ fn path_matcher_rejects_ambiguous_resources_but_deduplicates_one_resource() {
 #[test]
 fn path_matcher_supports_utf8_paths() {
     let path = PathBuf::from("/tmp/skills/routér/SKILL.md");
-    let resources = [ActivityResource {
-        resource_key: "unicode".to_owned(),
-        native_paths: vec![path.clone()],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }];
+    let resources = [ActivityResource::paths("unicode", [path.clone()])];
     let matcher = ActivityPathMatcher::new(&resources);
     assert_eq!(
         matcher.matched_resource(&format!("cat '{}'", path.to_string_lossy())),
@@ -511,10 +399,7 @@ fn path_matcher_supports_utf8_paths() {
 
 #[test]
 fn streaming_parser_ignores_malformed_lines_and_accepts_timestamp_variants() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let skill_path = temporary.path().join("skill/SKILL.md");
     let millis = DateTime::parse_from_rfc3339("2026-08-22T01:00:00Z")
         .map_err(|_| HarnessError::InvalidRoot(PathBuf::from("timestamp")))?
@@ -539,16 +424,11 @@ fn streaming_parser_ignores_malformed_lines_and_accepts_timestamp_variants() -> 
     let content = format!("{{malformed\n{integer_record}\nnot-json\n{string_record}");
     write_rollout_raw(temporary.path(), content.as_bytes())?;
 
-    let report = observe_codex_activity(
+    let report = observe(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "skill".to_owned(),
-            native_paths: vec![skill_path],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("skill", [skill_path])],
         None,
-        ActivityLimits::default(),
     )?;
     assert_eq!(report.events.len(), 2);
     assert_eq!(report.events[0].observed_at_ms, millis);
@@ -558,10 +438,7 @@ fn streaming_parser_ignores_malformed_lines_and_accepts_timestamp_variants() -> 
 
 #[test]
 fn directory_enumeration_is_bounded_and_reported() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     write_rollout(temporary.path(), &[])?;
     let page = rollout_files(
         TranscriptFormat::CodexRollout,
@@ -575,9 +452,11 @@ fn directory_enumeration_is_bounded_and_reported() -> Result<()> {
     assert!(page.truncated);
     assert!(page.continuation.is_none());
 
-    let report = observe_codex_activity(
+    let report = observe_activity_page(
+        CODEX,
         temporary.path(),
         &[],
+        None,
         None,
         ActivityLimits {
             max_directory_entries: 0,
@@ -592,10 +471,7 @@ fn directory_enumeration_is_bounded_and_reported() -> Result<()> {
 
 #[test]
 fn continuation_eventually_covers_older_files_and_then_discovers_new_evidence() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let skill_path = temporary.path().join("skill/SKILL.md");
     for index in 0..130 {
         write_rollout_at(
@@ -609,19 +485,14 @@ fn continuation_eventually_covers_older_files_and_then_discovers_new_evidence() 
             )],
         )?;
     }
-    let resources = [ActivityResource {
-        resource_key: "skill".to_owned(),
-        native_paths: vec![skill_path.clone()],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }];
+    let resources = [ActivityResource::paths("skill", [skill_path.clone()])];
     let limits = ActivityLimits {
         max_files: 128,
         max_directory_entries: 1_000,
         ..ActivityLimits::default()
     };
 
-    let first = observe_codex_activity_page(temporary.path(), &resources, None, None, limits)?;
+    let first = observe_activity_page(CODEX, temporary.path(), &resources, None, None, limits)?;
     assert_eq!(first.events.len(), 128);
     let continuation = first
         .continuation
@@ -637,7 +508,8 @@ fn continuation_eventually_covers_older_files_and_then_discovers_new_evidence() 
             &format!("cat {}", skill_path.to_string_lossy()),
         )],
     )?;
-    let second = observe_codex_activity_page(
+    let second = observe_activity_page(
+        CODEX,
         temporary.path(),
         &resources,
         None,
@@ -654,7 +526,8 @@ fn continuation_eventually_covers_older_files_and_then_discovers_new_evidence() 
         .collect::<HashSet<_>>();
     assert_eq!(covered.len(), 130);
 
-    let next_cycle = observe_codex_activity_page(temporary.path(), &resources, None, None, limits)?;
+    let next_cycle =
+        observe_activity_page(CODEX, temporary.path(), &resources, None, None, limits)?;
     covered.extend(
         next_cycle
             .events
@@ -667,10 +540,7 @@ fn continuation_eventually_covers_older_files_and_then_discovers_new_evidence() 
 
 #[test]
 fn total_byte_pages_resume_at_the_first_unread_file() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let skill_path = temporary.path().join("skill/SKILL.md");
     for index in 0..3 {
         write_rollout_at(
@@ -691,12 +561,7 @@ fn total_byte_pages_resume_at_the_first_unread_file() -> Result<()> {
             source,
         })?
         .len();
-    let resources = [ActivityResource {
-        resource_key: "skill".to_owned(),
-        native_paths: vec![skill_path],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }];
+    let resources = [ActivityResource::paths("skill", [skill_path])];
     let limits = ActivityLimits {
         max_total_bytes: one_file_bytes,
         max_directory_entries: 100,
@@ -706,7 +571,8 @@ fn total_byte_pages_resume_at_the_first_unread_file() -> Result<()> {
     let mut continuation = None;
     let mut covered = HashSet::new();
     for expected_remaining_pages in (0..3).rev() {
-        let report = observe_codex_activity_page(
+        let report = observe_activity_page(
+            CODEX,
             temporary.path(),
             &resources,
             None,
@@ -724,10 +590,7 @@ fn total_byte_pages_resume_at_the_first_unread_file() -> Result<()> {
 
 #[test]
 fn event_pages_resume_at_the_file_rolled_back_from_a_full_page() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let skill_path = temporary.path().join("skill/SKILL.md");
     for index in 0..3 {
         write_rollout_at(
@@ -741,12 +604,7 @@ fn event_pages_resume_at_the_file_rolled_back_from_a_full_page() -> Result<()> {
             )],
         )?;
     }
-    let resources = [ActivityResource {
-        resource_key: "skill".to_owned(),
-        native_paths: vec![skill_path],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }];
+    let resources = [ActivityResource::paths("skill", [skill_path])];
     let limits = ActivityLimits {
         max_events: 1,
         max_directory_entries: 100,
@@ -756,7 +614,8 @@ fn event_pages_resume_at_the_file_rolled_back_from_a_full_page() -> Result<()> {
     let mut continuation = None;
     let mut covered = HashSet::new();
     for expected_remaining_pages in (0..3).rev() {
-        let report = observe_codex_activity_page(
+        let report = observe_activity_page(
+            CODEX,
             temporary.path(),
             &resources,
             None,
@@ -776,11 +635,8 @@ fn event_pages_resume_at_the_file_rolled_back_from_a_full_page() -> Result<()> {
 fn changed_file_scan_reads_only_the_safe_appended_tail() -> Result<()> {
     use std::io::Write;
 
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
-    let relative = PathBuf::from("2026/08/22/rollout.jsonl");
+    let temporary = temporary()?;
+    let relative = PathBuf::from(ROLLOUT);
     let rollout = temporary.path().join(&relative);
     let skill_path = temporary.path().join("skill/SKILL.md");
     write_rollout_at(
@@ -801,13 +657,9 @@ fn changed_file_scan_reads_only_the_safe_appended_tail() -> Result<()> {
             path: rollout.clone(),
             source,
         })?;
-    let resources = [ActivityResource {
-        resource_key: "skill".to_owned(),
-        native_paths: vec![skill_path.clone()],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }];
-    let first = observe_codex_activity_changes(
+    let resources = [ActivityResource::paths("skill", [skill_path.clone()])];
+    let first = observe_activity_changes(
+        CODEX,
         temporary.path(),
         &resources,
         None,
@@ -832,7 +684,8 @@ fn changed_file_scan_reads_only_the_safe_appended_tail() -> Result<()> {
             path: rollout,
             source,
         })?;
-    let second = observe_codex_activity_changes(
+    let second = observe_activity_changes(
+        CODEX,
         temporary.path(),
         &resources,
         None,
@@ -848,10 +701,7 @@ fn changed_file_scan_reads_only_the_safe_appended_tail() -> Result<()> {
 
 #[test]
 fn empty_changed_files_do_not_starve_later_files_from_the_file_budget() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let empty = PathBuf::from("2026/08/22/empty.jsonl");
     let later = PathBuf::from("2026/08/22/later.jsonl");
     let skill_path = temporary.path().join("skill/SKILL.md");
@@ -867,14 +717,10 @@ fn empty_changed_files_do_not_starve_later_files_from_the_file_budget() -> Resul
         )],
     )?;
 
-    let report = observe_codex_activity_changes(
+    let report = observe_activity_changes(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "skill".to_owned(),
-            native_paths: vec![skill_path],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("skill", [skill_path])],
         None,
         &[empty, later],
         &[],
@@ -893,10 +739,7 @@ fn empty_changed_files_do_not_starve_later_files_from_the_file_budget() -> Resul
 
 #[test]
 fn changed_file_scan_skips_rollouts_that_no_longer_exist() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let present = PathBuf::from("2026/08/22/present.jsonl");
     let skill_path = temporary.path().join("skill/SKILL.md");
     write_rollout_at(
@@ -910,14 +753,10 @@ fn changed_file_scan_skips_rollouts_that_no_longer_exist() -> Result<()> {
         )],
     )?;
 
-    let report = observe_codex_activity_changes(
+    let report = observe_activity_changes(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "skill".to_owned(),
-            native_paths: vec![skill_path],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("skill", [skill_path])],
         None,
         &[
             PathBuf::from("2026/08/22/deleted.jsonl"),
@@ -942,10 +781,7 @@ fn changed_file_scan_skips_rollouts_that_no_longer_exist() -> Result<()> {
 fn changed_file_scan_skips_dangling_rollout_symlinks() -> Result<()> {
     use std::os::unix::fs::symlink;
 
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let present = PathBuf::from("2026/08/22/present.jsonl");
     let skill_path = temporary.path().join("skill/SKILL.md");
     write_rollout_at(
@@ -967,14 +803,10 @@ fn changed_file_scan_skips_dangling_rollout_symlinks() -> Result<()> {
         }
     })?;
 
-    let report = observe_codex_activity_changes(
+    let report = observe_activity_changes(
+        CODEX,
         temporary.path(),
-        &[ActivityResource {
-            resource_key: "skill".to_owned(),
-            native_paths: vec![skill_path],
-            agent_names: Vec::new(),
-            skill_names: Vec::new(),
-        }],
+        &[ActivityResource::paths("skill", [skill_path])],
         None,
         &[dangling, present],
         &[],
@@ -992,11 +824,8 @@ fn changed_file_scan_skips_dangling_rollout_symlinks() -> Result<()> {
 fn changed_file_scan_replays_the_open_turn_when_skill_evidence_is_split() -> Result<()> {
     use std::io::Write;
 
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
-    let relative = PathBuf::from("2026/08/22/rollout.jsonl");
+    let temporary = temporary()?;
+    let relative = PathBuf::from(ROLLOUT);
     let rollout = temporary.path().join(&relative);
     let skill_path = temporary.path().join("skill/SKILL.md");
     let path = skill_path.to_string_lossy().into_owned();
@@ -1009,13 +838,9 @@ fn changed_file_scan_replays_the_open_turn_when_skill_evidence_is_split() -> Res
             &format!("[$router]({path})"),
         )],
     )?;
-    let resources = [ActivityResource {
-        resource_key: "skill".to_owned(),
-        native_paths: vec![skill_path],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }];
-    let first = observe_codex_activity_changes(
+    let resources = [ActivityResource::paths("skill", [skill_path])];
+    let first = observe_activity_changes(
+        CODEX,
         temporary.path(),
         &resources,
         None,
@@ -1039,7 +864,8 @@ fn changed_file_scan_replays_the_open_turn_when_skill_evidence_is_split() -> Res
             path: rollout,
             source,
         })?;
-    let second = observe_codex_activity_changes(
+    let second = observe_activity_changes(
+        CODEX,
         temporary.path(),
         &resources,
         None,
@@ -1056,11 +882,8 @@ fn changed_file_scan_replays_the_open_turn_when_skill_evidence_is_split() -> Res
 fn changed_file_scan_retries_an_incomplete_final_record() -> Result<()> {
     use std::io::Write;
 
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
-    let relative = PathBuf::from("2026/08/22/rollout.jsonl");
+    let temporary = temporary()?;
+    let relative = PathBuf::from(ROLLOUT);
     let rollout = temporary.path().join(&relative);
     let skill_path = temporary.path().join("skill/SKILL.md");
     let record = exec_record(
@@ -1072,13 +895,9 @@ fn changed_file_scan_retries_an_incomplete_final_record() -> Result<()> {
     .to_string();
     let split = record.len() / 2;
     write_rollout_raw(temporary.path(), &record.as_bytes()[..split])?;
-    let resources = [ActivityResource {
-        resource_key: "skill".to_owned(),
-        native_paths: vec![skill_path],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }];
-    let first = observe_codex_activity_changes(
+    let resources = [ActivityResource::paths("skill", [skill_path])];
+    let first = observe_activity_changes(
+        CODEX,
         temporary.path(),
         &resources,
         None,
@@ -1096,7 +915,8 @@ fn changed_file_scan_retries_an_incomplete_final_record() -> Result<()> {
             path: rollout,
             source,
         })?;
-    let second = observe_codex_activity_changes(
+    let second = observe_activity_changes(
+        CODEX,
         temporary.path(),
         &resources,
         None,
@@ -1112,18 +932,10 @@ fn changed_file_scan_retries_an_incomplete_final_record() -> Result<()> {
 fn changed_file_scan_resets_after_truncation() -> Result<()> {
     use std::io::Write;
 
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
-    let relative = PathBuf::from("2026/08/22/rollout.jsonl");
+    let temporary = temporary()?;
+    let relative = PathBuf::from(ROLLOUT);
     let skill_path = temporary.path().join("skill/SKILL.md");
-    let resources = [ActivityResource {
-        resource_key: "skill".to_owned(),
-        native_paths: vec![skill_path.clone()],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }];
+    let resources = [ActivityResource::paths("skill", [skill_path.clone()])];
     write_rollout_at(
         temporary.path(),
         relative.to_str().unwrap_or_default(),
@@ -1143,7 +955,8 @@ fn changed_file_scan_resets_after_truncation() -> Result<()> {
             path: rollout,
             source,
         })?;
-    let first = observe_codex_activity_changes(
+    let first = observe_activity_changes(
+        CODEX,
         temporary.path(),
         &resources,
         None,
@@ -1161,7 +974,8 @@ fn changed_file_scan_resets_after_truncation() -> Result<()> {
             &format!("cat {}", skill_path.to_string_lossy()),
         )],
     )?;
-    let second = observe_codex_activity_changes(
+    let second = observe_activity_changes(
+        CODEX,
         temporary.path(),
         &resources,
         None,
@@ -1179,10 +993,7 @@ fn changed_file_scan_resets_after_truncation() -> Result<()> {
 fn accepted_rollout_open_rejects_a_symlink() -> Result<()> {
     use std::os::unix::fs::symlink;
 
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let outside = temporary.path().join("outside.jsonl");
     let link = temporary.path().join("link.jsonl");
     fs::write(&outside, b"private").map_err(|source| HarnessError::Io {
@@ -1200,10 +1011,7 @@ fn accepted_rollout_open_rejects_a_symlink() -> Result<()> {
 
 #[test]
 fn codex_rollout_reports_one_session_started_at_its_session_meta() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     write_rollout_at(
         temporary.path(),
         "2026/08/22/rollout-a.jsonl",
@@ -1235,11 +1043,11 @@ fn codex_rollout_reports_one_session_started_at_its_session_meta() -> Result<()>
             started_at_ms: millis("2026-08-22T03:00:00Z"),
         },
     ];
-    let first = observe_codex_activity(temporary.path(), &[], None, ActivityLimits::default())?;
+    let first = observe(CODEX, temporary.path(), &[], None)?;
     assert!(first.events.is_empty());
     assert_eq!(first.sessions, expected);
     // A full rescan reports each rollout once more under the same path; nothing is added.
-    let again = observe_codex_activity(temporary.path(), &[], None, ActivityLimits::default())?;
+    let again = observe(CODEX, temporary.path(), &[], None)?;
     assert_eq!(again.sessions, expected);
     Ok(())
 }
@@ -1268,10 +1076,7 @@ fn developer_skills(timestamp: &str, roots: &[(&str, &Path)], entries: &[&str]) 
 
 #[test]
 fn a_codex_session_offers_the_skills_its_skills_section_lists() -> Result<()> {
-    let temporary = tempfile::tempdir().map_err(|source| HarnessError::Io {
-        path: PathBuf::from("activity-test"),
-        source,
-    })?;
+    let temporary = temporary()?;
     let codex_skills = temporary.path().join(".codex/skills");
     let agents_skills = temporary.path().join(".agents/skills");
     write_rollout(
@@ -1293,19 +1098,14 @@ fn a_codex_session_offers_the_skills_its_skills_section_lists() -> Result<()> {
             ),
         ],
     )?;
-    let resource = |key: &str, path: PathBuf| ActivityResource {
-        resource_key: key.to_owned(),
-        native_paths: vec![path],
-        ..ActivityResource::default()
-    };
-    let report = observe_codex_activity(
+    let report = observe(
+        CODEX,
         temporary.path(),
         &[
-            resource("router-id", codex_skills.join("router/SKILL.md")),
-            resource("xlsx-id", agents_skills.join("xlsx/SKILL.md")),
+            ActivityResource::paths("router-id", [codex_skills.join("router/SKILL.md")]),
+            ActivityResource::paths("xlsx-id", [agents_skills.join("xlsx/SKILL.md")]),
         ],
         None,
-        ActivityLimits::default(),
     )?;
     assert_eq!(
         report
@@ -1313,10 +1113,7 @@ fn a_codex_session_offers_the_skills_its_skills_section_lists() -> Result<()> {
             .iter()
             .map(|offer| (offer.relative_path.as_str(), offer.resource_key.as_str()))
             .collect::<Vec<_>>(),
-        [
-            ("2026/08/22/rollout.jsonl", "router-id"),
-            ("2026/08/22/rollout.jsonl", "xlsx-id"),
-        ]
+        [(ROLLOUT, "router-id"), (ROLLOUT, "xlsx-id"),]
     );
     assert!(
         report.events.is_empty(),

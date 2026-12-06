@@ -211,9 +211,8 @@ fn session_cwd(prefix: &[u8]) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::TestResult;
     use std::fs;
-
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
     fn claude_session(home: &Path, folder: &str, session: &str, cwd: &Path) -> TestResult {
         let directory = home.join(".claude/projects").join(folder);

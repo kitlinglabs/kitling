@@ -7,6 +7,7 @@ use domain::{
 };
 
 use super::*;
+use crate::test_fixtures::TestResult;
 use registry::HarnessRegistry;
 
 const SUPPORTED_HARNESSES: [HarnessId; 11] = HarnessId::BUILT_IN;
@@ -921,8 +922,7 @@ fn every_headless_harness_names_its_login_errors() {
 }
 
 #[test]
-fn declared_skill_folder_readers_are_the_harnesses_that_discover_the_folder()
--> Result<(), Box<dyn std::error::Error>> {
+fn declared_skill_folder_readers_are_the_harnesses_that_discover_the_folder() -> TestResult {
     let temporary = tempfile::tempdir()?;
     let home = fs::canonicalize(temporary.path())?;
     for root in [

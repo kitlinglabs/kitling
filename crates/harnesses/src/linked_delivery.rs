@@ -974,69 +974,36 @@ mod tests {
     use domain::harness::HarnessId;
     use std::os::unix::fs::symlink;
 
-    use domain::resource::{
-        RepresentationFormat, ResourceFields, ResourceFile, ResourceOrigin, Scope,
-    };
-    use engine::canonical_bundle::CanonicalBundleFile;
+    use domain::resource::{RepresentationFormat, ResourceFields, Scope};
     use tempfile::TempDir;
 
     use super::*;
     use crate::inventory::HarnessEnvironment;
     use crate::inventory::linked_owner_target;
+    use crate::test_fixtures::{self, TestResult, bundle, resource_fields};
     use crate::workflow::{
         apply_install, plan_install, plan_shared_skill_install, same_harness_set,
     };
 
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
-
     const INSTALLED_AT: &str = "2026-09-25T00:00:00Z";
 
-    fn resource(kind: ResourceKind) -> std::result::Result<Resource, Box<dyn std::error::Error>> {
+    fn resource(kind: ResourceKind) -> TestResult<Resource> {
         let entrypoint = match kind {
             ResourceKind::Skill => "SKILL.md",
             _ => "INSTRUCTIONS.md",
         };
         let content = "# Shared\n\nFollow the shared rules.\n";
         Ok(Resource::try_from_fields(ResourceFields {
-            invocation_policy: domain::resource::InvocationPolicy::default(),
-            instruction: None,
             id: crate::test_id("resource-shared"),
             name: "Shared".to_owned(),
-            slug: crate::test_id("shared"),
             description: "Shared rules.".to_owned(),
-            kind,
             version: "1.0.0".to_owned(),
             author: "You".to_owned(),
-            tags: vec![],
             created_at: "2026-09-25T00:00:00.000Z".to_owned(),
             updated_at: "2026-09-25T00:00:00.000Z".to_owned(),
-            origin: ResourceOrigin::Created,
             format: RepresentationFormat::PortableMarkdown,
-            entrypoint_path: entrypoint.to_owned(),
-            entrypoint_content: content.to_owned(),
-            bundle_digest: crate::test_id("bundle"),
-            files: vec![ResourceFile {
-                relative_path: entrypoint.to_owned(),
-                digest: "bundle".to_owned(),
-                size: content.len() as u64,
-                media_type: "text/markdown".to_owned(),
-                executable: false,
-            }],
-            sources: vec![],
+            ..resource_fields(kind, "shared", entrypoint, content)
         })?)
-    }
-
-    fn bundle(
-        resource: &Resource,
-    ) -> std::result::Result<CanonicalBundle, Box<dyn std::error::Error>> {
-        Ok(CanonicalBundle::from_verified_files(vec![
-            CanonicalBundleFile {
-                relative_path: resource.entrypoint_path.clone(),
-                content: resource.entrypoint_content.as_bytes().to_vec(),
-                executable: false,
-                media_type: "text/markdown".to_owned(),
-            },
-        ])?)
     }
 
     struct Fixture {
@@ -1051,22 +1018,13 @@ mod tests {
     fn user_target(
         environment: &HarnessEnvironment,
         harness: HarnessId,
-    ) -> std::result::Result<HarnessTarget, Box<dyn std::error::Error>> {
-        let stub = HarnessTarget {
-            id: crate::test_id("stub"),
-            harness,
-            scope: Scope::User,
-            label: String::new(),
-            root_path: String::new(),
-            install_roots: domain::installation::ResourceInstallRoots::default(),
-            project_id: None,
-            available: true,
-        };
+    ) -> TestResult<HarnessTarget> {
+        let stub = test_fixtures::user_target(harness, "");
         let id = format!("{}:user:user", harness.wire_value());
         Ok(linked_owner_target(environment, &stub, &id).ok_or("missing user target")?)
     }
 
-    fn fixture(kind: ResourceKind) -> std::result::Result<Fixture, Box<dyn std::error::Error>> {
+    fn fixture(kind: ResourceKind) -> TestResult<Fixture> {
         let home = TempDir::new()?;
         for directory in [".claude/skills", ".codex", ".agents/skills"] {
             fs::create_dir_all(home.path().join(directory))?;
@@ -1075,7 +1033,7 @@ mod tests {
         let alias = user_target(&environment, HarnessId::ClaudeCode)?;
         let owner = user_target(&environment, HarnessId::Codex)?;
         let resource = resource(kind)?;
-        let bundle = bundle(&resource)?;
+        let bundle = bundle(&resource, &[]);
         Ok(Fixture {
             home,
             environment,
@@ -1086,9 +1044,7 @@ mod tests {
         })
     }
 
-    fn install_owner(
-        fixture: &Fixture,
-    ) -> std::result::Result<InstallationReceipt, Box<dyn std::error::Error>> {
+    fn install_owner(fixture: &Fixture) -> TestResult<InstallationReceipt> {
         let plan = plan_install(&fixture.resource, &fixture.bundle, &fixture.owner, None)?;
         Ok(apply_install(
             &fixture.resource,
@@ -1100,9 +1056,7 @@ mod tests {
         )?)
     }
 
-    fn owner_link(
-        fixture: &Fixture,
-    ) -> std::result::Result<LinkedAlias, Box<dyn std::error::Error>> {
+    fn owner_link(fixture: &Fixture) -> TestResult<LinkedAlias> {
         let owner_receipt = install_owner(fixture)?;
         Ok(link_from_owner(
             &fixture.resource,
@@ -1113,7 +1067,7 @@ mod tests {
         )?)
     }
 
-    fn alias_path(fixture: &Fixture) -> std::result::Result<PathBuf, Box<dyn std::error::Error>> {
+    fn alias_path(fixture: &Fixture) -> TestResult<PathBuf> {
         Ok(artifact_path(
             &fixture.resource,
             &fixture.bundle,
@@ -1163,9 +1117,7 @@ mod tests {
         remove_linked_installation(&fixture.alias, &fixture.environment, receipt)
     }
 
-    fn install_alias(
-        fixture: &Fixture,
-    ) -> std::result::Result<InstallationReceipt, Box<dyn std::error::Error>> {
+    fn install_alias(fixture: &Fixture) -> TestResult<InstallationReceipt> {
         let plan = plan_alias(fixture, None, owner_link(fixture)?)?;
         Ok(apply_alias(fixture, &plan, None)?)
     }
@@ -1359,14 +1311,9 @@ mod tests {
         fs::create_dir_all(project.join(".codex"))?;
         let environment = HarnessEnvironment::for_home(root.path().join("home"));
         let stub = HarnessTarget {
-            id: crate::test_id("stub"),
-            harness: HarnessId::ClaudeCode,
             scope: Scope::Project,
-            label: String::new(),
-            root_path: project.to_string_lossy().into_owned(),
-            install_roots: domain::installation::ResourceInstallRoots::default(),
             project_id: Some("project".to_owned()),
-            available: true,
+            ..test_fixtures::user_target(HarnessId::ClaudeCode, &project.to_string_lossy())
         };
         let mut alias = linked_owner_target(&environment, &stub, "claude-code:project:project")
             .ok_or("missing alias")?;
@@ -1375,7 +1322,7 @@ mod tests {
         alias.available = true;
         owner.available = true;
         let resource = resource(ResourceKind::Instruction)?;
-        let bundle = bundle(&resource)?;
+        let bundle = bundle(&resource, &[]);
         let owner_plan = plan_install(&resource, &bundle, &owner, None)?;
         assert!(plan_pending_link(&resource, &bundle, &alias, &owner, &owner_plan).is_err());
         let owner_receipt =
@@ -1398,13 +1345,9 @@ mod tests {
         let alias = project.join(".claude/CLAUDE.md");
         let target = HarnessTarget {
             id: crate::test_id("claude-code:project:project"),
-            harness: HarnessId::ClaudeCode,
             scope: Scope::Project,
-            label: String::new(),
-            root_path: project.to_string_lossy().into_owned(),
-            install_roots: domain::installation::ResourceInstallRoots::default(),
             project_id: Some("project".to_owned()),
-            available: true,
+            ..test_fixtures::user_target(HarnessId::ClaudeCode, &project.to_string_lossy())
         };
         let receipt = InstallationReceipt {
             id: crate::test_id("receipt"),

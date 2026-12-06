@@ -1,13 +1,11 @@
 //! Plugin records read from fixture harness homes (never the real `~/.claude` or `~/.codex`).
 
 use super::*;
-use domain::identifiers::TargetId;
-use domain::installation::{HarnessTarget, ResourceInstallRoots};
+use crate::test_fixtures::{TestResult, user_target};
+use domain::installation::HarnessTarget;
 use domain::resource::{ResourceKind, Scope};
 use engine::plugin_provision::{PluginInventory, UpstreamPlugin, plugin_targets};
 use std::os::unix::fs::symlink;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const SKILL: &str = "---\nname: release-notes\ndescription: Write release notes\n---\n\n# Notes\n";
 
@@ -18,7 +16,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+    fn new() -> TestResult<Self> {
         let dir = tempfile::tempdir()?;
         let home = dir.path().canonicalize()?.join("home");
         fs::create_dir_all(home.join(".claude"))?;
@@ -36,7 +34,7 @@ impl Fixture {
         self.home.join(".claude").join(relative)
     }
 
-    fn plugin(&self, skill: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    fn plugin(&self, skill: &str) -> TestResult<PathBuf> {
         let folder = self.claude("plugins/cache/acme/acme-tools/1.0.0");
         write(&folder.join("skills/release-notes/SKILL.md"), skill)?;
         write(
@@ -77,7 +75,7 @@ impl Fixture {
         self.home.join("managed")
     }
 
-    fn project(&self, name: &str) -> Result<Project, Box<dyn std::error::Error>> {
+    fn project(&self, name: &str) -> TestResult<Project> {
         let path = self.home.join(name);
         fs::create_dir_all(&path)?;
         Ok(Project {
@@ -102,7 +100,7 @@ fn enable(settings: &Path, enabled: bool) -> TestResult {
     )
 }
 
-fn digest_of(text: &str) -> Result<BundleDigest, Box<dyn std::error::Error>> {
+fn digest_of(text: &str) -> TestResult<BundleDigest> {
     let dir = tempfile::tempdir()?;
     let folder = dir.path().join("release-notes");
     fs::create_dir_all(&folder)?;
@@ -111,23 +109,15 @@ fn digest_of(text: &str) -> Result<BundleDigest, Box<dyn std::error::Error>> {
 }
 
 fn target(harness: HarnessId, project: Option<&Project>) -> HarnessTarget {
-    let id = project.map_or_else(
-        || format!("{}-user", harness.wire_value()),
-        |project| format!("{}-{}", harness.wire_value(), project.id),
-    );
-    HarnessTarget {
-        id: TargetId::try_new(id).unwrap_or_else(|error| panic!("{error}")),
-        harness,
-        scope: if project.is_some() {
-            Scope::Project
-        } else {
-            Scope::User
+    let user = user_target(harness, "/nowhere");
+    match project {
+        None => user,
+        Some(project) => HarnessTarget {
+            id: crate::test_id(format!("{}-{}", harness.wire_value(), project.id)),
+            scope: Scope::Project,
+            project_id: Some(project.id.clone()),
+            ..user
         },
-        label: "Target".to_owned(),
-        root_path: "/nowhere".to_owned(),
-        install_roots: ResourceInstallRoots::default(),
-        project_id: project.map(|project| project.id.clone()),
-        available: true,
     }
 }
 
@@ -511,7 +501,7 @@ fn an_unchanged_observation_reads_nothing() -> TestResult {
     Ok(())
 }
 
-fn codex_plugin(fixture: &Fixture, version: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+fn codex_plugin(fixture: &Fixture, version: &str) -> TestResult<PathBuf> {
     let folder = fixture
         .home
         .join(".codex/plugins/cache/acme/acme-tools")
@@ -562,7 +552,7 @@ fn codex_counts_one_cached_version_with_an_explicit_enablement() -> TestResult {
     Ok(())
 }
 
-fn enabled_user_plugin(fixture: &Fixture) -> Result<PathBuf, Box<dyn std::error::Error>> {
+fn enabled_user_plugin(fixture: &Fixture) -> TestResult<PathBuf> {
     let folder = fixture.plugin(SKILL)?;
     fixture.install(&folder, "user", None)?;
     enable(&fixture.claude("settings.json"), true)?;
@@ -847,11 +837,7 @@ fn a_version_control_folder_does_not_void_a_plugin() -> TestResult {
     Ok(())
 }
 
-fn installed_digest(
-    folder: &Path,
-    path: &str,
-    kind: ResourceKind,
-) -> Result<BundleDigest, Box<dyn std::error::Error>> {
+fn installed_digest(folder: &Path, path: &str, kind: ResourceKind) -> TestResult<BundleDigest> {
     let (files, _) = crate::folder_import::read_plugin_folder(folder)?;
     let snapshot =
         domain::upstream::UpstreamSnapshot::new(CommitId::parse(&"a".repeat(40))?, files)?;
@@ -1221,8 +1207,7 @@ fn team_plugins_are_the_enabled_ones_from_declared_marketplaces() {
 }
 
 #[test]
-fn team_plugins_are_read_from_the_committed_settings_only() -> Result<(), Box<dyn std::error::Error>>
-{
+fn team_plugins_are_read_from_the_committed_settings_only() -> TestResult {
     let project = tempfile::tempdir()?;
     std::fs::create_dir_all(project.path().join(".claude"))?;
     std::fs::write(

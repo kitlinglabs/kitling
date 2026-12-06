@@ -1,9 +1,7 @@
 use super::*;
+use crate::test_fixtures::TestResult;
 use std::collections::BTreeMap;
 use std::fs;
-
-type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
-type Outcome<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn skill_file(path: &str, content: &str) -> SkillFile {
     SkillFile {
@@ -20,7 +18,7 @@ fn skill(name: &str) -> Vec<SkillFile> {
     )]
 }
 
-fn json_at(path: &Path) -> Outcome<Value> {
+fn json_at(path: &Path) -> TestResult<Value> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
@@ -30,7 +28,7 @@ fn write(path: &Path, content: &str) -> TestResult {
     Ok(())
 }
 
-fn tree(root: &Path) -> Outcome<BTreeMap<String, Vec<u8>>> {
+fn tree(root: &Path) -> TestResult<BTreeMap<String, Vec<u8>>> {
     fn walk(root: &Path, folder: &Path, files: &mut BTreeMap<String, Vec<u8>>) -> TestResult {
         for entry in fs::read_dir(folder)? {
             let entry = entry?;
@@ -56,7 +54,7 @@ fn paths(tree: &BTreeMap<String, Vec<u8>>) -> Vec<&str> {
     tree.keys().map(String::as_str).collect()
 }
 
-fn clone() -> Outcome<(tempfile::TempDir, PathBuf)> {
+fn clone() -> TestResult<(tempfile::TempDir, PathBuf)> {
     let parent = tempfile::tempdir()?;
     let root = parent.path().join("team-plugins");
     fs::create_dir_all(root.join(".git"))?;
@@ -68,7 +66,7 @@ fn bundle(root: &Path) -> TestResult {
     Ok(())
 }
 
-fn publish(root: &Path, name: &str, files: &[SkillFile]) -> Outcome<PublishPlan> {
+fn publish(root: &Path, name: &str, files: &[SkillFile]) -> TestResult<PublishPlan> {
     let plan = plan_publish(
         root,
         &layout_of(root)?,

@@ -173,7 +173,8 @@ pub fn delivery_bundle(
 mod tests {
     use super::*;
     use crate::fingerprint::sha256;
-    use domain::resource::{ResourceFields, ResourceFile, ResourceOrigin};
+    use crate::test_fixtures::resource_fields;
+    use domain::resource::{ResourceFields, ResourceFile};
     use engine::canonical_bundle::CanonicalBundleFile;
 
     fn fixture(entrypoint: &str, script: &[u8]) -> (Resource, CanonicalBundle) {
@@ -210,25 +211,14 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let resource = Resource::try_from_fields(ResourceFields {
-            id: crate::test_id("resource-1"),
             name: "Deploy".into(),
-            slug: crate::test_id("deploy"),
             description: "Deploys.".into(),
-            kind,
-            invocation_policy: domain::resource::InvocationPolicy::default(),
-            instruction: None,
             version: "1.0.0".into(),
             author: "x".into(),
-            tags: Vec::new(),
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: "2026-01-01T00:00:00Z".into(),
-            origin: ResourceOrigin::Created,
             format: domain::resource::RepresentationFormat::AgentSkill,
-            entrypoint_path: "SKILL.md".into(),
-            entrypoint_content: entrypoint.into(),
             bundle_digest: domain::identifiers::BundleDigest::of_manifest(&manifest),
             files: manifest,
-            sources: Vec::new(),
+            ..resource_fields(kind, "deploy", "SKILL.md", entrypoint)
         })
         .unwrap_or_else(|error| panic!("fixture: {error}"));
         let bundle = CanonicalBundle::from_verified_files(files)

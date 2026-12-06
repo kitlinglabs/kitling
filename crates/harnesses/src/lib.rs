@@ -30,6 +30,8 @@ pub mod skill_archive;
 pub mod spec;
 #[cfg(test)]
 mod spec_parity_tests;
+#[cfg(test)]
+pub(crate) mod test_fixtures;
 pub mod trial;
 pub mod trust_flags;
 pub mod upstream_archive;

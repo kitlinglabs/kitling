@@ -76,10 +76,8 @@ impl Fixture {
 
 fn skill(resource_key: &str, directory: &Path, name: &str) -> ActivityResource {
     ActivityResource {
-        resource_key: resource_key.to_owned(),
-        native_paths: vec![directory.to_path_buf(), directory.join("SKILL.md")],
-        agent_names: Vec::new(),
         skill_names: vec![name.to_owned()],
+        ..ActivityResource::skill_dir(resource_key, directory)
     }
 }
 

@@ -3,6 +3,7 @@ use super::{
     confinement::confined_unlink, confinement::open_directory_without_following,
     confinement::validated_directory_identity, remove_symlink_alias,
 };
+use crate::test_fixtures::TestResult;
 use crate::{
     error::HarnessError,
     fingerprint::{TargetArtifactEntry, TargetEntryKind, sha256},
@@ -32,7 +33,7 @@ fn rendered(directory: bool, files: &[(&str, &str)]) -> crate::catalog::TargetAr
 }
 
 #[cfg(unix)]
-fn sidecar_names(parent: &std::path::Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+fn sidecar_names(parent: &std::path::Path) -> TestResult<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(parent)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
@@ -45,8 +46,7 @@ fn sidecar_names(parent: &std::path::Path) -> Result<Vec<String>, Box<dyn std::e
 
 #[cfg(unix)]
 #[test]
-fn file_update_preserves_a_stricter_mode_and_leaves_no_sidecars()
--> Result<(), Box<dyn std::error::Error>> {
+fn file_update_preserves_a_stricter_mode_and_leaves_no_sidecars() -> TestResult {
     use std::os::unix::fs::PermissionsExt as _;
 
     let fixture = tempfile::tempdir()?;
@@ -82,8 +82,7 @@ fn new_files_keep_the_default_mode_and_executable_updates_gain_execute_bits() {
 
 #[cfg(unix)]
 #[test]
-fn directory_update_swaps_in_place_and_preserves_the_directory_mode()
--> Result<(), Box<dyn std::error::Error>> {
+fn directory_update_swaps_in_place_and_preserves_the_directory_mode() -> TestResult {
     use std::os::unix::fs::PermissionsExt as _;
 
     let fixture = tempfile::tempdir()?;
@@ -111,7 +110,7 @@ fn directory_update_swaps_in_place_and_preserves_the_directory_mode()
 
 #[cfg(target_vendor = "apple")]
 #[test]
-fn confined_exchange_swaps_directories_atomically() -> Result<(), Box<dyn std::error::Error>> {
+fn confined_exchange_swaps_directories_atomically() -> TestResult {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     fs::create_dir_all(root.join("left"))?;
@@ -131,8 +130,7 @@ fn confined_exchange_swaps_directories_atomically() -> Result<(), Box<dyn std::e
 
 #[cfg(unix)]
 #[test]
-fn hard_linked_file_backups_recover_in_both_precommit_phases()
--> Result<(), Box<dyn std::error::Error>> {
+fn hard_linked_file_backups_recover_in_both_precommit_phases() -> TestResult {
     for phase in ["staged", "backed-up"] {
         let fixture = tempfile::tempdir()?;
         let root = fixture.path().join("root");
@@ -183,8 +181,7 @@ fn hard_linked_file_backups_recover_in_both_precommit_phases()
 
 #[cfg(unix)]
 #[test]
-fn hard_linked_backup_to_a_different_file_is_not_trusted() -> Result<(), Box<dyn std::error::Error>>
-{
+fn hard_linked_backup_to_a_different_file_is_not_trusted() -> TestResult {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     fs::create_dir_all(&root)?;
@@ -217,8 +214,7 @@ fn hard_linked_backup_to_a_different_file_is_not_trusted() -> Result<(), Box<dyn
 }
 
 #[test]
-fn inspection_rejects_oversized_files_without_reading_them()
--> Result<(), Box<dyn std::error::Error>> {
+fn inspection_rejects_oversized_files_without_reading_them() -> TestResult {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     fs::create_dir_all(root.join("skill"))?;
@@ -233,7 +229,7 @@ fn inspection_rejects_oversized_files_without_reading_them()
 }
 
 #[test]
-fn inspection_rejects_unbounded_nesting() -> Result<(), Box<dyn std::error::Error>> {
+fn inspection_rejects_unbounded_nesting() -> TestResult {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     let mut deep = root.join("skill");
@@ -251,7 +247,7 @@ fn inspection_rejects_unbounded_nesting() -> Result<(), Box<dyn std::error::Erro
 
 #[cfg(unix)]
 #[test]
-fn fifo_artifacts_are_rejected_without_blocking() -> Result<(), Box<dyn std::error::Error>> {
+fn fifo_artifacts_are_rejected_without_blocking() -> TestResult {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     fs::create_dir_all(&root)?;
@@ -271,7 +267,7 @@ fn fifo_artifacts_are_rejected_without_blocking() -> Result<(), Box<dyn std::err
 
 #[cfg(unix)]
 #[test]
-fn bounded_opens_do_not_follow_a_final_symlink() -> Result<(), Box<dyn std::error::Error>> {
+fn bounded_opens_do_not_follow_a_final_symlink() -> TestResult {
     let fixture = tempfile::tempdir()?;
     fs::write(fixture.path().join("secret"), b"outside")?;
     let link = fixture.path().join("link");
@@ -287,8 +283,7 @@ fn bounded_opens_do_not_follow_a_final_symlink() -> Result<(), Box<dyn std::erro
 
 #[cfg(unix)]
 #[test]
-fn read_artifact_accepts_verified_root_links_for_files_and_directories()
--> Result<(), Box<dyn std::error::Error>> {
+fn read_artifact_accepts_verified_root_links_for_files_and_directories() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let fixture = tempfile::tempdir()?;
@@ -328,8 +323,7 @@ fn read_artifact_accepts_verified_root_links_for_files_and_directories()
 
 #[cfg(unix)]
 #[test]
-fn descriptor_relative_operations_reject_a_symlinked_ancestor()
--> Result<(), Box<dyn std::error::Error>> {
+fn descriptor_relative_operations_reject_a_symlinked_ancestor() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let fixture = tempfile::tempdir()?;
@@ -348,7 +342,7 @@ fn descriptor_relative_operations_reject_a_symlinked_ancestor()
 
 #[cfg(unix)]
 #[test]
-fn opened_directory_identity_rejects_a_replaced_root() -> Result<(), Box<dyn std::error::Error>> {
+fn opened_directory_identity_rejects_a_replaced_root() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let fixture = tempfile::tempdir()?;
@@ -372,8 +366,7 @@ fn opened_directory_identity_rejects_a_replaced_root() -> Result<(), Box<dyn std
 }
 
 #[test]
-fn descriptor_relative_operations_rename_and_remove_inside_the_opened_root()
--> Result<(), Box<dyn std::error::Error>> {
+fn descriptor_relative_operations_rename_and_remove_inside_the_opened_root() -> TestResult {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     fs::create_dir_all(&root)?;
@@ -390,8 +383,7 @@ fn descriptor_relative_operations_rename_and_remove_inside_the_opened_root()
 
 #[cfg(unix)]
 #[test]
-fn tracked_symlink_alias_removal_unlinks_only_the_alias() -> Result<(), Box<dyn std::error::Error>>
-{
+fn tracked_symlink_alias_removal_unlinks_only_the_alias() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let fixture = tempfile::tempdir()?;
@@ -412,8 +404,7 @@ fn tracked_symlink_alias_removal_unlinks_only_the_alias() -> Result<(), Box<dyn 
 
 #[cfg(unix)]
 #[test]
-fn tracked_symlink_alias_removal_handles_a_broken_alias() -> Result<(), Box<dyn std::error::Error>>
-{
+fn tracked_symlink_alias_removal_handles_a_broken_alias() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let fixture = tempfile::tempdir()?;
@@ -433,8 +424,7 @@ fn tracked_symlink_alias_removal_handles_a_broken_alias() -> Result<(), Box<dyn 
 
 #[cfg(unix)]
 #[test]
-fn tracked_symlink_alias_removal_rejects_retargeted_and_regular_entries()
--> Result<(), Box<dyn std::error::Error>> {
+fn tracked_symlink_alias_removal_rejects_retargeted_and_regular_entries() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let fixture = tempfile::tempdir()?;
@@ -460,8 +450,7 @@ fn tracked_symlink_alias_removal_rejects_retargeted_and_regular_entries()
 
 #[cfg(unix)]
 #[test]
-fn tracked_symlink_alias_removal_rejects_a_symlinked_ancestor()
--> Result<(), Box<dyn std::error::Error>> {
+fn tracked_symlink_alias_removal_rejects_a_symlinked_ancestor() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let fixture = tempfile::tempdir()?;
@@ -490,7 +479,7 @@ fn tracked_symlink_alias_removal_rejects_a_symlinked_ancestor()
 
 #[cfg(unix)]
 #[test]
-fn rollback_does_not_restore_a_substituted_symlink() -> Result<(), Box<dyn std::error::Error>> {
+fn rollback_does_not_restore_a_substituted_symlink() -> TestResult {
     use std::os::unix::fs::symlink;
 
     let fixture = tempfile::tempdir()?;
@@ -519,7 +508,7 @@ fn rollback_does_not_restore_a_substituted_symlink() -> Result<(), Box<dyn std::
 }
 
 #[test]
-fn rollback_does_not_restore_changed_bytes() -> Result<(), Box<dyn std::error::Error>> {
+fn rollback_does_not_restore_changed_bytes() -> TestResult {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     fs::create_dir_all(&root)?;
@@ -545,8 +534,7 @@ fn rollback_does_not_restore_changed_bytes() -> Result<(), Box<dyn std::error::E
 
 #[cfg(unix)]
 #[test]
-fn rollback_does_not_restore_a_substituted_special_file() -> Result<(), Box<dyn std::error::Error>>
-{
+fn rollback_does_not_restore_a_substituted_special_file() -> TestResult {
     use std::os::unix::fs::FileTypeExt;
     use std::os::unix::net::UnixListener;
 

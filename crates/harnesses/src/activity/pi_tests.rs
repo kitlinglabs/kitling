@@ -1,66 +1,14 @@
+use super::test_support::{events, observe, temporary, write_jsonl};
 use super::*;
 use crate::error::{HarnessError, Result};
 use serde_json::{Value, json};
-use std::fs;
 use std::path::Path;
 
 const SESSION: &str =
     "--Users-me-project--/2026-11-20T10-00-00-000Z_019e5b5c-f198-7131-9ce9-da33467ca42c.jsonl";
 const STARTED: &str = "2026-11-20T10:00:00.000Z";
 const STARTED_MS: i64 = 1_795_168_800_000;
-
-fn io(path: &Path) -> impl FnOnce(std::io::Error) -> HarnessError + '_ {
-    move |source| HarnessError::Io {
-        path: path.to_path_buf(),
-        source,
-    }
-}
-
-fn temporary() -> Result<tempfile::TempDir> {
-    tempfile::tempdir().map_err(io(Path::new("pi-activity-test")))
-}
-
-fn lines(records: &[Value]) -> String {
-    let mut content = String::new();
-    for record in records {
-        content.push_str(&record.to_string());
-        content.push('\n');
-    }
-    content
-}
-
-fn write_session(root: &Path, relative: &str, records: &[Value]) -> Result<()> {
-    let path = root.join(relative);
-    let parent = path
-        .parent()
-        .ok_or_else(|| HarnessError::InvalidRoot(path.clone()))?;
-    fs::create_dir_all(parent).map_err(io(parent))?;
-    fs::write(&path, lines(records)).map_err(io(&path))
-}
-
-fn observe(root: &Path, resources: &[ActivityResource]) -> Result<ActivityReport> {
-    observe_activity_page(
-        TranscriptFormat::PiSessions,
-        root,
-        resources,
-        None,
-        None,
-        ActivityLimits::default(),
-    )
-}
-
-fn resource(resource_key: &str, paths: &[&Path]) -> ActivityResource {
-    ActivityResource {
-        resource_key: resource_key.to_owned(),
-        native_paths: paths.iter().map(|path| path.to_path_buf()).collect(),
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }
-}
-
-fn skill(resource_key: &str, directory: &Path) -> ActivityResource {
-    resource(resource_key, &[directory, &directory.join("SKILL.md")])
-}
+const FORMAT: TranscriptFormat = TranscriptFormat::PiSessions;
 
 fn header() -> Value {
     json!({
@@ -112,17 +60,7 @@ fn skill_block(name: &str, skill_md: &Path) -> String {
 }
 
 fn loads(report: &ActivityReport) -> Vec<(&str, ActivityConfidence, ActivityDetectionMethod)> {
-    let mut loads = report
-        .events
-        .iter()
-        .map(|event| {
-            (
-                event.resource_key.as_str(),
-                event.confidence,
-                event.detection_method,
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut loads = events(report);
     loads.sort_by_key(|(key, _, method)| (*key, format!("{method:?}")));
     loads
 }
@@ -131,13 +69,13 @@ fn loads(report: &ActivityReport) -> Vec<(&str, ActivityConfidence, ActivityDete
 fn the_header_starts_one_session_at_its_timestamp() -> Result<()> {
     let temporary = temporary()?;
     let root = temporary.path().join("sessions");
-    write_session(
+    write_jsonl(
         &root,
         SESSION,
         &[header(), entry("a1", None, 1, &user_text("hello"))],
     )?;
 
-    let report = observe(&root, &[])?;
+    let report = observe(FORMAT, &root, &[], None)?;
 
     assert_eq!(report.sessions.len(), 1);
     assert_eq!(report.sessions[0].relative_path, SESSION);
@@ -153,7 +91,7 @@ fn a_skill_command_block_is_a_confirmed_load_and_a_typed_command_is_not() -> Res
     let root = temporary.path().join("sessions");
     let review = temporary.path().join("home/.pi/agent/skills/review");
     let other = temporary.path().join("home/.agents/skills/other");
-    write_session(
+    write_jsonl(
         &root,
         SESSION,
         &[
@@ -180,9 +118,12 @@ fn a_skill_command_block_is_a_confirmed_load_and_a_typed_command_is_not() -> Res
             ),
         ],
     )?;
-    let resources = [skill("review", &review), skill("other", &other)];
+    let resources = [
+        ActivityResource::skill_dir("review", &review),
+        ActivityResource::skill_dir("other", &other),
+    ];
 
-    let report = observe(&root, &resources)?;
+    let report = observe(FORMAT, &root, &resources, None)?;
 
     assert_eq!(
         loads(&report),
@@ -217,7 +158,7 @@ fn read_and_bash_tool_calls_naming_a_registered_path_are_inferred() -> Result<()
     let unregistered = temporary
         .path()
         .join("home/.pi/agent/skills/unknown/SKILL.md");
-    write_session(
+    write_jsonl(
         &root,
         SESSION,
         &[
@@ -257,9 +198,12 @@ fn read_and_bash_tool_calls_naming_a_registered_path_are_inferred() -> Result<()
             ),
         ],
     )?;
-    let resources = [skill("effect", &effect), resource("ship", &[&prompt])];
+    let resources = [
+        ActivityResource::skill_dir("effect", &effect),
+        ActivityResource::paths("ship", [&prompt]),
+    ];
 
-    let report = observe(&root, &resources)?;
+    let report = observe(FORMAT, &root, &resources, None)?;
 
     assert_eq!(
         loads(&report),
@@ -290,16 +234,16 @@ fn branched_entries_count_once_across_rescans_and_appends() -> Result<()> {
         entry("c1", None, 1, &user_text("go")),
         entry("c2", Some("c1"), 2, &read("call_a")),
     ];
-    write_session(&root, SESSION, &first)?;
-    let resources = [skill("effect", &effect)];
-    let initial = observe(&root, &resources)?;
+    write_jsonl(&root, SESSION, &first)?;
+    let resources = [ActivityResource::skill_dir("effect", &effect)];
+    let initial = observe(FORMAT, &root, &resources, None)?;
     assert_eq!(initial.events.len(), 1);
 
     // `/tree` back to c1 and a second branch, appended to the same file.
     let mut branched = first.to_vec();
     branched.push(entry("c3", Some("c1"), 3, &read("call_b")));
-    write_session(&root, SESSION, &branched)?;
-    let full = observe(&root, &resources)?;
+    write_jsonl(&root, SESSION, &branched)?;
+    let full = observe(FORMAT, &root, &resources, None)?;
     assert_eq!(full.events.len(), 2);
 
     let incremental = observe_activity_changes(
@@ -337,7 +281,7 @@ fn a_version_one_session_without_entry_ids_still_reports_loads() -> Result<()> {
             "message": tool_call("call_1", "read", &json!({"path": effect.join("SKILL.md")}))
         })
     };
-    write_session(
+    write_jsonl(
         &root,
         SESSION,
         &[
@@ -347,7 +291,12 @@ fn a_version_one_session_without_entry_ids_still_reports_loads() -> Result<()> {
         ],
     )?;
 
-    let report = observe(&root, &[skill("effect", &effect)])?;
+    let report = observe(
+        FORMAT,
+        &root,
+        &[ActivityResource::skill_dir("effect", &effect)],
+        None,
+    )?;
 
     assert_eq!(report.sessions.len(), 1);
     assert_eq!(report.events.len(), 2, "two entries, two loads");
@@ -366,7 +315,7 @@ fn a_large_image_line_is_skipped_without_losing_later_evidence() -> Result<()> {
             {"type": "image", "mimeType": "image/png", "data": "A".repeat(2 * 1024 * 1024)}
         ]
     });
-    write_session(
+    write_jsonl(
         &root,
         SESSION,
         &[
@@ -381,7 +330,12 @@ fn a_large_image_line_is_skipped_without_losing_later_evidence() -> Result<()> {
         ],
     )?;
 
-    let report = observe(&root, &[skill("effect", &effect)])?;
+    let report = observe(
+        FORMAT,
+        &root,
+        &[ActivityResource::skill_dir("effect", &effect)],
+        None,
+    )?;
 
     assert_eq!(report.events.len(), 1);
     assert!(!report.truncated);
@@ -402,12 +356,12 @@ fn only_session_files_one_folder_deep_are_read() -> Result<()> {
             &tool_call("call_1", "read", &json!({"path": effect.join("SKILL.md")})),
         ),
     ];
-    write_session(&root, SESSION, &records)?;
-    write_session(&root, "stray.jsonl", &records)?;
-    write_session(&root, "--a--/nested/deeper.jsonl", &records)?;
-    let resources = [skill("effect", &effect)];
+    write_jsonl(&root, SESSION, &records)?;
+    write_jsonl(&root, "stray.jsonl", &records)?;
+    write_jsonl(&root, "--a--/nested/deeper.jsonl", &records)?;
+    let resources = [ActivityResource::skill_dir("effect", &effect)];
 
-    let report = observe(&root, &resources)?;
+    let report = observe(FORMAT, &root, &resources, None)?;
     assert_eq!(report.sessions.len(), 1);
     assert_eq!(report.events.len(), 1);
 
@@ -432,7 +386,7 @@ fn loads_before_the_window_are_not_reported() -> Result<()> {
     let temporary = temporary()?;
     let root = temporary.path().join("sessions");
     let effect = temporary.path().join("home/.pi/agent/skills/effect");
-    write_session(
+    write_jsonl(
         &root,
         SESSION,
         &[
@@ -455,7 +409,7 @@ fn loads_before_the_window_are_not_reported() -> Result<()> {
     let report = observe_activity_page(
         TranscriptFormat::PiSessions,
         &root,
-        &[skill("effect", &effect)],
+        &[ActivityResource::skill_dir("effect", &effect)],
         Some(STARTED_MS + 10 * 60_000),
         None,
         ActivityLimits::default(),

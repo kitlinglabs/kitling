@@ -434,6 +434,7 @@ fn bounded_line(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::TestResult;
     use std::fs;
     use tempfile::tempdir;
 
@@ -441,8 +442,7 @@ mod tests {
                          license: MIT\n---\n# Release notes\n";
 
     #[test]
-    fn a_skill_folder_reads_with_digests_modes_and_frontmatter()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_skill_folder_reads_with_digests_modes_and_frontmatter() -> TestResult {
         let root = tempdir()?;
         let folder = root.path().join("release-notes");
         fs::create_dir_all(folder.join("scripts"))?;
@@ -475,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn an_upstream_member_reads_like_a_folder() -> Result<(), Box<dyn std::error::Error>> {
+    fn an_upstream_member_reads_like_a_folder() -> TestResult {
         use domain::upstream::UpstreamFile;
         let file = |path: &str, content: &str, executable: bool| UpstreamFile {
             path: path.into(),
@@ -531,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_agent_reads_as_one_claude_code_agent() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_plugin_agent_reads_as_one_claude_code_agent() -> TestResult {
         use domain::upstream::UpstreamFile;
         let bundle = read_upstream(
             ResourceKind::Agent,
@@ -555,8 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn version_control_folders_and_links_are_skipped_and_reported()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn version_control_folders_and_links_are_skipped_and_reported() -> TestResult {
         let root = tempdir()?;
         let folder = root.path().join("skill");
         fs::create_dir_all(folder.join(".git"))?;
@@ -591,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_file_is_refused_with_a_typed_error() -> Result<(), Box<dyn std::error::Error>> {
+    fn an_oversized_file_is_refused_with_a_typed_error() -> TestResult {
         let root = tempdir()?;
         let folder = root.path().join("skill");
         fs::create_dir_all(&folder)?;
@@ -606,8 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn colliding_names_are_refused_where_the_disk_keeps_both()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn colliding_names_are_refused_where_the_disk_keeps_both() -> TestResult {
         let root = tempdir()?;
         let folder = root.path().join("skill");
         fs::create_dir_all(&folder)?;
@@ -631,8 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn decomposed_and_composed_names_are_refused_where_the_disk_keeps_both()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn decomposed_and_composed_names_are_refused_where_the_disk_keeps_both() -> TestResult {
         let root = tempdir()?;
         let folder = root.path().join("skill");
         fs::create_dir_all(&folder)?;
@@ -656,8 +653,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_name_that_is_not_utf8_is_refused_where_the_disk_allows_it()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_name_that_is_not_utf8_is_refused_where_the_disk_allows_it() -> TestResult {
         use std::os::unix::ffi::OsStrExt as _;
         let root = tempdir()?;
         let folder = root.path().join("skill");
@@ -676,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_without_skill_md_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_folder_without_skill_md_is_refused() -> TestResult {
         let root = tempdir()?;
         fs::write(root.path().join("README.md"), "x")?;
         assert!(matches!(

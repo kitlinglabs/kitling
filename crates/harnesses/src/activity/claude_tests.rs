@@ -1,3 +1,4 @@
+use super::test_support::{events, io, observe, temporary, write_jsonl};
 use super::*;
 use crate::error::{HarnessError, Result};
 use serde_json::{Value, json};
@@ -5,55 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const SESSION: &str = "-Users-me-project/5b19752c.jsonl";
-
-fn io(path: &Path) -> impl FnOnce(std::io::Error) -> HarnessError + '_ {
-    move |source| HarnessError::Io {
-        path: path.to_path_buf(),
-        source,
-    }
-}
-
-fn temporary() -> Result<tempfile::TempDir> {
-    tempfile::tempdir().map_err(io(Path::new("claude-activity-test")))
-}
-
-fn write_session(root: &Path, relative: &str, records: &[Value]) -> Result<()> {
-    let path = root.join(relative);
-    let parent = path
-        .parent()
-        .ok_or_else(|| HarnessError::InvalidRoot(path.clone()))?;
-    fs::create_dir_all(parent).map_err(io(parent))?;
-    let mut content = String::new();
-    for record in records {
-        content.push_str(&record.to_string());
-        content.push('\n');
-    }
-    fs::write(&path, content).map_err(io(&path))
-}
-
-fn observe(
-    root: &Path,
-    resources: &[ActivityResource],
-    since_ms: Option<i64>,
-) -> Result<ActivityReport> {
-    observe_activity_page(
-        TranscriptFormat::ClaudeCodeProjects,
-        root,
-        resources,
-        since_ms,
-        None,
-        ActivityLimits::default(),
-    )
-}
-
-fn skill(resource_key: &str, directory: &Path) -> ActivityResource {
-    ActivityResource {
-        resource_key: resource_key.to_owned(),
-        native_paths: vec![directory.to_path_buf(), directory.join("SKILL.md")],
-        agent_names: Vec::new(),
-        skill_names: Vec::new(),
-    }
-}
+const FORMAT: TranscriptFormat = TranscriptFormat::ClaudeCodeProjects;
 
 fn agent(resource_key: &str, name: &str) -> ActivityResource {
     ActivityResource {
@@ -98,20 +51,6 @@ fn tool_use(uuid: &str, timestamp: &str, id: &str, name: &str, input: &Value) ->
     })
 }
 
-fn methods(report: &ActivityReport) -> Vec<(&str, ActivityConfidence, ActivityDetectionMethod)> {
-    report
-        .events
-        .iter()
-        .map(|event| {
-            (
-                event.resource_key.as_str(),
-                event.confidence,
-                event.detection_method,
-            )
-        })
-        .collect()
-}
-
 #[test]
 fn confirms_skill_loads_from_meta_base_directory_records() -> Result<()> {
     let temporary = temporary()?;
@@ -127,7 +66,7 @@ fn confirms_skill_loads_from_meta_base_directory_records() -> Result<()> {
             other.display()
         )}
     });
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -138,12 +77,16 @@ fn confirms_skill_loads_from_meta_base_directory_records() -> Result<()> {
         ],
     )?;
     let report = observe(
+        FORMAT,
         temporary.path(),
-        &[skill("gpui", &directory), skill("gpui-component", &other)],
+        &[
+            ActivityResource::skill_dir("gpui", &directory),
+            ActivityResource::skill_dir("gpui-component", &other),
+        ],
         None,
     )?;
     assert_eq!(
-        methods(&report),
+        events(&report),
         vec![
             (
                 "gpui",
@@ -165,7 +108,7 @@ fn confirms_skill_loads_from_meta_base_directory_records() -> Result<()> {
 fn confirms_instruction_files_from_session_attachments() -> Result<()> {
     let temporary = temporary()?;
     let claude_md = temporary.path().join("home/.claude/CLAUDE.md");
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[json!({
@@ -182,6 +125,7 @@ fn confirms_instruction_files_from_session_attachments() -> Result<()> {
         })],
     )?;
     let report = observe(
+        FORMAT,
         temporary.path(),
         &[ActivityResource {
             resource_key: "instructions".to_owned(),
@@ -192,7 +136,7 @@ fn confirms_instruction_files_from_session_attachments() -> Result<()> {
         None,
     )?;
     assert_eq!(
-        methods(&report),
+        events(&report),
         vec![(
             "instructions",
             ActivityConfidence::Confirmed,
@@ -205,7 +149,7 @@ fn confirms_instruction_files_from_session_attachments() -> Result<()> {
 #[test]
 fn confirms_agents_by_unambiguous_subagent_type() -> Result<()> {
     let temporary = temporary()?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -233,6 +177,7 @@ fn confirms_agents_by_unambiguous_subagent_type() -> Result<()> {
         ],
     )?;
     let report = observe(
+        FORMAT,
         temporary.path(),
         &[
             agent("reviewer", "reviewer"),
@@ -242,7 +187,7 @@ fn confirms_agents_by_unambiguous_subagent_type() -> Result<()> {
         None,
     )?;
     assert_eq!(
-        methods(&report),
+        events(&report),
         vec![(
             "reviewer",
             ActivityConfidence::Confirmed,
@@ -256,7 +201,7 @@ fn confirms_agents_by_unambiguous_subagent_type() -> Result<()> {
 fn infers_resources_from_exact_bash_command_paths() -> Result<()> {
     let temporary = temporary()?;
     let directory = temporary.path().join("home/.claude/skills/router");
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -276,9 +221,14 @@ fn infers_resources_from_exact_bash_command_paths() -> Result<()> {
             ),
         ],
     )?;
-    let report = observe(temporary.path(), &[skill("router", &directory)], None)?;
+    let report = observe(
+        FORMAT,
+        temporary.path(),
+        &[ActivityResource::skill_dir("router", &directory)],
+        None,
+    )?;
     assert_eq!(
-        methods(&report),
+        events(&report),
         vec![(
             "router",
             ActivityConfidence::Inferred,
@@ -293,23 +243,28 @@ fn scans_subagent_transcripts_and_skips_other_files() -> Result<()> {
     let temporary = temporary()?;
     let directory = temporary.path().join("home/.claude/skills/router");
     let load = [skill_load("u-1", "2026-09-28T10:00:00Z", &directory, true)];
-    write_session(
+    write_jsonl(
         temporary.path(),
         "-Users-me-project/5b19752c/subagents/agent-a1.jsonl",
         &load,
     )?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         "-Users-me-project/5b19752c/subagents/agent-a1.meta.json",
         &load,
     )?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         "-Users-me-project/5b19752c/tool-results/output.jsonl",
         &load,
     )?;
-    write_session(temporary.path(), "stray.jsonl", &load)?;
-    let report = observe(temporary.path(), &[skill("router", &directory)], None)?;
+    write_jsonl(temporary.path(), "stray.jsonl", &load)?;
+    let report = observe(
+        FORMAT,
+        temporary.path(),
+        &[ActivityResource::skill_dir("router", &directory)],
+        None,
+    )?;
     assert_eq!(report.files_scanned, 1);
     assert_eq!(report.events.len(), 1);
     Ok(())
@@ -320,8 +275,8 @@ fn skips_transcripts_last_modified_before_the_history_start() -> Result<()> {
     let temporary = temporary()?;
     let directory = temporary.path().join("home/.claude/skills/router");
     let load = [skill_load("u-1", "2026-09-28T10:00:00Z", &directory, true)];
-    write_session(temporary.path(), "-Users-me-old/old.jsonl", &load)?;
-    write_session(temporary.path(), "-Users-me-new/new.jsonl", &load)?;
+    write_jsonl(temporary.path(), "-Users-me-old/old.jsonl", &load)?;
+    write_jsonl(temporary.path(), "-Users-me-new/new.jsonl", &load)?;
     let old = temporary.path().join("-Users-me-old/old.jsonl");
     fs::File::options()
         .write(true)
@@ -332,8 +287,9 @@ fn skips_transcripts_last_modified_before_the_history_start() -> Result<()> {
         .map_err(io(&old))?;
     let since_ms = 1_000_000 + 1;
     let report = observe(
+        FORMAT,
         temporary.path(),
-        &[skill("router", &directory)],
+        &[ActivityResource::skill_dir("router", &directory)],
         Some(since_ms),
     )?;
     assert_eq!(report.files_scanned, 1);
@@ -348,8 +304,8 @@ fn skips_transcripts_last_modified_before_the_history_start() -> Result<()> {
 fn incremental_scans_read_only_appended_records() -> Result<()> {
     let temporary = temporary()?;
     let directory = temporary.path().join("home/.claude/skills/router");
-    let resources = [skill("router", &directory)];
-    write_session(
+    let resources = [ActivityResource::skill_dir("router", &directory)];
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[skill_load("u-1", "2026-09-28T10:00:00Z", &directory, true)],
@@ -393,7 +349,7 @@ fn ignores_records_before_since_and_malformed_lines() -> Result<()> {
     let temporary = temporary()?;
     let directory = temporary.path().join("home/.claude/skills/router");
     let path = temporary.path().join(SESSION);
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -409,8 +365,9 @@ fn ignores_records_before_since_and_malformed_lines() -> Result<()> {
         .map_err(|_| HarnessError::InvalidRoot(path.clone()))?
         .timestamp_millis();
     let report = observe(
+        FORMAT,
         temporary.path(),
-        &[skill("router", &directory)],
+        &[ActivityResource::skill_dir("router", &directory)],
         Some(since),
     )?;
     assert_eq!(report.events.len(), 1);
@@ -429,7 +386,7 @@ fn pages_through_a_session_and_its_subagent_transcripts() -> Result<()> {
     .iter()
     .enumerate()
     {
-        write_session(
+        write_jsonl(
             temporary.path(),
             relative,
             &[skill_load(
@@ -440,7 +397,7 @@ fn pages_through_a_session_and_its_subagent_transcripts() -> Result<()> {
             )],
         )?;
     }
-    let resources = [skill("router", &directory)];
+    let resources = [ActivityResource::skill_dir("router", &directory)];
     let limits = ActivityLimits {
         max_files: 1,
         ..ActivityLimits::default()
@@ -480,8 +437,8 @@ fn subagent_instruction_loads_are_ignored_but_their_skill_loads_count() -> Resul
             "attachment": {"type": "instructions", "files": [{"path": claude_md}]}
         })
     };
-    write_session(temporary.path(), SESSION, &[instructions("a-session")])?;
-    write_session(
+    write_jsonl(temporary.path(), SESSION, &[instructions("a-session")])?;
+    write_jsonl(
         temporary.path(),
         "-Users-me-project/5b19752c/subagents/agent-a1.jsonl",
         &[
@@ -490,6 +447,7 @@ fn subagent_instruction_loads_are_ignored_but_their_skill_loads_count() -> Resul
         ],
     )?;
     let report = observe(
+        FORMAT,
         temporary.path(),
         &[
             ActivityResource {
@@ -498,12 +456,12 @@ fn subagent_instruction_loads_are_ignored_but_their_skill_loads_count() -> Resul
                 agent_names: Vec::new(),
                 skill_names: Vec::new(),
             },
-            skill("router", &directory),
+            ActivityResource::skill_dir("router", &directory),
         ],
         None,
     )?;
     assert_eq!(
-        methods(&report),
+        events(&report),
         vec![
             (
                 "instructions",
@@ -538,7 +496,7 @@ fn millis(timestamp: &str) -> Result<i64> {
 #[test]
 fn counts_a_session_without_resources_but_never_a_subagent_transcript() -> Result<()> {
     let temporary = temporary()?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -548,12 +506,12 @@ fn counts_a_session_without_resources_but_never_a_subagent_transcript() -> Resul
             plain_user("u-2", "2026-09-28T10:01:00Z"),
         ],
     )?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         "-Users-me-project/5b19752c/subagents/agent-1.jsonl",
         &[plain_user("s-1", "2026-09-28T10:00:30Z")],
     )?;
-    let report = observe(temporary.path(), &[], None)?;
+    let report = observe(FORMAT, temporary.path(), &[], None)?;
     assert!(report.events.is_empty());
     assert_eq!(
         report.sessions,
@@ -568,7 +526,7 @@ fn counts_a_session_without_resources_but_never_a_subagent_transcript() -> Resul
 #[test]
 fn rescanning_an_appended_session_does_not_report_it_again() -> Result<()> {
     let temporary = temporary()?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[plain_user("u-1", "2026-09-28T10:00:00Z")],
@@ -610,7 +568,7 @@ fn rescanning_an_appended_session_does_not_report_it_again() -> Result<()> {
 #[test]
 fn a_session_whose_first_record_is_unread_is_reported_on_a_later_scan() -> Result<()> {
     let temporary = temporary()?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[json!({"type": "summary", "summary": "untimed"})],
@@ -672,7 +630,7 @@ fn skill_listing(uuid: &str, timestamp: &str, names: &[&str], is_initial: bool) 
 #[test]
 fn a_session_offers_the_skills_its_listings_name() -> Result<()> {
     let temporary = temporary()?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -691,7 +649,7 @@ fn a_session_offers_the_skills_its_listings_name() -> Result<()> {
         ],
     )?;
     // A subagent's transcript repeats the listing; it is not a session of its own.
-    write_session(
+    write_jsonl(
         temporary.path(),
         "-Users-me-project/5b19752c/subagents/agent-1.jsonl",
         &[skill_listing(
@@ -702,6 +660,7 @@ fn a_session_offers_the_skills_its_listings_name() -> Result<()> {
         )],
     )?;
     let report = observe(
+        FORMAT,
         temporary.path(),
         &[
             named_skill("review-id", "review"),
@@ -754,7 +713,7 @@ fn event_keys(report: &ActivityReport) -> BTreeSet<&str> {
 #[test]
 fn each_skill_tool_call_is_one_confirmed_load() -> Result<()> {
     let temporary = temporary()?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -763,12 +722,13 @@ fn each_skill_tool_call_is_one_confirmed_load() -> Result<()> {
         ],
     )?;
     let report = observe(
+        FORMAT,
         temporary.path(),
         &[named_skill("review-id", "review")],
         None,
     )?;
     assert_eq!(
-        methods(&report),
+        events(&report),
         vec![
             (
                 "review-id",
@@ -786,7 +746,7 @@ fn each_skill_tool_call_is_one_confirmed_load() -> Result<()> {
 fn a_skill_call_and_its_base_directory_record_are_one_load() -> Result<()> {
     let temporary = temporary()?;
     let directory = temporary.path().join("home/.claude/skills/gpui");
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -794,9 +754,9 @@ fn a_skill_call_and_its_base_directory_record_are_one_load() -> Result<()> {
             tool_skill_load("u-1", "2026-11-20T10:00:01Z", "toolu_1", &directory),
         ],
     )?;
-    let mut resource = skill("gpui-id", &directory);
+    let mut resource = ActivityResource::skill_dir("gpui-id", &directory);
     resource.skill_names = vec!["gpui".to_owned()];
-    let report = observe(temporary.path(), &[resource], None)?;
+    let report = observe(FORMAT, temporary.path(), &[resource], None)?;
     assert_eq!(
         report.events.len(),
         1,
@@ -815,7 +775,7 @@ fn a_skill_loaded_from_a_plugin_cache_counts_by_name() -> Result<()> {
     let plugin_copy = temporary
         .path()
         .join("home/.claude/plugins/cache/kitling/kitling/1.0.0/skills/rust-best-practices");
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -828,11 +788,11 @@ fn a_skill_loaded_from_a_plugin_cache_counts_by_name() -> Result<()> {
             tool_skill_load("u-1", "2026-11-20T10:00:01Z", "toolu_1", &plugin_copy),
         ],
     )?;
-    let mut resource = skill("rust-id", &library_copy);
+    let mut resource = ActivityResource::skill_dir("rust-id", &library_copy);
     resource.skill_names = vec!["rust-best-practices".to_owned()];
-    let report = observe(temporary.path(), &[resource], None)?;
+    let report = observe(FORMAT, temporary.path(), &[resource], None)?;
     assert_eq!(
-        methods(&report),
+        events(&report),
         vec![(
             "rust-id",
             ActivityConfidence::Confirmed,
@@ -845,7 +805,7 @@ fn a_skill_loaded_from_a_plugin_cache_counts_by_name() -> Result<()> {
 #[test]
 fn a_skill_call_naming_two_resources_counts_for_neither() -> Result<()> {
     let temporary = temporary()?;
-    write_session(
+    write_jsonl(
         temporary.path(),
         SESSION,
         &[
@@ -855,6 +815,7 @@ fn a_skill_call_naming_two_resources_counts_for_neither() -> Result<()> {
         ],
     )?;
     let report = observe(
+        FORMAT,
         temporary.path(),
         &[named_skill("dup-a", "dup"), named_skill("dup-b", "dup")],
         None,

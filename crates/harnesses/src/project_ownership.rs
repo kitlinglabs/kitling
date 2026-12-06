@@ -445,9 +445,8 @@ fn parse_status(stdout: &[u8]) -> Vec<ProjectChange> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::TestResult;
     use std::fs;
-
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
     fn git(repository: &Path, args: &[&str]) -> TestResult {
         let status = Command::new("git")
@@ -469,10 +468,7 @@ mod tests {
         }
     }
 
-    fn skill(
-        project: &Path,
-        name: &str,
-    ) -> std::result::Result<PathBuf, Box<dyn std::error::Error>> {
+    fn skill(project: &Path, name: &str) -> TestResult<PathBuf> {
         let folder = project.join(".claude/skills").join(name);
         fs::create_dir_all(&folder)?;
         fs::write(folder.join("SKILL.md"), format!("# {name}\n"))?;

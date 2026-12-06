@@ -3,42 +3,27 @@ use std::fs;
 use domain::{
     library::PortablePackageVersion,
     resource::{
-        NativeSourceRef, RepresentationFormat, Resource, ResourceFields, ResourceFile,
-        ResourceKind, ResourceOrigin,
+        NativeSourceRef, RepresentationFormat, Resource, ResourceFields, ResourceKind,
+        ResourceOrigin,
     },
 };
 use tempfile::TempDir;
 
 use super::*;
+use crate::test_fixtures::{TestResult, resource_fields};
 
 fn snapshot(home: &Path, project: &Path) -> LibrarySnapshot {
     LibrarySnapshot {
         schema_version: PortablePackageVersion,
         resources: vec![match Resource::try_from_fields(ResourceFields {
-            invocation_policy: domain::resource::InvocationPolicy::default(),
-            instruction: None,
             id: crate::test_id("review"),
             name: "Review".into(),
-            slug: crate::test_id("review"),
             description: "Review changes".into(),
-            kind: ResourceKind::Skill,
             version: "1.0.0".into(),
             author: "You".into(),
-            tags: Vec::new(),
             created_at: "2026-08-09T00:00:00.000Z".into(),
             updated_at: "2026-08-09T00:00:00.000Z".into(),
             origin: ResourceOrigin::AdoptedFromHarness,
-            format: RepresentationFormat::AgentSkill,
-            entrypoint_path: "SKILL.md".into(),
-            entrypoint_content: "# Review".into(),
-            bundle_digest: crate::test_id("digest"),
-            files: vec![ResourceFile {
-                relative_path: "SKILL.md".into(),
-                digest: "digest".into(),
-                size: 8,
-                media_type: "text/markdown".into(),
-                executable: false,
-            }],
             sources: vec![
                 NativeSourceRef {
                     id: "claude-review".into(),
@@ -71,6 +56,7 @@ fn snapshot(home: &Path, project: &Path) -> LibrarySnapshot {
                     observed_digest: None,
                 },
             ],
+            ..resource_fields(ResourceKind::Skill, "review", "SKILL.md", "# Review")
         }) {
             Ok(resource) => resource,
             Err(error) => {
@@ -92,7 +78,7 @@ fn snapshot(home: &Path, project: &Path) -> LibrarySnapshot {
 }
 
 #[test]
-fn inventory_finds_default_user_and_project_harnesses() -> Result<(), Box<dyn std::error::Error>> {
+fn inventory_finds_default_user_and_project_harnesses() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -183,8 +169,7 @@ fn inventory_finds_default_user_and_project_harnesses() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn inventory_keeps_all_harness_rows_when_config_is_absent() -> Result<(), Box<dyn std::error::Error>>
-{
+fn inventory_keeps_all_harness_rows_when_config_is_absent() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -214,8 +199,7 @@ fn inventory_keeps_all_harness_rows_when_config_is_absent() -> Result<(), Box<dy
 }
 
 #[test]
-fn registered_project_folder_does_not_activate_deepseek() -> Result<(), Box<dyn std::error::Error>>
-{
+fn registered_project_folder_does_not_activate_deepseek() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -242,8 +226,7 @@ fn registered_project_folder_does_not_activate_deepseek() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn generic_project_instructions_do_not_activate_deepseek() -> Result<(), Box<dyn std::error::Error>>
-{
+fn generic_project_instructions_do_not_activate_deepseek() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -276,8 +259,7 @@ fn generic_project_instructions_do_not_activate_deepseek() -> Result<(), Box<dyn
 }
 
 #[test]
-fn project_targets_activate_only_for_configured_harnesses_and_supported_kinds()
--> Result<(), Box<dyn std::error::Error>> {
+fn project_targets_activate_only_for_configured_harnesses_and_supported_kinds() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -314,8 +296,7 @@ fn project_targets_activate_only_for_configured_harnesses_and_supported_kinds()
 }
 
 #[test]
-fn globally_configured_harness_activates_a_clean_project_target()
--> Result<(), Box<dyn std::error::Error>> {
+fn globally_configured_harness_activates_a_clean_project_target() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -336,8 +317,7 @@ fn globally_configured_harness_activates_a_clean_project_target()
 }
 
 #[test]
-fn shared_agents_are_cursor_discovery_compatibility_without_activation()
--> Result<(), Box<dyn std::error::Error>> {
+fn shared_agents_are_cursor_discovery_compatibility_without_activation() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -368,8 +348,7 @@ fn shared_agents_are_cursor_discovery_compatibility_without_activation()
 }
 
 #[test]
-fn shared_agents_source_remains_compatible_without_activating_cursor_target()
--> Result<(), Box<dyn std::error::Error>> {
+fn shared_agents_source_remains_compatible_without_activating_cursor_target() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -424,8 +403,7 @@ fn shared_agents_source_remains_compatible_without_activating_cursor_target()
 /// Cursor through `~/.claude`) is never removable and never a delivery destination, whichever
 /// harness's source names it, as spelled or through a link into it.
 #[test]
-fn harness_managed_copies_have_no_removal_roots_and_take_no_delivery()
--> Result<(), Box<dyn std::error::Error>> {
+fn harness_managed_copies_have_no_removal_roots_and_take_no_delivery() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -486,8 +464,7 @@ fn harness_managed_copies_have_no_removal_roots_and_take_no_delivery()
 }
 
 #[test]
-fn deepseek_active_primary_and_shared_roots_have_distinct_targets()
--> Result<(), Box<dyn std::error::Error>> {
+fn deepseek_active_primary_and_shared_roots_have_distinct_targets() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");
@@ -526,8 +503,7 @@ fn deepseek_active_primary_and_shared_roots_have_distinct_targets()
 }
 
 #[test]
-fn inventory_keeps_custom_config_roots_and_codex_shared_skills_separate()
--> Result<(), Box<dyn std::error::Error>> {
+fn inventory_keeps_custom_config_roots_and_codex_shared_skills_separate() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let claude = fixture.path().join("custom-claude");
@@ -609,8 +585,7 @@ fn codexs_skills_folder_is_shared_with_its_declared_readers() {
 }
 
 #[test]
-fn skills_only_harnesses_take_skills_and_only_their_own_project_folders()
--> Result<(), Box<dyn std::error::Error>> {
+fn skills_only_harnesses_take_skills_and_only_their_own_project_folders() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");
     let project = fixture.path().join("project");

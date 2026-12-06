@@ -8,6 +8,7 @@ use super::{
     JournalRecoveryPlan, inspect_artifact, recover_interrupted_apply, resolve_transaction,
 };
 use crate::fingerprint::target_fingerprint;
+use crate::test_fixtures::TestResult;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -72,7 +73,7 @@ const CASES: [Case; 5] = [
     },
 ];
 
-fn snapshot(path: &Path) -> Result<Option<Tree>, Box<dyn std::error::Error>> {
+fn snapshot(path: &Path) -> TestResult<Option<Tree>> {
     fn walk(base: &Path, path: &Path, tree: &mut Tree) -> std::io::Result<()> {
         if fs::symlink_metadata(path)?.is_dir() {
             for entry in fs::read_dir(path)? {
@@ -92,7 +93,7 @@ fn snapshot(path: &Path) -> Result<Option<Tree>, Box<dyn std::error::Error>> {
     Ok(Some(tree))
 }
 
-fn sidecars(root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+fn sidecars(root: &Path) -> TestResult<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(root)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
@@ -104,7 +105,7 @@ fn sidecars(root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     Ok(names)
 }
 
-fn surviving_trees(root: &Path) -> Result<Vec<Tree>, Box<dyn std::error::Error>> {
+fn surviving_trees(root: &Path) -> TestResult<Vec<Tree>> {
     let mut trees = Vec::new();
     for entry in fs::read_dir(root)? {
         let path = entry?.path();
@@ -118,7 +119,7 @@ fn surviving_trees(root: &Path) -> Result<Vec<Tree>, Box<dyn std::error::Error>>
     Ok(trees)
 }
 
-fn holds_tree(root: &Path, tree: Option<&Tree>) -> Result<bool, Box<dyn std::error::Error>> {
+fn holds_tree(root: &Path, tree: Option<&Tree>) -> TestResult<bool> {
     Ok(surviving_trees(root)?
         .iter()
         .any(|candidate| Some(candidate) == tree))
@@ -143,7 +144,7 @@ fn rendered(directory: bool) -> crate::catalog::TargetArtifact {
     }
 }
 
-fn seed(case: Case, root: &Path) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+fn seed(case: Case, root: &Path) -> TestResult<std::path::PathBuf> {
     fs::create_dir_all(root)?;
     let artifact = root.join(if case.directory { "skill" } else { "AGENTS.md" });
     if case.had_current {
@@ -160,7 +161,7 @@ fn seed(case: Case, root: &Path) -> Result<std::path::PathBuf, Box<dyn std::erro
 
 /// The steps an uninterrupted apply of `case` passes. A crash "after" any other step is just a
 /// finished apply.
-fn reached_steps(case: Case) -> Result<Vec<&'static str>, Box<dyn std::error::Error>> {
+fn reached_steps(case: Case) -> TestResult<Vec<&'static str>> {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     let artifact = seed(case, &root)?;
@@ -190,7 +191,7 @@ fn crash_and_recover(
     step: &'static str,
     recovery: Recovery,
     recovery_crash: Option<&'static str>,
-) -> Result<Option<Outcome>, Box<dyn std::error::Error>> {
+) -> TestResult<Option<Outcome>> {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     let artifact = seed(case, &root)?;
@@ -218,7 +219,7 @@ fn crash_and_recover(
         return Ok(None);
     }
 
-    let recover = || -> Result<_, Box<dyn std::error::Error>> {
+    let recover = || -> TestResult<_> {
         let inspection =
             inspect_transaction(&root, &artifact, &current_fingerprint, &desired_fingerprint)?;
         let recovered = match recovery {
@@ -293,7 +294,7 @@ fn crash_and_recover(
 /// recovery too at every point it reaches; each run must end in one whole tree. A step or
 /// recovery point a run never reaches would behave exactly like a run with no crash there, so
 /// the sweep skips it.
-fn sweep(recovery: Recovery, case: Case) -> Result<(), Box<dyn std::error::Error>> {
+fn sweep(recovery: Recovery, case: Case) -> TestResult {
     let mut failures = Vec::new();
     for step in reached_steps(case)? {
         let Some(first) = crash_and_recover(case, step, recovery, None)? else {
@@ -328,7 +329,7 @@ macro_rules! crash_sweeps {
     ($($name:ident: $recovery:ident, $case:literal;)*) => {$(
         #[cfg(unix)]
         #[test]
-        fn $name() -> Result<(), Box<dyn std::error::Error>> {
+        fn $name() -> TestResult {
             sweep(Recovery::$recovery, CASES[$case])
         }
     )*};
@@ -349,7 +350,7 @@ crash_sweeps! {
 
 #[cfg(unix)]
 #[test]
-fn every_crash_step_is_reached_by_some_case() -> Result<(), Box<dyn std::error::Error>> {
+fn every_crash_step_is_reached_by_some_case() -> TestResult {
     let mut unreached: Vec<&str> = STEPS.to_vec();
     for case in CASES {
         let reached = reached_steps(case)?;
@@ -363,7 +364,7 @@ fn every_crash_step_is_reached_by_some_case() -> Result<(), Box<dyn std::error::
 /// removed or overwritten.
 #[cfg(unix)]
 #[test]
-fn a_tree_edited_after_the_crash_is_left_for_review() -> Result<(), Box<dyn std::error::Error>> {
+fn a_tree_edited_after_the_crash_is_left_for_review() -> TestResult {
     for step in ["exchanged", "exchange-backed-up", "committed"] {
         let fixture = tempfile::tempdir()?;
         let root = fixture.path().join("root");
@@ -401,7 +402,7 @@ fn a_tree_edited_after_the_crash_is_left_for_review() -> Result<(), Box<dyn std:
 /// time recovery runs, putting the old tree back would undo a finished change: leave it for Review.
 #[cfg(unix)]
 #[test]
-fn a_committed_transaction_is_never_restored() -> Result<(), Box<dyn std::error::Error>> {
+fn a_committed_transaction_is_never_restored() -> TestResult {
     let fixture = tempfile::tempdir()?;
     let root = fixture.path().join("root");
     fs::create_dir_all(&root)?;

@@ -243,10 +243,9 @@ fn read_text(path: &Path) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::TestResult;
 
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
-
-    fn repository() -> std::result::Result<tempfile::TempDir, Box<dyn std::error::Error>> {
+    fn repository() -> TestResult<tempfile::TempDir> {
         let project = tempfile::tempdir()?;
         fs::create_dir_all(project.path().join(".git/info"))?;
         fs::create_dir_all(project.path().join(".git/objects"))?;
@@ -254,7 +253,7 @@ mod tests {
         Ok(project)
     }
 
-    fn exclude_file(project: &Path) -> std::result::Result<String, Box<dyn std::error::Error>> {
+    fn exclude_file(project: &Path) -> TestResult<String> {
         Ok(fs::read_to_string(project.join(".git/info/exclude"))?)
     }
 

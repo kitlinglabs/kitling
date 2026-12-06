@@ -226,6 +226,7 @@ fn manifest_bytes(name: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::TestResult;
 
     fn plugin() -> UserPluginSpec {
         UserPluginSpec {
@@ -236,8 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_manifest_once_and_leaves_an_unchanged_one_alone()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn writes_the_manifest_once_and_leaves_an_unchanged_one_alone() -> TestResult {
         let home = tempfile::tempdir()?;
         let config = home.path().join(".claude");
         std::fs::create_dir(&config)?;
@@ -275,8 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn a_renamed_environment_names_the_folder_and_manifest()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn a_renamed_environment_names_the_folder_and_manifest() -> TestResult {
         let home = tempfile::tempdir()?;
         let environment = HarnessEnvironment::for_home(home.path());
         let spec = crate::spec::spec(domain::harness::HarnessId::ClaudeCode);
@@ -305,8 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn renaming_reaches_every_clone_but_not_a_renamed_copy()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn renaming_reaches_every_clone_but_not_a_renamed_copy() -> TestResult {
         let home = tempfile::tempdir()?;
         let environment = HarnessEnvironment::for_home(home.path());
         let clone = environment.clone();
@@ -333,8 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_taken_by_a_folder_kitling_did_not_write()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn a_name_is_taken_by_a_folder_kitling_did_not_write() -> TestResult {
         let home = tempfile::tempdir()?;
         let skills = home.path().join(".claude/skills");
         std::fs::create_dir_all(skills.join("deploy"))?;
@@ -381,8 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn a_former_plugin_folder_goes_once_nothing_of_kitlings_is_left()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn a_former_plugin_folder_goes_once_nothing_of_kitlings_is_left() -> TestResult {
         let home = tempfile::tempdir()?;
         let config = home.path().join(".claude");
         let former = config.join("skills/kitling");
@@ -411,8 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_with_another_manifest_is_never_retired()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn a_folder_with_another_manifest_is_never_retired() -> TestResult {
         let home = tempfile::tempdir()?;
         let config = home.path().join(".claude");
         let theirs = config.join("skills/team");
@@ -434,8 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_manifest_outside_the_configuration_root()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn refuses_a_manifest_outside_the_configuration_root() -> TestResult {
         let home = tempfile::tempdir()?;
         let config = home.path().join(".claude");
         std::fs::create_dir(&config)?;
