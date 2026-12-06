@@ -8,42 +8,31 @@
 //! a fault never names one of the opening reads by its position: it covers them all, or none.
 
 use super::usage_presenters::{LOADING, REFRESH_FAILED, TRY_AGAIN};
-use crate::verify::scenario::{LIBRARY_FIXTURE, Scenario, ScenarioRoute, Seed};
+use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
 use engine::commands::OperationKind;
 use gpui_verify::query::{Query, RoleName};
 use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
-fn fixture() -> Seed {
-    Seed::Fixture(LIBRARY_FIXTURE.to_owned())
-}
-
 const fn overview_fault(answer: FaultAnswer) -> ReadFault {
     ReadFault::new(OperationKind::ReadUsageOverview, answer)
 }
 
-fn by_id(id: &str) -> Query {
-    Query {
-        id: Some(id.to_owned()),
-        ..Query::default()
-    }
-}
-
 fn content() -> Query {
-    Query::role(RoleName::Heading).named(crate::routes::usage::usage_presenters::COST_HEADING)
+    Query::heading(crate::routes::usage::usage_presenters::COST_HEADING)
 }
 
 fn try_again() -> Query {
-    Query::role(RoleName::Button).named(TRY_AGAIN)
+    Query::button(TRY_AGAIN)
 }
 
 /// The full-page error, drawn only when a read failed with nothing to show.
 fn load_error() -> Query {
-    by_id("usage-error")
+    Query::id("usage-error")
 }
 
 fn empty_state() -> Query {
-    by_id("usage-empty-state")
+    Query::id("usage-empty-state")
 }
 
 fn refresh_status() -> Act {
@@ -53,25 +42,23 @@ fn refresh_status() -> Act {
 fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // A read that never answers: the skeleton, announced once, and nothing else.
-        Scenario::new(ScenarioRoute::Usage, "loading", fixture())?
+        Scenario::new(ScenarioRoute::Usage, "loading", Seed::fixture())?
             .fault(overview_fault(FaultAnswer::Hold))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Status)).named(LOADING),
-            ))
+            .expect(Expectation::Present(Query::status(LOADING)))
             .expect(Expectation::Absent(load_error()))
             .expect(Expectation::Absent(empty_state())),
         // The first read fails: the error and its retry, never the skeleton or an empty state.
-        Scenario::new(ScenarioRoute::Usage, "load-failed", fixture())?
+        Scenario::new(ScenarioRoute::Usage, "load-failed", Seed::fixture())?
             .fault(overview_fault(FaultAnswer::Fail))
             .expect(Expectation::Present(load_error()))
             .expect(Expectation::Present(try_again()))
-            .expect(Expectation::Absent(by_id("usage-loading")))
+            .expect(Expectation::Absent(Query::id("usage-loading")))
             .expect(Expectation::Absent(empty_state())),
         // A re-read fails after the page showed: the numbers stay, and the header says the
         // refresh failed. The first four reads (every opening read) answer; three Refresh
         // Status presses make sure a later read is asked, however many the opening made (a
         // return to the page within a minute reads nothing).
-        Scenario::new(ScenarioRoute::Usage, "refresh-failed", fixture())?
+        Scenario::new(ScenarioRoute::Usage, "refresh-failed", Seed::fixture())?
             .fault(overview_fault(FaultAnswer::Fail).after(4))
             .act(refresh_status())
             .act(Act::WaitMs(500))
@@ -80,9 +67,7 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(refresh_status())
             .act(Act::WaitMs(500))
             .expect(Expectation::Present(content()))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Status)).named(REFRESH_FAILED),
-            ))
+            .expect(Expectation::Present(Query::status(REFRESH_FAILED)))
             .expect(Expectation::Present(try_again()))
             .expect(Expectation::Absent(load_error())),
         // A busy Library is retried quietly until it answers: four busy answers cover every
@@ -90,13 +75,13 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // `BUSY_BACKOFF` (about 3.75 s) however many it gets. No frame offers a retry or an
         // error. The fixture's content has an alert of its own ("Usage isn't available"), so
         // the error is named by id rather than by role.
-        Scenario::new(ScenarioRoute::Usage, "busy-recovers", fixture())?
+        Scenario::new(ScenarioRoute::Usage, "busy-recovers", Seed::fixture())?
             .fault(overview_fault(FaultAnswer::Busy).times(4))
             .act(Act::WaitMs(4_000))
             .expect(Expectation::Present(content()))
             .expect(Expectation::Never(try_again()))
             .expect(Expectation::Never(load_error()))
-            .expect(Expectation::Never(by_id("usage-refresh-failed"))),
+            .expect(Expectation::Never(Query::id("usage-refresh-failed"))),
     ])
 }
 
@@ -116,10 +101,8 @@ fn too_early_reasons() -> Result<Scenario, InvalidScenarioId> {
 }
 
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    let mut overview = Scenario::new(ScenarioRoute::Usage, "overview", fixture())?
-        .expect(Expectation::Present(
-            Query::role(RoleName::Heading).named("Usage"),
-        ))
+    let mut overview = Scenario::new(ScenarioRoute::Usage, "overview", Seed::fixture())?
+        .expect(Expectation::Present(Query::heading("Usage")))
         .expect(Expectation::Present(content()))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::Group)).named("Too early to tell · 10"),
@@ -136,9 +119,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // one, each named with its plugin prefix) count as uses.
         Scenario::new(ScenarioRoute::Usage, "sessions", Seed::ClaudeCodeSessions)?
             .act(Act::WaitMs(3_000))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Heading).named("What you can trim"),
-            ))
+            .expect(Expectation::Present(Query::heading("What you can trim")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Tab).named("30 days"),
             ))
@@ -151,9 +132,9 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Cell)).named("Used once"),
             ))
-            .expect(Expectation::Absent(
-                Query::role(RoleName::Heading).named(super::usage_presenters::COST_HEADING),
-            )),
+            .expect(Expectation::Absent(Query::heading(
+                super::usage_presenters::COST_HEADING,
+            ))),
         too_early_reasons()?,
         // With 10 or more sessions, Suggested to delete offers checkboxes for the skills no
         // session called; two selected, the bar's Delete opens one sheet for both.
@@ -169,19 +150,17 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::Click(
             Query::role(RoleName::Checkbox).named("Select Test Plan"),
         ))
-        .act(Act::Click(Query::role(RoleName::Button).named("Delete 2")))
+        .act(Act::Click(Query::button("Delete 2")))
         .act(Act::WaitMs(500))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::Dialog)).named("Delete 2 skills everywhere?"),
         ))
-        .expect(Expectation::Focused(
-            Query::role(RoleName::Button).named("Cancel"),
-        )),
+        .expect(Expectation::Focused(Query::button("Cancel"))),
         pending_delete()?,
         // The only group is the tab shown, and its rows name only what is known: no empty
         // "Every session" or "Use" columns, and "not reported" is said once, by the page. Each
         // cell says its own part of the row.
-        Scenario::new(ScenarioRoute::Usage, "unavailable-rows", fixture())?
+        Scenario::new(ScenarioRoute::Usage, "unavailable-rows", Seed::fixture())?
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group)).named("API Design"),
             ))
@@ -195,32 +174,22 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // A row's menu opens it in the Library, edits its description, or deletes it.
         // ⋯ opens the row's actions on a line of its own under it, so nothing in the table is
         // covered: the rows below move down instead.
-        Scenario::new(ScenarioRoute::Usage, "row-menu", fixture())?
-            .act(Act::Click(
-                Query::role(RoleName::Button).named("More for API Design"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Open API Design in Library"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Delete API Design"),
-            ))
+        Scenario::new(ScenarioRoute::Usage, "row-menu", Seed::fixture())?
+            .act(Act::Click(Query::button("More for API Design")))
+            .expect(Expectation::Present(Query::button(
+                "Open API Design in Library",
+            )))
+            .expect(Expectation::Present(Query::button("Delete API Design")))
             .expect(Expectation::Absent(Query::role(RoleName::Menuitem)))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group)).named("Code Review"),
             )),
         // A Skill's row actions offer Turn off just before Delete, so an unused Skill can stop
         // costing tokens without being lost.
-        Scenario::new(ScenarioRoute::Usage, "turn-off-menu", fixture())?
-            .act(Act::Click(
-                Query::role(RoleName::Button).named("More for API Design"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Turn off API Design"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Delete API Design"),
-            )),
+        Scenario::new(ScenarioRoute::Usage, "turn-off-menu", Seed::fixture())?
+            .act(Act::Click(Query::button("More for API Design")))
+            .expect(Expectation::Present(Query::button("Turn off API Design")))
+            .expect(Expectation::Present(Query::button("Delete API Design"))),
         usage_meter_unreported()?,
     ];
     scenarios.extend(states()?);
@@ -241,9 +210,9 @@ fn pending_delete() -> Result<Scenario, InvalidScenarioId> {
     .act(Act::Click(
         Query::role(RoleName::Checkbox).named("Select Test Plan"),
     ))
-    .act(Act::Click(Query::role(RoleName::Button).named("Delete 2")))
+    .act(Act::Click(Query::button("Delete 2")))
     .act(Act::WaitMs(500))
-    .act(Act::Click(by_id("delete-sheet-delete")))
+    .act(Act::Click(Query::id("delete-sheet-delete")))
     .act(Act::WaitMs(500))
     .expect(Expectation::Absent(
         Query::role(RoleName::Checkbox).named("Select API Design"),
@@ -257,17 +226,15 @@ fn usage_meter_unreported() -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(
         ScenarioRoute::Resources,
         "usage-meter-unreported",
-        fixture(),
+        Seed::fixture(),
     )?
-    .act(Act::Click(
-        Query::role(RoleName::Button).named("Sort by Name"),
-    ))
+    .act(Act::Click(Query::button("Sort by Name")))
     .act(Act::Click(
         Query::role(RoleName::Menuitem).named("Recently used"),
     ))
-    .expect(Expectation::Present(
-        Query::role(RoleName::Button).named("Sort by Recently used · 30 days"),
-    ))
+    .expect(Expectation::Present(Query::button(
+        "Sort by Recently used · 30 days",
+    )))
     .expect(Expectation::Absent(
         Query::role(RoleName::Native(gpui::Role::Image)).named("No recorded uses · Last 30 days"),
     )))

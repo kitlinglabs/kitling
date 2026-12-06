@@ -7,7 +7,7 @@
 //! one by its position; `refresh-failed` faults only reads of a list that already holds a row.
 
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
-use crate::verify::scenario::{LIBRARY_FIXTURE, Scenario, ScenarioRoute, Seed};
+use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault};
 use gpui_verify::query::{Query, RoleName};
 use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
@@ -17,14 +17,13 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     for route in [StateRoute::PROMPTS, StateRoute::CONTEXTS] {
         scenarios.extend(states(&route)?);
     }
-    let fixture = || Seed::Fixture(LIBRARY_FIXTURE.to_owned());
     // A prompt saved, then saved again with more written: the second save's re-read fails.
     scenarios.push(refresh_failed(
         &StateRoute::PROMPTS,
         write_prompt(Scenario::new(
             ScenarioRoute::Prompts,
             "refresh-failed",
-            fixture(),
+            Seed::fixture(),
         )?)
         .act(Act::keys("cmd-s")),
         |scenario| {
@@ -46,16 +45,16 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         refresh_failed(
             &StateRoute::CONTEXTS,
             save_context(
-                Scenario::new(ScenarioRoute::Contexts, "refresh-failed", fixture())?
+                Scenario::new(ScenarioRoute::Contexts, "refresh-failed", Seed::fixture())?
                     .act(Act::Click(create_first_context())),
                 "Release prep",
             ),
             // ⌘N, since a compact window shows the open Context without the toolbar.
             |scenario| save_context(scenario.act(Act::keys("cmd-n")), "Scratch"),
             [
-                Act::Click(button("More actions")),
+                Act::Click(Query::button("More actions")),
                 Act::Click(Query::role(RoleName::Menuitem).named("Delete context")),
-                Act::Click(button("Delete")),
+                Act::Click(Query::button("Delete")),
             ],
             Query::role(RoleName::Option).named("Release prep, ~7 tokens"),
         )
@@ -66,10 +65,10 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         })
         // One status: the list's, never the deleted Context's own.
         .expect(Expectation::Count {
-            query: Query::role(RoleName::Native(gpui::Role::Status)).named(REFRESH_FAILED),
+            query: Query::status(REFRESH_FAILED),
             count: 1,
         })
-        .expect(Expectation::Never(by_id("context-refresh-failed"))),
+        .expect(Expectation::Never(Query::id("context-refresh-failed"))),
     );
     Ok(scenarios)
 }
@@ -107,39 +106,35 @@ impl StateRoute {
 }
 
 fn states(route: &StateRoute) -> Result<Vec<Scenario>, InvalidScenarioId> {
-    let fixture = || Seed::Fixture(LIBRARY_FIXTURE.to_owned());
-    let try_again = || Query::role(RoleName::Button).named(TRY_AGAIN);
+    let try_again = || Query::button(TRY_AGAIN);
     Ok(vec![
         // A read that never answers: the skeleton, and nothing else.
-        Scenario::new(route.route, "loading", fixture())?
+        Scenario::new(route.route, "loading", Seed::fixture())?
             .fault(route.fault(FaultAnswer::Hold))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Status)).named(route.loading),
-            ))
-            .expect(Expectation::Absent(by_id(route.load_error)))
-            .expect(Expectation::Absent(by_id(route.empty_state))),
+            .expect(Expectation::Present(Query::status(route.loading)))
+            .expect(Expectation::Absent(Query::id(route.load_error)))
+            .expect(Expectation::Absent(Query::id(route.empty_state))),
         // The first read fails: the error and its retry, never the empty state.
-        Scenario::new(route.route, "load-failed", fixture())?
+        Scenario::new(route.route, "load-failed", Seed::fixture())?
             .fault(route.fault(FaultAnswer::Fail))
-            .expect(Expectation::Present(Query {
-                id: Some(route.load_error.to_owned()),
-                ..Query::role(RoleName::Native(gpui::Role::Alert))
-            }))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Alert)).with_id(route.load_error),
+            ))
             .expect(Expectation::Present(try_again()))
-            .expect(Expectation::Absent(by_id(route.empty_state))),
+            .expect(Expectation::Absent(Query::id(route.empty_state))),
         // A busy Library is retried quietly until it answers: three busy answers cover every
         // opening read, so the read the route keeps is busy at least once, and it answers
         // within the backoff. No frame offers a retry or shows an alert; the read's answer is
         // the empty state.
-        Scenario::new(route.route, "busy-recovers", fixture())?
+        Scenario::new(route.route, "busy-recovers", Seed::fixture())?
             .fault(route.fault(FaultAnswer::Busy).times(3))
             .act(Act::WaitMs(4_000))
-            .expect(Expectation::Present(by_id(route.empty_state)))
+            .expect(Expectation::Present(Query::id(route.empty_state)))
             .expect(Expectation::Never(try_again()))
             .expect(Expectation::Never(Query::role(RoleName::Native(
                 gpui::Role::Alert,
             ))))
-            .expect(Expectation::Never(by_id(route.load_error))),
+            .expect(Expectation::Never(Query::id(route.load_error))),
     ])
 }
 
@@ -166,51 +161,34 @@ fn refresh_failed(
             query: row,
             count: 1,
         })
-        .expect(Expectation::Present(Query {
-            id: Some(route.refresh_failed.to_owned()),
-            ..Query::role(RoleName::Native(gpui::Role::Status)).named(REFRESH_FAILED)
-        }))
-        .expect(Expectation::Present(button(TRY_AGAIN)))
-        .expect(Expectation::Never(by_id(route.load_error)))
-}
-
-fn by_id(id: &str) -> Query {
-    Query {
-        id: Some(id.to_owned()),
-        ..Query::default()
-    }
+        .expect(Expectation::Present(
+            Query::status(REFRESH_FAILED).with_id(route.refresh_failed),
+        ))
+        .expect(Expectation::Present(Query::button(TRY_AGAIN)))
+        .expect(Expectation::Never(Query::id(route.load_error)))
 }
 
 #[expect(clippy::too_many_lines, reason = "one flat list of scenarios")]
 fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    let fixture = || Seed::Fixture(LIBRARY_FIXTURE.to_owned());
     Ok(vec![
         // An open Library without Prompts offers creation twice: the toolbar and the empty
         // state's call to action (a Library-less shell shows only the toolbar's). Screen
         // readers find the page by its heading, which is not drawn.
-        Scenario::new(ScenarioRoute::Prompts, "empty", fixture())?
+        Scenario::new(ScenarioRoute::Prompts, "empty", Seed::fixture())?
             .expect(Expectation::Count {
-                query: Query::role(RoleName::Button).named("New prompt"),
+                query: Query::button("New prompt"),
                 count: 2,
             })
-            .expect(Expectation::Present(
-                Query::role(RoleName::Heading).named("Prompts"),
-            )),
+            .expect(Expectation::Present(Query::heading("Prompts"))),
         // An open Library without Contexts offers creating, importing, and the agent command.
-        Scenario::new(ScenarioRoute::Contexts, "empty", fixture())?
-            .expect(Expectation::Present(
-                Query::role(RoleName::Heading).named("Contexts"),
-            ))
+        Scenario::new(ScenarioRoute::Contexts, "empty", Seed::fixture())?
+            .expect(Expectation::Present(Query::heading("Contexts")))
             .expect(Expectation::Count {
-                query: Query::role(RoleName::Button).named("New context"),
+                query: Query::button("New context"),
                 count: 2,
             })
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Import folder"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Copy the request"),
-            ))
+            .expect(Expectation::Present(Query::button("Import folder")))
+            .expect(Expectation::Present(Query::button("Copy the request")))
             // The save hint is plain words any connected harness acts on, naming none.
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Note)).named(
@@ -219,7 +197,7 @@ fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
             )),
         // A new prompt opens an editor that fits the window: at the compact width it replaces
         // the list, with a way back (the frame rules fail any control past the window's edge).
-        Scenario::new(ScenarioRoute::Prompts, "new", fixture())?
+        Scenario::new(ScenarioRoute::Prompts, "new", Seed::fixture())?
             .act(Act::Click(create_first_prompt()))
             .expect(Expectation::Present(
                 Query::role(RoleName::Textbox).named("Prompt name"),
@@ -228,12 +206,16 @@ fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // the list (regular width) it is the list's selected row, by its typed name; the compact
         // width shows the editor alone, so `shell::responsive_layout_tests` checks the row at
         // both widths.
-        write_prompt(Scenario::new(ScenarioRoute::Prompts, "draft", fixture())?)
-            .expect(Expectation::Present(button("Cancel")))
-            .expect(Expectation::Absent(button("Discard")))
-            .expect(Expectation::Present(button("Save"))),
+        write_prompt(Scenario::new(
+            ScenarioRoute::Prompts,
+            "draft",
+            Seed::fixture(),
+        )?)
+        .expect(Expectation::Present(Query::button("Cancel")))
+        .expect(Expectation::Absent(Query::button("Discard")))
+        .expect(Expectation::Present(Query::button("Save"))),
         // Escape leaves a new prompt with nothing written at once: the empty state is back.
-        Scenario::new(ScenarioRoute::Prompts, "escape-new", fixture())?
+        Scenario::new(ScenarioRoute::Prompts, "escape-new", Seed::fixture())?
             .act(Act::Click(create_first_prompt()))
             .act(Act::keys("escape"))
             .expect(Expectation::Absent(
@@ -244,14 +226,14 @@ fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
         write_prompt(Scenario::new(
             ScenarioRoute::Prompts,
             "escape-draft",
-            fixture(),
+            Seed::fixture(),
         )?)
         .act(Act::keys("escape"))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::AlertDialog))
                 .named("Discard unsaved changes?"),
         ))
-        .expect(Expectation::Present(button("Keep editing")))
+        .expect(Expectation::Present(Query::button("Keep editing")))
         // The editor stays drawn behind the question, but out of reach: a screen reader stays
         // in the dialog until it is answered.
         .expect(Expectation::Absent(
@@ -261,10 +243,10 @@ fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
         write_prompt(Scenario::new(
             ScenarioRoute::Prompts,
             "escape-discard",
-            fixture(),
+            Seed::fixture(),
         )?)
         .act(Act::keys("escape"))
-        .act(Act::Click(button("Discard changes")))
+        .act(Act::Click(Query::button("Discard changes")))
         .expect(Expectation::Absent(
             Query::role(RoleName::Textbox).named("Prompt name"),
         ))
@@ -278,9 +260,9 @@ fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
         write_prompt(Scenario::new(
             ScenarioRoute::Prompts,
             "keyboard-reach",
-            fixture(),
+            Seed::fixture(),
         )?)
-        .act(Act::Activate(button("Cancel")))
+        .act(Act::Activate(Query::button("Cancel")))
         .expect(Expectation::Absent(Query::role(RoleName::Native(
             gpui::Role::AlertDialog,
         ))))
@@ -288,12 +270,16 @@ fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Query::role(RoleName::Textbox).named("Prompt name"),
         )),
         // Saved with ⌘S, the prompt is the Library's: its actions replace Cancel and Save.
-        write_prompt(Scenario::new(ScenarioRoute::Prompts, "saved", fixture())?)
-            .act(Act::keys("cmd-s"))
-            .expect(Expectation::Present(button("More actions")))
-            .expect(Expectation::Absent(button("Save"))),
+        write_prompt(Scenario::new(
+            ScenarioRoute::Prompts,
+            "saved",
+            Seed::fixture(),
+        )?)
+        .act(Act::keys("cmd-s"))
+        .expect(Expectation::Present(Query::button("More actions")))
+        .expect(Expectation::Absent(Query::button("Save"))),
         // New context asks for its name first, in a dialog named by its title.
-        Scenario::new(ScenarioRoute::Contexts, "new", fixture())?
+        Scenario::new(ScenarioRoute::Contexts, "new", Seed::fixture())?
             .act(Act::Click(create_first_context()))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Dialog)).named("New context"),
@@ -301,35 +287,25 @@ fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Focused(
                 Query::role(RoleName::Textbox).named("Name (required)"),
             ))
-            .expect(Expectation::Present(button("Cancel"))),
+            .expect(Expectation::Present(Query::button("Cancel"))),
         // A saved context opens with its empty notes and files, each offering how to add them.
         save_context(
-            Scenario::new(ScenarioRoute::Contexts, "saved", fixture())?
+            Scenario::new(ScenarioRoute::Contexts, "saved", Seed::fixture())?
                 .act(Act::Click(create_first_context())),
             "Release prep",
         )
-        .expect(Expectation::Present(button("Note")))
-        .expect(Expectation::Present(button("Choose project")))
-        .expect(Expectation::Present(button("Copy command"))),
+        .expect(Expectation::Present(Query::button("Note")))
+        .expect(Expectation::Present(Query::button("Choose project")))
+        .expect(Expectation::Present(Query::button("Copy command"))),
     ])
 }
 
-fn button(name: &str) -> Query {
-    Query::role(RoleName::Button).named(name)
-}
-
 fn create_first_prompt() -> Query {
-    Query {
-        id: Some("create-first-prompt".to_owned()),
-        ..Query::role(RoleName::Button)
-    }
+    Query::role(RoleName::Button).with_id("create-first-prompt")
 }
 
 fn create_first_context() -> Query {
-    Query {
-        id: Some("create-first-context".to_owned()),
-        ..Query::role(RoleName::Button)
-    }
+    Query::role(RoleName::Button).with_id("create-first-context")
 }
 
 fn save_context(scenario: Scenario, title: &str) -> Scenario {
@@ -338,7 +314,7 @@ fn save_context(scenario: Scenario, title: &str) -> Scenario {
             target: Query::role(RoleName::Textbox).named("Name (required)"),
             text: title.to_owned(),
         })
-        .act(Act::Click(button("Save")))
+        .act(Act::Click(Query::button("Save")))
 }
 
 fn write_prompt(scenario: Scenario) -> Scenario {

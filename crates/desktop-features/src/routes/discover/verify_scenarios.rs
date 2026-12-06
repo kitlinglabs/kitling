@@ -4,7 +4,7 @@
 //! sandbox's picks in place of the bundled catalog's none.
 
 use super::discover_presenters::{ADDED, NAME_IN_LIBRARY};
-use crate::verify::scenario::{DiscoverLinkSeed, LIBRARY_FIXTURE, Scenario, ScenarioRoute, Seed};
+use crate::verify::scenario::{DiscoverLinkSeed, Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
 use gpui_verify::query::{Query, RoleName};
 use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
@@ -12,26 +12,15 @@ use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 const CODE_REVIEW: &str =
     "discover-result-repository-mattpocock/skills/skills/engineering/code-review";
 
-fn by_id(id: &str) -> Query {
-    Query {
-        id: Some(id.to_owned()),
-        ..Query::default()
-    }
-}
-
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let offline = Scenario::new(ScenarioRoute::Discover, "offline", Seed::EmptyLibrary)?
         .expect(Expectation::Present(
             Query::role(RoleName::Textbox).named("Search"),
         ))
         .expect(Expectation::Absent(Query::name("Loading picks")))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Heading).named("Popular"),
-        ))
+        .expect(Expectation::Present(Query::heading("Popular")))
         // Screen readers find the page by its heading, which is not drawn.
-        .expect(Expectation::Present(
-            Query::role(RoleName::Heading).named("Discover"),
-        ));
+        .expect(Expectation::Present(Query::heading("Discover")));
     let search = || Query::role(RoleName::Textbox).named("Search");
     Ok(vec![
         offline,
@@ -42,19 +31,17 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "install-failed",
             Seed::EmptyLibrary,
         )?
-        .act(Act::Click(
-            Query::role(RoleName::Button).named("Install find-skills"),
-        ))
+        .act(Act::Click(Query::button("Install find-skills")))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::Alert))
                 .named("Your Library isn’t open yet. Try again in a moment."),
         ))
         .expect(Expectation::Count {
-            query: Query::role(RoleName::Button).named("Install find-skills"),
+            query: Query::button("Install find-skills"),
             count: 0,
         })
         .expect(Expectation::Count {
-            query: Query::role(RoleName::Button).named("Try again"),
+            query: Query::button("Try again"),
             count: 1,
         }),
         // Typing searches the offline catalog; the field offers clearing it. A heading counts the
@@ -65,63 +52,44 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 text: "review".to_owned(),
             })
             .expect(Expectation::Focused(search()))
+            .expect(Expectation::Present(Query::button("Clear search")))
             .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Clear search"),
+                Query::role(RoleName::Native(gpui::Role::Status)).with_id("discover-result-count"),
             ))
-            .expect(Expectation::Present(Query {
-                id: Some("discover-result-count".to_owned()),
-                ..Query::role(RoleName::Native(gpui::Role::Status))
-            }))
-            .expect(Expectation::Absent(
-                Query::role(RoleName::Button).named("Sort: Most installs"),
-            ))
+            .expect(Expectation::Absent(Query::button("Sort: Most installs")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Tab)).named("Collections"),
             )),
         // The page as a person first meets it: Kitling picks, reviewed, each with Install, above
         // Popular (below the fold at compact width).
         Scenario::new(ScenarioRoute::Discover, "picks", Seed::Picks)?
-            .expect(Expectation::Present(
-                Query::role(RoleName::Heading).named("Kitling picks"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Install Release notes"),
-            )),
+            .expect(Expectation::Present(Query::heading("Kitling picks")))
+            .expect(Expectation::Present(Query::button("Install Release notes"))),
         // A pick the Library already installed says "Added", with its check, in Install's place;
         // the other picks keep Install.
         Scenario::new(ScenarioRoute::Discover, "added", Seed::PicksFollowed)?
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Label)).named(ADDED),
             ))
-            .expect(Expectation::Absent(
-                Query::role(RoleName::Button).named("Install Release notes"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Install Meeting notes"),
-            )),
+            .expect(Expectation::Absent(Query::button("Install Release notes")))
+            .expect(Expectation::Present(Query::button("Install Meeting notes"))),
         // A refresh of the picks fails: the picks stay, with an inline status and its Try
         // again, never a full-page error. Four picks, so no card's button is cut by the
         // compact window's bottom edge.
         Scenario::new(ScenarioRoute::Discover, "refresh-failed", Seed::Picks)?
             .fault(ReadFault::catalog(FaultAnswer::Fail))
-            .expect(Expectation::Present(Query {
-                id: Some("discover-refresh-failed".to_owned()),
-                ..Query::role(RoleName::Native(gpui::Role::Status))
-            }))
             .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Try again"),
+                Query::role(RoleName::Native(gpui::Role::Status))
+                    .with_id("discover-refresh-failed"),
             ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Install Release notes"),
-            ))
+            .expect(Expectation::Present(Query::button("Try again")))
+            .expect(Expectation::Present(Query::button("Install Release notes")))
             .expect(Expectation::Absent(Query::role(RoleName::Native(
                 gpui::Role::Alert,
             )))),
         // The sort menu names every order.
         Scenario::new(ScenarioRoute::Discover, "sort-menu", Seed::EmptyLibrary)?
-            .act(Act::Click(
-                Query::role(RoleName::Button).named("Sort: Most installs"),
-            ))
+            .act(Act::Click(Query::button("Sort: Most installs")))
             .expect(Expectation::Count {
                 query: Query::role(RoleName::Menuitem),
                 count: 4,
@@ -138,30 +106,26 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
 /// website's Open in Kitling): the page the link names, where Install is the user's to press; or,
 /// for a repository the directory doesn't list, Discover's list and a notice saying so.
 fn link_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    let back = || Query::role(RoleName::Button).named("Back to Discover");
+    let back = || Query::button("Back to Discover");
     Ok(vec![
         Scenario::new(
             ScenarioRoute::Resources,
             "discover-link-skill",
             Seed::DiscoverLink(DiscoverLinkSeed::Skill),
         )?
-        .expect(Expectation::Present(
-            Query::role(RoleName::Heading).named("grill-me"),
-        ))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Button).named("Install grill-me"),
-        ))
-        .expect(Expectation::Present(by_id("discover-trust")))
+        .expect(Expectation::Present(Query::heading("grill-me")))
+        .expect(Expectation::Present(Query::button("Install grill-me")))
+        .expect(Expectation::Present(Query::id("discover-trust")))
         .expect(Expectation::Present(back())),
         Scenario::new(
             ScenarioRoute::Resources,
             "discover-link-collection",
             Seed::DiscoverLink(DiscoverLinkSeed::Collection),
         )?
-        .expect(Expectation::Present(
-            Query::role(RoleName::Heading).named("heygen-com/hyperframes"),
-        ))
-        .expect(Expectation::Present(by_id("discover-bundle-install")))
+        .expect(Expectation::Present(Query::heading(
+            "heygen-com/hyperframes",
+        )))
+        .expect(Expectation::Present(Query::id("discover-bundle-install")))
         .expect(Expectation::Present(back())),
         Scenario::new(
             ScenarioRoute::Resources,
@@ -170,9 +134,7 @@ fn link_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         // The notice (`NOT_IN_DIRECTORY`) is a toast, which the accessibility tree doesn't
         // hold, so the shot shows it; the page stays on Discover's lists.
-        .expect(Expectation::Present(
-            Query::role(RoleName::Heading).named("Popular"),
-        ))
+        .expect(Expectation::Present(Query::heading("Popular")))
         .expect(Expectation::Absent(back())),
     ])
 }
@@ -183,70 +145,52 @@ fn page_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // A skill's card opens its page: crumbs back to Discover in the toolbar beside the
         // search field, its name, and a side panel with Install, where it goes, the trust note, and its facts.
         Scenario::new(ScenarioRoute::Discover, "skill", Seed::EmptyLibrary)?
-            .act(Act::Click(by_id(
+            .act(Act::Click(Query::id(
                 "discover-result-repository-vercel-labs/skills/skills/find-skills-open",
             )))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Back to Discover"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Heading).named("find-skills"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Install find-skills"),
-            ))
-            .expect(Expectation::Present(by_id("discover-trust")))
-            .expect(Expectation::Present(by_id("discover-fact-Installs")))
+            .expect(Expectation::Present(Query::button("Back to Discover")))
+            .expect(Expectation::Present(Query::heading("find-skills")))
+            .expect(Expectation::Present(Query::button("Install find-skills")))
+            .expect(Expectation::Present(Query::id("discover-trust")))
+            .expect(Expectation::Present(Query::id("discover-fact-Installs")))
             .expect(Expectation::Present(search())),
         // A collection's card opens its page: Install all lives there, with the trust note, over
         // its skills in a list. Seven skills: the whole list fits the window.
         Scenario::new(ScenarioRoute::Discover, "collection", Seed::EmptyLibrary)?
-            .act(Act::Click(by_id(
+            .act(Act::Click(Query::id(
                 "discover-result-bundle-heygen-com/hyperframes-open",
             )))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Heading).named("heygen-com/hyperframes"),
-            ))
-            .expect(Expectation::Present(by_id("discover-bundle-install")))
-            .expect(Expectation::Present(by_id("discover-trust")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Button).named("Back to Discover"),
-            )),
+            .expect(Expectation::Present(Query::heading(
+                "heygen-com/hyperframes",
+            )))
+            .expect(Expectation::Present(Query::id("discover-bundle-install")))
+            .expect(Expectation::Present(Query::id("discover-trust")))
+            .expect(Expectation::Present(Query::button("Back to Discover"))),
         // The Library has a skill named code-review (adopted, followed from no source): a search
         // finds the directory's code-review as "In your Library", with no Install on its card.
-        Scenario::new(
-            ScenarioRoute::Discover,
-            "in-your-library",
-            Seed::Fixture(LIBRARY_FIXTURE.to_owned()),
-        )?
-        .act(Act::Type {
-            target: search(),
-            text: "code-review".to_owned(),
-        })
-        .expect(Expectation::Present(by_id(&format!(
-            "{CODE_REVIEW}-in-library"
-        ))))
-        .expect(Expectation::Absent(
-            Query::role(RoleName::Button).named("Install code-review"),
-        )),
+        Scenario::new(ScenarioRoute::Discover, "in-your-library", Seed::fixture())?
+            .act(Act::Type {
+                target: search(),
+                text: "code-review".to_owned(),
+            })
+            .expect(Expectation::Present(Query::id(format!(
+                "{CODE_REVIEW}-in-library"
+            ))))
+            .expect(Expectation::Absent(Query::button("Install code-review"))),
         // Its page leads with Open in Library; Install stays, and says it asks Keep yours or
         // Replace before anything is added.
         Scenario::new(
             ScenarioRoute::Discover,
             "in-your-library-page",
-            Seed::Fixture(LIBRARY_FIXTURE.to_owned()),
+            Seed::fixture(),
         )?
         .act(Act::Type {
             target: search(),
             text: "code-review".to_owned(),
         })
-        .act(Act::Click(by_id(&format!("{CODE_REVIEW}-open"))))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Button).named("Open in Library"),
-        ))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Button).named("Install code-review"),
-        ))
+        .act(Act::Click(Query::id(format!("{CODE_REVIEW}-open"))))
+        .expect(Expectation::Present(Query::button("Open in Library")))
+        .expect(Expectation::Present(Query::button("Install code-review")))
         .expect(Expectation::Present(Query::name(NAME_IN_LIBRARY))),
         // A search that finds nothing says so in the middle of the page, with Clear search.
         Scenario::new(ScenarioRoute::Discover, "no-matches", Seed::EmptyLibrary)?
@@ -254,9 +198,9 @@ fn page_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 target: search(),
                 text: "zzzzqqqq".to_owned(),
             })
-            .expect(Expectation::Present(by_id("discover-no-matches")))
+            .expect(Expectation::Present(Query::id("discover-no-matches")))
             .expect(Expectation::Count {
-                query: Query::role(RoleName::Button).named("Clear search"),
+                query: Query::button("Clear search"),
                 count: 2,
             }),
     ])

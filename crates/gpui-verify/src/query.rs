@@ -217,6 +217,34 @@ impl Query {
         self
     }
 
+    pub fn id(id: impl Into<String>) -> Self {
+        Self {
+            id: Some(id.into()),
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// A button by its label (the ARIA-style `button`).
+    pub fn button(name: impl Into<String>) -> Self {
+        Self::role(RoleName::Button).named(name)
+    }
+
+    /// A heading by its text (the ARIA-style `heading`).
+    pub fn heading(name: impl Into<String>) -> Self {
+        Self::role(RoleName::Heading).named(name)
+    }
+
+    /// A status message by its text (accesskit's `status`).
+    pub fn status(name: impl Into<String>) -> Self {
+        Self::role(RoleName::Native(gpui::Role::Status)).named(name)
+    }
+
     #[must_use]
     pub fn matches(&self, node: &FrameNode) -> bool {
         node.visible
@@ -421,6 +449,23 @@ mod tests {
             "button \"Add\" #add"
         );
         assert_eq!(Query::name("Save").to_string(), "\"Save\"");
+    }
+
+    #[test]
+    fn shorthands_build_the_queries_scenarios_write_out() {
+        assert_eq!(
+            query(r#"{"role":"button","name":"Add","id":"add"}"#),
+            Query::button("Add").with_id("add")
+        );
+        assert_eq!(
+            query(r#"{"role":"heading","name":"Usage"}"#),
+            Query::heading("Usage")
+        );
+        assert_eq!(
+            query(r#"{"role":"status","name":"Saved"}"#),
+            Query::status("Saved")
+        );
+        assert_eq!(query(r#"{"id":"add"}"#), Query::id("add"));
     }
 
     #[test]

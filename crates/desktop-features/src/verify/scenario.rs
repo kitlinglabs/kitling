@@ -152,6 +152,14 @@ pub enum Seed {
     LibraryCopy,
 }
 
+impl Seed {
+    /// The fixture Library, [`LIBRARY_FIXTURE`].
+    #[must_use]
+    pub fn fixture() -> Self {
+        Self::Fixture(LIBRARY_FIXTURE.to_owned())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HelpSeed {

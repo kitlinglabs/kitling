@@ -15,45 +15,26 @@ use crate::routes::settings::harness_presenters::{
     RESTART_NOW, SHOW_DETAILS, SKILLS_FOLDER, YOUR_OWN, more_actions_label,
 };
 use crate::routes::settings::harnesses_view::NONE_FOUND_NOTE;
-use crate::verify::scenario::{LIBRARY_FIXTURE, LibraryFileSeed, Scenario, ScenarioRoute, Seed};
+use crate::routes::setup::verify_scenarios::continue_setup;
+use crate::verify::scenario::{LibraryFileSeed, Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
 use engine::commands::OperationKind;
 use gpui_verify::query::{Query, RoleName};
 use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
-fn fixture() -> Seed {
-    Seed::Fixture(LIBRARY_FIXTURE.to_owned())
-}
-
-fn button(name: &str) -> Query {
-    Query::role(RoleName::Button).named(name)
-}
-
 fn tree_item(name: &str) -> Query {
     Query::role(RoleName::Native(gpui::Role::TreeItem)).named(name)
 }
 
-fn heading(name: &str) -> Query {
-    Query::role(RoleName::Heading).named(name)
-}
-
-fn continue_setup() -> Act {
-    Act::Click(Query {
-        id: Some("setup-continue".to_owned()),
-        ..Query::role(RoleName::Button)
-    })
-}
-
 fn page(state: &str, page: &str) -> Result<Scenario, InvalidScenarioId> {
-    Ok(Scenario::new(ScenarioRoute::Settings, state, fixture())?.act(Act::Click(tree_item(page))))
+    Ok(
+        Scenario::new(ScenarioRoute::Settings, state, Seed::fixture())?
+            .act(Act::Click(tree_item(page))),
+    )
 }
 
 const NEW_SKILLS_ADD: &str = "Add 2 new skills in acme/team-plugins";
 const NEW_SKILLS_SKIP: &str = "Skip 2 new skills in acme/team-plugins";
-
-fn library_file_status(text: &str) -> Query {
-    Query::role(RoleName::Native(gpui::Role::Status)).named(text)
-}
 
 fn library_file(
     state: &str,
@@ -63,8 +44,8 @@ fn library_file(
 ) -> Result<Scenario, InvalidScenarioId> {
     Ok(
         Scenario::new(ScenarioRoute::Settings, state, Seed::LibraryFile(seed))?
-            .act(Act::Click(button(button_name)))
-            .expect(Expectation::Present(library_file_status(status))),
+            .act(Act::Click(Query::button(button_name)))
+            .expect(Expectation::Present(Query::status(status))),
     )
 }
 
@@ -72,13 +53,12 @@ fn library_file(
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let mut scenarios = vec![
         // Moving the Library: Export and Import, with nothing said until one runs.
-        Scenario::new(ScenarioRoute::Settings, "library-file", fixture())?
-            .expect(Expectation::Present(button("Export Library")))
-            .expect(Expectation::Present(button("Import Library")))
-            .expect(Expectation::Absent(Query {
-                id: Some("library-file-status".to_owned()),
-                ..Query::role(RoleName::Native(gpui::Role::Status))
-            })),
+        Scenario::new(ScenarioRoute::Settings, "library-file", Seed::fixture())?
+            .expect(Expectation::Present(Query::button("Export Library")))
+            .expect(Expectation::Present(Query::button("Import Library")))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Native(gpui::Role::Status)).with_id("library-file-status"),
+            )),
         library_file(
             "library-file-exported",
             LibraryFileSeed::Export,
@@ -105,38 +85,42 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?,
         // General: the Library is kept on this Mac, with Show in Finder and no path to choose
         // or copy.
-        Scenario::new(ScenarioRoute::Settings, "general", fixture())?
-            .expect(Expectation::Present(button("Show in Finder")))
-            .expect(Expectation::Absent(button("Copy path")))
-            .expect(Expectation::Present(button("Run setup again")))
-            .expect(Expectation::Present(button("Clear history")))
+        Scenario::new(ScenarioRoute::Settings, "general", Seed::fixture())?
+            .expect(Expectation::Present(Query::button("Show in Finder")))
+            .expect(Expectation::Absent(Query::button("Copy path")))
+            .expect(Expectation::Present(Query::button("Run setup again")))
+            .expect(Expectation::Present(Query::button("Clear history")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Switch).named("Open at login"),
             ))
             // The page and each section are headings; the sidebar marks the page.
-            .expect(Expectation::Present(heading("General")))
-            .expect(Expectation::Present(heading("Library")))
-            .expect(Expectation::Present(heading("Startup")))
+            .expect(Expectation::Present(Query::heading("General")))
+            .expect(Expectation::Present(Query::heading("Library")))
+            .expect(Expectation::Present(Query::heading("Startup")))
             .expect(Expectation::Selected(tree_item("General"))),
         // Setup run again from Settings can be left before anything is saved: Cancel, where a
         // first run offers Set up later. The sandbox has no harness, so its first step says so.
-        Scenario::new(ScenarioRoute::Settings, "setup-again", fixture())?
-            .act(Act::Click(button("Run setup again")))
-            .expect(Expectation::Present(button("Cancel")))
-            .expect(Expectation::Absent(button("Set up later")))
-            .expect(Expectation::Present(heading(
+        Scenario::new(ScenarioRoute::Settings, "setup-again", Seed::fixture())?
+            .act(Act::Click(Query::button("Run setup again")))
+            .expect(Expectation::Present(Query::button("Cancel")))
+            .expect(Expectation::Absent(Query::button("Set up later")))
+            .expect(Expectation::Present(Query::heading(
                 crate::routes::setup::setup_view::NONE_FOUND_HEADING,
             ))),
         // Cancel returns to where Setup was opened.
-        Scenario::new(ScenarioRoute::Settings, "setup-again-cancel", fixture())?
-            .act(Act::Click(button("Run setup again")))
-            .act(Act::Click(button("Cancel")))
-            .expect(Expectation::Selected(tree_item("General")))
-            .expect(Expectation::Present(button("Run setup again")))
-            // Settings still leaves for where it was opened from, not for Setup.
-            .expect(Expectation::Present(tree_item(
-                "Back to Library from Settings",
-            ))),
+        Scenario::new(
+            ScenarioRoute::Settings,
+            "setup-again-cancel",
+            Seed::fixture(),
+        )?
+        .act(Act::Click(Query::button("Run setup again")))
+        .act(Act::Click(Query::button("Cancel")))
+        .expect(Expectation::Selected(tree_item("General")))
+        .expect(Expectation::Present(Query::button("Run setup again")))
+        // Settings still leaves for where it was opened from, not for Setup.
+        .expect(Expectation::Present(tree_item(
+            "Back to Library from Settings",
+        ))),
         // Opened again with a detected harness, Setup asks for sources: one address field with its
         // Add. Past the saved choices, the optional steps can be left with Done.
         Scenario::new(
@@ -144,14 +128,14 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "setup-again-sources",
             Seed::ClaudeCodeInstalled,
         )?
-        .act(Act::Click(button("Run setup again")))
+        .act(Act::Click(Query::button("Run setup again")))
         .act(continue_setup())
         .expect(Expectation::Focused(
             Query::role(RoleName::Textbox).named("Repository or marketplace address"),
         ))
-        .expect(Expectation::Present(button("Add")))
-        .expect(Expectation::Present(button("Done")))
-        .expect(Expectation::Absent(button("Cancel"))),
+        .expect(Expectation::Present(Query::button("Add")))
+        .expect(Expectation::Present(Query::button("Done")))
+        .expect(Expectation::Absent(Query::button("Cancel"))),
         // Claude Code's plugins are brought into the Library on their own: its row says how many
         // came over and how many can't be followed, each with why behind Show details. There is
         // nothing to move.
@@ -174,7 +158,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(
             Query::role(RoleName::Link).named(HIDE_DETAILS),
         ))
-        .expect(Expectation::Absent(button("Move into Kitling"))),
+        .expect(Expectation::Absent(Query::button("Move into Kitling"))),
         // A plugin brought in from Claude Code says on its source's row what it left out: the
         // member the person's own Code Review kept out, by name behind Show details, and the
         // parts that stay with Claude Code.
@@ -208,7 +192,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::name(
             "Source is release-tools filter",
         )))
-        .expect(Expectation::Present(button("Remove source filter"))),
+        .expect(Expectation::Present(Query::button("Remove source filter"))),
         // Remove on a source asks first, its three choices stacked inside the confirmation:
         // keep what it brought, delete it everywhere, or cancel.
         Scenario::new(
@@ -218,21 +202,21 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .act(Act::WaitMs(3_000))
         .act(Act::Click(tree_item("Sources")))
-        .act(Act::Click(button("Actions for release-tools")))
+        .act(Act::Click(Query::button("Actions for release-tools")))
         .act(Act::Click(Query::role(RoleName::Menuitem).named("Remove…")))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::AlertDialog)).named("Remove release-tools?"),
         ))
-        .expect(Expectation::Present(button("Keep it, stop updates")))
-        .expect(Expectation::Present(button("Delete it everywhere")))
-        .expect(Expectation::Present(button("Cancel"))),
+        .expect(Expectation::Present(Query::button("Keep it, stop updates")))
+        .expect(Expectation::Present(Query::button("Delete it everywhere")))
+        .expect(Expectation::Present(Query::button("Cancel"))),
         // Clearing usage history asks first, in the window. Only the question's own buttons are
         // in reach while it is open, not the page's Clear history behind it.
-        Scenario::new(ScenarioRoute::Settings, "clear-history", fixture())?
-            .act(Act::Click(button("Clear history")))
-            .expect(Expectation::Present(button("Cancel")))
+        Scenario::new(ScenarioRoute::Settings, "clear-history", Seed::fixture())?
+            .act(Act::Click(Query::button("Clear history")))
+            .expect(Expectation::Present(Query::button("Cancel")))
             .expect(Expectation::Count {
-                query: button("Clear history"),
+                query: Query::button("Clear history"),
                 count: 1,
             }),
         // A check that skipped a broken link in Pi's folder says how many and where, with the
@@ -255,14 +239,16 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // instructions it could not act on: each offers its maker's install page, and that none
         // is on this Mac is said once.
         page("harnesses", "Harnesses")?
-            .expect(Expectation::Present(heading("Harnesses")))
-            .expect(Expectation::Absent(heading(ON_THIS_MAC)))
-            .expect(Expectation::Present(heading(NOT_INSTALLED)))
+            .expect(Expectation::Present(Query::heading("Harnesses")))
+            .expect(Expectation::Absent(Query::heading(ON_THIS_MAC)))
+            .expect(Expectation::Present(Query::heading(NOT_INSTALLED)))
             .expect(Expectation::Selected(tree_item("Harnesses")))
             .expect(Expectation::Absent(
                 Query::role(RoleName::Switch).named("Use Claude Code"),
             ))
-            .expect(Expectation::Absent(button("Instructions for Claude Code")))
+            .expect(Expectation::Absent(Query::button(
+                "Instructions for Claude Code",
+            )))
             .expect(Expectation::Present(
                 Query::role(RoleName::Link).named("Get Claude Code, opens in your browser"),
             ))
@@ -273,18 +259,18 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // The plugin name sits under Advanced, below the harnesses: opened, it can be changed,
         // and Save acts only once it changes.
         page("harnesses-plugin-name", "Harnesses")?
-            .act(Act::ScrollTo(button(ADVANCED)))
-            .act(Act::Click(button(ADVANCED)))
+            .act(Act::ScrollTo(Query::button(ADVANCED)))
+            .act(Act::Click(Query::button(ADVANCED)))
             .act(Act::ScrollTo(
                 Query::role(RoleName::Textbox).named("Plugin name"),
             ))
-            .expect(Expectation::Present(heading("Claude Code plugin")))
-            .expect(Expectation::Disabled(button("Save"))),
+            .expect(Expectation::Present(Query::heading("Claude Code plugin")))
+            .expect(Expectation::Disabled(Query::button("Save"))),
         // Advanced starts folded at the bottom of Harnesses, the plugin name out of the way, below
         // the switch that turns bringing in plugins off.
         page("harnesses-advanced-plugin-name", "Harnesses")?
-            .act(Act::ScrollTo(button(ADVANCED)))
-            .expect(Expectation::Present(button(ADVANCED)))
+            .act(Act::ScrollTo(Query::button(ADVANCED)))
+            .expect(Expectation::Present(Query::button(ADVANCED)))
             .expect(Expectation::Absent(
                 Query::role(RoleName::Textbox).named("Plugin name"),
             ))
@@ -295,7 +281,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         page("agents", "Agent access")?
             // The page title is not repeated by a section.
             .expect(Expectation::Count {
-                query: heading("Agent access"),
+                query: Query::heading("Agent access"),
                 count: 1,
             })
             .expect(Expectation::Present(
@@ -312,7 +298,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Absent(
                 Query::role(RoleName::Textbox).named(TOKENS_PER_RUN),
             ))
-            .expect(Expectation::Absent(heading("Eval budget")))
+            .expect(Expectation::Absent(Query::heading("Eval budget")))
             // Every built-in harness that can run MCP servers can be chosen.
             .expect(Expectation::Present(
                 Query::role(RoleName::Radio).named("Claude Code"),
@@ -332,13 +318,11 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             // The sandbox build has no command-line tool: connecting says so, once, and points
             // at no install that cannot happen, nor at a command that cannot run. The tool's own
             // section is not shown; Check again still picks up a tool installed another way.
-            .expect(Expectation::Absent(button("Copy command")))
+            .expect(Expectation::Absent(Query::button("Copy command")))
             .expect(Expectation::Absent(Query::name("Run this in Terminal:")))
-            .expect(Expectation::Present(button("Check again")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Status)).named(CLI_NOT_INCLUDED),
-            ))
-            .expect(Expectation::Absent(heading("Command-line tool")))
+            .expect(Expectation::Present(Query::button("Check again")))
+            .expect(Expectation::Present(Query::status(CLI_NOT_INCLUDED)))
+            .expect(Expectation::Absent(Query::heading("Command-line tool")))
             .expect(Expectation::Absent(Query::name(
                 "Not included in this build of Kitling",
             )))
@@ -354,10 +338,10 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .act(Act::Click(tree_item("Agent access")))
         // Every harness that can connect is a choice, so at compact width the status is below.
-        .act(Act::ScrollTo(button(SHOW_SETUP_COMMAND)))
+        .act(Act::ScrollTo(Query::button(SHOW_SETUP_COMMAND)))
         .expect(Expectation::Absent(Query::name("Run this in Terminal:")))
-        .expect(Expectation::Absent(button("Copy command")))
-        .expect(Expectation::Present(button(SHOW_SETUP_COMMAND))),
+        .expect(Expectation::Absent(Query::button("Copy command")))
+        .expect(Expectation::Present(Query::button(SHOW_SETUP_COMMAND))),
         // Turning on "Agents can run evals" shows the transcript switch, off, and the budget
         // per run and per day, each in tokens and optional dollars.
         page("agents-evals-on", "Agent access")?
@@ -367,7 +351,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Switch).named(AGENT_TRANSCRIPTS_LABEL),
             ))
-            .expect(Expectation::Present(heading("Eval budget")))
+            .expect(Expectation::Present(Query::heading("Eval budget")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Textbox).named(TOKENS_PER_RUN),
             ))
@@ -391,33 +375,33 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Switch).named(KITLING_SKILL_LABEL),
             ))
-            .expect(Expectation::Never(Query {
-                id: Some("kitling-skill-error-notice".to_owned()),
-                ..Query::default()
-            })),
+            .expect(Expectation::Never(Query::id("kitling-skill-error-notice"))),
         // Under the budget, what agents' eval runs spent today against the daily budget.
         Scenario::new(ScenarioRoute::Settings, "agents-spend", Seed::AgentEvals)?
             .act(Act::Click(tree_item("Agent access")))
             .act(Act::Click(
                 Query::role(RoleName::Switch).named(AGENT_EVALS_LABEL),
             ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Status))
-                    .named("Used today: 1.2M of 10M tokens"),
-            )),
+            .expect(Expectation::Present(Query::status(
+                "Used today: 1.2M of 10M tokens",
+            ))),
         // Settings › Evals: what new evals run on (the seeded setup: Claude Code on
         // haiku, Codex unticked with no model menu), drafting and judging, and Runs.
         page("evals", "Evals")?
-            .expect(Expectation::Present(heading(NEW_EVALS_RUN_ON)))
+            .expect(Expectation::Present(Query::heading(NEW_EVALS_RUN_ON)))
             .expect(Expectation::Present(
                 Query::role(RoleName::Checkbox).named("Claude Code"),
             ))
-            .expect(Expectation::Present(button("Model for Claude Code")))
-            .expect(Expectation::Absent(button("Model for Codex")))
-            .expect(Expectation::Present(button("Look for AI harnesses again")))
-            .expect(Expectation::Present(heading("Drafting and judging")))
-            .expect(Expectation::Present(heading(evals_settings::RUNS)))
-            .expect(Expectation::Present(button(evals_settings::TRIALS_AT_ONCE)))
+            .expect(Expectation::Present(Query::button("Model for Claude Code")))
+            .expect(Expectation::Absent(Query::button("Model for Codex")))
+            .expect(Expectation::Present(Query::button(
+                "Look for AI harnesses again",
+            )))
+            .expect(Expectation::Present(Query::heading("Drafting and judging")))
+            .expect(Expectation::Present(Query::heading(evals_settings::RUNS)))
+            .expect(Expectation::Present(Query::button(
+                evals_settings::TRIALS_AT_ONCE,
+            )))
             .expect(Expectation::Present(
                 Query::role(RoleName::Textbox).named(evals_settings::TOKEN_BUDGET),
             )),
@@ -446,21 +430,18 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // load, with Try again, instead of a loading panel that never ends.
         page("harnesses-load-failed", "Harnesses")?
             .fault(ReadFault::new(OperationKind::Refresh, FaultAnswer::Fail))
-            .expect(Expectation::Present(Query {
-                id: Some("harness-settings-load-error".to_owned()),
-                ..Query::role(RoleName::Native(gpui::Role::Alert))
-            }))
-            .expect(Expectation::Present(button(TRY_AGAIN)))
-            .expect(Expectation::Absent(Query {
-                id: Some("harness-settings-loading".to_owned()),
-                ..Query::default()
-            })),
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Alert))
+                    .with_id("harness-settings-load-error"),
+            ))
+            .expect(Expectation::Present(Query::button(TRY_AGAIN)))
+            .expect(Expectation::Absent(Query::id("harness-settings-loading"))),
         // No sources yet: the empty list offers adding one.
         page("sources", "Sources")?
             .expect(Expectation::Present(
                 Query::role(RoleName::Switch).named("Update automatically"),
             ))
-            .expect(Expectation::Present(button("Add from Git"))),
+            .expect(Expectation::Present(Query::button("Add from Git"))),
         // A followed source whose check found skills it doesn't follow yet offers Add and
         // Skip on its row, never an Update that would change nothing.
         Scenario::new(
@@ -469,10 +450,10 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Seed::Marketplace(crate::verify::scenario::MarketplaceSeed::NewSkills),
         )?
         .act(Act::Click(tree_item("Sources")))
-        .expect(Expectation::Present(button(NEW_SKILLS_ADD)))
-        .expect(Expectation::Present(button(NEW_SKILLS_SKIP)))
+        .expect(Expectation::Present(Query::button(NEW_SKILLS_ADD)))
+        .expect(Expectation::Present(Query::button(NEW_SKILLS_SKIP)))
         // Another source can be added beside the ones listed.
-        .expect(Expectation::Present(button(
+        .expect(Expectation::Present(Query::button(
             crate::routes::library::add_from_git::ADD_TITLE,
         ))),
         // Skip answers them on this machine: they are not offered again.
@@ -482,22 +463,22 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Seed::Marketplace(crate::verify::scenario::MarketplaceSeed::NewSkills),
         )?
         .act(Act::Click(tree_item("Sources")))
-        .act(Act::Click(button(NEW_SKILLS_SKIP)))
-        .expect(Expectation::Absent(button(NEW_SKILLS_ADD)))
-        .expect(Expectation::Absent(button(NEW_SKILLS_SKIP))),
+        .act(Act::Click(Query::button(NEW_SKILLS_SKIP)))
+        .expect(Expectation::Absent(Query::button(NEW_SKILLS_ADD)))
+        .expect(Expectation::Absent(Query::button(NEW_SKILLS_SKIP))),
         // The theme is one choice of three.
         page("appearance", "Appearance")?.expect(Expectation::Count {
             query: Query::role(RoleName::Radio),
             count: 3,
         }),
         // Signed out, Account offers signing in.
-        page("account", "Account")?.expect(Expectation::Present(button("Sign in"))),
+        page("account", "Account")?.expect(Expectation::Present(Query::button("Sign in"))),
         // About offers an update check and the CLI socket path to copy.
         page("about", "About")?
-            .expect(Expectation::Present(button("Check now")))
+            .expect(Expectation::Present(Query::button("Check now")))
             // Troubleshooting is below Help, past the fold of a compact window.
-            .act(Act::ScrollTo(button("Copy path")))
-            .expect(Expectation::Present(button("Copy path"))),
+            .act(Act::ScrollTo(Query::button("Copy path")))
+            .expect(Expectation::Present(Query::button("Copy path"))),
     ];
     scenarios.extend(help()?);
     scenarios.extend(more_harnesses()?);
@@ -522,47 +503,41 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // What's new, Report a problem and Save logs, above Troubleshooting.
         about("about-help")?
-            .expect(Expectation::Present(button(&whats_new_title(VERSION))))
-            .expect(Expectation::Present(button(REPORT_A_PROBLEM)))
-            .expect(Expectation::Present(button(SAVE_LOGS)))
-            .expect(Expectation::Present(heading("Help"))),
+            .expect(Expectation::Present(Query::button(whats_new_title(
+                VERSION,
+            ))))
+            .expect(Expectation::Present(Query::button(REPORT_A_PROBLEM)))
+            .expect(Expectation::Present(Query::button(SAVE_LOGS)))
+            .expect(Expectation::Present(Query::heading("Help"))),
         // What goes with the report is one row, with Preview; opened from Help, no pill.
         about("report-problem")?
-            .act(Act::Click(button(REPORT_A_PROBLEM)))
+            .act(Act::Click(Query::button(REPORT_A_PROBLEM)))
             .expect(Expectation::Present(sheet()))
-            .expect(Expectation::Present(button(OPEN_GITHUB_ISSUE)))
-            .expect(Expectation::Present(button(COPY_REPORT)))
-            .expect(Expectation::Present(button(PREVIEW_DIAGNOSTICS)))
-            .expect(Expectation::Absent(Query {
-                id: Some("report-diagnostics".to_owned()),
-                ..Query::default()
-            }))
-            .expect(Expectation::Absent(Query {
-                id: Some("report-trigger".to_owned()),
-                ..Query::default()
-            }))
-            .expect(Expectation::Present(button(SHOW_LOG_LINES)))
+            .expect(Expectation::Present(Query::button(OPEN_GITHUB_ISSUE)))
+            .expect(Expectation::Present(Query::button(COPY_REPORT)))
+            .expect(Expectation::Present(Query::button(PREVIEW_DIAGNOSTICS)))
+            .expect(Expectation::Absent(Query::id("report-diagnostics")))
+            .expect(Expectation::Absent(Query::id("report-trigger")))
+            .expect(Expectation::Present(Query::button(SHOW_LOG_LINES)))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Note)).named(PUBLIC_NOTE),
             )),
         // Preview shows every diagnostics line.
         about("report-problem-diagnostics-shown")?
-            .act(Act::Click(button(REPORT_A_PROBLEM)))
-            .act(Act::Click(button(PREVIEW_DIAGNOSTICS)))
-            .expect(Expectation::Present(button(HIDE_DIAGNOSTICS)))
-            .expect(Expectation::Present(Query {
-                id: Some("report-diagnostics".to_owned()),
-                ..Query::role(RoleName::Native(gpui::Role::Group))
-            })),
+            .act(Act::Click(Query::button(REPORT_A_PROBLEM)))
+            .act(Act::Click(Query::button(PREVIEW_DIAGNOSTICS)))
+            .expect(Expectation::Present(Query::button(HIDE_DIAGNOSTICS)))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).with_id("report-diagnostics"),
+            )),
         // Show expands the log lines, redacted.
         about("report-problem-logs-shown")?
-            .act(Act::Click(button(REPORT_A_PROBLEM)))
-            .act(Act::Click(button(SHOW_LOG_LINES)))
-            .expect(Expectation::Present(button(HIDE_LOG_LINES)))
-            .expect(Expectation::Present(Query {
-                id: Some("report-log-lines".to_owned()),
-                ..Query::role(RoleName::Native(gpui::Role::Group))
-            })),
+            .act(Act::Click(Query::button(REPORT_A_PROBLEM)))
+            .act(Act::Click(Query::button(SHOW_LOG_LINES)))
+            .expect(Expectation::Present(Query::button(HIDE_LOG_LINES)))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).with_id("report-log-lines"),
+            )),
         // Before the first release the feed has nothing published: a check says so calmly, as a
         // status rather than an alert, and Check now stays offered.
         Scenario::new(
@@ -571,22 +546,18 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Seed::Help(HelpSeed::ReleaseFeedNotPublished),
         )?
         .act(Act::Click(tree_item("About")))
-        .act(Act::Click(button("Check now")))
+        .act(Act::Click(Query::button("Check now")))
         .act(Act::WaitMs(300))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Status)).named(
-                "Kitling’s release feed isn’t available yet. Check again after the first \
+        .expect(Expectation::Present(Query::status(
+            "Kitling’s release feed isn’t available yet. Check again after the first \
                  release.",
-            ),
-        ))
-        .expect(Expectation::Present(button("Check now"))),
+        )))
+        .expect(Expectation::Present(Query::button("Check now"))),
         // Save logs writes the zip to the sandbox's Downloads and says so.
         about("logs-saved")?
-            .act(Act::Click(button(SAVE_LOGS)))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Status)).named(SAVED_TO_DOWNLOADS),
-            ))
-            .expect(Expectation::Present(button(SHOW_IN_FINDER))),
+            .act(Act::Click(Query::button(SAVE_LOGS)))
+            .expect(Expectation::Present(Query::status(SAVED_TO_DOWNLOADS)))
+            .expect(Expectation::Present(Query::button(SHOW_IN_FINDER))),
     ])
 }
 
@@ -602,10 +573,7 @@ fn field(name: &str) -> Query {
 }
 
 fn folder_status(text: &str) -> Query {
-    Query {
-        id: Some("add-harness-folder-status".to_owned()),
-        ..Query::role(RoleName::Native(gpui::Role::Status)).named(text)
-    }
+    Query::status(text).with_id("add-harness-folder-status")
 }
 
 fn sheet() -> Query {
@@ -613,10 +581,7 @@ fn sheet() -> Query {
 }
 
 fn save_harness() -> Act {
-    Act::Click(Query {
-        id: Some("add-harness-save".to_owned()),
-        ..Query::role(RoleName::Button)
-    })
+    Act::Click(Query::role(RoleName::Button).with_id("add-harness-save"))
 }
 
 fn add_harness(
@@ -626,8 +591,8 @@ fn add_harness(
     folder: &str,
 ) -> Result<Scenario, InvalidScenarioId> {
     Ok(harnesses_page(state, seed)?
-        .act(Act::ScrollTo(button(ADD_HARNESS)))
-        .act(Act::Click(button(ADD_HARNESS)))
+        .act(Act::ScrollTo(Query::button(ADD_HARNESS)))
+        .act(Act::Click(Query::button(ADD_HARNESS)))
         .act(Act::Type {
             target: field(NAME),
             text: name.to_owned(),
@@ -651,18 +616,18 @@ fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // says it gets only Skills. Every harness not installed offers its maker's page, none
         // hidden.
         harnesses_page("harnesses-more", Seed::MoreHarnesses)?
-            .expect(Expectation::Present(heading(ON_THIS_MAC)))
+            .expect(Expectation::Present(Query::heading(ON_THIS_MAC)))
             .expect(Expectation::Present(Query::name(ON_THIS_MAC_DETAIL)))
             .expect(Expectation::Present(use_gemini.clone()))
             .expect(Expectation::Present(
                 Query::role(RoleName::Switch).named("Use GitHub Copilot"),
             ))
-            .expect(Expectation::Absent(button("Turn on Gemini CLI")))
-            .expect(Expectation::Present(heading(NOT_INSTALLED)))
+            .expect(Expectation::Absent(Query::button("Turn on Gemini CLI")))
+            .expect(Expectation::Present(Query::heading(NOT_INSTALLED)))
             .expect(Expectation::Absent(get("Gemini CLI"))),
         harnesses_page("harnesses-more-not-installed", Seed::MoreHarnesses)?
-            .act(Act::ScrollTo(button(ADD_HARNESS)))
-            .expect(Expectation::Present(heading(YOUR_OWN)))
+            .act(Act::ScrollTo(Query::button(ADD_HARNESS)))
+            .expect(Expectation::Present(Query::heading(YOUR_OWN)))
             .expect(Expectation::Present(get("Cline")))
             .expect(Expectation::Present(get("Amp")))
             .expect(Expectation::Absent(get("Gemini CLI"))),
@@ -684,8 +649,8 @@ fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))),
         // The sheet: three fields, Choose, and where it saves once the name makes a file name.
         harnesses_page("add-harness", Seed::MoreHarnesses)?
-            .act(Act::ScrollTo(button(ADD_HARNESS)))
-            .act(Act::Click(button(ADD_HARNESS)))
+            .act(Act::ScrollTo(Query::button(ADD_HARNESS)))
+            .act(Act::Click(Query::button(ADD_HARNESS)))
             .act(Act::Type {
                 target: field(NAME),
                 text: "Hermes".to_owned(),
@@ -693,7 +658,7 @@ fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(sheet()))
             .expect(Expectation::Present(field(SKILLS_FOLDER)))
             .expect(Expectation::Present(field(IN_EACH_PROJECT)))
-            .expect(Expectation::Present(button(CHOOSE_PROMPT)))
+            .expect(Expectation::Present(Query::button(CHOOSE_PROMPT)))
             .expect(Expectation::Present(Query::name(PROJECT_HINT)))
             .expect(Expectation::Present(Query::name(
                 "Saved as harnesses/hermes.toml",
@@ -731,13 +696,15 @@ fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .act(save_harness())
         .expect(Expectation::Absent(sheet()))
-        .act(Act::ScrollTo(button(RESTART_NOW)))
-        .expect(Expectation::Present(button(&more_actions_label("Hermes"))))
-        .expect(Expectation::Present(button(RESTART_NOW))),
+        .act(Act::ScrollTo(Query::button(RESTART_NOW)))
+        .expect(Expectation::Present(Query::button(more_actions_label(
+            "Hermes",
+        ))))
+        .expect(Expectation::Present(Query::button(RESTART_NOW))),
         // One the person added: where it reads skills, and ⋯ with Edit and Remove.
         harnesses_page("harnesses-custom", Seed::CustomHarness)?
-            .act(Act::ScrollTo(button(&more_actions_label("Hermes"))))
-            .act(Act::Click(button(&more_actions_label("Hermes"))))
+            .act(Act::ScrollTo(Query::button(more_actions_label("Hermes"))))
+            .act(Act::Click(Query::button(more_actions_label("Hermes"))))
             .expect(Expectation::Present(
                 Query::role(RoleName::Menuitem).named(EDIT),
             ))
