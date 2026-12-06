@@ -847,18 +847,16 @@ fn an_unreadable_copy_is_left_alone_without_backup_or_trash() -> Result<(), Box<
     let claude = fixture
         .receipt(HarnessId::ClaudeCode)?
         .ok_or("no receipt")?;
-    assert!(
-        fixture
-            .coordinator
-            .execute(LibraryCommand::Mutate {
-                generation: fixture.coordinator.current_generation()?,
-                mutation: LibraryMutation::SyncCopies {
-                    resource_id: resource_id.clone(),
-                    target_ids: vec![claude.target_id.to_string()],
-                },
-            })
-            .is_err(),
-        "unreadable copy is never overwritten or trashed"
+    // An unreadable copy is never overwritten or trashed.
+    assert_backend_refused(
+        &fixture.coordinator.execute(LibraryCommand::Mutate {
+            generation: fixture.coordinator.current_generation()?,
+            mutation: LibraryMutation::SyncCopies {
+                resource_id: resource_id.clone(),
+                target_ids: vec![claude.target_id.to_string()],
+            },
+        }),
+        |error| index_conflict(error, "the copy can't be read: its frontmatter isn't valid"),
     );
     assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, BROKEN_SKILL);
     assert!(!fixture.home.path().join("Trash/code-review").exists());
@@ -1204,10 +1202,10 @@ fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
         resource_id: resource_id.clone(),
         target_ids: target_ids.clone(),
     });
-    assert!(
-        raced.is_err(),
-        "fingerprint mismatch must stop take over: {raced:?}"
-    );
+    // The fingerprint taken at the plan no longer matches, so take over stops.
+    assert_backend_refused(&raced, |error| {
+        index_conflict(error, "the copy changed before it could be saved")
+    });
     assert_eq!(
         fs::read_to_string(&cursor_skill)?,
         NEWER_COPY,
@@ -1274,10 +1272,8 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
         resource_id: resource_id.clone(),
         target_ids: target_ids.clone(),
     });
-    assert!(
-        raced.is_err(),
-        "Install must reject TargetChanged when disk changed after backup: {raced:?}"
-    );
+    // The disk changed after the backup, so the install refuses with `TargetChanged`.
+    assert_backend_refused(&raced, |error| target_changed(error, "code-review"));
     assert_eq!(
         fs::read_to_string(&cursor_skill)?,
         NEWER_COPY,
@@ -1341,10 +1337,9 @@ fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
         resource_id: resource_id.clone(),
         target_ids: target_ids.clone(),
     });
-    assert!(
-        interrupted.is_err(),
-        "injected failure interrupts install: {interrupted:?}"
-    );
+    assert_backend_refused(&interrupted, |error| {
+        injected(error, FailurePoint::Applying)
+    });
     assert_eq!(
         fixture.library_text()?,
         EDITED_SKILL,

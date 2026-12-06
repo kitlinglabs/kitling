@@ -209,18 +209,13 @@ fn project_mutation_publishes_bounded_catalogue_entry_and_refresh_tracks_availab
     };
 
     // A folder Kitling may not list (as macOS privacy settings leave `~/Documents`) is there,
-    // not missing. Root reads every folder, so it cannot see this state.
+    // not missing.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        let permissions = fs::metadata(project.path())?.permissions();
-        fs::set_permissions(project.path(), fs::Permissions::from_mode(0o000))?;
-        let listable = fs::read_dir(project.path()).is_ok();
+        let permissions = lock_unreadable(project.path())?;
         let folder = refreshed_folder();
         fs::set_permissions(project.path(), permissions)?;
-        if !listable {
-            assert_eq!(folder?, ProjectFolder::Unreadable);
-        }
+        assert_eq!(folder?, ProjectFolder::Unreadable);
         assert_eq!(refreshed_folder()?, ProjectFolder::Present);
     }
 

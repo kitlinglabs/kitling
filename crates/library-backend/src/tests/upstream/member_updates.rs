@@ -511,8 +511,8 @@ fn pausing_one_skill_survives_reopening_the_library() -> Result<(), Box<dyn Erro
     for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
         let refused = fixture
             .coordinator
-            .mutate_as(set(FollowUpdates::Paused), actor.clone());
-        assert!(refused.is_err(), "{actor:?} paused a skill");
+            .mutate_as(set(FollowUpdates::Paused), actor);
+        assert_actor_refused(&refused, NOT_FOR_THIS_ACTOR);
     }
     assert_eq!(
         updates_of(&fixture, &source_id, &notes)?,

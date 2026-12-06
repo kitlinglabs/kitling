@@ -332,7 +332,10 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
         [] as [storage::library_store::ResourceTokenFootprint; 0]
     );
     fs::write(canonical_path(&changed), "invalid selected bytes")?;
-    assert!(backend.refresh_mutation_token_footprints(&effects).is_err());
+    assert_refused(
+        &backend.refresh_mutation_token_footprints(&effects),
+        canonical_size_mismatch,
+    );
     Ok(())
 }
 
@@ -907,7 +910,10 @@ fn usage_overview_command_classifies_library_evidence() -> Result<(), Box<dyn Er
         generation: coordinator.current_generation()?,
         request: UsageOverviewRequest::new(ActivityWindow::Days30, -1),
     });
-    assert!(invalid.is_err());
+    assert!(
+        matches!(&invalid, Err(CoordinatorError::InvalidCommand { reason, .. }) if reason == "activity timestamp is invalid"),
+        "{invalid:?}"
+    );
     Ok(())
 }
 
@@ -1088,9 +1094,10 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
         precondition: head,
     })?;
     assert_eq!(verdict()?, never_used);
+    let kept = mutate(keep(digest));
     assert!(
-        mutate(keep(digest)).is_err(),
-        "a Keep of changed content is refused"
+        matches!(&kept, Err(error) if error.to_string().ends_with("changed since it was shown")),
+        "a Keep of changed content is refused: {kept:?}"
     );
 
     // Deleting the Resource takes its Keep with it.

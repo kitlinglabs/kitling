@@ -315,7 +315,9 @@ fn replace_refuses_an_unreadable_file_without_overwriting() -> Result<(), Box<dy
             resource_id: taken.conventions.id.clone(),
             target_id: taken.claude.id.to_string(),
         });
-    assert!(refused.is_err(), "{refused:?}");
+    assert_backend_refused(&refused, |error| {
+        authoring_invalid(error, "entrypointPath", "Entrypoint must be UTF-8 text")
+    });
     assert_eq!(fs::read(taken.claude_md())?, raw_bytes);
     let mut store = LibraryStore::open(taken.library.path())?;
     let saved = store
@@ -344,7 +346,8 @@ fn replace_after_backup_is_race_and_crash_safe() -> Result<(), Box<dyn Error>> {
             resource_id: taken.conventions.id.clone(),
             target_id: taken.claude.id.to_string(),
         });
-    assert!(raced.is_err(), "install must refuse changed file");
+    // The file changed after the backup, so the install refuses with `TargetChanged`.
+    assert_backend_refused(&raced, |error| target_changed(error, ".claude/CLAUDE.md"));
     assert_eq!(
         fs::read_to_string(taken.claude_md())?,
         newer,
@@ -363,7 +366,9 @@ fn replace_after_backup_is_race_and_crash_safe() -> Result<(), Box<dyn Error>> {
             resource_id: taken.conventions.id.clone(),
             target_id: taken.claude.id.to_string(),
         });
-    assert!(interrupted.is_err(), "injected failure interrupts install");
+    assert_backend_refused(&interrupted, |error| {
+        injected(error, FailurePoint::Applying)
+    });
     assert_eq!(
         fs::read_to_string(taken.claude_md())?,
         USER_NOTES,

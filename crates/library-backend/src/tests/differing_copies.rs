@@ -452,18 +452,16 @@ fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
         fixture.detail()?.taken_copies,
         [] as [engine::read_models::TakenCopy; 0]
     );
-    assert!(
-        fixture
-            .coordinator
-            .execute(LibraryCommand::Mutate {
-                generation: fixture.coordinator.current_generation()?,
-                mutation: LibraryMutation::SyncCopies {
-                    resource_id,
-                    target_ids: vec![codex],
-                },
-            })
-            .is_err(),
-        "excluded target is never overwritten"
+    // An excluded target is never overwritten.
+    assert_backend_refused(
+        &fixture.coordinator.execute(LibraryCommand::Mutate {
+            generation: fixture.coordinator.current_generation()?,
+            mutation: LibraryMutation::SyncCopies {
+                resource_id,
+                target_ids: vec![codex],
+            },
+        }),
+        |error| index_conflict(error, "the copy is no longer differing"),
     );
     assert_eq!(
         fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?,

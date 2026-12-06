@@ -196,8 +196,8 @@ fn only_the_user_declines_and_only_current_files() -> Result<(), Box<dyn Error>>
     let fixture = fixture()?;
     let (resource_id, questions) = install_waiting(&fixture)?;
     for actor in [Actor::cli("terminal")?, Actor::agent("claude-code")?] {
-        let refused = decline_as(&fixture, &resource_id, questions.clone(), actor.clone());
-        assert!(refused.is_err(), "{actor:?} declined a file");
+        let refused = decline_as(&fixture, &resource_id, questions.clone(), actor);
+        assert_actor_refused(&refused, NOT_FOR_THIS_ACTOR);
     }
     assert_eq!(
         declines(&fixture, &resource_id)?,
@@ -208,9 +208,15 @@ fn only_the_user_declines_and_only_current_files() -> Result<(), Box<dyn Error>>
         digest: harnesses::fingerprint::sha256(b"other bytes"),
         ..question(&questions, ApprovalKind::Permissions)?
     };
-    assert!(
-        decline_as(&fixture, &resource_id, vec![stale], Actor::app()).is_err(),
-        "a decline of other bytes is refused"
+    // A decline of other bytes is refused.
+    assert_backend_refused(
+        &decline_as(&fixture, &resource_id, vec![stale], Actor::app()),
+        |error| {
+            index_conflict(
+                error,
+                "SKILL.md changed since it was reviewed; review it again",
+            )
+        },
     );
     assert_eq!(
         declines(&fixture, &resource_id)?,

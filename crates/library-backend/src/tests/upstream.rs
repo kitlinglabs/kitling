@@ -649,7 +649,10 @@ fn only_the_user_installs_or_resolves_a_source() -> Result<(), Box<dyn Error>> {
     let first = two_members('a', "#!/bin/sh\necho notes\n")?;
     let reviewed = reviewed_install(&fixture, &first, &[])?;
     for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
-        assert!(install_as(&fixture, &first, reviewed.clone(), actor).is_err());
+        assert_actor_refused(
+            &install_as(&fixture, &first, reviewed.clone(), actor),
+            NOT_FOR_THIS_ACTOR,
+        );
     }
     assert_eq!(source_rows(&fixture)?, 0);
 
@@ -659,16 +662,16 @@ fn only_the_user_installs_or_resolves_a_source() -> Result<(), Box<dyn Error>> {
     let plan = plan(&fixture, &source_id, &next)?;
     let reviewed = reviewed_update(&next, &plan, &[])?;
     for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
-        assert!(
-            resolve_as(
+        assert_actor_refused(
+            &resolve_as(
                 &fixture,
                 &source_id,
                 &next,
                 defaults(&plan),
                 reviewed.clone(),
-                actor
-            )
-            .is_err()
+                actor,
+            ),
+            NOT_FOR_THIS_ACTOR,
         );
     }
     assert_eq!(status(&fixture, &source_id)?.source.pin, first.pin());
@@ -990,15 +993,19 @@ fn deleting_members_and_stopping_updates_shrink_and_remove_the_source() -> Resul
     assert_eq!(capsules(&fixture)?, 0);
     let kept = resource(&fixture, &last)?;
     assert!(latest_origin(&fixture, &ResourceId::try_new(kept.id.to_string())?)?.is_some());
-    assert!(
-        fixture
-            .coordinator
-            .execute(LibraryCommand::Mutate {
-                generation: fixture.coordinator.current_generation()?,
-                mutation: LibraryMutation::StopUpstreamUpdates { resource_id: last },
-            })
-            .is_err(),
-        "a Resource that follows no source cannot stop following one"
+    // A Resource that follows no source cannot stop following one.
+    assert_backend_refused(
+        &fixture.coordinator.execute(LibraryCommand::Mutate {
+            generation: fixture.coordinator.current_generation()?,
+            mutation: LibraryMutation::StopUpstreamUpdates { resource_id: last },
+        }),
+        |error| {
+            matches!(
+                error,
+                SqliteLibraryBackendError::Authoring(storage::authoring::AuthoringError::NotFound(missing))
+                    if missing.entity == "UpstreamMember"
+            )
+        },
     );
 
     // Deleting the last member of another source removes the source too. (Its skill has a
@@ -1070,7 +1077,10 @@ fn a_source_proposal_stores_no_fetched_bytes_records_its_actor_and_opens_a_previ
     let request = engine::upstream::accept_source_proposal(&proposal, &Actor::app())?;
     assert_eq!(request.kind, source.kind());
     assert_eq!(request.proposed_by, "agent:claude-code");
-    assert!(engine::upstream::accept_source_proposal(&proposal, &Actor::agent("x")?).is_err());
+    assert!(matches!(
+        engine::upstream::accept_source_proposal(&proposal, &Actor::agent("x")?),
+        Err(engine::upstream::AcceptSourceError::NotTheUser)
+    ));
     assert_eq!(source_rows(&fixture)?, 0);
     assert_eq!(
         load_test_snapshot(fixture.library.path())?.resources.len(),
@@ -1090,10 +1100,10 @@ fn a_source_proposal_stores_no_fetched_bytes_records_its_actor_and_opens_a_previ
     reviewed.request_id = Some(request.request_id);
     let (source_id, _) = committed(install_as(&fixture, &snapshot, reviewed, Actor::app())?)?;
     assert_eq!(status(&fixture, &source_id)?.source.kind, source.kind());
+    let consumed = LibraryStore::open(fixture.library.path())?.read_content_proposal(&proposal.id);
     assert!(
-        LibraryStore::open(fixture.library.path())?
-            .read_content_proposal(&proposal.id)
-            .is_err()
+        matches!(&consumed, Err(LibraryError::NotFound(_))),
+        "{consumed:?}"
     );
     Ok(())
 }
@@ -1549,7 +1559,14 @@ fn update_checks_offer_skip_and_survive_a_failed_check() -> Result<(), Box<dyn E
             source_id: UpstreamSourceId::try_new("source-unknown")?,
             write: UpdateCheckWrite::Notified { at_ms: 1 },
         });
-    assert!(unknown.is_err(), "an unknown source records nothing");
+    // An unknown source records nothing.
+    assert_backend_refused(&unknown, |error| {
+        matches!(
+            error,
+            SqliteLibraryBackendError::Index(LibraryError::NotFound(message))
+                if message == "source source-unknown was not found"
+        )
+    });
     Ok(())
 }
 
@@ -1679,15 +1696,19 @@ fn removing_a_source_keeps_its_skills() -> Result<(), Box<dyn Error>> {
     for resource_id in &resource_ids {
         resource(&fixture, resource_id)?;
     }
-    assert!(
-        fixture
-            .coordinator
-            .execute(LibraryCommand::Mutate {
-                generation: fixture.coordinator.current_generation()?,
-                mutation: LibraryMutation::RemoveUpstreamSource { source_id },
-            })
-            .is_err(),
-        "a source that is gone cannot be removed again"
+    // A source that is gone cannot be removed again.
+    assert_backend_refused(
+        &fixture.coordinator.execute(LibraryCommand::Mutate {
+            generation: fixture.coordinator.current_generation()?,
+            mutation: LibraryMutation::RemoveUpstreamSource { source_id },
+        }),
+        |error| {
+            matches!(
+                error,
+                SqliteLibraryBackendError::Authoring(storage::authoring::AuthoringError::NotFound(missing))
+                    if missing.entity == "UpstreamSource"
+            )
+        },
     );
     Ok(())
 }
@@ -1712,17 +1733,17 @@ fn change_source_folder_moves_the_source_to_another_folder() -> Result<(), Box<d
         path: Some(UpstreamPath::parse("skills")?),
         reference: Some(domain::upstream::GitReference::parse("main")?),
     };
-    assert!(
-        resolve_as(
+    // Only the folder may change.
+    assert_backend_refused(
+        &resolve_as(
             &fixture,
             &source_id,
             &moved,
             defaults(&plan),
             other_repository,
-            Actor::app()
-        )
-        .is_err(),
-        "only the folder may change"
+            Actor::app(),
+        ),
+        |error| authoring_conflict(error, SOURCE_CHANGED),
     );
 
     reviewed.kind = renamed.clone();
@@ -1869,17 +1890,11 @@ fn only_the_app_removes_stops_or_pauses_a_source() -> Result<(), Box<dyn Error>>
         source_id: source_id.clone(),
     };
     for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
-        assert!(
-            mutate_as(stop(), actor.clone()).is_err(),
-            "{actor:?} stopped"
-        );
-        assert!(
-            mutate_as(remove(), actor.clone()).is_err(),
-            "{actor:?} removed"
-        );
-        assert!(
-            record_as(UpdateCheckWrite::Paused { paused: true }, actor.clone()).is_err(),
-            "{actor:?} paused"
+        assert_actor_refused(&mutate_as(stop(), actor.clone()), NOT_FOR_THIS_ACTOR);
+        assert_actor_refused(&mutate_as(remove(), actor.clone()), NOT_FOR_THIS_ACTOR);
+        assert_actor_refused(
+            &record_as(UpdateCheckWrite::Paused { paused: true }, actor.clone()),
+            "only the app may change source update preferences",
         );
         // A notification is not a decision.
         assert!(record_as(UpdateCheckWrite::Notified { at_ms: 1 }, actor).is_ok());
@@ -2106,9 +2121,16 @@ fn a_name_collision_is_linked_or_skipped() -> Result<(), Box<dyn Error>> {
     let as_is = plugin_review(&fixture_install, &kind, &snapshot, |_| {
         MemberChoice::Install
     })?;
-    assert!(
-        install_plugin(&fixture_install, &kind, &snapshot, as_is).is_err(),
-        "a taken name is never installed without a choice"
+    // A taken name is never installed without a choice.
+    assert_backend_refused(
+        &install_plugin(&fixture_install, &kind, &snapshot, as_is),
+        |error| {
+            authoring_invalid(
+                error,
+                "decisions",
+                "Own skill already exists: link, rename, or skip it",
+            )
+        },
     );
     assert_eq!(source_rows(&fixture_install)?, 0);
 
@@ -2225,17 +2247,17 @@ fn a_version_bump_is_one_grouped_review() -> Result<(), Box<dyn Error>> {
         location: ProposedSource::parse("https://github.com/acme/plugins", None, None)?,
         definition: None,
     };
-    assert!(
-        resolve_as(
+    // Another plugin is another source.
+    assert_backend_refused(
+        &resolve_as(
             &fixture,
             &source_id,
             &bumped,
             defaults(&plan),
             other_plugin,
-            Actor::app()
-        )
-        .is_err(),
-        "another plugin is another source"
+            Actor::app(),
+        ),
+        |error| authoring_conflict(error, SOURCE_CHANGED),
     );
     reviewed.kind = moved.clone();
     resolve_as(
@@ -2312,9 +2334,10 @@ fn link_is_offered_only_when_the_files_sit_at_the_same_path() -> Result<(), Box<
             MemberChoice::Skip
         }
     })?;
-    assert!(
-        install_plugin(&fixture, &kind, &first, link_agent).is_err(),
-        "a link the preview did not offer is refused"
+    // A link the preview did not offer is refused.
+    assert_backend_refused(
+        &install_plugin(&fixture, &kind, &first, link_agent),
+        |error| authoring_invalid(error, "decisions", "the choice for reviewer does not fit"),
     );
 
     let own = own_skill_id(&fixture)?;
@@ -2639,16 +2662,16 @@ fn a_resolve_moving_a_plugin_to_another_repository_is_refused() -> Result<(), Bo
         location: ProposedSource::parse("https://gitlab.example.com/tools/release", None, None)?,
         definition: None,
     };
-    assert!(
-        resolve_as(
+    assert_backend_refused(
+        &resolve_as(
             &fixture,
             &source_id,
             &bumped,
             defaults(&plan),
             reviewed,
-            Actor::app()
-        )
-        .is_err()
+            Actor::app(),
+        ),
+        |error| authoring_conflict(error, SOURCE_CHANGED),
     );
     Ok(())
 }
@@ -2720,9 +2743,10 @@ fn a_plan_reads_the_kind_the_resolve_will_name() -> Result<(), Box<dyn Error>> {
         location: ProposedSource::parse("https://gitlab.example.com/tools/release", None, None)?,
         definition: None,
     };
+    let planned = plan_as(&fixture, &source_id, &elsewhere, &newer);
     assert!(
-        plan_as(&fixture, &source_id, &elsewhere, &newer).is_err(),
-        "a plan never reads the source as another repository"
+        matches!(&planned, Err(error) if error.to_string().ends_with(SOURCE_CHANGED)),
+        "a plan never reads the source as another repository: {planned:?}"
     );
     Ok(())
 }
@@ -2785,7 +2809,11 @@ fn reinstalling_a_moved_plugin_replaces_its_source_and_offers_link() -> Result<(
     assert_ne!(source_id, moved_id);
     assert!(new_ids.is_empty(), "every member linked; no new Resource");
     assert_eq!(source_rows(&fixture)?, 1, "the moved source is gone");
-    assert!(status(&fixture, &moved_id).is_err());
+    let gone = status(&fixture, &moved_id);
+    assert!(
+        matches!(&gone, Err(error) if error.to_string().ends_with(&format!("source {moved_id} was not found"))),
+        "{gone:?}"
+    );
     let status = status(&fixture, &source_id)?;
     assert_eq!(
         status.last_check, None,
@@ -2893,7 +2921,13 @@ fn a_move_onto_a_folder_another_source_reads_is_refused() -> Result<(), Box<dyn 
         reviewed,
         Actor::app(),
     );
-    assert!(refused.is_err(), "{refused:?}");
+    assert_backend_refused(&refused, |error| {
+        matches!(
+            error,
+            SqliteLibraryBackendError::Authoring(storage::authoring::AuthoringError::Library(LibraryError::Conflict(message)))
+                if message == "github.com/acme/plugins/plugins/other is already in the Library"
+        )
+    });
     assert_eq!(status(&fixture, &source_id)?.source.kind, here);
     Ok(())
 }
@@ -2916,7 +2950,13 @@ fn one_resource_is_linked_by_one_source() -> Result<(), Box<dyn Error>> {
     let second_review = plugin_review(&fixture, &second, &snapshot, link)?;
     committed(install_plugin(&fixture, &first, &snapshot, first_review)?)?;
     let refused = install_plugin(&fixture, &second, &snapshot, second_review);
-    assert!(refused.is_err(), "{refused:?}");
+    assert_backend_refused(&refused, |error| {
+        matches!(
+            error,
+            SqliteLibraryBackendError::Authoring(storage::authoring::AuthoringError::SourceAlreadyAdded(added))
+                if added.identity == "github.com/acme/plugins/plugins/other"
+        )
+    });
     assert_eq!(source_rows(&fixture)?, 1);
     Ok(())
 }
@@ -2959,7 +2999,13 @@ fn a_move_onto_a_location_a_moved_source_holds_is_refused() -> Result<(), Box<dy
         reviewed,
         Actor::app(),
     );
-    assert!(refused.is_err(), "{refused:?}");
+    assert_backend_refused(&refused, |error| {
+        matches!(
+            error,
+            SqliteLibraryBackendError::Authoring(storage::authoring::AuthoringError::Library(LibraryError::Conflict(message)))
+                if message == "github.com/acme/plugins/plugins/other is already in the Library"
+        )
+    });
     assert_eq!(status(&fixture, &source_id)?.source.kind, here);
     assert_eq!(source_rows(&fixture)?, 2, "the moved source stays");
     Ok(())
@@ -3066,6 +3112,19 @@ fn an_install_into_a_project_belongs_to_that_project_only() -> Result<(), Box<dy
     let fixture = fixture()?;
     let (_folder, project_id) = add_project(&fixture)?;
     let first = two_members('a', "#!/bin/sh\n")?;
+
+    // A Project that is no longer registered never falls back to user scope.
+    let mut gone = reviewed_install(&fixture, &first, &[])?;
+    gone.project_id = Some("project-gone".to_owned());
+    assert_backend_refused(&install_as(&fixture, &first, gone, Actor::app()), |error| {
+        matches!(
+            error,
+            SqliteLibraryBackendError::Authoring(storage::authoring::AuthoringError::NotFound(missing))
+                if missing.entity == "Project" && missing.id == "project-gone"
+        )
+    });
+    assert_eq!(source_rows(&fixture)?, 0, "nothing was installed");
+
     let reviewed = reviewed_install_into(&fixture, &first, &project_id)?;
     let (_, resource_ids) = committed(install_as(&fixture, &first, reviewed, Actor::app())?)?;
     let members = project_members(&fixture, &project_id)?;
@@ -3075,20 +3134,6 @@ fn an_install_into_a_project_belongs_to_that_project_only() -> Result<(), Box<dy
             .all(|id| members.contains(&id.to_string())),
         "every new Resource is the Project's, so it is never delivered to user scope"
     );
-
-    // A Project that is no longer registered never falls back to user scope.
-    let other = snapshot(
-        'b',
-        &[(
-            "SKILL.md",
-            "---\nname: other\ndescription: O.\n---\n",
-            false,
-        )],
-    )?;
-    let mut reviewed = reviewed_install(&fixture, &other, &[])?;
-    reviewed.project_id = Some("project-gone".to_owned());
-    assert!(install_as(&fixture, &other, reviewed, Actor::app()).is_err());
-    assert_eq!(source_rows(&fixture)?, 1, "nothing was installed");
     Ok(())
 }
 
@@ -3189,7 +3234,16 @@ fn a_project_install_previews_that_projects_targets_and_binds_deselection_to_the
 
     // Deselecting a Target the Project install never showed (the user Target) is refused.
     let mismatched = reviewed_into(&first, &user, Some(&project_id), |_| true)?;
-    assert!(install_as(&fixture, &first, mismatched, Actor::app()).is_err());
+    assert_backend_refused(
+        &install_as(&fixture, &first, mismatched, Actor::app()),
+        |error| {
+            authoring_invalid(
+                error,
+                "decisions",
+                "Previewed for another scope. Nothing installed.",
+            )
+        },
+    );
     assert_eq!(source_rows(&fixture)?, 0, "nothing was installed");
 
     // Deselecting every Target the Project install showed delivers nowhere.
@@ -3491,7 +3545,7 @@ fn only_the_user_follows_a_marketplace() -> Result<(), Box<dyn Error>> {
         },
         Actor::agent("agent:test")?,
     );
-    assert!(refused.is_err());
+    assert_actor_refused(&refused, "only the app may change followed marketplaces");
     assert_eq!(
         followed(&fixture)?,
         [] as [engine::marketplace_follow::FollowedMarketplace; 0]

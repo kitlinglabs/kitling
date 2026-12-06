@@ -467,15 +467,14 @@ fn check_linked_instruction_recovery(
     );
     backend.inject_failure(FailurePoint::TargetWritten);
     let interrupted = test_coordinator(backend);
-    assert!(
-        interrupted
-            .execute(LibraryCommand::Mutate {
-                generation: interrupted.current_generation()?,
-                mutation: LibraryMutation::Install {
-                    plan: Box::new(plan.plan)
-                },
-            })
-            .is_err()
+    assert_backend_refused(
+        &interrupted.execute(LibraryCommand::Mutate {
+            generation: interrupted.current_generation()?,
+            mutation: LibraryMutation::Install {
+                plan: Box::new(plan.plan),
+            },
+        }),
+        |error| injected(error, FailurePoint::TargetWritten),
     );
     assert!(
         fs::symlink_metadata(home.path().join(".claude/CLAUDE.md"))?
@@ -615,7 +614,9 @@ fn check_linked_instruction_recovery(
         precondition: current_precondition(&coordinator, &updated.id)?,
         targets: None,
     });
-    assert!(changed_owner.is_err());
+    assert_backend_refused(&changed_owner, |error| {
+        target_changed(error, ".codex/AGENTS.md")
+    });
     assert_eq!(fs::read(&owner_path)?, b"user-edited owner");
     fs::write(&owner_path, owner_content)?;
     let other = home.path().join("other.md");
@@ -633,7 +634,9 @@ fn check_linked_instruction_recovery(
         precondition: current_precondition(&coordinator, &updated.id)?,
         targets: None,
     });
-    assert!(retargeted.is_err());
+    assert_backend_refused(&retargeted, |error| {
+        target_changed(error, ".claude/CLAUDE.md")
+    });
     assert_eq!(fs::read_to_string(&other)?, "user file");
     Ok(())
 }
@@ -874,7 +877,12 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
     ] {
         let refused =
             reviewing.resolve_recovery(&receipt_failure.operation_id, resolution, "reviewed");
-        assert!(refused.is_err(), "{resolution:?}: {refused:?}");
+        assert_refused(&refused, |error| {
+            recovery_invalid(
+                error,
+                "the operation's change is durable; resolve it as complete",
+            )
+        });
         assert_eq!(
             store
                 .operation(&receipt_failure.operation_id)?
@@ -1009,15 +1017,14 @@ fn linked_group_finalizes_a_committed_owner_journal() -> Result<(), Box<dyn Erro
     backend.inject_failure(FailurePoint::TargetWritten);
     let fingerprints = journal_fingerprints(&plan.owner_plan);
     let interrupted = test_coordinator(backend);
-    assert!(
-        interrupted
-            .execute(LibraryCommand::Mutate {
-                generation: interrupted.current_generation()?,
-                mutation: LibraryMutation::InstallLinkedGroup {
-                    plan: Box::new(plan),
-                },
-            })
-            .is_err()
+    assert_backend_refused(
+        &interrupted.execute(LibraryCommand::Mutate {
+            generation: interrupted.current_generation()?,
+            mutation: LibraryMutation::InstallLinkedGroup {
+                plan: Box::new(plan),
+            },
+        }),
+        |error| injected(error, FailurePoint::TargetWritten),
     );
     // The owner's swap committed; a crash left its journal behind.
     let codex = home.path().join(".codex");

@@ -261,15 +261,14 @@ fn shared_delivery_recovers_committed_bytes_before_baseline_publication()
     backend.inject_failure(FailurePoint::TargetWritten);
     let coordinator = test_coordinator(backend);
     let plan = fixture.plan(&coordinator, HarnessId::Cursor)?;
-    assert!(
-        coordinator
-            .execute(LibraryCommand::Mutate {
-                generation: coordinator.current_generation()?,
-                mutation: LibraryMutation::Install {
-                    plan: Box::new(plan)
-                }
-            })
-            .is_err()
+    assert_backend_refused(
+        &coordinator.execute(LibraryCommand::Mutate {
+            generation: coordinator.current_generation()?,
+            mutation: LibraryMutation::Install {
+                plan: Box::new(plan),
+            },
+        }),
+        |error| injected(error, FailurePoint::TargetWritten),
     );
     let operation = LibraryStore::open(fixture.library.path())?
         .operations(Some(

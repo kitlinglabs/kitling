@@ -346,15 +346,15 @@ fn new_members_alone_offer_an_update_until_skipped() -> Result<(), Box<dyn Error
     let skip = UpdateCheckWrite::SkipNewMembers {
         paths: vec![path("added")?],
     };
-    assert!(
-        record_check(
+    // Only the user skips.
+    assert_actor_refused(
+        &record_check(
             &fixture,
             &source_id,
             skip.clone(),
-            Actor::agent("claude-code")?
-        )
-        .is_err(),
-        "only the user skips"
+            Actor::agent("claude-code")?,
+        ),
+        "only the app may change source update preferences",
     );
     record_check(&fixture, &source_id, skip, Actor::app())?;
     assert_eq!(
@@ -396,9 +396,10 @@ fn add_installs_a_new_member_into_the_source() -> Result<(), Box<dyn Error>> {
     );
     resolve(&fixture, &source_id, &incoming)?;
     let added = add(&fixture, &source_id, &incoming, &[path("added")?])?;
-    assert!(
-        submit(&fixture, added.clone(), Actor::agent("claude-code")?).is_err(),
-        "only the user adds"
+    // Only the user adds.
+    assert_actor_refused(
+        &submit(&fixture, added.clone(), Actor::agent("claude-code")?),
+        NOT_FOR_THIS_ACTOR,
     );
     let (added_to, ids) = committed(submit(&fixture, added.clone(), Actor::app())?)?;
     assert_eq!((added_to, ids.len()), (source_id.clone(), 1));
@@ -489,18 +490,16 @@ fn following_your_own_marketplace_installs_only_the_others() -> Result<(), Box<d
         files_digest: BundleDigest::try_new(format!("sha256:{}", "a".repeat(64)))?,
         published_at_ms: 1,
     };
-    assert!(
-        fixture
-            .coordinator
-            .execute_as(
-                LibraryCommand::RecordPublication {
-                    generation: fixture.coordinator.current_generation()?,
-                    publication: Box::new(publication.clone()),
-                },
-                Actor::agent("claude-code")?,
-            )
-            .is_err(),
-        "only the app records a publication"
+    // Only the app records a publication.
+    assert_actor_refused(
+        &fixture.coordinator.execute_as(
+            LibraryCommand::RecordPublication {
+                generation: fixture.coordinator.current_generation()?,
+                publication: Box::new(publication.clone()),
+            },
+            Actor::agent("claude-code")?,
+        ),
+        "only the app may record a publication",
     );
     record_publication(&fixture, publication.clone())?;
     assert_eq!(publications(&fixture)?, vec![publication]);

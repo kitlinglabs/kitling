@@ -332,7 +332,12 @@ mod tests {
                 })
                 .join()
         });
-        assert!(panicked.is_err());
+        assert_eq!(
+            panicked
+                .err()
+                .and_then(|payload| payload.downcast_ref::<&str>().copied()),
+            Some("panic mid-update")
+        );
 
         assert!(
             cache.read(&fixture.environment, &ACTIVE, &[]).is_some(),

@@ -251,7 +251,12 @@ mod tests {
                 })
                 .join()
         });
-        assert!(panicked.is_err());
+        assert_eq!(
+            panicked
+                .err()
+                .and_then(|payload| payload.downcast_ref::<&str>().copied()),
+            Some("panic during recovery")
+        );
         assert!(second.initialized.is_poisoned());
 
         assert!(second.with(|store| store.is_uninitialized())?);
@@ -269,10 +274,15 @@ mod tests {
         let store_guard = index.store.lock().map_err(|_| "store lock poisoned")?;
         assert!(index.with_projection(LibraryStore::is_uninitialized)?);
         drop(store_guard);
+        let locked = index.with_authoritative(|store| store.is_uninitialized());
         assert!(
-            index
-                .with_authoritative(|store| store.is_uninitialized())
-                .is_err()
+            matches!(
+                locked,
+                Err(crate::SqliteLibraryBackendError::Authoring(
+                    storage::authoring::AuthoringError::Locked { .. }
+                ))
+            ),
+            "{locked:?}"
         );
         Ok(())
     }
@@ -306,10 +316,14 @@ mod tests {
         let root = tempdir()?;
         let index = LibraryIndex::new(root.path().to_path_buf(), None);
 
+        let missing = index.with_projection(LibraryStore::is_uninitialized);
         assert!(
-            index
-                .with_projection(LibraryStore::is_uninitialized)
-                .is_err()
+            matches!(
+                &missing,
+                Err(crate::SqliteLibraryBackendError::Index(storage::LibraryError::Read { source, .. }))
+                    if source.kind() == std::io::ErrorKind::NotFound
+            ),
+            "{missing:?}"
         );
         assert!(!root.path().join("workspace.db").exists());
         Ok(())

@@ -170,7 +170,7 @@ fn an_agent_update_is_refused_when_its_permissions_cannot_be_compared() -> Resul
         },
         Actor::agent("claude-code")?,
     );
-    assert!(result.is_err(), "{result:?}");
+    assert_backend_refused(&result, canonical_size_mismatch);
     assert_eq!(fs::read_to_string(&canonical)?, "tampered\n");
     assert_eq!(
         waiting(&fixture, &resource_id)?,
@@ -208,9 +208,10 @@ fn tools_an_agent_adds_wait_for_allow_and_the_rest_applies() -> Result<(), Box<d
     let delivered = fs::read_to_string(delivered_dir(&fixture, &resource_id)?.join("SKILL.md"))?;
     assert!(!delivered.contains("allowed-tools"), "{delivered}");
 
-    assert!(
-        allow(&fixture, &request.id, Actor::agent("claude-code")?).is_err(),
-        "only the user allows tools"
+    // Only the user allows tools.
+    assert_actor_refused(
+        &allow(&fixture, &request.id, Actor::agent("claude-code")?),
+        NOT_FOR_THIS_ACTOR,
     );
     let before_allow = revisions(&fixture, &resource_id)?;
     allow(&fixture, &request.id, Actor::app())?;
@@ -273,10 +274,14 @@ fn dont_allow_drops_the_tools_and_keeps_the_change() -> Result<(), Box<dyn Error
         .clone();
     assert!(content.contains("then push."));
     assert!(!content.contains("allowed-tools"));
-    assert!(
-        allow(&fixture, &request.id, Actor::app()).is_err(),
-        "a request the user turned down cannot be allowed"
-    );
+    // A request the user turned down cannot be allowed.
+    assert_backend_refused(&allow(&fixture, &request.id, Actor::app()), |error| {
+        matches!(
+            error,
+            SqliteLibraryBackendError::Index(LibraryError::NotFound(message))
+                if *message == format!("proposal {} was not found", request.id)
+        )
+    });
     Ok(())
 }
 

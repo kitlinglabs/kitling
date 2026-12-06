@@ -224,9 +224,9 @@ fn only_the_app_may_trust_a_project() -> Result<(), Box<dyn Error>> {
     let fixture = project_fixture()?;
     let reviewed = summary(&fixture)?;
     for actor in [Actor::cli("terminal")?, Actor::agent("claude-code")?] {
-        assert!(
-            trust_as(&fixture, &reviewed, actor.clone()).is_err(),
-            "{actor:?} trusted a Project"
+        assert_actor_refused(
+            &trust_as(&fixture, &reviewed, actor.clone()),
+            NOT_FOR_THIS_ACTOR,
         );
         assert!(!summary(&fixture)?.trusted, "{actor:?} changed trust");
     }
@@ -316,7 +316,13 @@ fn a_grant_for_files_that_changed_since_review_is_refused() -> Result<(), Box<dy
     assert_ne!(current.resources, reviewed.resources);
     let before = LibraryStore::open(fixture.library.path())?.project_trust_records(None)?;
     let refused = trust_as(&fixture, &reviewed, Actor::app());
-    assert!(refused.is_err(), "a grant for other bytes was recorded");
+    // A grant for other bytes is never recorded.
+    assert_backend_refused(&refused, |error| {
+        index_conflict(
+            error,
+            "the Project's files changed since they were reviewed; review them again",
+        )
+    });
     assert_eq!(
         LibraryStore::open(fixture.library.path())?.project_trust_records(None)?,
         before
@@ -363,7 +369,6 @@ fn deleting_a_resource_drops_its_reviewed_scripts() -> Result<(), Box<dyn Error>
 #[test]
 fn status_reads_open_no_canonical_file_for_unchanged_trusted_resources()
 -> Result<(), Box<dyn Error>> {
-    use std::os::unix::fs::PermissionsExt as _;
     let fixture = project_fixture()?;
     let reviewed = summary(&fixture)?;
     trust_as(&fixture, &reviewed, Actor::app())?;
@@ -374,15 +379,9 @@ fn status_reads_open_no_canonical_file_for_unchanged_trusted_resources()
         .join("resources")
         .join(skill.id.as_str())
         .join("canonical");
-    let locked = |mode| fs::set_permissions(&canonical, fs::Permissions::from_mode(mode));
-    locked(0o000)?;
-    // The lock does not bind root, which can open anything: the check would prove nothing.
-    if fs::read_dir(&canonical).is_ok() {
-        locked(0o755)?;
-        return Ok(());
-    }
+    let permissions = lock_unreadable(&canonical)?;
     let needs_trust = project_needs_trust(&fixture);
-    locked(0o755)?;
+    fs::set_permissions(&canonical, permissions)?;
     assert!(!needs_trust?, "a status read opened a canonical file");
     Ok(())
 }
@@ -542,7 +541,7 @@ fn only_the_app_may_remove_a_project() -> Result<(), Box<dyn Error>> {
             },
             actor,
         );
-        assert!(refused.is_err());
+        assert_actor_refused(&refused, NOT_FOR_THIS_ACTOR);
     }
     assert_eq!(
         load_test_snapshot(fixture.library.path())?.projects.len(),

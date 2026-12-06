@@ -1095,10 +1095,10 @@ fn observe_sources_restores_emptied_library_files_from_a_matching_harness_copy()
     let adopted = load_test_snapshot(library.path())?.resources[0].clone();
 
     empty_library_files(library.path(), adopted.id.as_str())?;
+    let emptied = LibraryStore::open(library.path())?.resource(adopted.id.as_str());
     assert!(
-        LibraryStore::open(library.path())?
-            .resource(adopted.id.as_str())
-            .is_err()
+        matches!(&emptied, Err(LibraryError::Read { source, .. }) if source.kind() == std::io::ErrorKind::NotFound),
+        "{emptied:?}"
     );
 
     let (read_model, _) = coordinator.observe_sources()?;
@@ -1161,10 +1161,10 @@ fn observe_sources_does_not_restore_emptied_library_files_from_a_differing_harne
         .join("canonical");
     assert!(!canonical.join("SKILL.md").exists());
     assert!(!canonical.join("references/notes.md").exists());
+    let emptied = LibraryStore::open(library.path())?.resource(adopted.id.as_str());
     assert!(
-        LibraryStore::open(library.path())?
-            .resource(adopted.id.as_str())
-            .is_err()
+        matches!(&emptied, Err(LibraryError::Read { source, .. }) if source.kind() == std::io::ErrorKind::NotFound),
+        "{emptied:?}"
     );
     Ok(())
 }

@@ -89,6 +89,129 @@ mod usage_footprints;
 
 type TestCoordinatorResult = Result<CommandResult, CoordinatorError<SqliteLibraryBackendError>>;
 
+/// The reason `engine::commands` refuses a mutation with when the actor that sent it may not.
+const NOT_FOR_THIS_ACTOR: &str = "mutation is not executable for this input or actor";
+
+/// Asserts the coordinator refused the command's actor with `reason`, before the backend ran.
+#[track_caller]
+fn assert_actor_refused<T: std::fmt::Debug>(
+    result: &Result<T, CoordinatorError<SqliteLibraryBackendError>>,
+    reason: &str,
+) {
+    assert!(
+        matches!(result, Err(CoordinatorError::InvalidCommand { reason: refused, .. }) if refused == reason),
+        "expected the actor refusal {reason:?}, got {result:?}"
+    );
+}
+
+/// Asserts the backend refused the command with an error `refused` accepts.
+#[track_caller]
+fn assert_backend_refused<T: std::fmt::Debug>(
+    result: &Result<T, CoordinatorError<SqliteLibraryBackendError>>,
+    refused: impl Fn(&SqliteLibraryBackendError) -> bool,
+) {
+    assert!(
+        matches!(result, Err(CoordinatorError::Backend { source, .. }) if refused(source)),
+        "{result:?}"
+    );
+}
+
+/// Asserts a backend call refused with an error `refused` accepts.
+#[track_caller]
+fn assert_refused<T: std::fmt::Debug>(
+    result: &Result<T, SqliteLibraryBackendError>,
+    refused: impl Fn(&SqliteLibraryBackendError) -> bool,
+) {
+    assert!(matches!(result, Err(error) if refused(error)), "{result:?}");
+}
+
+/// Whether `error` is a recovery refusing its operation's details for `reason`.
+fn recovery_invalid(error: &SqliteLibraryBackendError, reason: &str) -> bool {
+    matches!(
+        error,
+        SqliteLibraryBackendError::Index(LibraryError::Invalid(message))
+            if message.strip_prefix("recovery operation details are invalid: ") == Some(reason)
+    )
+}
+
+/// Whether `error` is the index refusing a canonical file whose size no longer matches.
+fn canonical_size_mismatch(error: &SqliteLibraryBackendError) -> bool {
+    matches!(
+        error,
+        SqliteLibraryBackendError::Index(LibraryError::SizeMismatch { path, .. })
+            if path.ends_with("canonical/SKILL.md")
+    )
+}
+
+/// Whether `error` is a harness refusing to write because the file at a path ending in `suffix`
+/// changed after Kitling read it, reported directly or through target application.
+fn target_changed(error: &SqliteLibraryBackendError, suffix: &str) -> bool {
+    let changed = |error: &harnesses::error::HarnessError| matches!(error, harnesses::error::HarnessError::TargetChanged(path) if Path::new(path).ends_with(suffix));
+    match error {
+        SqliteLibraryBackendError::Harness(error) => changed(error),
+        SqliteLibraryBackendError::Target(
+            engine::target_application::TargetApplicationError::HarnessAdapter(source),
+        ) => source.downcast_ref().is_some_and(changed),
+        _ => false,
+    }
+}
+
+/// Makes `path` unreadable and returns its permissions to restore. Root reads every folder, so
+/// there the lock cannot bind and this fails, rather than letting the test pass untested.
+#[cfg(unix)]
+fn lock_unreadable(path: &Path) -> Result<fs::Permissions, Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let permissions = fs::metadata(path)?.permissions();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000))?;
+    if fs::read_dir(path).is_ok() {
+        fs::set_permissions(path, permissions)?;
+        return Err(format!(
+            "{} is still readable after chmod 000 (running as root?), so this test cannot \
+             check an unreadable folder; run it as an ordinary user",
+            path.display()
+        )
+        .into());
+    }
+    Ok(permissions)
+}
+
+/// Whether `error` is the index refusing with `LibraryError::Conflict(message)`.
+fn index_conflict(error: &SqliteLibraryBackendError, message: &str) -> bool {
+    matches!(error, SqliteLibraryBackendError::Index(LibraryError::Conflict(found)) if found == message)
+}
+
+/// Whether `error` is authoring refusing with a `ConflictError` carrying `message`.
+fn authoring_conflict(error: &SqliteLibraryBackendError, message: &str) -> bool {
+    matches!(
+        error,
+        SqliteLibraryBackendError::Authoring(storage::authoring::AuthoringError::Conflict(conflict))
+            if conflict.message == message
+    )
+}
+
+/// Whether `error` is authoring refusing `field` with `message`.
+fn authoring_invalid(error: &SqliteLibraryBackendError, field: &str, message: &str) -> bool {
+    matches!(
+        error,
+        SqliteLibraryBackendError::Authoring(storage::authoring::AuthoringError::Validation(invalid))
+            if invalid.field == field && invalid.message == message
+    )
+}
+
+/// The message upstream authoring refuses with when the source moved since its review.
+const SOURCE_CHANGED: &str = "Source changed. Nothing installed.";
+
+/// Whether `error` is the failure a test injected at `point` (`inject_failure`), as the index
+/// or a recovery reports it.
+fn injected(error: &SqliteLibraryBackendError, point: FailurePoint) -> bool {
+    let injected = format!("injected failure after {point:?}");
+    match error {
+        SqliteLibraryBackendError::Index(LibraryError::Invalid(message)) => *message == injected,
+        SqliteLibraryBackendError::RecoveryRequired { message, .. } => message.contains(&injected),
+        _ => false,
+    }
+}
+
 /// Commands at the coordinator's current generation, as most tests issue them.
 trait TestCoordinator {
     fn mutate(&self, mutation: LibraryMutation) -> TestCoordinatorResult;

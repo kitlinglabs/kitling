@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Why a removal recovery cannot be resolved as complete before its artifacts are inspected.
+const REMOVAL_NOT_PROVEN: &str =
+    "removal completion is not proven; inspect native artifacts and metadata before resolving it";
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(), Box<dyn Error>> {
@@ -650,8 +654,14 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
             ..
         }
     ));
-    assert!(fs::symlink_metadata(&claude_alias).is_err());
-    assert!(fs::symlink_metadata(&shared_skill).is_err());
+    for gone in [&claude_alias, &shared_skill] {
+        let found = fs::symlink_metadata(gone);
+        assert!(
+            matches!(&found, Err(error) if error.kind() == std::io::ErrorKind::NotFound),
+            "{}: {found:?}",
+            gone.display()
+        );
+    }
     assert_eq!(
         load_test_snapshot(library.path())?.resources,
         [] as [domain::resource::Resource; 0]
@@ -705,13 +715,12 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
         SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
     backend.inject_failure(point);
     let failed = test_coordinator(backend);
-    assert!(
-        failed
-            .execute(LibraryCommand::Mutate {
-                generation: failed.current_generation()?,
-                mutation
-            })
-            .is_err()
+    assert_backend_refused(
+        &failed.execute(LibraryCommand::Mutate {
+            generation: failed.current_generation()?,
+            mutation,
+        }),
+        |error| injected(error, point),
     );
     let operation = LibraryStore::open(library.path())?
         .operations(Some(OperationLedgerState::RecoveryRequired))?
@@ -738,15 +747,18 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
     assert_ne!(inspection.target, RecoveryTargetObservation::NotApplicable);
     if committed {
         // A durable removal is never recorded as failed.
-        assert!(
-            reopened
-                .resolve_recovery(
-                    &operation.operation_id,
-                    RecoveryResolution::Failed,
-                    "reviewed"
+        assert_refused(
+            &reopened.resolve_recovery(
+                &operation.operation_id,
+                RecoveryResolution::Failed,
+                "reviewed",
+            ),
+            |error| {
+                recovery_invalid(
+                    error,
+                    "the operation's change is durable; resolve it as complete",
                 )
-                .is_err(),
-            "{availability}"
+            },
         );
         reopened.resolve_recovery(
             &operation.operation_id,
@@ -762,14 +774,13 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
         );
         return Ok(());
     }
-    assert!(
-        reopened
-            .resolve_recovery(
-                &operation.operation_id,
-                RecoveryResolution::Complete,
-                "reviewed"
-            )
-            .is_err()
+    assert_refused(
+        &reopened.resolve_recovery(
+            &operation.operation_id,
+            RecoveryResolution::Complete,
+            "reviewed",
+        ),
+        |error| recovery_invalid(error, REMOVAL_NOT_PROVEN),
     );
     if untouched {
         fs::write(artifact_path.join("SKILL.md"), "independent native changes")?;
@@ -777,14 +788,13 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
             reopened.inspect_operation(&operation)?.recommendation,
             RecoveryRecommendation::Review
         );
-        assert!(
-            reopened
-                .resolve_recovery(
-                    &operation.operation_id,
-                    RecoveryResolution::Complete,
-                    "stale review"
-                )
-                .is_err()
+        assert_refused(
+            &reopened.resolve_recovery(
+                &operation.operation_id,
+                RecoveryResolution::Complete,
+                "stale review",
+            ),
+            |error| recovery_invalid(error, REMOVAL_NOT_PROVEN),
         );
     }
     let mut legacy = operation.clone();
@@ -816,19 +826,26 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
     }
     let mut mismatched = operation.clone();
     mismatched.kind = "install".into();
-    assert!(reopened.inspect_operation(&mismatched).is_err());
+    assert_refused(&reopened.inspect_operation(&mismatched), |error| {
+        recovery_invalid(error, "operation kind disagrees with its evidence")
+    });
     // An inspection that cannot run (here a busy Library) never lets Failed through; the
     // refusal is retryable once the Library is free.
     let busy = storage::authoring::LibraryWriteSession::acquire(library.path())?;
-    assert!(
-        reopened
-            .resolve_recovery(
-                &operation.operation_id,
-                RecoveryResolution::Failed,
-                "reviewed while busy",
+    assert_refused(
+        &reopened.resolve_recovery(
+            &operation.operation_id,
+            RecoveryResolution::Failed,
+            "reviewed while busy",
+        ),
+        |error| {
+            matches!(
+                error,
+                SqliteLibraryBackendError::Authoring(
+                    storage::authoring::AuthoringError::Locked { .. }
+                )
             )
-            .is_err(),
-        "{availability}, {point:?}"
+        },
     );
     drop(busy);
     assert_eq!(
@@ -938,14 +955,13 @@ fn delete_resource_records_recovery_after_a_later_native_root_fails() -> Result<
         "{inspection:?}"
     );
     assert!(inspection.explanation.contains("1 of 2"));
-    assert!(
-        reopened
-            .resolve_recovery(
-                &operation.operation_id,
-                RecoveryResolution::Complete,
-                "reviewed"
-            )
-            .is_err()
+    assert_refused(
+        &reopened.resolve_recovery(
+            &operation.operation_id,
+            RecoveryResolution::Complete,
+            "reviewed",
+        ),
+        |error| recovery_invalid(error, REMOVAL_NOT_PROVEN),
     );
     reopened.resolve_recovery(
         &operation.operation_id,

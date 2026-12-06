@@ -423,7 +423,11 @@ fn deleting_through_a_link_outside_kitlings_folders_removes_only_the_link()
             plan: Box::new(plan),
         })?;
 
-    assert!(fs::symlink_metadata(&link).is_err(), "the link stayed");
+    let link_left = fs::symlink_metadata(&link);
+    assert!(
+        matches!(&link_left, Err(error) if error.kind() == std::io::ErrorKind::NotFound),
+        "the link stayed: {link_left:?}"
+    );
     assert_eq!(tree(&target)?, target_bytes);
     Ok(())
 }

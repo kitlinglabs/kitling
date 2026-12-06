@@ -113,7 +113,11 @@ fn crash_run(
     let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_deletion(library, home, plans, arm)
     }));
-    assert!(crashed.is_err(), "the run did not crash: {crashed:?}");
+    let crashed = crashed.map_err(|payload| payload.downcast::<String>().map(|message| *message));
+    assert!(
+        matches!(&crashed, Err(Ok(message)) if message.starts_with("simulated crash at ")),
+        "the run did not crash: {crashed:?}"
+    );
 }
 
 fn deletion_records(
@@ -343,7 +347,7 @@ fn an_io_failure_stops_the_run_and_leaves_later_resources_untouched() -> Result<
     });
 
     assert!(
-        result.is_err(),
+        matches!(&result, Err(error) if error.to_string().contains("injected I/O failure at RunQuarantineIo(1)")),
         "a run that deleted nothing fails: {result:?}"
     );
     for (_, folder) in &resources {
@@ -381,7 +385,16 @@ fn a_deletion_run_that_deletes_nothing_fails_as_one_deletion() -> Result<(), Box
 
     let result = run_deletion(library.path(), home.path(), plans, |_| {});
 
-    assert!(result.is_err(), "{result:?}");
+    assert!(
+        matches!(&result, Err(error) if error.downcast_ref::<CoordinatorError<SqliteLibraryBackendError>>().is_some_and(|error| matches!(
+            error,
+            CoordinatorError::Backend {
+                source: SqliteLibraryBackendError::Index(LibraryError::Validation(_)),
+                ..
+            }
+        ))),
+        "{result:?}"
+    );
     assert!(resources.iter().all(|(_, folder)| folder.exists()));
     assert_eq!(library_resources(library.path())?.len(), 2);
     Ok(())

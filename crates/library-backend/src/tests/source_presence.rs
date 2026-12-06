@@ -794,8 +794,6 @@ fn assert_unmounted_targets(
 #[test]
 fn unreadable_harness_folder_leaves_its_sources_unchanged() -> Result<(), Box<dyn Error>> {
     use domain::discovery::DiscoveryDiagnosticKind;
-    use std::os::unix::fs::PermissionsExt as _;
-
     let library = tempdir()?;
     let home = tempdir()?;
     let skill = home.path().join(".cursor/skills/kept");
@@ -809,13 +807,7 @@ fn unreadable_harness_folder_leaves_its_sources_unchanged() -> Result<(), Box<dy
     adopt(&coordinator, initial.candidates)?;
 
     let root = home.path().join(".cursor");
-    let permissions = fs::metadata(&root)?.permissions();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o000))?;
-    // Root reads every folder, so the check below would prove nothing.
-    if fs::read_dir(&root).is_ok() {
-        fs::set_permissions(&root, permissions)?;
-        return Ok(());
-    }
+    let permissions = lock_unreadable(&root)?;
     let unreadable = observe(&coordinator);
     let status = source_status(library.path(), HarnessId::Cursor);
     fs::set_permissions(&root, permissions)?;

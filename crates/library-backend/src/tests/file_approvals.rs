@@ -596,11 +596,10 @@ fn a_trust_request_is_consumed_with_its_grant() -> Result<(), Box<dyn Error>> {
         Actor::app(),
     )?)?;
     assert_eq!(approvals(&fixture, &resource_id)?.len(), 1);
+    let gone = LibraryStore::open(fixture.library.path())?.read_content_proposal(&request.id);
     assert!(
-        LibraryStore::open(fixture.library.path())?
-            .read_content_proposal(&request.id)
-            .is_err(),
-        "the request is gone with the grant"
+        matches!(&gone, Err(LibraryError::NotFound(_))),
+        "the request is gone with the grant: {gone:?}"
     );
     let replay = approve(&fixture, &resource_id, reviewed.allowed, Some(request.id));
     assert!(
@@ -1155,11 +1154,10 @@ fn an_adopted_resource_with_nothing_to_approve_skips_loading_its_bundle()
         "tampered\n",
     )?;
     let backend = SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone());
-    assert!(
-        backend
-            .approve_native_files(&adopted.id, &candidate)
-            .is_err(),
-        "loading the bundle reads and verifies the canonical files"
+    // Loading the bundle reads and verifies the canonical files.
+    assert_refused(
+        &backend.approve_native_files(&adopted.id, &candidate),
+        canonical_size_mismatch,
     );
     backend.approve_adopted_files(&adopted, &candidate)?;
     Ok(())

@@ -586,10 +586,11 @@ fn replace_never_leaves_an_agent_half_replaced() -> Result<(), Box<dyn Error>> {
 
     let edited = format!("{REVIEWER}Also check the tests.\n");
     fs::write(&opencode, &edited)?;
-    let refused = install_plugin(&fixture, &kind, &snapshot, reviewed)
-        .map_err(Box::<dyn Error>::from)
-        .and_then(|result| committed(result).map(|_| ()));
-    assert!(refused.is_err(), "the install refuses");
+    // The copy changed since the review, so its Replace no longer fits and the install refuses.
+    assert_backend_refused(
+        &install_plugin(&fixture, &kind, &snapshot, reviewed),
+        |error| authoring_invalid(error, "decisions", "the choice for reviewer does not fit"),
+    );
     assert_eq!(
         fs::read_to_string(&claude)?,
         REVIEWER,
@@ -655,7 +656,9 @@ fn a_replace_that_does_not_install_puts_the_copies_back() -> Result<(), Box<dyn 
         },
         engine::operation::Actor::app(),
     );
-    assert!(failed.is_err(), "the install fails");
+    assert_backend_refused(&failed, |error| {
+        injected(error, FailurePoint::CopiesRetired)
+    });
     assert_eq!(
         fs::read_to_string(copy.join("SKILL.md"))?,
         text,
@@ -775,7 +778,9 @@ fn a_replace_that_does_not_install_puts_a_delivered_copy_and_its_receipt_back()
         },
         engine::operation::Actor::app(),
     );
-    assert!(failed.is_err(), "the install fails");
+    assert_backend_refused(&failed, |error| {
+        injected(error, FailurePoint::CopiesRetired)
+    });
     assert_eq!(
         fs::read_to_string(copy.join("SKILL.md"))?,
         text,
