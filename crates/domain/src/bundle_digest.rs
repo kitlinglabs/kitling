@@ -169,8 +169,16 @@ mod tests {
 
     #[test]
     fn prefixed_digests_must_be_well_formed() {
-        assert!(BundleDigest::try_new("sha256:bundle").is_err());
-        assert!(BundleDigest::try_new(format!("sha256:{}", "A".repeat(64))).is_err());
+        for malformed in [
+            "sha256:bundle".to_owned(),
+            format!("sha256:{}", "A".repeat(64)),
+        ] {
+            let refused = BundleDigest::try_new(malformed);
+            assert!(
+                matches!(&refused, Err(error) if error.field == "bundleDigest"),
+                "{refused:?}"
+            );
+        }
         assert!(BundleDigest::try_new(format!("sha256:{}", "a".repeat(64))).is_ok());
         assert!(BundleDigest::try_new("legacy-opaque").is_ok());
     }

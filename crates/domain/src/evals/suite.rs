@@ -1084,7 +1084,7 @@ mod tests {
         assert_eq!(pins.model_for(HarnessId::ClaudeCode), Some("haiku"));
         assert_eq!(pins.effort_for(HarnessId::ClaudeCode), None);
         assert_eq!(pins.effort_for(HarnessId::Codex), Some(&high));
-        assert!(EvalEffort::new("High").is_err());
+        assert!(matches!(EvalEffort::new("High"), Err(error) if error.field == "effort"));
         assert_eq!(
             EvalEffort::new("xhigh")
                 .map(|e| e.label().to_owned())
@@ -1148,15 +1148,27 @@ mod tests {
     #[test]
     fn duplicate_and_empty_suites_are_refused() {
         let case = trigger("a", "haiku", TriggerExpectation::ShouldLoad);
-        assert!(EvalSuite::new(vec![case.clone(), case], ModelPins::default()).is_err());
-        assert!(EvalSuite::new(Vec::new(), ModelPins::default()).is_err());
+        let duplicate = EvalSuite::new(vec![case.clone(), case], ModelPins::default());
+        assert!(
+            matches!(&duplicate, Err(error) if error.message == "Two cases are named a"),
+            "{duplicate:?}"
+        );
+        let empty = EvalSuite::new(Vec::new(), ModelPins::default());
+        assert!(
+            matches!(&empty, Err(error) if error.message == "The suite has no cases"),
+            "{empty:?}"
+        );
     }
 
     #[test]
     fn case_ids_are_safe_path_components() {
         assert!(CaseId::try_new("writes-haiku_2").is_ok());
         for bad in ["", "../x", "Upper", "-lead", "a/b", "a b"] {
-            assert!(CaseId::try_new(bad).is_err(), "{bad:?} should be refused");
+            let refused = CaseId::try_new(bad);
+            assert!(
+                matches!(&refused, Err(error) if error.field == "caseId"),
+                "{bad:?} should be refused: {refused:?}"
+            );
         }
         assert_eq!(
             CaseId::slugify("Write me a Haiku!")
@@ -1178,9 +1190,10 @@ mod tests {
     fn workspace_paths_never_leave_the_workspace() {
         assert!(WorkspacePath::try_new("out/report.md").is_ok());
         for bad in ["/etc/passwd", "../x", "a/../b", "a//b", "./a", ""] {
+            let refused = WorkspacePath::try_new(bad);
             assert!(
-                WorkspacePath::try_new(bad).is_err(),
-                "{bad:?} should be refused"
+                matches!(&refused, Err(error) if error.field == "path"),
+                "{bad:?} should be refused: {refused:?}"
             );
         }
     }

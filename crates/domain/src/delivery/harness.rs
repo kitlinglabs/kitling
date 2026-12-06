@@ -267,12 +267,24 @@ mod tests {
 
     #[test]
     fn malformed_harness_ids_are_rejected() {
+        let refused = |result: Result<HarnessId, ValidationError>, message: &str| {
+            assert!(
+                matches!(&result, Err(error) if error.field == "harness" && error.message.starts_with(message)),
+                "expected {message:?}, got {result:?}"
+            );
+        };
         for value in ["", "Codex", "../etc", "has space", &"a".repeat(65)] {
-            assert!(HarnessId::parse(value).is_err(), "{value:?}");
+            refused(
+                HarnessId::parse(value),
+                "Harness ids are 1-64 lowercase letters",
+            );
         }
-        assert!(HarnessId::user_defined("my-harness").is_err());
-        assert!(HarnessId::user_defined("custom:").is_err());
-        assert!(HarnessId::user_defined("codex").is_err());
+        for value in ["my-harness", "custom:", "codex"] {
+            refused(
+                HarnessId::user_defined(value),
+                "custom Harness ids must look like `custom:<name>`",
+            );
+        }
     }
 
     /// Untrusted input decoded without interning can name built-ins and already-known keys,
@@ -280,10 +292,17 @@ mod tests {
     #[test]
     fn decoding_without_interning_never_grows_the_interner() -> Result<(), ValidationError> {
         let unknown = "never-interned-by-any-other-test";
-        assert!(without_interning(|| HarnessId::parse(unknown)).is_err());
+        let unknown_id = format!("unknown Harness id \"{unknown}\"");
+        let parsed = without_interning(|| HarnessId::parse(unknown));
         assert!(
-            without_interning(|| serde_json::from_str::<HarnessId>(&format!("\"{unknown}\"")))
-                .is_err()
+            matches!(&parsed, Err(error) if error.message == unknown_id),
+            "{parsed:?}"
+        );
+        let decoded =
+            without_interning(|| serde_json::from_str::<HarnessId>(&format!("\"{unknown}\"")));
+        assert!(
+            matches!(&decoded, Err(error) if error.to_string() == unknown_id),
+            "{decoded:?}"
         );
         assert_eq!(
             without_interning(|| HarnessId::parse("codex"))?,

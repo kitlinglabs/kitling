@@ -356,9 +356,17 @@ mod tests {
         assert!(PortablePackageV5::decode(base.clone()).is_ok());
         let mut with_receipt = base.clone();
         with_receipt["installations"] = json!([{ "absolutePath": "/tmp/x" }]);
-        assert!(PortablePackageV5::decode(with_receipt).is_err());
+        let refused = PortablePackageV5::decode(with_receipt);
+        assert!(
+            matches!(&refused, Err(error) if error.message.ends_with("portable package cannot contain machine-local installations")),
+            "{refused:?}"
+        );
         let mut future = base;
         future["schemaVersion"] = json!(6);
-        assert!(PortablePackageV5::decode(future).is_err());
+        let refused = PortablePackageV5::decode(future);
+        assert!(
+            matches!(&refused, Err(error) if error.field == "schemaVersion"),
+            "{refused:?}"
+        );
     }
 }

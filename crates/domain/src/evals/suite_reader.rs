@@ -1431,7 +1431,11 @@ mod tests {
                 "---\ntype: skill_loaded\nexpect: should-load\n---\n",
             ),
         ]);
-        assert!(unknown.is_err());
+        assert!(
+            matches!(&unknown, Err(error) if error.case.as_deref() == Some("a")
+                && error.message == "prompt.md: unknown key \"temperature\""),
+            "{unknown:?}"
+        );
         let Err(judge) = read(&[
             ("evals/a/prompt.md", "Hi"),
             (
@@ -1961,13 +1965,21 @@ mod model_tests {
         assert_eq!(pins.model_for(Codex), Some("gpt-5"));
         assert_eq!(pins.effort_for(Codex), Some(&effort("xhigh")));
         assert_eq!(pins.effort_for(ClaudeCode), None);
-        assert!(read_pins(b"[efforts]\ncodex = \"Very High\"\n").is_err());
+        let refused = read_pins(b"[efforts]\ncodex = \"Very High\"\n");
+        assert!(
+            matches!(&refused, Err(error) if error.message.ends_with("\"Very High\" isn't an effort level (one lowercase word)")),
+            "{refused:?}"
+        );
     }
 
     #[test]
     fn a_config_that_isnt_toml_is_refused() {
         let files = vec![("evals/config.toml".to_owned(), b"[models".to_vec())];
         let models = BTreeMap::from([(HarnessId::ClaudeCode, "sonnet".to_owned())]);
-        assert!(set_models(files, &models).is_err());
+        let refused = set_models(files, &models);
+        assert!(
+            matches!(&refused, Err(error) if error.message.starts_with("evals/config.toml: TOML parse error")),
+            "{refused:?}"
+        );
     }
 }

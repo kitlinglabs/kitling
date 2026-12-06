@@ -734,7 +734,11 @@ fn native_source_json_preserves_persisted_fields() -> Result<(), serde_json::Err
 
     assert_eq!(source.status, SourceStatus::Missing);
     assert_eq!(source.adopted_digest, "baseline");
-    assert!(serde_json::from_value::<SourceStatus>(json!("modified")).is_err());
+    let decoded = serde_json::from_value::<SourceStatus>(json!("modified"));
+    assert!(
+        matches!(&decoded, Err(error) if error.to_string().starts_with("unknown variant `modified`")),
+        "{decoded:?}"
+    );
     assert_eq!(SourceStatus::from_wire("modified"), None);
     Ok(())
 }
@@ -800,29 +804,31 @@ fn nullable_and_optional_fields_match_effect_schema_strictness() {
         "available": true
     });
     assert!(serde_json::from_value::<HarnessTarget>(target).is_ok());
+    let without_project = serde_json::from_value::<HarnessTarget>(json!({
+        "id": "codex-user",
+        "harness": "codex",
+        "scope": "user",
+        "label": "Codex user",
+        "rootPath": "/tmp/codex",
+        "available": true
+    }));
     assert!(
-        serde_json::from_value::<HarnessTarget>(json!({
-            "id": "codex-user",
-            "harness": "codex",
-            "scope": "user",
-            "label": "Codex user",
-            "rootPath": "/tmp/codex",
-            "available": true
-        }))
-        .is_err()
+        matches!(&without_project, Err(error) if error.to_string() == "missing field `projectId`"),
+        "{without_project:?}"
     );
 
+    let null_paths = serde_json::from_value::<LibrarySnapshot>(json!({
+        "schemaVersion": CURRENT_PORTABLE_PACKAGE_VERSION,
+        "resources": [],
+        "projects": [],
+        "targets": [],
+        "installations": [],
+        "history": [],
+        "harnesses": [],
+        "ignoredSourcePaths": null
+    }));
     assert!(
-        serde_json::from_value::<LibrarySnapshot>(json!({
-            "schemaVersion": CURRENT_PORTABLE_PACKAGE_VERSION,
-            "resources": [],
-            "projects": [],
-            "targets": [],
-            "installations": [],
-            "history": [],
-            "harnesses": [],
-            "ignoredSourcePaths": null
-        }))
-        .is_err()
+        matches!(&null_paths, Err(error) if error.to_string() == "invalid type: null, expected a sequence"),
+        "{null_paths:?}"
     );
 }

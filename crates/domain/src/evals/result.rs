@@ -433,7 +433,11 @@ mod tests {
         let mut value: serde_json::Value = serde_json::from_str(&record().canonical().encode())
             .unwrap_or_else(|error| panic!("{error:?}: {}", "json"));
         value["transcript"] = serde_json::Value::String("leak".to_owned());
-        assert!(EvalResultV1::from_json(&value.to_string()).is_err());
+        let decoded = EvalResultV1::from_json(&value.to_string());
+        assert!(
+            matches!(&decoded, Err(error) if error.message.starts_with("unknown field `transcript`")),
+            "{decoded:?}"
+        );
     }
 
     #[test]

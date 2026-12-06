@@ -1188,6 +1188,38 @@ mod tests {
     use crate::identifiers::UpstreamSourceId;
     use crate::three_way::{ThreeWayFiles, plan_three_way};
 
+    /// Asserts `result` refuses `field`, so a row cannot pass by failing on another field.
+    #[track_caller]
+    fn refuses<T: std::fmt::Debug>(result: &Result<T, ValidationError>, field: &str) {
+        assert!(
+            matches!(result, Err(error) if error.field == field),
+            "expected a refusal of {field}, got {result:?}"
+        );
+    }
+
+    /// Asserts `result` refuses `field` with `message`.
+    #[track_caller]
+    fn refuses_with<T: std::fmt::Debug>(
+        result: &Result<T, ValidationError>,
+        field: &str,
+        message: &str,
+    ) {
+        assert!(
+            matches!(result, Err(error) if error.field == field && error.message == message),
+            "expected {field}: {message:?}, got {result:?}"
+        );
+    }
+
+    /// Asserts decoding `json` as an [`UpstreamSourceKind`] fails with `message`.
+    #[track_caller]
+    fn decoding_refuses(json: serde_json::Value, message: &str) {
+        let decoded = serde_json::from_value::<UpstreamSourceKind>(json);
+        assert!(
+            matches!(&decoded, Err(error) if error.to_string() == message),
+            "expected {message:?}, got {decoded:?}"
+        );
+    }
+
     #[test]
     fn spellings_of_one_repository_share_a_source_key() -> Result<(), ValidationError> {
         let key = |url: &str, reference: Option<&str>| -> Result<String, ValidationError> {
@@ -1351,7 +1383,7 @@ mod tests {
             "https://github.com/acme/.%2e",
             "https://github.com/acme/%2e",
         ] {
-            assert!(SourceUrl::parse(refused).is_err(), "accepted {refused:?}");
+            refuses(&SourceUrl::parse(refused), "url");
         }
         let azure = "https://dev.azure.com/org/My%20Project/_git/repo";
         assert_eq!(SourceUrl::parse(azure)?.as_str(), azure, "kept as written");
@@ -1467,21 +1499,18 @@ mod tests {
             r#"{"commands":{"deploy":{"source":"./d.md","content":"x"}}}"#,
             long.as_str(),
         ] {
-            assert!(
-                PluginDefinition::parse(invalid).is_err(),
-                "accepted {invalid}"
-            );
+            refuses(&PluginDefinition::parse(invalid), "definition");
         }
         // A stored or received kind validates its definition on the way in.
-        assert!(
-            serde_json::from_value::<UpstreamSourceKind>(serde_json::json!({
+        decoding_refuses(
+            serde_json::json!({
                 "kind": "marketplace",
                 "catalog": { "url": "https://github.com/acme/plugins" },
                 "plugin": "tools",
                 "location": { "url": "https://github.com/acme/plugins" },
                 "definition": r#"{"mcpServers":{}}"#,
-            }))
-            .is_err()
+            }),
+            "A plugin definition is invalid",
         );
     }
 
@@ -1626,7 +1655,7 @@ mod tests {
             "https://github.com/acme/\u{202E}slliks",
             "git@github.com:acme/sk\u{E0041}ills",
         ] {
-            assert!(SourceUrl::parse(url).is_err(), "accepted {url:?}");
+            refuses(&SourceUrl::parse(url), "url");
         }
     }
 
@@ -1666,7 +1695,7 @@ mod tests {
             "ssh://git@github.com/acme/%2E%2e/x",
             "git@github.com:acme/%2fetc",
         ] {
-            assert!(SourceUrl::parse(url).is_err(), "accepted {url:?}");
+            refuses(&SourceUrl::parse(url), "url");
         }
         for url in [
             "https://192.0.2.10/acme/skills",
@@ -1777,10 +1806,7 @@ mod tests {
             "0123456789ABCDEF0123456789ABCDEF01234567",
             "0123456789abcdef0123456789abcdef012345678",
         ] {
-            assert!(
-                GitReference::parse(reference).is_err(),
-                "accepted {reference:?}"
-            );
+            refuses(&GitReference::parse(reference), "reference");
         }
     }
 
@@ -1792,7 +1818,7 @@ mod tests {
             Some(CommitId::parse(sha)?)
         );
         assert_eq!(GitReference::parse("main")?.commit(), None);
-        assert!(CommitId::parse("main").is_err());
+        refuses(&CommitId::parse("main"), "commit");
         Ok(())
     }
 
@@ -1805,7 +1831,7 @@ mod tests {
             "", "/abs", "../up", "a/../b", "a//b", "./a", ":(top)", ":!secret", ":/root", "a\nb",
             "a\u{0}b",
         ] {
-            assert!(UpstreamPath::parse(path).is_err(), "accepted {path:?}");
+            refuses(&UpstreamPath::parse(path), "path");
         }
     }
 
@@ -1871,17 +1897,15 @@ mod tests {
             assert_eq!(serde_json::from_str::<UpstreamSourceKind>(&encoded)?, kind);
         }
         // Validation runs on the way in, too.
-        assert!(
-            serde_json::from_value::<UpstreamSourceKind>(serde_json::json!({
-                "kind": "git", "url": "ssh://-oProxyCommand=x/y"
-            }))
-            .is_err()
+        decoding_refuses(
+            serde_json::json!({ "kind": "git", "url": "ssh://-oProxyCommand=x/y" }),
+            "A source host may not begin with '-'",
         );
-        assert!(
-            serde_json::from_value::<UpstreamSourceKind>(serde_json::json!({
+        decoding_refuses(
+            serde_json::json!({
                 "kind": "git", "url": "https://github.com/a/b", "reference": "-u"
-            }))
-            .is_err()
+            }),
+            "A reference may not begin with -, :, +, *, ^, or ~",
         );
         Ok(())
     }
@@ -1896,10 +1920,26 @@ mod tests {
         };
         assert!(validate_members(&[member("a", Some("x"))?, member("b", Some("y"))?]).is_ok());
         assert!(validate_members(&[member("a", None)?]).is_ok());
-        assert!(validate_members(&[]).is_err());
-        assert!(validate_members(&[member("a", Some("x"))?, member("a", Some("y"))?]).is_err());
-        assert!(validate_members(&[member("a", Some("x"))?, member("b", Some("x/y"))?]).is_err());
-        assert!(validate_members(&[member("a", None)?, member("b", Some("y"))?]).is_err());
+        refuses_with(
+            &validate_members(&[]),
+            "members",
+            "An upstream source holds between 1 and 200 members",
+        );
+        refuses_with(
+            &validate_members(&[member("a", Some("x"))?, member("a", Some("y"))?]),
+            "members",
+            "A Resource is a member twice",
+        );
+        for nested in [
+            [member("a", Some("x"))?, member("b", Some("x/y"))?],
+            [member("a", None)?, member("b", Some("y"))?],
+        ] {
+            refuses_with(
+                &validate_members(&nested),
+                "members",
+                "Two members of one source share a folder",
+            );
+        }
         assert!(validate_members(&[member("a", Some("x"))?, member("b", Some("xy"))?]).is_ok());
         Ok(())
     }
@@ -1942,14 +1982,20 @@ mod tests {
 
         let mut tampered = snapshot.clone();
         tampered.files[0].content = b"# Changed\n".to_vec();
-        assert!(tampered.verify().is_err());
+        let not_the_digest = "The upstream files do not match their digest";
+        refuses_with(&tampered.verify(), "upstreamDigest", not_the_digest);
         let mut mode = snapshot;
         mode.files[0].executable = true;
-        assert!(mode.verify().is_err(), "the mode is part of the digest");
-        assert!(UpstreamSnapshot::new(commit(), vec![file(":(top)", "x", false)]).is_err());
-        assert!(
-            UpstreamSnapshot::new(commit(), vec![file("a", "x", false), file("a", "y", false)])
-                .is_err()
+        // The mode is part of the digest.
+        refuses_with(&mode.verify(), "upstreamDigest", not_the_digest);
+        refuses(
+            &UpstreamSnapshot::new(commit(), vec![file(":(top)", "x", false)]),
+            "path",
+        );
+        refuses_with(
+            &UpstreamSnapshot::new(commit(), vec![file("a", "x", false), file("a", "y", false)]),
+            "files",
+            "An upstream path is repeated",
         );
         Ok(())
     }
@@ -1990,9 +2036,18 @@ mod tests {
         assert!(
             ProposedSource::parse("https://github.com/a/b", Some("main"), Some("skills")).is_ok()
         );
-        assert!(ProposedSource::parse("ssh://-oProxyCommand=x/y", None, None).is_err());
-        assert!(ProposedSource::parse("https://github.com/a/b", Some("-u"), None).is_err());
-        assert!(ProposedSource::parse("https://github.com/a/b", None, Some(":(top)")).is_err());
+        refuses(
+            &ProposedSource::parse("ssh://-oProxyCommand=x/y", None, None),
+            "url",
+        );
+        refuses(
+            &ProposedSource::parse("https://github.com/a/b", Some("-u"), None),
+            "reference",
+        );
+        refuses(
+            &ProposedSource::parse("https://github.com/a/b", None, Some(":(top)")),
+            "path",
+        );
     }
 
     #[test]
@@ -2012,7 +2067,10 @@ mod tests {
             "acme/x y",
             "acme/x?y",
         ] {
-            assert!(github_url(refused).is_err(), "accepted {refused:?}");
+            assert_eq!(
+                github_url(refused),
+                Err(format!("“{refused}” is not a GitHub owner/repository"))
+            );
         }
         let hostile = format!("\u{202e}\u{1b}[31m{}", "x".repeat(1_000));
         let refusal = github_url(&hostile).err().unwrap_or_default();

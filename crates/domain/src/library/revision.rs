@@ -610,23 +610,33 @@ mod tests {
         let sealed = ResourceRevision::seal(content(RevisionParents::initial()))?;
         assert!(sealed.revision_id().as_str().starts_with("sha256:"));
 
-        assert!(
+        let refused = |result: Result<ResourceRevision, ValidationError>, message: &str| {
+            assert!(
+                matches!(&result, Err(error) if error.field == "revisionId" && error.message == message),
+                "expected {message:?}, got {result:?}"
+            );
+        };
+        let unknown_scheme = "Resource revision identity has an unknown scheme";
+        refused(
             ResourceRevision::verify(
                 RevisionId::new("a".repeat(64)),
-                content(RevisionParents::initial())
-            )
-            .is_err()
+                content(RevisionParents::initial()),
+            ),
+            unknown_scheme,
         );
 
         let mut tampered = content(RevisionParents::initial());
         tampered.name = "Other".into();
-        assert!(ResourceRevision::verify(sealed.revision_id().clone(), tampered).is_err());
-        assert!(
+        refused(
+            ResourceRevision::verify(sealed.revision_id().clone(), tampered),
+            "Resource revision identity does not match its content",
+        );
+        refused(
             ResourceRevision::verify(
                 RevisionId::new("placeholder"),
-                content(RevisionParents::initial())
-            )
-            .is_err()
+                content(RevisionParents::initial()),
+            ),
+            unknown_scheme,
         );
         Ok(())
     }
@@ -744,7 +754,11 @@ mod tests {
 
         let mut forged = encoded;
         forged["name"] = serde_json::json!("forged");
-        assert!(serde_json::from_value::<ResourceRevision>(forged).is_err());
+        let decoded = serde_json::from_value::<ResourceRevision>(forged);
+        assert!(
+            matches!(&decoded, Err(error) if error.to_string() == "Resource revision identity does not match its content"),
+            "{decoded:?}"
+        );
         Ok(())
     }
 }

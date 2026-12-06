@@ -702,14 +702,21 @@ mod tests {
             "Delete\u{7f}",
             "Next\u{85}line",
         ] {
-            assert!(ResourceName::for_authoring(name).is_err(), "{name:?}");
+            let refused = ResourceName::for_authoring(name);
+            assert!(
+                matches!(&refused, Err(error) if error.field == "name"),
+                "{name:?}: {refused:?}"
+            );
         }
         // Surrounding whitespace, line breaks included, is trimmed before the check.
         assert_eq!(ResourceName::for_authoring("Review\n")?.as_str(), "Review");
         // Imported names keep the broader contract.
         assert!(ResourceName::try_new("Two\nlines").is_ok());
         assert!(ResourceName::for_authoring(&"x".repeat(512)).is_ok());
-        assert!(ResourceName::for_authoring(&"x".repeat(513)).is_err());
+        assert!(matches!(
+            ResourceName::for_authoring(&"x".repeat(513)),
+            Err(error) if error.message == "Resource name is invalid"
+        ));
         Ok(())
     }
 
@@ -856,8 +863,12 @@ mod tests {
     fn device_identifiers_share_the_bounded_semantic_id_contract()
     -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(DeviceId::try_new("device_1")?.as_str(), "device_1");
-        assert!(DeviceId::try_new("unsafe/device").is_err());
-        assert!(DeviceId::try_new("x".repeat(129)).is_err());
+        for unsafe_id in ["unsafe/device".to_owned(), "x".repeat(129)] {
+            assert!(matches!(
+                DeviceId::try_new(unsafe_id),
+                Err(error) if error.message == "DeviceId is not a safe identifier"
+            ));
+        }
         Ok(())
     }
 
