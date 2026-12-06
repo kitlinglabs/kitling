@@ -548,7 +548,10 @@ mod tests {
             "a b/c",
             "",
         ] {
-            assert!(ScenarioId::try_from(bad.to_owned()).is_err(), "{bad}");
+            assert_eq!(
+                ScenarioId::try_from(bad.to_owned()),
+                Err(InvalidScenarioId(bad.to_owned()))
+            );
         }
     }
 
@@ -630,7 +633,13 @@ mod tests {
             faulted
         );
         // An app without a fault type rejects any fault, and an unknown field in one.
-        assert!(serde_json::from_str::<TestScenario>(json).is_err());
+        let error = serde_json::from_str::<TestScenario>(json)
+            .err()
+            .map_or_default(|error| error.to_string());
+        assert!(
+            error.starts_with("unknown variant `read`, there are no variants"),
+            "{error}"
+        );
         let unknown = r#"{"id":"x/y","route":"resources","seed":"empty",
                           "faults":[{"read":"page","answer":"busy"}]}"#;
         let error = serde_json::from_str::<Scenario<TestRoute, TestSeed, TestFault>>(unknown)
