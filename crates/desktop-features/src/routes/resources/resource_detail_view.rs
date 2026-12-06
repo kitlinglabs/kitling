@@ -554,7 +554,8 @@ impl ResourceDetailView {
             resource.slug.as_str(),
         )
         .map(SharedString::from);
-        let head_origin = route.head_origin();
+        let now_ms = crate::features::relative_time::now_ms(cx);
+        let head_origin = route.head_origin(now_ms);
         let source_line = self.source_line(resource, head_origin.as_ref(), cx);
         let lines = plugin_lines(&detail, route.plugin_copy_removal());
         let (follow_banner, check_banner) = {
@@ -568,7 +569,7 @@ impl ResourceDetailView {
                 crate::routes::evals::waiting_update::library_banner(
                     waiting,
                     run,
-                    crate::features::relative_time::now_ms(cx),
+                    now_ms,
                     crate::features::relative_time::zone(cx),
                 )
             });

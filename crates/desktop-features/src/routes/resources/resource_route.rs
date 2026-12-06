@@ -1356,11 +1356,16 @@ impl ResourceRoute {
         ))
     }
 
-    pub(crate) fn head_origin(&self) -> Option<(&RevisionOrigin, bool, Option<String>)> {
+    pub(crate) fn head_origin(
+        &self,
+        now_ms: i64,
+    ) -> Option<(&RevisionOrigin, bool, Option<String>)> {
         let head = self.workflow.shown_head_origin()?;
         let when = head.created_at.as_ref().ok().map(|created| {
-            crate::routes::library::library_presenters::used_recency_label(
+            crate::features::relative_time::ago(
                 created.timestamp_millis(),
+                now_ms,
+                crate::features::relative_time::AgoStyle::Short,
             )
         });
         Some((head.origin.as_ref()?, head.first_version, when))

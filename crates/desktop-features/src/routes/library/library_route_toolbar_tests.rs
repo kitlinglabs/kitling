@@ -24,12 +24,13 @@ fn review(available_harnesses: Vec<HarnessId>) -> ResourceListEntry {
 fn library_row_accessibility_names_each_available_harness() {
     let row = review(vec![HarnessId::ClaudeCode, HarnessId::Codex]);
 
+    let now = crate::features::relative_time::VERIFY_NOW_MS;
     assert_eq!(
-        resource_row_accessible_label(None, &row, "Skill"),
+        resource_row_accessible_label(None, &row, "Skill", now),
         "Review, Skill in the Library"
     );
     assert_eq!(
-        resource_row_accessible_label(Some(HarnessId::Codex), &row, "Skill"),
+        resource_row_accessible_label(Some(HarnessId::Codex), &row, "Skill", now),
         "Review, Skill in Codex"
     );
 }

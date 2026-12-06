@@ -82,25 +82,27 @@ fn usage_bars_have_stable_boundaries() {
     assert!(!super::resource_sort_shows_usage(
         engine::insights::resource_ordering::ResourceSort::Name
     ));
+    let now = crate::features::relative_time::VERIFY_NOW_MS;
     let mut insights = ResourceInsightSummary::empty(ActivityWindow::Days30);
     assert_eq!(
-        super::resource_usage_label(&insights),
+        super::resource_usage_label(&insights, now),
         "No recorded uses · Last 30 days"
     );
     insights.load_count = 1;
     assert_eq!(
-        super::resource_usage_label(&insights),
+        super::resource_usage_label(&insights, now),
         "1 recorded use · Last 30 days"
     );
     insights.last_observed_at_ms = Some(i64::MAX);
     assert_eq!(
-        super::resource_usage_label(&insights),
+        super::resource_usage_label(&insights, now),
         "Used just now · 1 recorded use · Last 30 days"
     );
 }
 
 #[test]
 fn usage_summary_omits_period_and_handles_singular_use() {
+    let now = crate::features::relative_time::VERIFY_NOW_MS;
     for window in [
         ActivityWindow::Days7,
         ActivityWindow::Days30,
@@ -111,23 +113,47 @@ fn usage_summary_omits_period_and_handles_singular_use() {
         insights.last_observed_at_ms = Some(i64::MAX);
         insights.load_count = 1;
         assert_eq!(
-            resource_list_insight_label(&insights),
+            resource_list_insight_label(&insights, now),
             "Used just now · 1 use"
         );
         insights.load_count = 4;
         assert_eq!(
-            resource_list_insight_label(&insights),
+            resource_list_insight_label(&insights, now),
             "Used just now · 4 uses"
         );
     }
 }
 
 #[test]
+fn recency_uses_the_supplied_clock_and_keeps_hours_below_two_days() {
+    let now = crate::features::relative_time::VERIFY_NOW_MS;
+    let hour_ms = 60 * 60 * 1_000;
+    for (hours_ago, expected) in [
+        (0, "Used just now"),
+        (24, "Used 24h ago"),
+        (36, "Used 36h ago"),
+        (48, "Used 2d ago"),
+    ] {
+        let mut insights = ResourceInsightSummary::empty(ActivityWindow::Days30);
+        insights.last_observed_at_ms = Some(now - hours_ago * hour_ms);
+        assert_eq!(
+            resource_list_insight_label(&insights, now),
+            expected,
+            "{hours_ago}h ago"
+        );
+    }
+}
+
+#[test]
 fn empty_usage_only_claims_no_uses_when_coverage_is_complete() {
+    let now = crate::features::relative_time::VERIFY_NOW_MS;
     let mut insights = ResourceInsightSummary::empty(ActivityWindow::Days30);
-    assert_eq!(resource_list_insight_label(&insights), "");
+    assert_eq!(resource_list_insight_label(&insights, now), "");
     insights.coverage.status = ActivityCoverageStatus::Complete;
-    assert_eq!(resource_list_insight_label(&insights), "No observed uses");
+    assert_eq!(
+        resource_list_insight_label(&insights, now),
+        "No observed uses"
+    );
 }
 
 #[test]

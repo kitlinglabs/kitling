@@ -1,3 +1,4 @@
+use crate::features::relative_time::{AgoStyle, ago};
 use crate::routes::library::library_route::LibraryCollectionView;
 use crate::routes::resources::resource_presenters::{
     NOT_INSTALLED_ANYWHERE_PHRASE, OFF, harness_resource_status_label,
@@ -15,7 +16,6 @@ use engine::{
 };
 use gpui::SharedString;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceListPresentation {
@@ -106,12 +106,20 @@ pub(crate) const fn resource_sort_uses_activity(sort: ResourceSort) -> bool {
     )
 }
 
-pub(crate) fn resource_list_insight_label(insights: &ResourceInsightSummary) -> String {
-    resource_list_insight_parts(insights).join(" · ")
+pub(crate) fn resource_list_insight_label(
+    insights: &ResourceInsightSummary,
+    now_ms: i64,
+) -> String {
+    resource_list_insight_parts(insights, now_ms).join(" · ")
 }
 
-pub(crate) fn resource_list_insight_parts(insights: &ResourceInsightSummary) -> Vec<String> {
-    let mut parts: Vec<String> = resource_recency_part(insights).into_iter().collect();
+pub(crate) fn resource_list_insight_parts(
+    insights: &ResourceInsightSummary,
+    now_ms: i64,
+) -> Vec<String> {
+    let mut parts: Vec<String> = resource_recency_part(insights, now_ms)
+        .into_iter()
+        .collect();
     if insights.last_observed_at_ms.is_some() && insights.load_count > 0 {
         parts.push(crate::presenters::counted(
             insights.load_count,
@@ -122,14 +130,14 @@ pub(crate) fn resource_list_insight_parts(insights: &ResourceInsightSummary) -> 
     parts
 }
 
-fn resource_recency_part(insights: &ResourceInsightSummary) -> Option<String> {
+fn resource_recency_part(insights: &ResourceInsightSummary, now_ms: i64) -> Option<String> {
     insights.last_observed_at_ms.map_or_else(
         || {
             (insights.coverage.status
                 == engine::insights::activity::ActivityCoverageStatus::Complete)
                 .then(|| "No observed uses".to_owned())
         },
-        |used_at_ms| Some(format!("Used {}", used_recency_label(used_at_ms))),
+        |used_at_ms| Some(format!("Used {}", ago(used_at_ms, now_ms, AgoStyle::Short))),
     )
 }
 
@@ -144,24 +152,11 @@ pub(crate) fn resource_list_label(scope: &str, count: usize) -> String {
     )
 }
 
-pub(crate) fn used_recency_label(used_at_ms: i64) -> String {
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0_u128, |duration| duration.as_millis());
-    let used_at_ms = u128::try_from(used_at_ms).unwrap_or(0);
-    let elapsed_minutes = now_ms.saturating_sub(used_at_ms) / 60_000;
-    match elapsed_minutes {
-        0 => "just now".to_owned(),
-        1..=59 => format!("{elapsed_minutes}m ago"),
-        60..=1_439 => format!("{}h ago", elapsed_minutes / 60),
-        _ => format!("{}d ago", elapsed_minutes / 1_440),
-    }
-}
-
 pub(crate) fn resource_row_accessible_label(
     harness: Option<HarnessId>,
     row: &ResourceListEntry,
     kind: &str,
+    now_ms: i64,
 ) -> String {
     let status =
         harness_resource_status_label(row.harness_source_status, row.harness_installation_status);
@@ -180,7 +175,7 @@ pub(crate) fn resource_row_accessible_label(
             }
         },
     );
-    let insight_label = resource_list_insight_label(&row.insights);
+    let insight_label = resource_list_insight_label(&row.insights, now_ms);
     if !insight_label.is_empty() {
         label.push_str(", ");
         label.push_str(&insight_label);
@@ -235,7 +230,7 @@ pub(crate) fn rows_show_kind_icon(
         || operator == engine::queries::ResourceFilterOperator::IsNot
 }
 
-pub(crate) fn resource_usage_label(insights: &ResourceInsightSummary) -> String {
+pub(crate) fn resource_usage_label(insights: &ResourceInsightSummary, now_ms: i64) -> String {
     let count = insights.load_count;
     let usage = if count == 0 {
         "No recorded uses".to_owned()
@@ -249,7 +244,7 @@ pub(crate) fn resource_usage_label(insights: &ResourceInsightSummary) -> String 
     // Only an observed use adds recency; "No observed uses" would repeat "No recorded uses".
     match insights
         .last_observed_at_ms
-        .and_then(|_| resource_recency_part(insights))
+        .and_then(|_| resource_recency_part(insights, now_ms))
     {
         Some(recency) => format!("{recency} · {usage}"),
         None => usage,
@@ -348,7 +343,7 @@ pub(crate) fn resource_row_labels(
             let installed_nowhere =
                 !row.off && resource_row_not_installed_anywhere(row, &page.scope);
             let mut accessible_label =
-                resource_row_accessible_label(lens, row, resource_kind_label(row.kind));
+                resource_row_accessible_label(lens, row, resource_kind_label(row.kind), now_ms);
             let origin = (name_counts
                 .get(&row.name.to_lowercase())
                 .copied()
@@ -401,7 +396,7 @@ pub(crate) fn resource_row_labels(
                 accessibility_id: SharedString::from(format!("resource-{}", row.id)),
                 accessible_label: SharedString::from(accessible_label),
                 metadata: resource_row_metadata_label(row).map(SharedString::from),
-                usage: SharedString::from(resource_usage_label(&row.insights)),
+                usage: SharedString::from(resource_usage_label(&row.insights, now_ms)),
                 installed_nowhere,
                 off: row.off,
                 edit_lead,
