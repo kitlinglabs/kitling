@@ -86,8 +86,10 @@ const MAX_RECOVERY_SUMMARIES: usize = 32;
 pub const MAX_ATTENTION_NAMES: usize = 2;
 const MAX_RESOURCE_PAYLOAD_BYTES: usize = 1024 * 1024;
 const MAX_GLOBAL_INSTRUCTION_ENTRIES: usize = 64;
-/// How many installation history entries are kept; older ones are dropped.
-pub(crate) const MAX_HISTORY_ROWS: usize = 100;
+/// How many installation history entries are kept; older ones are dropped. An availability
+/// removal's entry is its evidence for recovery, so a run of removals publishes fewer than this
+/// at once.
+pub const MAX_HISTORY_ROWS: usize = 100;
 const MAX_ACTIVITY_STRING_BYTES: usize = 512;
 const MAX_ACTIVITY_CURSOR_BYTES: usize = 256 * 1024;
 const MAX_ACTIVITY_FILE_SCANS: usize = 4_096;

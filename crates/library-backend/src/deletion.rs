@@ -1171,7 +1171,7 @@ impl SqliteLibraryBackend {
     }
 
     /// Records the external-effect intent before the first native root is touched.
-    fn checkpoint_external_effect(
+    pub(super) fn checkpoint_external_effect(
         &self,
         operation: &OperationContext,
     ) -> Result<(), SqliteLibraryBackendError> {
@@ -1191,7 +1191,7 @@ impl SqliteLibraryBackend {
 
     /// Checkpoints a committed metadata publication, or marks the operation as requiring
     /// recovery when the publication failed after native effects.
-    fn record_deletion_metadata<E>(
+    pub(super) fn record_deletion_metadata<E>(
         &self,
         operation: &OperationContext,
         publication: Result<impl Sized, E>,
@@ -1473,30 +1473,20 @@ impl SqliteLibraryBackend {
                 }
                 *resource = next_resource;
             }
-            let harnesses = plan
-                .artifact
-                .harnesses
-                .iter()
-                .map(|harness| harnesses::spec::display_name(*harness))
-                .collect::<Vec<_>>()
-                .join(", ");
             snapshot.history.insert(
                 0,
-                domain::library::HistoryEntry {
-                    id: format!("availability-removal-{}", operation.ledger_id()),
-                    resource_id: resource.id.to_string(),
-                    target_id: selected_receipts.first().map_or_else(
-                        || "availability".to_owned(),
-                        |receipt| receipt.target_id.to_string(),
-                    ),
-                    action: domain::installation::ChangeKind::Remove,
-                    path: plan.artifact.display_path.clone(),
-                    timestamp: storage::utc_timestamp(Utc::now()),
-                    summary: format!("Removed {} from {harnesses}", resource.name),
-                },
+                availability_removal_history(
+                    operation,
+                    plan,
+                    &resource.name,
+                    selected_receipts.first().map(|receipt| &receipt.target_id),
+                ),
             );
-            store.publish_authoritative_snapshot(
+            // Only this Resource's metadata changed: the rest of the Library is published as
+            // stored, without verifying every other Resource's files again.
+            store.publish_authoritative_resource(
                 &snapshot,
+                plan.resource_id.as_str(),
                 &format!("availability-removal-{}", operation.ledger_id()),
             )
         });
@@ -2000,6 +1990,32 @@ impl SqliteLibraryBackend {
             }
         }
         result
+    }
+}
+
+/// The history entry an availability removal publishes, named after its operation: recovery
+/// reads it as proof that the removal's publication committed (`recovery::removal_committed`).
+pub(super) fn availability_removal_history(
+    operation: &OperationContext,
+    plan: &AvailabilityRemovalPlan,
+    resource_name: &str,
+    target_id: Option<&domain::identifiers::TargetId>,
+) -> domain::library::HistoryEntry {
+    let harnesses = plan
+        .artifact
+        .harnesses
+        .iter()
+        .map(|harness| harnesses::spec::display_name(*harness))
+        .collect::<Vec<_>>()
+        .join(", ");
+    domain::library::HistoryEntry {
+        id: format!("availability-removal-{}", operation.ledger_id()),
+        resource_id: plan.resource_id.to_string(),
+        target_id: target_id.map_or_else(|| "availability".to_owned(), ToString::to_string),
+        action: domain::installation::ChangeKind::Remove,
+        path: plan.artifact.display_path.clone(),
+        timestamp: storage::utc_timestamp(Utc::now()),
+        summary: format!("Removed {resource_name} from {harnesses}"),
     }
 }
 

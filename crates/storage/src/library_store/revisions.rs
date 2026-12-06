@@ -60,6 +60,87 @@ impl LibraryStore {
         )
     }
 
+    /// Publishes `snapshot` where only the Resource `resource_id` may differ from what is stored,
+    /// besides the snapshot's Projects, Targets, receipts and history, which replace the stored
+    /// ones: that Resource's files are verified and its row (with its native sources) written,
+    /// and no other Resource is read or verified again. A change that leaves one Resource's
+    /// metadata (an availability removal: its receipts, sources and history) costs one
+    /// Resource, not the Library.
+    ///
+    /// The caller holds the library write lock, as for [`Self::publish_authoritative_snapshot`],
+    /// and every other Resource in `snapshot` is as stored (its rows are not written).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error without changing `SQLite` when the Resource is not in `snapshot`, its
+    /// files or authority rows are invalid, or the metadata transaction fails.
+    pub fn publish_authoritative_resource(
+        &mut self,
+        snapshot: &LibrarySnapshot,
+        resource_id: &str,
+        operation_id: &str,
+    ) -> Result<(), LibraryError> {
+        let resource = snapshot
+            .resources
+            .iter()
+            .find(|resource| resource.id == resource_id)
+            .ok_or_else(|| {
+                LibraryError::Invalid(format!(
+                    "Resource {resource_id} is absent from its snapshot"
+                ))
+            })?;
+        let prepared = self.prepare_resource_revision(
+            &snapshot.projects,
+            resource,
+            &RevisionOrigins::default(),
+        )?;
+        self.publish_resource_revision_prepared(snapshot, resource, operation_id, &prepared)
+    }
+
+    /// Publishes `snapshot`'s Projects, Targets, receipts and history, which replace the stored
+    /// ones, with every Resource as stored: no Resource row is written or its files verified. A
+    /// run of receipt removals (each a copy Kitling wrote, none changing its Resource) is one
+    /// such publication.
+    ///
+    /// The caller holds the library write lock, as for [`Self::publish_authoritative_snapshot`],
+    /// and every Resource in `snapshot` is as stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error without changing `SQLite` when the authority rows are invalid or the
+    /// metadata transaction fails.
+    pub fn publish_authoritative_receipts(
+        &mut self,
+        snapshot: &LibrarySnapshot,
+        operation_id: &str,
+    ) -> Result<(), LibraryError> {
+        if operation_id.trim().is_empty() {
+            return Err(LibraryError::Invalid(
+                "authoritative publication operation id must not be empty".into(),
+            ));
+        }
+        let metadata = metadata_summary_from_snapshot(snapshot);
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|source| sqlite_error("begin receipt publication", source))?;
+        let prepared = PreparedRevisionPublication {
+            changes: Vec::new(),
+            upstream: Vec::new(),
+            meta: Vec::new(),
+            imported: None,
+        };
+        commit_publication(
+            transaction,
+            &prepared,
+            snapshot,
+            &metadata,
+            operation_id,
+            PublicationKind::Receipts,
+        )?;
+        Ok(())
+    }
+
     /// Publishes a snapshot, recording `origins` on every revision it appends.
     ///
     /// # Errors
@@ -1357,6 +1438,7 @@ pub(super) fn revision_content_matches_summary(
 enum PublicationKind {
     Snapshot,
     Resource,
+    Receipts,
 }
 
 impl PublicationKind {
@@ -1364,6 +1446,7 @@ impl PublicationKind {
         match self {
             Self::Snapshot => "record authoritative publication operation",
             Self::Resource => "record incremental publication operation",
+            Self::Receipts => "record receipt publication operation",
         }
     }
 
@@ -1371,11 +1454,12 @@ impl PublicationKind {
         match self {
             Self::Snapshot => "commit authoritative library publication",
             Self::Resource => "commit incremental Resource publication",
+            Self::Receipts => "commit receipt publication",
         }
     }
 }
 
-/// The shared tail of both publication paths, run after the Resource index rows are written:
+/// The shared tail of every publication path, run after any Resource index rows are written:
 /// select the prepared heads, write the snapshot's Projects, Targets, receipts and new history
 /// entries, refuse a native source tracked twice, check the status projection against the typed
 /// snapshot, record the operation marker, and commit.

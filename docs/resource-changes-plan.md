@@ -348,7 +348,83 @@ Library.**
 - Left: per-view frame tests for the Tag page, details, Settings › Sources and the sidebar
   (projections are unit-tested only).
 
-Nothing below is built yet beyond what phase 3 lists above.
+**Phase 4 partly built (2026-12-06): cheaper harness-copy removal.** Item 1 (Turn off's
+removals) is done; deletion plans in one request, the window work after a publication and
+batching a Delete run's flushes are not started.
+
+- Cause confirmed before optimising (release bench + macOS `sample`, new bench
+  `turn_off/resources_20/copies_80/library_200`): phase 1's guess (device flushes) was only part
+  of it. 73% of a Turn off was each removal's metadata publication, which published the whole
+  Library snapshot and so re-verified every Resource's files (`resource_head`'s pinned
+  manifest checks, `verify_resource_files_cached`) once per copy: O(Library) per removal, which
+  is why the real Library (197 Resources) paid ~98 ms per copy and a 5 ms debug test didn't.
+  The quarantine rename's `F_FULLFSYNC` was 9%, then 29% once publication was narrow; each
+  removal also re-planned its whole Resource (~12%).
+- Storage: `LibraryStore::publish_authoritative_resource` (one Resource's row and files, the
+  snapshot's Projects, Targets, receipts and history) and `publish_authoritative_receipts` (no
+  Resource row at all); `MAX_HISTORY_ROWS` is public. `RemoveAvailability`
+  (`deletion.rs::remove_availability`) publishes through the first, so every lone copy removal
+  (Remove copy, Replace's retire, numbered copies, aliases) no longer re-verifies the Library.
+  Same transaction, same checks; no flush changed.
+- Harnesses: the reviewed removal splits in two for a run (`filesystem::QuarantinedArtifact`,
+  `quarantine_reviewed_artifact`, `flush_quarantines` → `FlushedQuarantine::remove`;
+  `workflow::quarantine_installation` / `remove_quarantined_installation`;
+  `confinement::confined_rename_unflushed`). The lone `remove_reviewed_artifact` is unchanged
+  (it now shares `remove_quarantined` and `reviewed_installation`).
+- Backend (`turn_off.rs`): linked aliases still go one `RemoveAvailability` at a time, first.
+  Every other copy goes in runs of at most 64 (`MAX_REMOVALS_PER_RUN`, asserted below
+  `MAX_HISTORY_ROWS`) under one admission and write session: each copy planned once per
+  Resource under the session, journaled as its own `remove-availability` operation with the
+  same evidence, its external-effect checkpoint recorded, checked and renamed into quarantine
+  unflushed; then each folder flushed once; then each quarantine checked again and unlinked
+  (one that changed goes back); then one `publish_authoritative_receipts` removing the run's
+  receipts with one `availability-removal-<operation>` history entry per removal; then each
+  removal's receipt-recorded checkpoint and complete. Footprints refresh once per Turn off.
+- **Durability argument** (also in `turn_off.rs`' module docs and `QuarantinedArtifact`'s):
+  a lone removal flushes its folder right after its quarantine rename so that the rename is
+  durable before any unlink and before the publication. In a run every rename of a folder
+  happens before that folder's one flush, and nothing is unlinked or published until every
+  folder of the run is flushed, so the same order holds for every copy: intent journaled →
+  rename durable → unlinks → publication. A crash before the flush leaves each copy whole
+  under its own or its quarantine name (as a crash around a lone rename does); between the
+  flush and the publication each removal is at its external-effect checkpoint with its copy
+  quarantined or gone, exactly the window a lone removal has (now several at once); after the
+  publication each removal's own history entry proves it to recovery. A failed flush restores
+  every quarantine of the run. The run is capped below the history's 100 rows so no entry of
+  it rolls off before its checkpoint. SQLite's commits stay as they were (WAL,
+  `synchronous = NORMAL`).
+- Tests: `tests::turn_off::a_turn_off_removes_every_copy_each_as_its_own_removal` (one
+  completed operation and one history entry per copy) and
+  `a_turn_off_run_stopped_part_way_leaves_each_removal_recoverable` (stopped after the run's
+  copies left but before its publication: every removal `recovery-required`, copies gone,
+  receipts kept, inspection says Review as for a lone removal; stopped after the publication
+  (`FailurePoint::RunPublished`): every receipt gone, inspection says Complete for each).
+  Existing removal/recovery tests unchanged and passing.
+- Measurements (release). Bench `turn_off` (20 Skills, 80 copies, 200-Resource Library):
+  3.31 s before → 0.90 s with the narrow publication → 0.27 s with runs (41 → 3.4 ms per
+  copy). Copied Library, Turn off tag `imported` (61, 257 copies), 3 runs, click → committed
+  median / slowest: 27 534 / 29 914 ms (phase 3 after, same committed code) → 1 441 / 1 503 ms;
+  click → result 0.5 ms; committed → Sources current 182.5 / 190.8 ms. Remove `pg` › Delete
+  everywhere (a Delete run, not changed here), 3 runs: click → committed 491.6 / 503.2 →
+  472.5 / 491.0 ms (within spread), committed → Sources current 194.6 / 195.2 ms.
+- Checks: `cargo nextest run -p library-backend -p harnesses -p storage` 1200 passed;
+  `cargo nextest run -p runtime -E 'test(/turn_off|turn_on|off/)'` 25 passed. One
+  `cargo xtask verify --changed` after a clippy fix (`type_complexity` in the new test; the first
+  run stopped at that gate): fmt, arch, clippy (changed packages all targets, workspace) and
+  tests passed, 1108 frames passed; exit 4 only for the known baseline regressions
+  (`resources/add-eval-menu`, `resources/turn-off-menu`, `settings/sources-harness-plugin`,
+  `settings/sources-new-skills`, `settings/sources-new-skills-skipped`) and the missing
+  `settings/sources-remove`, `settings/sources-show-members` and phase 3's new shots. No
+  baselines updated.
+- Not done in phase 4: a Delete run (`delete_resources`, the `source_removal` bench, Remove
+  `pg`) still flushes once per copy (the profile of `source_removal/one_run` is ~50%
+  `F_FULLFSYNC` in `quarantine_and_remove`). Batching it is harder than Turn off's: a run stops
+  at the first Resource that can't go, aliases must leave before their owners, and changed
+  copies go to the Trash, so a deferred second check that fails would either delete Resources
+  after the stop or leave restored ones `recovery-required`. Deletion plans in one request
+  (item 2) and the 120–190 ms of window work after a publication (item 3) were not started.
+
+Nothing below is built yet beyond what phases 3 and 4 list above.
 
 ## Why this plan
 
@@ -501,10 +577,11 @@ Rules:
   deletions.
 - **Only the expected field is overlaid.** A change from another actor to the same Resource
   (an agent, automatic delivery) still shows, because a pending Off hides nothing else.
-- **`PartlyApplied` keeps what went.** A Delete run that stopped at its fifth Resource settles the
-  first four and restores the rest, with one notice naming both, as `deletion_report` does.
-  Turn off and Keep don't stop at a failure (each Resource is independent), so their outcome
-  lists a result per Resource and only the refused ones are restored.
+- **`PartlyApplied` keeps what went.** A run that left some of its Resources as they were
+  settles the ones that went and restores the rest, with one notice naming both. Every bulk
+  action handles a failure that belongs to one Resource and carries on with the rest: Turn off,
+  Keep, and (from phase 4) Delete. Only a failure that affects the whole run stops it; see
+  Phase 4's "Deleting a run" for which is which.
 - **Generations fence answers.** A change belongs to the generation it was requested at;
   switching Library abandons it, and a late answer for an abandoned change does nothing.
 - **Busy is per Resource.** The window-wide `MutationState` busy goes: another action on other
@@ -656,6 +733,59 @@ Phases run one after another in this tree, never in parallel worktrees. Each upd
 - One flush per parent folder for a run's harness removals (about 20% of a run).
 - Only what a change touched rebuilt in the status, if profiling still shows it after batching.
 - Done when: click → committed beats phase 0's numbers in the bench and on the copied Library.
+
+#### Deleting a run (decided 2026-12-06)
+
+A Delete run handles a failure that belongs to one Resource and carries on with the rest, as Turn
+off and Keep do since phase 1, and as the Delete sheet already does at review (`member_changed`
+in `resource_delete.rs`: "a bulk Delete keeps going without it"). Remove › Delete 68 everywhere is
+one decision about a set: one member edited in a harness after the sheet opened doesn't keep the
+other 67 in the Library. A skipped Resource is left exactly as it was, its source stays (it still
+has a member), and its operation record ends `Failed`. Only a failure that affects the whole run
+stops it.
+
+| Failure | Kind | What the run does |
+|---|---|---|
+| Plan too old, or the Resource changed since the plan (version or digest) | That Resource | Skips it; nothing was touched |
+| A copy changed in a harness at the first check | That Resource | Skips it; nothing was touched |
+| A copy changed between its quarantine rename and the second check | That Resource | Puts its copies back, flushes, records `Failed`, skips it |
+| A rename, flush or delete fails with an I/O error | The run | Stops: what is still in quarantine goes back; Resources after it are untouched |
+| Putting a copy back fails | The run | That Resource is `RecoveryRequired`; the run stops |
+| The publication fails, or the Library is closing | The run | Stops, as today |
+
+The kinds follow the existing errors: stale preconditions, plan validation and changed targets
+skip; I/O, storage and recovery errors stop.
+
+Order of a run, so that nothing irreversible happens before every Resource is decided:
+
+1. For each Resource in order: check its plan, record its intent (`TargetWritten`), and move its
+   copies to their quarantine names without flushing (`quarantine_unflushed`). A linked alias
+   stays in place for now: while its owner is in quarantine it points at nothing, and it points
+   at the owner again if the owner goes back. A Resource with a changed copy the person confirmed
+   (it goes to the Trash) is deleted on its own after the run, as today, so a Trash move never
+   has to be undone.
+2. Flush each folder once.
+3. Check every quarantined copy again, before anything is deleted or unlinked.
+4. Put back the copies of every Resource that failed step 1 or 3 (rename back, one flush), and
+   record each `Failed`. `TargetWritten → Failed` is an allowed move
+   (`valid_operation_transition`); writing it directly instead of `RecoveryRequired` is safe only
+   because the flushed rename back proves the copies whole under their own names.
+5. For the rest: unlink their linked aliases first (aliases leave before their owners), then
+   delete their quarantined copies, then record their removal in one publication
+   (`remove_canonical_resources`).
+
+Outcome: `ResourcesDeleted { deleted, skipped: Vec<(ResourceId, reason)>, stopped }`, the same
+shape as Turn off's; `stopped` only for a whole-run failure. Pending changes restore the skipped
+Resources (`PartlyApplied`). One notice names what went and what didn't, grouped by reason:
+"Deleted 65 skills. Didn't delete 3 that changed since you confirmed: review, deploy, lint." A
+single Delete that is skipped still fails as today ("This changed since you opened it").
+
+Durability: the argument Turn off's runs use (`library-backend/src/turn_off.rs` module docs),
+extended to the put-back in step 4, written in `deletion.rs`. Tests stop a run before the flush,
+between the flush and the second checks, during the put-back, and after the deletes, and check
+what recovery inspection says for every Resource at each point. The doc comments on
+`delete_resources` and `resource_bulk_delete.rs`, this plan's Status, and `architecture.md`
+(Removal; Changes to Resources) change from stop-at-first to this.
 
 ## Docs to update as phases land
 

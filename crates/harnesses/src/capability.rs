@@ -184,7 +184,7 @@ impl NativeHarnessTargetGateway {
         crate::workflow::recover_install_transactions(resource, bundle, target)
     }
 
-    fn ensure_supported(target: &HarnessTarget) -> Result<(), HarnessError> {
+    pub(crate) fn ensure_supported(target: &HarnessTarget) -> Result<(), HarnessError> {
         if !crate::spec::registry::HarnessRegistry::current()
             .harnesses()
             .any(|harness| harness == target.harness)

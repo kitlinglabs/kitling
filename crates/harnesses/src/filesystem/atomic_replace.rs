@@ -2,9 +2,9 @@
 
 use super::artifact_files::{existing_mode, reject_non_files, validate_shape, write_new_file};
 use super::confinement::{
-    confined_create_dir, confined_exchange, confined_hard_link, confined_rename, confined_unlink,
-    ensure_parent_directories, metadata_if_present, safe_relative, sync_parent,
-    validate_existing_ancestors,
+    confined_create_dir, confined_exchange, confined_hard_link, confined_rename,
+    confined_rename_unflushed, confined_unlink, ensure_parent_directories, metadata_if_present,
+    safe_relative, sync_parent, validate_existing_ancestors,
 };
 use super::inspection::{
     InspectBudget, check_depth, confined_file_digest, is_executable, list_confined_directory,
@@ -502,6 +502,22 @@ pub(crate) fn quarantine_and_remove(
     artifact_root: &Path,
     expected: &[TargetArtifactEntry],
 ) -> Result<()> {
+    let quarantine = quarantine_path(root, artifact_root)?;
+    confined_rename(root, artifact_root, &quarantine)?;
+    remove_quarantined(root, artifact_root, &quarantine, expected)
+}
+
+/// Moves `artifact_root` aside to its quarantine name without flushing its folder, and returns
+/// that name. Nothing may be removed from the quarantine before its folder is flushed
+/// ([`sync_parent`]), so a crash leaves the artifact whole under one name or the other.
+pub(crate) fn quarantine_unflushed(root: &Path, artifact_root: &Path) -> Result<PathBuf> {
+    let quarantine = quarantine_path(root, artifact_root)?;
+    confined_rename_unflushed(root, artifact_root, &quarantine)?;
+    Ok(quarantine)
+}
+
+/// The hidden sibling `artifact_root` is moved to before its removal, in the same folder.
+fn quarantine_path(root: &Path, artifact_root: &Path) -> Result<PathBuf> {
     validate_existing_ancestors(root, artifact_root)?;
     let parent = artifact_root
         .parent()
@@ -510,23 +526,34 @@ pub(crate) fn quarantine_and_remove(
         .file_name()
         .and_then(|value| value.to_str())
         .ok_or_else(|| HarnessError::TargetShape(artifact_root.to_path_buf()))?;
-    let quarantine = parent.join(format!(".{name}.kitling-{}.remove", Uuid::new_v4()));
-    confined_rename(root, artifact_root, &quarantine)?;
+    Ok(parent.join(format!(".{name}.kitling-{}.remove", Uuid::new_v4())))
+}
 
+/// Verifies the artifact quarantined at `quarantine` again and removes it; when anything fails
+/// and it is still as reviewed, it goes back to `artifact_root`.
+pub(crate) fn remove_quarantined(
+    root: &Path,
+    artifact_root: &Path,
+    quarantine: &Path,
+    expected: &[TargetArtifactEntry],
+) -> Result<()> {
+    let parent = quarantine
+        .parent()
+        .ok_or_else(|| HarnessError::TargetShape(quarantine.to_path_buf()))?;
     let result = (|| {
-        let quarantined = inspect_artifact(parent, &quarantine)?;
+        let quarantined = inspect_artifact(parent, quarantine)?;
         reject_non_files(&quarantined)?;
-        let remapped = remap_entries(&quarantined, &quarantine, artifact_root)?;
+        let remapped = remap_entries(&quarantined, quarantine, artifact_root)?;
         if crate::fingerprint::target_fingerprint(&remapped)
             != crate::fingerprint::target_fingerprint(expected)
         {
             return Err(HarnessError::UnsafeRemoval(artifact_root.to_path_buf()));
         }
-        remove_verified_entries(root, &quarantine, &quarantined)
+        remove_verified_entries(root, quarantine, &quarantined)
     })();
 
-    if result.is_err() && metadata_if_present(&quarantine)?.is_some() {
-        restore_quarantine_if_unchanged(root, &quarantine, artifact_root, expected)?;
+    if result.is_err() && metadata_if_present(quarantine)?.is_some() {
+        restore_quarantine_if_unchanged(root, quarantine, artifact_root, expected)?;
     }
     result
 }

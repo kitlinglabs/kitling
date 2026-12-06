@@ -129,6 +129,9 @@ enum FailurePoint {
     AliasWritten,
     NativeArtifactRemoved,
     ReceiptRecorded,
+    /// A Turn off's run of removals fails once its one publication committed, before any of
+    /// its removals is recorded.
+    RunPublished,
 }
 
 #[cfg(test)]

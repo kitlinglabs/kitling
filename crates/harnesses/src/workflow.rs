@@ -16,14 +16,15 @@ use engine::canonical_bundle::CanonicalBundle;
 
 use crate::catalog::{TargetArtifact, render, render_shared_skill};
 use crate::filesystem::{
-    JournalInspection, ReviewedArtifact,
+    FlushedQuarantine, JournalInspection, QuarantinedArtifact, ReviewedArtifact,
     artifact_files::{reject_non_files, validate_shape},
     atomic_replace::apply_rendered,
     confinement::{confined_join, validate_confined_absolute},
     inspect_artifact,
     inspection::path_string,
     journal::{inspect_transaction, journal_paths},
-    recover_interrupted_apply, remove_reviewed_artifact, resolve_transaction,
+    quarantine_reviewed_artifact, recover_interrupted_apply, remove_reviewed_artifact,
+    resolve_transaction,
 };
 use crate::{
     error::{HarnessError, IoContext as _, Result},
@@ -881,13 +882,75 @@ pub fn remove_installation(
     target: &HarnessTarget,
     installation: &InstallationReceipt,
 ) -> Result<()> {
-    let removed = remove_installation_files(target, installation);
-    let theirs_or_gone =
-        removed.is_ok() || removed.as_ref().is_err_and(HarnessError::is_users_change);
-    if theirs_or_gone {
+    let _span = tracing::info_span!(
+        "harness.remove_installation",
+        installation_id = %installation.id,
+        target_id = %target.id,
+    )
+    .entered();
+    let removed = reviewed_installation(target, installation)
+        .and_then(|reviewed| remove_reviewed_artifact(&reviewed));
+    release_unless_still_kitlings(target, installation, &removed);
+    removed
+}
+
+/// [`remove_installation`]'s first half for a run of removals of copies Kitling wrote.
+///
+/// The copy is checked against its receipt and moved aside within its folder, which is not
+/// flushed yet ([`crate::filesystem::flush_quarantines`] flushes each folder of the run once,
+/// then [`remove_quarantined_installation`] finishes each). A linked alias is never quarantined:
+/// its removal unlinks the link alone (the gateway's `remove`).
+///
+/// # Errors
+///
+/// As [`remove_installation`], and for a linked alias or an unsupported Target; the copy is then
+/// where it was.
+pub fn quarantine_installation(
+    target: &HarnessTarget,
+    installation: &InstallationReceipt,
+) -> Result<QuarantinedArtifact> {
+    if installation.linked_alias.is_some() {
+        return Err(HarnessError::ReceiptTargetMismatch);
+    }
+    crate::capability::NativeHarnessTargetGateway::ensure_supported(target)?;
+    let quarantined =
+        reviewed_installation(target, installation).and_then(quarantine_reviewed_artifact);
+    if quarantined
+        .as_ref()
+        .is_err_and(HarnessError::is_users_change)
+    {
         release_project_path(target, installation);
     }
+    quarantined
+}
+
+/// [`remove_installation`]'s second half: the copy, quarantined and its folder flushed, is
+/// checked against its receipt again and removed.
+///
+/// # Errors
+///
+/// As [`remove_installation`]; a copy that no longer matches goes back under its own name.
+pub fn remove_quarantined_installation(
+    target: &HarnessTarget,
+    installation: &InstallationReceipt,
+    flushed: FlushedQuarantine,
+) -> Result<()> {
+    let removed = flushed.remove();
+    release_unless_still_kitlings(target, installation, &removed);
     removed
+}
+
+/// Gives a Project copy's path back to git once the copy is gone, or stays because the user
+/// changed it (it is theirs, so git sees it again). A removal that failed for any other reason
+/// keeps the path ignored, since the copy is still Kitling's.
+fn release_unless_still_kitlings(
+    target: &HarnessTarget,
+    installation: &InstallationReceipt,
+    removed: &Result<()>,
+) {
+    if removed.is_ok() || removed.as_ref().is_err_and(HarnessError::is_users_change) {
+        release_project_path(target, installation);
+    }
 }
 
 /// Gives a Project copy's path back to git (its `info/exclude` line goes); nothing for a copy
@@ -996,21 +1059,16 @@ pub fn trash_changed_copy(
     Ok(())
 }
 
-/// Removes only a byte-for-byte clean receipt, after an atomic quarantine and second verification.
+/// The copy `installation` accounts for, reviewed for removal: only a byte-for-byte clean
+/// receipt is removed, after an atomic quarantine and second verification.
 ///
 /// # Errors
 ///
-/// Returns an error when the receipt does not match, bytes changed, or confined removal fails.
-fn remove_installation_files(
+/// Returns an error when the receipt does not match its Target or its files escape the copy.
+fn reviewed_installation(
     target: &HarnessTarget,
     installation: &InstallationReceipt,
-) -> Result<()> {
-    let _span = tracing::info_span!(
-        "harness.remove_installation",
-        installation_id = %installation.id,
-        target_id = %target.id,
-    )
-    .entered();
+) -> Result<ReviewedArtifact> {
     let root = confined_copy_root(target, installation)?;
     let artifact_root = Path::new(&installation.artifact_root);
     let expected = installation
@@ -1031,6 +1089,5 @@ fn remove_installation_files(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let reviewed = ReviewedArtifact::new(root, artifact_root, expected)?;
-    remove_reviewed_artifact(&reviewed)
+    ReviewedArtifact::new(root, artifact_root, expected)
 }

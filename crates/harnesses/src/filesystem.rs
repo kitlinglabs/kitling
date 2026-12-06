@@ -25,7 +25,10 @@ pub(crate) mod journal;
 use artifact_files::{
     canonicalize_parent_preserving_leaf, reject_non_files, resolve_symlink_target,
 };
-use atomic_replace::quarantine_and_remove;
+use atomic_replace::{
+    quarantine_and_remove, quarantine_unflushed, remove_quarantined,
+    restore_quarantine_if_unchanged,
+};
 use confinement::{
     confined_rename, confined_unlink, metadata_if_present, sync_parent, validate_confined_absolute,
     validate_existing_ancestors, validate_root,
@@ -313,6 +316,135 @@ pub fn remove_reviewed_artifact(reviewed: &ReviewedArtifact) -> Result<()> {
         reviewed.artifact_root(),
         reviewed.expected_entries(),
     )
+}
+
+/// A reviewed artifact moved aside under a quarantine name in its own folder, after its first
+/// verification, with that folder not flushed yet ([`quarantine_reviewed_artifact`]).
+///
+/// A run of removals quarantines every artifact first, flushes each folder once
+/// ([`flush_quarantines`]), and only then verifies each again and removes it: the order a lone
+/// [`remove_reviewed_artifact`] keeps (the rename is durable before anything is unlinked), with
+/// one flush per folder instead of one per artifact. A crash before the flush leaves each
+/// artifact whole, under its own name or its quarantine name.
+#[derive(Debug)]
+#[must_use = "a quarantined artifact is removed once its folder is flushed, or restored"]
+pub struct QuarantinedArtifact {
+    /// The review and the quarantine name; `None` for an artifact already gone, with nothing
+    /// to flush or remove.
+    moved: Option<(ReviewedArtifact, PathBuf)>,
+}
+
+/// A [`QuarantinedArtifact`] whose folder was flushed, so its quarantine name is durable and it
+/// can be verified again and removed.
+#[derive(Debug)]
+#[must_use = "a flushed quarantine is removed"]
+pub struct FlushedQuarantine(QuarantinedArtifact);
+
+/// A folder flush of [`flush_quarantines`] failed: the error, and every artifact as it was, so
+/// each can go back ([`QuarantinedArtifact::restore`]).
+#[derive(Debug)]
+pub struct QuarantineFlushError {
+    pub error: HarnessError,
+    pub artifacts: Vec<QuarantinedArtifact>,
+}
+
+/// [`remove_reviewed_artifact`]'s first half for a run of removals.
+///
+/// The artifact is verified against its review and moved aside within its folder, unflushed. An
+/// already-absent artifact is quarantined as nothing, as its removal is idempotent.
+///
+/// # Errors
+///
+/// Returns an error when confinement, fingerprints, target shape, or the rename cannot be
+/// verified; the artifact is then where it was.
+pub fn quarantine_reviewed_artifact(reviewed: ReviewedArtifact) -> Result<QuarantinedArtifact> {
+    validate_confined_absolute(reviewed.root(), reviewed.artifact_root())?;
+    if metadata_if_present(reviewed.artifact_root())?.is_none() {
+        return Ok(QuarantinedArtifact::absent());
+    }
+    let current = inspect_artifact(reviewed.root(), reviewed.artifact_root())?;
+    reject_non_files(&current)?;
+    if target_fingerprint(&current) != target_fingerprint(reviewed.expected_entries()) {
+        return Err(HarnessError::UnsafeRemoval(first_unexpected_entry(
+            reviewed.artifact_root(),
+            &current,
+            reviewed.expected_entries(),
+        )));
+    }
+    let quarantine = quarantine_unflushed(reviewed.root(), reviewed.artifact_root())?;
+    Ok(QuarantinedArtifact {
+        moved: Some((reviewed, quarantine)),
+    })
+}
+
+impl QuarantinedArtifact {
+    /// An artifact already gone: nothing to flush, remove, or restore.
+    pub const fn absent() -> Self {
+        Self { moved: None }
+    }
+
+    /// Puts the artifact back under its own name while it is still as reviewed (its folder
+    /// flushed again by the rename).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the quarantine changed, its name is taken, or the rename fails; the
+    /// quarantine then stays for recovery to review.
+    pub fn restore(self) -> Result<()> {
+        match &self.moved {
+            Some((reviewed, quarantine)) if metadata_if_present(quarantine)?.is_some() => {
+                restore_quarantine_if_unchanged(
+                    reviewed.root(),
+                    quarantine,
+                    reviewed.artifact_root(),
+                    reviewed.expected_entries(),
+                )
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Flushes each folder holding one of `artifacts` once, so every quarantine rename in it is
+/// durable before any quarantined artifact is removed. The artifacts come back in order.
+///
+/// # Errors
+///
+/// Returns the first flush that fails, with every artifact unflushed, so the caller can restore
+/// them rather than remove what may not be durably aside.
+pub fn flush_quarantines(
+    artifacts: Vec<QuarantinedArtifact>,
+) -> std::result::Result<Vec<FlushedQuarantine>, QuarantineFlushError> {
+    let mut folders = HashSet::new();
+    let flushed = artifacts
+        .iter()
+        .filter_map(|artifact| artifact.moved.as_ref())
+        .filter(|(reviewed, quarantine)| folders.insert((reviewed.root(), quarantine.parent())))
+        .try_for_each(|(reviewed, quarantine)| sync_parent(reviewed.root(), quarantine));
+    match flushed {
+        Ok(()) => Ok(artifacts.into_iter().map(FlushedQuarantine).collect()),
+        Err(error) => Err(QuarantineFlushError { error, artifacts }),
+    }
+}
+
+impl FlushedQuarantine {
+    /// Verifies the quarantined artifact again and removes it; when anything fails and it is
+    /// still as reviewed, it goes back under its own name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the quarantine no longer matches the review or cannot be removed.
+    pub fn remove(self) -> Result<()> {
+        let Some((reviewed, quarantine)) = self.0.moved else {
+            return Ok(());
+        };
+        remove_quarantined(
+            reviewed.root(),
+            reviewed.artifact_root(),
+            &quarantine,
+            reviewed.expected_entries(),
+        )
+    }
 }
 
 /// Removes one tracked symlink alias after verifying its link target.

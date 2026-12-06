@@ -704,6 +704,204 @@ fn source_removal(c: &mut Criterion) {
     group.finish();
 }
 
+/// A Library of [`TURN_OFF_LIBRARY`] Skills, each delivered to one harness, the first
+/// [`TURN_OFF_RESOURCES`] of which are delivered to every harness with its own Skills folder
+/// (the person's Library holds ~4 copies of each Skill it turns off). Built once below `base`
+/// as `template/`; each iteration clones it to `work/` (the paths the Library records), since
+/// the deliveries' own device flushes make building it take far longer than turning it off.
+const TURN_OFF_LIBRARY: usize = 200;
+const TURN_OFF_RESOURCES: usize = 20;
+
+struct TurnOffTemplate {
+    base: TempDir,
+    resource_ids: Vec<domain::identifiers::ResourceId>,
+    copies: usize,
+}
+
+impl TurnOffTemplate {
+    fn build() -> Self {
+        let base = tempfile::tempdir().unwrap_or_else(|error| panic!("create base: {error}"));
+        let library = base.path().join("work/library");
+        let home = base.path().join("work/home");
+        for root in [".cursor", ".codex", ".claude", ".config/opencode", ".pi"] {
+            std::fs::create_dir_all(home.join(root))
+                .unwrap_or_else(|error| panic!("create harness root: {error}"));
+        }
+        std::fs::create_dir_all(&library).unwrap_or_else(|error| panic!("create library: {error}"));
+        let authoring = ResourceAuthoring::default();
+        let resources = (0..TURN_OFF_LIBRARY)
+            .map(|index| {
+                authoring
+                    .create_resource(
+                        &library,
+                        CreateResourceInput {
+                            name: format!("Turn off skill {index:03}"),
+                            description: "Turn off fixture".to_owned(),
+                            kind: ResourceKind::Skill,
+                            content: format!("# Turn off skill {index:03}\n"),
+                            tags: Vec::new(),
+                            invocation_policy: domain::resource::InvocationPolicy::default(),
+                        },
+                    )
+                    .unwrap_or_else(|error| panic!("create fixture resource: {error}"))
+            })
+            .collect::<Vec<_>>();
+        let environment = HarnessEnvironment::for_home(&home);
+        let mut store = LibraryStore::open(&library)
+            .unwrap_or_else(|error| panic!("open fixture library: {error}"));
+        let mut snapshot = store
+            .authoritative_snapshot()
+            .unwrap_or_else(|error| panic!("read fixture snapshot: {error}"));
+        harnesses::inventory::apply_harness_inventory(&mut snapshot, &environment);
+        let mut install_roots = std::collections::HashSet::new();
+        let targets = snapshot
+            .targets
+            .iter()
+            .filter(|target| target.available && target.scope == domain::resource::Scope::User)
+            .filter(|target| install_roots.insert(target.install_root(ResourceKind::Skill)))
+            .cloned()
+            .collect::<Vec<_>>();
+        for target in &targets {
+            std::fs::create_dir_all(target.install_root(ResourceKind::Skill))
+                .unwrap_or_else(|error| panic!("create install root: {error}"));
+        }
+        assert!(
+            targets.len() >= 3,
+            "fixture needs several harnesses: {targets:?}"
+        );
+        let mut copies = 0;
+        for (index, resource) in resources.iter().enumerate() {
+            let bundle = storage::load_resource_files(&library, resource)
+                .unwrap_or_else(|error| panic!("load fixture bundle: {error}"));
+            let reach = if index < TURN_OFF_RESOURCES {
+                targets.len()
+            } else {
+                1
+            };
+            for target in &targets[..reach] {
+                let plan = harnesses::workflow::plan_install(resource, &bundle, target, None)
+                    .unwrap_or_else(|error| panic!("plan fixture install: {error}"));
+                let receipt = harnesses::workflow::apply_install(
+                    resource,
+                    &bundle,
+                    target,
+                    &plan,
+                    None,
+                    "2026-12-05T00:00:00Z",
+                )
+                .unwrap_or_else(|error| panic!("install fixture copy: {error}"));
+                snapshot.installation_receipts.push(receipt);
+                if index < TURN_OFF_RESOURCES {
+                    copies += 1;
+                }
+            }
+        }
+        store
+            .publish_authoritative_snapshot(&snapshot, "turn-off-fixture")
+            .unwrap_or_else(|error| panic!("publish fixture receipts: {error}"));
+        drop(store);
+        std::fs::rename(base.path().join("work"), base.path().join("template"))
+            .unwrap_or_else(|error| panic!("keep the template: {error}"));
+        let resource_ids = resources[..TURN_OFF_RESOURCES]
+            .iter()
+            .map(|resource| {
+                domain::identifiers::ResourceId::try_new(resource.id.clone())
+                    .unwrap_or_else(|error| panic!("fixture resource id: {error}"))
+            })
+            .collect();
+        Self {
+            base,
+            resource_ids,
+            copies,
+        }
+    }
+
+    /// A fresh clone of the template at `work/`, its files verified once (as an open Library's
+    /// are) so the Turn off measures removals, not the clone's first verification.
+    fn fixture(&self) -> LibraryCoordinator<SqliteLibraryBackend> {
+        let work = self.base.path().join("work");
+        if work.exists() {
+            std::fs::remove_dir_all(&work)
+                .unwrap_or_else(|error| panic!("clear the last clone: {error}"));
+        }
+        let mut clone = std::process::Command::new("cp");
+        #[cfg(target_os = "macos")]
+        clone.arg("-c");
+        let status = clone
+            .arg("-R")
+            .arg(self.base.path().join("template"))
+            .arg(&work)
+            .status()
+            .unwrap_or_else(|error| panic!("clone the template: {error}"));
+        assert!(status.success(), "cloning the template failed: {status}");
+        let library = work.join("library");
+        let mut store =
+            LibraryStore::open(&library).unwrap_or_else(|error| panic!("open the clone: {error}"));
+        let snapshot = store
+            .authoritative_snapshot()
+            .unwrap_or_else(|error| panic!("read the clone: {error}"));
+        store
+            .publish_authoritative_snapshot(&snapshot, "turn-off-clone")
+            .unwrap_or_else(|error| panic!("verify the clone: {error}"));
+        drop(store);
+        LibraryCoordinator::new(
+            LibraryId::from_u128(1),
+            SqliteLibraryBackend::new(&library, HarnessEnvironment::for_home(work.join("home"))),
+            CoordinatorConfig::default(),
+        )
+    }
+}
+
+/// Turn off of [`TURN_OFF_RESOURCES`] Skills in a Library of [`TURN_OFF_LIBRARY`]: one write
+/// that records them off and removes every copy Kitling wrote of each.
+fn turn_off(c: &mut Criterion) {
+    let template = TurnOffTemplate::build();
+    let mut group = c.benchmark_group(format!(
+        "turn_off/resources_{TURN_OFF_RESOURCES}/copies_{}/library_{TURN_OFF_LIBRARY}",
+        template.copies
+    ));
+    group.sample_size(10);
+    group.bench_function("one_write", |benchmark| {
+        benchmark.iter_batched(
+            || template.fixture(),
+            |coordinator| {
+                let result = coordinator
+                    .execute(LibraryCommand::Mutate {
+                        generation: coordinator
+                            .current_generation()
+                            .unwrap_or_else(|error| panic!("library generation: {error}")),
+                        mutation: LibraryMutation::TurnOff {
+                            resource_ids: template.resource_ids.clone(),
+                        },
+                    })
+                    .unwrap_or_else(|error| panic!("turn off: {error}"));
+                let CommandResult::Mutation {
+                    outcome:
+                        MutationOutcome::TurnedOff {
+                            turned_off,
+                            refused,
+                        },
+                    ..
+                } = result
+                else {
+                    panic!("the Turn off did not complete");
+                };
+                assert!(refused.is_empty(), "{refused:?}");
+                assert_eq!(
+                    turned_off
+                        .iter()
+                        .map(|resource| resource.removed)
+                        .sum::<usize>(),
+                    template.copies,
+                    "every copy Kitling wrote goes"
+                );
+            },
+            BatchSize::PerIteration,
+        );
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
     sqlite_page_and_footprints,
@@ -712,6 +910,7 @@ criterion_group!(
     full_snapshot_publication,
     resource_search_index,
     adoption_batch,
-    source_removal
+    source_removal,
+    turn_off
 );
 criterion_main!(benches);

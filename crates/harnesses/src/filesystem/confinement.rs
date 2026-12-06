@@ -251,6 +251,25 @@ pub(super) fn confined_rename(root: &Path, from: &Path, to: &Path) -> Result<()>
     }
 }
 
+/// [`confined_rename`] without its flush: the caller flushes the folder ([`sync_parent`])
+/// before anything depends on the new name, as a run of removals does once for every
+/// quarantine in a folder.
+pub(super) fn confined_rename_unflushed(root: &Path, from: &Path, to: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let (from_parent, from_name) = open_confined_parent(root, from)?;
+        let (to_parent, to_name) = open_confined_parent(root, to)?;
+        renameat(&from_parent, &from_name, &to_parent, &to_name)
+            .map_err(|error| descriptor_error(to, error))
+    }
+    #[cfg(not(unix))]
+    {
+        validate_confined_absolute(root, from)?;
+        validate_confined_absolute(root, to)?;
+        fs::rename(from, to).at(to)
+    }
+}
+
 /// Atomically exchanges two confined entries. Returns `Ok(false)` when the platform or filesystem
 /// cannot swap entries, so callers can fall back to a rename-based replacement.
 pub(super) fn confined_exchange(root: &Path, left: &Path, right: &Path) -> Result<bool> {
