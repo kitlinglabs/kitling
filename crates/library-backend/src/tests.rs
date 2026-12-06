@@ -457,3 +457,55 @@ fn current_precondition(
     };
     Ok(detail.precondition())
 }
+
+#[test]
+fn refusals_do_not_claim_a_sqlite_failure() {
+    let validation = SqliteLibraryBackendError::validation(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "name is empty",
+    ));
+    for (error, expected) in [
+        (
+            SqliteLibraryBackendError::conflict("the copy changed"),
+            "invalid library: the copy changed",
+        ),
+        (
+            SqliteLibraryBackendError::invalid("missing target"),
+            "invalid library: missing target",
+        ),
+        (validation, "validation failed: name is empty"),
+        (
+            SqliteLibraryBackendError::Index(LibraryError::NotFound(
+                "Prompt nope was not found".into(),
+            )),
+            "invalid library: Prompt nope was not found",
+        ),
+        (
+            SqliteLibraryBackendError::Library(LibraryError::Conflict("stale head".into())),
+            "invalid library: stale head",
+        ),
+    ] {
+        assert_eq!(error.to_string(), expected);
+    }
+
+    let index_db = SqliteLibraryBackendError::Index(LibraryError::Read {
+        path: PathBuf::from("/tmp/index.sqlite"),
+        source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+    });
+    assert!(
+        index_db
+            .to_string()
+            .starts_with("SQLite index query failed: "),
+        "{index_db}"
+    );
+    let refresh_db = SqliteLibraryBackendError::Library(LibraryError::Read {
+        path: PathBuf::from("/tmp/index.sqlite"),
+        source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+    });
+    assert!(
+        refresh_db
+            .to_string()
+            .starts_with("SQLite refresh failed: "),
+        "{refresh_db}"
+    );
+}

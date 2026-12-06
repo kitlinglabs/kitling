@@ -594,6 +594,18 @@ impl SqliteLibraryBackendError {
 impl fmt::Display for SqliteLibraryBackendError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Library(
+                error @ (LibraryError::Invalid(_)
+                | LibraryError::Conflict(_)
+                | LibraryError::NotFound(_)
+                | LibraryError::Validation(_)),
+            )
+            | Self::Index(
+                error @ (LibraryError::Invalid(_)
+                | LibraryError::Conflict(_)
+                | LibraryError::NotFound(_)
+                | LibraryError::Validation(_)),
+            ) => write!(formatter, "{error}"),
             Self::Library(error) => write!(formatter, "SQLite refresh failed: {error}"),
             Self::Index(error) => write!(formatter, "SQLite index query failed: {error}"),
             Self::Usage(error) => write!(formatter, "Usage observation failed: {error}"),

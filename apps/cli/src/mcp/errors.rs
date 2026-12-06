@@ -1,7 +1,7 @@
 //! A failed tool call as one plain sentence that says what to do next.
 //!
 //! Protocol messages are written for the CLI and carry the layers they passed through
-//! (`content request rejected: SQLite index query failed: invalid library: …`). An agent needs
+//! (`content request rejected: invalid library: …`). An agent needs
 //! what went wrong in its own terms and the call that fixes it, so [`message`] maps each
 //! [`ErrorCode`] and the known cases to that, and [`strip`] removes the internal wrapping from
 //! anything else. The full message goes to stderr (never stdout, which carries the protocol).
@@ -338,7 +338,7 @@ mod tests {
     fn internal_wrapping_is_stripped() {
         for (wrapped, plain) in [
             (
-                "content request rejected: SQLite index query failed: invalid library: Prompt nope was not found",
+                "content request rejected: invalid library: Prompt nope was not found",
                 "Prompt nope was not found",
             ),
             (
@@ -380,7 +380,7 @@ mod tests {
                 said(
                     json!({ "kind": "prompt", "slug_or_id": "nope" }),
                     ErrorCode::NotFound,
-                    "content request rejected: SQLite index query failed: invalid library: Prompt nope was not found",
+                    "content request rejected: invalid library: Prompt nope was not found",
                     None,
                 ),
                 "No prompt \"nope\". Use search to find it by name.",
