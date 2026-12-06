@@ -90,7 +90,6 @@ pub const MAX_HISTORY_ROWS: usize = 100;
 const MAX_ACTIVITY_STRING_BYTES: usize = 512;
 const MAX_ACTIVITY_CURSOR_BYTES: usize = 256 * 1024;
 const MAX_ACTIVITY_FILE_SCANS: usize = 4_096;
-const MAX_ACTIVITY_FILE_PATH_BYTES: usize = 4_096;
 const MAX_CONTEXT_QUERY_BYTES: usize = 512;
 const MAX_PROMPT_QUERY_BYTES: usize = 512;
 
@@ -321,36 +320,6 @@ pub struct ResourceActivityDay {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResourceActivityEvent {
-    pub event_key: String,
-    pub resource_id: String,
-    pub harness: String,
-    pub source_id: String,
-    pub scope: Option<String>,
-    pub observed_at_ms: i64,
-    pub bundle_digest: Option<String>,
-    pub confidence: String,
-    pub detection_method: String,
-    pub instruction_tokens: Option<u64>,
-    pub tokenizer_profile: Option<String>,
-    pub adapter_contract_version: Option<u32>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UsageSessionRecord {
-    pub session_key: String,
-    pub harness: String,
-    pub source_id: String,
-    pub started_at_ms: i64,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UsageSessionOfferRecord {
-    pub session_key: String,
-    pub resource_id: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceTokenFootprint {
     pub resource_id: String,
     pub bundle_digest: String,
@@ -382,28 +351,6 @@ pub enum OptimisticUpdate<T> {
 pub enum OptimisticDelete<T> {
     Deleted,
     Conflict(T),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ActivityObserverCursor {
-    pub harness: String,
-    pub source_id: String,
-    pub observer_version: u32,
-    pub cursor_json: String,
-    pub observing_since_ms: i64,
-    pub last_scan_at_ms: Option<i64>,
-    pub status: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ActivityObserverFileScan {
-    pub harness: String,
-    pub source_id: String,
-    pub relative_path: String,
-    pub offset: u64,
-    pub device: u64,
-    pub inode: u64,
-    pub last_scanned_at_ms: i64,
 }
 
 /// The Resources an automatic Harness delivery is queued or running for.

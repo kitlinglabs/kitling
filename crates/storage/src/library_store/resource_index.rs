@@ -1103,8 +1103,13 @@ impl LibraryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::authoring::ResourceAuthoring;
     use crate::test_support::skill_input;
-    use crate::{authoring::ResourceAuthoring, library_store::ResourceActivityEvent};
+    use domain::resource::Scope;
+    use engine::{
+        insights::activity::{ActivityConfidence, ActivityObservation},
+        usage::UsageSourceId,
+    };
     use tempfile::tempdir;
 
     #[test]
@@ -1140,35 +1145,32 @@ mod tests {
         let alpha = authoring.create_resource(root.path(), skill_input("Alpha", "# Alpha"))?;
         let beta = authoring.create_resource(root.path(), skill_input("Beta", "# Beta"))?;
         let mut store = LibraryStore::open(root.path())?;
+        let source_id = UsageSourceId::try_new("test")?;
         store.record_activity_events(
             &[
-                ResourceActivityEvent {
+                ActivityObservation {
                     event_key: "alpha-load".into(),
-                    resource_id: alpha.id.to_string(),
-                    harness: "codex".into(),
-                    source_id: "test".into(),
-                    scope: Some("user".into()),
+                    resource_id: alpha.id.clone(),
+                    harness: HarnessId::Codex,
+                    source_id: source_id.clone(),
+                    scope: Some(Scope::User),
                     observed_at_ms: 10,
                     bundle_digest: Some(alpha.bundle_digest.to_string()),
-                    confidence: "confirmed".into(),
+                    confidence: ActivityConfidence::Confirmed,
                     detection_method: "test".into(),
                     instruction_tokens: Some(12),
-                    tokenizer_profile: Some("test".into()),
-                    adapter_contract_version: Some(1),
                 },
-                ResourceActivityEvent {
+                ActivityObservation {
                     event_key: "beta-load".into(),
-                    resource_id: beta.id.to_string(),
-                    harness: "codex".into(),
-                    source_id: "test".into(),
-                    scope: Some("user".into()),
+                    resource_id: beta.id.clone(),
+                    harness: HarnessId::Codex,
+                    source_id,
+                    scope: Some(Scope::User),
                     observed_at_ms: 11,
                     bundle_digest: Some(beta.bundle_digest.to_string()),
-                    confidence: "confirmed".into(),
+                    confidence: ActivityConfidence::Confirmed,
                     detection_method: "test".into(),
                     instruction_tokens: Some(24),
-                    tokenizer_profile: Some("test".into()),
-                    adapter_contract_version: Some(1),
                 },
             ],
             None,

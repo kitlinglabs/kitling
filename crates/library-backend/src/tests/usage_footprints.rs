@@ -26,14 +26,19 @@ fn usage_snapshot_does_not_acquire_the_writer_lock() -> Result<(), Box<dyn Error
     store.clear_activity_history(100)?;
     store.record_activity_events(
         &[],
-        Some(&ActivityObserverCursor {
-            harness: "codex".into(),
-            source_id: "usage-lock-test".into(),
+        Some(&engine::usage::UsageCheckpoint {
+            source: engine::usage::UsageSourceKey::new(
+                HarnessId::Codex,
+                engine::usage::UsageSourceId::try_new("usage-lock-test")?,
+            ),
             observer_version: 1,
-            cursor_json: "{}".into(),
+            cursor: "{}".into(),
             observing_since_ms: 100,
             last_scan_at_ms: Some(200),
-            status: "complete".into(),
+            coverage: engine::usage::UsageSourceCoverage::Complete {
+                available_since_ms: Some(100),
+                covered_through_ms: 200,
+            },
         }),
     )?;
     drop(store);

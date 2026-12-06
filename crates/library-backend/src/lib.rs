@@ -111,10 +111,6 @@ fn physical_receipt_fingerprint(
     Some(target_fingerprint(&entries))
 }
 
-fn parse_harness_wire(value: &str) -> Option<HarnessId> {
-    HarnessId::parse(value).ok()
-}
-
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FailurePoint {

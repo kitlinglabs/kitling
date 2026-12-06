@@ -1,6 +1,6 @@
 //! Usage observation, activity read models, and current token-footprint maintenance.
 
-use super::{SqliteLibraryBackend, SqliteLibraryBackendError, parse_harness_wire};
+use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use chrono::Utc;
 use domain::identifiers::ResourceId;
 use domain::{harness::HarnessId, installation::HarnessTarget, library::LibrarySnapshot};
@@ -12,17 +12,13 @@ use engine::{
     },
     mutation_effects::MutationEffects,
     usage::{
-        UsageChangedPath, UsageCheckpoint, UsageCoverageReason, UsageFileScanState,
         UsageObservationBatch, UsageRepository, UsageRepositorySnapshot, UsageResourceBinding,
-        UsageSourceCatalog, UsageSourceCoverage, UsageSourceId, UsageSourceKey, UsageSupport,
+        UsageSourceCatalog, UsageSupport,
     },
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use storage::library_store::{
-    ActivityObserverCursor, ActivityObserverFileScan, LibraryStore, ResourceActivityEvent,
-    ResourceTokenFootprint, UsageSessionOfferRecord, UsageSessionRecord,
-};
+use storage::library_store::{LibraryStore, ResourceTokenFootprint};
 
 pub(super) fn activity_coverage_status(
     catalog: &UsageSourceCatalog,
@@ -116,8 +112,8 @@ impl UsageRepository for SqliteLibraryBackend {
         ) {
             return Ok(UsageRepositorySnapshot::default());
         }
-        let (snapshot, cursors, file_scans, history_start_ms) =
-            self.with_projection_index_store(|store| {
+        let (snapshot, checkpoints, file_states, history_start_ms) = self
+            .with_projection_index_store(|store| {
                 Ok((
                     store.authoritative_metadata_snapshot()?,
                     store.activity_observer_cursors()?,
@@ -148,33 +144,6 @@ impl UsageRepository for SqliteLibraryBackend {
                     .unwrap_or_default(),
             })
             .collect();
-        let checkpoints = cursors
-            .into_iter()
-            .map(usage_checkpoint_from_storage)
-            .collect::<Result<Vec<_>, _>>()?;
-        let file_states = file_scans
-            .into_iter()
-            .map(|file_scan| {
-                Ok(UsageFileScanState {
-                    source: UsageSourceKey::new(
-                        parse_harness_wire(&file_scan.harness).ok_or_else(|| {
-                            SqliteLibraryBackendError::invalid(format!(
-                                "unknown activity harness {}",
-                                file_scan.harness
-                            ))
-                        })?,
-                        UsageSourceId::try_new(file_scan.source_id)
-                            .map_err(SqliteLibraryBackendError::validation)?,
-                    ),
-                    relative_path: UsageChangedPath::try_new(file_scan.relative_path)
-                        .map_err(SqliteLibraryBackendError::validation)?,
-                    offset: file_scan.offset,
-                    device: file_scan.device,
-                    inode: file_scan.inode,
-                    last_scanned_at_ms: file_scan.last_scanned_at_ms,
-                })
-            })
-            .collect::<Result<Vec<_>, SqliteLibraryBackendError>>()?;
         Ok(UsageRepositorySnapshot {
             resources,
             checkpoints,
@@ -184,122 +153,16 @@ impl UsageRepository for SqliteLibraryBackend {
     }
 
     fn commit_usage_batch(&mut self, batch: &UsageObservationBatch) -> Result<usize, Self::Error> {
-        let events = batch
-            .observations
-            .iter()
-            .map(|observation| ResourceActivityEvent {
-                event_key: observation.event_key.clone(),
-                resource_id: observation.resource_id.as_str().to_owned(),
-                harness: observation.harness.wire_value().to_owned(),
-                source_id: observation.source_id.as_str().to_owned(),
-                scope: observation
-                    .scope
-                    .map(domain::resource::Scope::wire_value)
-                    .map(ToOwned::to_owned),
-                observed_at_ms: observation.observed_at_ms,
-                bundle_digest: observation.bundle_digest.clone(),
-                confidence: match observation.confidence {
-                    engine::insights::activity::ActivityConfidence::Confirmed => "confirmed",
-                    engine::insights::activity::ActivityConfidence::Inferred => "inferred",
-                }
-                .to_owned(),
-                detection_method: observation.detection_method.clone(),
-                // `None` is filled from the current footprint inside the commit.
-                instruction_tokens: observation.instruction_tokens,
-                tokenizer_profile: None,
-                adapter_contract_version: None,
-            })
-            .collect::<Vec<_>>();
-        let sessions = batch
-            .sessions
-            .iter()
-            .map(|session| UsageSessionRecord {
-                session_key: session.session_key.clone(),
-                harness: session.harness.wire_value().to_owned(),
-                source_id: session.source_id.as_str().to_owned(),
-                started_at_ms: session.started_at_ms,
-            })
-            .collect::<Vec<_>>();
-        let offers = batch
-            .offers
-            .iter()
-            .map(|offer| UsageSessionOfferRecord {
-                session_key: offer.session_key.clone(),
-                resource_id: offer.resource_id.as_str().to_owned(),
-            })
-            .collect::<Vec<_>>();
-        let cursor = ActivityObserverCursor {
-            harness: batch.source.harness.wire_value().to_owned(),
-            source_id: batch.source.source_id.as_str().to_owned(),
-            observer_version: batch.checkpoint.observer_version,
-            cursor_json: batch.checkpoint.cursor.clone(),
-            observing_since_ms: batch.checkpoint.observing_since_ms,
-            last_scan_at_ms: batch.checkpoint.last_scan_at_ms,
-            status: batch.checkpoint.coverage.status().to_owned(),
-        };
-        let file_scans = batch
-            .file_states
-            .iter()
-            .map(|file_state| ActivityObserverFileScan {
-                harness: file_state.source.harness.wire_value().to_owned(),
-                source_id: file_state.source.source_id.as_str().to_owned(),
-                relative_path: file_state
-                    .relative_path
-                    .as_path()
-                    .to_string_lossy()
-                    .into_owned(),
-                offset: file_state.offset,
-                device: file_state.device,
-                inode: file_state.inode,
-                last_scanned_at_ms: file_state.last_scanned_at_ms,
-            })
-            .collect::<Vec<_>>();
         self.with_index_store(|store| {
-            store.record_activity_batch(&events, &sessions, &offers, Some(&cursor), &file_scans)
+            store.record_activity_batch(
+                &batch.observations,
+                &batch.sessions,
+                &batch.offers,
+                Some(&batch.checkpoint),
+                &batch.file_states,
+            )
         })
     }
-}
-
-fn usage_checkpoint_from_storage(
-    cursor: ActivityObserverCursor,
-) -> Result<UsageCheckpoint, SqliteLibraryBackendError> {
-    let harness = parse_harness_wire(&cursor.harness).ok_or_else(|| {
-        SqliteLibraryBackendError::invalid(format!("unknown activity harness {}", cursor.harness))
-    })?;
-    let source_id =
-        UsageSourceId::try_new(cursor.source_id).map_err(SqliteLibraryBackendError::validation)?;
-    let coverage = match cursor.status.as_str() {
-        "complete" => UsageSourceCoverage::Complete {
-            available_since_ms: Some(cursor.observing_since_ms),
-            covered_through_ms: cursor.last_scan_at_ms.ok_or_else(|| {
-                SqliteLibraryBackendError::invalid(
-                    "complete activity checkpoint has no high-water mark",
-                )
-            })?,
-        },
-        "partial" => UsageSourceCoverage::Partial {
-            available_since_ms: Some(cursor.observing_since_ms),
-            covered_through_ms: cursor.last_scan_at_ms,
-            reason: UsageCoverageReason::Bounded,
-        },
-        "unavailable" => UsageSourceCoverage::Unavailable {
-            reason: UsageCoverageReason::SourceUnreadable,
-        },
-        "unsupported" => UsageSourceCoverage::Unsupported,
-        status => {
-            return Err(SqliteLibraryBackendError::invalid(format!(
-                "unknown activity coverage status {status}"
-            )));
-        }
-    };
-    Ok(UsageCheckpoint {
-        source: UsageSourceKey::new(harness, source_id),
-        observer_version: cursor.observer_version,
-        cursor: cursor.cursor_json,
-        observing_since_ms: cursor.observing_since_ms,
-        last_scan_at_ms: cursor.last_scan_at_ms,
-        coverage,
-    })
 }
 
 impl SqliteLibraryBackend {

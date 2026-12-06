@@ -20,7 +20,7 @@ use harnesses::{discovery::discover_native_resources, inventory::HarnessEnvironm
 use library_backend::SqliteLibraryBackend;
 use storage::{
     authoring::ResourceAuthoring,
-    library_store::{LibraryStore, ResourceActivityEvent, ResourceTokenFootprint},
+    library_store::{LibraryStore, ResourceTokenFootprint},
 };
 use tempfile::TempDir;
 
@@ -257,22 +257,22 @@ fn sqlite_page_and_footprints(c: &mut Criterion) {
 }
 
 fn initialize_activity(fixture: &mut PreparedLibrary, event_count: usize) {
+    let source_id = engine::usage::UsageSourceId::try_new("sessions-jsonl-v1")
+        .unwrap_or_else(|error| panic!("benchmark usage source id: {error}"));
     let events = (0..event_count)
         .map(|index| {
             let resource = &fixture.snapshot.resources[index % fixture.snapshot.resources.len()];
-            ResourceActivityEvent {
+            engine::insights::activity::ActivityObservation {
                 event_key: format!("criterion-activity-{index:08}"),
-                resource_id: resource.id.to_string(),
-                harness: "codex".to_owned(),
-                source_id: "sessions-jsonl-v1".to_owned(),
-                scope: Some("user".to_owned()),
+                resource_id: resource.id.clone(),
+                harness: domain::harness::HarnessId::Codex,
+                source_id: source_id.clone(),
+                scope: Some(domain::resource::Scope::User),
                 observed_at_ms: 1_700_000_000_000 + i64::try_from(index).unwrap_or(i64::MAX),
                 bundle_digest: Some(resource.bundle_digest.to_string()),
-                confidence: "confirmed".to_owned(),
+                confidence: engine::insights::activity::ActivityConfidence::Confirmed,
                 detection_method: "criterion".to_owned(),
                 instruction_tokens: Some(120),
-                tokenizer_profile: Some("benchmark-bpe-v1".to_owned()),
-                adapter_contract_version: Some(1),
             }
         })
         .collect::<Vec<_>>();

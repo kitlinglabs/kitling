@@ -809,6 +809,7 @@ fn seed_recent_loads(store: &mut storage::library_store::LibraryStore) -> Result
     let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
     let skills = store.eval_skills_including_untested()?;
     let mut events = Vec::new();
+    let source_id = engine::usage::UsageSourceId::try_new("verify-seed")?;
     for (name, loads, first_ago_ms) in [
         ("Commit Message", 41, HOUR_MS),
         ("Code Review", 27, HOUR_MS),
@@ -820,19 +821,17 @@ fn seed_recent_loads(store: &mut storage::library_store::LibraryStore) -> Result
             continue;
         };
         for load in 0..loads {
-            events.push(storage::library_store::ResourceActivityEvent {
+            events.push(engine::insights::activity::ActivityObservation {
                 event_key: format!("verify-load-{}-{load}", skill.resource_id.as_str()),
-                resource_id: skill.resource_id.as_str().to_owned(),
-                harness: "claude-code".to_owned(),
-                source_id: "verify-seed".to_owned(),
+                resource_id: skill.resource_id.clone(),
+                harness: domain::harness::HarnessId::ClaudeCode,
+                source_id: source_id.clone(),
                 scope: None,
                 observed_at_ms: now - first_ago_ms - i64::from(load) * HOUR_MS,
                 bundle_digest: None,
-                confidence: "confirmed".to_owned(),
+                confidence: engine::insights::activity::ActivityConfidence::Confirmed,
                 detection_method: "verify-seed".to_owned(),
                 instruction_tokens: None,
-                tokenizer_profile: None,
-                adapter_contract_version: None,
             });
         }
     }

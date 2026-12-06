@@ -2,12 +2,14 @@
 
 use super::SqliteResultExt as _;
 use super::{
-    ActivityObserverCursor, ActivityObserverFileScan, MAX_ACTIVITY_CURSOR_BYTES,
-    MAX_ACTIVITY_FILE_PATH_BYTES, MAX_ACTIVITY_FILE_SCANS, MAX_ACTIVITY_STRING_BYTES,
-    ResourceActivityEvent, ResourceTokenFootprint, UsageSessionOfferRecord, UsageSessionRecord,
-    sqlite_integer,
+    MAX_ACTIVITY_CURSOR_BYTES, MAX_ACTIVITY_FILE_SCANS, MAX_ACTIVITY_STRING_BYTES,
+    ResourceTokenFootprint, sqlite_integer,
 };
 use crate::{LibraryError, validate_resource_id_shape};
+use engine::{
+    insights::activity::{ActivityObservation, SessionObservation, SessionOffer},
+    usage::{UsageCheckpoint, UsageFileScanState},
+};
 use rusqlite::{Transaction, params};
 use std::collections::HashSet;
 
@@ -44,9 +46,7 @@ fn validate_optional_activity_string(value: Option<&str>, field: &str) -> Result
     Ok(())
 }
 
-pub(super) fn validate_activity_events(
-    events: &[ResourceActivityEvent],
-) -> Result<(), LibraryError> {
+pub(super) fn validate_activity_events(events: &[ActivityObservation]) -> Result<(), LibraryError> {
     let mut event_keys = HashSet::with_capacity(events.len());
     for event in events {
         validate_activity_string(&event.event_key, "event key")?;
@@ -56,14 +56,8 @@ pub(super) fn validate_activity_events(
                 event.event_key
             )));
         }
-        validate_resource_id_shape(&event.resource_id)?;
-        validate_activity_string(&event.harness, "harness")?;
-        validate_activity_string(&event.source_id, "usage source")?;
-        validate_optional_activity_string(event.scope.as_deref(), "scope")?;
-        validate_activity_string(&event.confidence, "confidence")?;
         validate_activity_string(&event.detection_method, "detection method")?;
         validate_optional_activity_string(event.bundle_digest.as_deref(), "bundle digest")?;
-        validate_optional_activity_string(event.tokenizer_profile.as_deref(), "tokenizer profile")?;
         if let Some(value) = event.instruction_tokens {
             i64::try_from(value).map_err(|_| {
                 LibraryError::Invalid("activity instruction token count is too large".into())
@@ -75,56 +69,33 @@ pub(super) fn validate_activity_events(
 
 pub(super) const MAX_USAGE_SESSIONS_PER_BATCH: usize = MAX_ACTIVITY_FILE_SCANS;
 
-const USAGE_SESSION_KEY_BYTES: usize = 64;
-
 const MAX_USAGE_SESSION_OFFERS_PER_BATCH: usize =
     MAX_USAGE_SESSIONS_PER_BATCH * engine::insights::activity::MAX_OFFERED_PER_SESSION;
 
-fn is_usage_session_key(key: &str) -> bool {
-    key.len() == USAGE_SESSION_KEY_BYTES
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-pub(super) fn validate_usage_session_offers(
-    offers: &[UsageSessionOfferRecord],
-) -> Result<(), LibraryError> {
+pub(super) fn validate_usage_session_offers(offers: &[SessionOffer]) -> Result<(), LibraryError> {
     if offers.len() > MAX_USAGE_SESSION_OFFERS_PER_BATCH {
         return Err(LibraryError::Invalid(
             "activity offer batch is too large".into(),
         ));
     }
     for offer in offers {
-        if !is_usage_session_key(&offer.session_key) {
-            return Err(LibraryError::Invalid(
-                "activity offer session key is not a hex digest".into(),
-            ));
-        }
-        validate_activity_string(&offer.resource_id, "offered Resource")?;
+        offer
+            .validate()
+            .map_err(|error| LibraryError::Invalid(error.to_string()))?;
     }
     Ok(())
 }
 
-pub(super) fn validate_usage_sessions(sessions: &[UsageSessionRecord]) -> Result<(), LibraryError> {
+pub(super) fn validate_usage_sessions(sessions: &[SessionObservation]) -> Result<(), LibraryError> {
     if sessions.len() > MAX_USAGE_SESSIONS_PER_BATCH {
         return Err(LibraryError::Invalid(
             "activity session batch is too large".into(),
         ));
     }
     for session in sessions {
-        if !is_usage_session_key(&session.session_key) {
-            return Err(LibraryError::Invalid(
-                "activity session key is not a hex digest".into(),
-            ));
-        }
-        validate_activity_string(&session.harness, "harness")?;
-        validate_activity_string(&session.source_id, "usage source")?;
-        if session.started_at_ms < 0 {
-            return Err(LibraryError::Invalid(
-                "activity session start must not be negative".into(),
-            ));
-        }
+        session
+            .validate()
+            .map_err(|error| LibraryError::Invalid(error.to_string()))?;
     }
     Ok(())
 }
@@ -242,21 +213,8 @@ pub(super) fn validate_token_footprints(
     Ok(())
 }
 
-pub(super) fn validate_activity_cursor(
-    cursor: &ActivityObserverCursor,
-) -> Result<(), LibraryError> {
-    validate_activity_string(&cursor.harness, "harness")?;
-    validate_activity_string(&cursor.source_id, "usage source")?;
-    validate_activity_string(&cursor.status, "cursor status")?;
-    if !matches!(
-        cursor.status.as_str(),
-        "complete" | "partial" | "unavailable" | "unsupported"
-    ) {
-        return Err(LibraryError::Invalid(
-            "activity cursor status is invalid".into(),
-        ));
-    }
-    if cursor.cursor_json.len() > MAX_ACTIVITY_CURSOR_BYTES {
+pub(super) fn validate_activity_cursor(cursor: &UsageCheckpoint) -> Result<(), LibraryError> {
+    if cursor.cursor.len() > MAX_ACTIVITY_CURSOR_BYTES {
         return Err(LibraryError::Invalid(format!(
             "activity observer cursor exceeds the {MAX_ACTIVITY_CURSOR_BYTES}-byte limit"
         )));
@@ -265,8 +223,8 @@ pub(super) fn validate_activity_cursor(
 }
 
 pub(super) fn validate_activity_file_scans(
-    file_scans: &[ActivityObserverFileScan],
-    cursor: Option<&ActivityObserverCursor>,
+    file_scans: &[UsageFileScanState],
+    cursor: Option<&UsageCheckpoint>,
 ) -> Result<(), LibraryError> {
     if file_scans.len() > MAX_ACTIVITY_FILE_SCANS {
         return Err(LibraryError::Invalid(
@@ -275,37 +233,17 @@ pub(super) fn validate_activity_file_scans(
     }
     let mut identities = HashSet::with_capacity(file_scans.len());
     for file_scan in file_scans {
-        validate_activity_string(&file_scan.harness, "harness")?;
-        validate_activity_string(&file_scan.source_id, "usage source")?;
-        if file_scan.relative_path.is_empty()
-            || file_scan.relative_path.len() > MAX_ACTIVITY_FILE_PATH_BYTES
-            || file_scan.relative_path.contains('\0')
-            || std::path::Path::new(&file_scan.relative_path).is_absolute()
-            || std::path::Path::new(&file_scan.relative_path)
-                .components()
-                .any(|component| matches!(component, std::path::Component::ParentDir))
-        {
-            return Err(LibraryError::Invalid(
-                "activity file scan path is unsafe".into(),
-            ));
-        }
         if file_scan.last_scanned_at_ms < 0 {
             return Err(LibraryError::Invalid(
                 "activity file scan timestamp must not be negative".into(),
             ));
         }
-        if cursor.is_some_and(|cursor| {
-            cursor.harness != file_scan.harness || cursor.source_id != file_scan.source_id
-        }) {
+        if cursor.is_some_and(|cursor| cursor.source != file_scan.source) {
             return Err(LibraryError::Invalid(
                 "activity file scan source does not match cursor".into(),
             ));
         }
-        if !identities.insert((
-            &file_scan.harness,
-            &file_scan.source_id,
-            &file_scan.relative_path,
-        )) {
+        if !identities.insert((&file_scan.source, &file_scan.relative_path)) {
             return Err(LibraryError::Invalid(
                 "activity file scan batch repeats a path".into(),
             ));

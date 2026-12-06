@@ -1,6 +1,15 @@
 //! Activity ledger, history baselines, and token footprints.
 
 use super::*;
+use engine::{
+    insights::activity::{
+        ActivityConfidence, ActivityObservation, SessionObservation, SessionOffer,
+    },
+    usage::{
+        UsageChangedPath, UsageCheckpoint, UsageCoverageReason, UsageFileScanState,
+        UsageSourceCoverage, UsageSourceId, UsageSourceKey,
+    },
+};
 
 #[test]
 fn activity_checkpoints_are_per_source_and_confirmed_evidence_upgrades_inferred()
@@ -9,30 +18,40 @@ fn activity_checkpoints_are_per_source_and_confirmed_evidence_upgrades_inferred(
     let resource =
         create_test_resource(root.path(), skill_input("Usage upgrade", "# Usage upgrade"))?;
     let mut inferred = activity_event(&resource.id, "semantic-event", 1_000, None);
-    inferred.confidence = "inferred".into();
+    inferred.confidence = ActivityConfidence::Inferred;
     inferred.detection_method = "path".into();
-    let first_cursor = ActivityObserverCursor {
-        harness: "codex".into(),
-        source_id: "sessions-jsonl-v1".into(),
+    let first_cursor = UsageCheckpoint {
+        source: UsageSourceKey::new(
+            HarnessId::Codex,
+            UsageSourceId::try_new("sessions-jsonl-v1")?,
+        ),
         observer_version: 1,
-        cursor_json: "{}".into(),
+        cursor: "{}".into(),
         observing_since_ms: 0,
         last_scan_at_ms: Some(1_000),
-        status: "complete".into(),
+        coverage: UsageSourceCoverage::Complete {
+            available_since_ms: Some(0),
+            covered_through_ms: 1_000,
+        },
     };
-    let second_cursor = ActivityObserverCursor {
-        harness: "codex".into(),
-        source_id: "audit-log-v1".into(),
+    let second_cursor = UsageCheckpoint {
+        source: UsageSourceKey::new(HarnessId::Codex, UsageSourceId::try_new("audit-log-v1")?),
         observer_version: 1,
-        cursor_json: "{}".into(),
+        cursor: "{}".into(),
         observing_since_ms: 0,
         last_scan_at_ms: Some(2_000),
-        status: "partial".into(),
+        coverage: UsageSourceCoverage::Partial {
+            available_since_ms: Some(0),
+            covered_through_ms: Some(2_000),
+            reason: UsageCoverageReason::Bounded,
+        },
     };
-    let file_scan = ActivityObserverFileScan {
-        harness: "codex".into(),
-        source_id: "sessions-jsonl-v1".into(),
-        relative_path: "2026/08/22/rollout.jsonl".into(),
+    let file_scan = UsageFileScanState {
+        source: UsageSourceKey::new(
+            HarnessId::Codex,
+            UsageSourceId::try_new("sessions-jsonl-v1")?,
+        ),
+        relative_path: UsageChangedPath::try_new("2026/08/22/rollout.jsonl")?,
         offset: 99,
         device: 7,
         inode: 11,
@@ -50,7 +69,7 @@ fn activity_checkpoints_are_per_source_and_confirmed_evidence_upgrades_inferred(
         1
     );
     let mut confirmed = inferred;
-    confirmed.confidence = "confirmed".into();
+    confirmed.confidence = ActivityConfidence::Confirmed;
     confirmed.detection_method = "native-injection".into();
     assert_eq!(store.record_activity_events(&[confirmed], None)?, 1);
     assert_eq!(store.record_activity_events(&[], Some(&second_cursor))?, 0);
@@ -62,14 +81,14 @@ fn activity_checkpoints_are_per_source_and_confirmed_evidence_upgrades_inferred(
         3_000,
     )?;
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].confidence, "confirmed");
+    assert_eq!(events[0].confidence, ActivityConfidence::Confirmed);
     assert_eq!(events[0].detection_method, "native-injection");
     assert_eq!(
-        observer_cursor(&store, "codex", "sessions-jsonl-v1")?,
+        observer_cursor(&store, HarnessId::Codex, "sessions-jsonl-v1")?,
         Some(first_cursor)
     );
     assert_eq!(
-        observer_cursor(&store, "codex", "audit-log-v1")?,
+        observer_cursor(&store, HarnessId::Codex, "audit-log-v1")?,
         Some(second_cursor)
     );
     assert_eq!(store.activity_observer_file_scans()?, vec![file_scan]);
@@ -83,17 +102,23 @@ fn a_newer_observer_version_replaces_the_sources_events() -> Result<(), Box<dyn 
 {
     let root = tempdir()?;
     let resource = create_test_resource(root.path(), skill_input("Rekeyed", "# Rekeyed"))?;
-    let cursor = |observer_version| ActivityObserverCursor {
-        harness: "codex".into(),
-        source_id: "sessions-jsonl-v1".into(),
+    let cursor = |observer_version| UsageCheckpoint {
+        source: UsageSourceKey::new(
+            HarnessId::Codex,
+            UsageSourceId::try_new("sessions-jsonl-v1")
+                .unwrap_or_else(|error| panic!("test source id: {error}")),
+        ),
         observer_version,
-        cursor_json: "{}".into(),
+        cursor: "{}".into(),
         observing_since_ms: 0,
         last_scan_at_ms: Some(1_000),
-        status: "complete".into(),
+        coverage: UsageSourceCoverage::Complete {
+            available_since_ms: Some(0),
+            covered_through_ms: 1_000,
+        },
     };
     let mut other_source = activity_event(&resource.id, "other-source", 1_000, None);
-    other_source.source_id = "audit-log-v1".into();
+    other_source.source_id = UsageSourceId::try_new("audit-log-v1")?;
     let mut store = LibraryStore::open(root.path())?;
     store.record_activity_events(&[other_source], None)?;
     store.record_activity_events(
@@ -146,14 +171,19 @@ fn clearing_activity_history_is_atomic_idempotent_and_retains_current_footprints
         listing_tokens: None,
         listing_chars: None,
     }])?;
-    let cursor = ActivityObserverCursor {
-        harness: "codex".into(),
-        source_id: "sessions-jsonl-v1".into(),
+    let cursor = UsageCheckpoint {
+        source: UsageSourceKey::new(
+            HarnessId::Codex,
+            UsageSourceId::try_new("sessions-jsonl-v1")?,
+        ),
         observer_version: 1,
-        cursor_json: "{}".into(),
+        cursor: "{}".into(),
         observing_since_ms: now - 1_000,
         last_scan_at_ms: Some(now),
-        status: "complete".into(),
+        coverage: UsageSourceCoverage::Complete {
+            available_since_ms: Some(now - 1_000),
+            covered_through_ms: now,
+        },
     };
     assert_eq!(
         store.record_activity_events(
@@ -172,7 +202,7 @@ fn clearing_activity_history_is_atomic_idempotent_and_retains_current_footprints
     assert_eq!(removed, 1);
     assert_eq!(effective_at_ms, now);
     assert_eq!(store.activity_history_start_ms()?, Some(now));
-    assert!(observer_cursor(&store, "codex", "sessions-jsonl-v1")?.is_none());
+    assert!(observer_cursor(&store, HarnessId::Codex, "sessions-jsonl-v1")?.is_none());
     assert!(
         store
             .resource_activity_summary_at(
@@ -288,20 +318,25 @@ fn activity_batches_are_idempotent_and_windowed_before_pagination()
             Some(2_000),
         ),
     ];
-    let cursor = ActivityObserverCursor {
-        harness: "codex".into(),
-        source_id: "sessions-jsonl-v1".into(),
+    let cursor = UsageCheckpoint {
+        source: UsageSourceKey::new(
+            HarnessId::Codex,
+            UsageSourceId::try_new("sessions-jsonl-v1")?,
+        ),
         observer_version: 1,
-        cursor_json: "{\"offset\":3}".into(),
+        cursor: "{\"offset\":3}".into(),
         observing_since_ms: now - 10 * 24 * 60 * 60 * 1_000,
         last_scan_at_ms: Some(now),
-        status: "complete".into(),
+        coverage: UsageSourceCoverage::Complete {
+            available_since_ms: Some(now - 10 * 24 * 60 * 60 * 1_000),
+            covered_through_ms: now,
+        },
     };
     let mut store = LibraryStore::open(root.path())?;
     assert_eq!(store.record_activity_events(&events, Some(&cursor))?, 3);
     assert_eq!(store.record_activity_events(&events, Some(&cursor))?, 0);
     assert_eq!(
-        observer_cursor(&store, "codex", "sessions-jsonl-v1")?,
+        observer_cursor(&store, HarnessId::Codex, "sessions-jsonl-v1")?,
         Some(cursor)
     );
 
@@ -594,19 +629,26 @@ fn out_of_range_file_scan_positions_are_rejected_instead_of_saturated()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let mut store = LibraryStore::open(root.path())?;
-    let cursor = ActivityObserverCursor {
-        harness: "codex".into(),
-        source_id: "sessions-jsonl-v1".into(),
+    let cursor = UsageCheckpoint {
+        source: UsageSourceKey::new(
+            HarnessId::Codex,
+            UsageSourceId::try_new("sessions-jsonl-v1")?,
+        ),
         observer_version: 1,
-        cursor_json: "{}".into(),
+        cursor: "{}".into(),
         observing_since_ms: 0,
         last_scan_at_ms: Some(1_000),
-        status: "complete".into(),
+        coverage: UsageSourceCoverage::Complete {
+            available_since_ms: Some(0),
+            covered_through_ms: 1_000,
+        },
     };
-    let in_range = ActivityObserverFileScan {
-        harness: "codex".into(),
-        source_id: "sessions-jsonl-v1".into(),
-        relative_path: "2026/08/22/rollout.jsonl".into(),
+    let in_range = UsageFileScanState {
+        source: UsageSourceKey::new(
+            HarnessId::Codex,
+            UsageSourceId::try_new("sessions-jsonl-v1")?,
+        ),
+        relative_path: UsageChangedPath::try_new("2026/08/22/rollout.jsonl")?,
         offset: 99,
         device: 7,
         inode: 11,
@@ -615,21 +657,21 @@ fn out_of_range_file_scan_positions_are_rejected_instead_of_saturated()
     for (field, file_scan) in [
         (
             "offset",
-            ActivityObserverFileScan {
+            UsageFileScanState {
                 offset: u64::MAX,
                 ..in_range.clone()
             },
         ),
         (
             "device",
-            ActivityObserverFileScan {
+            UsageFileScanState {
                 device: u64::MAX,
                 ..in_range.clone()
             },
         ),
         (
             "inode",
-            ActivityObserverFileScan {
+            UsageFileScanState {
                 inode: u64::MAX,
                 ..in_range
             },
@@ -745,9 +787,10 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
         // A footprint of another revision is not current.
         footprint(&sourced, "sha256-older-revision"),
     ])?;
-    let claude_event = |resource: &Resource, key: &str, at: i64| ResourceActivityEvent {
-        harness: "claude-code".into(),
-        source_id: "projects-jsonl-v1".into(),
+    let claude_source = UsageSourceId::try_new("projects-jsonl-v1")?;
+    let claude_event = |resource: &Resource, key: &str, at: i64| ActivityObservation {
+        harness: HarnessId::ClaudeCode,
+        source_id: claude_source.clone(),
         ..activity_event(resource.id.as_str(), key, at, None)
     };
     store.record_activity_batch(
@@ -760,16 +803,16 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
             claude_event(&sourced, "sourced-future", now + DAY_MS),
         ],
         &[
-            UsageSessionRecord {
+            SessionObservation {
                 session_key: "a".repeat(64),
-                harness: "claude-code".into(),
-                source_id: "projects-jsonl-v1".into(),
+                harness: HarnessId::ClaudeCode,
+                source_id: claude_source.clone(),
                 started_at_ms: now - DAY_MS,
             },
-            UsageSessionRecord {
+            SessionObservation {
                 session_key: "b".repeat(64),
-                harness: "claude-code".into(),
-                source_id: "projects-jsonl-v1".into(),
+                harness: HarnessId::ClaudeCode,
+                source_id: claude_source,
                 started_at_ms: now - 50 * DAY_MS,
             },
         ],
@@ -923,15 +966,16 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
     std::fs::write(&native_skill, "# Offered again")?;
     assert_eq!(since(&store)?, Some(born), "a rewritten file is not new");
 
-    let session = |key: char, started_at_ms: i64| UsageSessionRecord {
+    let claude_source = UsageSourceId::try_new("projects-jsonl-v1")?;
+    let session = |key: char, started_at_ms: i64| SessionObservation {
         session_key: key.to_string().repeat(64),
-        harness: "claude-code".into(),
-        source_id: "projects-jsonl-v1".into(),
+        harness: HarnessId::ClaudeCode,
+        source_id: claude_source.clone(),
         started_at_ms,
     };
-    let offer = |key: char| UsageSessionOfferRecord {
+    let offer = |key: char| SessionOffer {
         session_key: key.to_string().repeat(64),
-        resource_id: skill.id.to_string(),
+        resource_id: skill.id.clone(),
     };
     let sessions = [
         session('a', born - 10 * DAY_MS),
@@ -984,11 +1028,12 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
     Ok(())
 }
 
-fn usage_session(key: &str, harness: &str, started_at_ms: i64) -> UsageSessionRecord {
-    UsageSessionRecord {
+fn usage_session(key: &str, harness: HarnessId, started_at_ms: i64) -> SessionObservation {
+    SessionObservation {
         session_key: format!("{key:0>64}"),
-        harness: harness.into(),
-        source_id: "sessions-jsonl-v1".into(),
+        harness,
+        source_id: UsageSourceId::try_new("sessions-jsonl-v1")
+            .unwrap_or_else(|error| panic!("test source id: {error}")),
         started_at_ms,
     }
 }
@@ -1003,16 +1048,20 @@ fn most_used_harness_counts_sessions_since_the_cutoff() -> Result<(), Box<dyn st
         "no sessions: none used most"
     );
     let sessions = [
-        usage_session("a1", "claude-code", 100),
-        usage_session("a2", "claude-code", 300),
-        usage_session("c1", "codex", 200),
-        usage_session("c2", "codex", 250),
-        // A harness value this build cannot parse is skipped, though it has the most sessions.
-        usage_session("e1", "Not a harness", 40),
-        usage_session("e2", "Not a harness", 41),
-        usage_session("e3", "Not a harness", 42),
+        usage_session("a1", HarnessId::ClaudeCode, 100),
+        usage_session("a2", HarnessId::ClaudeCode, 300),
+        usage_session("c1", HarnessId::Codex, 200),
+        usage_session("c2", HarnessId::Codex, 250),
     ];
     store.record_activity_batch(&[], &sessions, &[], None, &[])?;
+    // A harness value this build cannot parse is skipped, though it has the most sessions.
+    for (key, started_at_ms) in [("e1", 40_i64), ("e2", 41), ("e3", 42)] {
+        store.connection.execute(
+            "INSERT INTO usage_sessions (session_key, harness, source_id, started_at_ms)
+             VALUES (?1, 'Not a harness', 'sessions-jsonl-v1', ?2)",
+            params![format!("{key:0>64}"), started_at_ms],
+        )?;
+    }
 
     assert_eq!(
         store.most_used_harness(0)?,

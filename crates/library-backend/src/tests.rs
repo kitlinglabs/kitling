@@ -41,7 +41,6 @@ use harnesses::{
 };
 use serde_json::json;
 use std::fs;
-use storage::library_store::ActivityObserverCursor;
 use storage::{
     authoring::ResourceAuthoring,
     library_store::{AwaitedDelivery, LibraryStore, OperationLedgerState},

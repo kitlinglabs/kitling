@@ -231,13 +231,15 @@ fn validation_error<T>(
 
 fn observer_cursor(
     store: &LibraryStore,
-    harness: &str,
+    harness: HarnessId,
     source_id: &str,
-) -> Result<Option<ActivityObserverCursor>, LibraryError> {
+) -> Result<Option<engine::usage::UsageCheckpoint>, LibraryError> {
     Ok(store
         .activity_observer_cursors()?
         .into_iter()
-        .find(|cursor| cursor.harness == harness && cursor.source_id == source_id))
+        .find(|cursor| {
+            cursor.source.harness == harness && cursor.source.source_id.as_str() == source_id
+        }))
 }
 
 fn activity_event(
@@ -245,19 +247,19 @@ fn activity_event(
     event_key: &str,
     observed_at_ms: i64,
     instruction_tokens: Option<u64>,
-) -> ResourceActivityEvent {
-    ResourceActivityEvent {
+) -> engine::insights::activity::ActivityObservation {
+    engine::insights::activity::ActivityObservation {
         event_key: event_key.into(),
-        resource_id: resource_id.into(),
-        harness: "codex".into(),
-        source_id: "sessions-jsonl-v1".into(),
+        resource_id: ResourceId::try_new(resource_id)
+            .unwrap_or_else(|error| panic!("test resource id {resource_id}: {error}")),
+        harness: HarnessId::Codex,
+        source_id: engine::usage::UsageSourceId::try_new("sessions-jsonl-v1")
+            .unwrap_or_else(|error| panic!("test source id: {error}")),
         scope: None,
         observed_at_ms,
         bundle_digest: None,
-        confidence: "confirmed".into(),
+        confidence: engine::insights::activity::ActivityConfidence::Confirmed,
         detection_method: "test".into(),
         instruction_tokens,
-        tokenizer_profile: instruction_tokens.map(|_| "test-bpe".into()),
-        adapter_contract_version: instruction_tokens.map(|_| 1),
     }
 }

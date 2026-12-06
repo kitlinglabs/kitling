@@ -6,13 +6,21 @@
 
 use super::SqliteResultExt as _;
 use super::{
-    ActivityObserverCursor, ActivityObserverFileScan, ActivityWindow, LibraryError, LibraryStore,
-    MAX_ACTIVITY_DAY_BUCKETS, MAX_ACTIVITY_EVENTS, ResourceActivityDay, ResourceActivityEvent,
-    ResourceTokenFootprint, UsageSessionOfferRecord, UsageSessionRecord,
+    ActivityWindow, LibraryError, LibraryStore, MAX_ACTIVITY_DAY_BUCKETS, MAX_ACTIVITY_EVENTS,
+    ResourceActivityDay, ResourceTokenFootprint,
 };
 use chrono::Utc;
-use domain::harness::HarnessId;
-use engine::insights::activity::{ActivityCoverage, HarnessSessionCount, ResourceInsightSummary};
+use domain::{harness::HarnessId, identifiers::ResourceId, resource::Scope};
+use engine::{
+    insights::activity::{
+        ActivityConfidence, ActivityCoverage, ActivityObservation, HarnessSessionCount,
+        ResourceInsightSummary, SessionObservation, SessionOffer,
+    },
+    usage::{
+        UsageChangedPath, UsageCheckpoint, UsageCoverageReason, UsageFileScanState,
+        UsageSourceCoverage, UsageSourceId, UsageSourceKey,
+    },
+};
 use rusqlite::{OptionalExtension as _, params};
 
 impl LibraryStore {
@@ -23,8 +31,8 @@ impl LibraryStore {
     /// keys are ignored and the cursor is advanced atomically with the inserts.
     pub fn record_activity_events(
         &mut self,
-        events: &[ResourceActivityEvent],
-        cursor: Option<&ActivityObserverCursor>,
+        events: &[ActivityObservation],
+        cursor: Option<&UsageCheckpoint>,
     ) -> Result<usize, LibraryError> {
         self.record_activity_batch(events, &[], &[], cursor, &[])
     }
@@ -42,11 +50,11 @@ impl LibraryStore {
     #[allow(clippy::too_many_lines)]
     pub fn record_activity_batch(
         &mut self,
-        events: &[ResourceActivityEvent],
-        sessions: &[UsageSessionRecord],
-        offers: &[UsageSessionOfferRecord],
-        cursor: Option<&ActivityObserverCursor>,
-        file_scans: &[ActivityObserverFileScan],
+        events: &[ActivityObservation],
+        sessions: &[SessionObservation],
+        offers: &[SessionOffer],
+        cursor: Option<&UsageCheckpoint>,
+        file_scans: &[UsageFileScanState],
     ) -> Result<usize, LibraryError> {
         self.ensure_library_ready()?;
         super::activity::validate_activity_events(events)?;
@@ -78,8 +86,8 @@ impl LibraryStore {
                            WHERE harness = ?1 AND source_id = ?2 AND observer_version < ?3
                        )",
                     params![
-                        cursor.harness,
-                        cursor.source_id,
+                        cursor.source.harness.wire_value(),
+                        cursor.source.source_id.as_str(),
                         i64::from(cursor.observer_version),
                     ],
                 )
@@ -118,17 +126,17 @@ impl LibraryStore {
                 insert_event
                     .execute(params![
                         event.event_key,
-                        event.resource_id,
-                        event.harness,
-                        event.source_id,
-                        event.scope,
+                        event.resource_id.as_str(),
+                        event.harness.wire_value(),
+                        event.source_id.as_str(),
+                        event.scope.map(Scope::wire_value),
                         event.observed_at_ms,
                         event.bundle_digest,
-                        event.confidence,
+                        confidence_wire(event.confidence),
                         event.detection_method,
                         instruction_tokens,
                         tokenizer_profile,
-                        event.adapter_contract_version.map(i64::from),
+                        None::<i64>,
                     ])
                     .context("record activity event")?,
             );
@@ -148,8 +156,8 @@ impl LibraryStore {
                     .and_then(|mut statement| {
                         statement.execute(params![
                             session.session_key,
-                            session.harness,
-                            session.source_id,
+                            session.harness.wire_value(),
+                            session.source_id.as_str(),
                             session.started_at_ms,
                         ])
                     })
@@ -166,7 +174,7 @@ impl LibraryStore {
                      ON CONFLICT (session_key, resource_id) DO NOTHING",
                 )
                 .and_then(|mut statement| {
-                    statement.execute(params![offer.session_key, offer.resource_id])
+                    statement.execute(params![offer.session_key, offer.resource_id.as_str()])
                 })
                 .context("record usage session offer")?;
         }
@@ -184,13 +192,13 @@ impl LibraryStore {
                          last_scan_at_ms = excluded.last_scan_at_ms,
                          status = excluded.status",
                     params![
-                        cursor.harness,
-                        cursor.source_id,
+                        cursor.source.harness.wire_value(),
+                        cursor.source.source_id.as_str(),
                         i64::from(cursor.observer_version),
-                        cursor.cursor_json,
+                        cursor.cursor,
                         cursor.observing_since_ms,
                         cursor.last_scan_at_ms,
-                        cursor.status,
+                        cursor.coverage.status(),
                     ],
                 )
                 .context("record activity observer cursor")?;
@@ -207,11 +215,12 @@ impl LibraryStore {
                 )
                 .context("record activity observer file scan")?;
             for file_scan in file_scans {
+                let relative_path = file_scan.relative_path.as_path().to_string_lossy();
                 record_scan
                     .execute(params![
-                        file_scan.harness,
-                        file_scan.source_id,
-                        file_scan.relative_path,
+                        file_scan.source.harness.wire_value(),
+                        file_scan.source.source_id.as_str(),
+                        relative_path.as_ref(),
                         super::sqlite_integer(file_scan.offset, "activity file scan offset")?,
                         super::sqlite_integer(file_scan.device, "activity file scan device")?,
                         super::sqlite_integer(file_scan.inode, "activity file scan inode")?,
@@ -232,8 +241,8 @@ impl LibraryStore {
                            LIMIT ?3
                        )",
                     params![
-                        cursor.harness,
-                        cursor.source_id,
+                        cursor.source.harness.wire_value(),
+                        cursor.source.source_id.as_str(),
                         i64::try_from(super::MAX_ACTIVITY_FILE_SCANS).unwrap_or(i64::MAX),
                     ],
                 )
@@ -540,7 +549,7 @@ impl LibraryStore {
         )
     }
 
-    pub fn activity_observer_cursors(&self) -> Result<Vec<ActivityObserverCursor>, LibraryError> {
+    pub fn activity_observer_cursors(&self) -> Result<Vec<UsageCheckpoint>, LibraryError> {
         super::query_vec(
             &self.connection,
             "SELECT harness, source_id, observer_version, cursor_json, observing_since_ms,
@@ -548,13 +557,14 @@ impl LibraryStore {
              FROM activity_observer_cursors ORDER BY harness, source_id",
             [],
             "query activity observer cursors",
-            observer_cursor_from_row,
-        )
+            observer_cursor_row,
+        )?
+        .into_iter()
+        .map(decode_observer_cursor)
+        .collect()
     }
 
-    pub fn activity_observer_file_scans(
-        &self,
-    ) -> Result<Vec<ActivityObserverFileScan>, LibraryError> {
+    pub fn activity_observer_file_scans(&self) -> Result<Vec<UsageFileScanState>, LibraryError> {
         super::query_vec(
             &self.connection,
             "SELECT harness, source_id, relative_path, offset, device, inode, last_scanned_at_ms
@@ -563,17 +573,36 @@ impl LibraryStore {
             [],
             "query activity observer file scans",
             |row| {
-                Ok(ActivityObserverFileScan {
-                    harness: row.get(0)?,
-                    source_id: row.get(1)?,
-                    relative_path: row.get(2)?,
-                    offset: super::u64_from_i64_sql(row.get(3)?, 3)?,
-                    device: super::u64_from_i64_sql(row.get(4)?, 4)?,
-                    inode: super::u64_from_i64_sql(row.get(5)?, 5)?,
-                    last_scanned_at_ms: row.get(6)?,
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    super::u64_from_i64_sql(row.get(3)?, 3)?,
+                    super::u64_from_i64_sql(row.get(4)?, 4)?,
+                    super::u64_from_i64_sql(row.get(5)?, 5)?,
+                    row.get::<_, i64>(6)?,
+                ))
+            },
+        )?
+        .into_iter()
+        .map(
+            |(harness, source_id, relative_path, offset, device, inode, last_scanned_at_ms)| {
+                Ok(UsageFileScanState {
+                    source: UsageSourceKey::new(
+                        super::stored_harness(&harness)?,
+                        UsageSourceId::try_new(source_id)
+                            .map_err(|error| LibraryError::Validation(Box::new(error)))?,
+                    ),
+                    relative_path: UsageChangedPath::try_new(relative_path)
+                        .map_err(|error| LibraryError::Validation(Box::new(error)))?,
+                    offset,
+                    device,
+                    inode,
+                    last_scanned_at_ms,
                 })
             },
         )
+        .collect()
     }
 
     fn decode_activity_summary_row(
@@ -693,16 +722,14 @@ impl LibraryStore {
         Ok(Some(summary))
     }
 
-    /// Reads bounded metadata-only activity events for one Resource. The caller can map these
-    /// storage records into the engine's typed confidence/harness model without exposing prompt
-    /// or transcript contents to the storage layer.
+    /// Reads bounded metadata-only activity events for one Resource.
     pub fn resource_activity_events(
         &self,
         resource_id: &str,
         activity_window: ActivityWindow,
         harness: Option<&str>,
         limit: usize,
-    ) -> Result<Vec<ResourceActivityEvent>, LibraryError> {
+    ) -> Result<Vec<ActivityObservation>, LibraryError> {
         self.resource_activity_events_at(
             resource_id,
             activity_window,
@@ -719,7 +746,7 @@ impl LibraryStore {
         harness: Option<&str>,
         limit: usize,
         now_ms: i64,
-    ) -> Result<Vec<ResourceActivityEvent>, LibraryError> {
+    ) -> Result<Vec<ActivityObservation>, LibraryError> {
         crate::validate_resource_id_shape(resource_id)?;
         self.ensure_library_ready()?;
         validate_harness(harness)?;
@@ -728,8 +755,7 @@ impl LibraryStore {
         super::query_vec(
             &self.connection,
             "SELECT event_key, resource_id, harness, source_id, scope, observed_at_ms, bundle_digest,
-                    confidence, detection_method, instruction_tokens, tokenizer_profile,
-                    adapter_contract_version
+                    confidence, detection_method, instruction_tokens
              FROM resource_activity_events
              WHERE resource_id = ?1
                AND (?2 IS NULL OR observed_at_ms >= ?2)
@@ -745,8 +771,11 @@ impl LibraryStore {
                 i64::try_from(limit).unwrap_or(i64::MAX)
             ],
             "query resource activity events",
-            activity_event_from_row,
-        )
+            activity_event_row,
+        )?
+        .into_iter()
+        .map(decode_activity_event)
+        .collect()
     }
 
     pub fn resource_activity_days_at(
@@ -812,11 +841,18 @@ const EVENT_FOOTPRINT_QUERY: &str = "
              footprint.tokenizer_profile
     LIMIT 1";
 
+const fn confidence_wire(confidence: ActivityConfidence) -> &'static str {
+    match confidence {
+        ActivityConfidence::Confirmed => "confirmed",
+        ActivityConfidence::Inferred => "inferred",
+    }
+}
+
 /// Returns the per-load tokens to store for `event`: the adapter's own estimate when it gave one,
 /// else the current rendered footprint, else unknown (`NULL`, never zero).
 fn load_tokens_for_event(
     transaction: &rusqlite::Transaction<'_>,
-    event: &ResourceActivityEvent,
+    event: &ActivityObservation,
 ) -> Result<(Option<i64>, Option<String>), LibraryError> {
     if let Some(value) = event.instruction_tokens {
         return Ok((
@@ -824,7 +860,7 @@ fn load_tokens_for_event(
                 value,
                 "activity event instruction tokens",
             )?),
-            event.tokenizer_profile.clone(),
+            None,
         ));
     }
     let footprint = transaction
@@ -832,19 +868,18 @@ fn load_tokens_for_event(
         .context("prepare activity event footprint")?
         .query_row(
             params![
-                event.resource_id,
-                event.harness,
+                event.resource_id.as_str(),
+                event.harness.wire_value(),
                 event.bundle_digest,
-                event.scope
+                event.scope.map(Scope::wire_value)
             ],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()
         .context("read activity event footprint")?;
-    Ok(footprint.map_or_else(
-        || (None, event.tokenizer_profile.clone()),
-        |(tokens, profile)| (Some(tokens), Some(profile)),
-    ))
+    Ok(footprint.map_or((None, None), |(tokens, profile)| {
+        (Some(tokens), Some(profile))
+    }))
 }
 
 fn history_start_ms_from_connection(
@@ -863,51 +898,129 @@ fn validate_harness(harness: Option<&str>) -> Result<(), LibraryError> {
     Ok(())
 }
 
-fn observer_cursor_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActivityObserverCursor> {
-    Ok(ActivityObserverCursor {
-        harness: row.get(0)?,
-        source_id: row.get(1)?,
-        observer_version: u32::try_from(row.get::<_, i64>(2)?).map_err(|_| {
+type ObserverCursorRow = (String, String, u32, String, i64, Option<i64>, String);
+
+fn observer_cursor_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ObserverCursorRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        u32::try_from(row.get::<_, i64>(2)?).map_err(|_| {
             rusqlite::Error::FromSqlConversionFailure(
                 2,
                 rusqlite::types::Type::Integer,
                 "observer version is outside u32 range".into(),
             )
         })?,
-        cursor_json: row.get(3)?,
-        observing_since_ms: row.get(4)?,
-        last_scan_at_ms: row.get(5)?,
-        status: row.get(6)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+    ))
+}
+
+fn decode_observer_cursor(
+    (harness, source_id, observer_version, cursor, observing_since_ms, last_scan_at_ms, status): ObserverCursorRow,
+) -> Result<UsageCheckpoint, LibraryError> {
+    let harness = super::stored_harness(&harness)?;
+    let source_id = UsageSourceId::try_new(source_id)
+        .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+    let coverage = match status.as_str() {
+        "complete" => UsageSourceCoverage::Complete {
+            available_since_ms: Some(observing_since_ms),
+            covered_through_ms: last_scan_at_ms.ok_or_else(|| {
+                LibraryError::Invalid("complete activity checkpoint has no high-water mark".into())
+            })?,
+        },
+        "partial" => UsageSourceCoverage::Partial {
+            available_since_ms: Some(observing_since_ms),
+            covered_through_ms: last_scan_at_ms,
+            reason: UsageCoverageReason::Bounded,
+        },
+        "unavailable" => UsageSourceCoverage::Unavailable {
+            reason: UsageCoverageReason::SourceUnreadable,
+        },
+        "unsupported" => UsageSourceCoverage::Unsupported,
+        status => {
+            return Err(LibraryError::Invalid(format!(
+                "unknown activity coverage status {status}"
+            )));
+        }
+    };
+    Ok(UsageCheckpoint {
+        source: UsageSourceKey::new(harness, source_id),
+        observer_version,
+        cursor,
+        observing_since_ms,
+        last_scan_at_ms,
+        coverage,
     })
 }
 
-fn activity_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ResourceActivityEvent> {
-    Ok(ResourceActivityEvent {
-        event_key: row.get(0)?,
-        resource_id: row.get(1)?,
-        harness: row.get(2)?,
-        source_id: row.get(3)?,
-        scope: row.get(4)?,
-        observed_at_ms: row.get(5)?,
-        bundle_digest: row.get(6)?,
-        confidence: row.get(7)?,
-        detection_method: row.get(8)?,
-        instruction_tokens: row
-            .get::<_, Option<i64>>(9)?
+type ActivityEventRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+    Option<String>,
+    String,
+    String,
+    Option<u64>,
+);
+
+fn activity_event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActivityEventRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+        row.get::<_, Option<i64>>(9)?
             .map(|value| super::u64_from_i64_sql(value, 9))
             .transpose()?,
-        tokenizer_profile: row.get(10)?,
-        adapter_contract_version: row
-            .get::<_, Option<i64>>(11)?
-            .map(|value| {
-                u32::try_from(value).map_err(|_| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        11,
-                        rusqlite::types::Type::Integer,
-                        "adapter contract version is outside u32 range".into(),
-                    )
-                })
-            })
-            .transpose()?,
+    ))
+}
+
+fn decode_activity_event(
+    (
+        event_key,
+        resource_id,
+        harness,
+        source_id,
+        scope,
+        observed_at_ms,
+        bundle_digest,
+        confidence,
+        detection_method,
+        instruction_tokens,
+    ): ActivityEventRow,
+) -> Result<ActivityObservation, LibraryError> {
+    let confidence = match confidence.as_str() {
+        "confirmed" => ActivityConfidence::Confirmed,
+        "inferred" => ActivityConfidence::Inferred,
+        other => {
+            return Err(LibraryError::Invalid(format!(
+                "indexed activity confidence {other} is invalid"
+            )));
+        }
+    };
+    Ok(ActivityObservation {
+        event_key,
+        resource_id: ResourceId::try_new(resource_id)
+            .map_err(|error| LibraryError::Validation(Box::new(error)))?,
+        harness: super::stored_harness(&harness)?,
+        source_id: UsageSourceId::try_new(source_id)
+            .map_err(|error| LibraryError::Validation(Box::new(error)))?,
+        scope: scope.as_deref().map(super::stored_scope).transpose()?,
+        observed_at_ms,
+        bundle_digest,
+        confidence,
+        detection_method,
+        instruction_tokens,
     })
 }
