@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
-use super::{Calls, Failure, Library, Progress, flag, number, object, pick, required, text};
+use super::{
+    Calls, Failure, Library, Progress, fields, flag, number, object, pick, required, text,
+};
 use crate::mcp::present::Format;
 use crate::mcp::tools::DEFAULT_EVAL_WAIT;
 
@@ -73,10 +75,7 @@ pub(super) fn call<L: Library>(
                 "eval_cases_draft"
             };
             calls
-                .send(
-                    op,
-                    Map::from_iter([("skill".to_owned(), Value::from(skill))]),
-                )
+                .send(op, fields([("skill", Value::from(skill))]))
                 .map(super::Reply::into_result)
         }
         _ => {
@@ -102,14 +101,14 @@ fn status<L: Library>(
         u32::try_from(seconds).unwrap_or(u32::MAX)
     });
     let request = |seconds: u32, after: Option<u64>| {
-        let mut fields = Map::from_iter([
-            ("run_id".to_owned(), Value::from(run_id)),
-            ("wait_seconds".to_owned(), Value::from(seconds)),
+        let mut params = fields([
+            ("run_id", Value::from(run_id)),
+            ("wait_seconds", Value::from(seconds)),
         ]);
         if let Some(after) = after {
-            fields.insert("after".to_owned(), Value::from(after));
+            params.insert("after".to_owned(), Value::from(after));
         }
-        fields
+        params
     };
     let Some(report) = progress else {
         return calls

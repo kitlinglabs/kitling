@@ -34,10 +34,7 @@ pub struct Failure {
 
 impl Failure {
     fn new(code: ErrorCode, message: impl Into<String>, data: Option<Value>) -> Self {
-        Self {
-            response: Box::new(Response::failure(ErrorBody::new(code, message), data)),
-            other_kind: None,
-        }
+        Self::from(Response::failure(ErrorBody::new(code, message), data))
     }
 
     fn usage(message: impl Into<String>) -> Self {
@@ -49,12 +46,18 @@ impl Failure {
     }
 }
 
-impl From<ErrorBody> for Failure {
-    fn from(error: ErrorBody) -> Self {
+impl From<Response> for Failure {
+    fn from(response: Response) -> Self {
         Self {
-            response: Box::new(Response::failure(error, None)),
+            response: Box::new(response),
             other_kind: None,
         }
+    }
+}
+
+impl From<ErrorBody> for Failure {
+    fn from(error: ErrorBody) -> Self {
+        Self::from(Response::from(error))
     }
 }
 
@@ -116,7 +119,7 @@ impl<L: Library> Calls<'_, L> {
         fields.insert("schema".to_owned(), Value::from(SCHEMA));
         let response = match RequestEnvelope::from_frame(Value::Object(fields)) {
             Ok(envelope) => self.library.request(envelope.request),
-            Err(error) => Response::failure(error, None),
+            Err(error) => Response::from(error),
         };
         if response.ok {
             Ok(Reply {
@@ -124,12 +127,27 @@ impl<L: Library> Calls<'_, L> {
                 etag: response.etag,
             })
         } else {
-            Err(Failure {
-                response: Box::new(response),
-                other_kind: None,
-            })
+            Err(Failure::from(response))
         }
     }
+
+    fn send_as_kind(
+        &mut self,
+        op: &str,
+        fields: Map<String, Value>,
+        kind: &str,
+    ) -> Result<Value, Failure> {
+        let mut result = object(self.send(op, fields)?.into_result());
+        result.insert("kind".to_owned(), Value::from(kind));
+        Ok(Value::Object(result))
+    }
+}
+
+pub(super) fn fields<const N: usize>(entries: [(&str, Value); N]) -> Map<String, Value> {
+    entries
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect()
 }
 
 impl Reply {
@@ -230,28 +248,50 @@ fn kind_argument(
         })
 }
 
+fn required_kind(
+    arguments: &Map<String, Value>,
+    allowed: &[&'static str],
+) -> Result<&'static str, Failure> {
+    kind_argument(arguments, allowed)?.ok_or_else(|| Failure::usage("missing field `kind`"))
+}
+
 fn is_resource(kind: &str) -> bool {
     RESOURCE_KINDS.contains(&kind)
 }
 
-fn read<L: Library>(calls: &mut Calls<'_, L>, kind: &str, target: &str) -> Result<Reply, Failure> {
+struct KindOps {
+    list: &'static str,
+    get: &'static str,
+    delete: &'static str,
+}
+
+fn kind_ops(kind: &str) -> KindOps {
     match kind {
-        "prompt" => calls.send(
-            "prompt_get",
-            Map::from_iter([("id".to_owned(), target.into())]),
-        ),
-        "context" => calls.send(
-            "context_get",
-            Map::from_iter([("id".to_owned(), target.into())]),
-        ),
-        resource => calls.send(
-            "resource_get",
-            Map::from_iter([
-                ("kind".to_owned(), resource.into()),
-                ("selector".to_owned(), target.into()),
-            ]),
-        ),
+        "prompt" => KindOps {
+            list: "prompt_list",
+            get: "prompt_get",
+            delete: "prompt_delete",
+        },
+        "context" => KindOps {
+            list: "context_list",
+            get: "context_get",
+            delete: "context_delete",
+        },
+        _ => KindOps {
+            list: "resource_list",
+            get: "resource_get",
+            delete: "resource_delete",
+        },
     }
+}
+
+fn read<L: Library>(calls: &mut Calls<'_, L>, kind: &str, target: &str) -> Result<Reply, Failure> {
+    let params = if is_resource(kind) {
+        fields([("kind", kind.into()), ("selector", target.into())])
+    } else {
+        fields([("id", target.into())])
+    };
+    calls.send(kind_ops(kind).get, params)
 }
 
 fn locate<L: Library>(
@@ -310,20 +350,15 @@ fn search<L: Library>(
     };
     let kinds = search_kinds(arguments)?;
     let list_request = |kind: &str, offset: usize, limit: usize| {
-        let mut fields = Map::from_iter([
-            ("query".to_owned(), Value::from(query.as_str())),
-            ("offset".to_owned(), Value::from(offset)),
-            ("limit".to_owned(), Value::from(limit)),
+        let mut params = fields([
+            ("query", Value::from(query.as_str())),
+            ("offset", Value::from(offset)),
+            ("limit", Value::from(limit)),
         ]);
-        let op = match kind {
-            "prompt" => "prompt_list",
-            "context" => "context_list",
-            resource => {
-                fields.insert("kind".to_owned(), Value::from(resource));
-                "resource_list"
-            }
-        };
-        (op, fields)
+        if is_resource(kind) {
+            params.insert("kind".to_owned(), Value::from(kind));
+        }
+        (kind_ops(kind).list, params)
     };
     let mut pages = Vec::new();
     for kind in kinds {
@@ -470,10 +505,7 @@ fn get<L: Library>(
     let mut fields = match kind {
         "context" if render => {
             let id = reply.data["id"].as_str().unwrap_or(target).to_owned();
-            let rendered = calls.send(
-                "context_render",
-                Map::from_iter([("id".to_owned(), Value::from(id))]),
-            )?;
+            let rendered = calls.send("context_render", fields([("id", Value::from(id))]))?;
             let mut fields = object(rendered.data);
             let link = present::resource_link(
                 "context",
@@ -537,7 +569,7 @@ fn context_parts<L: Library>(
     let with_text = tokens <= RENDER_TOKEN_BUDGET;
     let mut notes = Vec::new();
     for document in data["documents"].as_array().into_iter().flatten() {
-        let mut note = Map::from_iter([("path".to_owned(), document["relative_path"].clone())]);
+        let mut note = fields([("path", document["relative_path"].clone())]);
         if format == Format::Detailed {
             for key in [
                 "id",
@@ -552,10 +584,7 @@ fn context_parts<L: Library>(
         }
         if with_text {
             let id = document["id"].as_str().unwrap_or_default().to_owned();
-            let read = calls.send(
-                "context_document_get",
-                Map::from_iter([("id".to_owned(), Value::from(id))]),
-            )?;
+            let read = calls.send("context_document_get", fields([("id", Value::from(id))]))?;
             note.insert("body".to_owned(), read.data["body"].clone());
         }
         notes.push(Value::Object(note));
@@ -605,8 +634,7 @@ fn save<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
 ) -> Result<Value, Failure> {
-    let kind =
-        kind_argument(arguments, &KINDS)?.ok_or_else(|| Failure::usage("missing field `kind`"))?;
+    let kind = required_kind(arguments, &KINDS)?;
     let fields = tools::save_fields(kind);
     if let Some(unknown) = arguments
         .keys()
@@ -656,9 +684,7 @@ fn save<L: Library>(
         )));
     }
     let (op, fields) = save_request(kind, target, arguments)?;
-    let mut result = object(calls.send(op, fields)?.into_result());
-    result.insert("kind".to_owned(), Value::from(kind));
-    Ok(Value::Object(result))
+    calls.send_as_kind(op, fields, kind)
 }
 
 fn turn_off_or_on<L: Library>(
@@ -689,13 +715,14 @@ fn turn_off_or_on<L: Library>(
     } else {
         "resource_turn_on"
     };
-    let fields = Map::from_iter([
-        ("kind".to_owned(), Value::from(kind)),
-        ("selector".to_owned(), Value::from(target)),
-    ]);
-    let mut result = object(calls.send(op, fields)?.into_result());
-    result.insert("kind".to_owned(), Value::from(kind));
-    Ok(Value::Object(result))
+    calls.send_as_kind(
+        op,
+        fields([
+            ("kind", Value::from(kind)),
+            ("selector", Value::from(target)),
+        ]),
+        kind,
+    )
 }
 
 fn save_request(
@@ -814,10 +841,7 @@ fn import<L: Library>(
             "from_path adds the file as it is: leave out {field}."
         )));
     }
-    let reply = calls.send(
-        "import",
-        Map::from_iter([("path".to_owned(), Value::from(path))]),
-    )?;
+    let reply = calls.send("import", fields([("path", Value::from(path))]))?;
     let mut result = object(reply.into_result());
     let resource_id = result
         .get("resource_id")
@@ -852,60 +876,44 @@ fn publish<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
 ) -> Result<Value, Failure> {
-    let kind = kind_argument(arguments, &RESOURCE_KINDS)?
-        .ok_or_else(|| Failure::usage("missing field `kind`"))?;
-    let fields = Map::from_iter([
-        ("kind".to_owned(), Value::from(kind)),
+    let kind = required_kind(arguments, &RESOURCE_KINDS)?;
+    let params = fields([
+        ("kind", Value::from(kind)),
+        ("selector", Value::from(required(arguments, "slug_or_id")?)),
         (
-            "selector".to_owned(),
-            Value::from(required(arguments, "slug_or_id")?),
-        ),
-        (
-            "revision_id".to_owned(),
+            "revision_id",
             Value::from(required(arguments, "revision_id")?),
         ),
-        (
-            "if_match".to_owned(),
-            Value::from(required(arguments, "if_match")?),
-        ),
+        ("if_match", Value::from(required(arguments, "if_match")?)),
     ]);
-    let mut result = object(calls.send("resource_publish", fields)?.into_result());
-    result.insert("kind".to_owned(), Value::from(kind));
-    Ok(Value::Object(result))
+    calls.send_as_kind("resource_publish", params, kind)
 }
 
 fn delete<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
 ) -> Result<Value, Failure> {
-    let kind =
-        kind_argument(arguments, &KINDS)?.ok_or_else(|| Failure::usage("missing field `kind`"))?;
+    let kind = required_kind(arguments, &KINDS)?;
     let target = required(arguments, "slug_or_id")?;
     let if_match = required(arguments, "if_match")?;
     let dry_run = flag(arguments, "dry_run")?;
     let mut result = if is_resource(kind) {
-        let fields = Map::from_iter([
-            ("kind".to_owned(), Value::from(kind)),
-            ("selector".to_owned(), Value::from(target)),
-            ("if_match".to_owned(), Value::from(if_match)),
-            ("dry_run".to_owned(), Value::from(dry_run)),
+        let params = fields([
+            ("kind", Value::from(kind)),
+            ("selector", Value::from(target)),
+            ("if_match", Value::from(if_match)),
+            ("dry_run", Value::from(dry_run)),
         ]);
-        object(calls.send("resource_delete", fields)?.into_result())
+        object(calls.send(kind_ops(kind).delete, params)?.into_result())
     } else if dry_run {
         let current = read(calls, kind, target)?;
         if current.etag.as_deref() != Some(if_match) {
-            let mut response = Response::failure(
-                ErrorBody::new(
-                    ErrorCode::Conflict,
-                    format!("the {kind} changed since if_match was read"),
-                ),
-                None,
-            );
+            let mut response = Response::from(ErrorBody::new(
+                ErrorCode::Conflict,
+                format!("the {kind} changed since if_match was read"),
+            ));
             response.etag = current.etag;
-            return Err(Failure {
-                response: Box::new(response),
-                other_kind: None,
-            });
+            return Err(Failure::from(response));
         }
         let mut result = Map::new();
         for key in ["id", "slug"] {
@@ -914,16 +922,11 @@ fn delete<L: Library>(
         result.insert("artifacts".to_owned(), json!([]));
         result
     } else {
-        let op = if kind == "prompt" {
-            "prompt_delete"
-        } else {
-            "context_delete"
-        };
-        let fields = Map::from_iter([
-            ("id".to_owned(), Value::from(target)),
-            ("if_match".to_owned(), Value::from(if_match)),
+        let params = fields([
+            ("id", Value::from(target)),
+            ("if_match", Value::from(if_match)),
         ]);
-        object(calls.send(op, fields)?.into_result())
+        object(calls.send(kind_ops(kind).delete, params)?.into_result())
     };
     result.insert("kind".to_owned(), Value::from(kind));
     if dry_run {
@@ -936,15 +939,14 @@ fn install<L: Library>(
     calls: &mut Calls<'_, L>,
     arguments: &Map<String, Value>,
 ) -> Result<Value, Failure> {
-    let kind = kind_argument(arguments, &RESOURCE_KINDS)?
-        .ok_or_else(|| Failure::usage("missing field `kind`"))?;
+    let kind = required_kind(arguments, &RESOURCE_KINDS)?;
     let target = required(arguments, "slug_or_id")?;
     let dry_run = flag(arguments, "dry_run")?;
-    let mut fields = pick(arguments, &["harness", "scope", "project"]);
-    fields.insert("kind".to_owned(), Value::from(kind));
-    fields.insert("selector".to_owned(), Value::from(target));
-    fields.insert("dry_run".to_owned(), Value::Bool(true));
-    let planned = calls.send("install_apply", fields)?.data;
+    let mut params = pick(arguments, &["harness", "scope", "project"]);
+    params.insert("kind".to_owned(), Value::from(kind));
+    params.insert("selector".to_owned(), Value::from(target));
+    params.insert("dry_run".to_owned(), Value::Bool(true));
+    let planned = calls.send("install_apply", params)?.data;
     let change_count = planned["change_count"].as_u64().unwrap_or(0);
     let changes = planned["plan"]["changes"]
         .as_array()
@@ -952,18 +954,15 @@ fn install<L: Library>(
         .flatten()
         .map(|change| json!({ "path": change["path"], "change": change["kind"] }))
         .collect::<Vec<_>>();
-    let mut result = Map::from_iter([
-        ("kind".to_owned(), Value::from(kind)),
-        (
-            "already_installed".to_owned(),
-            Value::Bool(change_count == 0),
-        ),
-        ("resource_id".to_owned(), planned["resource_id"].clone()),
-        ("harness".to_owned(), planned["harness"].clone()),
-        ("target_id".to_owned(), planned["target_id"].clone()),
-        ("target".to_owned(), planned["plan"]["targetLabel"].clone()),
-        ("change_count".to_owned(), Value::from(change_count)),
-        ("changes".to_owned(), Value::Array(changes)),
+    let mut result = fields([
+        ("kind", Value::from(kind)),
+        ("already_installed", Value::Bool(change_count == 0)),
+        ("resource_id", planned["resource_id"].clone()),
+        ("harness", planned["harness"].clone()),
+        ("target_id", planned["target_id"].clone()),
+        ("target", planned["plan"]["targetLabel"].clone()),
+        ("change_count", Value::from(change_count)),
+        ("changes", Value::Array(changes)),
     ]);
     if let Some(note) = planned["compatibility_note"]
         .as_str()
@@ -979,7 +978,7 @@ fn install<L: Library>(
     // copy that was already there.
     let applied = calls.send(
         "install_apply_plan",
-        Map::from_iter([("plan".to_owned(), planned["plan"].clone())]),
+        fields([("plan", planned["plan"].clone())]),
     )?;
     for key in ["outcome", "installation_ids"] {
         if let Some(value) = applied.data.get(key) {
