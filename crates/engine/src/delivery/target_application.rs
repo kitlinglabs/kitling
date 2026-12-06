@@ -1151,7 +1151,11 @@ mod tests {
         let result = tracing::subscriber::with_default(subscriber, || {
             validate_plan(&plan, &resource_id, &target)
         });
-        assert!(result.is_err());
+        assert!(
+            matches!(&result, Err(TargetApplicationError::Harness(reason))
+                if reason == "Target artifact has too many changes for a bounded plan"),
+            "{result:?}"
+        );
         let saved = std::fs::read_to_string(capture.path())?;
         assert!(!saved.contains("private-preview-sentinel"));
         Ok(())
@@ -1296,10 +1300,20 @@ mod tests {
                 media_type: "text/plain".into(),
             }],
         };
-        assert!(validate_artifact_draft(&resource, &target, &draft).is_err());
+        let unsafe_path = validate_artifact_draft(&resource, &target, &draft);
+        assert!(
+            matches!(&unsafe_path, Err(TargetApplicationError::Harness(reason))
+                if reason == "Harness returned an unsafe Resource file path"),
+            "{unsafe_path:?}"
+        );
         draft.files[0].relative_path = "safe".into();
         draft.root_path = "/tmp/other".into();
-        assert!(validate_artifact_draft(&resource, &target, &draft).is_err());
+        let other_root = validate_artifact_draft(&resource, &target, &draft);
+        assert!(
+            matches!(&other_root, Err(TargetApplicationError::Harness(reason))
+                if reason == "Harness returned an artifact outside the Target install root"),
+            "{other_root:?}"
+        );
     }
 
     #[test]

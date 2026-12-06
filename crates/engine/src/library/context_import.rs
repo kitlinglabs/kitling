@@ -161,7 +161,12 @@ mod tests {
 
     #[test]
     fn a_missing_folder_fails() {
-        assert!(read_folder(Path::new("/definitely/not/here")).is_err());
+        let missing = read_folder(Path::new("/definitely/not/here"));
+        assert!(
+            matches!(&missing, Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                && error.to_string() == "/definitely/not/here is not a folder"),
+            "{missing:?}"
+        );
     }
 
     #[test]

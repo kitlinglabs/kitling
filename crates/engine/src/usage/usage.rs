@@ -1112,12 +1112,19 @@ mod tests {
 
     #[test]
     fn changed_paths_reject_escape_and_absolute_paths() {
-        assert!(UsageChangedPath::try_new("../session.jsonl").is_err());
-        assert!(UsageChangedPath::try_new("/tmp/session.jsonl").is_err());
+        assert_eq!(
+            UsageChangedPath::try_new("../session.jsonl"),
+            Err(UsageContractError::InvalidChangedPath)
+        );
+        assert_eq!(
+            UsageChangedPath::try_new("/tmp/session.jsonl"),
+            Err(UsageContractError::InvalidChangedPath)
+        );
     }
 
     #[test]
-    fn catalog_distinguishes_unsupported_from_empty_supported_sources() {
+    fn catalog_distinguishes_unsupported_from_empty_supported_sources()
+    -> Result<(), UsageContractError> {
         let catalog = UsageSourceCatalog {
             harnesses: HarnessId::BUILT_IN
                 .into_iter()
@@ -1128,7 +1135,7 @@ mod tests {
                 })
                 .collect(),
         };
-        assert!(catalog.validate().is_ok());
+        catalog.validate()?;
         let invalid = UsageSourceCatalog {
             harnesses: HarnessId::BUILT_IN
                 .into_iter()
@@ -1144,6 +1151,7 @@ mod tests {
                 .collect(),
         };
         assert_eq!(invalid.validate(), Err(UsageContractError::InvalidCatalog));
+        Ok(())
     }
 
     #[test]
@@ -1207,7 +1215,8 @@ mod tests {
     }
 
     #[test]
-    fn file_scan_state_is_source_local_and_carried_through_scan_and_batch() {
+    fn file_scan_state_is_source_local_and_carried_through_scan_and_batch()
+    -> Result<(), UsageContractError> {
         let state = file_state(HarnessId::Codex, "sessions", "2026/08/rollout.jsonl");
         let key = state.source.clone();
         let scan = UsageSourceScan {
@@ -1220,7 +1229,7 @@ mod tests {
             full_scan: false,
             changed_paths: Vec::new(),
         };
-        assert!(scan.validate().is_ok());
+        scan.validate()?;
         let batch = UsageObservationBatch {
             source: key,
             observations: Vec::new(),
@@ -1240,7 +1249,7 @@ mod tests {
             },
             resume_recommended: false,
         };
-        assert!(batch.validate().is_ok());
+        batch.validate()
     }
 
     #[test]
@@ -1321,7 +1330,7 @@ mod tests {
 
     /// An offer names its session by the same digest, never by a path.
     #[test]
-    fn session_offers_are_validated() {
+    fn session_offers_are_validated() -> Result<(), UsageContractError> {
         use crate::insights::activity::SessionOffer;
 
         let key = source(HarnessId::ClaudeCode, "projects");
@@ -1344,13 +1353,14 @@ mod tests {
             },
             resume_recommended: false,
         };
-        assert!(batch(&"b".repeat(64)).validate().is_ok());
+        batch(&"b".repeat(64)).validate()?;
         assert_eq!(
             batch("project/session.jsonl").validate(),
             Err(UsageContractError::Observation(
                 ActivityContractError::InvalidSessionKey
             ))
         );
+        Ok(())
     }
 
     #[test]

@@ -534,7 +534,7 @@ impl LibraryMutation {
 
 #[cfg(test)]
 mod tests {
-    use super::IdempotencyKey;
+    use super::{IdempotencyKey, IdempotencyKeyError};
 
     #[test]
     fn idempotency_keys_are_bounded_printable_ascii() {
@@ -545,7 +545,11 @@ mod tests {
             "x".repeat(129),
             "é".to_owned(),
         ] {
-            assert!(IdempotencyKey::new(invalid.clone()).is_err(), "{invalid:?}");
+            assert_eq!(
+                IdempotencyKey::new(invalid.clone()),
+                Err(IdempotencyKeyError),
+                "{invalid:?}"
+            );
         }
     }
 

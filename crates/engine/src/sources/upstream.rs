@@ -1186,10 +1186,9 @@ mod tests {
             Ok(()),
             "an update's member has its own name"
         );
-        assert!(
-            reviewed(MemberChoice::Skip, Some(pin))?
-                .check_members(&taken)
-                .is_err(),
+        assert_eq!(
+            reviewed(MemberChoice::Skip, Some(pin))?.check_members(&taken),
+            Err(InstallReviewError::SourceChanged),
             "an update chooses nothing"
         );
         // One click chooses without asking only when the same content is taken over (linked, or

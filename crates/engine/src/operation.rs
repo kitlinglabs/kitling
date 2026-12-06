@@ -169,7 +169,7 @@ impl OperationContext {
 
 #[cfg(test)]
 mod tests {
-    use super::{Actor, ActorKind};
+    use super::{Actor, ActorError, ActorKind};
 
     #[test]
     fn actors_accept_only_the_ledger_wire_forms() {
@@ -183,9 +183,21 @@ mod tests {
             Ok("agent:codex".to_owned())
         );
         for invalid in ["", "cli:", "agent: ", "robot:x", "cli:a\nb"] {
-            assert!(Actor::parse(invalid).is_err(), "{invalid:?}");
+            assert_eq!(
+                Actor::parse(invalid),
+                Err(ActorError {
+                    value: invalid.to_owned()
+                })
+            );
         }
-        assert!(Actor::agent(&"x".repeat(Actor::MAX_BYTES)).is_err());
+        // The refusal quotes only the first 64 characters of what it refused.
+        let long = "x".repeat(Actor::MAX_BYTES);
+        assert_eq!(
+            Actor::agent(&long),
+            Err(ActorError {
+                value: format!("agent:{long}")[..64].to_owned()
+            })
+        );
     }
 
     #[test]

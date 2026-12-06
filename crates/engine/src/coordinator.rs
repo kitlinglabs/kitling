@@ -372,6 +372,7 @@ where
             }
         };
         drop(backend_guard);
+        tracing::debug!("library backend lane released");
         drop(mutation_guard);
         result
     }
@@ -634,7 +635,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{SyncSender, sync_channel};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     #[derive(Debug)]
     struct TestError;
@@ -683,6 +684,15 @@ mod tests {
         coordinator
             .current_generation()
             .unwrap_or_else(|error| panic!("current generation: {error}"))
+    }
+
+    /// The message a caught panic carried, if it panicked with one.
+    fn panic_message<T>(caught: thread::Result<T>) -> Option<String> {
+        let payload = caught.err()?;
+        payload
+            .downcast_ref::<&str>()
+            .map(|message| (*message).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
     }
 
     type Execution = Result<commands::ExecutionResult, commands::ExecutionError<TestError>>;
@@ -837,7 +847,10 @@ mod tests {
                     panic!("poison the mutation lane");
                 })
                 .join();
-            assert!(poisoned.is_err());
+            assert_eq!(
+                panic_message(poisoned).as_deref(),
+                Some("poison the mutation lane")
+            );
         });
         assert!(coordinator.mutation_lane.is_poisoned());
         let generation = generation(&coordinator);
@@ -861,7 +874,10 @@ mod tests {
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             coordinator.execute(LibraryCommand::Refresh { generation })
         }));
-        assert!(panicked.is_err());
+        assert_eq!(
+            panic_message(panicked).as_deref(),
+            Some("injected backend panic")
+        );
         assert_eq!(
             coordinator.with_read_model(|model| model.active_operation_count),
             Ok(0)
@@ -916,7 +932,10 @@ mod tests {
         };
         let panicked =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| coordinator.execute(save())));
-        assert!(panicked.is_err());
+        assert_eq!(
+            panic_message(panicked).as_deref(),
+            Some("injected backend panic")
+        );
         coordinator.execute(save())
     }
 
@@ -944,7 +963,10 @@ mod tests {
                     generation: Generation::default(),
                 })
             }));
-            assert!(panicked.is_err());
+            assert_eq!(
+                panic_message(panicked).as_deref(),
+                Some("injected backend panic")
+            );
         }
 
         let unusable = coordinator.execute(LibraryCommand::Refresh {
@@ -1079,7 +1101,7 @@ mod tests {
     struct FinishOrderBackend {
         first_returning: SyncSender<()>,
         first_release: Arc<std::sync::Barrier>,
-        second_started: SyncSender<()>,
+        order: Arc<std::sync::Mutex<Vec<&'static str>>>,
         calls: usize,
     }
 
@@ -1100,7 +1122,10 @@ mod tests {
                 let _ = self.first_returning.send(());
                 self.first_release.wait();
             } else {
-                let _ = self.second_started.send(());
+                self.order
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push("second backend started");
             }
             let mut read_model = LibraryStatusReadModel::empty(library.clone());
             read_model.resource_count = self.calls;
@@ -1333,16 +1358,22 @@ mod tests {
         );
     }
 
+    /// The first write's lane is released only after its result is published, so the second
+    /// write's backend call, queued behind it, starts only after that.
     #[test]
     fn serialized_backend_guard_is_held_through_publication() {
+        // See `bounded_admission_applies_backpressure`: a second dispatcher keeps the recorded
+        // events' callsites enabled for the threads' thread-local subscribers.
+        let _second_dispatcher =
+            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let (first_returning_sender, first_returning_receiver) = sync_channel(1);
-        let (second_started_sender, second_started_receiver) = sync_channel(1);
         let first_release = Arc::new(std::sync::Barrier::new(2));
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
         let coordinator = Arc::new(coordinator(
             FinishOrderBackend {
                 first_returning: first_returning_sender,
                 first_release: Arc::clone(&first_release),
-                second_started: second_started_sender,
+                order: Arc::clone(&order),
                 calls: 0,
             },
             2,
@@ -1358,39 +1389,40 @@ mod tests {
         let second_command = mutation();
 
         let first_coordinator = Arc::clone(&coordinator);
-        let first = thread::spawn(move || first_coordinator.execute(first_command));
+        let first_order = Arc::clone(&order);
+        let first = thread::spawn(move || {
+            let subscriber = tracing_subscriber::layer::SubscriberExt::with(
+                tracing_subscriber::registry(),
+                RecordOn {
+                    messages: &["operation finished", "library backend lane released"],
+                    order: first_order,
+                },
+            );
+            tracing::subscriber::with_default(subscriber, || {
+                first_coordinator.execute(first_command)
+            })
+        });
         first_returning_receiver
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(TEST_DEADLINE)
             .unwrap_or_else(|error| panic!("first backend did not return: {error}"));
+        let (admitted, admitted_receiver) = sync_channel(1);
         let second_coordinator = Arc::clone(&coordinator);
-        let second = thread::spawn(move || second_coordinator.execute(second_command));
-        let mut second_admitted = false;
-        let admission_deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < admission_deadline {
-            if coordinator
-                .read_model()
-                .is_ok_and(|model| model.active_operation_count == 2)
-            {
-                second_admitted = true;
-                break;
-            }
-            thread::yield_now();
-        }
-        assert!(second_admitted);
-        let state_guard = coordinator
-            .state
-            .lock()
-            .unwrap_or_else(|_| panic!("coordinator state poisoned"));
+        let second = thread::spawn(move || {
+            let subscriber = tracing_subscriber::layer::SubscriberExt::with(
+                tracing_subscriber::registry(),
+                SignalOn {
+                    message: "operation admitted",
+                    signal: admitted,
+                },
+            );
+            tracing::subscriber::with_default(subscriber, || {
+                second_coordinator.execute(second_command)
+            })
+        });
+        admitted_receiver
+            .recv_timeout(TEST_DEADLINE)
+            .unwrap_or_else(|error| panic!("the second write was not admitted: {error}"));
         first_release.wait();
-        assert!(
-            second_started_receiver
-                .recv_timeout(Duration::from_millis(50))
-                .is_err()
-        );
-        drop(state_guard);
-        second_started_receiver
-            .recv_timeout(Duration::from_secs(1))
-            .unwrap_or_else(|error| panic!("second backend did not start: {error}"));
 
         assert!(matches!(
             first.join(),
@@ -1400,6 +1432,16 @@ mod tests {
             second.join(),
             Ok(Ok(CommandResult::Mutation { .. }))
         ));
+        assert_eq!(
+            *order
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            [
+                "operation finished",
+                "library backend lane released",
+                "second backend started"
+            ]
+        );
         assert_eq!(
             coordinator
                 .read_model()
@@ -1686,6 +1728,34 @@ mod tests {
             event.record(&mut message);
             if message.matched {
                 let _ = self.signal.try_send(());
+            }
+        }
+    }
+
+    /// Records, in order, each event whose message is one of `messages`.
+    struct RecordOn {
+        messages: &'static [&'static str],
+        order: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RecordOn {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _context: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            for &expected in self.messages {
+                let mut message = MessageIs {
+                    expected,
+                    matched: false,
+                };
+                event.record(&mut message);
+                if message.matched {
+                    self.order
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(expected);
+                }
             }
         }
     }

@@ -93,7 +93,13 @@ mod tests {
 
     #[test]
     fn a_path_is_not_a_library_identity() {
-        assert!(LibraryId::parse("/Users/me/Library/Kitling").is_err());
-        assert!(LibraryId::parse("").is_err());
+        for path in ["/Users/me/Library/Kitling", ""] {
+            assert_eq!(
+                LibraryId::parse(path),
+                Err(LibraryIdError {
+                    value: path.to_owned()
+                })
+            );
+        }
     }
 }
