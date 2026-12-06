@@ -770,7 +770,8 @@ fn without_keys(
 ///
 /// Plain block keys are cut out of the original text, so comments and every other value keep
 /// their exact bytes. Anything else is re-emitted from the parsed mapping, which keeps the
-/// values but drops comments and may respell scalars (`010`, `n`, an empty value as `~`).
+/// values but drops comments and may respell scalars (`010`, `n`, an empty value as `~`), or
+/// refused when a value would not read back the same (`!!int abc`).
 pub fn strip_capabilities(
     text: &str,
     shape: YamlShape,
@@ -781,6 +782,9 @@ pub fn strip_capabilities(
     };
     let yaml = &text[start..end];
     let expected = without_keys(yaml, shape, keys)?;
+    if top_level(yaml, shape, keys)? == expected {
+        return Ok(text.to_owned());
+    }
     let spliced = splice(yaml, keys)
         .filter(|candidate| top_level(candidate, shape, keys).is_ok_and(|map| map == expected));
     let replacement = if let Some(spliced) = spliced {
@@ -789,8 +793,12 @@ pub fn strip_capabilities(
         let mut emitted = String::new();
         if !expected.is_empty() {
             YamlEmitter::new(&mut emitted)
-                .dump(&Yaml::Hash(expected))
+                .dump(&Yaml::Hash(expected.clone()))
                 .map_err(|_| StripRefused)?;
+            // A value that could not be read is emitted as an empty one.
+            if top_level(&emitted, shape, keys)? != expected {
+                return Err(StripRefused);
+            }
         }
         let body = emitted.strip_prefix("---\n").unwrap_or(&emitted).trim_end();
         if body.is_empty() {
@@ -890,7 +898,7 @@ mod tests {
     proptest! {
         /// A file that names a capability is always flagged. Leaving the capabilities out yields a
         /// file that names none, with every other field and its body as they were, or is refused
-        /// because the file cannot be read.
+        /// because the file, or a value in it, cannot be read.
         #[test]
         fn capabilities_are_flagged_and_left_out_or_the_file_is_unreadable(
             (names_one, yaml) in mappings(),
@@ -915,21 +923,47 @@ mod tests {
             if names_one {
                 prop_assert!(read.needs_approval(), "not flagged: {text:?}");
             }
-            match strip_capabilities(&text, shape, &KEYS) {
-                Ok(stripped) => {
-                    prop_assert_eq!(read_capabilities(&stripped, shape, &KEYS), Capabilities::None);
-                    prop_assert!(stripped.ends_with(&ending(body)), "{stripped:?}");
-                    prop_assert_eq!(
-                        other_fields(&stripped, shape),
-                        other_fields(&text, shape),
-                        "{:?}", text
-                    );
-                }
-                Err(StripRefused) => {
-                    prop_assert_eq!(read, Capabilities::Unreadable, "refused but readable: {:?}", text);
-                }
+            if let Ok(stripped) = strip_capabilities(&text, shape, &KEYS) {
+                prop_assert_eq!(read_capabilities(&stripped, shape, &KEYS), Capabilities::None);
+                prop_assert!(stripped.ends_with(&ending(body)), "{stripped:?}");
+                prop_assert_eq!(
+                    other_fields(&stripped, shape),
+                    other_fields(&text, shape),
+                    "{:?}", text
+                );
+            } else {
+                let bad_value = other_fields(&text, shape)
+                    .is_ok_and(|map| map.is_some_and(|map| has_bad_value(&Yaml::Hash(map))));
+                prop_assert!(
+                    bad_value || read == Capabilities::Unreadable,
+                    "refused but readable: {text:?}"
+                );
             }
         }
+    }
+
+    /// A value YAML cannot read (`!!int abc`) has no other spelling, so a file holding one is
+    /// never rewritten: it stays as it is, or is refused when a capability can't be cut out.
+    #[test]
+    fn a_value_that_cannot_be_read_is_never_emptied() {
+        let harmless = "name: !!int abc\n? description\n: Bash(*)\n";
+        assert_eq!(
+            strip_capabilities(harmless, YamlShape::Document, &KEYS).as_deref(),
+            Ok(harmless)
+        );
+        assert_eq!(
+            strip_capabilities(
+                "name: !!int abc\n? model\n: opus\n",
+                YamlShape::Document,
+                &KEYS
+            ),
+            Err(StripRefused)
+        );
+        assert_eq!(
+            strip_capabilities("name: !!int abc\nmodel: opus\n", YamlShape::Document, &KEYS)
+                .as_deref(),
+            Ok("name: !!int abc\n")
+        );
     }
 
     #[test]
