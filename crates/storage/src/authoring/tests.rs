@@ -4,6 +4,7 @@ use super::bundle_transaction::commit_metadata;
 use super::fs_support::{digest, ensure_directory};
 use super::journal::recover_authoring;
 use super::journal::write_journal;
+use super::write_session::{FOREIGN_WAIT, LockWait, ON_WAIT};
 use super::*;
 use crate::library_store::{LibraryStore, RevisionOrigins};
 use crate::test_support::{head_revision_id, skill_input, source_ref};
@@ -129,17 +130,22 @@ fn a_writer_on_another_thread_waits_for_the_in_process_holder()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let session = LibraryWriteSession::acquire(root.path())?;
-    let (acquiring, waiting) = std::sync::mpsc::channel();
+    let (waiting_sender, waiting) = std::sync::mpsc::channel();
     let (acquired_sender, acquired) = std::sync::mpsc::channel();
     let path = root.path().to_path_buf();
     let writer = thread::spawn(move || {
-        let _ = acquiring.send(());
+        ON_WAIT.set(Some(Box::new(move |wait| {
+            let _ = waiting_sender.send(wait);
+        })));
         let result = LibraryWriteSession::acquire(&path).map(drop);
         let _ = acquired_sender.send(());
         result
     });
-    waiting.recv()?;
-    thread::sleep(Duration::from_millis(100));
+    // The second writer says it waits for this process's holder just before it blocks.
+    assert_eq!(
+        waiting.recv_timeout(Duration::from_secs(10))?,
+        LockWait::InProcessHolder
+    );
     // While the first session is held the second writer is still waiting: it has neither
     // acquired the lock nor given up with an error.
     assert_eq!(
@@ -182,14 +188,25 @@ fn a_writer_waits_out_a_released_lock_a_spawning_child_still_holds()
     // The inherited copy: the same lock file locked through a description no writer owns.
     let inherited = fs::File::open(root.path().join(LOCK_FILE))?;
     inherited.try_lock()?;
+    // The copy goes away only once the writer is waiting for it, so the writer must wait it
+    // out rather than find the lock already free.
+    let (polling, polled) = std::sync::mpsc::channel();
     let releaser = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(100));
+        let waited = polled.recv().is_ok();
         drop(inherited);
+        waited
     });
+    ON_WAIT.set(Some(Box::new(move |wait| {
+        if wait == LockWait::ForeignHolder {
+            let _ = polling.send(());
+        }
+    })));
 
     let session = LibraryWriteSession::acquire(root.path());
-    releaser.join().map_err(|_| "releaser panicked")?;
+    ON_WAIT.set(None);
+    let waited = releaser.join().map_err(|_| "releaser panicked")?;
 
+    assert!(waited, "the writer never waited for the inherited copy");
     assert!(session.is_ok(), "{:?}", session.err());
     Ok(())
 }
@@ -203,6 +220,7 @@ fn second_process_cannot_enter_an_active_write_transaction()
     let executable = std::env::current_exe()?;
     let mut child = Command::new(executable)
         .arg("--exact")
+        .arg("--ignored")
         .arg("authoring::tests::lock_holder_child")
         .arg("--nocapture")
         .env(CHILD_ROOT_ENV, root.path())
@@ -223,10 +241,24 @@ fn second_process_cannot_enter_an_active_write_transaction()
         return Err("lock-holder child did not become ready".into());
     }
 
+    // The child holds the lock for as long as this test lets it, so waiting it out for long
+    // proves nothing more than waiting briefly.
+    FOREIGN_WAIT.set(Some(Duration::from_millis(50)));
+    let waited = std::rc::Rc::new(std::cell::Cell::new(false));
+    let noted = std::rc::Rc::clone(&waited);
+    ON_WAIT.set(Some(Box::new(move |wait| {
+        noted.set(noted.get() || wait == LockWait::ForeignHolder);
+    })));
     let result = author(&["resource-1", "tx-1"])
         .create_resource(root.path(), skill_input("Locked Skill", "content"));
+    ON_WAIT.set(None);
+    FOREIGN_WAIT.set(None);
     fs::write(&release, b"release")?;
     let status = child.wait()?;
+    assert!(
+        waited.get(),
+        "the writer waited for the other process first"
+    );
     assert!(status.success());
     assert!(matches!(result, Err(AuthoringError::Locked { .. })));
     assert!(!root.path().join(super::super::STATE_FILE).exists());
@@ -234,6 +266,7 @@ fn second_process_cannot_enter_an_active_write_transaction()
 }
 
 #[test]
+#[ignore = "spawned by second_process_cannot_enter_an_active_write_transaction"]
 fn lock_holder_child() -> Result<(), Box<dyn std::error::Error>> {
     let Some(root) = std::env::var_os(CHILD_ROOT_ENV) else {
         return Ok(());

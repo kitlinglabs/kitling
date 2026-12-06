@@ -70,10 +70,11 @@ fn recovery_is_idempotent_for_every_open_commit_phase() -> Result<(), Box<dyn st
             .all(|operation| operation.kind == "update-resource")
     );
     // An interrupted operation cannot complete without an explicit resolution.
+    let completed = reopened.update_operation("op-applying", OperationLedgerState::Complete, None);
     assert!(
-        reopened
-            .update_operation("op-applying", OperationLedgerState::Complete, None)
-            .is_err()
+        matches!(&completed, Err(LibraryError::Invalid(message))
+            if message == "invalid durable operation transition recovery-required -> complete"),
+        "{completed:?}"
     );
 
     let recovered_again = reopened.recover_operations()?;
@@ -170,11 +171,14 @@ fn begin_operation_as_records_the_named_actor_and_rejects_malformed_actors()
         "agent:codex"
     );
     for invalid in ["", "cli:", "robot:x", "agent: "] {
+        let begun = store
+            .begin_operation_as("bad-op", "install", 1, "{}", invalid)
+            .map(drop);
+        let refused =
+            format!("operation actor {invalid:?} must be app, cli:<name>, or agent:<name>");
         assert!(
-            store
-                .begin_operation_as("bad-op", "install", 1, "{}", invalid)
-                .is_err(),
-            "{invalid:?}"
+            matches!(&begun, Err(LibraryError::Invalid(message)) if *message == refused),
+            "{begun:?}"
         );
     }
     assert!(store.operation("bad-op")?.is_none());

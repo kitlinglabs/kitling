@@ -134,23 +134,21 @@ fn publishes_pinned_revisions_idempotently_and_retains_parented_history()
             .len(),
         1
     );
-    assert!(
-        store
-            .connection
-            .execute(
-                "UPDATE resource_revisions SET created_at_ms = created_at_ms WHERE revision_id = ?1",
-                params![newest.revision_id().as_str()]
-            )
-            .is_err()
+    let updated = store.connection.execute(
+        "UPDATE resource_revisions SET created_at_ms = created_at_ms WHERE revision_id = ?1",
+        params![newest.revision_id().as_str()],
     );
-    assert!(
-        store
-            .connection
-            .execute(
-                "DELETE FROM resource_revisions WHERE revision_id = ?1",
-                params![newest.revision_id().as_str()]
-            )
-            .is_err()
+    assert_eq!(
+        updated.as_ref().err().and_then(constraint_message),
+        Some("resource revisions are immutable")
+    );
+    let deleted = store.connection.execute(
+        "DELETE FROM resource_revisions WHERE revision_id = ?1",
+        params![newest.revision_id().as_str()],
+    );
+    assert_eq!(
+        deleted.as_ref().err().and_then(constraint_message),
+        Some("resource revisions are append-only")
     );
     let newest_id = newest.revision_id().clone();
     drop(store);
@@ -225,9 +223,14 @@ fn pins_changed_bundle_before_selecting_its_head() -> Result<(), Box<dyn std::er
         )?
         .join("SKILL.md");
     drop(store);
-    fs::remove_file(pinned_entrypoint)?;
+    fs::remove_file(&pinned_entrypoint)?;
     let reopened = LibraryStore::open(root.path())?;
-    assert!(reopened.resource_head(&resource_id).is_err());
+    let head = reopened.resource_head(&resource_id);
+    assert!(
+        matches!(&head, Err(LibraryError::Read { path, source })
+            if *path == pinned_entrypoint && source.kind() == std::io::ErrorKind::NotFound),
+        "{head:?}"
+    );
     Ok(())
 }
 
@@ -355,7 +358,12 @@ fn stored_revisions_are_verified_against_their_identity_on_read()
          WHERE revision_id = ?1",
         params![head.as_str()],
     )?;
-    assert!(store.resource_revision(&head).is_err());
+    let forged = store.resource_revision(&head);
+    assert!(
+        validation_error(&forged).is_some_and(|error| error.field == "revisionId"
+            && error.message == "Resource revision identity does not match its content"),
+        "{forged:?}"
+    );
     Ok(())
 }
 

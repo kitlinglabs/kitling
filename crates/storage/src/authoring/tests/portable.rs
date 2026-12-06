@@ -85,6 +85,14 @@ fn portable_package_export_import_round_trip_strips_machine_state()
 
     let existing_destination = package_parent.path().join("existing");
     fs::create_dir(&existing_destination)?;
-    assert!(export_portable_package(source.path(), &existing_destination).is_err());
+    let refused = export_portable_package(source.path(), &existing_destination);
+    let unexpected = format!(
+        "unexpected portable package destination at {}",
+        existing_destination.display()
+    );
+    assert!(
+        matches!(&refused, Err(AuthoringError::RecoveryRequired(message)) if *message == unexpected),
+        "{refused:?}"
+    );
     Ok(())
 }

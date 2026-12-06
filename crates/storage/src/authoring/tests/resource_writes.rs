@@ -393,7 +393,12 @@ fn writes_do_not_rehydrate_unrelated_resources() -> Result<(), Box<dyn std::erro
     )?;
     assert_eq!(updated.entrypoint_content, "# Edited again\n");
     // Explicit full hydration still detects the changed bytes.
-    assert!(load_authority_snapshot(root.path()).is_err());
+    let hydrated = load_authority_snapshot(root.path());
+    assert!(
+        matches!(&hydrated, Err(LibraryError::DigestMismatch { path })
+            if path.ends_with("resources/resource-unrelated/canonical/SKILL.md")),
+        "{hydrated:?}"
+    );
     Ok(())
 }
 

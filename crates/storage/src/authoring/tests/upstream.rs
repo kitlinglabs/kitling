@@ -2,7 +2,7 @@
 //! recovers to all of the transaction or none of it, and a Resource with a native source never
 //! joins a source.
 
-use super::super::bundle_transaction::CRASH_AFTER;
+use super::super::bundle_transaction::{CRASH_AFTER, is_simulated_crash};
 use super::super::folder_import::ImportedFolder;
 use super::super::upstream::{
     MemberResource, UpstreamInstallInput, UpstreamInstallMember, UpstreamResolveInput,
@@ -130,7 +130,10 @@ fn an_install_interrupted_at_each_checkpoint_recovers_to_all_or_nothing()
         CRASH_AFTER.with(|crash| crash.set(Some(phase)));
         let crashed = author(&["resource-1", "tx-1"]).install_from_upstream(root.path(), input);
         CRASH_AFTER.with(|crash| crash.set(None));
-        assert!(crashed.is_err(), "{phase:?}");
+        assert!(
+            matches!(&crashed, Err(error) if is_simulated_crash(error)),
+            "{phase:?}: {crashed:?}"
+        );
         assert!(root.path().join(JOURNAL_FILE).exists(), "{phase:?}");
 
         recover_authoring(root.path())?;
@@ -224,7 +227,10 @@ fn a_resolve_interrupted_at_each_checkpoint_recovers_to_all_or_nothing()
         CRASH_AFTER.with(|crash| crash.set(Some(phase)));
         let crashed = author(&["tx-2"]).resolve_upstream(root.path(), resolve);
         CRASH_AFTER.with(|crash| crash.set(None));
-        assert!(crashed.is_err(), "{phase:?}");
+        assert!(
+            matches!(&crashed, Err(error) if is_simulated_crash(error)),
+            "{phase:?}: {crashed:?}"
+        );
         recover_authoring(root.path())?;
 
         let committed = phase == Checkpoint::AuthorityCommitted;
@@ -469,7 +475,10 @@ fn a_revert_reuses_a_matching_orphaned_baseline_and_refuses_a_changed_one()
         CRASH_AFTER.with(|crash| crash.set(Some(Checkpoint::AuthorityCommitted)));
         let crashed = author(&["tx-2"]).resolve_upstream(root.path(), to_new);
         CRASH_AFTER.with(|crash| crash.set(None));
-        assert!(crashed.is_err());
+        assert!(
+            matches!(&crashed, Err(error) if is_simulated_crash(error)),
+            "{crashed:?}"
+        );
         recover_authoring(root.path())?;
         let orphan = root
             .path()
@@ -492,7 +501,14 @@ fn a_revert_reuses_a_matching_orphaned_baseline_and_refuses_a_changed_one()
         let back = resolve_to(root.path(), new_pin, 'c', old)?;
         let reverted = author(&["tx-3"]).resolve_upstream(root.path(), back);
         if tampered {
-            assert!(reverted.is_err(), "a differing capsule is refused");
+            let refused = format!(
+                "unexpected baseline capsule transaction destination at {}",
+                orphan.display()
+            );
+            assert!(
+                matches!(&reverted, Err(AuthoringError::RecoveryRequired(message)) if *message == refused),
+                "a differing capsule is refused: {reverted:?}"
+            );
             assert!(orphan.exists(), "a differing capsule is left untouched");
             continue;
         }

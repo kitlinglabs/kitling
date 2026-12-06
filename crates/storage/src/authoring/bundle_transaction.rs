@@ -583,7 +583,7 @@ pub(super) const fn crash_point(_phase: Checkpoint) -> Result<(), AuthoringError
 }
 
 #[cfg(test)]
-fn is_simulated_crash(error: &AuthoringError) -> bool {
+pub(super) fn is_simulated_crash(error: &AuthoringError) -> bool {
     matches!(error, AuthoringError::RecoveryRequired(message) if message == SIMULATED_CRASH)
 }
 

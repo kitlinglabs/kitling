@@ -431,7 +431,12 @@ fn eval_skills_list_skills_with_runs_and_their_versions() -> Result<(), Box<dyn 
         "the stored entrypoint, byte for byte"
     );
     let other = ResourceId::try_new("someone-else")?;
-    assert!(store.eval_revision(&other, &head.revision_id).is_err());
+    let foreign = store.eval_revision(&other, &head.revision_id);
+    assert!(
+        matches!(&foreign, Err(LibraryError::Invalid(message))
+            if message == "the revision belongs to another Resource"),
+        "{foreign:?}"
+    );
     Ok(())
 }
 
@@ -501,29 +506,31 @@ fn saving_tests_makes_a_new_version_and_leaves_the_skill_alone()
         "the skill itself is unchanged"
     );
 
+    let stale = authoring.save_eval_suite(
+        root.path(),
+        &resource_id,
+        &files,
+        &head,
+        RevisionOrigin::EditedInKitling,
+    );
     assert!(
-        authoring
-            .save_eval_suite(
-                root.path(),
-                &resource_id,
-                &files,
-                &head,
-                RevisionOrigin::EditedInKitling
-            )
-            .is_err(),
-        "a stale head is refused"
+        matches!(&stale, Err(crate::authoring::AuthoringError::Conflict(conflict))
+            if conflict.kind == domain::errors::ConflictKind::StaleResource
+                && conflict.path == resource_id.as_str()),
+        "a stale head is refused: {stale:?}"
     );
     let outside = vec![("SKILL.md".to_owned(), b"replaced".to_vec())];
+    let outside = authoring.save_eval_suite(
+        root.path(),
+        &resource_id,
+        &outside,
+        &new_head.revision_id,
+        RevisionOrigin::EditedInKitling,
+    );
     assert!(
-        authoring
-            .save_eval_suite(
-                root.path(),
-                &resource_id,
-                &outside,
-                &new_head.revision_id,
-                RevisionOrigin::EditedInKitling
-            )
-            .is_err()
+        matches!(&outside, Err(crate::authoring::AuthoringError::Validation(error))
+            if error.field == "files" && error.message == "SKILL.md isn't inside the evals/ folder"),
+        "{outside:?}"
     );
     Ok(())
 }

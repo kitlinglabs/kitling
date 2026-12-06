@@ -61,9 +61,24 @@ fn a_target_names_a_project_exactly_when_it_is_project_scoped()
             params![id, scope, project_id],
         )
     };
-    assert!(insert("codex:user:user", "user", Some("project-1")).is_err());
-    assert!(insert("codex:project:project-1", "project", None).is_err());
-    assert!(insert("codex:project:missing", "project", Some("missing")).is_err());
+    let scope_check = "CHECK constraint failed: (scope = 'project') = (project_id IS NOT NULL)";
+    for (id, scope, project_id, refusal) in [
+        ("codex:user:user", "user", Some("project-1"), scope_check),
+        ("codex:project:project-1", "project", None, scope_check),
+        (
+            "codex:project:missing",
+            "project",
+            Some("missing"),
+            "FOREIGN KEY constraint failed",
+        ),
+    ] {
+        let inserted = insert(id, scope, project_id);
+        assert_eq!(
+            inserted.as_ref().err().and_then(constraint_message),
+            Some(refusal),
+            "{id}"
+        );
+    }
     insert("codex:project:project-1", "project", Some("project-1"))?;
     assert_eq!(
         store

@@ -168,27 +168,29 @@ fn a_delivery_choice_names_the_project_of_its_target() -> Result<(), Box<dyn std
         1
     );
 
-    assert!(
-        store
-            .exclude_delivery_targets(&resource.id, &["codex:project:missing".into()])
-            .is_err(),
-        "a choice in an unknown Project is refused"
+    let excluded = store.exclude_delivery_targets(&resource.id, &["codex:project:missing".into()]);
+    assert_eq!(
+        refused_in(&excluded, "record delivery choice"),
+        Some("FOREIGN KEY constraint failed"),
+        "a choice in an unknown Project is refused: {excluded:?}"
     );
     for (target_id, project_id) in [
         ("codex:user:user", Some("project-1")),
         ("codex:project:project-1", None),
         ("codex:project:other", Some("project-1")),
     ] {
+        let inserted = store.connection.execute(
+            "INSERT INTO delivery_exclusions (resource_id, target_id, project_id)
+             VALUES (?1, ?2, ?3)",
+            params![resource.id.as_str(), target_id, project_id],
+        );
         assert!(
-            store
-                .connection
-                .execute(
-                    "INSERT INTO delivery_exclusions (resource_id, target_id, project_id)
-                     VALUES (?1, ?2, ?3)",
-                    params![resource.id.as_str(), target_id, project_id],
-                )
-                .is_err(),
-            "{target_id} with {project_id:?}"
+            inserted
+                .as_ref()
+                .err()
+                .and_then(constraint_message)
+                .is_some_and(|message| message.starts_with("CHECK constraint failed: CASE")),
+            "{target_id} with {project_id:?}: {inserted:?}"
         );
     }
     Ok(())

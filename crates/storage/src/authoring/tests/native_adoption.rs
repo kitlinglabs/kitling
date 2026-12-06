@@ -375,10 +375,12 @@ fn automatic_readoption_keeps_the_source_baseline_and_canonical()
     assert_eq!(repeated, updated);
     let mut unrelated = adopted_input("Unrelated", "# Unrelated\n", "unrelated-source");
     unrelated.linked_resource_id = Some(original.id.to_string());
+    let refused = service.adopt_native_resource(root.path(), unrelated);
     assert!(
-        service
-            .adopt_native_resource(root.path(), unrelated)
-            .is_err()
+        matches!(&refused, Err(AuthoringError::Conflict(conflict))
+            if conflict.message == "The discovered resource no longer matches its reconciliation target"
+                && conflict.path == "Unrelated"),
+        "{refused:?}"
     );
     Ok(())
 }

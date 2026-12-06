@@ -128,10 +128,11 @@ fn two_receipts_for_one_resource_and_target_are_refused() -> Result<(), Box<dyn 
         receipt(&resource, &target, "installation-2"),
     ];
 
-    assert!(
-        store
-            .publish_authoritative_snapshot(&snapshot, "duplicate-receipts")
-            .is_err()
+    let published = store.publish_authoritative_snapshot(&snapshot, "duplicate-receipts");
+    assert_eq!(
+        refused_in(&published, "write installation receipt"),
+        Some("UNIQUE constraint failed: installations.resource_id, installations.target_id"),
+        "{published:?}"
     );
     assert_eq!(installation_count(&store)?, 0);
     Ok(())
@@ -299,10 +300,13 @@ fn receipts_round_trip_every_field() -> Result<(), Box<dyn std::error::Error>> {
         "UPDATE installations SET extra_json = json_set(extra_json, '$.unknown', 1)",
         [],
     )?;
+    let read = store.installations_for_resource(resource.id.as_str());
     assert!(
-        store
-            .installations_for_resource(resource.id.as_str())
-            .is_err()
+        matches!(&read, Err(LibraryError::Sqlite {
+            context: "read Resource installation receipts",
+            source: rusqlite::Error::FromSqlConversionFailure(_, _, error),
+        }) if error.to_string().starts_with("unknown field `unknown`")),
+        "{read:?}"
     );
     Ok(())
 }

@@ -374,14 +374,20 @@ fn file_references_stay_inside_an_existing_project_folder() -> TestResult {
     let project_id = register_project(&mut store, &project)?;
     let scoped =
         store.create_context_collection("Scoped".into(), String::new(), Some(project_id))?;
-    for path in ["../secret.txt", "/etc/hosts", "missing.md"] {
+    for path in ["../secret.txt", "/etc/hosts"] {
+        let added = store.add_context_file(scoped.id.as_str(), path.into());
         assert!(
-            store
-                .add_context_file(scoped.id.as_str(), path.into())
-                .is_err(),
-            "{path} must be refused"
+            validation_error(&added).is_some_and(|error| error.field == "relativePath"
+                && error.message == "Canonical relative path is unsafe"),
+            "{path} must be refused: {added:?}"
         );
     }
+    let missing = store.add_context_file(scoped.id.as_str(), "missing.md".into());
+    assert!(
+        matches!(&missing, Err(LibraryError::NotFound(message))
+            if message == "missing.md was not found in the project folder."),
+        "{missing:?}"
+    );
     store.add_context_file(scoped.id.as_str(), "a.md".into())?;
     assert!(matches!(
         store.add_context_file(scoped.id.as_str(), "a.md".into()),

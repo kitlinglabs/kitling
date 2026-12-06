@@ -95,7 +95,7 @@ impl LibraryLock {
         // that is not a writer of this process is waited out for a bounded time, which also
         // covers another process finishing a short write.
         let in_process_deadline = Instant::now() + IN_PROCESS_HOLDER_WAIT;
-        let mut foreign_deadline = Instant::now() + FOREIGN_HOLDER_WAIT;
+        let mut foreign_deadline = Instant::now() + foreign_holder_wait();
         let (held_locks, released) = held_library_locks();
         let mut held = lock_held(held_locks);
         loop {
@@ -109,13 +109,14 @@ impl LibraryLock {
                     return Err(unavailable(true));
                 }
                 tracing::debug!("library writer lock held by another thread; waiting");
+                waiting(LockWait::InProcessHolder);
                 held = released
                     .wait_timeout(held, in_process_deadline - now)
                     .unwrap_or_else(PoisonError::into_inner)
                     .0;
                 // Another writer of this process just released it: any foreign holder now is a
                 // fresh one and gets its own bounded wait.
-                foreign_deadline = Instant::now() + FOREIGN_HOLDER_WAIT;
+                foreign_deadline = Instant::now() + foreign_holder_wait();
                 continue;
             }
             match file.try_lock() {
@@ -139,6 +140,7 @@ impl LibraryLock {
             if Instant::now() >= foreign_deadline {
                 return Err(unavailable(false));
             }
+            waiting(LockWait::ForeignHolder);
             thread::sleep(FOREIGN_HOLDER_POLL);
             held = lock_held(held_locks);
         }
@@ -146,6 +148,52 @@ impl LibraryLock {
 }
 
 const FOREIGN_HOLDER_WAIT: Duration = Duration::from_secs(2);
+
+/// What a writer is waiting for while it cannot take the lock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LockWait {
+    /// Another writer thread of this process holds it.
+    InProcessHolder,
+    /// A holder that is no writer of this process: another process, or a spawned child's copy.
+    ForeignHolder,
+}
+
+/// Told each time a writer waits for the lock.
+#[cfg(test)]
+pub(super) type OnWait = Box<dyn FnMut(LockWait)>;
+
+#[cfg(test)]
+thread_local! {
+    /// How long writers on this thread wait out a foreign holder, instead of
+    /// [`FOREIGN_HOLDER_WAIT`].
+    pub(super) static FOREIGN_WAIT: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+    /// Told each time a writer on this thread waits for the lock.
+    pub(super) static ON_WAIT: std::cell::RefCell<Option<OnWait>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn foreign_holder_wait() -> Duration {
+    FOREIGN_WAIT.get().unwrap_or(FOREIGN_HOLDER_WAIT)
+}
+
+#[cfg(not(test))]
+const fn foreign_holder_wait() -> Duration {
+    FOREIGN_HOLDER_WAIT
+}
+
+#[cfg(test)]
+fn waiting(wait: LockWait) {
+    ON_WAIT.with_borrow_mut(|on_wait| {
+        if let Some(on_wait) = on_wait {
+            on_wait(wait);
+        }
+    });
+}
+
+#[cfg(not(test))]
+const fn waiting(_wait: LockWait) {}
 
 const FOREIGN_HOLDER_POLL: Duration = Duration::from_millis(5);
 

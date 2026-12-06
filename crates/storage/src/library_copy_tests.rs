@@ -360,12 +360,15 @@ fn the_snapshot_copies_a_database_without_writing_to_it() {
 
 #[test]
 fn a_fence_refuses_a_sandbox_holding_the_real_home() {
+    let fenced = Fence::new(
+        Path::new("/Users/ada"),
+        Path::new("/Users"),
+        Path::new("/Users/ada"),
+    )
+    .map(drop);
     assert!(
-        Fence::new(
-            Path::new("/Users/ada"),
-            Path::new("/Users"),
-            Path::new("/Users/ada")
-        )
-        .is_err()
+        matches!(&fenced, Err(LibraryCopyError::Invalid(message))
+            if message == "the sandbox /Users holds the real home /Users/ada"),
+        "{fenced:?}"
     );
 }

@@ -193,6 +193,42 @@ fn assert_context_touch_failed<T>(result: Result<T, LibraryError>) -> Result<(),
     }
 }
 
+/// The message SQLite refused a statement with, when a constraint or trigger refused it.
+fn constraint_message(error: &rusqlite::Error) -> Option<&str> {
+    match error {
+        rusqlite::Error::SqliteFailure(failure, Some(message))
+            if failure.code == ErrorCode::ConstraintViolation =>
+        {
+            Some(message)
+        }
+        _ => None,
+    }
+}
+
+/// The message of a `LibraryError::Sqlite` from `context` that a constraint refused.
+fn refused_in<'error, T>(
+    result: &'error Result<T, LibraryError>,
+    context: &str,
+) -> Option<&'error str> {
+    match result {
+        Err(LibraryError::Sqlite {
+            context: found,
+            source,
+        }) if *found == context => constraint_message(source),
+        _ => None,
+    }
+}
+
+/// The `ValidationError` a `LibraryError::Validation` carries.
+fn validation_error<T>(
+    result: &Result<T, LibraryError>,
+) -> Option<&domain::errors::ValidationError> {
+    match result {
+        Err(LibraryError::Validation(error)) => error.downcast_ref(),
+        _ => None,
+    }
+}
+
 fn observer_cursor(
     store: &LibraryStore,
     harness: &str,

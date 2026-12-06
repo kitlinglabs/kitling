@@ -32,10 +32,14 @@ fn receipt_validation_verifies_only_the_installation_group_resources()
             )
         })?;
     tamper(&affected)?;
+    let verified = store.verify_receipt_resources(&[affected.id.as_str()]);
+    let tampered = Path::new(affected.id.as_str())
+        .join("canonical")
+        .join(&affected.entrypoint_path);
     assert!(
-        store
-            .verify_receipt_resources(&[affected.id.as_str()])
-            .is_err()
+        matches!(&verified, Err(LibraryError::SizeMismatch { path, actual: 8, .. })
+            if path.ends_with(&tampered)),
+        "{verified:?}"
     );
     assert_eq!(fingerprint()?, before);
     Ok(())
@@ -189,15 +193,15 @@ fn authority_tables_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         ("project-1", "resource-2"),
         ("missing-project", resource.id.as_str()),
     ] {
-        assert!(
-            store
-                .connection
-                .execute(
-                    "UPDATE project_resources SET project_id = ?1, resource_id = ?2
-                         WHERE project_id = 'project-1' AND resource_id = ?3",
-                    params![project_id, resource_id, resource.id.as_str()],
-                )
-                .is_err()
+        let refused = store.connection.execute(
+            "UPDATE project_resources SET project_id = ?1, resource_id = ?2
+                 WHERE project_id = 'project-1' AND resource_id = ?3",
+            params![project_id, resource_id, resource.id.as_str()],
+        );
+        assert_eq!(
+            refused.as_ref().err().and_then(constraint_message),
+            Some("FOREIGN KEY constraint failed"),
+            "{project_id} {resource_id}"
         );
     }
     Ok(())
@@ -247,7 +251,13 @@ fn authoritative_metadata_snapshot_uses_indexed_payload_without_canonical_reads(
     assert_eq!(metadata.resources[0].id, created.id);
     assert!(metadata.resources[0].entrypoint_content.is_empty());
     assert_eq!(metadata.resources[0].files, created.files);
-    assert!(store.authoritative_snapshot().is_err());
+    let snapshot = store.authoritative_snapshot();
+    assert!(
+        matches!(&snapshot, Err(LibraryError::Read { path, source })
+            if source.kind() == std::io::ErrorKind::NotFound
+                && path.ends_with(Path::new("canonical").join(&created.entrypoint_path))),
+        "{snapshot:?}"
+    );
     Ok(())
 }
 

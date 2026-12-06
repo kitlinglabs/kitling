@@ -31,7 +31,7 @@ pub fn resolve_library_location(data_root: &Path) -> Result<LibraryLocation, Lib
 #[cfg(test)]
 mod tests {
     use super::resolve_library_location;
-    use crate::{authoring::LibraryWriteSession, library_store::LibraryStore};
+    use crate::{LibraryError, authoring::LibraryWriteSession, library_store::LibraryStore};
     use rusqlite::{Connection, TransactionBehavior};
     use std::error::Error;
 
@@ -89,8 +89,24 @@ mod tests {
         let _writer = LibraryWriteSession::acquire(parent.path())?;
         let transaction = migrating.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute(set_marker, [current.to_string()])?;
-        assert!(LibraryStore::open_projection(parent.path()).is_err());
-        assert!(resolve_library_location(parent.path()).is_err());
+        let projected = LibraryStore::open_projection(parent.path()).map(drop);
+        let unsupported = format!(
+            "library index schema version {} is unsupported; recreate the library",
+            current - 1
+        );
+        assert!(
+            matches!(&projected, Err(LibraryError::Invalid(message)) if *message == unsupported),
+            "{projected:?}"
+        );
+        let resolved = resolve_library_location(parent.path());
+        let locked = format!(
+            "library is locked by another writer: {}",
+            parent.path().join(".kitling-library.lock").display()
+        );
+        assert!(
+            matches!(&resolved, Err(LibraryError::Invalid(message)) if *message == locked),
+            "{resolved:?}"
+        );
 
         transaction.commit()?;
         assert_eq!(resolve_library_location(parent.path())?.id, id);

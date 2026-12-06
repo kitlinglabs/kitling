@@ -193,7 +193,12 @@ fn a_panic_inside_a_projection_snapshot_ends_its_transaction()
         })
     }));
 
-    assert!(panicked.is_err());
+    let message = panicked.err().and_then(|payload| {
+        payload
+            .downcast_ref::<&str>()
+            .map(|message| (*message).to_owned())
+    });
+    assert_eq!(message.as_deref(), Some("panic inside the snapshot"));
     assert!(
         projection.connection.is_autocommit(),
         "the panicked snapshot left its read transaction open"
@@ -211,7 +216,12 @@ fn a_database_being_created_cannot_be_read_until_it_commits()
     creating.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
     let transaction = creating.transaction_with_behavior(TransactionBehavior::Immediate)?;
     super::super::schema::initialize_current_schema(&transaction)?;
-    assert!(LibraryStore::open_projection(root.path()).is_err());
+    let opened = LibraryStore::open_projection(root.path()).map(drop);
+    assert!(
+        matches!(&opened, Err(LibraryError::Invalid(message)) if message
+            == "existing library database has no current schema marker; refusing to read a partial database"),
+        "{opened:?}"
+    );
 
     transaction.commit()?;
     LibraryStore::open_projection(root.path())?;
@@ -356,8 +366,23 @@ fn a_database_file_that_is_not_sqlite_fails_closed_without_being_replaced()
     let garbage = b"this is not an SQLite database, and it must survive the open attempt";
     fs::write(&database, garbage)?;
 
-    assert!(LibraryStore::open(root.path()).is_err());
-    assert!(LibraryStore::open_projection(root.path()).is_err());
+    let not_a_database = |result: Result<LibraryStore, LibraryError>, expected: &str| {
+        let result = result.map(drop);
+        assert!(
+            matches!(&result, Err(LibraryError::Sqlite { context, source })
+                if *context == expected
+                    && source.sqlite_error_code() == Some(ErrorCode::NotADatabase)),
+            "{result:?}"
+        );
+    };
+    not_a_database(
+        LibraryStore::open(root.path()),
+        "enable library write-ahead log",
+    );
+    not_a_database(
+        LibraryStore::open_projection(root.path()),
+        "inspect library metadata schema",
+    );
     assert_eq!(fs::read(&database)?, garbage);
     Ok(())
 }

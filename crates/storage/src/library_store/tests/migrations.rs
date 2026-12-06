@@ -430,6 +430,19 @@ fn a_version_31_upgrade_keeps_rows_and_takes_new_values() -> TestResult {
              VALUES ('run-1', 'skill-1', 0, 0, 'manual', 'running');
          INSERT INTO resource_off (resource_id) VALUES ('skill-1');",
     )?;
+    let taken: (String, String, i64) = old.query_row(
+        "SELECT updates.paused, runs.status,
+                (SELECT COUNT(*) FROM resource_off WHERE resource_id = 'skill-1')
+             FROM upstream_member_updates AS updates, eval_runs AS runs
+             WHERE updates.resource_id = 'skill-1' AND runs.run_id = 'run-1'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(
+        taken,
+        ("unfinished".to_owned(), "running".to_owned(), 1),
+        "the rebuilt tables hold the new values"
+    );
     Ok(())
 }
 
@@ -537,7 +550,12 @@ fn a_version_33_upgrade_adds_saved_copy_revisions() -> TestResult {
         "INSERT INTO resource_heads (resource_id, revision_id) VALUES ('skill-1', 'rev-saved')",
         [],
     );
-    assert!(insert_head.is_err(), "trigger must reject saved copy head");
+    let saved_copy_head = Some("a saved copy revision cannot be the head");
+    assert_eq!(
+        insert_head.as_ref().err().and_then(constraint_message),
+        saved_copy_head,
+        "trigger must reject saved copy head"
+    );
     old.execute(
         "INSERT INTO resource_heads (resource_id, revision_id) VALUES ('skill-1', 'rev-head')",
         [],
@@ -546,8 +564,9 @@ fn a_version_33_upgrade_adds_saved_copy_revisions() -> TestResult {
         "UPDATE resource_heads SET revision_id = 'rev-saved' WHERE resource_id = 'skill-1'",
         [],
     );
-    assert!(
-        update_head.is_err(),
+    assert_eq!(
+        update_head.as_ref().err().and_then(constraint_message),
+        saved_copy_head,
         "trigger must reject updating head to a saved copy"
     );
     old.execute("DELETE FROM resources WHERE id = 'skill-1'", [])?;

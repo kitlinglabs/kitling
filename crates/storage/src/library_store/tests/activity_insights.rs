@@ -246,9 +246,17 @@ fn malformed_activity_history_baseline_is_rejected_by_all_storage_paths()
         "INSERT INTO workspace_meta (key, value) VALUES (?1, ?2)",
         params![ACTIVITY_HISTORY_START_KEY, "-1"],
     )?;
-    assert!(store.activity_history_start_ms().is_err());
-    assert!(store.record_activity_events(&[], None).is_err());
-    assert!(store.clear_activity_history(0).is_err());
+    for (path, result) in [
+        ("read", store.activity_history_start_ms().map(drop)),
+        ("record", store.record_activity_events(&[], None).map(drop)),
+        ("clear", store.clear_activity_history(0).map(drop)),
+    ] {
+        assert!(
+            matches!(&result, Err(LibraryError::Invalid(message))
+                if message == "activity history baseline must not be negative"),
+            "{path}: {result:?}"
+        );
+    }
     Ok(())
 }
 
