@@ -663,22 +663,9 @@ fn serve_callback(
 ) -> io::Result<CallbackOutcome> {
     stream.set_nonblocking(false)?;
     let mut buffer = [0_u8; 8 * 1024];
-    let mut size = 0;
-    loop {
-        stream.set_read_timeout(Some(io_time_remaining(deadline)?))?;
-        match stream.read(&mut buffer[size..]) {
-            Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-            Ok(read) => size += read,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        }
-        if buffer[..size].windows(2).any(|bytes| bytes == b"\r\n") {
-            break;
-        }
-        if size == buffer.len() {
-            return Err(io::Error::from(io::ErrorKind::InvalidData));
-        }
-    }
+    let size = read_request_line(stream, &mut buffer, |stream| {
+        stream.set_read_timeout(Some(io_time_remaining(deadline)?))
+    })?;
     let request_text = String::from_utf8_lossy(&buffer[..size]);
     let callback_url = request_text
         .lines()
@@ -704,6 +691,32 @@ fn serve_callback(
     // be written.
     write_page(stream, deadline, page).ok();
     Ok(outcome)
+}
+
+/// Reads into `buffer` until it holds the end of the request line, however the request arrives
+/// in pieces, and returns how much it read. `before_read` runs before every read; the socket
+/// sets its remaining timeout there.
+fn read_request_line<S: Read>(
+    stream: &mut S,
+    buffer: &mut [u8],
+    mut before_read: impl FnMut(&mut S) -> io::Result<()>,
+) -> io::Result<usize> {
+    let mut size = 0;
+    loop {
+        before_read(stream)?;
+        match stream.read(&mut buffer[size..]) {
+            Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+            Ok(read) => size += read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+        if buffer[..size].windows(2).any(|bytes| bytes == b"\r\n") {
+            return Ok(size);
+        }
+        if size == buffer.len() {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+    }
 }
 
 fn callback_outcome(query: &HashMap<String, String>, issuer: &str) -> CallbackOutcome {

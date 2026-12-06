@@ -1060,6 +1060,18 @@ mod tests {
         );
     }
 
+    const NOT_PLAIN_JSON: &str = "its settings file isn’t plain JSON";
+    const NOT_AN_OBJECT: &str = "its settings file isn’t a JSON object";
+
+    /// Asserts the settings file was refused for `reason`, not for some other failure.
+    #[track_caller]
+    fn assert_refused<T: std::fmt::Debug>(result: &Result<T, McpConnectError>, reason: &str) {
+        assert!(
+            matches!(result, Err(McpConnectError::Io(message)) if message.starts_with(reason)),
+            "{result:?}"
+        );
+    }
+
     /// A file Kitling cannot parse is left alone rather than replaced, so nothing the person
     /// wrote is lost.
     #[test]
@@ -1067,15 +1079,15 @@ mod tests {
         let add = |existing: &str| {
             mcp_servers_with_kitling(existing, kitling_server_entry(McpClient::Cursor))
         };
-        assert!(add("{broken").is_err());
-        assert!(add("[]").is_err());
-        assert!(add(r#"{"mcpServers":[]}"#).is_err());
+        assert_refused(&add("{broken"), NOT_PLAIN_JSON);
+        assert_refused(&add("[]"), NOT_AN_OBJECT);
+        assert_refused(&add(r#"{"mcpServers":[]}"#), NOT_AN_OBJECT);
 
         let home = tempfile::tempdir()?;
         let path = settings_path_in(McpClient::Cursor, home.path());
         std::fs::create_dir_all(home.path().join(".cursor"))?;
         std::fs::write(&path, "{broken")?;
-        assert!(add_kitling_to_settings_file(&path, add).is_err());
+        assert_refused(&add_kitling_to_settings_file(&path, add), NOT_PLAIN_JSON);
         assert_eq!(std::fs::read_to_string(&path)?, "{broken");
         Ok(())
     }
@@ -1145,12 +1157,12 @@ mod tests {
         assert_eq!(keys, ["theme", "mcpServers", "general"]);
         assert_eq!(mcp_servers_connection(&updated), McpConnection::Connected);
         // A file with comments is refused, not rewritten without them.
-        assert!(
-            mcp_servers_with_kitling(
+        assert_refused(
+            &mcp_servers_with_kitling(
                 "{\n  // mine\n  \"theme\": \"Dracula\"\n}",
-                kitling_server_entry(McpClient::Gemini)
-            )
-            .is_err()
+                kitling_server_entry(McpClient::Gemini),
+            ),
+            NOT_PLAIN_JSON,
         );
     }
 

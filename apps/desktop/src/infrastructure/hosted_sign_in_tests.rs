@@ -40,15 +40,23 @@ fn hosted_runtime(
     (runtime, opened)
 }
 
-fn run_until(
-    cx: &mut gpui::TestAppContext,
-    mut done: impl FnMut(&mut gpui::TestAppContext) -> bool,
-) {
+/// Runs until the sign-in ends, whichever way: the runtime notifies once it has stored the
+/// account or recorded the error. Parking lets the loopback service and the callback thread
+/// wake the test.
+fn run_until_signed_in_or_failed(cx: &mut gpui::TestAppContext, runtime: &Entity<AccountRuntime>) {
     cx.executor().allow_parking();
-    let started = std::time::Instant::now();
-    while !done(cx) && started.elapsed() < std::time::Duration::from_secs(30) {
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    let (ended, ending) = async_channel::bounded(1);
+    let _observation = cx.update(|cx| {
+        cx.observe(runtime, move |runtime, cx| {
+            if runtime.read(cx).sign_in_step().is_none() {
+                let _ = ended.try_send(());
+            }
+        })
+    });
+    if runtime.read_with(cx, |runtime, _| runtime.sign_in_step().is_some()) {
+        cx.foreground_executor()
+            .block_test(ending.recv())
+            .unwrap_or_else(|error| panic!("the sign-in never ended: {error}"));
     }
     cx.run_until_parked();
 }
@@ -69,7 +77,7 @@ fn oauth_sign_in_stores_the_tokens(cx: &mut gpui::TestAppContext) {
     runtime.update(cx, |runtime, cx| {
         runtime.begin_browser_auth(BrowserAuthMode::SignUp, cx);
     });
-    run_until(cx, |_| credentials.saves() > 0);
+    run_until_signed_in_or_failed(cx, &runtime);
 
     let Some(Credential::OAuth(stored)) = credentials.credential() else {
         panic!("no OAuth tokens were stored: {:?}", credentials.load());
@@ -109,9 +117,7 @@ fn a_sign_in_cancelled_in_the_browser_stores_nothing(cx: &mut gpui::TestAppConte
     runtime.update(cx, |runtime, cx| {
         runtime.begin_browser_auth(BrowserAuthMode::SignIn, cx);
     });
-    run_until(cx, |cx| {
-        runtime.read_with(cx, |runtime, _| runtime.sign_in_step().is_none())
-    });
+    run_until_signed_in_or_failed(cx, &runtime);
     runtime.read_with(cx, |runtime, _| {
         assert_eq!(
             runtime.auth_error(),

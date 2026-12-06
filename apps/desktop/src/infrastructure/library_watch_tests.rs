@@ -113,7 +113,13 @@ fn plugin_root_events_ask_only_for_a_plugin_observation() -> TestResult {
     Ok(())
 }
 
-fn wait_for_plugin_invalidation(runtime: &LibraryWatchRuntime) -> Option<WatchInvalidation> {
+/// Waits, in real time, for the native watcher to report an invalidation that `wanted` accepts,
+/// coalescing everything it reported up to then. The watcher's thread delivers through a
+/// channel this cannot block on, so it polls.
+fn wait_for_invalidation(
+    runtime: &LibraryWatchRuntime,
+    wanted: impl Fn(&WatchInvalidation) -> bool,
+) -> Option<WatchInvalidation> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut seen: Option<WatchInvalidation> = None;
     while Instant::now() < deadline {
@@ -122,10 +128,7 @@ fn wait_for_plugin_invalidation(runtime: &LibraryWatchRuntime) -> Option<WatchIn
                 seen = WatchInvalidation::coalesce(seen.into_iter().chain([invalidation]));
             }
         }
-        if seen
-            .as_ref()
-            .is_some_and(WatchInvalidation::plugin_observation)
-        {
+        if seen.as_ref().is_some_and(&wanted) {
             return seen;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -142,10 +145,13 @@ fn a_plugin_root_created_after_arming_is_watched_after_its_rearm() -> TestResult
     std::fs::create_dir_all(&library)?;
     std::fs::create_dir_all(&claude)?;
     let settings = claude.join("settings.local.json");
+    // A source root gives the rearmed watcher something to report before the edit.
+    let skills = claude.join("skills");
+    std::fs::create_dir_all(&skills)?;
     let mut runtime = start_with_sources_activity_and_detection(
         &library,
         WatchedRoots {
-            sources: &[],
+            sources: std::slice::from_ref(&skills),
             plugins: std::slice::from_ref(&settings),
         },
         &[],
@@ -163,11 +169,14 @@ fn a_plugin_root_created_after_arming_is_watched_after_its_rearm() -> TestResult
     assert!(appeared.needs_plugin_rearm());
     runtime.rearm()?;
     assert!(runtime.plan.source_roots_watched.contains(&settings));
-    let _ = runtime.drain_messages();
 
-    std::thread::sleep(Duration::from_millis(200));
+    // Once the rearmed watcher reports a later write, everything before it has been reported
+    // too, so the plugin edit that follows is the only plugin change left to see.
+    std::fs::write(skills.join("probe"), "probe")?;
+    wait_for_invalidation(&runtime, |change| change.sources.is_some())
+        .ok_or("the rearmed watcher reported nothing")?;
     std::fs::write(&settings, r#"{"enabledPlugins":{}}"#)?;
-    let edited = wait_for_plugin_invalidation(&runtime)
+    let edited = wait_for_invalidation(&runtime, WatchInvalidation::plugin_observation)
         .ok_or("an edit to the appeared plugin record was not observed")?;
     assert!(edited.plugin_observation());
     Ok(())

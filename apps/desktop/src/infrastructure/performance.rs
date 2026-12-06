@@ -330,7 +330,11 @@ mod tests {
     #[test]
     fn ledger_rejects_unavailable_destination_and_preserves_complete_events() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
-        assert!(Ledger::open(directory.path()).is_err());
+        let refused = Ledger::open(directory.path()).map(|_| ());
+        assert!(
+            matches!(&refused, Err(error) if error.kind() == io::ErrorKind::IsADirectory),
+            "{refused:?}"
+        );
         let destination = directory.path().join("nested/events.jsonl");
         let mut ledger = Some(Ledger::open(&destination)?);
         record_ledger_event(&mut ledger, "library_open", "start");

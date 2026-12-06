@@ -89,7 +89,11 @@ fn failed_rotation_recovers_after_destination_is_repaired() -> io::Result<()> {
     let mut log = RotatingLog::open(directory.path(), 8)?;
     log.write_all(b"original")?;
     fs::create_dir(log.path(1))?;
-    assert!(log.write_all(b"next").is_err());
+    assert_refused(
+        log.write_all(b"next"),
+        io::ErrorKind::Other,
+        Some("diagnostic rotation source is not a regular file"),
+    );
     assert!(log.failed);
     assert_eq!(fs::read(log.path(0))?, b"original");
     fs::remove_dir(log.path(1))?;
@@ -244,7 +248,11 @@ fn rotation_retains_bounded_recent_records() -> io::Result<()> {
 fn second_writer_fails_without_disturbing_capture() -> io::Result<()> {
     let directory = tempfile::tempdir()?;
     let mut first = RotatingLog::open(directory.path(), FILE_BYTES)?;
-    assert!(RotatingLog::open(directory.path(), FILE_BYTES).is_err());
+    assert_refused(
+        RotatingLog::open(directory.path(), FILE_BYTES),
+        io::ErrorKind::WouldBlock,
+        None,
+    );
     first.write_all(b"still writing\n")?;
     drop(first);
     assert!(RotatingLog::open(directory.path(), FILE_BYTES).is_ok());
@@ -295,7 +303,11 @@ fn unavailable_destination_is_reported_as_an_error() -> io::Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("file");
     fs::write(&path, b"existing data")?;
-    assert!(RotatingLog::open(&path, FILE_BYTES).is_err());
+    assert_refused(
+        RotatingLog::open(&path, FILE_BYTES),
+        io::ErrorKind::AlreadyExists,
+        None,
+    );
     assert_eq!(fs::read(path)?, b"existing data");
     Ok(())
 }
@@ -309,7 +321,11 @@ fn capture_rejects_symlinks_and_creates_private_files() -> io::Result<()> {
     fs::write(&target, b"original")?;
     let path = directory.path().join("kitling.log");
     symlink(&target, &path)?;
-    assert!(RotatingLog::open(directory.path(), FILE_BYTES).is_err());
+    assert_refused(
+        RotatingLog::open(directory.path(), FILE_BYTES),
+        io::ErrorKind::Other,
+        Some("diagnostic destination is not a regular file"),
+    );
     assert_eq!(fs::read(&target)?, b"original");
     fs::remove_file(&path)?;
     let _log = RotatingLog::open(directory.path(), FILE_BYTES)?;
@@ -389,4 +405,16 @@ fn a_repeating_record_is_written_at_most_the_limit_and_then_summarised() {
         "{after:#?}"
     );
     assert!(after[1].contains("/home/.claude/skills/gone"), "{after:#?}");
+}
+
+/// Asserts `result` failed with `kind` and, when given, exactly `message`.
+#[track_caller]
+fn assert_refused<T>(result: io::Result<T>, kind: io::ErrorKind, message: Option<&str>) {
+    let Err(error) = result else {
+        panic!("expected a {kind:?} error, but it succeeded");
+    };
+    assert_eq!(error.kind(), kind, "{error}");
+    if let Some(message) = message {
+        assert_eq!(error.to_string(), message);
+    }
 }

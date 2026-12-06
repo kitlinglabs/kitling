@@ -234,7 +234,17 @@ fn cancelling_mid_wait_returns_promptly_and_releases_the_listener()
     let cancel = BrowserAuthCancel::default();
     let waiting = cancel.clone();
     let wait = thread::spawn(move || futures::executor::block_on(flow.wait_for_code(&waiting)));
-    thread::sleep(Duration::from_millis(60));
+    // A stray request is answered and ignored, so its answer proves the wait is listening.
+    let mut stray = TcpStream::connect(("127.0.0.1", address))?;
+    stray.set_read_timeout(Some(TEST_WAIT))?;
+    stray.write_all(b"GET /favicon.ico HTTP/1.1\r\n\r\n")?;
+    let mut answer = String::new();
+    stray.read_to_string(&mut answer)?;
+    assert!(
+        answer.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+        "{answer}"
+    );
+
     let cancelled_at = Instant::now();
     cancel.cancel();
     let result = wait.join().map_err(|_| io::Error::other("wait panicked"))?;
@@ -255,31 +265,44 @@ fn cancel_raised_before_the_wait_starts_ends_it() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
+/// The request line is read across as many reads as it arrives in, each read getting its
+/// timeout first.
 #[test]
-fn a_fragmented_callback_is_still_read() -> Result<(), Box<dyn std::error::Error>> {
-    let client = HostedAccountClient::with_api_base(Some("http://127.0.0.1:9"));
-    let flow = client.begin_browser_auth(BrowserAuthMode::SignIn)?;
-    let url = flow.authorization_url().to_owned();
-    let port = query_value(&url, "redirect_uri")
-        .and_then(|uri| Url::parse(&uri).ok())
-        .and_then(|uri| uri.port())
-        .unwrap_or_default();
-    let state = query_value(&url, "state").unwrap_or_default();
-    let wait = thread::spawn(move || {
-        futures::executor::block_on(flow.wait_for_code(&BrowserAuthCancel::default()))
-    });
-    let mut browser = TcpStream::connect(("127.0.0.1", port))?;
-    browser.set_read_timeout(Some(TEST_WAIT))?;
-    browser.write_all(b"GET /callback?code=code-1")?;
-    thread::sleep(Duration::from_millis(50));
-    write!(browser, "&state={state} HTTP/1.1\r\n\r\n")?;
-    let mut answer = String::new();
-    browser.read_to_string(&mut answer)?;
-    let grant = wait
-        .join()
-        .map_err(|_| io::Error::other("wait panicked"))??;
-    assert_eq!(grant.code.expose_secret(), "code-1");
-    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"));
+fn a_fragmented_callback_is_still_read() -> io::Result<()> {
+    struct Fragments(std::collections::VecDeque<&'static [u8]>);
+    impl Read for Fragments {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let Some(fragment) = self.0.pop_front() else {
+                return Ok(0);
+            };
+            buffer[..fragment.len()].copy_from_slice(fragment);
+            Ok(fragment.len())
+        }
+    }
+    let mut stream = Fragments(
+        [
+            b"GET /callback?code=code-1".as_slice(),
+            b"&state=STATE HTTP/1.1\r\n\r\n".as_slice(),
+            b"never read".as_slice(),
+        ]
+        .into(),
+    );
+    let mut buffer = [0_u8; 1024];
+    let mut timeouts = 0;
+    let size = read_request_line(&mut stream, &mut buffer, |_| {
+        timeouts += 1;
+        Ok(())
+    })?;
+    assert_eq!(
+        &buffer[..size],
+        b"GET /callback?code=code-1&state=STATE HTTP/1.1\r\n\r\n"
+    );
+    assert_eq!(timeouts, 2, "each read sets its timeout");
+    assert_eq!(
+        stream.0.len(),
+        1,
+        "reading stopped at the end of the request line"
+    );
     Ok(())
 }
 
