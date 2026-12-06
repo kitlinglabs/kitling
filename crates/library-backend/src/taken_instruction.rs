@@ -1096,7 +1096,7 @@ impl SqliteLibraryBackend {
                 },
                 &operation.ledger_step(),
             )?;
-            let installed = self.install_targets(library, resource_id, targets, true, operation)?;
+            let installed = self.install_targets(library, resource_id, targets, operation)?;
             let outcome = installed.or(Some(removed));
             if matches!(outcome, Some(OperationResult::Completed(_))) {
                 let now = self.edit_flow.now();
@@ -1177,15 +1177,13 @@ impl SqliteLibraryBackend {
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
         let resource_id = &resource.id;
-        let mut last = self.apply_planned_install(library, resource, plan, true, operation)?;
+        let mut last = self.apply_planned_install(library, resource, plan, operation)?;
         if matches!(last, Some(OperationResult::Completed(_))) {
             self.sync_guard
                 .record_overwrite(resource_id, &first.id, self.edit_flow.now());
         }
         for &other in targets.iter().filter(|other| other.id != first.id) {
-            if let Some(installed) =
-                self.install_current(library, resource_id, other, true, operation)?
-            {
+            if let Some(installed) = self.install_current(library, resource_id, other, operation)? {
                 if matches!(installed, OperationResult::Completed(_)) {
                     self.sync_guard
                         .record_overwrite(resource_id, &other.id, self.edit_flow.now());
@@ -1243,7 +1241,7 @@ impl SqliteLibraryBackend {
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
         let origin = delivered_copy_origin(receipt, target, resource);
         self.use_copy_as_head(resource, files, (&origin, CopyOrigin::EditedInHarness))?;
-        self.install_current(library, &resource.id, target, true, operation)
+        self.install_current(library, &resource.id, target, operation)
     }
 
     fn save_copy_version(
@@ -1305,19 +1303,18 @@ impl SqliteLibraryBackend {
     }
 
     /// Installs the Library's current version at `target` when its plan changes anything;
-    /// `None` when the Target already holds it. Files Kitling holds no receipt for are written
-    /// over only when `copy_kept` (the copy there is already kept as a version).
+    /// `None` when the Target already holds it. Callers have already saved any unverified copy at
+    /// `target` as a version, so replacing unverified files is allowed.
     pub(super) fn install_current(
         &mut self,
         library: &LibraryId,
         resource_id: &ResourceId,
         target: &HarnessTarget,
-        copy_kept: bool,
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
         let (resource, _, precondition) = self.current_with_precondition(resource_id)?;
         let plan = self.plain_install_plan(resource_id, resource.kind, target, &precondition)?;
-        self.apply_planned_install(library, &resource, plan, copy_kept, operation)
+        self.apply_planned_install(library, &resource, plan, operation)
     }
 
     fn apply_planned_install(
@@ -1325,11 +1322,9 @@ impl SqliteLibraryBackend {
         library: &LibraryId,
         resource: &Resource,
         plan: TargetInstallPlan,
-        copy_kept: bool,
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let delivers = plan.needs_automatic_delivery(resource)
-            || (copy_kept && plan.replaces_unverified_files());
+        let delivers = plan.needs_automatic_delivery(resource) || plan.replaces_unverified_files();
         if !delivers {
             return Ok(None);
         }
@@ -1347,13 +1342,12 @@ impl SqliteLibraryBackend {
         library: &LibraryId,
         resource_id: &ResourceId,
         targets: &[&HarnessTarget],
-        copy_kept: bool,
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
         let mut last = None;
         for target in targets {
             if let Some(installed) =
-                self.install_current(library, resource_id, target, copy_kept, operation)?
+                self.install_current(library, resource_id, target, operation)?
             {
                 last = Some(installed);
             }

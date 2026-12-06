@@ -158,7 +158,7 @@ type ResourceDeletionMetadata = (
 /// not decide (missing, blocked) and `Outdated` keep the stored status.
 const fn reviewed_status(
     stored: InstallationStatus,
-    reviewed: engine::insights::deletion::DeletionArtifactState,
+    reviewed: DeletionArtifactState,
 ) -> InstallationStatus {
     match (stored, reviewed) {
         (_, DeletionArtifactState::Modified) => InstallationStatus::Modified,
@@ -273,42 +273,36 @@ impl SqliteLibraryBackend {
         targets: &[HarnessTarget],
         installation: &domain::installation::InstallationReceipt,
     ) -> (DeletionArtifactState, Option<DeletionBlock>) {
-        targets
-            .iter()
-            .find(|target| target.id == installation.target_id)
-            .map_or(
-                (
+        crate::target_of(targets, installation).map_or(
+            (
+                DeletionArtifactState::Blocked,
+                Some(DeletionBlock::CantInspect),
+            ),
+            |target| match self
+                .harness_target_gateway
+                .inspect(resource, target, Some(installation))
+            {
+                Ok(InstallationStatus::InSync) => (DeletionArtifactState::Clean, None),
+                Ok(InstallationStatus::Missing | InstallationStatus::NotInstalled) => {
+                    (DeletionArtifactState::Missing, None)
+                }
+                Ok(InstallationStatus::Modified | InstallationStatus::Outdated) => (
+                    DeletionArtifactState::Modified,
+                    Some(DeletionBlock::ChangedInHarness),
+                ),
+                Ok(InstallationStatus::Blocked) | Err(_) => (
                     DeletionArtifactState::Blocked,
                     Some(DeletionBlock::CantInspect),
                 ),
-                |target| match self.harness_target_gateway.inspect(
-                    resource,
-                    target,
-                    Some(installation),
-                ) {
-                    Ok(InstallationStatus::InSync) => (DeletionArtifactState::Clean, None),
-                    Ok(InstallationStatus::Missing | InstallationStatus::NotInstalled) => {
-                        (DeletionArtifactState::Missing, None)
-                    }
-                    Ok(InstallationStatus::Modified | InstallationStatus::Outdated) => (
-                        DeletionArtifactState::Modified,
-                        Some(DeletionBlock::ChangedInHarness),
-                    ),
-                    Ok(InstallationStatus::Blocked) | Err(_) => (
-                        DeletionArtifactState::Blocked,
-                        Some(DeletionBlock::CantInspect),
-                    ),
-                },
-            )
+            },
+        )
     }
 
     fn receipt_project_id(
         targets: &[HarnessTarget],
         installation: &domain::installation::InstallationReceipt,
     ) -> Option<domain::identifiers::ProjectId> {
-        targets
-            .iter()
-            .find(|target| target.id == installation.target_id)
+        crate::target_of(targets, installation)
             .and_then(|target| target.project_id.as_deref())
             .and_then(|id| domain::identifiers::ProjectId::try_new(id).ok())
     }
@@ -399,7 +393,7 @@ impl SqliteLibraryBackend {
         source: &NativeSourceRef,
         projects: &[domain::library::Project],
         recoverable: &[String],
-    ) -> engine::insights::deletion::DeletionArtifactState {
+    ) -> DeletionArtifactState {
         let allowed_roots =
             native_source_removal_roots(&self.harness_environment, projects, source);
         source_deletion_view(
@@ -696,6 +690,7 @@ impl SqliteLibraryBackend {
 
         let (recoverable, library) = self.recoverable_content(&resource);
         let mut source_alias_removals = Vec::new();
+        let mut source_removal = None;
         for source in &selected_sources {
             let allowed_roots =
                 native_source_removal_roots(&self.harness_environment, &projects, source);
@@ -715,33 +710,18 @@ impl SqliteLibraryBackend {
                 view.alias_target(),
                 "availability removal",
             )?);
+            if source_removal.is_none()
+                && view.state == DeletionArtifactState::Clean
+                && let (Some(target), Some(installation)) = (view.target, view.installation)
+            {
+                source_removal = Some((target, installation));
+            }
         }
-
-        let source_removal = selected_sources.iter().find_map(|source| {
-            let allowed_roots =
-                native_source_removal_roots(&self.harness_environment, &projects, source);
-            let view = source_deletion_view(
-                &recoverable,
-                library.as_ref(),
-                &resource,
-                source,
-                &allowed_roots,
-                &projects,
-                &self.harness_environment,
-            );
-            matches!(
-                view.state,
-                engine::insights::deletion::DeletionArtifactState::Clean
-            )
-            .then_some((view.target?, view.installation?))
-        });
         let mut receipt_removals = selected_receipts
             .iter()
             .filter(|installation| installation.linked_alias.is_some())
             .filter_map(|installation| {
-                targets
-                    .iter()
-                    .find(|target| target.id == installation.target_id)
+                crate::target_of(&targets, installation)
                     .cloned()
                     .map(|target| (target, installation.clone()))
             })
@@ -749,16 +729,12 @@ impl SqliteLibraryBackend {
         if let Some(installation) = selected_receipts
             .iter()
             .find(|installation| installation.linked_alias.is_none())
-            && let Some(target) = targets
-                .iter()
-                .find(|target| target.id == installation.target_id)
+            && let Some(target) = crate::target_of(&targets, installation)
         {
             receipt_removals.push((target.clone(), installation.clone()));
         }
-        if matches!(
-            plan.artifact.state,
-            engine::insights::deletion::DeletionArtifactState::Clean
-        ) && source_removal.is_none()
+        if matches!(plan.artifact.state, DeletionArtifactState::Clean)
+            && source_removal.is_none()
             && receipt_removals.is_empty()
             && source_alias_removals.is_empty()
         {
@@ -768,10 +744,7 @@ impl SqliteLibraryBackend {
         }
 
         self.checkpoint_external_effect(operation)?;
-        if matches!(
-            plan.artifact.state,
-            engine::insights::deletion::DeletionArtifactState::Clean
-        ) {
+        if matches!(plan.artifact.state, DeletionArtifactState::Clean) {
             if !receipt_removals.is_empty() {
                 for (target, installation) in &receipt_removals {
                     self.harness_target_gateway.remove(target, installation)?;
@@ -784,8 +757,7 @@ impl SqliteLibraryBackend {
         }
         if matches!(
             plan.artifact.state,
-            engine::insights::deletion::DeletionArtifactState::Clean
-                | engine::insights::deletion::DeletionArtifactState::Missing
+            DeletionArtifactState::Clean | DeletionArtifactState::Missing
         ) {
             remove_source_aliases(&source_alias_removals)?;
         }
@@ -840,8 +812,7 @@ impl SqliteLibraryBackend {
             // project trust).
             let copy_is_gone = matches!(
                 plan.artifact.state,
-                engine::insights::deletion::DeletionArtifactState::Clean
-                    | engine::insights::deletion::DeletionArtifactState::Missing
+                DeletionArtifactState::Clean | DeletionArtifactState::Missing
             );
             let mut source_changes = Vec::new();
             let mut forgotten = Vec::new();
@@ -1048,10 +1019,7 @@ impl SqliteLibraryBackend {
                 }
             };
             if artifact_exists {
-                if matches!(
-                    planned.state,
-                    engine::insights::deletion::DeletionArtifactState::Missing
-                ) {
+                if matches!(planned.state, DeletionArtifactState::Missing) {
                     return Err(SqliteLibraryBackendError::invalid(
                         "native artifact appeared after deletion was prepared".to_owned(),
                     ));
@@ -1070,14 +1038,11 @@ impl SqliteLibraryBackend {
                     .iter()
                     .filter(|receipt| receipt.linked_alias.is_some())
                 {
-                    let alias_target = targets
-                        .iter()
-                        .find(|target| target.id == receipt.target_id)
-                        .ok_or_else(|| {
-                            SqliteLibraryBackendError::invalid(
-                                "linked alias target is no longer available".to_owned(),
-                            )
-                        })?;
+                    let alias_target = crate::target_of(&targets, receipt).ok_or_else(|| {
+                        SqliteLibraryBackendError::invalid(
+                            "linked alias target is no longer available".to_owned(),
+                        )
+                    })?;
                     aliases.push((alias_target.clone(), (*receipt).clone()));
                 }
                 let owner = receipts
@@ -1088,14 +1053,11 @@ impl SqliteLibraryBackend {
                             "linked installation has no regular owner".to_owned(),
                         )
                     })?;
-                let owner_target = targets
-                    .iter()
-                    .find(|target| target.id == owner.target_id)
-                    .ok_or_else(|| {
-                        SqliteLibraryBackendError::invalid(
-                            "linked owner target is no longer available".to_owned(),
-                        )
-                    })?;
+                let owner_target = crate::target_of(&targets, owner).ok_or_else(|| {
+                    SqliteLibraryBackendError::invalid(
+                        "linked owner target is no longer available".to_owned(),
+                    )
+                })?;
                 if confirmed_change {
                     // The first verification: the copy still holds the changed bytes the person
                     // confirmed, or nothing of the Resource is removed.
@@ -1161,11 +1123,10 @@ impl SqliteLibraryBackend {
                 continue;
             }
             match view.state {
-                engine::insights::deletion::DeletionArtifactState::Missing => {}
+                DeletionArtifactState::Missing => {}
                 // A link to files outside Kitling's folders: the link alone leaves, above.
-                engine::insights::deletion::DeletionArtifactState::Clean
-                    if view.link_only_target.is_some() => {}
-                engine::insights::deletion::DeletionArtifactState::Clean => {
+                DeletionArtifactState::Clean if view.link_only_target.is_some() => {}
+                DeletionArtifactState::Clean => {
                     let target = view.target.as_ref().ok_or_else(|| {
                         SqliteLibraryBackendError::invalid(
                             "native source target is unavailable".to_owned(),
@@ -1178,7 +1139,7 @@ impl SqliteLibraryBackend {
                     })?;
                     source_removals.push((target.clone(), installation.clone()));
                 }
-                engine::insights::deletion::DeletionArtifactState::Modified
+                DeletionArtifactState::Modified
                     if planned.state == DeletionArtifactState::ConfirmedChanged =>
                 {
                     let (Some(target), Some(installation), Some(expected)) = (
@@ -1192,9 +1153,9 @@ impl SqliteLibraryBackend {
                     };
                     trash_moves.push((target.clone(), installation.clone(), expected.clone()));
                 }
-                engine::insights::deletion::DeletionArtifactState::Modified
-                | engine::insights::deletion::DeletionArtifactState::ConfirmedChanged
-                | engine::insights::deletion::DeletionArtifactState::Blocked => {
+                DeletionArtifactState::Modified
+                | DeletionArtifactState::ConfirmedChanged
+                | DeletionArtifactState::Blocked => {
                     return Err(SqliteLibraryBackendError::invalid(
                         "native source is not safe to remove".to_owned(),
                     ));

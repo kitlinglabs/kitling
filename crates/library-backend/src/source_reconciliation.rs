@@ -502,10 +502,7 @@ fn review_delivered_copies(
     receipts
         .into_iter()
         .filter_map(|receipt| {
-            let target = snapshot
-                .targets
-                .iter()
-                .find(|target| target.id == receipt.target_id)?;
+            let target = crate::target_of(&snapshot.targets, receipt)?;
             if receipt_is_own_source(&owners, receipt) {
                 return None;
             }

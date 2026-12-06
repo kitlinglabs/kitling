@@ -255,10 +255,7 @@ impl SqliteLibraryBackend {
                 let plan = plan
                     .receipt_removal(&receipt.id)
                     .filter(AvailabilityRemovalPlan::is_executable)?;
-                let target = targets
-                    .iter()
-                    .find(|target| target.id == receipt.target_id)?
-                    .clone();
+                let target = crate::target_of(&targets, receipt)?.clone();
                 Some(OffRemoval {
                     resource_name: resource.name.clone(),
                     receipt: receipt.clone(),

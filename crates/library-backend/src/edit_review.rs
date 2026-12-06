@@ -152,11 +152,7 @@ impl SqliteLibraryBackend {
         context: &ReviewContext<'_>,
         agent_writes: bool,
     ) -> Result<CopyFiles, EditHold> {
-        let target = context
-            .targets
-            .iter()
-            .find(|target| target.id == receipt.target_id)
-            .ok_or(EditHold::AutoSync)?;
+        let target = crate::target_of(context.targets, receipt).ok_or(EditHold::AutoSync)?;
         // A copy at a Target a harness plugin provides is the user's to keep: Kitling never
         // takes it in.
         if context

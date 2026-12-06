@@ -535,6 +535,13 @@ impl SqliteLibraryBackend {
     }
 }
 
+pub(crate) fn target_of<'a>(
+    targets: &'a [domain::installation::HarnessTarget],
+    receipt: &domain::installation::InstallationReceipt,
+) -> Option<&'a domain::installation::HarnessTarget> {
+    targets.iter().find(|target| target.id == receipt.target_id)
+}
+
 /// Errors produced by the `SQLite` backend.
 #[derive(Debug)]
 pub enum SqliteLibraryBackendError {

@@ -62,9 +62,7 @@ impl SqliteLibraryBackend {
             }
             // A harness no longer active has no Target in the inventory; its copy is removed
             // through one built from the receipt, confined to the Project root all the same.
-            let target = targets
-                .iter()
-                .find(|target| target.id == receipt.target_id)
+            let target = crate::target_of(&targets, receipt)
                 .cloned()
                 .unwrap_or_else(|| HarnessTarget {
                     id: receipt.target_id.clone(),

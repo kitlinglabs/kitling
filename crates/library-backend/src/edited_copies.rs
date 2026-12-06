@@ -324,8 +324,17 @@ impl SqliteLibraryBackend {
                     .filter(|receipt| review.hold(receipt).is_none())
                     .collect::<Vec<_>>();
                 match self
-                    .adopt_reviewed_edit(
-                        library, resource, &source, files, &taken, &snapshot, operation,
+                    .adopt_edit(
+                        library,
+                        resource,
+                        &taken,
+                        FastForward {
+                            source: EditedCopy::Delivered(&source),
+                            files,
+                            tracked: Vec::new(),
+                        },
+                        &snapshot,
+                        operation,
                     )
                     .map(|()| taken)
                 {
@@ -400,20 +409,15 @@ impl SqliteLibraryBackend {
             }
         }
         for (primary, group) in grouped {
-            let Some(target) = snapshot
-                .targets
-                .iter()
-                .find(|target| target.id == primary.target_id && target.available)
+            let Some(target) =
+                crate::target_of(&snapshot.targets, primary).filter(|target| target.available)
             else {
                 continue;
             };
             let targets = group
                 .iter()
                 .filter_map(|receipt| {
-                    snapshot
-                        .targets
-                        .iter()
-                        .find(|candidate| candidate.id == receipt.target_id && candidate.available)
+                    crate::target_of(&snapshot.targets, receipt).filter(|target| target.available)
                 })
                 .collect::<Vec<_>>();
             match self.sync_over_delivered_receipt(
@@ -549,40 +553,6 @@ impl SqliteLibraryBackend {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn adopt_reviewed_edit(
-        &mut self,
-        library: &LibraryId,
-        resource: &Resource,
-        source: &InstallationReceipt,
-        files: CopyFiles,
-        taken: &[&InstallationReceipt],
-        snapshot: &LibrarySnapshot,
-        operation: &OperationContext,
-    ) -> Result<(), SqliteLibraryBackendError> {
-        let target_of = |receipt: &InstallationReceipt| {
-            snapshot
-                .targets
-                .iter()
-                .find(|target| target.id == receipt.target_id)
-                .ok_or_else(|| {
-                    SqliteLibraryBackendError::conflict("the AI harness is no longer available")
-                })
-        };
-        self.adopt_delivered_copy(
-            library,
-            resource,
-            source,
-            target_of(source)?,
-            files,
-            operation,
-        )?;
-        for receipt in taken.iter().filter(|receipt| receipt.id != source.id) {
-            self.install_current(library, &resource.id, target_of(receipt)?, true, operation)?;
-        }
-        Ok(())
-    }
-
     fn adopt_edit(
         &mut self,
         library: &LibraryId,
@@ -593,13 +563,9 @@ impl SqliteLibraryBackend {
         operation: &OperationContext,
     ) -> Result<(), SqliteLibraryBackendError> {
         let target_of = |receipt: &InstallationReceipt| {
-            snapshot
-                .targets
-                .iter()
-                .find(|target| target.id == receipt.target_id)
-                .ok_or_else(|| {
-                    SqliteLibraryBackendError::conflict("the AI harness is no longer available")
-                })
+            crate::target_of(&snapshot.targets, receipt).ok_or_else(|| {
+                SqliteLibraryBackendError::conflict("the AI harness is no longer available")
+            })
         };
         match edit.source {
             EditedCopy::Delivered(source) => {
@@ -650,7 +616,7 @@ impl SqliteLibraryBackend {
             .iter()
             .filter(|receipt| Some(&receipt.id) != source_receipt.as_ref())
         {
-            self.install_current(library, &resource.id, target_of(receipt)?, true, operation)?;
+            self.install_current(library, &resource.id, target_of(receipt)?, operation)?;
         }
         Ok(())
     }
