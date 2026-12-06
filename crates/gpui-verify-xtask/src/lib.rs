@@ -680,7 +680,7 @@ fn changed_paths(root: &Path, base: &str) -> Result<Vec<String>> {
     Ok(paths)
 }
 
-fn git_lines(root: &Path, args: &[&str]) -> Result<Vec<String>> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = ProcessCommand::new("git")
         .args(args)
         .current_dir(root)
@@ -689,11 +689,17 @@ fn git_lines(root: &Path, args: &[&str]) -> Result<Vec<String>> {
         .context("could not run git")?;
     anyhow::ensure!(
         output.status.success(),
-        "git {} failed: {}",
+        "git {} failed ({}): {}",
         args.join(" "),
+        output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     );
-    Ok(String::from_utf8_lossy(&output.stdout)
+    Ok(output.stdout)
+}
+
+fn git_lines(root: &Path, args: &[&str]) -> Result<Vec<String>> {
+    let stdout = git(root, args)?;
+    Ok(String::from_utf8_lossy(&stdout)
         .lines()
         .filter(|line| !line.is_empty())
         .map(ToOwned::to_owned)
@@ -766,15 +772,9 @@ fn scope_lock_change(root: &Path, base: &str, packages: &[scope::Package], code:
     let Some(index) = code.iter().position(|path| path == "Cargo.lock") else {
         return;
     };
-    let before = ProcessCommand::new("git")
-        .args(["show", &format!("{base}:Cargo.lock")])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
+    let before = git(root, &["show", &format!("{base}:Cargo.lock")])
         .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok());
+        .and_then(|stdout| String::from_utf8(stdout).ok());
     let after = fs::read_to_string(root.join("Cargo.lock")).ok();
     let Some(names) = before
         .zip(after)

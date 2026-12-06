@@ -2,16 +2,13 @@
 //! verification, checked by the Stop hook (`scripts/verify-gate.sh` runs
 //! `cargo xtask verify-stamp --gate`, see `gate.rs`) and by `cargo xtask verify-stamp --check`.
 
-use std::{
-    fs,
-    path::Path,
-    process::{Command as ProcessCommand, Stdio},
-};
+use std::{fs, path::Path};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::git;
 use crate::support::{sha256_hex, write_json_replacing};
 
 pub const STAMP_FILE: &str = "verify/last-pass";
@@ -162,23 +159,6 @@ pub fn matching_scope(target: &Path, current: &Stamp) -> Option<StampScope> {
 #[must_use]
 pub fn matches(target: &Path, current: &Stamp) -> bool {
     matching_scope(target, current).is_some()
-}
-
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let output = ProcessCommand::new("git")
-        .args(args)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-        .context("could not run git")?;
-    anyhow::ensure!(
-        output.status.success(),
-        "git {} failed with {}",
-        args.join(" "),
-        output.status
-    );
-    Ok(output.stdout)
 }
 
 #[cfg(test)]

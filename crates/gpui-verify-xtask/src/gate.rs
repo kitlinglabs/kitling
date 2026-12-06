@@ -13,12 +13,12 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command as ProcessCommand, Stdio},
 };
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::git;
 use crate::stamp::{self, Stamp};
 use crate::support::{remove_file, write_json_replacing};
 
@@ -261,20 +261,10 @@ fn decide_tree(root: &Path, target: &Path, verified: &[&str], counter: &Path) ->
 }
 
 fn is_clean(root: &Path, verified: &[&str]) -> Result<bool> {
-    let output = ProcessCommand::new("git")
-        .args(["status", "--porcelain", "--"])
-        .args(verified)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-        .context("could not run git")?;
-    anyhow::ensure!(
-        output.status.success(),
-        "git status failed with {}",
-        output.status
-    );
-    Ok(output.stdout.is_empty())
+    let mut args = Vec::with_capacity(verified.len() + 3);
+    args.extend(["status", "--porcelain", "--"]);
+    args.extend_from_slice(verified);
+    Ok(git(root, &args)?.is_empty())
 }
 
 #[cfg(test)]
