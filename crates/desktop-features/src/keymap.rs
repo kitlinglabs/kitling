@@ -23,13 +23,44 @@ pub fn quit(_: &Quit, cx: &mut App) {
     crate::shell::editor_lifecycle::request_quit(cx);
 }
 
+fn list_navigation(context: &str) -> [KeyBinding; 5] {
+    [
+        KeyBinding::new("up", SelectPreviousResource, Some(context)),
+        KeyBinding::new("down", SelectNextResource, Some(context)),
+        KeyBinding::new("home", SelectFirstResource, Some(context)),
+        KeyBinding::new("end", SelectLastResource, Some(context)),
+        KeyBinding::new("enter", OpenSelectedResource, Some(context)),
+    ]
+}
+
+fn multi_select(context: &str) -> [KeyBinding; 4] {
+    [
+        KeyBinding::new(
+            "space",
+            crate::actions::ToggleResourceSelected,
+            Some(context),
+        ),
+        KeyBinding::new(
+            "shift-up",
+            crate::actions::ExtendResourceSelectionUp,
+            Some(context),
+        ),
+        KeyBinding::new(
+            "shift-down",
+            crate::actions::ExtendResourceSelectionDown,
+            Some(context),
+        ),
+        KeyBinding::new("cmd-a", crate::actions::SelectAllResources, Some(context)),
+    ]
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one flat list of bindings, read top to bottom"
 )]
 #[must_use]
 pub fn app_key_bindings() -> Vec<KeyBinding> {
-    vec![
+    let mut bindings = vec![
         KeyBinding::new("cmd-1", ShowResources, Some("Kitling")),
         KeyBinding::new("cmd-2", ShowPrompts, Some("Kitling")),
         KeyBinding::new("cmd-3", ShowContexts, Some("Kitling")),
@@ -134,66 +165,24 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             SaveResource,
             Some("CreateResourceEditor > Input"),
         ),
-        KeyBinding::new("up", SelectPreviousResource, Some(RESOURCE_LIST_CONTEXT)),
-        KeyBinding::new("down", SelectNextResource, Some(RESOURCE_LIST_CONTEXT)),
-        KeyBinding::new("up", SelectPreviousResource, Some(RESOURCE_GRID_CONTEXT)),
-        KeyBinding::new("down", SelectNextResource, Some(RESOURCE_GRID_CONTEXT)),
-        KeyBinding::new("home", SelectFirstResource, Some(RESOURCE_LIST_CONTEXT)),
-        KeyBinding::new("end", SelectLastResource, Some(RESOURCE_LIST_CONTEXT)),
-        KeyBinding::new("home", SelectFirstResource, Some(RESOURCE_GRID_CONTEXT)),
-        KeyBinding::new("end", SelectLastResource, Some(RESOURCE_GRID_CONTEXT)),
+    ];
+    bindings.extend(list_navigation(RESOURCE_LIST_CONTEXT));
+    bindings.extend(list_navigation(RESOURCE_GRID_CONTEXT));
+    bindings.extend([
         KeyBinding::new("left", SelectResourceLeft, Some(RESOURCE_GRID_CONTEXT)),
         KeyBinding::new("right", SelectResourceRight, Some(RESOURCE_GRID_CONTEXT)),
-        KeyBinding::new("enter", OpenSelectedResource, Some(RESOURCE_LIST_CONTEXT)),
-        KeyBinding::new("enter", OpenSelectedResource, Some(RESOURCE_GRID_CONTEXT)),
-        // Selecting several Resources: Space toggles
-        // the row, Shift+↑/↓ extend from the anchor, ⌘A selects every shown row.
-        KeyBinding::new(
-            "space",
-            crate::actions::ToggleResourceSelected,
-            Some(RESOURCE_LIST_CONTEXT),
-        ),
-        KeyBinding::new(
-            "space",
-            crate::actions::ToggleResourceSelected,
-            Some(RESOURCE_GRID_CONTEXT),
-        ),
-        KeyBinding::new(
-            "shift-up",
-            crate::actions::ExtendResourceSelectionUp,
-            Some(RESOURCE_LIST_CONTEXT),
-        ),
-        KeyBinding::new(
-            "shift-down",
-            crate::actions::ExtendResourceSelectionDown,
-            Some(RESOURCE_LIST_CONTEXT),
-        ),
-        KeyBinding::new(
-            "shift-up",
-            crate::actions::ExtendResourceSelectionUp,
-            Some(RESOURCE_GRID_CONTEXT),
-        ),
-        KeyBinding::new(
-            "shift-down",
-            crate::actions::ExtendResourceSelectionDown,
-            Some(RESOURCE_GRID_CONTEXT),
-        ),
-        KeyBinding::new(
-            "cmd-a",
-            crate::actions::SelectAllResources,
-            Some(RESOURCE_LIST_CONTEXT),
-        ),
-        KeyBinding::new(
-            "cmd-a",
-            crate::actions::SelectAllResources,
-            Some(RESOURCE_GRID_CONTEXT),
-        ),
-        KeyBinding::new("up", SelectPreviousResource, Some(PROMPT_LIST_CONTEXT)),
-        KeyBinding::new("down", SelectNextResource, Some(PROMPT_LIST_CONTEXT)),
-        KeyBinding::new("home", SelectFirstResource, Some(PROMPT_LIST_CONTEXT)),
-        KeyBinding::new("end", SelectLastResource, Some(PROMPT_LIST_CONTEXT)),
-        KeyBinding::new("enter", OpenSelectedResource, Some(PROMPT_LIST_CONTEXT)),
-        KeyBinding::new("space", OpenSelectedResource, Some(PROMPT_LIST_CONTEXT)),
+    ]);
+    // Selecting several Resources: Space toggles
+    // the row, Shift+↑/↓ extend from the anchor, ⌘A selects every shown row.
+    bindings.extend(multi_select(RESOURCE_LIST_CONTEXT));
+    bindings.extend(multi_select(RESOURCE_GRID_CONTEXT));
+    bindings.extend(list_navigation(PROMPT_LIST_CONTEXT));
+    bindings.push(KeyBinding::new(
+        "space",
+        OpenSelectedResource,
+        Some(PROMPT_LIST_CONTEXT),
+    ));
+    bindings.extend([
         KeyBinding::new(
             "up",
             SelectPreviousResource,
@@ -204,11 +193,9 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             SelectNextResource,
             Some(crate::routes::evals::evals_view::EVALS_CONTEXT),
         ),
-        KeyBinding::new("up", SelectPreviousResource, Some(CONTEXT_LIST_CONTEXT)),
-        KeyBinding::new("down", SelectNextResource, Some(CONTEXT_LIST_CONTEXT)),
-        KeyBinding::new("home", SelectFirstResource, Some(CONTEXT_LIST_CONTEXT)),
-        KeyBinding::new("end", SelectLastResource, Some(CONTEXT_LIST_CONTEXT)),
-        KeyBinding::new("enter", OpenSelectedResource, Some(CONTEXT_LIST_CONTEXT)),
+    ]);
+    bindings.extend(list_navigation(CONTEXT_LIST_CONTEXT));
+    bindings.extend([
         KeyBinding::new("space", OpenSelectedResource, Some(CONTEXT_LIST_CONTEXT)),
         KeyBinding::new("escape", CloseResourceDetails, Some("Kitling")),
         // Escape while editing the details cancels the edit, as in the editor sheet, instead of
@@ -264,7 +251,8 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", crate::actions::HideKitling, None),
         KeyBinding::new("cmd-alt-h", crate::actions::HideOtherApps, None),
-    ]
+    ]);
+    bindings
 }
 
 #[cfg(test)]
