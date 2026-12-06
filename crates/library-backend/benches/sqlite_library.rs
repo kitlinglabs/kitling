@@ -690,13 +690,21 @@ fn source_removal(c: &mut Criterion) {
                     })
                     .unwrap_or_else(|error| panic!("delete members: {error}"));
                 let CommandResult::Mutation {
-                    outcome: MutationOutcome::ResourcesDeleted { deleted, stopped },
+                    outcome:
+                        MutationOutcome::ResourcesDeleted {
+                            deleted,
+                            skipped,
+                            stopped,
+                        },
                     ..
                 } = result
                 else {
                     panic!("the deletion run did not complete");
                 };
-                assert_eq!((deleted.len(), stopped), (SOURCE_REMOVAL_MEMBERS, None));
+                assert_eq!(
+                    (deleted.len(), skipped, stopped),
+                    (SOURCE_REMOVAL_MEMBERS, Vec::new(), None)
+                );
             },
             BatchSize::PerIteration,
         );

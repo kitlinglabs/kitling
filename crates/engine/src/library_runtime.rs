@@ -15,43 +15,42 @@ use domain::{
 };
 
 use crate::{
-    queries::ResourcePageRequest, read_models::RevisionFiles, responder::Responder,
-    usage::ActivityScanRequest,
+    errors::RequestError, queries::ResourcePageRequest, read_models::RevisionFiles,
+    responder::Responder, usage::ActivityScanRequest,
 };
 use domain::{draft::ResourceDraftWriteOutcome, identifiers::ResourceId};
 
-/// One bounded, one-shot Resource deletion planning request.
-pub struct ResourceDeletionPlanRequest {
-    resource_id: ResourceId,
-    precondition: Precondition,
-    response: Responder<crate::insights::deletion::ResourceDeletionPlan>,
+/// The deletion plan of each Resource of a [`ResourceDeletionPlansRequest`], in member order:
+/// a plan, or why that Resource could not be planned.
+pub type DeletionPlanReplies =
+    Vec<Result<crate::insights::deletion::ResourceDeletionPlan, RequestError>>;
+
+/// One one-shot request for the deletion plans of several Resources (a Delete sheet's members),
+/// read in one job and answered together, a plan or failure per Resource.
+pub struct ResourceDeletionPlansRequest {
+    members: Vec<(ResourceId, Precondition)>,
+    response: Responder<DeletionPlanReplies>,
 }
 
-impl ResourceDeletionPlanRequest {
-    /// Creates a request whose response is delivered at most once.
+impl ResourceDeletionPlansRequest {
+    /// Creates a request for each of `members` at its precondition, answered at most once.
     #[must_use]
     pub const fn new(
-        resource_id: ResourceId,
-        precondition: Precondition,
-        response: Responder<crate::insights::deletion::ResourceDeletionPlan>,
+        members: Vec<(ResourceId, Precondition)>,
+        response: Responder<DeletionPlanReplies>,
     ) -> Self {
-        Self {
-            resource_id,
-            precondition,
-            response,
-        }
+        Self { members, response }
     }
 
-    /// Splits the request into its verified identity inputs and response channel.
+    /// Splits the request into its members and response channel.
     #[must_use]
     pub fn into_parts(
         self,
     ) -> (
-        ResourceId,
-        Precondition,
-        Responder<crate::insights::deletion::ResourceDeletionPlan>,
+        Vec<(ResourceId, Precondition)>,
+        Responder<DeletionPlanReplies>,
     ) {
-        (self.resource_id, self.precondition, self.response)
+        (self.members, self.response)
     }
 
     /// Answers this replaced request's responder with `Superseded`.
@@ -422,8 +421,8 @@ pub enum InteractiveLibraryRead {
     ResourceRevisions(ResourceRevisionRequest),
     /// Read the verified files of one revision.
     RevisionFiles(RevisionFilesRequest),
-    /// Prepare one reviewed Resource/native-artifact deletion plan.
-    ResourceDeletionPlan(ResourceDeletionPlanRequest),
+    /// Prepare the reviewed Resource/native-artifact deletion plans of several Resources.
+    ResourceDeletionPlans(ResourceDeletionPlansRequest),
 }
 
 /// Work that shares the single durable-write executor.

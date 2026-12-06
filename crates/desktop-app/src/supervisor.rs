@@ -403,4 +403,7 @@ pub struct LibrarySubscription {
     subscriber: SubscriberId,
     registration: LibraryRegistrationHandle,
     mailbox: SubscriberMailboxReceiver,
+    /// Deletion plan requests this subscription sent (tests count them).
+    #[cfg(any(test, feature = "test-support"))]
+    deletion_plan_requests: Cell<usize>,
 }

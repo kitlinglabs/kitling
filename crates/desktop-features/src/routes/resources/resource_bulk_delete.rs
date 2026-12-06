@@ -1,8 +1,9 @@
 //! Deleting several Resources at once, from Usage's selection or a source's Remove: after the
 //! Delete sheet, every Resource that can go is deleted with the plan the sheet showed, in one
 //! write ([`LibraryMutation::DeleteResources`]), so every Resource keeps its own safety check
-//! and the Library publishes once. The run stops at the first Resource that can't go and says
-//! which were deleted and which weren't.
+//! and the Library publishes once. A Resource that changed since the sheet is skipped, left as
+//! it was, and the run deletes the rest; only a failure of the whole run stops it. One notice
+//! says what was deleted and what wasn't, grouped by why.
 
 use super::{LIBRARY_BUSY, ResourceDeletionContext, deletion_removed_current_selection};
 use crate::presenters::user_operation_error;
@@ -12,7 +13,7 @@ use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent
 use crate::routes::usage::usage_presenters::deletion_report;
 use domain::identifiers::ResourceId;
 use engine::insights::deletion::ResourceDeletionPlan;
-use engine::mutations::{LibraryMutation, MutationOutcome};
+use engine::mutations::{DeletionSkip, LibraryMutation, MutationOutcome};
 use gpui::{Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::LibraryMutationUpdate;
@@ -23,11 +24,21 @@ const UNEXPECTED_RESULT: &str =
 /// One Resource of a run: its context, its name, and the plan the sheet showed.
 type Queued = (ResourceDeletionContext, String, ResourceDeletionPlan);
 
+/// How one Resource of a run ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MemberEnd {
+    Deleted,
+    /// Left as it was, for a reason of its own; the run went on.
+    Skipped(DeletionSkip),
+    /// The run stopped (or never ran) before deleting it.
+    Left,
+}
+
 /// How a run ended, from the Library's answer.
 struct RunEnd {
-    /// Each Resource of the run, in order, and whether it went.
-    deleted: Vec<bool>,
-    /// Why the rest stayed, when anything did.
+    /// How each Resource of the run ended, in order.
+    ends: Vec<MemberEnd>,
+    /// Why the Resources it left stayed, when any did.
     reason: Option<String>,
 }
 
@@ -68,7 +79,7 @@ impl ResourceRoute {
             cx,
         );
         let Ok((_, receiver)) = submitted else {
-            let report = deletion_report(&[], &names, Some(LIBRARY_BUSY));
+            let report = deletion_report(&[], &[], &names, Some(LIBRARY_BUSY));
             window.push_notification(Notification::error(report), cx);
             self.end_selecting(cx);
             cx.emit(ResourceRouteEvent::DeletionsEnded);
@@ -99,25 +110,39 @@ impl ResourceRoute {
         cx: &mut Context<Self>,
     ) -> RunEnd {
         let none_deleted = |reason: String| RunEnd {
-            deleted: vec![false; resource_ids.len()],
+            ends: vec![MemberEnd::Left; resource_ids.len()],
             reason: Some(reason),
         };
         match result {
             Ok(LibraryMutationUpdate::Completed {
                 read_model,
-                outcome: MutationOutcome::ResourcesDeleted { deleted, stopped },
+                outcome:
+                    MutationOutcome::ResourcesDeleted {
+                        deleted,
+                        skipped,
+                        stopped,
+                    },
                 ..
             }) => {
                 LibraryRoute::mutate(&self.library_route, cx, |route| {
                     route.accept_status(read_model);
                 });
                 RunEnd {
-                    deleted: resource_ids
+                    ends: resource_ids
                         .iter()
                         .map(|resource_id| {
-                            deleted
+                            if deleted
                                 .iter()
                                 .any(|deleted| deleted.resource_id == *resource_id)
+                            {
+                                return MemberEnd::Deleted;
+                            }
+                            skipped
+                                .iter()
+                                .find(|skipped| skipped.resource_id == *resource_id)
+                                .map_or(MemberEnd::Left, |skipped| {
+                                    MemberEnd::Skipped(skipped.reason)
+                                })
                         })
                         .collect(),
                     reason: stopped
@@ -147,19 +172,22 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (deleted_names, kept_names): (Vec<_>, Vec<_>) = names
-            .into_iter()
-            .zip(&end.deleted)
-            .partition(|(_, deleted)| **deleted);
-        let names_of = |names: Vec<(String, &bool)>| {
-            names.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
-        };
-        let (deleted_names, kept_names) = (names_of(deleted_names), names_of(kept_names));
+        let mut deleted = Vec::new();
+        let mut skipped = Vec::new();
+        let mut left = Vec::new();
+        for (name, member) in names.into_iter().zip(&end.ends) {
+            match member {
+                MemberEnd::Deleted => deleted.push(name),
+                MemberEnd::Skipped(why) => skipped.push((name, *why)),
+                MemberEnd::Left => left.push(name),
+            }
+        }
         if resource_ids
             .iter()
-            .zip(&end.deleted)
-            .any(|(resource_id, deleted)| {
-                *deleted && deletion_removed_current_selection(self.selected_id(cx), resource_id)
+            .zip(&end.ends)
+            .any(|(resource_id, member)| {
+                *member == MemberEnd::Deleted
+                    && deletion_removed_current_selection(self.selected_id(cx), resource_id)
             })
         {
             self.select(None, cx);
@@ -171,8 +199,8 @@ impl ResourceRoute {
         self.library.update(cx, |library, cx| {
             library.request_library_resource_page(cx);
         });
-        let report = deletion_report(&deleted_names, &kept_names, end.reason.as_deref());
-        let notification = if kept_names.is_empty() {
+        let report = deletion_report(&deleted, &skipped, &left, end.reason.as_deref());
+        let notification = if skipped.is_empty() && left.is_empty() {
             Notification::success(report)
         } else {
             Notification::error(report)

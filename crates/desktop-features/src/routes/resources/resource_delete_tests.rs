@@ -200,6 +200,109 @@ fn a_large_source_offers_every_member_for_deletion(cx: &mut gpui::TestAppContext
     );
 }
 
+/// A Delete sheet on many Resources reads every plan in one request, so it is ready in one
+/// round trip to the Library however many members it has.
+#[gpui::test]
+fn a_large_sheet_reads_every_plan_in_one_request(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::delete_sheet_presenters::{MemberReview, SheetAction};
+    const MEMBERS: usize = 40;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let members = (0..MEMBERS)
+        .map(|index| {
+            let name = format!("member-{index}");
+            let resource_id = library
+                .create_skill(&name, "# Member")
+                .unwrap_or_else(|error| panic!("{error}"));
+            SourceMemberTarget {
+                resource_id,
+                name,
+                kind: ResourceKind::Skill,
+            }
+        })
+        .collect::<Vec<_>>();
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_source_deletion(members, window, cx);
+        });
+    });
+    settle_library(cx);
+    assert_eq!(
+        sheet_state(&view, cx, |sheet| sheet
+            .members()
+            .iter()
+            .filter(|member| matches!(member.review, MemberReview::Planned(_)))
+            .count()),
+        MEMBERS
+    );
+    assert_eq!(
+        sheet_state(&view, cx, sheet::DeleteSheet::action),
+        SheetAction::Delete {
+            label: format!("Delete {MEMBERS} skills"),
+            enabled: true
+        }
+    );
+    let requests = view.read_with(cx, |view, cx| {
+        view.library
+            .read(cx)
+            .session()
+            .subscription()
+            .map(desktop_app::supervisor::LibrarySubscription::deletion_plan_requests)
+    });
+    assert_eq!(requests, Some(1), "the plans were not read in one request");
+}
+
+/// A bulk Delete whose member changed after the sheet read its plan deletes the others and
+/// leaves that one as it is, with one notice for the whole run.
+#[gpui::test]
+fn a_bulk_delete_skips_a_member_that_changed_and_deletes_the_rest(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let members = (0..3)
+        .map(|index| {
+            let name = format!("member-{index}");
+            let resource_id = library
+                .create_skill(&name, "# Member")
+                .unwrap_or_else(|error| panic!("{error}"));
+            SourceMemberTarget {
+                resource_id,
+                name,
+                kind: ResourceKind::Skill,
+            }
+        })
+        .collect::<Vec<_>>();
+    let ids = members
+        .iter()
+        .map(|member| member.resource_id.clone())
+        .collect::<Vec<_>>();
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_source_deletion(members, window, cx);
+        });
+    });
+    settle_library(cx);
+    let head = library
+        .head(&ids[1])
+        .unwrap_or_else(|error| panic!("{error}"));
+    library
+        .update_skill(&ids[1], "member-1", "# Theirs", &head)
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    press_delete_aged(&view, 0, cx);
+    settle_library(cx);
+
+    assert!(library.head(&ids[0]).is_err() && library.head(&ids[2]).is_err());
+    assert!(
+        library.head(&ids[1]).is_ok(),
+        "the changed member was deleted"
+    );
+    assert!(
+        !pending(&view, &ids[1], cx),
+        "the changed member stayed hidden"
+    );
+    assert_eq!(notice_count(cx), 1);
+}
+
 /// A plan that differs when read again is shown with "This changed since you opened it.", and
 /// nothing goes until Delete is pressed again.
 #[gpui::test]

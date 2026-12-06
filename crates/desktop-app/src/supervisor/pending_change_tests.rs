@@ -11,7 +11,7 @@ use crate::query_state::QueryLoadState;
 use domain::identifiers::ResourceId;
 use engine::{
     ids::Generation,
-    mutations::{DeletedResource, MutationOutcome, StoppedDeletion},
+    mutations::{DeletedResource, DeletionSkip, MutationOutcome, SkippedDeletion, StoppedDeletion},
     queries::ResourcePageRequest,
     read_models::{LibraryStatusReadModel, ResourcePage},
 };
@@ -249,8 +249,8 @@ fn a_failed_write_shows_its_resources_as_published() {
     );
 }
 
-/// A Delete run that stopped at its second Resource keeps the first shown deleted until its
-/// reads catch up, and shows the rest as they are at once.
+/// A Delete run that skipped its second Resource and stopped at its third keeps the first
+/// shown deleted until its reads catch up, and shows the other two as they are at once.
 #[test]
 fn a_run_that_stopped_keeps_what_went_and_restores_the_rest() {
     let (mut registry, mailbox) = subscribed_delivery_registry();
@@ -268,9 +268,13 @@ fn a_run_that_stopped_keeps_what_went_and_restores_the_rest() {
                 resource_id: id("a"),
                 native_artifact_count: 0,
             }],
-            stopped: Some(StoppedDeletion {
+            skipped: vec![SkippedDeletion {
                 resource_id: id("b"),
-                reason: "changed".to_owned(),
+                reason: DeletionSkip::Changed,
+            }],
+            stopped: Some(StoppedDeletion {
+                resource_id: id("c"),
+                reason: "the disk failed".to_owned(),
             }),
         }),
     );

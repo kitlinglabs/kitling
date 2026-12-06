@@ -106,11 +106,14 @@ pub enum MutationOutcome {
         resource_id: ResourceId,
         native_artifact_count: usize,
     },
-    /// Several Resources were deleted at once ([`LibraryMutation::DeleteResources`]), in plan
-    /// order: `deleted` went, each with its reviewed native artifacts. The run stops at the
-    /// first Resource that could not go, named in `stopped` with why; those after it stay.
+    /// Several Resources were deleted at once ([`LibraryMutation::DeleteResources`]): `deleted`
+    /// went, in plan order, each with its reviewed native artifacts. `skipped` stayed exactly
+    /// as they were, each for a reason of its own (it changed since its plan); the run went on
+    /// without them. A failure of the whole run (I/O, storage, recovery) stops it at the
+    /// Resource named in `stopped`; the Resources not deleted or skipped then stay too.
     ResourcesDeleted {
         deleted: Vec<DeletedResource>,
+        skipped: Vec<SkippedDeletion>,
         stopped: Option<StoppedDeletion>,
     },
     /// A durable operation was explicitly resolved after recovery review.
@@ -253,6 +256,23 @@ pub struct DeletedResource {
     pub resource_id: ResourceId,
     /// Native artifacts removed with it, as [`MutationOutcome::ResourceDeleted`] counts them.
     pub native_artifact_count: usize,
+}
+
+/// A Resource a [`LibraryMutation::DeleteResources`] run left exactly as it was, and why; the
+/// run went on with the rest.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkippedDeletion {
+    pub resource_id: ResourceId,
+    pub reason: DeletionSkip,
+}
+
+/// Why a Delete run skipped a Resource: a failure that belongs to that Resource alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeletionSkip {
+    /// It, or one of its copies in a harness, changed since its plan was read.
+    Changed,
+    /// Its plan is older than a Delete may use.
+    PlanExpired,
 }
 
 /// The Resource a [`LibraryMutation::DeleteResources`] run stopped at, and why it could not go.

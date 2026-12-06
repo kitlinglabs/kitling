@@ -229,6 +229,8 @@ const fn milestone_name(milestone: Milestone) -> &'static str {
         M::MutationPublication => "mutation_publication",
         M::SourcesCurrent => "sources_current",
         M::ChangeShown => "change_shown",
+        M::DeleteSheetRequested => "delete_sheet_requested",
+        M::DeleteSheetReady => "delete_sheet_ready",
     }
 }
 

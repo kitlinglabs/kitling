@@ -53,6 +53,7 @@ mod adoption;
 mod agent_changes;
 mod agent_surface;
 mod deletion;
+mod deletion_run;
 mod differing_copies;
 mod edited_copies;
 mod file_approvals;

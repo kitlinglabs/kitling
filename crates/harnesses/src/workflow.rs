@@ -913,6 +913,24 @@ pub fn quarantine_installation(
         return Err(HarnessError::ReceiptTargetMismatch);
     }
     crate::capability::NativeHarnessTargetGateway::ensure_supported(target)?;
+    quarantine_copy(target, installation)
+}
+
+/// [`remove_installation`]'s first half for a run of removals, for any copy its receipt
+/// accounts for.
+///
+/// That is Kitling's copy or a native source the Library tracks: the copy is checked against its
+/// receipt and moved aside within its folder, unflushed
+/// ([`crate::filesystem::flush_quarantines`] flushes each folder of the run once, then
+/// [`remove_quarantined_installation`] finishes each).
+///
+/// # Errors
+///
+/// As [`remove_installation`]; the copy is then where it was.
+pub fn quarantine_copy(
+    target: &HarnessTarget,
+    installation: &InstallationReceipt,
+) -> Result<QuarantinedArtifact> {
     let quarantined =
         reviewed_installation(target, installation).and_then(quarantine_reviewed_artifact);
     if quarantined

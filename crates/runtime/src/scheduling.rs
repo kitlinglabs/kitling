@@ -18,7 +18,7 @@ use engine::ids::LibraryId;
 use engine::{
     contexts::{ContextCommand, ContextMutation, ContextMutationOutcome},
     library_runtime::{
-        BackgroundLibraryMaintenance, InteractiveLibraryRead, ResourceDeletionPlanRequest,
+        BackgroundLibraryMaintenance, InteractiveLibraryRead, ResourceDeletionPlansRequest,
         ResourceDraftReadRequest, ResourceDraftWriteRequest, ResourceRevisionRequest,
         RevisionFilesRequest, SerializedLibraryWrite, SourceRefreshRequest,
     },
@@ -986,9 +986,9 @@ impl LibraryScheduler {
     }
 
     #[must_use]
-    pub fn enqueue_resource_deletion_plan(&self, request: ResourceDeletionPlanRequest) -> bool {
+    pub fn enqueue_resource_deletion_plans(&self, request: ResourceDeletionPlansRequest) -> bool {
         self.admit(LibraryExecutionClass::InteractiveRead, |mailbox| {
-            mailbox.pending.enqueue_resource_deletion_plan(request);
+            mailbox.pending.enqueue_resource_deletion_plans(request);
             true
         })
     }

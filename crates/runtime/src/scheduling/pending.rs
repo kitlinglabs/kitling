@@ -13,7 +13,7 @@ use domain::identifiers::{DraftId, ResourceId, RevisionId};
 use engine::{
     library_runtime::{
         BackgroundLibraryMaintenance, InteractiveLibraryRead, ReconcileRequest,
-        ResourceDeletionPlanRequest, ResourceDraftReadRequest, ResourceDraftWriteRequest,
+        ResourceDeletionPlansRequest, ResourceDraftReadRequest, ResourceDraftWriteRequest,
         ResourceRevisionRequest, RevisionFilesRequest, SerializedLibraryWrite,
         SourceRefreshRequest,
     },
@@ -207,7 +207,8 @@ pub(super) struct PendingLibraryWork<M> {
     revision_file_reads: LatestByKey<(ResourceId, RevisionId), RevisionFilesRequest>,
     draft_reads: LatestByKey<ResourceId, ResourceDraftReadRequest>,
     draft_writes: LatestByKey<(ResourceId, DraftId), ResourceDraftWriteRequest>,
-    deletion_plan: Option<ResourceDeletionPlanRequest>,
+    /// One Delete sheet's plans at a time: a newer request replaces a waiting one.
+    deletion_plans: Option<ResourceDeletionPlansRequest>,
     mutations: VecDeque<M>,
     /// User mutations are primary; local draft writes are secondary.
     write_turns: FairTurns,
@@ -233,7 +234,7 @@ impl<M> PendingLibraryWork<M> {
             revision_file_reads: LatestByKey::default(),
             draft_reads: LatestByKey::default(),
             draft_writes: LatestByKey::default(),
-            deletion_plan: None,
+            deletion_plans: None,
             mutations: VecDeque::new(),
             write_turns: FairTurns::default(),
             interactive_cursor: 0,
@@ -337,9 +338,12 @@ impl<M> PendingLibraryWork<M> {
         )
     }
 
-    /// Replaces a pending Resource deletion plan and completes the replaced response safely.
-    pub(super) fn enqueue_resource_deletion_plan(&mut self, request: ResourceDeletionPlanRequest) {
-        if let Some(previous) = self.deletion_plan.replace(request) {
+    /// Replaces a pending deletion plans request and completes the replaced response safely.
+    pub(super) fn enqueue_resource_deletion_plans(
+        &mut self,
+        request: ResourceDeletionPlansRequest,
+    ) {
+        if let Some(previous) = self.deletion_plans.replace(request) {
             previous.supersede();
         }
     }
@@ -384,9 +388,9 @@ impl<M> PendingLibraryWork<M> {
                     .pop()
                     .map(InteractiveLibraryRead::ResourceRevisions),
                 4 => self
-                    .deletion_plan
+                    .deletion_plans
                     .take()
-                    .map(InteractiveLibraryRead::ResourceDeletionPlan),
+                    .map(InteractiveLibraryRead::ResourceDeletionPlans),
                 5 => self
                     .revision_file_reads
                     .pop()
@@ -875,31 +879,38 @@ mod tests {
         let mut queue = queue::<u8>(2);
         let (first_sender, first_receiver) = engine::responder::channel();
         let (second_sender, _second_receiver) = engine::responder::channel();
-        queue.enqueue_resource_deletion_plan(ResourceDeletionPlanRequest::new(
-            test_id::<ResourceId>("first"),
-            precondition("first-head", "first-digest"),
+        queue.enqueue_resource_deletion_plans(ResourceDeletionPlansRequest::new(
+            vec![(
+                test_id::<ResourceId>("first"),
+                precondition("first-head", "first-digest"),
+            )],
             first_sender,
         ));
-        queue.enqueue_resource_deletion_plan(ResourceDeletionPlanRequest::new(
-            test_id::<ResourceId>("second"),
-            precondition("second-head", "second-digest"),
+        let second = vec![
+            (
+                test_id::<ResourceId>("second"),
+                precondition("second-head", "second-digest"),
+            ),
+            (
+                test_id::<ResourceId>("third"),
+                precondition("third-head", "third-digest"),
+            ),
+        ];
+        queue.enqueue_resource_deletion_plans(ResourceDeletionPlansRequest::new(
+            second.clone(),
             second_sender,
         ));
         assert!(matches!(
             first_receiver.try_recv(),
             Some(Err(RequestError::Superseded))
         ));
-        let Some(InteractiveLibraryRead::ResourceDeletionPlan(request)) =
+        let Some(InteractiveLibraryRead::ResourceDeletionPlans(request)) =
             queue.take_interactive_read()
         else {
-            panic!("latest deletion plan was not queued");
+            panic!("latest deletion plans were not queued");
         };
-        let (resource_id, precondition_value, _) = request.into_parts();
-        assert_eq!(resource_id.as_str(), "second");
-        assert_eq!(
-            precondition_value,
-            precondition("second-head", "second-digest")
-        );
+        let (members, _) = request.into_parts();
+        assert_eq!(members, second);
     }
 
     #[test]

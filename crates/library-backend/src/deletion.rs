@@ -1,4 +1,71 @@
 //! Availability removal and resource deletion, including tracked source aliases.
+//!
+//! # A Delete run
+//!
+//! [`SqliteLibraryBackend::delete_resources`] deletes several Resources under one admission and
+//! one write session, each recorded as its own `delete-resource` operation. A failure that
+//! belongs to one Resource skips it and the run carries on; only a failure of the whole run
+//! stops it:
+//!
+//! | Failure | Kind | What the run does |
+//! |---|---|---|
+//! | Plan too old, or the Resource changed since the plan | That Resource | Skips it; nothing was touched |
+//! | A copy changed in a harness at the first check | That Resource | Skips it; its copies already aside go back |
+//! | A copy changed between its quarantine rename and the second check | That Resource | Puts its copies back, flushes, records `Failed`, skips it |
+//! | A rename, flush, check or delete fails with an I/O error | The run | Stops: what is still aside goes back; nothing after it is deleted |
+//! | Putting a copy back fails | The run | That Resource is `RecoveryRequired`; the run stops |
+//! | Deleting a Resource's copies fails, or the publication fails | The run | That Resource (all, for the publication) is `RecoveryRequired`; the run stops |
+//!
+//! Its order, so that nothing irreversible happens before every Resource is decided:
+//!
+//! 1. For each Resource in order: its plan checked under the session, its linked aliases
+//!    checked, its intent recorded (`TargetWritten`), and its copies moved to their quarantine
+//!    names without a flush. A linked alias stays in place: while its owner is aside it points
+//!    at nothing, and it points at the owner again if the owner goes back.
+//! 2. Each folder flushed once.
+//! 3. Every quarantined copy checked again, before anything is deleted or unlinked.
+//! 4. The copies of every Resource that failed after moving any aside renamed back, each folder
+//!    flushed once, and its operation recorded `Failed`.
+//! 5. The rest, in order: linked aliases unlinked first, then the quarantined copies deleted;
+//!    then one publication removes every deleted Resource's metadata
+//!    (`remove_canonical_resources`).
+//!
+//! A Resource with a changed copy the person confirmed sends it to the Trash, which can't be
+//! put back, so it is deleted on its own after step 5, as a lone deletion removes its copies,
+//! and joins the same publication.
+//!
+//! ## Durability
+//!
+//! A lone deletion records its intent before it touches a copy, makes each copy's quarantine
+//! rename durable (its folder flushed) before it unlinks anything, and publishes only after
+//! every copy is gone. A run keeps that order for every Resource, as Turn off's runs do
+//! (`turn_off.rs`): every rename of a folder happens before that folder's one flush, and nothing
+//! is unlinked, deleted or published until every folder of the run is flushed and every copy
+//! checked again; so for each Resource it is intent journaled → renames durable → unlinks →
+//! publication. SQLite's commits are as they were (WAL, `synchronous = NORMAL`).
+//!
+//! What recovery reads after a crash, for each Resource (each its own operation, inspected as a
+//! lone deletion is):
+//!
+//! - Before the flush, or between the flush and the second checks: the Resource is listed, its
+//!   operation `TargetWritten`, and each copy whole under its own or its quarantine name (a
+//!   rename not yet flushed may or may not have reached the disk). Inspection asks for review,
+//!   as for a lone deletion interrupted after its rename. A Resource after the crash point has
+//!   no operation and was never touched.
+//! - During the put-back: a skipped Resource's copies are renamed back but maybe not durably,
+//!   so each is whole under one name or the other, and its operation is still `TargetWritten`
+//!   (review), never `Failed`: `TargetWritten → Failed` is written only once the renames back
+//!   are flushed. That is what makes it safe: the flushed rename back proves its copies whole
+//!   under their own names, and its linked aliases were never touched (they leave only in
+//!   step 5), so the Resource is exactly as it was and "nothing was done" is true.
+//! - After the deletes, before the publication: the copies are gone and the Resources still
+//!   listed, each `TargetWritten`; inspection asks for review, as for a lone deletion
+//!   interrupted before its publication.
+//! - After the publication: each Resource is gone and no other operation deletes it, which
+//!   proves its deletion (Complete).
+//!
+//! A put-back that can't be proven (a rename back or its flush failed) leaves that Resource
+//! `RecoveryRequired`, as a lone deletion's failed restore does.
 
 #[cfg(test)]
 use super::FailurePoint;
@@ -17,11 +84,14 @@ use engine::{
     insights::deletion::{
         AvailabilityRemovalPlan, DeletionArtifactState, DeletionBlock, ResourceDeletionPlan,
     },
-    mutations::MutationOutcome,
+    mutations::{DeletedResource, DeletionSkip, MutationOutcome, SkippedDeletion, StoppedDeletion},
     operation::OperationContext,
 };
 use harnesses::{
-    filesystem::{inspect_artifact, remove_symlink_alias, validate_symlink_alias},
+    filesystem::{
+        FlushedQuarantine, QuarantinedArtifact, inspect_artifact, remove_symlink_alias,
+        validate_symlink_alias,
+    },
     fingerprint::{TargetArtifactEntry, TargetEntryKind, sha256, target_fingerprint},
     inventory::{
         HarnessEnvironment, native_source_is_confined, native_source_removal_roots,
@@ -1851,12 +1921,17 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// [`engine::mutations::LibraryMutation::DeleteResources`]: each plan in order, checked and
-    /// removed as [`Self::delete_resource`] does, under one admission and one write session. Each
-    /// Resource is recorded as its own `delete-resource` operation, so recovery reads it as one
-    /// deletion, and the Library metadata of every Resource whose artifacts went leaves in one
-    /// publication. The run stops at the first Resource that can't go; with none deleted, its
-    /// error is the mutation's. `written` are the harness folders its plans name, read before it
+    /// [`engine::mutations::LibraryMutation::DeleteResources`]: the Resources of `plans`, under
+    /// one admission and one write session, each recorded as its own `delete-resource`
+    /// operation so recovery reads it as a lone deletion, in the order the module docs give
+    /// (every Resource checked and its copies moved aside; each folder flushed once; every copy
+    /// checked again; the copies of Resources that changed put back; then the rest deleted and
+    /// published together). A failure that belongs to one Resource (it changed since its plan,
+    /// or its plan is too old) skips it, left as it was with its operation `Failed`; a failure
+    /// of the whole run (I/O, storage, recovery) stops it, and nothing is deleted after it. A
+    /// Resource with a changed copy the person confirmed (it goes to the Trash) is deleted on
+    /// its own after the rest. With none deleted, the stop's error, or else the first skip's,
+    /// is the mutation's. `written` are the harness folders its plans name, read before it
     /// applies.
     pub(super) fn delete_resources(
         &mut self,
@@ -1881,55 +1956,71 @@ impl SqliteLibraryBackend {
         }
         let admission = self.acquire_admission()?;
         let mut session = LibraryWriteSession::acquire(&self.data_root)?;
-        let mut removed = Vec::with_capacity(plans.len());
-        let mut stop = None;
-        for plan in plans {
+        let mut run = RunEnd::default();
+        // A Trash move can't be put back, so a Resource that makes one never waits in the run.
+        let (trashed, batched): (Vec<_>, Vec<_>) = plans
+            .iter()
+            .enumerate()
+            .partition(|(_, plan)| goes_to_trash(plan));
+        self.delete_in_run(batched, &mut run, operation);
+        for (index, plan) in trashed {
             // Only closing the Library cancels: what already went is still published.
-            if operation.is_cancelled() {
+            if run.stopped.is_some() || operation.is_cancelled() {
                 break;
             }
-            let record = operation.ledger_step();
-            match self.remove_deletion_step(&record, plan) {
-                Ok(prepared) => removed.push((record, plan, prepared)),
-                Err(error) => {
-                    stop = Some((plan.resource_id.clone(), error));
-                    break;
-                }
+            let step = operation.ledger_step();
+            match self.remove_deletion_step(&step, plan) {
+                Ok(prepared) => run.deleted.push(RunMember {
+                    index,
+                    step,
+                    plan,
+                    prepared,
+                }),
+                Err(error) => run.fail(index, &plan.resource_id, error),
             }
         }
-        if !removed.is_empty() {
-            let removals = removed
+        run.deleted.sort_by_key(|member| member.index);
+        if !run.deleted.is_empty() {
+            let removals = run
+                .deleted
                 .iter()
-                .map(|(_, plan, prepared)| {
-                    (plan.resource_id.as_str(), prepared.bundle_digest.as_str())
+                .map(|member| {
+                    (
+                        member.plan.resource_id.as_str(),
+                        member.prepared.bundle_digest.as_str(),
+                    )
                 })
                 .collect::<Vec<_>>();
             if let Err(error) = session.remove_canonical_resources(&removals) {
                 let message = error.to_string();
-                for (step, _, _) in &removed {
-                    self.require_operation_recovery(step, &message);
+                for member in &run.deleted {
+                    self.require_operation_recovery(&member.step, &message);
                 }
                 return Err(error.into());
             }
-            for (step, _, _) in &removed {
-                self.record_deletion_metadata(step, Ok::<(), SqliteLibraryBackendError>(()))?;
+            for member in &run.deleted {
+                self.record_deletion_metadata(
+                    &member.step,
+                    Ok::<(), SqliteLibraryBackendError>(()),
+                )?;
             }
         }
         drop(session);
         self.own_harness_writes
             .record(written, std::time::Instant::now());
-        if removed.is_empty() {
-            return match stop {
-                Some((_, error)) => Err(error),
-                None => Ok(OperationResult::Cancelled),
-            };
+        if run.deleted.is_empty() {
+            return run.into_error().map_or(Ok(OperationResult::Cancelled), Err);
         }
         let indexed_model = self.indexed_read_model()?;
         self.ensure_catalog_runtime_evidence();
-        for (step, _, _) in &removed {
+        for member in &run.deleted {
             self.with_index_store(|store| {
                 store
-                    .update_operation(step.ledger_id(), OperationLedgerState::Complete, None)
+                    .update_operation(
+                        member.step.ledger_id(),
+                        OperationLedgerState::Complete,
+                        None,
+                    )
                     .map(|_| ())
             })?;
         }
@@ -1944,25 +2035,298 @@ impl SqliteLibraryBackend {
         );
         Ok(OperationResult::Completed(MutationExecution {
             read_model,
-            outcome: MutationOutcome::ResourcesDeleted {
-                deleted: removed
-                    .iter()
-                    .map(|(_, plan, prepared)| engine::mutations::DeletedResource {
-                        resource_id: plan.resource_id.clone(),
-                        native_artifact_count: prepared.native_artifact_count(),
-                    })
-                    .collect(),
-                stopped: stop.map(|(resource_id, error)| engine::mutations::StoppedDeletion {
-                    resource_id,
-                    reason: error.to_string(),
-                }),
-            },
+            outcome: run.outcome(),
         }))
     }
 
-    /// One Resource of a deletion run, recorded as its own `delete-resource` operation `step`:
-    /// checked, then its native artifacts removed. Its Library metadata stays for the run's
-    /// publication. A failure is recorded on its operation, as a lone deletion's is.
+    /// Steps 1 to 5 of a Delete run (module docs) for `members`, none of which sends a copy to
+    /// the Trash: what each Resource came to is recorded in `run`.
+    fn delete_in_run<'a>(
+        &self,
+        members: Vec<(usize, &'a ResourceDeletionPlan)>,
+        run: &mut RunEnd<'a>,
+        operation: &OperationContext,
+    ) {
+        // 1. Each Resource checked, its intent recorded, its copies moved aside unflushed. Its
+        //    linked aliases stay in place.
+        let mut taken = Vec::new();
+        let mut aside = Vec::new();
+        for (index, plan) in members {
+            if run.stopped.is_some() || operation.is_cancelled() {
+                break;
+            }
+            match self.take_run_member(index, plan, operation) {
+                Ok(member) => taken.push(member),
+                Err(untaken) => match *untaken {
+                    Untaken::Untouched(error) => run.fail(index, &plan.resource_id, error),
+                    Untaken::Aside(member, quarantined, error) => {
+                        let message = error.to_string();
+                        run.fail(index, &plan.resource_id, error);
+                        aside.push((*member, quarantined, message));
+                    }
+                },
+            }
+        }
+        if run.stopped.is_some() {
+            self.put_back_after_stop(aside, taken, run);
+            return;
+        }
+        #[cfg(test)]
+        self.maybe_crash(FailurePoint::RunQuarantined);
+
+        // 2. Each folder flushed once.
+        let (members, quarantines): (Vec<_>, Vec<_>) = taken.into_iter().unzip();
+        let counts = quarantines.iter().map(Vec::len).collect::<Vec<_>>();
+        let flushed = match harnesses::filesystem::flush_quarantines(
+            quarantines.into_iter().flatten().collect(),
+        ) {
+            Ok(flushed) => regroup(flushed, &counts),
+            Err(failed) => {
+                if let Some(first) = members.first() {
+                    run.stop(&first.plan.resource_id, failed.error.into());
+                }
+                let taken = members
+                    .into_iter()
+                    .zip(regroup(failed.artifacts, &counts))
+                    .collect();
+                self.put_back_after_stop(aside, taken, run);
+                return;
+            }
+        };
+        #[cfg(test)]
+        {
+            self.run_copy_sync_hook(super::CopySyncHookPoint::RunFlushed);
+            self.maybe_crash(FailurePoint::RunFlushed);
+        }
+
+        // 3. Every copy checked again, before anything is deleted or unlinked.
+        let mut ready = Vec::with_capacity(members.len());
+        for (member, flushed) in members.into_iter().zip(flushed) {
+            match flushed.iter().try_for_each(FlushedQuarantine::check) {
+                Ok(()) => ready.push((member, flushed)),
+                Err(error) => {
+                    let error = SqliteLibraryBackendError::from(error);
+                    let message = error.to_string();
+                    run.fail(member.index, &member.plan.resource_id, error);
+                    aside.push((member, unflushed(flushed), message));
+                }
+            }
+        }
+        if run.stopped.is_some() {
+            let ready = ready
+                .into_iter()
+                .map(|(member, flushed)| (member, unflushed(flushed)))
+                .collect();
+            self.put_back_after_stop(aside, ready, run);
+            return;
+        }
+
+        // 4. The copies of every Resource skipped once its copies were aside go back.
+        self.put_back(aside, run);
+        if run.stopped.is_some() {
+            let ready = ready
+                .into_iter()
+                .map(|(member, flushed)| (member, unflushed(flushed)))
+                .collect();
+            self.put_back_after_stop(Vec::new(), ready, run);
+            return;
+        }
+
+        // 5. The rest, in order: linked aliases unlinked first, then the copies deleted.
+        let mut ready = ready.into_iter();
+        while let Some((member, flushed)) = ready.next() {
+            if let Err(error) = member.finish(flushed) {
+                let message = error.to_string();
+                self.require_operation_recovery(&member.step, &message);
+                run.stop(
+                    &member.plan.resource_id,
+                    SqliteLibraryBackendError::RecoveryRequired {
+                        operation_id: member.step.ledger_id().to_owned(),
+                        message,
+                    },
+                );
+                let rest = ready
+                    .map(|(member, flushed)| (member, unflushed(flushed)))
+                    .collect();
+                self.put_back_after_stop(Vec::new(), rest, run);
+                return;
+            }
+            run.deleted.push(member);
+        }
+        #[cfg(test)]
+        self.maybe_crash(FailurePoint::RunDeleted);
+    }
+
+    /// Step 1 for one Resource: its plan checked under the run's write session and its linked
+    /// aliases checked (they stay in place), its intent recorded (`TargetWritten`), and its
+    /// copies moved aside, unflushed.
+    fn take_run_member<'a>(
+        &self,
+        index: usize,
+        plan: &'a ResourceDeletionPlan,
+        operation: &OperationContext,
+    ) -> Result<(RunMember<'a>, Vec<QuarantinedArtifact>), Box<Untaken<'a>>> {
+        let untouched = |error| Box::new(Untaken::Untouched(error));
+        let step = operation.ledger_step();
+        let (kind, details) = super::recovery::deletion_ledger_details(plan).map_err(untouched)?;
+        self.begin_admitted_operation_locked(&step, kind, &details)
+            .map_err(untouched)?;
+        let checked = self
+            .prepare_resource_deletion_locked(plan)
+            .and_then(|prepared| {
+                self.check_linked_aliases(&prepared)?;
+                // As a lone deletion: the intent is durable before the first copy moves.
+                self.checkpoint_external_effect(&step)?;
+                Ok(prepared)
+            });
+        let prepared = match checked {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.fail_operation_ledger(step.ledger_id(), &error.to_string());
+                return Err(untouched(error));
+            }
+        };
+        let member = RunMember {
+            index,
+            step,
+            plan,
+            prepared,
+        };
+        let mut quarantined = Vec::new();
+        #[cfg(test)]
+        if let Err(error) = self.maybe_inject_io_failure(FailurePoint::RunQuarantineIo(index)) {
+            return Err(Box::new(Untaken::Aside(
+                Box::new(member),
+                quarantined,
+                error,
+            )));
+        }
+        match member.prepared.quarantine_copies(&mut quarantined) {
+            Ok(()) => Ok((member, quarantined)),
+            Err(error) => Err(Box::new(Untaken::Aside(
+                Box::new(member),
+                quarantined,
+                error,
+            ))),
+        }
+    }
+
+    /// Every linked alias of a prepared deletion still leads to its owner as Kitling wrote it
+    /// (or is already gone): it stays in place until the run deletes its owner.
+    fn check_linked_aliases(
+        &self,
+        prepared: &PreparedDeletion,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        for (target, receipt) in prepared.linked_aliases() {
+            match harnesses::linked_delivery::inspect_linked_installation(
+                target,
+                &self.harness_environment,
+                receipt,
+            )? {
+                harnesses::workflow::TargetObservation::InSync
+                | harnesses::workflow::TargetObservation::Missing => {}
+                harnesses::workflow::TargetObservation::Modified => {
+                    return Err(SqliteLibraryBackendError::Harness(
+                        harnesses::error::HarnessError::TargetChanged(PathBuf::from(
+                            &receipt.artifact_root,
+                        )),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Step 4: puts every copy of `aside` back under its own name (each renamed back, then each
+    /// folder flushed once) and records each Resource's deletion `Failed` with its message. A
+    /// Resource whose copies can't all be proven back is left for recovery and stops the run.
+    fn put_back(&self, aside: Vec<Aside<'_>>, run: &mut RunEnd<'_>) {
+        if aside.is_empty() {
+            return;
+        }
+        let counts = aside
+            .iter()
+            .map(|(_, quarantined, _)| quarantined.len())
+            .collect::<Vec<_>>();
+        let (members, quarantines): (Vec<_>, Vec<_>) = aside
+            .into_iter()
+            .map(|(member, quarantined, message)| ((member, message), quarantined))
+            .unzip();
+        let renamed =
+            harnesses::filesystem::rename_back(quarantines.into_iter().flatten().collect());
+        #[cfg(test)]
+        self.maybe_crash(FailurePoint::RunRenamedBack);
+        let back = match renamed.flush() {
+            Ok(()) => vec![true; counts.iter().sum()],
+            Err(failed) => {
+                tracing::warn!(error = %failed.error, "a deleted Resource's copy could not be put back");
+                failed.back
+            }
+        };
+        for ((member, message), back) in members.into_iter().zip(regroup(back, &counts)) {
+            if back.iter().all(|back| *back) {
+                // The flushed renames back prove its copies whole under their own names, and
+                // its linked aliases were never touched: nothing of it was removed.
+                self.record_put_back(&member.step, &message);
+            } else {
+                let message = format!("{message}; its copies could not all be put back");
+                self.require_operation_recovery(&member.step, &message);
+                run.stop(
+                    &member.plan.resource_id,
+                    SqliteLibraryBackendError::RecoveryRequired {
+                        operation_id: member.step.ledger_id().to_owned(),
+                        message,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The run stopped: the copies of `aside` and of `taken` go back, `taken`'s deletions
+    /// recorded failed for the stop.
+    fn put_back_after_stop<'a>(
+        &self,
+        mut aside: Vec<Aside<'a>>,
+        taken: Vec<(RunMember<'a>, Vec<QuarantinedArtifact>)>,
+        run: &mut RunEnd<'a>,
+    ) {
+        let stop = run.stopped.as_ref().map_or_else(String::new, |(_, error)| {
+            format!("the deletion run stopped before it: {error}")
+        });
+        aside.extend(
+            taken
+                .into_iter()
+                .map(|(member, quarantined)| (member, quarantined, stop.clone())),
+        );
+        self.put_back(aside, run);
+    }
+
+    /// Records that the deletion `step` removed nothing: its copies are back under their own
+    /// names, flushed.
+    fn record_put_back(&self, step: &OperationContext, message: &str) {
+        if let Err(error) = self.with_index_store(|store| {
+            store
+                .update_operation(
+                    step.ledger_id(),
+                    OperationLedgerState::Failed,
+                    Some(message),
+                )
+                .map(|_| ())
+        }) {
+            tracing::error!(
+                operation_id = step.ledger_id(),
+                error = %error,
+                original_error = message,
+                "operation ledger could not record a deletion put back"
+            );
+        }
+    }
+
+    /// A Resource of a deletion run that sends a changed copy to the Trash, deleted on its own
+    /// after the run's other Resources and recorded as its own `delete-resource` operation
+    /// `step`: checked, then its native artifacts removed as a lone deletion removes them. Its
+    /// Library metadata stays for the run's publication. A failure is recorded on its
+    /// operation, as a lone deletion's is.
     fn remove_deletion_step(
         &self,
         step: &OperationContext,
@@ -2053,6 +2417,216 @@ impl PreparedDeletion {
             .count()
             + self.source_removals.len()
             + self.trash_moves.len()
+    }
+
+    /// Its linked aliases: links to one of its own copies, which leave before it.
+    fn linked_aliases(
+        &self,
+    ) -> impl Iterator<Item = &(HarnessTarget, domain::installation::InstallationReceipt)> {
+        self.receipt_removals
+            .iter()
+            .filter(|(_, receipt)| receipt.linked_alias.is_some())
+    }
+
+    /// The copies Kitling wrote that it removes (never a linked alias).
+    fn owner_receipts(
+        &self,
+    ) -> impl Iterator<Item = &(HarnessTarget, domain::installation::InstallationReceipt)> {
+        self.receipt_removals
+            .iter()
+            .filter(|(_, receipt)| receipt.linked_alias.is_none())
+    }
+
+    /// Every copy it removes, each with the Target and receipt it is checked against: the
+    /// copies Kitling wrote, then the Resource's own native sources. A run moves them aside in
+    /// this order.
+    fn copies(
+        &self,
+    ) -> impl Iterator<Item = &(HarnessTarget, domain::installation::InstallationReceipt)> {
+        self.owner_receipts().chain(&self.source_removals)
+    }
+
+    /// Moves each of its copies aside, checked against its receipt, unflushed, into
+    /// `quarantined` in [`Self::copies`] order.
+    fn quarantine_copies(
+        &self,
+        quarantined: &mut Vec<QuarantinedArtifact>,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        for (target, receipt) in self.owner_receipts() {
+            quarantined.push(harnesses::workflow::quarantine_installation(
+                target, receipt,
+            )?);
+        }
+        for (target, copy) in &self.source_removals {
+            quarantined.push(harnesses::workflow::quarantine_copy(target, copy)?);
+        }
+        Ok(())
+    }
+}
+
+/// Whether deleting with `plan` sends a changed copy the person confirmed to the Trash.
+fn goes_to_trash(plan: &ResourceDeletionPlan) -> bool {
+    plan.artifacts
+        .iter()
+        .any(|artifact| artifact.state == DeletionArtifactState::ConfirmedChanged)
+}
+
+/// Whether `error` belongs to one Resource of a Delete run, which the run skips (it changed
+/// since its plan, a copy changed in a harness, or its plan is too old), rather than to the
+/// whole run, which stops it (I/O, storage, recovery).
+fn deletion_skip(error: &SqliteLibraryBackendError) -> Option<DeletionSkip> {
+    use SqliteLibraryBackendError as Error;
+    match error {
+        Error::Index(LibraryError::Validation(source)) => Some(
+            if matches!(
+                source.downcast_ref::<engine::insights::deletion::ResourceDeletionPlanError>(),
+                Some(engine::insights::deletion::ResourceDeletionPlanError::Expired { .. })
+            ) {
+                DeletionSkip::PlanExpired
+            } else {
+                DeletionSkip::Changed
+            },
+        ),
+        Error::StaleResource(_)
+        | Error::Index(
+            LibraryError::Conflict(_) | LibraryError::Invalid(_) | LibraryError::NotFound(_),
+        )
+        | Error::Target(engine::target_application::TargetApplicationError::Stale { .. }) => {
+            Some(DeletionSkip::Changed)
+        }
+        Error::Library(_)
+        | Error::Index(_)
+        | Error::Usage(_)
+        | Error::IndexPoisoned
+        | Error::Authoring(_)
+        | Error::Harness(harnesses::error::HarnessError::Io { .. })
+        | Error::Target(_)
+        | Error::RecoveryRequired { .. }
+        | Error::MutationPayloadRequired
+        | Error::LibraryFile(_) => None,
+        Error::Harness(_) => Some(DeletionSkip::Changed),
+    }
+}
+
+/// Splits `items` back into groups of `counts`, in order.
+fn regroup<T>(items: Vec<T>, counts: &[usize]) -> Vec<Vec<T>> {
+    let mut items = items.into_iter();
+    counts
+        .iter()
+        .map(|count| items.by_ref().take(*count).collect())
+        .collect()
+}
+
+/// Flushed quarantines as they were before the flush, to be put back.
+fn unflushed(flushed: Vec<FlushedQuarantine>) -> Vec<QuarantinedArtifact> {
+    flushed.into_iter().map(QuarantinedArtifact::from).collect()
+}
+
+/// One Resource of a Delete run past its first checks: its position among the run's plans, its
+/// own `delete-resource` operation at its external-effect checkpoint, its plan, and what its
+/// removal takes out, checked under the run's write session.
+struct RunMember<'a> {
+    index: usize,
+    step: OperationContext,
+    plan: &'a ResourceDeletionPlan,
+    prepared: PreparedDeletion,
+}
+
+impl RunMember<'_> {
+    /// Step 5 for this Resource: its linked aliases unlinked first (each must still lead to its
+    /// owner, whose content steps 1 and 3 checked), then each copy, `flushed`, checked once
+    /// more and deleted.
+    fn finish(&self, flushed: Vec<FlushedQuarantine>) -> Result<(), SqliteLibraryBackendError> {
+        for (target, receipt) in self.prepared.linked_aliases() {
+            harnesses::linked_delivery::remove_link_to_changed_copy(target, receipt)?;
+        }
+        remove_source_aliases(&self.prepared.source_alias_removals)?;
+        for ((target, receipt), flushed) in self.prepared.copies().zip(flushed) {
+            harnesses::workflow::remove_quarantined_installation(target, receipt, flushed)?;
+        }
+        Ok(())
+    }
+}
+
+/// A Resource whose copies go back: its copies aside (as they were before any flush), and why
+/// its deletion is recorded failed.
+type Aside<'a> = (RunMember<'a>, Vec<QuarantinedArtifact>, String);
+
+/// Why a Resource did not join a run at step 1.
+enum Untaken<'a> {
+    /// Before its checkpoint: nothing of it was touched, and its operation (if it began) is
+    /// recorded failed.
+    Untouched(SqliteLibraryBackendError),
+    /// Past its checkpoint: the copies it moved aside go back before its operation is recorded.
+    Aside(
+        Box<RunMember<'a>>,
+        Vec<QuarantinedArtifact>,
+        SqliteLibraryBackendError,
+    ),
+}
+
+/// What a Delete run did with each Resource, as it goes.
+#[derive(Default)]
+struct RunEnd<'a> {
+    deleted: Vec<RunMember<'a>>,
+    /// Each skipped Resource's position, identity, why, and the error that said so.
+    skipped: Vec<(usize, ResourceId, DeletionSkip, SqliteLibraryBackendError)>,
+    /// The Resource whose failure stopped the run, and the failure.
+    stopped: Option<(ResourceId, SqliteLibraryBackendError)>,
+}
+
+impl RunEnd<'_> {
+    /// The Resource at `index` failed with `error`: skipped when the failure is its own, the
+    /// run's stop otherwise.
+    fn fail(&mut self, index: usize, resource_id: &ResourceId, error: SqliteLibraryBackendError) {
+        match deletion_skip(&error) {
+            Some(reason) => self
+                .skipped
+                .push((index, resource_id.clone(), reason, error)),
+            None => self.stop(resource_id, error),
+        }
+    }
+
+    /// The run stops at `resource_id` with `error`, unless it already stopped.
+    fn stop(&mut self, resource_id: &ResourceId, error: SqliteLibraryBackendError) {
+        if self.stopped.is_none() {
+            self.stopped = Some((resource_id.clone(), error));
+        }
+    }
+
+    /// The mutation's error for a run that deleted nothing: its stop's, or its first skip's.
+    fn into_error(self) -> Option<SqliteLibraryBackendError> {
+        let mut skipped = self.skipped;
+        skipped.sort_by_key(|(index, ..)| *index);
+        self.stopped
+            .map(|(_, error)| error)
+            .or_else(|| skipped.into_iter().next().map(|(.., error)| error))
+    }
+
+    fn outcome(self) -> MutationOutcome {
+        let mut skipped = self.skipped;
+        skipped.sort_by_key(|(index, ..)| *index);
+        MutationOutcome::ResourcesDeleted {
+            deleted: self
+                .deleted
+                .iter()
+                .map(|member| DeletedResource {
+                    resource_id: member.plan.resource_id.clone(),
+                    native_artifact_count: member.prepared.native_artifact_count(),
+                })
+                .collect(),
+            skipped: skipped
+                .into_iter()
+                .map(|(_, resource_id, reason, _)| SkippedDeletion {
+                    resource_id,
+                    reason,
+                })
+                .collect(),
+            stopped: self.stopped.map(|(resource_id, error)| StoppedDeletion {
+                resource_id,
+                reason: error.to_string(),
+            }),
+        }
     }
 }
 

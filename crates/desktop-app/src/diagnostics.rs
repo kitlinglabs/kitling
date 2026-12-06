@@ -114,6 +114,12 @@ pub enum Milestone {
     /// The views of a window first hold the expected result of the change it last submitted
     /// (its Resources gone, or switched off or on); the frame that draws it follows.
     ChangeShown,
+    /// A window asked for a Delete sheet (Delete, a bulk Delete, Remove › Delete N
+    /// everywhere), before any version or plan of its Resources is read.
+    DeleteSheetRequested,
+    /// Every member of the Delete sheet a window opened has its first plan answer, so Delete
+    /// can be pressed.
+    DeleteSheetReady,
 }
 
 /// Whether milestones are being captured.

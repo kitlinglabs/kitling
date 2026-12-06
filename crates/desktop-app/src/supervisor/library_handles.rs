@@ -19,10 +19,9 @@ use engine::{
     contexts::{
         ContextCommand, ContextDocumentPageRequest, ContextMutation, ContextMutationOutcome,
     },
-    insights::deletion::ResourceDeletionPlan,
     library_runtime::{
-        ResourceDeletionPlanRequest, ResourceDraftReadRequest, ResourceDraftWriteRequest,
-        ResourceRevisionRequest, RevisionFilesRequest,
+        DeletionPlanReplies, ResourceDeletionPlansRequest, ResourceDraftReadRequest,
+        ResourceDraftWriteRequest, ResourceRevisionRequest, RevisionFilesRequest,
     },
     mutations::LibraryMutation,
     operation::Actor,
@@ -449,20 +448,27 @@ impl LibrarySubscription {
             })
     }
 
-    /// Requests a read-only, generation-checked Resource deletion plan.
+    /// Requests the read-only, generation-checked deletion plans of `members` (each at its
+    /// precondition) in one request, answered in member order with a plan or failure each.
     #[must_use]
-    pub fn request_resource_deletion_plan(
+    pub fn request_resource_deletion_plans(
         &self,
-        resource_id: ResourceId,
-        precondition: domain::lineage::Precondition,
-    ) -> Option<Response<ResourceDeletionPlan>> {
+        members: Vec<(ResourceId, domain::lineage::Precondition)>,
+    ) -> Option<Response<DeletionPlanReplies>> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.deletion_plan_requests
+            .set(self.deletion_plan_requests.get() + 1);
         self.handle.respond(&self.library, |scheduler, sender| {
-            scheduler.enqueue_resource_deletion_plan(ResourceDeletionPlanRequest::new(
-                resource_id,
-                precondition,
-                sender,
-            ))
+            scheduler
+                .enqueue_resource_deletion_plans(ResourceDeletionPlansRequest::new(members, sender))
         })
+    }
+
+    /// How many deletion plan requests this subscription has sent.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub const fn deletion_plan_requests(&self) -> usize {
+        self.deletion_plan_requests.get()
     }
 
     /// Submits a typed mutation to the library's serialized engine lane.

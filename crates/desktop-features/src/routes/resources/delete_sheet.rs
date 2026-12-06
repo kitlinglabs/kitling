@@ -152,6 +152,13 @@ impl DeleteSheet {
         true
     }
 
+    /// Whether every member has its first answer: a plan, or why it can't be checked.
+    pub(super) fn ready(&self) -> bool {
+        self.members
+            .iter()
+            .all(|member| member.review != MemberReview::Loading)
+    }
+
     /// Member `index` of read `generation` was asked about a version the Library no longer
     /// holds: it is asked again at `current`, and the sheet says it changed. False when the read
     /// is over or `current` is the version already asked about.

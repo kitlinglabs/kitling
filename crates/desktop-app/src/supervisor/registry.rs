@@ -1351,6 +1351,8 @@ pub(super) fn library_subscription(
             subscriber,
             registration,
             mailbox: receiver,
+            #[cfg(any(test, feature = "test-support"))]
+            deletion_plan_requests: Cell::new(0),
         },
     )
 }

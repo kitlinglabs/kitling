@@ -26,12 +26,12 @@ use artifact_files::{
     canonicalize_parent_preserving_leaf, reject_non_files, resolve_symlink_target,
 };
 use atomic_replace::{
-    quarantine_and_remove, quarantine_unflushed, remove_quarantined,
+    check_quarantined, quarantine_and_remove, quarantine_unflushed, remove_quarantined,
     restore_quarantine_if_unchanged,
 };
 use confinement::{
-    confined_rename, confined_unlink, metadata_if_present, sync_parent, validate_confined_absolute,
-    validate_existing_ancestors, validate_root,
+    confined_rename, confined_rename_unflushed, confined_unlink, metadata_if_present, sync_parent,
+    validate_confined_absolute, validate_existing_ancestors, validate_root,
 };
 use inspection::{InspectBudget, collect_observed_directory, collect_observed_file, inspect_one};
 #[cfg(doc)]
@@ -428,6 +428,24 @@ pub fn flush_quarantines(
 }
 
 impl FlushedQuarantine {
+    /// Verifies the quarantined artifact again, without removing it: it still holds exactly
+    /// what was reviewed. An artifact already gone has nothing to verify.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the quarantine no longer matches the review or cannot be read.
+    pub fn check(&self) -> Result<()> {
+        match &self.0.moved {
+            Some((reviewed, quarantine)) => check_quarantined(
+                quarantine,
+                reviewed.artifact_root(),
+                reviewed.expected_entries(),
+            )
+            .map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
     /// Verifies the quarantined artifact again and removes it; when anything fails and it is
     /// still as reviewed, it goes back under its own name.
     ///
@@ -444,6 +462,135 @@ impl FlushedQuarantine {
             &quarantine,
             reviewed.expected_entries(),
         )
+    }
+}
+
+impl From<FlushedQuarantine> for QuarantinedArtifact {
+    fn from(flushed: FlushedQuarantine) -> Self {
+        flushed.0
+    }
+}
+
+/// [`put_back_quarantines`] could not prove every artifact back under its own name.
+#[derive(Debug)]
+pub struct PutBackError {
+    /// The first rename or flush that failed.
+    pub error: HarnessError,
+    /// For each artifact, in order, whether it is durably back (or was never moved).
+    pub back: Vec<bool>,
+}
+
+/// Starts putting each of `artifacts` back under its own name, renamed back unflushed.
+///
+/// Whatever a quarantine holds now goes back as it is (a copy changed after its rename is the
+/// person's). [`RenamedBack::flush`] then flushes each folder once, so every artifact is durably
+/// back before the caller records that nothing was removed.
+pub fn rename_back(artifacts: Vec<QuarantinedArtifact>) -> RenamedBack {
+    let mut error = None;
+    let renamed = artifacts
+        .iter()
+        .map(|artifact| {
+            let renamed = artifact
+                .moved
+                .as_ref()
+                .map_or(Ok(()), |(reviewed, quarantine)| {
+                    put_back_unflushed(reviewed, quarantine)
+                });
+            match renamed {
+                Ok(()) => true,
+                Err(failed) => {
+                    error.get_or_insert(failed);
+                    false
+                }
+            }
+        })
+        .collect();
+    RenamedBack {
+        artifacts,
+        renamed,
+        error,
+    }
+}
+
+/// Quarantined artifacts renamed back under their own names, not flushed yet ([`rename_back`]).
+#[derive(Debug)]
+#[must_use = "artifacts renamed back are durable only once their folders are flushed"]
+pub struct RenamedBack {
+    artifacts: Vec<QuarantinedArtifact>,
+    /// For each artifact, whether its rename back succeeded (or it was never moved).
+    renamed: Vec<bool>,
+    /// The first rename back that failed.
+    error: Option<HarnessError>,
+}
+
+impl RenamedBack {
+    /// Flushes each folder an artifact was renamed back into, once.
+    ///
+    /// # Errors
+    ///
+    /// Returns which artifacts are durably back when a rename back failed (its own name was
+    /// taken, or its quarantine is gone) or a folder flush fails; the others stay in quarantine
+    /// for recovery.
+    pub fn flush(self) -> std::result::Result<(), PutBackError> {
+        let Self {
+            artifacts,
+            mut renamed,
+            mut error,
+        } = self;
+        let mut flushed = HashSet::new();
+        let mut failed = Vec::new();
+        for (root, quarantine) in artifacts
+            .iter()
+            .zip(&renamed)
+            .filter(|(_, renamed)| **renamed)
+            .filter_map(|(artifact, _)| artifact.moved_to())
+        {
+            if !flushed.insert((root, quarantine.parent())) {
+                continue;
+            }
+            if let Err(flush) = sync_parent(root, quarantine) {
+                failed.push((root, quarantine.parent()));
+                error.get_or_insert(flush);
+            }
+        }
+        // Nothing renamed back into a folder whose flush failed is proven back.
+        for (artifact, renamed) in artifacts.iter().zip(&mut renamed) {
+            if artifact
+                .moved_to()
+                .is_some_and(|(root, quarantine)| failed.contains(&(root, quarantine.parent())))
+            {
+                *renamed = false;
+            }
+        }
+        error.map_or(Ok(()), |error| {
+            Err(PutBackError {
+                error,
+                back: renamed,
+            })
+        })
+    }
+}
+
+impl QuarantinedArtifact {
+    /// The confinement root and the quarantine name it was moved to; `None` for an artifact
+    /// already gone.
+    fn moved_to(&self) -> Option<(&Path, &Path)> {
+        self.moved
+            .as_ref()
+            .map(|(reviewed, quarantine)| (reviewed.root(), quarantine.as_path()))
+    }
+}
+
+/// Renames `quarantine` back to the reviewed artifact's own name, unflushed. An artifact
+/// already back (a failed removal restored it) needs nothing.
+fn put_back_unflushed(reviewed: &ReviewedArtifact, quarantine: &Path) -> Result<()> {
+    let own = metadata_if_present(reviewed.artifact_root())?;
+    match (metadata_if_present(quarantine)?, own) {
+        (Some(_), None) => {
+            confined_rename_unflushed(reviewed.root(), quarantine, reviewed.artifact_root())
+        }
+        (None, Some(_)) => Ok(()),
+        (Some(_) | None, _) => Err(HarnessError::UnsafeRemoval(quarantine.to_path_buf())),
     }
 }
 

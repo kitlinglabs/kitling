@@ -500,24 +500,61 @@ fn a_run_of_deletes_reports_what_went_and_what_stayed() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        deletion_report(&names(&["a", "b"]), &[], None),
+        deletion_report(&names(&["a", "b"]), &[], &[], None),
         "Deleted a and b."
     );
     assert_eq!(
-        deletion_report(&names(&["a", "b", "c", "d"]), &[], None),
+        deletion_report(&names(&["a", "b", "c", "d"]), &[], &[], None),
         "Deleted these 4 resources."
     );
     assert_eq!(
         deletion_report(
             &names(&["a"]),
+            &[],
             &names(&["b", "c"]),
             Some("Couldn’t delete this item. Try again.")
         ),
         "Deleted a. Didn’t delete b and c. Couldn’t delete this item. Try again."
     );
     assert_eq!(
-        deletion_report(&[], &names(&["a"]), Some("Refresh and try again.")),
+        deletion_report(&[], &[], &names(&["a"]), Some("Refresh and try again.")),
         "Didn’t delete a. Refresh and try again."
+    );
+}
+
+/// A run that skipped Resources names them grouped by why, after what went and before what a
+/// stop left.
+#[test]
+fn a_run_of_deletes_groups_what_it_skipped_by_why() {
+    use engine::mutations::DeletionSkip::{Changed, PlanExpired};
+    let skipped = |names: &[(&str, engine::mutations::DeletionSkip)]| {
+        names
+            .iter()
+            .map(|(name, why)| ((*name).to_owned(), *why))
+            .collect::<Vec<_>>()
+    };
+    let deleted = (0..65)
+        .map(|index| format!("skill-{index}"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        deletion_report(
+            &deleted,
+            &skipped(&[("review", Changed), ("deploy", Changed), ("lint", Changed)]),
+            &[],
+            None
+        ),
+        "Deleted these 65 resources. Didn’t delete review, deploy and lint: they changed since \
+         you confirmed."
+    );
+    assert_eq!(
+        deletion_report(
+            &[],
+            &skipped(&[("a", PlanExpired), ("b", Changed)]),
+            &["c".to_owned()],
+            Some("Couldn’t delete this item. Try again.")
+        ),
+        "Didn’t delete b: it changed since you confirmed. Didn’t delete a: its check expired, \
+         so delete it again. Didn’t delete c. Couldn’t delete this item. Try again."
     );
 }
 

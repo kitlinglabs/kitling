@@ -537,25 +537,34 @@ pub(crate) fn remove_quarantined(
     quarantine: &Path,
     expected: &[TargetArtifactEntry],
 ) -> Result<()> {
-    let parent = quarantine
-        .parent()
-        .ok_or_else(|| HarnessError::TargetShape(quarantine.to_path_buf()))?;
-    let result = (|| {
-        let quarantined = inspect_artifact(parent, quarantine)?;
-        reject_non_files(&quarantined)?;
-        let remapped = remap_entries(&quarantined, quarantine, artifact_root)?;
-        if crate::fingerprint::target_fingerprint(&remapped)
-            != crate::fingerprint::target_fingerprint(expected)
-        {
-            return Err(HarnessError::UnsafeRemoval(artifact_root.to_path_buf()));
-        }
-        remove_verified_entries(root, quarantine, &quarantined)
-    })();
+    let result = check_quarantined(quarantine, artifact_root, expected)
+        .and_then(|quarantined| remove_verified_entries(root, quarantine, &quarantined));
 
     if result.is_err() && metadata_if_present(quarantine)?.is_some() {
         restore_quarantine_if_unchanged(root, quarantine, artifact_root, expected)?;
     }
     result
+}
+
+/// Verifies the artifact quarantined at `quarantine` (moved from `artifact_root`) is still
+/// exactly `expected`, and returns what it holds.
+pub(crate) fn check_quarantined(
+    quarantine: &Path,
+    artifact_root: &Path,
+    expected: &[TargetArtifactEntry],
+) -> Result<Vec<TargetArtifactEntry>> {
+    let parent = quarantine
+        .parent()
+        .ok_or_else(|| HarnessError::TargetShape(quarantine.to_path_buf()))?;
+    let quarantined = inspect_artifact(parent, quarantine)?;
+    reject_non_files(&quarantined)?;
+    let remapped = remap_entries(&quarantined, quarantine, artifact_root)?;
+    if crate::fingerprint::target_fingerprint(&remapped)
+        != crate::fingerprint::target_fingerprint(expected)
+    {
+        return Err(HarnessError::UnsafeRemoval(artifact_root.to_path_buf()));
+    }
+    Ok(quarantined)
 }
 
 pub(super) fn restore_quarantine_if_unchanged(

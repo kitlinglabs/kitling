@@ -132,6 +132,17 @@ enum FailurePoint {
     /// A Turn off's run of removals fails once its one publication committed, before any of
     /// its removals is recorded.
     RunPublished,
+    /// A Delete run crashes once every copy of the run is renamed aside, before any flush.
+    RunQuarantined,
+    /// A Delete run crashes once its folders are flushed, before the second checks.
+    RunFlushed,
+    /// A Delete run crashes once its skipped Resources' copies are renamed back, before the
+    /// flush that makes them durable.
+    RunRenamedBack,
+    /// A Delete run crashes once its copies are deleted, before its publication.
+    RunDeleted,
+    /// A Delete run's member at this position fails to move its copies aside with an I/O error.
+    RunQuarantineIo(usize),
 }
 
 #[cfg(test)]
@@ -139,6 +150,9 @@ enum FailurePoint {
 enum CopySyncHookPoint {
     AfterPlan,
     AfterSave,
+    /// A Delete run's copies are quarantined and their folders flushed, before the second
+    /// checks.
+    RunFlushed,
 }
 
 #[cfg(test)]
@@ -524,6 +538,40 @@ impl SqliteLibraryBackend {
             return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
                 format!("injected failure after {point:?}"),
             )));
+        }
+        Ok(())
+    }
+
+    /// Simulates the process dying at `point` when a test armed it: nothing after it runs.
+    #[cfg(test)]
+    fn maybe_crash(&self, point: FailurePoint) {
+        let armed = self.failure_point.lock().is_ok_and(|mut failure_point| {
+            failure_point
+                .take_if(|configured| *configured == point)
+                .is_some()
+        });
+        assert!(!armed, "simulated crash at {point:?}");
+    }
+
+    /// An I/O failure at `point` when a test armed it.
+    #[cfg(test)]
+    fn maybe_inject_io_failure(
+        &self,
+        point: FailurePoint,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        let armed = self
+            .failure_point
+            .lock()
+            .map_err(|_| SqliteLibraryBackendError::IndexPoisoned)?
+            .take_if(|configured| *configured == point)
+            .is_some();
+        if armed {
+            return Err(SqliteLibraryBackendError::Harness(
+                harnesses::error::HarnessError::Io {
+                    path: self.data_root.clone(),
+                    source: std::io::Error::other(format!("injected I/O failure at {point:?}")),
+                },
+            ));
         }
         Ok(())
     }

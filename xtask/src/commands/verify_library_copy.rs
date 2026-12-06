@@ -522,6 +522,9 @@ struct Run {
 struct Timings {
     /// `resource_mutation_submitted` events: one per mutation a window submitted.
     submitted: usize,
+    /// First `delete_sheet_requested` → the next `delete_sheet_ready` (every member of the
+    /// Delete sheet answered, so Delete can be pressed).
+    click_to_sheet_ready_ms: Option<f64>,
     /// First submission → the next `change_shown` (a frame drew the change's result).
     click_to_result_ms: Option<f64>,
     /// First submission → the last write's `resource_mutation_end`.
@@ -609,6 +612,8 @@ impl Timings {
             pairs
         };
         let submitted = events("resource_mutation_submitted");
+        let sheet_requested = events("delete_sheet_requested");
+        let sheet_ready = events("delete_sheet_ready");
         let shown = events("change_shown");
         let sources = events("sources_current");
         let writes = intervals("resource_mutation");
@@ -618,6 +623,9 @@ impl Timings {
         let committed = writes.iter().map(|(_, end)| *end).reduce(f64::max);
         Self {
             submitted: submitted.len(),
+            click_to_sheet_ready_ms: sheet_requested.first().and_then(|requested| {
+                first_after(&sheet_ready, *requested).map(|ready| ready - requested)
+            }),
             click_to_result_ms: click
                 .and_then(|click| first_after(&shown, click).map(|frame| frame - click)),
             click_to_committed_ms: click
@@ -695,6 +703,9 @@ impl Summary {
                 Spread::of(runs.iter().map(|run| value(&run.timings))),
             );
         };
+        add("click_to_sheet_ready", |timings| {
+            timings.click_to_sheet_ready_ms
+        });
         add("click_to_result", |timings| timings.click_to_result_ms);
         add("click_to_committed", |timings| {
             timings.click_to_committed_ms
@@ -785,6 +796,8 @@ mod tests {
     #[test]
     fn a_ledger_gives_click_result_write_gap_and_sources_timings() {
         let ledger = [
+            ("delete_sheet_requested", "event", 40),
+            ("delete_sheet_ready", "event", 70),
             ("resource_mutation_submitted", "event", 100),
             ("resource_mutation_start", "start", 110),
             ("mutation_commit_start", "start", 111),
@@ -808,6 +821,7 @@ mod tests {
         let timings = Timings::from_ledger(&ledger);
 
         assert_eq!(timings.submitted, 1);
+        assert_eq!(timings.click_to_sheet_ready_ms, Some(30.0));
         assert_eq!(timings.click_to_result_ms, Some(170.0));
         assert_eq!(timings.click_to_committed_ms, Some(160.0));
         assert_eq!(timings.committed_to_sources_ms, Some(40.0));

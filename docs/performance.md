@@ -142,6 +142,7 @@ per run and gives each measure's median and slowest across the runs:
 
 | Measure | From | To |
 | --- | --- | --- |
+| `click_to_sheet_ready` | first `delete_sheet_requested` (Delete, a bulk Delete, or Remove › Delete N everywhere asked for its sheet) | the next `delete_sheet_ready`: every member of the sheet has its first plan answer, so Delete can be pressed |
 | `click_to_result` | first `resource_mutation_submitted` (any mutation a window submits) | the next `change_shown`: the window's views first hold the change's expected result, drawn by the frame that follows (its Resources gone from the Library list and Settings › Sources, or every listed one off or on) |
 | `click_to_committed` | first `resource_mutation_submitted` | the last `resource_mutation_end` |
 | `committed_to_sources` | the last `resource_mutation_end` | the next `sources_current` (a window's sources read again) |

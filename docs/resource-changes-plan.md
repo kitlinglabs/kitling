@@ -416,13 +416,80 @@ batching a Delete run's flushes are not started.
   `settings/sources-new-skills`, `settings/sources-new-skills-skipped`) and the missing
   `settings/sources-remove`, `settings/sources-show-members` and phase 3's new shots. No
   baselines updated.
-- Not done in phase 4: a Delete run (`delete_resources`, the `source_removal` bench, Remove
-  `pg`) still flushes once per copy (the profile of `source_removal/one_run` is ~50%
-  `F_FULLFSYNC` in `quarantine_and_remove`). Batching it is harder than Turn off's: a run stops
-  at the first Resource that can't go, aliases must leave before their owners, and changed
-  copies go to the Trash, so a deferred second check that fails would either delete Resources
-  after the stop or leave restored ones `recovery-required`. Deletion plans in one request
-  (item 2) and the 120–190 ms of window work after a publication (item 3) were not started.
+- Not done in that session: a Delete run still flushed once per copy, and deletion plans were
+  read one request per member. Both are built below (2026-12-06, second session).
+
+**Phase 4 continued (2026-12-06): deletion plans in one request, and Delete runs that skip a
+changed Resource with one flush per folder.** Built, tested and measured. Left: the window work
+after a publication (item 3), and the Delete sheet's version reads (below).
+
+- Plans in one request: `engine::library_runtime::ResourceDeletionPlansRequest` (members =
+  Resource + precondition, answered `DeletionPlanReplies`, a plan or `RequestError` per member
+  in order) replaces the one-Resource request; one interactive-lane job
+  (`runtime::execution::reads::execute_resource_deletion_plans`), still one latest-wins slot
+  (`PendingLibraryWork::deletion_plans`). `LibrarySubscription::request_resource_deletion_plans`
+  (test-only counter `deletion_plan_requests`). The Delete sheet (`read_member_plans`) asks for
+  every member at once; members whose version changed are read again one at a time and then
+  followed up together in one extra request (`follow_member_changes`); per-member review states
+  and the stale-plan recheck before Delete are unchanged; Remove copy and the single Delete go
+  through the same request with one member. Milestones `delete_sheet_requested` /
+  `delete_sheet_ready` and the library-copy measure `click_to_sheet_ready`
+  (`docs/performance.md`). Test (failed first: 40 requests): `a_large_sheet_reads_every_plan_in_one_request`.
+- Delete runs, exactly as "Deleting a run (decided 2026-12-06)": `deletion.rs` module docs hold
+  the failure table, the five steps and the durability argument (Turn off's, extended to the
+  put-back: `TargetWritten → Failed` only after the renames back are flushed, aliases untouched
+  until step 5). `delete_resources` → `delete_in_run` (steps 1–5), `take_run_member`,
+  `check_linked_aliases` (an alias must be in sync or gone; it stays in place), `put_back`
+  (rename back unflushed, one flush per folder, `Failed` or `RecoveryRequired`),
+  `RunMember::finish` (aliases unlinked, then copies deleted). Trash Resources go after the run
+  via `remove_deletion_step`, sharing the one publication. Classification `deletion_skip`
+  (exhaustive: stale/validation/conflict/changed target skip; I/O, storage, recovery stop). A
+  stop before step 5 puts every copy still aside back and deletes nothing; a failure in step 5
+  leaves that Resource `RecoveryRequired` and puts the rest back. Harnesses:
+  `workflow::quarantine_copy` (native sources), `FlushedQuarantine::check`,
+  `filesystem::rename_back` → `RenamedBack::flush` (`PutBackError`), shared
+  `atomic_replace::check_quarantined`.
+- Engine: `MutationOutcome::ResourcesDeleted { deleted, skipped: Vec<SkippedDeletion>, stopped }`,
+  `DeletionSkip { Changed, PlanExpired }`; effects read the skipped Resources again; pending
+  changes restore them (`done_resources` keeps only `deleted`). Window: one notice grouped by
+  why (`usage_presenters::deletion_report`: "Didn’t delete review, deploy and lint: they changed
+  since you confirmed."); a single Delete still uses `DeleteResource` and fails as before.
+- Tests (the behaviour ones failed first against the stop-at-first run):
+  `tests::deletion_run::{a_deletion_run_skips_a_resource_that_changed_after_its_plan,
+  a_copy_changed_in_quarantine_is_put_back_whole_and_the_rest_deleted,
+  an_io_failure_stops_the_run_and_leaves_later_resources_untouched,
+  a_deletion_run_that_crashes_leaves_every_resource_recoverable}` (simulated crashes, a panic at
+  `FailurePoint::{RunQuarantined, RunFlushed, RunRenamedBack, RunDeleted}`; at each, every
+  Resource is still listed, `TargetWritten`, and recovery inspection says Review for each, the
+  copies aside, back, or gone as the point implies), plus the moved
+  `a_deletion_run_deletes_each_resource_as_its_own_operation` and
+  `a_deletion_run_that_deletes_nothing_fails_as_one_deletion` (now every plan expired);
+  `a_bulk_delete_skips_a_member_that_changed_and_deletes_the_rest` (window),
+  `a_run_of_deletes_groups_what_it_skipped_by_why`, the pending-change run test (now skip +
+  stop), the scheduler slot test.
+- Measurements (release, nothing else building). Bench `source_removal/members_68/library_250/one_run`
+  (plans + run): 1.98 s (re-measured before; 1.90 s in the earlier Status) → 0.744 s. Copied
+  Library, Remove `pg` › Delete 11 everywhere, 3 runs, median / slowest ms:
+
+  | | Click → sheet ready | Click → committed | Committed → Sources current |
+  |---|---|---|---|
+  | Before | 38.4 / 38.7 | 501.0 / 527.9 | 138.7 / 140.7 |
+  | After | 36.5 / 37.0 | 339.0 / 339.6 | 141.7 / 143.2 |
+
+  Sheet-ready barely moved: the 11 plan requests were not its cost. [INFERENCE] most of the
+  ~37 ms is `request_source_deletion` reading each member's version one revision read at a
+  time before the sheet opens (11 round trips); a batched version read (or planning without
+  a precondition read first) is the next step there.
+- Checks: `cargo clippy -p harnesses -p library-backend -p engine -p runtime -p desktop-app
+  -p desktop-features -p xtask -p kitling --all-targets --locked -- -D warnings` clean;
+  `cargo nextest run -p library-backend -p harnesses -p engine` 1172 passed;
+  `-p desktop-app -p runtime -p protocol` 809 passed; desktop-features delete/usage/resources
+  filters 233 passed. One `cargo xtask verify --changed`: fmt, arch, clippy (changed packages
+  all targets, workspace) and tests passed, 1108 frames passed; exit 4 only for the known
+  baseline regressions (`resources/add-eval-menu`, `resources/turn-off-menu`,
+  `settings/sources-harness-plugin`, `settings/sources-new-skills`,
+  `settings/sources-new-skills-skipped`) and the expected missing baselines. No baselines
+  updated.
 
 Nothing below is built yet beyond what phases 3 and 4 list above.
 

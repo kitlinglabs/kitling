@@ -136,12 +136,17 @@ impl MutationOutcome {
                 rewrite_source_references: true,
                 ..MutationEffects::default()
             },
-            // A run that stopped names the Resource it stopped at: it is read again too.
-            Self::ResourcesDeleted { deleted, stopped } => MutationEffects {
+            // The Resources a run skipped or stopped at are read again too.
+            Self::ResourcesDeleted {
+                deleted,
+                skipped,
+                stopped,
+            } => MutationEffects {
                 resources: ChangedResources::These(
                     deleted
                         .iter()
                         .map(|deleted| deleted.resource_id.clone())
+                        .chain(skipped.iter().map(|skipped| skipped.resource_id.clone()))
                         .chain(stopped.iter().map(|stopped| stopped.resource_id.clone()))
                         .collect(),
                 ),

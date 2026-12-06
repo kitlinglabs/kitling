@@ -17,6 +17,7 @@ use crate::routes::resources::resource_presenters::{
     COPY_CHANGED, COPY_NOT_REMOVED, PluginCopyPhase, PluginCopyRemoval, remove_copy_prompt_detail,
 };
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};
+use desktop_app::diagnostics::{self, Milestone};
 use desktop_app::library_session;
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
@@ -133,6 +134,14 @@ enum PlanFailure {
     Failed(String),
 }
 
+/// A sheet member's current version, read to ask for its plan again.
+enum CurrentVersion {
+    /// Its head and bundle; `None` when it has none (gone) or the read was refused.
+    Read(Option<domain::lineage::Precondition>),
+    /// The read failed.
+    Unreadable,
+}
+
 /// What a deletion the Library did not admit says.
 const fn submission_refused(
     error: library_session::LibraryMutationSubmissionError,
@@ -145,6 +154,24 @@ const fn submission_refused(
 
 fn deletion_removed_current_selection(selected: Option<&ResourceId>, deleted: &ResourceId) -> bool {
     selected == Some(deleted)
+}
+
+/// What the Library answered for `context`'s plan.
+fn plan_reply(
+    context: &ResourceDeletionContext,
+    reply: Option<Result<ResourceDeletionPlan, engine::errors::RequestError>>,
+) -> Result<ResourceDeletionPlan, PlanFailure> {
+    match reply {
+        Some(Ok(plan)) if context.plan_matches(&plan) => Ok(plan),
+        // The Library holds a newer version than the one asked about.
+        Some(Ok(_) | Err(engine::errors::RequestError::Stale { .. })) => Err(PlanFailure::Changed),
+        Some(Err(error)) => Err(PlanFailure::Failed(
+            crate::presenters::request_error_message(&error),
+        )),
+        None => Err(PlanFailure::Failed(
+            "The Library answered fewer plans than it was asked for".to_owned(),
+        )),
+    }
 }
 
 /// The steps every deletion shares.
@@ -198,6 +225,31 @@ impl ResourceRoute {
             &mut Context<Self>,
         ) + 'static,
     ) -> Result<(), &'static str> {
+        self.request_deletion_plans(
+            vec![context.clone()],
+            window,
+            cx,
+            move |this, mut replies, window, cx| {
+                on_plan(this, replies.pop().flatten(), window, cx);
+            },
+        )
+    }
+
+    /// Asks for a fresh deletion plan for each of `contexts`, all in one request, and hands
+    /// `on_plans` a reply for each, in order: `None` for one whose selection moved on
+    /// meanwhile, and [`PlanFailure::Changed`] for a plan of another Resource or version.
+    fn request_deletion_plans(
+        &self,
+        contexts: Vec<ResourceDeletionContext>,
+        window: &Window,
+        cx: &Context<Self>,
+        on_plans: impl FnOnce(
+            &mut Self,
+            Vec<Option<Result<ResourceDeletionPlan, PlanFailure>>>,
+            &mut Window,
+            &mut Context<Self>,
+        ) + 'static,
+    ) -> Result<(), &'static str> {
         let subscription = self
             .library
             .read(cx)
@@ -205,26 +257,32 @@ impl ResourceRoute {
             .subscription()
             .ok_or(LIBRARY_LOADING)?;
         let receiver = subscription
-            .request_resource_deletion_plan(
-                context.resource_id.clone(),
-                context.precondition.clone(),
+            .request_resource_deletion_plans(
+                contexts
+                    .iter()
+                    .map(|context| (context.resource_id.clone(), context.precondition.clone()))
+                    .collect(),
             )
             .ok_or(LIBRARY_BUSY)?;
-        let context = context.clone();
         cx.spawn_in(window, async move |view, cx| {
             let result = receiver.recv().await;
             let _ = view.update_in(cx, |this, window, cx| {
-                let reply = context.still_matches(this, cx).then(|| match result {
-                    Ok(plan) if context.plan_matches(&plan) => Ok(plan),
-                    // The Library holds a newer version than the one asked about.
-                    Ok(_) | Err(engine::errors::RequestError::Stale { .. }) => {
-                        Err(PlanFailure::Changed)
-                    }
-                    Err(error) => Err(PlanFailure::Failed(
-                        crate::presenters::request_error_message(&error),
-                    )),
-                });
-                on_plan(this, reply, window, cx);
+                // A request that failed as a whole fails each member alike.
+                let mut replies = match result {
+                    Ok(replies) => replies,
+                    Err(error) => vec![Err(error); contexts.len()],
+                }
+                .into_iter();
+                let replies = contexts
+                    .iter()
+                    .map(|context| {
+                        let reply = replies.next();
+                        context
+                            .still_matches(this, cx)
+                            .then(|| plan_reply(context, reply))
+                    })
+                    .collect();
+                on_plans(this, replies, window, cx);
             });
         })
         .detach();
@@ -269,6 +327,7 @@ impl ResourceRoute {
 /// The Delete sheet: opened with every plan on its way, then Delete, Check again, or Cancel.
 impl ResourceRoute {
     pub(crate) fn request_resource_deletion(&self, window: &mut Window, cx: &mut Context<Self>) {
+        diagnostics::event(Milestone::DeleteSheetRequested);
         let target = self.selected_detail().map(DeletionTarget::from_detail);
         match self.deletion_context(cx) {
             Ok(context) => {
@@ -284,6 +343,17 @@ impl ResourceRoute {
     /// notices as the Library's Delete, each checked against its target's version instead.
     /// Several name the harnesses in `unreported` that can't say whether they use them.
     pub(crate) fn request_targets_deletion(
+        &self,
+        targets: Vec<DeletionTarget>,
+        unreported: &[domain::harness::HarnessId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        diagnostics::event(Milestone::DeleteSheetRequested);
+        self.ask_to_delete_targets(targets, unreported, window, cx);
+    }
+
+    fn ask_to_delete_targets(
         &self,
         targets: Vec<DeletionTarget>,
         unreported: &[domain::harness::HarnessId],
@@ -330,6 +400,7 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        diagnostics::event(Milestone::DeleteSheetRequested);
         let Some(handle) = self.library.read(cx).request_handle() else {
             window.push_notification(Notification::error(LIBRARY_LOADING), cx);
             return;
@@ -367,7 +438,7 @@ impl ResourceRoute {
                 if targets.is_empty() {
                     window.push_notification(Notification::error(COULDNT_READ_MEMBERS), cx);
                 } else {
-                    route.request_targets_deletion(targets, &[], window, cx);
+                    route.ask_to_delete_targets(targets, &[], window, cx);
                 }
             });
         })
@@ -403,7 +474,7 @@ impl ResourceRoute {
             sheet.open(members, unreported, projects, home)
         });
         if count > 0 {
-            self.read_member_plan(generation, 0, false, false, window, cx);
+            self.read_member_plans(generation, (0..count).collect(), false, false, window, cx);
         }
         self.show_delete_sheet(window, cx);
     }
@@ -435,125 +506,154 @@ impl ResourceRoute {
         cancel.focus(window, cx);
     }
 
-    /// Reads member `index`'s plan for the read `generation` (the first one, or a re-read),
-    /// then the next member's: the Library answers one plan request at a time. A member asked
-    /// about a version the Library no longer holds is asked again once at its current version
-    /// (`followed` once it has been).
-    fn read_member_plan(
+    /// Reads the plans of the members at `indices` for the read `generation` (the first one,
+    /// or a re-read), all in one request. The members asked about a version the Library no
+    /// longer holds are asked again once, together, at their current versions (`followed` once
+    /// they have been): the Library keeps one plan request waiting, so separate requests would
+    /// replace each other.
+    fn read_member_plans(
         &self,
         generation: u64,
-        index: usize,
+        indices: Vec<usize>,
         recheck: bool,
         followed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(context) = self.delete_sheet.read(cx).contexts().get(index).cloned() else {
+        let Some(contexts) = indices
+            .iter()
+            .map(|index| self.delete_sheet.read(cx).contexts().get(*index).cloned())
+            .collect::<Option<Vec<_>>>()
+        else {
             return;
         };
-        let requested = self.request_deletion_plan(&context, window, cx, {
-            let context = context.clone();
-            move |this, reply, window, cx| {
-                let review = match reply {
-                    Some(Ok(plan)) => MemberReview::Planned(plan),
-                    Some(Err(PlanFailure::Failed(error))) => {
-                        tracing::warn!(error, "a deletion plan could not be read");
-                        MemberReview::Failed(COULDNT_CHECK.to_owned())
-                    }
-                    Some(Err(PlanFailure::Changed)) if !followed => {
-                        this.follow_member_change(generation, index, recheck, window, cx);
-                        return;
-                    }
-                    Some(Err(PlanFailure::Changed)) => {
+        let Some(first) = contexts.first().cloned() else {
+            return;
+        };
+        let requested = self.request_deletion_plans(contexts, window, cx, {
+            let indices = indices.clone();
+            move |this, replies, window, cx| {
+                let mut changed = Vec::new();
+                for (index, reply) in indices.into_iter().zip(replies) {
+                    let review = match reply {
+                        Some(Ok(plan)) => MemberReview::Planned(plan),
+                        Some(Err(PlanFailure::Failed(error))) => {
+                            tracing::warn!(error, "a deletion plan could not be read");
+                            MemberReview::Failed(COULDNT_CHECK.to_owned())
+                        }
+                        Some(Err(PlanFailure::Changed)) => {
+                            changed.push(index);
+                            continue;
+                        }
+                        // The session or the selection moved on: the sheet ends.
+                        None => {
+                            let notice = first
+                                .session_matches(this, cx)
+                                .then_some(CHANGED_BEFORE_DELETION);
+                            this.end_delete_sheet(generation, notice, window, cx);
+                            return;
+                        }
+                    };
+                    this.answer_member(generation, index, recheck, review, window, cx);
+                }
+                if followed {
+                    for index in changed {
                         this.member_changed(generation, index, recheck, window, cx);
-                        return;
                     }
-                    None => {
-                        let notice = context
-                            .session_matches(this, cx)
-                            .then_some(CHANGED_BEFORE_DELETION);
-                        this.end_delete_sheet(generation, notice, window, cx);
-                        return;
-                    }
-                };
-                this.answer_member(generation, index, recheck, review, window, cx);
+                } else if !changed.is_empty() {
+                    this.follow_member_changes(generation, changed, recheck, window, cx);
+                }
             }
         });
         if let Err(message) = requested {
-            self.answer_member(
-                generation,
-                index,
-                recheck,
-                MemberReview::Failed(message.to_owned()),
-                window,
-                cx,
-            );
+            for index in indices {
+                let review = MemberReview::Failed(message.to_owned());
+                self.answer_member(generation, index, recheck, review, window, cx);
+            }
         }
     }
 
-    /// Member `index` was asked about a version the Library no longer holds (a Usage row read
-    /// before it changed): reads its current version and asks again at it, and the sheet says
-    /// "This changed since you opened it." so nothing goes without another press.
-    fn follow_member_change(
+    /// The members at `indices` were asked about versions the Library no longer holds (Usage
+    /// rows read before they changed): reads each one's current version, then asks again for
+    /// them all in one request at those, and the sheet says "This changed since you opened
+    /// it." so nothing goes without another press.
+    fn follow_member_changes(
         &self,
         generation: u64,
-        index: usize,
+        indices: Vec<usize>,
         recheck: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let receiver = self
-            .delete_sheet
-            .read(cx)
-            .contexts()
-            .get(index)
-            .map(|context| context.resource_id.clone())
-            .and_then(|resource_id| {
-                self.library
-                    .read(cx)
-                    .request_handle()?
-                    .request_resource_revisions(resource_id, 1)
-            });
-        let Some(receiver) = receiver else {
-            self.member_changed(generation, index, recheck, window, cx);
+        let Some(handle) = self.library.read(cx).request_handle() else {
+            for index in indices {
+                self.member_changed(generation, index, recheck, window, cx);
+            }
             return;
         };
+        let members = indices
+            .into_iter()
+            .filter_map(|index| {
+                let context = self.delete_sheet.read(cx).contexts().get(index)?;
+                Some((index, context.resource_id.clone()))
+            })
+            .collect::<Vec<_>>();
         cx.spawn_in(window, async move |view, cx| {
-            let revisions = match receiver.recv().await {
-                Ok(revisions) => revisions,
-                Err(error) => {
-                    tracing::warn!(
-                        ?error,
-                        "a deleted member's current version could not be read"
-                    );
-                    let _ = view.update_in(cx, |this, window, cx| {
-                        let review = MemberReview::Failed(COULDNT_CHECK.to_owned());
-                        this.answer_member(generation, index, recheck, review, window, cx);
-                    });
-                    return;
-                }
-            };
-            let current = revisions.into_iter().next().map(|revision| {
-                let (head, content) = revision.into_parts();
-                domain::lineage::Precondition::HeadAndBundle {
-                    head,
-                    bundle_digest: content.bundle_digest,
-                }
-            });
-            let _ = view.update_in(cx, |this, window, cx| {
-                let followed = current.is_some_and(|current| {
-                    this.delete_sheet.update(cx, |sheet, cx| {
-                        let followed = sheet.follow_change(generation, index, current);
-                        if followed {
-                            cx.notify();
+            // One at a time: the Library's revision-read queue holds a bounded number of
+            // Resources.
+            let mut versions = Vec::with_capacity(members.len());
+            for (index, resource_id) in members {
+                let version = match handle.request_resource_revisions(resource_id, 1) {
+                    Some(receiver) => match receiver.recv().await {
+                        Ok(revisions) => {
+                            CurrentVersion::Read(revisions.into_iter().next().map(|revision| {
+                                let (head, content) = revision.into_parts();
+                                domain::lineage::Precondition::HeadAndBundle {
+                                    head,
+                                    bundle_digest: content.bundle_digest,
+                                }
+                            }))
                         }
-                        followed
-                    })
-                });
-                if followed {
-                    this.read_member_plan(generation, index, recheck, true, window, cx);
-                } else {
-                    this.member_changed(generation, index, recheck, window, cx);
+                        Err(error) => {
+                            tracing::warn!(
+                                ?error,
+                                "a deleted member's current version could not be read"
+                            );
+                            CurrentVersion::Unreadable
+                        }
+                    },
+                    None => CurrentVersion::Read(None),
+                };
+                versions.push((index, version));
+            }
+            let _ = view.update_in(cx, |this, window, cx| {
+                let mut followed = Vec::new();
+                for (index, version) in versions {
+                    let current = match version {
+                        CurrentVersion::Read(current) => current,
+                        CurrentVersion::Unreadable => {
+                            let review = MemberReview::Failed(COULDNT_CHECK.to_owned());
+                            this.answer_member(generation, index, recheck, review, window, cx);
+                            continue;
+                        }
+                    };
+                    let follows = current.is_some_and(|current| {
+                        this.delete_sheet.update(cx, |sheet, cx| {
+                            let follows = sheet.follow_change(generation, index, current);
+                            if follows {
+                                cx.notify();
+                            }
+                            follows
+                        })
+                    });
+                    if follows {
+                        followed.push(index);
+                    } else {
+                        this.member_changed(generation, index, recheck, window, cx);
+                    }
+                }
+                if !followed.is_empty() {
+                    this.read_member_plans(generation, followed, recheck, true, window, cx);
                 }
             });
         })
@@ -587,14 +687,12 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sheet = self.delete_sheet.read(cx);
-        if sheet.is_open() && sheet.generation() == generation && index + 1 < sheet.members().len()
-        {
-            self.read_member_plan(generation, index + 1, recheck, false, window, cx);
-        }
         if !recheck {
             self.delete_sheet.update(cx, |sheet, cx| {
                 if sheet.accept(generation, index, review) {
+                    if sheet.ready() {
+                        diagnostics::event(Milestone::DeleteSheetReady);
+                    }
                     cx.notify();
                 }
             });
@@ -657,7 +755,8 @@ impl ResourceRoute {
             cx.notify();
             sheet.begin_recheck(recheck)
         });
-        self.read_member_plan(generation, 0, true, false, window, cx);
+        let members = (0..self.delete_sheet.read(cx).members().len()).collect();
+        self.read_member_plans(generation, members, true, false, window, cx);
     }
 
     /// Delete in the sheet: a plan too old is read again first, and the sheet says so and

@@ -13,6 +13,7 @@ use engine::insights::usage_overview::{
     OfferGrade, OfferedSessions, ResourceOrigin, UsageEvidence, UsageOverview, UsageRow,
     UsageVerdict, is_fading, likely_unused, reported_sessions, strongest_unused_evidence,
 };
+use engine::mutations::DeletionSkip;
 use engine::usage::UsageSupport;
 use runtime::harness_catalog::display_name;
 use std::fmt::Write as _;
@@ -1665,10 +1666,13 @@ pub(crate) fn unreported_line(unreported: &[&str]) -> Option<String> {
     }
 }
 
-/// How a run of deletes ended: "Deleted a and b", or which were and weren't deleted, and why.
+/// How a run of deletes ended: "Deleted a and b", then the Resources it skipped, grouped by why
+/// ("Didn’t delete c and d: they changed since you confirmed."), then the ones a stopped run
+/// left, with why.
 pub(crate) fn deletion_report(
     deleted: &[String],
-    not_deleted: &[String],
+    skipped: &[(String, DeletionSkip)],
+    left: &[String],
     reason: Option<&str>,
 ) -> String {
     let names =
@@ -1677,11 +1681,38 @@ pub(crate) fn deletion_report(
     if !deleted.is_empty() {
         report.push(format!("Deleted {}.", names(deleted)));
     }
-    if !not_deleted.is_empty() {
-        report.push(format!("Didn’t delete {}.", names(not_deleted)));
+    let mut skipped = skipped.iter().collect::<Vec<_>>();
+    skipped.sort_by_key(|(_, why)| match why {
+        DeletionSkip::Changed => 0,
+        DeletionSkip::PlanExpired => 1,
+    });
+    for group in skipped.chunk_by(|(_, left), (_, right)| left == right) {
+        let group_names = group
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+        if let Some((_, why)) = group.first() {
+            report.push(skipped_line(&group_names, *why));
+        }
+    }
+    if !left.is_empty() {
+        report.push(format!("Didn’t delete {}.", names(left)));
     }
     report.extend(reason.map(str::to_owned));
     report.join(" ")
+}
+
+/// The Resources a run of deletes skipped for one reason: "Didn’t delete review: it changed
+/// since you confirmed."
+fn skipped_line(names: &[&str], why: DeletionSkip) -> String {
+    let one = names.len() == 1;
+    let why = match why {
+        DeletionSkip::Changed if one => "it changed since you confirmed",
+        DeletionSkip::Changed => "they changed since you confirmed",
+        DeletionSkip::PlanExpired if one => "its check expired, so delete it again",
+        DeletionSkip::PlanExpired => "their checks expired, so delete them again",
+    };
+    format!("Didn’t delete {}: {why}.", named_or_counted(names))
 }
 
 /// "Kept review", "Kept 4 resources": Keep's notice, which offers Undo.

@@ -9,7 +9,7 @@ use engine::{
     coordinator::LibraryCoordinator,
     errors::{CoordinatorError, RequestError, command_value},
     library_runtime::{
-        InteractiveLibraryRead, ResourceDeletionPlanRequest, ResourceDraftReadRequest,
+        InteractiveLibraryRead, ResourceDeletionPlansRequest, ResourceDraftReadRequest,
         ResourceRevisionRequest,
     },
     queries::ResourcePageRequest,
@@ -75,8 +75,8 @@ pub(crate) fn execute_interactive_read(
         InteractiveLibraryRead::ResourceDraft(request) => {
             execute_resource_draft_read(coordinator, request)
         }
-        InteractiveLibraryRead::ResourceDeletionPlan(request) => {
-            execute_resource_deletion_plan(coordinator, request)
+        InteractiveLibraryRead::ResourceDeletionPlans(request) => {
+            execute_resource_deletion_plans(coordinator, request)
         }
     }
 }
@@ -206,22 +206,29 @@ pub(crate) fn map_resource_revision_command_result<E: std::error::Error + 'stati
     }
 }
 
-fn execute_resource_deletion_plan(
+/// Every member's plan in one job, in member order: one member that can't be planned (changed,
+/// gone) fails alone.
+fn execute_resource_deletion_plans(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
-    request: ResourceDeletionPlanRequest,
+    request: ResourceDeletionPlansRequest,
 ) -> ExecutionOutcome {
-    let (resource_id, precondition, responder) = request.into_parts();
-    let result = execute_current(
-        coordinator,
-        |generation| LibraryCommand::PrepareResourceDeletion {
-            generation,
-            resource_id,
-            precondition,
-        },
-        |result| match result {
-            CommandResult::ResourceDeletionPlan { plan, .. } => Some(plan),
-            _ => None,
-        },
-    );
-    respond(responder, result)
+    let (members, responder) = request.into_parts();
+    let replies = members
+        .into_iter()
+        .map(|(resource_id, precondition)| {
+            execute_current(
+                coordinator,
+                |generation| LibraryCommand::PrepareResourceDeletion {
+                    generation,
+                    resource_id,
+                    precondition,
+                },
+                |result| match result {
+                    CommandResult::ResourceDeletionPlan { plan, .. } => Some(plan),
+                    _ => None,
+                },
+            )
+        })
+        .collect();
+    respond(responder, Ok(replies))
 }

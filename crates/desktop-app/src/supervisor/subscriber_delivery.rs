@@ -261,9 +261,9 @@ pub(super) fn settle_resource_change(
     });
 }
 
-/// The Resources of a change its committed `outcome` did: a Delete run stops at the first it
-/// can't delete; Turn off, Turn on and Keep leave only the ones they refused. Every other outcome
-/// did all of them.
+/// The Resources of a change its committed `outcome` did: a Delete run did the ones it deleted
+/// (those it skipped, and those after a stop, are restored); Turn off, Turn on and Keep leave
+/// only the ones they refused. Every other outcome did all of them.
 fn done_resources(
     outcome: &engine::mutations::MutationOutcome,
     resources: &[domain::identifiers::ResourceId],
