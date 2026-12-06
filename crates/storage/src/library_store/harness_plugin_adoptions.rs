@@ -4,7 +4,7 @@
 //! A row whose source is gone (`source_id` NULL, set by the foreign key when the source is
 //! removed) is a plugin the user declined: it is never brought in again.
 
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::{LibraryError, LibraryStore, SqliteResultExt as _, query_vec};
 use domain::harness::HarnessId;
 use domain::upstream::{CommitId, UpstreamSourceKind};
 use rusqlite::params;
@@ -29,27 +29,23 @@ pub struct FollowedPlugin {
 
 impl LibraryStore {
     pub fn harness_plugin_adoptions(&self) -> Result<Vec<HarnessPluginAdoption>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT harness, plugin_id, repository, source_id, harness_commit, present
-                 FROM harness_plugin_adoptions ORDER BY harness, plugin_id",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                            row.get::<_, Option<String>>(3)?,
-                            row.get::<_, Option<String>>(4)?,
-                            row.get::<_, bool>(5)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read harness plugin adoptions", source))?;
+        let rows = query_vec(
+            &self.connection,
+            "SELECT harness, plugin_id, repository, source_id, harness_commit, present
+             FROM harness_plugin_adoptions ORDER BY harness, plugin_id",
+            [],
+            "read harness plugin adoptions",
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, bool>(5)?,
+                ))
+            },
+        )?;
         rows.into_iter()
             .map(
                 |(harness, plugin_id, repository, source_id, harness_commit, present)| {
@@ -95,7 +91,7 @@ impl LibraryStore {
                 ],
             )
             .map(|inserted| inserted == 1)
-            .map_err(|source| sqlite_error("record a harness plugin adoption", source))
+            .context("record a harness plugin adoption")
     }
 
     pub fn record_harness_plugin_present(
@@ -111,7 +107,7 @@ impl LibraryStore {
                 params![harness.wire_value(), plugin_id, present],
             )
             .map(|updated| updated == 1)
-            .map_err(|source| sqlite_error("record a harness plugin's presence", source))
+            .context("record a harness plugin's presence")
     }
 
     pub fn record_harness_plugin_commit(
@@ -127,24 +123,18 @@ impl LibraryStore {
                 params![harness.wire_value(), plugin_id, commit.as_str()],
             )
             .map(|_| ())
-            .map_err(|source| sqlite_error("record a harness plugin's commit", source))
+            .context("record a harness plugin's commit")
     }
 
     pub fn followed_plugins(&self) -> Result<Vec<FollowedPlugin>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT source_id, kind_json FROM upstream_sources WHERE kind = 'marketplace'
-                 ORDER BY added_at_ms, source_id",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read followed plugins", source))?;
+        let rows = query_vec(
+            &self.connection,
+            "SELECT source_id, kind_json FROM upstream_sources WHERE kind = 'marketplace'
+             ORDER BY added_at_ms, source_id",
+            [],
+            "read followed plugins",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
         let mut followed = Vec::with_capacity(rows.len());
         for (source_id, kind) in rows {
             let kind = serde_json::from_str::<UpstreamSourceKind>(&kind).map_err(|error| {

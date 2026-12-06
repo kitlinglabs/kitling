@@ -3,7 +3,8 @@
 //! never exported or synced. Deleting a Skill deletes its rows (by cascade); the clone is never
 //! touched.
 
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::SqliteResultExt as _;
+use super::{LibraryError, LibraryStore};
 use domain::identifiers::{BundleDigest, ResourceId, RevisionId};
 use engine::publication::{Publication, PublicationLayout, PublicationWrite};
 use rusqlite::params;
@@ -19,17 +20,15 @@ fn clone_path_text(path: &std::path::Path) -> Result<&str, LibraryError> {
 
 impl LibraryStore {
     pub fn publications(&self) -> Result<Vec<Publication>, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT resource_id, clone_path, remote_identity, skill_path, layout,
-                        created_by_kitling, revision_id, files_digest, published_at_ms
-                 FROM marketplace_publications
-                 ORDER BY published_at_ms DESC, resource_id, clone_path",
-            )
-            .map_err(|source| sqlite_error("prepare publications", source))?;
-        let rows = statement
-            .query_map([], |row| {
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT resource_id, clone_path, remote_identity, skill_path, layout,
+                    created_by_kitling, revision_id, files_digest, published_at_ms
+             FROM marketplace_publications
+             ORDER BY published_at_ms DESC, resource_id, clone_path",
+            [],
+            "read publications",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -41,9 +40,8 @@ impl LibraryStore {
                     row.get::<_, String>(7)?,
                     row.get::<_, i64>(8)?,
                 ))
-            })
-            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-            .map_err(|source| sqlite_error("read publications", source))?;
+            },
+        )?;
         let validation = |error| LibraryError::Validation(Box::new(error));
         rows.into_iter()
             .map(
@@ -86,7 +84,7 @@ impl LibraryStore {
                         params![publication.resource_id.as_str()],
                         |row| row.get::<_, bool>(0),
                     )
-                    .map_err(|source| sqlite_error("read the published Skill", source))?;
+                    .context("read the published Skill")?;
                 if !known {
                     return Err(LibraryError::NotFound(format!(
                         "resource {} was not found",
@@ -120,7 +118,7 @@ impl LibraryStore {
                             publication.published_at_ms.max(0)
                         ],
                     )
-                    .map_err(|source| sqlite_error("record publication", source))?;
+                    .context("record publication")?;
             }
             PublicationWrite::Forget {
                 resource_id,
@@ -132,7 +130,7 @@ impl LibraryStore {
                          WHERE resource_id = ?1 AND clone_path = ?2",
                         params![resource_id.as_str(), clone_path_text(clone_path)?],
                     )
-                    .map_err(|source| sqlite_error("forget publication", source))?;
+                    .context("forget publication")?;
             }
         }
         Ok(())

@@ -4,10 +4,11 @@
 //! boundary. Keeping the page SQL here makes the filtering, pagination, and summary projection
 //! easier to inspect without adding another storage abstraction.
 
+use super::SqliteResultExt as _;
 use super::{
     GLOBAL_INSTRUCTION_SQL_RESOURCES, LibraryError, LibraryResourcePage, LibraryStore, ProjectLens,
-    ResourcePageRequest, ResourceSort, fts_query, resource_project_scope_filter, sqlite_error,
-    u64_from_i64_sql, usize_from_i64, usize_from_i64_sql,
+    ResourcePageRequest, ResourceSort, fts_query, resource_project_scope_filter, u64_from_i64_sql,
+    usize_from_i64, usize_from_i64_sql,
 };
 use chrono::Utc;
 use domain::{
@@ -102,7 +103,7 @@ fn read_generation(store: &LibraryStore) -> Result<(i64, i64), LibraryError> {
         .connection
         .prepare_cached("SELECT (SELECT data_version FROM pragma_data_version), total_changes()")
         .and_then(|mut statement| statement.query_row([], |row| Ok((row.get(0)?, row.get(1)?))))
-        .map_err(|source| sqlite_error("read library read-model generation", source))
+        .context("read library read-model generation")
 }
 
 struct ResourcePageQuery<'a> {
@@ -307,20 +308,14 @@ impl<'a> ResourcePageQuery<'a> {
             })
         );
         let harnesses = built_in_harnesses_json()?;
-        let mut statement = store
-            .connection
-            .prepare_cached(&sql)
-            .map_err(|source| sqlite_error("prepare indexed harness counts", source))?;
-        let rows = statement
-            .query_map(
-                params![harnesses, self.exclude_global_instructions, self.project_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .map_err(|source| sqlite_error("count indexed harness resources", source))?;
         let mut by_wire = HashMap::new();
-        for row in rows {
-            let (wire, count) =
-                row.map_err(|source| sqlite_error("decode indexed harness count", source))?;
+        for (wire, count) in super::query_vec(
+            &store.connection,
+            &sql,
+            params![harnesses, self.exclude_global_instructions, self.project_id],
+            "count indexed harness resources",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )? {
             by_wire.insert(wire, count);
         }
         let mut counts = Vec::new();
@@ -410,10 +405,6 @@ impl<'a> ResourcePageQuery<'a> {
                 source: source_parameter.as_deref(),
             })
         );
-        let mut statement = store
-            .connection
-            .prepare_cached(&sql)
-            .map_err(|source| sqlite_error("prepare indexed kind counts", source))?;
         let mut values: Vec<&dyn ToSql> = vec![
             &self.search_query,
             &self.harness_wire,
@@ -421,15 +412,14 @@ impl<'a> ResourcePageQuery<'a> {
             &self.project_id,
         ];
         self.push_filter_values(&mut values);
-        let counts = statement
-            .query_map(values.as_slice(), |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })
-            .map_err(|source| sqlite_error("query indexed kind counts", source))?;
         let mut kind_counts = [0; 4];
-        for count in counts {
-            let (kind, count) =
-                count.map_err(|source| sqlite_error("decode indexed kind count", source))?;
+        for (kind, count) in super::query_vec(
+            &store.connection,
+            &sql,
+            values.as_slice(),
+            "query indexed kind counts",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )? {
             if let Some(index) = resource_kind_index_wire(&kind) {
                 kind_counts[index] = usize_from_i64(count, "indexed kind count")?;
             }
@@ -445,10 +435,6 @@ impl<'a> ResourcePageQuery<'a> {
         seek: Option<&NameCursor>,
     ) -> Result<Vec<ResourceListEntry>, LibraryError> {
         let sql = self.entries_sql();
-        let mut statement = store
-            .connection
-            .prepare_cached(&sql)
-            .map_err(|source| sqlite_error("prepare indexed resource page", source))?;
         let common: [&dyn ToSql; 11] = [
             &self.activity_cutoff,
             &self.activity_now_ms,
@@ -475,13 +461,13 @@ impl<'a> ResourcePageQuery<'a> {
         }
         debug_assert_eq!(values.len(), self.entries_parameter_count());
         self.push_filter_values(&mut values);
-        let rows = statement
-            .query_map(values.as_slice(), |row| {
-                resource_list_entry_from_row(row, self.request.activity_window)
-            })
-            .map_err(|source| sqlite_error("query indexed resource page", source))?;
-        rows.map(|row| row.map_err(|source| sqlite_error("decode indexed resource page", source)))
-            .collect()
+        super::query_vec(
+            &store.connection,
+            &sql,
+            values.as_slice(),
+            "query indexed resource page",
+            |row| resource_list_entry_from_row(row, self.request.activity_window),
+        )
     }
 
     fn entries_parameter_count(&self) -> usize {
@@ -930,41 +916,38 @@ fn resource_harness_availability(
     // The page's ids arrive as one JSON array so the statement text is fixed and cached; each
     // branch of the union joins on an indexed prefix: `(resource_id, harness, status)` for sources,
     // `(resource_id, target_id)` for receipts.
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT source.resource_id, source.harness
-             FROM json_each(?1) AS page
-             JOIN native_sources AS source
-               ON source.resource_id = page.value
-             WHERE source.status != 'missing'
-               AND (?2 IS NULL
-                 OR source.scope = 'user'
-                 OR (source.scope = 'project' AND source.project_id = ?2))
-             UNION ALL
-             SELECT installation.resource_id, installation.harness
-             FROM json_each(?1) AS page
-             JOIN installations AS installation
-               ON installation.resource_id = page.value
-             JOIN targets AS target ON target.id = installation.target_id
-             WHERE installation.status NOT IN ('missing', 'not-installed')
-               AND (?2 IS NULL
-                 OR target.scope = 'user'
-                 OR (target.scope = 'project' AND target.project_id = ?2))",
-        )
-        .map_err(|source| sqlite_error("prepare resource harness availability", source))?;
-    let rows = statement
-        .query_map(params![resource_ids_json, project_id], |row| {
+    let rows = super::query_vec(
+        connection,
+        "SELECT source.resource_id, source.harness
+         FROM json_each(?1) AS page
+         JOIN native_sources AS source
+           ON source.resource_id = page.value
+         WHERE source.status != 'missing'
+           AND (?2 IS NULL
+             OR source.scope = 'user'
+             OR (source.scope = 'project' AND source.project_id = ?2))
+         UNION ALL
+         SELECT installation.resource_id, installation.harness
+         FROM json_each(?1) AS page
+         JOIN installations AS installation
+           ON installation.resource_id = page.value
+         JOIN targets AS target ON target.id = installation.target_id
+         WHERE installation.status NOT IN ('missing', 'not-installed')
+           AND (?2 IS NULL
+             OR target.scope = 'user'
+             OR (target.scope = 'project' AND target.project_id = ?2))",
+        params![resource_ids_json, project_id],
+        "query resource harness availability",
+        |row| {
             Ok((
                 row.get::<_, Option<String>>(0)?,
                 row.get::<_, Option<String>>(1)?,
             ))
-        })
-        .map_err(|source| sqlite_error("query resource harness availability", source))?;
+        },
+    )?;
     let mut present = HashMap::<String, BTreeSet<HarnessId>>::new();
-    for row in rows {
-        let (Some(resource_id), Some(harness)) =
-            row.map_err(|source| sqlite_error("decode resource harness availability", source))?
-        else {
+    for (resource_id, harness) in rows {
+        let (Some(resource_id), Some(harness)) = (resource_id, harness) else {
             continue;
         };
         present
@@ -1016,30 +999,24 @@ fn harness_resource_statuses(
     let mut statuses = HarnessResourceStatuses::with_capacity(entry_count);
 
     // Rows are ordered most-severe first per Resource; the first status seen for each wins.
-    let mut source_statement = connection
-        .prepare_cached(
-            "SELECT source.resource_id, source.status
-             FROM json_each(?3) AS page
-             JOIN native_sources AS source
-               ON source.resource_id = page.value
-              AND source.harness = ?1
-             WHERE ?2 IS NULL
-                OR source.scope = 'user'
-                OR (source.scope = 'project' AND source.project_id = ?2)
-             ORDER BY source.resource_id, CASE source.status
-                 WHEN 'missing' THEN 0
-                 ELSE 1
-             END",
-        )
-        .map_err(|source| sqlite_error("prepare harness source statuses", source))?;
-    let source_rows = source_statement
-        .query_map(params![harness, project_id, page], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|source| sqlite_error("query harness source statuses", source))?;
-    for row in source_rows {
-        let (resource_id, status) =
-            row.map_err(|source| sqlite_error("decode harness source status", source))?;
+    for (resource_id, status) in super::query_vec(
+        connection,
+        "SELECT source.resource_id, source.status
+         FROM json_each(?3) AS page
+         JOIN native_sources AS source
+           ON source.resource_id = page.value
+          AND source.harness = ?1
+         WHERE ?2 IS NULL
+            OR source.scope = 'user'
+            OR (source.scope = 'project' AND source.project_id = ?2)
+         ORDER BY source.resource_id, CASE source.status
+             WHEN 'missing' THEN 0
+             ELSE 1
+         END",
+        params![harness, project_id, page],
+        "query harness source statuses",
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )? {
         if statuses
             .get(&resource_id)
             .is_some_and(|(source, _)| source.is_some())
@@ -1052,35 +1029,29 @@ fn harness_resource_statuses(
         statuses.entry(resource_id).or_default().0 = Some(status);
     }
 
-    let mut installation_statement = connection
-        .prepare_cached(
-            "SELECT installation.resource_id, installation.status
-             FROM json_each(?3) AS page
-             JOIN installations AS installation
-               ON installation.resource_id = page.value
-              AND installation.harness = ?1
-             JOIN targets AS target ON target.id = installation.target_id
-             WHERE ?2 IS NULL
-                OR target.scope = 'user'
-                OR (target.scope = 'project' AND target.project_id = ?2)
-             ORDER BY installation.resource_id, CASE installation.status
-                 WHEN 'blocked' THEN 0
-                 WHEN 'missing' THEN 1
-                 WHEN 'modified' THEN 2
-                 WHEN 'outdated' THEN 3
-                 WHEN 'in-sync' THEN 4
-                 ELSE 5
-             END",
-        )
-        .map_err(|source| sqlite_error("prepare harness installation statuses", source))?;
-    let installation_rows = installation_statement
-        .query_map(params![harness, project_id, page], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|source| sqlite_error("query harness installation statuses", source))?;
-    for row in installation_rows {
-        let (resource_id, status) =
-            row.map_err(|source| sqlite_error("decode harness installation status", source))?;
+    for (resource_id, status) in super::query_vec(
+        connection,
+        "SELECT installation.resource_id, installation.status
+         FROM json_each(?3) AS page
+         JOIN installations AS installation
+           ON installation.resource_id = page.value
+          AND installation.harness = ?1
+         JOIN targets AS target ON target.id = installation.target_id
+         WHERE ?2 IS NULL
+            OR target.scope = 'user'
+            OR (target.scope = 'project' AND target.project_id = ?2)
+         ORDER BY installation.resource_id, CASE installation.status
+             WHEN 'blocked' THEN 0
+             WHEN 'missing' THEN 1
+             WHEN 'modified' THEN 2
+             WHEN 'outdated' THEN 3
+             WHEN 'in-sync' THEN 4
+             ELSE 5
+         END",
+        params![harness, project_id, page],
+        "query harness installation statuses",
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )? {
         if statuses
             .get(&resource_id)
             .is_some_and(|(_, installation)| installation.is_some())
@@ -1124,15 +1095,13 @@ impl LibraryStore {
                 )
             },
         );
-        let mut statement = self
-            .connection
-            .prepare_cached(sql)
-            .map_err(|source| sqlite_error("prepare Resource identity scan", source))?;
-        statement
-            .query_map(values.as_slice(), |row| row.get(0))
-            .map_err(|source| sqlite_error("query Resource identity scan", source))?
-            .map(|row| row.map_err(|source| sqlite_error("decode Resource identity", source)))
-            .collect()
+        super::query_vec(
+            &self.connection,
+            sql,
+            values.as_slice(),
+            "query Resource identity scan",
+            |row| row.get(0),
+        )
     }
 }
 

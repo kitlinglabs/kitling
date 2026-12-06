@@ -7,12 +7,12 @@
 //! Resource, and rebuilds the file with `VACUUM` only when more than [`RECLAIM_THRESHOLD_BYTES`]
 //! are free and the check found nothing.
 
+use super::SqliteResultExt as _;
 use super::{
     LibraryError, LibraryStore, OperationLedgerState,
     attempts::{prune_abandoned_attempts, remove_attempt_files},
     meta_get, meta_set,
     revisions::sweep_orphan_revision_files,
-    sqlite_error,
 };
 use rusqlite::{Connection, TransactionBehavior, params};
 use std::path::Path;
@@ -80,7 +80,7 @@ impl LibraryStore {
     /// live.
     pub(crate) fn maintain(&mut self, now_ms: i64) -> Result<StorageMaintenance, LibraryError> {
         let last = meta_get(&self.connection, MAINTAINED_AT_KEY)
-            .map_err(|source| sqlite_error("read storage maintenance time", source))?
+            .context("read storage maintenance time")?
             .and_then(|value| value.parse::<i64>().ok());
         // A clock set back past the last pass makes it due rather than stalling it.
         if last.is_some_and(|last| {
@@ -119,7 +119,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin retention prune", source))?;
+            .context("begin retention prune")?;
         let mut pruned = 0_usize;
         for (context, sql) in [
             (
@@ -141,14 +141,14 @@ impl LibraryStore {
         ] {
             pruned += transaction
                 .execute(sql, params![usage_cutoff])
-                .map_err(|source| sqlite_error(context, source))?;
+                .context(context)?;
         }
         pruned += transaction
             .execute(
                 "DELETE FROM file_verifications WHERE path IN (SELECT value FROM json_each(?1))",
                 params![missing_paths],
             )
-            .map_err(|source| sqlite_error("prune file verifications", source))?;
+            .context("prune file verifications")?;
         pruned += transaction
             .execute(
                 "DELETE FROM operations
@@ -162,14 +162,12 @@ impl LibraryStore {
                     OperationLedgerState::RecoveryRequired.as_wire(),
                 ],
             )
-            .map_err(|source| sqlite_error("prune finished operations", source))?;
+            .context("prune finished operations")?;
         let abandoned = prune_abandoned_attempts(&transaction, attempt_cutoff)?;
         pruned += abandoned.len();
         meta_set(&transaction, MAINTAINED_AT_KEY, &now_ms.to_string())
-            .map_err(|source| sqlite_error("record storage maintenance time", source))?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit retention prune", source))?;
+            .context("record storage maintenance time")?;
+        transaction.commit().context("commit retention prune")?;
         remove_attempt_files(&self.data_root, &abandoned);
         Ok(pruned)
     }
@@ -184,27 +182,27 @@ impl LibraryStore {
         }
         self.connection
             .execute_batch("VACUUM")
-            .map_err(|source| sqlite_error("vacuum library database", source))?;
+            .context("vacuum library database")?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin search index rebuild", source))?;
+            .context("begin search index rebuild")?;
         for index in EXTERNAL_CONTENT_SEARCH_INDEXES {
             transaction
                 .execute(
                     &format!("INSERT INTO {index} ({index}) VALUES ('rebuild')"),
                     [],
                 )
-                .map_err(|source| sqlite_error("rebuild search index", source))?;
+                .context("rebuild search index")?;
         }
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit search index rebuild", source))?;
+            .context("commit search index rebuild")?;
         // A reader still on an old snapshot keeps part of the WAL; the next checkpoint gets it.
         let busy: i64 = self
             .connection
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
-            .map_err(|source| sqlite_error("checkpoint library database", source))?;
+            .context("checkpoint library database")?;
         if busy != 0 {
             tracing::debug!("WAL checkpoint after VACUUM was partial: a reader was active");
         }
@@ -218,12 +216,12 @@ impl LibraryStore {
 fn integrity_problems(connection: &Connection) -> Result<Vec<String>, LibraryError> {
     let mut statement = connection
         .prepare(&format!("PRAGMA quick_check({MAX_INTEGRITY_PROBLEMS})"))
-        .map_err(|source| sqlite_error("prepare library integrity check", source))?;
+        .context("prepare library integrity check")?;
     let rows = statement
         .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|source| sqlite_error("run library integrity check", source))?
+        .context("run library integrity check")?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| sqlite_error("read library integrity check", source))?;
+        .context("read library integrity check")?;
     Ok(rows.into_iter().filter(|row| row != "ok").collect())
 }
 
@@ -239,7 +237,7 @@ fn free_bytes(connection: &Connection) -> Result<i64, LibraryError> {
             [],
             |row| row.get(0),
         )
-        .map_err(|source| sqlite_error("read free database pages", source))
+        .context("read free database pages")
 }
 
 /// Every verified path that no longer exists. A path that cannot be checked is kept: dropping
@@ -252,7 +250,7 @@ fn missing_verified_paths(connection: &Connection) -> Result<Vec<String>, Librar
                 .query_map([], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()
         })
-        .map_err(|source| sqlite_error("read verified paths", source))?;
+        .context("read verified paths")?;
     Ok(paths
         .into_iter()
         .filter(|path| {

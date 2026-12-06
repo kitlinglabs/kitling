@@ -1,8 +1,9 @@
 //! The SQL metadata index derived from authority: summaries, status counts, and resource rows.
 
+use super::SqliteResultExt as _;
 use super::{
-    AwaitedDelivery, LibraryAttention, MAX_RESOURCE_PAYLOAD_BYTES, PortablePaths, sqlite_error,
-    sqlite_integer, usize_from_i64, usize_from_i64_sql,
+    AwaitedDelivery, LibraryAttention, MAX_RESOURCE_PAYLOAD_BYTES, PortablePaths, sqlite_integer,
+    usize_from_i64, usize_from_i64_sql,
 };
 use crate::{LibraryError, LibraryMetadataSummary, LibraryResourceSummary};
 use domain::{
@@ -97,7 +98,7 @@ pub(super) fn authority_status_counts(
             [],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|source| sqlite_error("count authoritative attention rows", source))?;
+        .context("count authoritative attention rows")?;
     Ok((
         installed_target_count(connection)?,
         usize_from_i64(not_in_sync, "authoritative attention count")?,
@@ -111,7 +112,7 @@ pub(super) fn installed_target_count(connection: &Connection) -> Result<usize, L
             [],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|source| sqlite_error("count authoritative installations", source))?;
+        .context("count authoritative installations")?;
     usize_from_i64(installed, "authoritative installation count")
 }
 
@@ -159,7 +160,7 @@ pub(super) fn installation_attention(
             params![awaited],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
         )
-        .map_err(|source| sqlite_error("count installations needing attention", source))?;
+        .context("count installations needing attention")?;
     let resource_count = connection
         .query_row(
             &format!(
@@ -169,22 +170,18 @@ pub(super) fn installation_attention(
             params![awaited],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|source| sqlite_error("count resources needing attention", source))?;
-    let mut statement = connection
-        .prepare_cached(&format!(
+        .context("count resources needing attention")?;
+    let names = super::query_vec(
+        connection,
+        &format!(
             "SELECT name FROM resources WHERE id IN ({})
              ORDER BY name COLLATE NOCASE ASC, id ASC LIMIT ?2",
             needing_attention("?1")
-        ))
-        .map_err(|source| sqlite_error("prepare resources needing attention", source))?;
-    let names = statement
-        .query_map(
-            params![awaited, i64::try_from(limit).unwrap_or(i64::MAX)],
-            |row| row.get(0),
-        )
-        .map_err(|source| sqlite_error("query resources needing attention", source))?
-        .collect::<Result<Vec<String>, _>>()
-        .map_err(|source| sqlite_error("decode a resource needing attention", source))?;
+        ),
+        params![awaited, i64::try_from(limit).unwrap_or(i64::MAX)],
+        "query resources needing attention",
+        |row| row.get(0),
+    )?;
     let awaiting_delivery_count = usize_from_i64(awaiting, "count of copies awaiting delivery")?;
     Ok(LibraryAttention {
         count: usize_from_i64(not_in_sync, "count of installations needing attention")?
@@ -252,7 +249,7 @@ pub(super) fn replace_resource_metadata(
                 OR COALESCE(excluded.payload_json, resources.payload_json) IS NOT resources.payload_json
                 OR display_order IS NOT excluded.display_order",
         )
-        .map_err(|source| sqlite_error("prepare indexed resource write", source))?;
+        .context("prepare indexed resource write")?;
     for (display_order, resource) in summaries.iter().enumerate() {
         let tags_json = serde_json::to_string(&resource.tags).map_err(|source| {
             LibraryError::Invalid(format!(
@@ -279,12 +276,12 @@ pub(super) fn replace_resource_metadata(
                 payload_json,
                 display_order,
             ])
-            .map_err(|source| sqlite_error("insert indexed resource", source))?;
+            .context("insert indexed resource")?;
     }
     if summaries.is_empty() {
         transaction
             .execute("DELETE FROM resources", [])
-            .map_err(|source| sqlite_error("remove stale indexed resources", source))?;
+            .context("remove stale indexed resources")?;
     } else {
         // One JSON array parameter keeps the statement independent of SQLite's bound-variable
         // limit for arbitrarily large libraries.
@@ -303,7 +300,7 @@ pub(super) fn replace_resource_metadata(
                  WHERE id NOT IN (SELECT value FROM json_each(?1))",
                 params![retained_ids],
             )
-            .map_err(|source| sqlite_error("remove stale indexed resources", source))?;
+            .context("remove stale indexed resources")?;
     }
     // Foreign keys remove a deleted Resource's machine-local rows (reviewed scripts, file
     // approvals and declines, delivery choices, source membership) with it; a source left with
@@ -366,7 +363,7 @@ pub(super) fn upsert_resource_metadata(
                 payload_json,
             ])
         })
-        .map_err(|source| sqlite_error("upsert indexed resource", source))?;
+        .context("upsert indexed resource")?;
     Ok(())
 }
 

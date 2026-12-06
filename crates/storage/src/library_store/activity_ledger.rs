@@ -4,6 +4,7 @@
 //! transaction and one set of validation rules. This module implements the
 //! [`super::LibraryStore`] activity entry points and owns their `SQLite` query shapes and decoders.
 
+use super::SqliteResultExt as _;
 use super::{
     ActivityObserverCursor, ActivityObserverFileScan, ActivityWindow, LibraryError, LibraryStore,
     MAX_ACTIVITY_DAY_BUCKETS, MAX_ACTIVITY_EVENTS, ResourceActivityDay, ResourceActivityEvent,
@@ -63,7 +64,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| super::sqlite_error("begin activity event publication", source))?;
+            .context("begin activity event publication")?;
         let history_start_ms = history_start_ms_from_connection(&transaction)?;
         if let Some(cursor) = cursor {
             // Newer observer rules read the source's history again, keyed their own way: what
@@ -82,9 +83,7 @@ impl LibraryStore {
                         i64::from(cursor.observer_version),
                     ],
                 )
-                .map_err(|source| {
-                    super::sqlite_error("drop activity recorded by older observer rules", source)
-                })?;
+                .context("drop activity recorded by older observer rules")?;
         }
         let mut inserted = 0_usize;
         let mut insert_event = transaction
@@ -108,7 +107,7 @@ impl LibraryStore {
                  WHERE resource_activity_events.confidence = 'inferred'
                    AND excluded.confidence = 'confirmed'",
             )
-            .map_err(|source| super::sqlite_error("record activity event", source))?;
+            .context("record activity event")?;
         for event in events {
             if history_start_ms.is_some_and(|start| event.observed_at_ms < start) {
                 continue;
@@ -131,7 +130,7 @@ impl LibraryStore {
                         tokenizer_profile,
                         event.adapter_contract_version.map(i64::from),
                     ])
-                    .map_err(|source| super::sqlite_error("record activity event", source))?,
+                    .context("record activity event")?,
             );
         }
         drop(insert_event);
@@ -154,7 +153,7 @@ impl LibraryStore {
                             session.started_at_ms,
                         ])
                     })
-                    .map_err(|source| super::sqlite_error("record usage session", source))?,
+                    .context("record usage session")?,
             );
         }
         for offer in offers {
@@ -169,7 +168,7 @@ impl LibraryStore {
                 .and_then(|mut statement| {
                     statement.execute(params![offer.session_key, offer.resource_id])
                 })
-                .map_err(|source| super::sqlite_error("record usage session offer", source))?;
+                .context("record usage session offer")?;
         }
         if let Some(cursor) = cursor {
             transaction
@@ -194,7 +193,7 @@ impl LibraryStore {
                         cursor.status,
                     ],
                 )
-                .map_err(|source| super::sqlite_error("record activity observer cursor", source))?;
+                .context("record activity observer cursor")?;
             let mut record_scan = transaction
                 .prepare_cached(
                     "INSERT INTO activity_observer_file_scans
@@ -206,9 +205,7 @@ impl LibraryStore {
                          inode = excluded.inode,
                          last_scanned_at_ms = excluded.last_scanned_at_ms",
                 )
-                .map_err(|source| {
-                    super::sqlite_error("record activity observer file scan", source)
-                })?;
+                .context("record activity observer file scan")?;
             for file_scan in file_scans {
                 record_scan
                     .execute(params![
@@ -220,9 +217,7 @@ impl LibraryStore {
                         super::sqlite_integer(file_scan.inode, "activity file scan inode")?,
                         file_scan.last_scanned_at_ms,
                     ])
-                    .map_err(|source| {
-                        super::sqlite_error("record activity observer file scan", source)
-                    })?;
+                    .context("record activity observer file scan")?;
             }
             drop(record_scan);
             transaction
@@ -242,13 +237,11 @@ impl LibraryStore {
                         i64::try_from(super::MAX_ACTIVITY_FILE_SCANS).unwrap_or(i64::MAX),
                     ],
                 )
-                .map_err(|source| {
-                    super::sqlite_error("prune activity observer file scans", source)
-                })?;
+                .context("prune activity observer file scans")?;
         }
         transaction
             .commit()
-            .map_err(|source| super::sqlite_error("commit activity event publication", source))?;
+            .context("commit activity event publication")?;
         Ok(inserted)
     }
 
@@ -273,43 +266,43 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| super::sqlite_error("begin activity history clear", source))?;
+            .context("begin activity history clear")?;
         let existing_start_ms = history_start_ms_from_connection(&transaction)?;
         if let Some(effective_at_ms) =
             existing_start_ms.filter(|existing| effective_at_ms <= *existing)
         {
-            transaction.commit().map_err(|source| {
-                super::sqlite_error("commit idempotent activity history clear", source)
-            })?;
+            transaction
+                .commit()
+                .context("commit idempotent activity history clear")?;
             return Ok((0, effective_at_ms));
         }
         let events_removed = transaction
             .execute("DELETE FROM resource_activity_events", [])
-            .map_err(|source| super::sqlite_error("delete activity history", source))?;
+            .context("delete activity history")?;
         transaction
             .execute("DELETE FROM activity_observer_cursors", [])
-            .map_err(|source| super::sqlite_error("clear activity observer cursors", source))?;
+            .context("clear activity observer cursors")?;
         transaction
             .execute("DELETE FROM activity_observer_file_scans", [])
-            .map_err(|source| super::sqlite_error("clear activity observer file scans", source))?;
+            .context("clear activity observer file scans")?;
         transaction
             .execute("DELETE FROM usage_sessions", [])
-            .map_err(|source| super::sqlite_error("clear usage sessions", source))?;
+            .context("clear usage sessions")?;
         transaction
             .execute("DELETE FROM usage_session_offers", [])
-            .map_err(|source| super::sqlite_error("clear usage session offers", source))?;
+            .context("clear usage session offers")?;
         transaction
             .execute("DELETE FROM usage_context_snapshots", [])
-            .map_err(|source| super::sqlite_error("clear context snapshots", source))?;
+            .context("clear context snapshots")?;
         super::meta_set(
             &transaction,
             super::ACTIVITY_HISTORY_START_KEY,
             &effective_at_ms.to_string(),
         )
-        .map_err(|source| super::sqlite_error("record activity history baseline", source))?;
+        .context("record activity history baseline")?;
         transaction
             .commit()
-            .map_err(|source| super::sqlite_error("commit activity history clear", source))?;
+            .context("commit activity history clear")?;
         Ok((events_removed, effective_at_ms))
     }
 
@@ -326,12 +319,12 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| super::sqlite_error("begin token footprint publication", source))?;
+            .context("begin token footprint publication")?;
         let written =
             super::activity::upsert_token_footprints_in_transaction(&transaction, footprints)?;
         transaction
             .commit()
-            .map_err(|source| super::sqlite_error("commit token footprint publication", source))?;
+            .context("commit token footprint publication")?;
         Ok(written)
     }
 
@@ -354,42 +347,34 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| {
-                super::sqlite_error("begin current token footprint replacement", source)
-            })?;
+            .context("begin current token footprint replacement")?;
         {
             let mut stale_revision_statement = transaction
                 .prepare_cached(
                     "DELETE FROM resource_token_footprints
                      WHERE resource_id = ?1 AND bundle_digest <> ?2",
                 )
-                .map_err(|source| {
-                    super::sqlite_error("prepare stale revision footprint pruning", source)
-                })?;
+                .context("prepare stale revision footprint pruning")?;
             let mut current_revision_statement = transaction
                 .prepare_cached(
                     "DELETE FROM resource_token_footprints
                      WHERE resource_id = ?1 AND bundle_digest = ?2",
                 )
-                .map_err(|source| super::sqlite_error("prepare token footprint pruning", source))?;
+                .context("prepare token footprint pruning")?;
             for (resource_id, bundle_digest) in resource_bundles {
                 stale_revision_statement
                     .execute(params![resource_id, bundle_digest])
-                    .map_err(|source| {
-                        super::sqlite_error("prune stale revision footprints", source)
-                    })?;
+                    .context("prune stale revision footprints")?;
                 current_revision_statement
                     .execute(params![resource_id, bundle_digest])
-                    .map_err(|source| {
-                        super::sqlite_error("prune unavailable token footprints", source)
-                    })?;
+                    .context("prune unavailable token footprints")?;
             }
         }
         let written =
             super::activity::upsert_token_footprints_in_transaction(&transaction, footprints)?;
-        transaction.commit().map_err(|source| {
-            super::sqlite_error("commit current token footprint replacement", source)
-        })?;
+        transaction
+            .commit()
+            .context("commit current token footprint replacement")?;
         Ok(written)
     }
 
@@ -405,18 +390,18 @@ impl LibraryStore {
     ) -> Result<Vec<ResourceTokenFootprint>, LibraryError> {
         crate::validate_resource_id_shape(resource_id)?;
         super::activity::validate_activity_string(bundle_digest, "bundle digest")?;
-        self.connection
-            .prepare_cached(
-                "SELECT resource_id, bundle_digest, harness, scope, target_identity,
-                        primary_relative_path, tokenizer_profile, adapter_contract_version,
-                        instruction_tokens, supporting_text_tokens, full_text_tokens,
-                        excluded_file_count, computed_at_ms, listing_tokens, listing_chars
-                 FROM resource_token_footprints
-                 WHERE resource_id = ?1 AND bundle_digest = ?2
-                 ORDER BY computed_at_ms DESC, target_identity, primary_relative_path",
-            )
-            .map_err(|source| super::sqlite_error("prepare current token footprint query", source))?
-            .query_map(params![resource_id, bundle_digest], |row| {
+        super::query_vec(
+            &self.connection,
+            "SELECT resource_id, bundle_digest, harness, scope, target_identity,
+                    primary_relative_path, tokenizer_profile, adapter_contract_version,
+                    instruction_tokens, supporting_text_tokens, full_text_tokens,
+                    excluded_file_count, computed_at_ms, listing_tokens, listing_chars
+             FROM resource_token_footprints
+             WHERE resource_id = ?1 AND bundle_digest = ?2
+             ORDER BY computed_at_ms DESC, target_identity, primary_relative_path",
+            params![resource_id, bundle_digest],
+            "read current token footprints",
+            |row| {
                 Ok(ResourceTokenFootprint {
                     resource_id: row.get(0)?,
                     bundle_digest: row.get(1)?,
@@ -454,10 +439,8 @@ impl LibraryStore {
                         .map(|value| super::u64_from_i64_sql(value, 14))
                         .transpose()?,
                 })
-            })
-            .map_err(|source| super::sqlite_error("read current token footprints", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| super::sqlite_error("decode current token footprints", source))
+            },
+        )
     }
 
     pub fn has_missing_current_token_footprints(&self) -> Result<bool, LibraryError> {
@@ -483,7 +466,7 @@ impl LibraryStore {
                 [],
                 |row| row.get::<_, bool>(0),
             )
-            .map_err(|source| super::sqlite_error("check current token footprint coverage", source))
+            .context("check current token footprint coverage")
     }
 
     /// Counts the sessions each harness started within `window`, evaluated at `now_ms`.
@@ -497,30 +480,29 @@ impl LibraryStore {
         now_ms: i64,
     ) -> Result<Vec<HarnessSessionCount>, LibraryError> {
         self.ensure_library_ready()?;
-        self.connection
-            .prepare_cached(
-                "SELECT harness, COUNT(*)
-                 FROM usage_sessions
-                 WHERE (?1 IS NULL OR started_at_ms >= ?1) AND started_at_ms <= ?2
-                 GROUP BY harness
-                 ORDER BY harness",
-            )
-            .map_err(|source| super::sqlite_error("prepare usage session counts", source))?
-            .query_map(params![window.cutoff_ms(now_ms), now_ms], |row| {
+        super::query_vec(
+            &self.connection,
+            "SELECT harness, COUNT(*)
+             FROM usage_sessions
+             WHERE (?1 IS NULL OR started_at_ms >= ?1) AND started_at_ms <= ?2
+             GROUP BY harness
+             ORDER BY harness",
+            params![window.cutoff_ms(now_ms), now_ms],
+            "query usage session counts",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     super::u64_from_i64_sql(row.get(1)?, 1)?,
                 ))
-            })
-            .map_err(|source| super::sqlite_error("query usage session counts", source))?
-            .map(|row| {
-                let (harness, sessions) = row
-                    .map_err(|source| super::sqlite_error("decode usage session count", source))?;
-                let harness = HarnessId::parse(&harness)
-                    .map_err(|error| LibraryError::Validation(Box::new(error)))?;
-                Ok(HarnessSessionCount { harness, sessions })
-            })
-            .collect()
+            },
+        )?
+        .into_iter()
+        .map(|(harness, sessions)| {
+            let harness = HarnessId::parse(&harness)
+                .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+            Ok(HarnessSessionCount { harness, sessions })
+        })
+        .collect()
     }
 
     /// The harness with the most recorded sessions started at or after `since_ms`; a tie goes to
@@ -528,20 +510,17 @@ impl LibraryStore {
     /// harness this build does not know are skipped.
     pub fn most_used_harness(&self, since_ms: i64) -> Result<Option<HarnessId>, LibraryError> {
         self.ensure_library_ready()?;
-        let used_most = self
-            .connection
-            .prepare_cached(
-                "SELECT harness
-                 FROM usage_sessions
-                 WHERE started_at_ms >= ?1
-                 GROUP BY harness
-                 ORDER BY COUNT(*) DESC, MAX(started_at_ms) DESC, harness",
-            )
-            .map_err(|source| super::sqlite_error("prepare most used harness", source))?
-            .query_map(params![since_ms], |row| row.get::<_, String>(0))
-            .map_err(|source| super::sqlite_error("query most used harness", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| super::sqlite_error("decode most used harness", source))?;
+        let used_most = super::query_vec(
+            &self.connection,
+            "SELECT harness
+             FROM usage_sessions
+             WHERE started_at_ms >= ?1
+             GROUP BY harness
+             ORDER BY COUNT(*) DESC, MAX(started_at_ms) DESC, harness",
+            params![since_ms],
+            "query most used harness",
+            |row| row.get::<_, String>(0),
+        )?;
         Ok(used_most
             .iter()
             .find_map(|harness| HarnessId::parse(harness).ok()))
@@ -551,44 +530,39 @@ impl LibraryStore {
     pub fn activity_observer_statuses(
         &self,
     ) -> Result<Vec<(String, String, String)>, LibraryError> {
-        self.connection
-            .prepare_cached(
-                "SELECT harness, source_id, status
-                 FROM activity_observer_cursors ORDER BY harness, source_id",
-            )
-            .map_err(|source| super::sqlite_error("prepare activity observer statuses", source))?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-            .map_err(|source| super::sqlite_error("query activity observer statuses", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| super::sqlite_error("decode activity observer statuses", source))
+        super::query_vec(
+            &self.connection,
+            "SELECT harness, source_id, status
+             FROM activity_observer_cursors ORDER BY harness, source_id",
+            [],
+            "query activity observer statuses",
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
     }
 
     pub fn activity_observer_cursors(&self) -> Result<Vec<ActivityObserverCursor>, LibraryError> {
-        self.connection
-            .prepare_cached(
-                "SELECT harness, source_id, observer_version, cursor_json, observing_since_ms,
-                        last_scan_at_ms, status
-                 FROM activity_observer_cursors ORDER BY harness, source_id",
-            )
-            .map_err(|source| super::sqlite_error("prepare activity observer cursors", source))?
-            .query_map([], observer_cursor_from_row)
-            .map_err(|source| super::sqlite_error("query activity observer cursors", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| super::sqlite_error("decode activity observer cursors", source))
+        super::query_vec(
+            &self.connection,
+            "SELECT harness, source_id, observer_version, cursor_json, observing_since_ms,
+                    last_scan_at_ms, status
+             FROM activity_observer_cursors ORDER BY harness, source_id",
+            [],
+            "query activity observer cursors",
+            observer_cursor_from_row,
+        )
     }
 
     pub fn activity_observer_file_scans(
         &self,
     ) -> Result<Vec<ActivityObserverFileScan>, LibraryError> {
-        self
-            .connection
-            .prepare_cached(
-                "SELECT harness, source_id, relative_path, offset, device, inode, last_scanned_at_ms
-                 FROM activity_observer_file_scans
-                 ORDER BY harness, source_id, relative_path",
-            )
-            .map_err(|source| super::sqlite_error("prepare activity observer file scans", source))?
-            .query_map([], |row| {
+        super::query_vec(
+            &self.connection,
+            "SELECT harness, source_id, relative_path, offset, device, inode, last_scanned_at_ms
+             FROM activity_observer_file_scans
+             ORDER BY harness, source_id, relative_path",
+            [],
+            "query activity observer file scans",
+            |row| {
                 Ok(ActivityObserverFileScan {
                     harness: row.get(0)?,
                     source_id: row.get(1)?,
@@ -598,10 +572,8 @@ impl LibraryStore {
                     inode: super::u64_from_i64_sql(row.get(5)?, 5)?,
                     last_scanned_at_ms: row.get(6)?,
                 })
-            })
-            .map_err(|source| super::sqlite_error("query activity observer file scans", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| super::sqlite_error("decode activity observer file scans", source))
+            },
+        )
     }
 
     fn decode_activity_summary_row(
@@ -675,7 +647,7 @@ impl LibraryStore {
             .and_then(|mut statement| {
                 statement.query_row(params![resource_id], |row| row.get::<_, i64>(0))
             })
-            .map_err(|source| super::sqlite_error("check resource activity owner", source))?;
+            .context("check resource activity owner")?;
         if exists == 0 {
             return Ok(None);
         }
@@ -698,7 +670,7 @@ impl LibraryStore {
                     Self::decode_activity_summary_row(row, activity_window)
                 })
             })
-            .map_err(|source| super::sqlite_error("read resource activity summary", source))?;
+            .context("read resource activity summary")?;
         summary.current_instruction_tokens = self
             .connection
             .prepare_cached(
@@ -717,9 +689,7 @@ impl LibraryStore {
                     })
                 })
             })
-            .map_err(|source| {
-                super::sqlite_error("read current resource token footprint", source)
-            })?;
+            .context("read current resource token footprint")?;
         Ok(Some(summary))
     }
 
@@ -755,34 +725,28 @@ impl LibraryStore {
         validate_harness(harness)?;
         let cutoff = activity_window.cutoff_ms(now_ms);
         let limit = limit.clamp(1, MAX_ACTIVITY_EVENTS);
-        self
-            .connection
-            .prepare_cached(
-                "SELECT event_key, resource_id, harness, source_id, scope, observed_at_ms, bundle_digest,
-                        confidence, detection_method, instruction_tokens, tokenizer_profile,
-                        adapter_contract_version
-                 FROM resource_activity_events
-                 WHERE resource_id = ?1
-                   AND (?2 IS NULL OR observed_at_ms >= ?2)
-                   AND observed_at_ms <= ?3
-                   AND (?4 IS NULL OR harness = ?4)
-                 ORDER BY observed_at_ms DESC, event_key DESC
-                 LIMIT ?5",
-            )
-            .map_err(|source| super::sqlite_error("prepare resource activity events", source))?
-            .query_map(
-                params![
-                    resource_id,
-                    cutoff,
-                    now_ms,
-                    harness,
-                    i64::try_from(limit).unwrap_or(i64::MAX)
-                ],
-                activity_event_from_row,
-            )
-            .map_err(|source| super::sqlite_error("query resource activity events", source))?
-            .map(|event| event.map_err(|source| super::sqlite_error("decode resource activity event", source)))
-            .collect()
+        super::query_vec(
+            &self.connection,
+            "SELECT event_key, resource_id, harness, source_id, scope, observed_at_ms, bundle_digest,
+                    confidence, detection_method, instruction_tokens, tokenizer_profile,
+                    adapter_contract_version
+             FROM resource_activity_events
+             WHERE resource_id = ?1
+               AND (?2 IS NULL OR observed_at_ms >= ?2)
+               AND observed_at_ms <= ?3
+               AND (?4 IS NULL OR harness = ?4)
+             ORDER BY observed_at_ms DESC, event_key DESC
+             LIMIT ?5",
+            params![
+                resource_id,
+                cutoff,
+                now_ms,
+                harness,
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
+            "query resource activity events",
+            activity_event_from_row,
+        )
     }
 
     pub fn resource_activity_days_at(
@@ -796,47 +760,38 @@ impl LibraryStore {
         self.ensure_library_ready()?;
         validate_harness(harness)?;
         let cutoff = activity_window.cutoff_ms(now_ms);
-        self.connection
-            .prepare_cached(
-                "SELECT (observed_at_ms / ?1) * ?1 AS day_start_ms,
-                        COUNT(*), COALESCE(SUM(instruction_tokens), 0)
-                 FROM resource_activity_events
-                 WHERE resource_id = ?2
-                   AND (?3 IS NULL OR observed_at_ms >= ?3)
-                   AND observed_at_ms <= ?4
-                   AND (?5 IS NULL OR harness = ?5)
-                 GROUP BY day_start_ms
-                 ORDER BY day_start_ms DESC
-                 LIMIT ?6",
-            )
-            .map_err(|source| super::sqlite_error("prepare resource activity day query", source))?
-            .query_map(
-                params![
-                    24_i64 * 60 * 60 * 1_000,
-                    resource_id,
-                    cutoff,
-                    now_ms,
-                    harness,
-                    i64::try_from(MAX_ACTIVITY_DAY_BUCKETS.saturating_add(1)).unwrap_or(i64::MAX),
-                ],
-                |row| {
-                    Ok(ResourceActivityDay {
-                        day_start_ms: row.get(0)?,
-                        load_count: super::u64_from_i64_sql(row.get(1)?, 1)?,
-                        instruction_tokens: super::u64_from_i64_sql(row.get(2)?, 2)?,
-                    })
-                },
-            )
-            .map_err(|source| super::sqlite_error("query resource activity days", source))?
-            .map(|day| {
-                day.map_err(|source| super::sqlite_error("decode resource activity day", source))
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map(|mut days| {
-                let truncated = days.len() > MAX_ACTIVITY_DAY_BUCKETS;
-                days.truncate(MAX_ACTIVITY_DAY_BUCKETS);
-                (days, truncated)
-            })
+        let mut days = super::query_vec(
+            &self.connection,
+            "SELECT (observed_at_ms / ?1) * ?1 AS day_start_ms,
+                    COUNT(*), COALESCE(SUM(instruction_tokens), 0)
+             FROM resource_activity_events
+             WHERE resource_id = ?2
+               AND (?3 IS NULL OR observed_at_ms >= ?3)
+               AND observed_at_ms <= ?4
+               AND (?5 IS NULL OR harness = ?5)
+             GROUP BY day_start_ms
+             ORDER BY day_start_ms DESC
+             LIMIT ?6",
+            params![
+                24_i64 * 60 * 60 * 1_000,
+                resource_id,
+                cutoff,
+                now_ms,
+                harness,
+                i64::try_from(MAX_ACTIVITY_DAY_BUCKETS.saturating_add(1)).unwrap_or(i64::MAX),
+            ],
+            "query resource activity days",
+            |row| {
+                Ok(ResourceActivityDay {
+                    day_start_ms: row.get(0)?,
+                    load_count: super::u64_from_i64_sql(row.get(1)?, 1)?,
+                    instruction_tokens: super::u64_from_i64_sql(row.get(2)?, 2)?,
+                })
+            },
+        )?;
+        let truncated = days.len() > MAX_ACTIVITY_DAY_BUCKETS;
+        days.truncate(MAX_ACTIVITY_DAY_BUCKETS);
+        Ok((days, truncated))
     }
 }
 
@@ -874,7 +829,7 @@ fn load_tokens_for_event(
     }
     let footprint = transaction
         .prepare_cached(EVENT_FOOTPRINT_QUERY)
-        .map_err(|source| super::sqlite_error("prepare activity event footprint", source))?
+        .context("prepare activity event footprint")?
         .query_row(
             params![
                 event.resource_id,
@@ -885,7 +840,7 @@ fn load_tokens_for_event(
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()
-        .map_err(|source| super::sqlite_error("read activity event footprint", source))?;
+        .context("read activity event footprint")?;
     Ok(footprint.map_or_else(
         || (None, event.tokenizer_profile.clone()),
         |(tokens, profile)| (Some(tokens), Some(profile)),
@@ -896,7 +851,7 @@ fn history_start_ms_from_connection(
     connection: &rusqlite::Connection,
 ) -> Result<Option<i64>, LibraryError> {
     super::meta_get(connection, super::ACTIVITY_HISTORY_START_KEY)
-        .map_err(|source| super::sqlite_error("read activity history baseline", source))?
+        .context("read activity history baseline")?
         .map(|value| super::activity::parse_activity_history_start_ms(&value))
         .transpose()
 }

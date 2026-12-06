@@ -5,7 +5,7 @@
 //! Target, so the table has no foreign keys.
 
 use super::timestamps::{timestamp_ms, timestamp_text};
-use super::{LibraryStore, MAX_HISTORY_ROWS, sqlite_error, sqlite_integer};
+use super::{LibraryStore, MAX_HISTORY_ROWS, SqliteResultExt as _, query_vec, sqlite_integer};
 use crate::LibraryError;
 use domain::{installation::ChangeKind, library::HistoryEntry};
 use rusqlite::{Connection, Transaction, params};
@@ -19,16 +19,15 @@ impl LibraryStore {
 
 pub(super) fn read_history(connection: &Connection) -> Result<Vec<HistoryEntry>, LibraryError> {
     let limit = sqlite_integer(MAX_HISTORY_ROWS, "history limit")?;
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT id, resource_id, target_id, action, path, recorded_at_ms, summary
-             FROM installation_history
-             ORDER BY seq DESC
-             LIMIT ?1",
-        )
-        .map_err(|source| sqlite_error("prepare history read", source))?;
-    let rows = statement
-        .query_map(params![limit], |row| {
+    query_vec(
+        connection,
+        "SELECT id, resource_id, target_id, action, path, recorded_at_ms, summary
+         FROM installation_history
+         ORDER BY seq DESC
+         LIMIT ?1",
+        params![limit],
+        "query history read",
+        |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -38,24 +37,25 @@ pub(super) fn read_history(connection: &Connection) -> Result<Vec<HistoryEntry>,
                 row.get::<_, i64>(5)?,
                 row.get::<_, String>(6)?,
             ))
-        })
-        .map_err(|source| sqlite_error("query history read", source))?;
-    rows.map(|row| {
-        let (id, resource_id, target_id, action, path, recorded_at_ms, summary) =
-            row.map_err(|source| sqlite_error("read history row", source))?;
-        let action = ChangeKind::from_wire(&action).ok_or_else(|| {
-            LibraryError::Invalid(format!("history entry {id} has unknown action {action}"))
-        })?;
-        Ok(HistoryEntry {
-            id,
-            resource_id,
-            target_id,
-            action,
-            path,
-            timestamp: timestamp_text(recorded_at_ms)?,
-            summary,
-        })
-    })
+        },
+    )?
+    .into_iter()
+    .map(
+        |(id, resource_id, target_id, action, path, recorded_at_ms, summary)| {
+            let action = ChangeKind::from_wire(&action).ok_or_else(|| {
+                LibraryError::Invalid(format!("history entry {id} has unknown action {action}"))
+            })?;
+            Ok(HistoryEntry {
+                id,
+                resource_id,
+                target_id,
+                action,
+                path,
+                timestamp: timestamp_text(recorded_at_ms)?,
+                summary,
+            })
+        },
+    )
     .collect()
 }
 
@@ -101,15 +101,15 @@ pub(super) fn publish_history(
 }
 
 fn stored_ids(connection: &Connection) -> Result<HashSet<String>, LibraryError> {
-    let mut statement = connection
-        .prepare_cached("SELECT id FROM installation_history")
-        .map_err(|source| sqlite_error("prepare stored history ids", source))?;
-    let ids = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|source| sqlite_error("query stored history ids", source))?
-        .collect::<Result<HashSet<_>, _>>()
-        .map_err(|source| sqlite_error("read stored history ids", source))?;
-    Ok(ids)
+    Ok(query_vec(
+        connection,
+        "SELECT id FROM installation_history",
+        [],
+        "query stored history ids",
+        |row| row.get::<_, String>(0),
+    )?
+    .into_iter()
+    .collect())
 }
 
 fn insert_entry(transaction: &Transaction<'_>, entry: &HistoryEntry) -> Result<(), LibraryError> {
@@ -131,7 +131,7 @@ fn insert_entry(transaction: &Transaction<'_>, entry: &HistoryEntry) -> Result<(
                 entry.summary,
             ])
         })
-        .map_err(|source| sqlite_error("append installation history", source))?;
+        .context("append installation history")?;
     Ok(())
 }
 
@@ -144,6 +144,6 @@ fn apply_cap(transaction: &Transaction<'_>) -> Result<(), LibraryError> {
                            ORDER BY seq DESC LIMIT 1 OFFSET ?1)",
         )
         .and_then(|mut statement| statement.execute(params![kept]))
-        .map_err(|source| sqlite_error("cap installation history", source))?;
+        .context("cap installation history")?;
     Ok(())
 }

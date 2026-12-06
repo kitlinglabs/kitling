@@ -1,9 +1,9 @@
 //! Full validation of the rebuildable Resource, revision, and draft indexes, for tests and
 //! diagnostics.
 
+use super::SqliteResultExt as _;
 use super::authority_metadata::resource_summary_from_row;
 use super::drafts::{decode_resource_draft_row, resource_draft_row};
-use super::sqlite_error;
 use crate::LibraryError;
 use domain::revision::RevisionRecord;
 use rusqlite::{Connection, OptionalExtension as _};
@@ -11,27 +11,22 @@ use rusqlite::{Connection, OptionalExtension as _};
 #[allow(clippy::too_many_lines)]
 pub(super) fn validate_index_contents(connection: &Connection) -> Result<(), LibraryError> {
     super::schema::validate_resource_search(connection)?;
-    let mut resource_statement = connection
-        .prepare_cached(
-            "SELECT id, name, description, kind, tags_json, file_count, source_count
-             FROM resources",
-        )
-        .map_err(|source| sqlite_error("prepare indexed resource validation", source))?;
-    let resource_rows = resource_statement
-        .query_map([], resource_summary_from_row)
-        .map_err(|source| sqlite_error("query indexed resource validation", source))?;
-    for resource in resource_rows {
-        resource.map_err(|source| sqlite_error("decode indexed resource validation", source))?;
-    }
+    let _ = super::query_vec(
+        connection,
+        "SELECT id, name, description, kind, tags_json, file_count, source_count
+         FROM resources",
+        [],
+        "query indexed resource validation",
+        resource_summary_from_row,
+    )?;
 
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT revision_id, resource_id, bundle_digest, payload_json, content_available
-             FROM resource_revisions",
-        )
-        .map_err(|source| sqlite_error("prepare indexed revision validation", source))?;
-    let rows = statement
-        .query_map([], |row| {
+    let rows = super::query_vec(
+        connection,
+        "SELECT revision_id, resource_id, bundle_digest, payload_json, content_available
+         FROM resource_revisions",
+        [],
+        "query indexed revision validation",
+        |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -39,11 +34,9 @@ pub(super) fn validate_index_contents(connection: &Connection) -> Result<(), Lib
                 row.get::<_, String>(3)?,
                 row.get::<_, i64>(4)? != 0,
             ))
-        })
-        .map_err(|source| sqlite_error("query indexed revision validation", source))?;
-    for row in rows {
-        let (revision_id, resource_id, bundle_digest, payload_json, content_available) =
-            row.map_err(|source| sqlite_error("decode indexed revision validation", source))?;
+        },
+    )?;
+    for (revision_id, resource_id, bundle_digest, payload_json, content_available) in rows {
         // Structural consistency only: identity verification happens where parents are hydrated
         // from normalized storage (`decode_revision`).
         let revision: RevisionRecord = serde_json::from_str(&payload_json).map_err(|source| {
@@ -77,7 +70,7 @@ pub(super) fn validate_index_contents(connection: &Connection) -> Result<(), Lib
             |_| Ok(1_i64),
         )
         .optional()
-        .map_err(|source| sqlite_error("validate revision parent shapes", source))?;
+        .context("validate revision parent shapes")?;
     if invalid_parent_shape.is_some() {
         return Err(LibraryError::Invalid(
             "indexed Resource revision has an invalid parent shape".into(),
@@ -93,7 +86,7 @@ pub(super) fn validate_index_contents(connection: &Connection) -> Result<(), Lib
             [],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|source| sqlite_error("validate revision parent Resources", source))?;
+        .context("validate revision parent Resources")?;
     if invalid_parent_resource != 0 {
         return Err(LibraryError::Invalid(
             "indexed Resource revision has a cross-Resource parent".into(),
@@ -109,7 +102,7 @@ pub(super) fn validate_index_contents(connection: &Connection) -> Result<(), Lib
             [],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|source| sqlite_error("validate Resource heads", source))?;
+        .context("validate Resource heads")?;
     if invalid_heads != 0 {
         return Err(LibraryError::Invalid(
             "selected Resource head is inconsistent or lacks durable bytes".into(),
@@ -124,25 +117,22 @@ pub(super) fn validate_index_contents(connection: &Connection) -> Result<(), Lib
             [],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|source| sqlite_error("validate selected Resource heads", source))?;
+        .context("validate selected Resource heads")?;
     if missing_heads != 0 {
         return Err(LibraryError::Invalid(
             "current Resource is missing its selected revision head".into(),
         ));
     }
 
-    let mut draft_statement = connection
-        .prepare_cached(
-            "SELECT draft_id, resource_id, base_revision_id, base_bundle_digest, kind,
-                    name, description, tags_json, content, generation, updated_at, invocation_policy_json
-             FROM resource_drafts",
-        )
-        .map_err(|source| sqlite_error("prepare Resource draft validation", source))?;
-    let draft_rows = draft_statement
-        .query_map([], resource_draft_row)
-        .map_err(|source| sqlite_error("query Resource draft validation", source))?;
-    for draft in draft_rows {
-        let draft = draft.map_err(|source| sqlite_error("decode Resource draft row", source))?;
+    for draft in super::query_vec(
+        connection,
+        "SELECT draft_id, resource_id, base_revision_id, base_bundle_digest, kind,
+                name, description, tags_json, content, generation, updated_at, invocation_policy_json
+         FROM resource_drafts",
+        [],
+        "query Resource draft validation",
+        resource_draft_row,
+    )? {
         decode_resource_draft_row(draft)?;
     }
     Ok(())

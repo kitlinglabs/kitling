@@ -1,12 +1,13 @@
 //! Library read model, project summaries, global instructions, and indexed resource pages.
 
+use super::SqliteResultExt as _;
 use super::authority_metadata::{installation_attention, installed_target_count};
 use super::operations::{operation_count, running_operations};
 use super::{
     AwaitedDelivery, GLOBAL_INSTRUCTION_SQL_RESOURCES, LibraryAttention, LibraryReadModel,
     LibraryResourcePage, LibraryStore, MAX_ATTENTION_NAMES, MAX_GLOBAL_INSTRUCTION_ENTRIES,
     MAX_RECOVERY_SUMMARIES, OperationLedgerState, RecoveryOperationSummary, resource_index,
-    sqlite_error, usize_from_i64,
+    usize_from_i64,
 };
 use crate::LibraryError;
 use domain::resource::SourceStatus;
@@ -35,7 +36,7 @@ impl LibraryStore {
                 [],
                 |row| row.get::<_, i64>(0),
             )
-            .map_err(|source| sqlite_error("count listed resources", source))?;
+            .context("count listed resources")?;
         let installed_target_count = installed_target_count(&self.connection)?;
         let recovery_operations = self
             .operations(Some(OperationLedgerState::RecoveryRequired))?
@@ -110,26 +111,21 @@ impl LibraryStore {
     fn global_instruction_entries(
         &self,
     ) -> Result<Vec<engine::read_models::GlobalInstructionEntry>, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare(&format!(
+        super::query_vec(
+            &self.connection,
+            &format!(
                 "SELECT id, payload_json FROM resources
                  WHERE kind = 'instruction'
                    AND {GLOBAL_INSTRUCTION_SQL_RESOURCES}
                  ORDER BY name COLLATE NOCASE ASC, id ASC
                  LIMIT ?1",
-            ))
-            .map_err(|source| sqlite_error("prepare global instruction entries", source))?;
-        let rows = statement
-            .query_map(params![MAX_GLOBAL_INSTRUCTION_ENTRIES], |row| {
-                let id = row.get::<_, String>(0)?;
-                let payload = row.get::<_, String>(1)?;
-                Ok((id, payload))
-            })
-            .map_err(|source| sqlite_error("query global instruction entries", source))?;
-        rows.map(|row| {
-            let (id, payload) =
-                row.map_err(|source| sqlite_error("decode global instruction entry", source))?;
+            ),
+            params![MAX_GLOBAL_INSTRUCTION_ENTRIES],
+            "query global instruction entries",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?
+        .into_iter()
+        .map(|(id, payload)| {
             let resource =
                 Self::decode_resource_payload(&id, Some(&payload))?.ok_or_else(|| {
                     LibraryError::Invalid(format!("global instruction {id} has no payload"))

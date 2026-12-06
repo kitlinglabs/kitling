@@ -5,7 +5,8 @@
 //! verified. Any change to that tuple forces a full read and hash. Materialization paths never
 //! consult these records.
 
-use super::{LibraryError, sqlite_error};
+use super::LibraryError;
+use super::SqliteResultExt as _;
 use domain::digest::sha256_hex;
 use rusqlite::{Connection, MAIN_DB, OptionalExtension as _, params};
 use std::fs::Metadata;
@@ -67,7 +68,7 @@ pub(crate) fn is_verified(
                 })
                 .optional()
         })
-        .map_err(|source| sqlite_error("read file verification record", source))?;
+        .context("read file verification record")?;
     Ok(recorded
         .is_some_and(|(recorded, recorded_digest)| recorded == key && recorded_digest == digest))
 }
@@ -188,16 +189,13 @@ pub(crate) fn forget_removed_resources(
     let retained_ids = serde_json::to_string(retained_ids).map_err(|source| {
         LibraryError::Invalid(format!("could not encode retained resource ids: {source}"))
     })?;
-    let removed = connection
-        .prepare_cached(
-            "SELECT id FROM resources WHERE id NOT IN (SELECT value FROM json_each(?1))",
-        )
-        .and_then(|mut statement| {
-            statement
-                .query_map(params![retained_ids], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|source| sqlite_error("read removed Resources", source))?;
+    let removed = super::query_vec(
+        connection,
+        "SELECT id FROM resources WHERE id NOT IN (SELECT value FROM json_each(?1))",
+        params![retained_ids],
+        "read removed Resources",
+        |row| row.get::<_, String>(0),
+    )?;
     if removed.is_empty() {
         return Ok(removed);
     }
@@ -205,7 +203,7 @@ pub(crate) fn forget_removed_resources(
     // at or after that prefix and before the root followed by the character after the separator.
     let mut statement = connection
         .prepare_cached("DELETE FROM file_verifications WHERE path >= ?1 AND path < ?2")
-        .map_err(|source| sqlite_error("remove file verification records", source))?;
+        .context("remove file verification records")?;
     let after_separator = char::from_u32(u32::from(MAIN_SEPARATOR) + 1).ok_or_else(|| {
         LibraryError::Invalid("the path separator has no successor character".into())
     })?;
@@ -225,7 +223,7 @@ pub(crate) fn forget_removed_resources(
             let end = format!("{root}{after_separator}");
             statement
                 .execute(params![start, end])
-                .map_err(|source| sqlite_error("remove file verification records", source))?;
+                .context("remove file verification records")?;
         }
     }
     Ok(removed)

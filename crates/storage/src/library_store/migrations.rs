@@ -16,7 +16,7 @@
 //! new Library when the store opens.
 
 use super::schema::DATABASE_SCHEMA_VERSION;
-use super::{LibraryError, sqlite_error};
+use super::{LibraryError, SqliteResultExt as _, sqlite_error};
 use rusqlite::backup::Progress;
 use rusqlite::{Connection, MAIN_DB, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
@@ -288,7 +288,7 @@ fn run_steps(
     let target_version = first_version + u32::try_from(steps.len()).unwrap_or(u32::MAX);
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|source| sqlite_error("begin library upgrade", source))?;
+        .context("begin library upgrade")?;
     let stored = transaction
         .query_row(
             "SELECT value FROM workspace_meta WHERE key = 'schema_version'",
@@ -296,7 +296,7 @@ fn run_steps(
             |row| row.get::<_, String>(0),
         )
         .optional()
-        .map_err(|source| sqlite_error("read library schema version", source))?;
+        .context("read library schema version")?;
     let Some(from_version) = stored
         .as_deref()
         .and_then(|value| value.parse::<u32>().ok())
@@ -326,16 +326,14 @@ fn run_steps(
                 "UPDATE workspace_meta SET value = ?1 WHERE key = 'schema_version'",
                 params![(version + 1).to_string()],
             )
-            .map_err(|source| sqlite_error("record upgraded library schema version", source))?;
+            .context("record upgraded library schema version")?;
     }
     if let Some((table, parent)) = foreign_key_violation(&transaction)? {
         return Err(LibraryError::Invalid(format!(
             "library upgrade left a {table} row that references a missing {parent} row"
         )));
     }
-    transaction
-        .commit()
-        .map_err(|source| sqlite_error("commit library upgrade", source))
+    transaction.commit().context("commit library upgrade")
 }
 
 /// Copies the committed database to `backup_path`.
@@ -351,7 +349,7 @@ fn back_up(connection: &Connection, backup_path: &Path) -> Result<(), LibraryErr
         .ok_or_else(|| LibraryError::Invalid("an in-memory library cannot be upgraded".into()))?;
     Connection::open_with_flags(database_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(|reader| reader.backup(MAIN_DB, backup_path, None::<fn(Progress)>))
-        .map_err(|source| sqlite_error("back up library before upgrade", source))
+        .context("back up library before upgrade")
 }
 
 fn set_foreign_keys(connection: &Connection, enabled: bool) -> Result<(), LibraryError> {
@@ -362,7 +360,7 @@ fn set_foreign_keys(connection: &Connection, enabled: bool) -> Result<(), Librar
     };
     connection
         .execute_batch(pragma)
-        .map_err(|source| sqlite_error("set library foreign keys for upgrade", source))
+        .context("set library foreign keys for upgrade")
 }
 
 pub(super) fn foreign_key_violation(
@@ -373,5 +371,5 @@ pub(super) fn foreign_key_violation(
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(2)?))
         })
         .optional()
-        .map_err(|source| sqlite_error("check library foreign keys", source))
+        .context("check library foreign keys")
 }

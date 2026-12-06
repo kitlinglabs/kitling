@@ -5,7 +5,7 @@
 //! Project cascades to what this machine recorded about it (trust, reviewed files, delivery
 //! choices in its Targets) and clears it from its Contexts.
 
-use super::{LibraryStore, sqlite_error, sqlite_integer};
+use super::{LibraryStore, SqliteResultExt as _, query_vec, sqlite_integer};
 use crate::LibraryError;
 use domain::library::Project;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
@@ -25,7 +25,7 @@ impl LibraryStore {
                     .query_row(params![id], project_from_row)
                     .optional()
             })
-            .map_err(|source| sqlite_error("read Project", source))?;
+            .context("read Project")?;
         project
             .map(|mut project| {
                 project.resource_ids = memberships(&self.connection, id)?;
@@ -36,27 +36,23 @@ impl LibraryStore {
 }
 
 pub(super) fn read_projects(connection: &Connection) -> Result<Vec<Project>, LibraryError> {
-    let mut projects = connection
-        .prepare_cached("SELECT id, name, path FROM projects ORDER BY position")
-        .and_then(|mut statement| {
-            statement
-                .query_map([], project_from_row)?
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|source| sqlite_error("read Projects", source))?;
+    let mut projects = query_vec(
+        connection,
+        "SELECT id, name, path FROM projects ORDER BY position",
+        [],
+        "read Projects",
+        project_from_row,
+    )?;
     let mut members = HashMap::<String, Vec<String>>::new();
-    connection
-        .prepare_cached(
-            "SELECT project_id, resource_id FROM project_resources ORDER BY project_id, position",
-        )
-        .and_then(|mut statement| {
-            for row in statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))? {
-                let (project_id, resource_id): (String, String) = row?;
-                members.entry(project_id).or_default().push(resource_id);
-            }
-            Ok(())
-        })
-        .map_err(|source| sqlite_error("read Project memberships", source))?;
+    for (project_id, resource_id) in query_vec(
+        connection,
+        "SELECT project_id, resource_id FROM project_resources ORDER BY project_id, position",
+        [],
+        "read Project memberships",
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )? {
+        members.entry(project_id).or_default().push(resource_id);
+    }
     for project in &mut projects {
         project.resource_ids = members.remove(&project.id).unwrap_or_default();
     }
@@ -78,31 +74,31 @@ pub(super) fn upsert_projects(
              ON CONFLICT(id) DO UPDATE SET name = excluded.name, path = excluded.path
              WHERE name IS NOT excluded.name OR path IS NOT excluded.path",
         )
-        .map_err(|source| sqlite_error("prepare Project write", source))?;
+        .context("prepare Project write")?;
     let mut clear_memberships = transaction
         .prepare_cached("DELETE FROM project_resources WHERE project_id = ?1")
-        .map_err(|source| sqlite_error("prepare Project memberships clear", source))?;
+        .context("prepare Project memberships clear")?;
     let mut insert_membership = transaction
         .prepare_cached(
             "INSERT INTO project_resources (project_id, resource_id, position)
              VALUES (?1, ?2, ?3)",
         )
-        .map_err(|source| sqlite_error("prepare Project membership write", source))?;
+        .context("prepare Project membership write")?;
     for project in projects {
         upsert_project
             .execute(params![project.id, project.name, project.path])
-            .map_err(|source| sqlite_error("write Project", source))?;
+            .context("write Project")?;
         if memberships(transaction, &project.id)? == project.resource_ids {
             continue;
         }
         clear_memberships
             .execute(params![project.id])
-            .map_err(|source| sqlite_error("clear Project memberships", source))?;
+            .context("clear Project memberships")?;
         for (position, resource_id) in project.resource_ids.iter().enumerate() {
             let position = sqlite_integer(position, "Project membership position")?;
             insert_membership
                 .execute(params![project.id, resource_id, position])
-                .map_err(|source| sqlite_error("write Project membership", source))?;
+                .context("write Project membership")?;
         }
     }
     Ok(())
@@ -124,21 +120,18 @@ pub(super) fn delete_projects_except(
     transaction
         .prepare_cached("DELETE FROM projects WHERE id NOT IN (SELECT value FROM json_each(?1))")
         .and_then(|mut statement| statement.execute(params![retained]))
-        .map_err(|source| sqlite_error("remove Projects", source))?;
+        .context("remove Projects")?;
     Ok(())
 }
 
 fn memberships(connection: &Connection, project_id: &str) -> Result<Vec<String>, LibraryError> {
-    connection
-        .prepare_cached(
-            "SELECT resource_id FROM project_resources WHERE project_id = ?1 ORDER BY position",
-        )
-        .and_then(|mut statement| {
-            statement
-                .query_map(params![project_id], |row| row.get(0))?
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|source| sqlite_error("read Project memberships", source))
+    query_vec(
+        connection,
+        "SELECT resource_id FROM project_resources WHERE project_id = ?1 ORDER BY position",
+        params![project_id],
+        "read Project memberships",
+        |row| row.get(0),
+    )
 }
 
 fn project_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {

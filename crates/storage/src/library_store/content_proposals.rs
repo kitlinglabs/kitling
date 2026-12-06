@@ -2,7 +2,7 @@
 //! for, proposed sources, and command-line trust grants.
 
 use super::timestamps::{row_timestamp, timestamp_ms};
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::{LibraryError, LibraryStore, SqliteResultExt as _, query_vec};
 use chrono::Utc;
 use domain::content_proposal::{ContentProposal, ProposedChange, ProposedPermissions};
 use rusqlite::{Connection, OptionalExtension as _, Row, TransactionBehavior, params};
@@ -57,13 +57,13 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin permission request", source))?;
+            .context("begin permission request")?;
         transaction
             .execute(
                 "DELETE FROM content_proposals WHERE kind = 'permissions' AND target_id = ?1",
                 params![resource_id],
             )
-            .map_err(|source| sqlite_error("replace permission request", source))?;
+            .context("replace permission request")?;
         let request = write_proposal(
             &transaction,
             &ContentProposal {
@@ -77,9 +77,7 @@ impl LibraryStore {
                 updated_at: now,
             },
         )?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit permission request", source))?;
+        transaction.commit().context("commit permission request")?;
         Ok(request)
     }
 
@@ -89,7 +87,7 @@ impl LibraryStore {
                 "DELETE FROM content_proposals WHERE kind = 'permissions' AND target_id = ?1",
                 params![resource_id],
             )
-            .map_err(|source| sqlite_error("drop permission requests", source))?;
+            .context("drop permission requests")?;
         Ok(())
     }
 
@@ -117,17 +115,15 @@ impl LibraryStore {
 
     pub fn content_proposals(&self, limit: usize) -> Result<Vec<ContentProposal>, LibraryError> {
         let limit = i64::try_from(limit.clamp(1, 512)).unwrap_or(512);
-        self.connection
-            .prepare_cached(
-                "SELECT id, target_id, base_etag, title, actor, change_json, created_at_ms,
-                        updated_at_ms
-                 FROM content_proposals ORDER BY updated_at_ms DESC, id LIMIT ?1",
-            )
-            .map_err(|source| sqlite_error("prepare content proposals", source))?
-            .query_map(params![limit], proposal_from_row)
-            .map_err(|source| sqlite_error("read content proposals", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode content proposals", source))
+        query_vec(
+            &self.connection,
+            "SELECT id, target_id, base_etag, title, actor, change_json, created_at_ms,
+                    updated_at_ms
+             FROM content_proposals ORDER BY updated_at_ms DESC, id LIMIT ?1",
+            params![limit],
+            "read content proposals",
+            proposal_from_row,
+        )
     }
 
     pub fn read_content_proposal(&self, id: &str) -> Result<ContentProposal, LibraryError> {
@@ -138,7 +134,7 @@ impl LibraryStore {
         let removed = self
             .connection
             .execute("DELETE FROM content_proposals WHERE id = ?1", params![id])
-            .map_err(|source| sqlite_error("remove content proposal", source))?;
+            .context("remove content proposal")?;
         if removed == 0 {
             return Err(LibraryError::NotFound(format!(
                 "proposal {id} was not found"
@@ -157,7 +153,7 @@ fn read_proposal(connection: &Connection, id: &str) -> Result<ContentProposal, L
             proposal_from_row,
         )
         .optional()
-        .map_err(|source| sqlite_error("read content proposal", source))?
+        .context("read content proposal")?
         .ok_or_else(|| LibraryError::NotFound(format!("proposal {id} was not found")))
 }
 
@@ -193,7 +189,7 @@ fn write_proposal(
                 timestamp_ms(&proposal.updated_at, "proposal updatedAt")?
             ],
         )
-        .map_err(|source| sqlite_error("store content proposal", source))?;
+        .context("store content proposal")?;
     read_proposal(connection, &proposal.id)
 }
 

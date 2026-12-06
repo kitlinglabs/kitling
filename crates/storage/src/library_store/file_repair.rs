@@ -6,11 +6,12 @@
 //! revision's missing files. A copy that differs is never used here; it is the user's.
 //! Present files are never replaced.
 
+use super::SqliteResultExt as _;
 use super::revisions::{
     ensure_revision_directory_tree, revision_confined_destination, sync_revision_directory,
     verify_pinned_revision, write_revision_file,
 };
-use super::{LibraryError, LibraryStore, resource_authority, sqlite_error};
+use super::{LibraryError, LibraryStore, resource_authority};
 use crate::authoring::{CANONICAL_DIR, RESOURCES_DIR};
 use crate::{CanonicalFileExpectation, VerifiedCanonicalFile, verify_canonical_files};
 use domain::{
@@ -136,7 +137,7 @@ impl LibraryStore {
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .map_err(|source| sqlite_error("read Resource head for file repair", source))?
+            .context("read Resource head for file repair")?
         else {
             return Ok(None);
         };

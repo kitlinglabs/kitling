@@ -2,8 +2,9 @@
 //! Resource's head. Export Library reads them; Import Library pins the bytes and inserts the rows
 //! as they are, so revision identities, parents, origins, and heads survive the move.
 
+use super::SqliteResultExt as _;
 use super::revisions::{flush_revision_publication, insert_revision, pin_manifest_bytes};
-use super::{LibraryError, LibraryStore, PortablePaths, PreparedRevisionPublication, sqlite_error};
+use super::{LibraryError, LibraryStore, PortablePaths, PreparedRevisionPublication};
 use domain::identifiers::{ResourceId, RevisionId};
 use domain::library::Project;
 use domain::lineage::RevisionParents;
@@ -39,25 +40,19 @@ impl LibraryStore {
     }
 
     fn stored_history(&self) -> Result<Vec<ExportedRevision>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT revision.revision_id, revision.origin_json
-                 FROM resource_revisions AS revision
-                 WHERE NOT EXISTS (SELECT 1 FROM unpublished_revisions AS attempt
-                                   WHERE attempt.revision_id = revision.revision_id)
-                   AND NOT EXISTS (SELECT 1 FROM saved_copy_revisions AS saved
-                                   WHERE saved.revision_id = revision.revision_id)
-                 ORDER BY revision.resource_id, revision.publication_order",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read the Library's revisions", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT revision.revision_id, revision.origin_json
+             FROM resource_revisions AS revision
+             WHERE NOT EXISTS (SELECT 1 FROM unpublished_revisions AS attempt
+                               WHERE attempt.revision_id = revision.revision_id)
+               AND NOT EXISTS (SELECT 1 FROM saved_copy_revisions AS saved
+                               WHERE saved.revision_id = revision.revision_id)
+             ORDER BY revision.resource_id, revision.publication_order",
+            [],
+            "read the Library's revisions",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )?;
         rows.into_iter()
             .map(|(revision_id, origin)| {
                 let revision_id = RevisionId::try_new(revision_id)
@@ -78,19 +73,13 @@ impl LibraryStore {
     }
 
     pub(crate) fn resource_heads(&self) -> Result<Vec<(ResourceId, RevisionId)>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT resource_id, revision_id FROM resource_heads ORDER BY resource_id",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read Resource heads", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT resource_id, revision_id FROM resource_heads ORDER BY resource_id",
+            [],
+            "read Resource heads",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
         rows.into_iter()
             .map(|(resource_id, revision_id)| {
                 Ok((
@@ -232,7 +221,7 @@ pub(super) fn insert_imported_history(
                 "INSERT INTO resource_heads (resource_id, revision_id) VALUES (?1, ?2)",
                 params![resource_id.as_str(), revision_id.as_str()],
             )
-            .map_err(|source| sqlite_error("select an imported Resource head", source))?;
+            .context("select an imported Resource head")?;
     }
     Ok(())
 }

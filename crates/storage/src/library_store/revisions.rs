@@ -1,5 +1,6 @@
 //! Pinning, verifying, publishing, and materializing immutable resource revisions.
 
+use super::SqliteResultExt as _;
 use super::authority_metadata::{
     authority_status_counts, metadata_summary_from_snapshot, replace_resource_metadata,
     revision_summary_from_resource, upsert_resource_metadata,
@@ -9,7 +10,7 @@ use super::{
     AUTHORITY_OPERATION_KEY, LibraryStore, PreparedRevisionChange, PreparedRevisionPublication,
     REVISION_FILES_DIR, REVISIONS_DIR, RevisionOrigins, commit_error, file_verification,
     installation_history, installations, meta_set, native_sources, projects, resource_authority,
-    sqlite_error, targets,
+    targets,
 };
 use crate::{
     LibraryError, LibraryMetadataSummary, load_resource_files, revision_content_from_summary,
@@ -108,7 +109,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin receipt publication", source))?;
+            .context("begin receipt publication")?;
         let prepared = PreparedRevisionPublication {
             changes: Vec::new(),
             upstream: Vec::new(),
@@ -308,7 +309,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin authoritative library publication", source))?;
+            .context("begin authoritative library publication")?;
         file_verification::record(&transaction, &verified);
         let retained_ids = metadata
             .resources
@@ -388,7 +389,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin incremental Resource publication", source))?;
+            .context("begin incremental Resource publication")?;
         upsert_resource_metadata(&transaction, summary, &persisted)?;
         let discarded = commit_publication(
             transaction,
@@ -475,20 +476,16 @@ impl LibraryStore {
         &self,
         resource_id: &ResourceId,
     ) -> Result<Vec<String>, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT DISTINCT revision.bundle_digest FROM resource_revisions AS revision
-                 WHERE revision.resource_id = ?1 AND revision.content_available = 1
-                   AND NOT EXISTS (SELECT 1 FROM unpublished_revisions AS attempt
-                                   WHERE attempt.revision_id = revision.revision_id)",
-            )
-            .map_err(|source| sqlite_error("prepare recoverable bundle digests", source))?;
-        statement
-            .query_map([resource_id.as_str()], |row| row.get(0))
-            .map_err(|source| sqlite_error("query recoverable bundle digests", source))?
-            .collect::<Result<Vec<String>, _>>()
-            .map_err(|source| sqlite_error("decode recoverable bundle digest", source))
+        super::query_vec(
+            &self.connection,
+            "SELECT DISTINCT revision.bundle_digest FROM resource_revisions AS revision
+             WHERE revision.resource_id = ?1 AND revision.content_available = 1
+               AND NOT EXISTS (SELECT 1 FROM unpublished_revisions AS attempt
+                               WHERE attempt.revision_id = revision.revision_id)",
+            [resource_id.as_str()],
+            "query recoverable bundle digests",
+            |row| row.get(0),
+        )
     }
 
     pub fn revision_holds_file(
@@ -508,7 +505,7 @@ impl LibraryStore {
                 rusqlite::params![resource_id.as_str(), digest],
                 |row| row.get(0),
             )
-            .map_err(|source| sqlite_error("find a revision file digest", source))
+            .context("find a revision file digest")
     }
 
     pub(crate) fn resource_revision(
@@ -619,7 +616,7 @@ impl LibraryStore {
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .map_err(|source| sqlite_error("read revision owner", source))?
+            .context("read revision owner")?
             .map(|resource_id| {
                 ResourceId::try_new(resource_id)
                     .map_err(|error| LibraryError::Validation(Box::new(error)))
@@ -903,7 +900,7 @@ pub(super) fn sweep_orphan_revision_files(
         let has_row: bool = connection
             .prepare_cached("SELECT EXISTS(SELECT 1 FROM resources WHERE id = ?1)")
             .and_then(|mut statement| statement.query_row(params![name], |row| row.get(0)))
-            .map_err(|source| sqlite_error("look up revision folder Resource", source))?;
+            .context("look up revision folder Resource")?;
         if has_row {
             remove_stage_folders(&entry.path());
         } else {
@@ -1358,10 +1355,10 @@ fn commit_publication(
                  ON CONFLICT(key) DO NOTHING",
                 params![key, value],
             )
-            .map_err(|source| sqlite_error("record publication metadata", source))?;
+            .context("record publication metadata")?;
     }
     meta_set(&transaction, AUTHORITY_OPERATION_KEY, operation_id)
-        .map_err(|source| sqlite_error(kind.operation_context(), source))?;
+        .context(kind.operation_context())?;
     transaction
         .commit()
         .map_err(|source| commit_error(kind.commit_context(), source))?;
@@ -1386,7 +1383,7 @@ fn publish_prepared_revisions(
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .map_err(|source| sqlite_error("verify Resource head precondition", source))?;
+            .context("verify Resource head precondition")?;
         if actual_head.as_deref() != change.expected_head.as_ref().map(RevisionId::as_str) {
             return Err(LibraryError::Conflict(format!(
                 "Resource {} head changed during revision publication",
@@ -1407,7 +1404,7 @@ fn publish_prepared_revisions(
                     revision.revision_id().as_str()
                 ],
             )
-            .map_err(|source| sqlite_error("select Resource revision head", source))?;
+            .context("select Resource revision head")?;
     }
     Ok(discarded)
 }
@@ -1433,7 +1430,7 @@ pub(super) fn insert_revision(
             params![revision.resource_id.as_str()],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|source| sqlite_error("allocate Resource revision order", source))?;
+        .context("allocate Resource revision order")?;
     transaction
         .execute(
             "INSERT INTO resource_revisions
@@ -1450,7 +1447,7 @@ pub(super) fn insert_revision(
                 origin_json,
             ],
         )
-        .map_err(|source| sqlite_error("append immutable Resource revision", source))?;
+        .context("append immutable Resource revision")?;
     for (ordinal, parent) in revision.parents.as_slice().iter().enumerate() {
         transaction
             .execute(
@@ -1463,7 +1460,7 @@ pub(super) fn insert_revision(
                     i64::try_from(ordinal).unwrap_or(i64::MAX)
                 ],
             )
-            .map_err(|source| sqlite_error("append Resource revision parent", source))?;
+            .context("append Resource revision parent")?;
     }
     Ok(())
 }

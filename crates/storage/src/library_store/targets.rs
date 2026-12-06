@@ -2,7 +2,8 @@
 //!
 //! A Project Target belongs to its Project, so removing the Project removes the Target.
 
-use super::{LibraryStore, sqlite_error};
+use super::LibraryStore;
+use super::SqliteResultExt as _;
 use crate::{LibraryError, authoring::InstallationPrecondition};
 use domain::{
     harness::HarnessId,
@@ -26,14 +27,13 @@ impl LibraryStore {
 }
 
 pub(super) fn read_targets(connection: &Connection) -> Result<Vec<HarnessTarget>, LibraryError> {
-    connection
-        .prepare_cached(&format!("{TARGET_COLUMNS} ORDER BY id"))
-        .and_then(|mut statement| {
-            statement
-                .query_map([], target_from_row)?
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|source| sqlite_error("read Targets", source))
+    super::query_vec(
+        connection,
+        &format!("{TARGET_COLUMNS} ORDER BY id"),
+        [],
+        "read Targets",
+        target_from_row,
+    )
 }
 
 pub(super) fn read_target(
@@ -43,7 +43,7 @@ pub(super) fn read_target(
     connection
         .prepare_cached(&format!("{TARGET_COLUMNS} WHERE id = ?1"))
         .and_then(|mut statement| statement.query_row(params![id], target_from_row).optional())
-        .map_err(|source| sqlite_error("read Target", source))
+        .context("read Target")
 }
 
 /// Writes `target` by id, updating a stored row in place (never replacing it, which would
@@ -91,7 +91,7 @@ pub(super) fn upsert_target(
                 install_roots,
             ])
         })
-        .map_err(|source| sqlite_error("write Target", source))?;
+        .context("write Target")?;
     Ok(())
 }
 
@@ -114,7 +114,7 @@ pub(super) fn replace_targets(
     transaction
         .prepare_cached("DELETE FROM targets WHERE id NOT IN (SELECT value FROM json_each(?1))")
         .and_then(|mut statement| statement.execute(params![retained]))
-        .map_err(|source| sqlite_error("remove Targets", source))?;
+        .context("remove Targets")?;
     Ok(())
 }
 

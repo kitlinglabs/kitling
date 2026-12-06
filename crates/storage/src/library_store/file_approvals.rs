@@ -10,7 +10,8 @@
 //! [`LibraryStore::delivery_resource_with_files`]: one indexed query, only for a Resource with an
 //! executable or a capability field (`harnesses::file_approvals`).
 
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::SqliteResultExt as _;
+use super::{LibraryError, LibraryStore};
 use domain::{
     resource::Resource,
     trust::{ApprovalKind, ApprovedFiles, FileApproval},
@@ -49,23 +50,22 @@ impl LibraryStore {
         decision: Decision,
         resource_id: &str,
     ) -> Result<Vec<FileApproval>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(&format!(
+        let rows = super::query_vec(
+            &self.connection,
+            &format!(
                 "SELECT path, file_digest, kind FROM {} WHERE resource_id = ?1",
                 decision.table()
-            ))
-            .map_err(|source| sqlite_error("prepare file decisions", source))?
-            .query_map(params![resource_id], |row| {
+            ),
+            params![resource_id],
+            "read file decisions",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                 ))
-            })
-            .map_err(|source| sqlite_error("read file decisions", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode file decision", source))?;
+            },
+        )?;
         rows.into_iter()
             .map(|(path, digest, kind)| {
                 let kind = ApprovalKind::parse(&kind).ok_or_else(|| {
@@ -282,14 +282,14 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin file approval", source))?;
+            .context("begin file approval")?;
         let current = transaction
             .query_row(
                 "SELECT json_extract(payload_json, '$.bundleDigest') FROM resources WHERE id = ?1",
                 params![resource.id.as_str()],
                 |row| row.get::<_, Option<String>>(0),
             )
-            .map_err(|source| sqlite_error("read approved Resource", source))?;
+            .context("read approved Resource")?;
         if current.as_deref() != Some(resource.bundle_digest.as_str()) {
             return Err(LibraryError::Conflict(
                 "the Resource changed since it was reviewed; review it again".into(),
@@ -301,7 +301,7 @@ impl LibraryStore {
                     "DELETE FROM content_proposals WHERE id = ?1 AND kind = 'trust'",
                     params![request_id],
                 )
-                .map_err(|source| sqlite_error("consume trust request", source))?;
+                .context("consume trust request")?;
             if consumed != 1 {
                 return Err(LibraryError::Conflict(
                     "the request is no longer waiting".into(),
@@ -321,9 +321,7 @@ impl LibraryStore {
             decided_at_ms,
         )?;
         prune_superseded(&transaction, resource)?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit file approval", source))
+        transaction.commit().context("commit file approval")
     }
 
     pub fn approve_user_files(
@@ -352,11 +350,9 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction()
-            .map_err(|source| sqlite_error("begin file approval prune", source))?;
+            .context("begin file approval prune")?;
         prune_superseded(&transaction, resource)?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit file approval prune", source))
+        transaction.commit().context("commit file approval prune")
     }
 }
 
@@ -437,14 +433,14 @@ fn insert_file_decisions(
                AND kind = ?4",
             decision.opposite().table()
         ))
-        .map_err(|source| sqlite_error("replace file decision", source))?;
+        .context("replace file decision")?;
     let mut record = connection
         .prepare_cached(&format!(
             "INSERT OR IGNORE INTO {} (resource_id, path, file_digest, kind, {time_column})
              VALUES (?1, ?2, ?3, ?4, ?5)",
             decision.table()
         ))
-        .map_err(|source| sqlite_error("record file decision", source))?;
+        .context("record file decision")?;
     for answer in answers {
         replace
             .execute(params![
@@ -453,7 +449,7 @@ fn insert_file_decisions(
                 answer.digest,
                 answer.kind.as_str()
             ])
-            .map_err(|source| sqlite_error("replace file decision", source))?;
+            .context("replace file decision")?;
         record
             .execute(params![
                 resource_id,
@@ -462,7 +458,7 @@ fn insert_file_decisions(
                 answer.kind.as_str(),
                 at_ms.max(0)
             ])
-            .map_err(|source| sqlite_error("record file decision", source))?;
+            .context("record file decision")?;
     }
     Ok(())
 }
@@ -501,7 +497,7 @@ fn prune_superseded(
                 ),
                 params![resource.id.as_str(), current],
             )
-            .map_err(|source| sqlite_error("prune superseded file decisions", source))?;
+            .context("prune superseded file decisions")?;
     }
     Ok(())
 }

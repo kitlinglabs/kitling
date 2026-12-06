@@ -3,10 +3,10 @@
 //! This module owns the `Prompt`- and `Context`-shaped `SQLite` queries, decoders, digests, and search
 //! maintenance while [`super::LibraryStore`] remains the sole owner of the connection.
 
+use super::SqliteResultExt as _;
 use super::timestamps::{expected_timestamp_ms, row_timestamp, timestamp_ms};
 use super::{
     LibraryError, LibraryStore, MAX_PROMPT_QUERY_BYTES, OptimisticDelete, OptimisticUpdate,
-    sqlite_error,
 };
 use chrono::Utc;
 use domain::digest::sha256_hex;
@@ -37,7 +37,7 @@ impl LibraryStore {
                     rusqlite::params_from_iter(values.iter()),
                     |row| row.get::<_, i64>(0),
                 )
-                .map_err(|source| sqlite_error("count native Prompts", source))?,
+                .context("count native Prompts")?,
         )
         .map_err(|_| LibraryError::Invalid("native Prompt count is too large".into()))?;
         let limit = i64::try_from(request.limit)
@@ -68,7 +68,7 @@ impl LibraryStore {
                  LIMIT ?{limit_index} OFFSET ?{}",
                 limit_index + 1
             ))
-            .map_err(|source| sqlite_error("prepare native Prompt page", source))?;
+            .context("prepare native Prompt page")?;
         let rows = statement
             .query_map(rusqlite::params_from_iter(values.iter()), |row| {
                 Ok((
@@ -81,9 +81,9 @@ impl LibraryStore {
                     row_timestamp(row, 6)?,
                 ))
             })
-            .map_err(|source| sqlite_error("read native Prompt page", source))?
+            .context("read native Prompt page")?
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode native Prompt page", source))?;
+            .context("decode native Prompt page")?;
         let entries = rows
             .into_iter()
             .map(
@@ -118,7 +118,7 @@ impl LibraryStore {
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .map_err(|source| sqlite_error("find native Prompt", source))?
+            .context("find native Prompt")?
             .ok_or_else(|| LibraryError::NotFound(format!("Prompt {key} was not found")))?;
         self.read_prompt(
             &PromptId::try_new(id).map_err(|error| LibraryError::Validation(Box::new(error)))?,
@@ -148,7 +148,7 @@ impl LibraryStore {
                 },
             )
             .optional()
-            .map_err(|source| sqlite_error("read native Prompt", source))?
+            .context("read native Prompt")?
             .ok_or_else(|| LibraryError::NotFound(format!("Prompt {id} was not found")))?;
         Prompt::try_new(
             parts.0,
@@ -187,7 +187,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin native Prompt create", source))?;
+            .context("begin native Prompt create")?;
         transaction
             .execute(
                 "INSERT INTO prompts
@@ -206,10 +206,10 @@ impl LibraryStore {
                     timestamp_ms(&prompt.updated_at, "Prompt updatedAt")?
                 ],
             )
-            .map_err(|source| sqlite_error("create native Prompt", source))?;
+            .context("create native Prompt")?;
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit native Prompt create", source))?;
+            .context("commit native Prompt create")?;
         self.read_prompt(&id)
     }
 
@@ -241,7 +241,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin native Prompt update", source))?;
+            .context("begin native Prompt update")?;
         let changed = transaction
             .execute(
                 "UPDATE prompts
@@ -260,14 +260,14 @@ impl LibraryStore {
                     expected_timestamp_ms(expected_updated_at)
                 ],
             )
-            .map_err(|source| sqlite_error("update native Prompt", source))?;
+            .context("update native Prompt")?;
         if changed != 1 {
             drop(transaction);
             return self.read_prompt(&input.id).map(OptimisticUpdate::Conflict);
         }
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit native Prompt update", source))?;
+            .context("commit native Prompt update")?;
         self.read_prompt(&input.id).map(OptimisticUpdate::Updated)
     }
 
@@ -285,7 +285,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin native Prompt delete", source))?;
+            .context("begin native Prompt delete")?;
         let changed = transaction
             .execute(
                 "DELETE FROM prompts WHERE id = ?1 AND digest = ?2 AND updated_at_ms = ?3",
@@ -295,14 +295,14 @@ impl LibraryStore {
                     expected_timestamp_ms(expected_updated_at)
                 ],
             )
-            .map_err(|source| sqlite_error("delete native Prompt", source))?;
+            .context("delete native Prompt")?;
         if changed != 1 {
             drop(transaction);
             return self.read_prompt(id).map(OptimisticDelete::Conflict);
         }
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit native Prompt delete", source))?;
+            .context("commit native Prompt delete")?;
         Ok(OptimisticDelete::Deleted)
     }
 
@@ -408,7 +408,7 @@ pub(super) fn free_prompt_slug(
                 params![slug],
                 |row| row.get::<_, bool>(0),
             )
-            .map_err(|source| sqlite_error("check native Prompt slug", source))?;
+            .context("check native Prompt slug")?;
         Ok(present || domain::prompt_context::is_reserved_prompt_slug(slug))
     })
 }

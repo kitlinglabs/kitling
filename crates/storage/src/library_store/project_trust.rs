@@ -5,7 +5,8 @@
 //! payload. Removing a Project removes its trust and reviewed files through foreign keys. The
 //! engine decides what they withhold (`engine::project_trust`).
 
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::SqliteResultExt as _;
+use super::{LibraryError, LibraryStore};
 use crate::authoring::{CANONICAL_DIR, RESOURCES_DIR};
 use domain::trust::{script_by_name, starts_with_shebang};
 use domain::{
@@ -42,7 +43,7 @@ impl LibraryStore {
                 .prepare_cached(&format!("{REVIEWED_FILE_COLUMNS} WHERE resource_id = ?1")),
             None => self.connection.prepare_cached(REVIEWED_FILE_COLUMNS),
         }
-        .map_err(|source| sqlite_error("prepare reviewed Project files", source))?;
+        .context("prepare reviewed Project files")?;
         let row = |row: &rusqlite::Row<'_>| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -58,10 +59,9 @@ impl LibraryStore {
             Some(resource_id) => statement.query_map(params![resource_id], row),
             None => statement.query_map([], row),
         }
-        .map_err(|source| sqlite_error("read reviewed Project files", source))?;
+        .context("read reviewed Project files")?;
         for file in files {
-            let (project_id, file) =
-                file.map_err(|source| sqlite_error("decode reviewed Project file", source))?;
+            let (project_id, file) = file.context("decode reviewed Project file")?;
             if let Some(reviewed) = records.get_mut(&project_id) {
                 reviewed.insert(file);
             }
@@ -73,44 +73,41 @@ impl LibraryStore {
     }
 
     pub fn trusted_project_ids(&self) -> Result<BTreeSet<String>, LibraryError> {
-        self.connection
-            .prepare_cached("SELECT project_id FROM project_trust")
-            .map_err(|source| sqlite_error("prepare Project trust", source))?
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(|source| sqlite_error("read Project trust", source))?
-            .collect::<Result<BTreeSet<_>, _>>()
-            .map_err(|source| sqlite_error("decode Project trust", source))
+        Ok(super::query_vec(
+            &self.connection,
+            "SELECT project_id FROM project_trust",
+            [],
+            "read Project trust",
+            |row| row.get::<_, String>(0),
+        )?
+        .into_iter()
+        .collect())
     }
 
     pub fn project_source_resource_ids(
         &self,
         project_id: &str,
     ) -> Result<Vec<String>, LibraryError> {
-        self.connection
-            .prepare_cached(&format!(
-                "{PROJECT_SOURCE_RESOURCES_SQL} AND project_id = ?1 ORDER BY resource_id"
-            ))
-            .map_err(|source| sqlite_error("prepare Project Resources", source))?
-            .query_map(params![project_id], |row| row.get::<_, String>(0))
-            .map_err(|source| sqlite_error("read Project Resources", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode Project Resources", source))
+        super::query_vec(
+            &self.connection,
+            &format!("{PROJECT_SOURCE_RESOURCES_SQL} AND project_id = ?1 ORDER BY resource_id"),
+            params![project_id],
+            "read Project Resources",
+            |row| row.get::<_, String>(0),
+        )
     }
 
     pub(super) fn project_source_resources(&self) -> Result<Vec<Resource>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(&format!(
+        let rows = super::query_vec(
+            &self.connection,
+            &format!(
                 "SELECT id, payload_json FROM resources WHERE id IN ({PROJECT_SOURCE_RESOURCES_SQL})
                  ORDER BY id"
-            ))
-            .map_err(|source| sqlite_error("prepare Project Resource metadata", source))?
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })
-            .map_err(|source| sqlite_error("read Project Resource metadata", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode Project Resource metadata", source))?;
+            ),
+            [],
+            "read Project Resource metadata",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )?;
         let mut resources = Vec::with_capacity(rows.len());
         for (id, payload) in rows {
             if let Some(resource) = Self::decode_resource_payload(&id, payload.as_deref())? {
@@ -278,14 +275,14 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin Project trust", source))?;
+            .context("begin Project trust")?;
         let known = transaction
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
                 params![project_id],
                 |row| row.get::<_, bool>(0),
             )
-            .map_err(|source| sqlite_error("find trusted Project", source))?;
+            .context("find trusted Project")?;
         if !known {
             return Err(LibraryError::NotFound(format!(
                 "project {project_id} was not found"
@@ -309,14 +306,14 @@ impl LibraryStore {
                 "DELETE FROM project_trust_files WHERE project_id = ?1",
                 params![project_id],
             )
-            .map_err(|source| sqlite_error("clear reviewed Project scripts", source))?;
+            .context("clear reviewed Project scripts")?;
         transaction
             .execute(
                 "INSERT INTO project_trust (project_id, trusted_at_ms) VALUES (?1, ?2)
                  ON CONFLICT(project_id) DO UPDATE SET trusted_at_ms = excluded.trusted_at_ms",
                 params![project_id, trusted_at_ms.max(0)],
             )
-            .map_err(|source| sqlite_error("record Project trust", source))?;
+            .context("record Project trust")?;
         // Every file of the reviewed Resources is recorded, so later checks examine only the
         // files that changed since.
         let reviewed_files = reviews.iter().flat_map(|review| {
@@ -340,11 +337,9 @@ impl LibraryStore {
                         file.executable
                     ],
                 )
-                .map_err(|source| sqlite_error("record reviewed Project file", source))?;
+                .context("record reviewed Project file")?;
         }
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit Project trust", source))
+        transaction.commit().context("commit Project trust")
     }
 }
 
@@ -352,21 +347,21 @@ fn project_resource_digests(
     transaction: &rusqlite::Transaction<'_>,
     project_id: &str,
 ) -> Result<Vec<ReviewedResource>, LibraryError> {
-    let mut current = transaction
-        .prepare_cached(&format!(
+    let mut current = super::query_vec(
+        transaction,
+        &format!(
             "SELECT id, json_extract(payload_json, '$.bundleDigest') FROM resources
              WHERE id IN ({PROJECT_SOURCE_RESOURCES_SQL} AND project_id = ?1)"
-        ))
-        .map_err(|source| sqlite_error("prepare reviewed Project Resources", source))?
-        .query_map(params![project_id], |row| {
+        ),
+        params![project_id],
+        "read reviewed Project Resources",
+        |row| {
             Ok(ReviewedResource {
                 resource_id: row.get(0)?,
                 bundle_digest: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
             })
-        })
-        .map_err(|source| sqlite_error("read reviewed Project Resources", source))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| sqlite_error("decode reviewed Project Resources", source))?;
+        },
+    )?;
     current.sort();
     Ok(current)
 }

@@ -7,6 +7,7 @@
 //! ordinary publication path; its siblings from the same actor go, and attempts no one
 //! publishes are pruned by retention.
 
+use super::SqliteResultExt as _;
 use super::authority_metadata::revision_summary_from_resource;
 use super::revisions::{
     flush_revision_publication, insert_revision, pin_revision_bytes,
@@ -15,7 +16,6 @@ use super::revisions::{
 };
 use super::{
     LibraryError, LibraryStore, PreparedRevisionChange, PreparedRevisionPublication, REVISIONS_DIR,
-    sqlite_error,
 };
 use crate::revision_content_from_summary;
 use domain::{
@@ -89,7 +89,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin attempt", source))?;
+            .context("begin attempt")?;
         let actual_head = transaction
             .query_row(
                 "SELECT revision_id FROM resource_heads WHERE resource_id = ?1",
@@ -97,7 +97,7 @@ impl LibraryStore {
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .map_err(|source| sqlite_error("verify attempt head", source))?;
+            .context("verify attempt head")?;
         if actual_head.as_deref() != Some(head.as_str()) {
             return Err(LibraryError::Conflict(format!(
                 "Resource {resource_id} head changed while the attempt was saved"
@@ -115,10 +115,8 @@ impl LibraryStore {
                     created_at_ms
                 ],
             )
-            .map_err(|source| sqlite_error("record unpublished revision", source))?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit attempt", source))?;
+            .context("record unpublished revision")?;
+        transaction.commit().context("commit attempt")?;
         Ok(revision.with_unpublished(true))
     }
 
@@ -133,7 +131,7 @@ impl LibraryStore {
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
             .optional()
-            .map_err(|source| sqlite_error("read unpublished revision", source))?
+            .context("read unpublished revision")?
             .map(|(resource_id, actor)| {
                 Ok(UnpublishedRevision {
                     resource_id: ResourceId::try_new(resource_id)
@@ -182,7 +180,7 @@ impl LibraryStore {
             .query_row("SELECT COUNT(*) FROM unpublished_revisions", [], |row| {
                 row.get(0)
             })
-            .map_err(|source| sqlite_error("count unpublished revisions", source))
+            .context("count unpublished revisions")
     }
 }
 
@@ -197,7 +195,7 @@ pub(super) fn publish_attempt_row(
             |row| row.get::<_, String>(0),
         )
         .optional()
-        .map_err(|source| sqlite_error("publish attempt", source))?
+        .context("publish attempt")?
         .ok_or_else(|| {
             LibraryError::Conflict(format!(
                 "revision {} is not an unpublished attempt",
@@ -254,19 +252,12 @@ fn delete_attempts(
     values: impl rusqlite::Params,
     context: &'static str,
 ) -> Result<Vec<DiscardedAttempt>, LibraryError> {
-    let mut statement = transaction
-        .prepare(sql)
-        .map_err(|source| sqlite_error(context, source))?;
-    statement
-        .query_map(values, |row| {
-            Ok(DiscardedAttempt {
-                resource_id: row.get(0)?,
-                revision_id: row.get(1)?,
-            })
+    super::query_vec(transaction, sql, values, context, |row| {
+        Ok(DiscardedAttempt {
+            resource_id: row.get(0)?,
+            revision_id: row.get(1)?,
         })
-        .map_err(|source| sqlite_error(context, source))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| sqlite_error(context, source))
+    })
 }
 
 pub(crate) fn remove_attempt_files(data_root: &Path, discarded: &[DiscardedAttempt]) {

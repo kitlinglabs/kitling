@@ -9,8 +9,8 @@
 
 use super::{
     LibraryError, LibraryStore, UpstreamMemberRow, decode_path, encode_path, insert_members,
-    sqlite_error,
 };
+use crate::library_store::SqliteResultExt as _;
 use domain::upstream::{UpstreamPath, UpstreamPin};
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 use std::collections::BTreeSet;
@@ -54,7 +54,7 @@ pub(super) fn join(
             |_| Ok(()),
         )
         .optional()
-        .map_err(|source| sqlite_error("read upstream pin", source))?
+        .context("read upstream pin")?
         .is_some();
     if !unchanged {
         return Err(LibraryError::Conflict(
@@ -67,7 +67,7 @@ pub(super) fn join(
         source_id,
         members.iter().map(|member| &member.upstream_path),
     )
-    .map_err(|source| sqlite_error("record known members", source))
+    .context("record known members")
 }
 
 pub(super) fn write_found(
@@ -97,23 +97,21 @@ pub(super) fn offered(
     connection: &Connection,
     source_id: &str,
 ) -> Result<Vec<Option<UpstreamPath>>, LibraryError> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT n.upstream_path FROM upstream_check_new_members n
-             WHERE n.source_id = ?1
-               AND NOT EXISTS (SELECT 1 FROM upstream_known_members k
-                               WHERE k.source_id = n.source_id
-                                 AND k.upstream_path = n.upstream_path)
-               AND NOT EXISTS (SELECT 1 FROM upstream_members m
-                               WHERE m.source_id = n.source_id
-                                 AND m.upstream_path = n.upstream_path)
-             ORDER BY n.upstream_path",
-        )
-        .map_err(|source| sqlite_error("read new members", source))?;
-    let paths = statement
-        .query_map(params![source_id], |row| row.get::<_, String>(0))
-        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-        .map_err(|source| sqlite_error("read new members", source))?;
+    let paths = crate::library_store::query_vec(
+        connection,
+        "SELECT n.upstream_path FROM upstream_check_new_members n
+         WHERE n.source_id = ?1
+           AND NOT EXISTS (SELECT 1 FROM upstream_known_members k
+                           WHERE k.source_id = n.source_id
+                             AND k.upstream_path = n.upstream_path)
+           AND NOT EXISTS (SELECT 1 FROM upstream_members m
+                           WHERE m.source_id = n.source_id
+                             AND m.upstream_path = n.upstream_path)
+         ORDER BY n.upstream_path",
+        params![source_id],
+        "read new members",
+        |row| row.get::<_, String>(0),
+    )?;
     paths.iter().map(|path| decode_path(path)).collect()
 }
 
@@ -127,7 +125,7 @@ impl LibraryStore {
     ) -> Result<(), LibraryError> {
         let transaction =
             Transaction::new_unchecked(&self.connection, rusqlite::TransactionBehavior::Immediate)
-                .map_err(|source| sqlite_error("record known members", source))?;
+                .context("record known members")?;
         let exists = transaction
             .query_row(
                 "SELECT 1 FROM upstream_sources WHERE source_id = ?1",
@@ -135,28 +133,27 @@ impl LibraryStore {
                 |_| Ok(()),
             )
             .optional()
-            .map_err(|source| sqlite_error("read upstream source", source))?
+            .context("read upstream source")?
             .is_some();
         if !exists {
             return Ok(());
         }
         mark_known(&transaction, source_id, paths)
             .and_then(|()| transaction.commit())
-            .map_err(|source| sqlite_error("record known members", source))
+            .context("record known members")
     }
 
     pub fn known_members(
         &self,
         source_id: &str,
     ) -> Result<BTreeSet<Option<UpstreamPath>>, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached("SELECT upstream_path FROM upstream_known_members WHERE source_id = ?1")
-            .map_err(|source| sqlite_error("read known members", source))?;
-        let paths = statement
-            .query_map(params![source_id], |row| row.get::<_, String>(0))
-            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-            .map_err(|source| sqlite_error("read known members", source))?;
+        let paths = crate::library_store::query_vec(
+            &self.connection,
+            "SELECT upstream_path FROM upstream_known_members WHERE source_id = ?1",
+            params![source_id],
+            "read known members",
+            |row| row.get::<_, String>(0),
+        )?;
         paths.iter().map(|path| decode_path(path)).collect()
     }
 }

@@ -5,7 +5,7 @@
 //! payload, so a reused key with a different payload is detectable.
 
 use super::drafts::{decode_resource_draft_row, resource_draft_row};
-use super::{LibraryStore, sqlite_error};
+use super::{LibraryStore, SqliteResultExt as _, query_vec};
 use crate::LibraryError;
 use domain::{
     draft::ResourceDraft, identifiers::ResourceId, lineage::AuthoredDigest, resource::ResourceKind,
@@ -52,41 +52,39 @@ impl LibraryStore {
                  ORDER BY resource.id
                  LIMIT ?3"
             );
-            let mut statement = self
-                .connection
-                .prepare_cached(&sql)
-                .map_err(|source| sqlite_error("prepare resource resolution", source))?;
-            let rows = statement
-                .query_map(params![kind.wire_value(), value, limit], |row| {
+            let rows = query_vec(
+                &self.connection,
+                &sql,
+                params![kind.wire_value(), value, limit],
+                "query resource resolution",
+                |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
                         row.get::<_, Option<String>>(3)?,
                     ))
+                },
+            )?
+            .into_iter()
+            .map(|(resource_id, name, head_revision_id, payload)| {
+                let resource = Self::decode_resource_payload(&resource_id, payload.as_deref())?
+                    .ok_or_else(|| {
+                        LibraryError::Invalid(format!(
+                            "indexed resource {resource_id} has no payload"
+                        ))
+                    })?;
+                Ok(ResolvedResourceRow {
+                    authored_digest: AuthoredDigest::of(&resource),
+                    resource_id,
+                    name,
+                    slug: resource.slug.to_string(),
+                    bundle_digest: resource.bundle_digest.to_string(),
+                    updated_at: resource.updated_at.clone(),
+                    head_revision_id,
                 })
-                .map_err(|source| sqlite_error("query resource resolution", source))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|source| sqlite_error("decode resource resolution", source))?
-                .into_iter()
-                .map(|(resource_id, name, head_revision_id, payload)| {
-                    let resource = Self::decode_resource_payload(&resource_id, payload.as_deref())?
-                        .ok_or_else(|| {
-                            LibraryError::Invalid(format!(
-                                "indexed resource {resource_id} has no payload"
-                            ))
-                        })?;
-                    Ok(ResolvedResourceRow {
-                        authored_digest: AuthoredDigest::of(&resource),
-                        resource_id,
-                        name,
-                        slug: resource.slug.to_string(),
-                        bundle_digest: resource.bundle_digest.to_string(),
-                        updated_at: resource.updated_at.clone(),
-                        head_revision_id,
-                    })
-                })
-                .collect::<Result<Vec<_>, LibraryError>>()?;
+            })
+            .collect::<Result<Vec<_>, LibraryError>>()?;
             if !rows.is_empty() {
                 return Ok(rows);
             }
@@ -100,26 +98,19 @@ impl LibraryStore {
         limit: usize,
     ) -> Result<Vec<ResourceDraft>, LibraryError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT draft_id, resource_id, base_revision_id, base_bundle_digest, kind,
-                        name, description, tags_json, content, generation, updated_at,
-                        invocation_policy_json
-                 FROM resource_drafts
-                 WHERE ?1 IS NULL OR resource_id = ?1
-                 ORDER BY updated_at DESC, generation DESC, draft_id DESC
-                 LIMIT ?2",
-            )
-            .map_err(|source| sqlite_error("prepare Resource draft listing", source))?;
-        let rows = statement
-            .query_map(
-                params![resource_id.map(ResourceId::as_str), limit],
-                resource_draft_row,
-            )
-            .map_err(|source| sqlite_error("query Resource draft listing", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode Resource draft listing", source))?;
+        let rows = query_vec(
+            &self.connection,
+            "SELECT draft_id, resource_id, base_revision_id, base_bundle_digest, kind,
+                    name, description, tags_json, content, generation, updated_at,
+                    invocation_policy_json
+             FROM resource_drafts
+             WHERE ?1 IS NULL OR resource_id = ?1
+             ORDER BY updated_at DESC, generation DESC, draft_id DESC
+             LIMIT ?2",
+            params![resource_id.map(ResourceId::as_str), limit],
+            "query Resource draft listing",
+            resource_draft_row,
+        )?;
         rows.into_iter().map(decode_resource_draft_row).collect()
     }
 
@@ -131,7 +122,7 @@ impl LibraryStore {
             &self.connection,
             &format!("{CREATE_IDEMPOTENCY_PREFIX}{key}"),
         )
-        .map_err(|source| sqlite_error("read create idempotency key", source))?;
+        .context("read create idempotency key")?;
         value
             .map(|value| {
                 let decoded: serde_json::Value = serde_json::from_str(&value).map_err(|_| {

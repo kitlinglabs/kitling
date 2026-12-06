@@ -8,6 +8,7 @@
 //! harness, case) is kept, and the oldest go first past [`MAX_EVAL_TRANSCRIPT_BYTES`]. The
 //! columns a result is reused under are described in engine `eval_records` (Reuse key).
 
+use super::SqliteResultExt as _;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use engine::eval_run::EvalCell;
 use engine::eval_trial::TryStep;
 use rusqlite::{OptionalExtension as _, params};
 
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::{LibraryError, LibraryStore};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Listing {
@@ -114,7 +115,7 @@ impl LibraryStore {
                 ],
             )
             .map(|_| ())
-            .map_err(|source| sqlite_error("begin eval run", source))
+            .context("begin eval run")
     }
 
     /// Records one finished trial of a running run, with its arm and transcript, in one short
@@ -184,7 +185,7 @@ impl LibraryStore {
                     })
                     .optional()
             })
-            .map_err(|source| sqlite_error("read eval run", source))?;
+            .context("read eval run")?;
         let (started_at_ms, status, recorded) =
             row.ok_or_else(|| LibraryError::NotFound(format!("eval run {run_id} was not found")))?;
         let status =
@@ -201,10 +202,7 @@ impl LibraryStore {
         write: &EvalTrialWrite,
         file: Option<&(String, u64)>,
     ) -> Result<(), LibraryError> {
-        let transaction = self
-            .connection
-            .transaction()
-            .map_err(|source| sqlite_error("begin eval trial", source))?;
+        let transaction = self.connection.transaction().context("begin eval trial")?;
         let arm = &write.arm;
         transaction
             .prepare_cached(
@@ -226,7 +224,7 @@ impl LibraryStore {
                     arm.asked_effort.as_ref().map(EvalEffort::as_str)
                 ])
             })
-            .map_err(|source| sqlite_error("insert eval arm", source))?;
+            .context("insert eval arm")?;
         let trial = &write.trial;
         let outcome_json = serde_json::to_string(&trial.outcome)
             .map_err(|error| LibraryError::Invalid(error.to_string()))?;
@@ -265,7 +263,7 @@ impl LibraryStore {
                     trial.effort.as_ref().map(EvalEffort::as_str),
                 ])
             })
-            .map_err(|source| sqlite_error("insert eval trial", source))?;
+            .context("insert eval trial")?;
         transaction
             .prepare_cached(
                 "UPDATE eval_runs SET finished_at_ms = MAX(finished_at_ms, ?2) WHERE run_id = ?1",
@@ -273,7 +271,7 @@ impl LibraryStore {
             .and_then(|mut statement| {
                 statement.execute(params![write.run_id.as_str(), write.ended_at_ms])
             })
-            .map_err(|source| sqlite_error("record eval trial time", source))?;
+            .context("record eval trial time")?;
         // Only the newest transcript per (Resource, arm, harness, case) is kept.
         transaction
             .prepare_cached(
@@ -292,11 +290,9 @@ impl LibraryStore {
                     trial.case_id.as_str()
                 ])
             })
-            .map_err(|source| sqlite_error("release superseded eval transcripts", source))?;
+            .context("release superseded eval transcripts")?;
         prune_over_cap(&transaction, MAX_EVAL_TRANSCRIPT_BYTES)?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit eval trial", source))
+        transaction.commit().context("commit eval trial")
     }
 
     pub fn finish_eval_run(&mut self, end: &EvalRunEnd) -> Result<(), LibraryError> {
@@ -329,7 +325,7 @@ impl LibraryStore {
                 ],
             )
         };
-        written.map_err(|source| sqlite_error("finish eval run", source))?;
+        written.context("finish eval run")?;
         self.sweep_transcripts(&self.transcripts_root());
         Ok(())
     }
@@ -342,7 +338,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction()
-            .map_err(|source| sqlite_error("begin interrupting eval runs", source))?;
+            .context("begin interrupting eval runs")?;
         transaction
             .execute(
                 "DELETE FROM eval_runs
@@ -351,17 +347,17 @@ impl LibraryStore {
                                    WHERE eval_trials.run_id = eval_runs.run_id)",
                 [&runs],
             )
-            .map_err(|source| sqlite_error("remove empty eval runs", source))?;
+            .context("remove empty eval runs")?;
         let interrupted = transaction
             .execute(
                 "UPDATE eval_runs SET status = 'interrupted'
                  WHERE status = 'running' AND run_id IN (SELECT value FROM json_each(?1))",
                 [&runs],
             )
-            .map_err(|source| sqlite_error("interrupt eval runs", source))?;
+            .context("interrupt eval runs")?;
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit interrupted eval runs", source))?;
+            .context("commit interrupted eval runs")?;
         Ok(interrupted)
     }
 
@@ -381,17 +377,14 @@ impl LibraryStore {
             return;
         }
         let unreferenced = json_list(names.iter().map(String::as_str)).and_then(|names| {
-            self.connection
-                .prepare_cached(
-                    "SELECT value FROM json_each(?1)
-                     WHERE NOT EXISTS (SELECT 1 FROM eval_trials WHERE transcript_file = value)",
-                )
-                .and_then(|mut statement| {
-                    statement
-                        .query_map([&names], |row| row.get::<_, String>(0))?
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .map_err(|source| sqlite_error("read unreferenced eval transcripts", source))
+            super::query_vec(
+                &self.connection,
+                "SELECT value FROM json_each(?1)
+                 WHERE NOT EXISTS (SELECT 1 FROM eval_trials WHERE transcript_file = value)",
+                [&names],
+                "read unreferenced eval transcripts",
+                |row| row.get::<_, String>(0),
+            )
         });
         match unreferenced {
             Ok(unreferenced) => {
@@ -408,39 +401,32 @@ impl LibraryStore {
         resource_id: Option<&ResourceId>,
         limit: usize,
     ) -> Result<Vec<EvalRunRecord>, LibraryError> {
-        let runs = self
-            .connection
-            .prepare_cached(
-                "SELECT run_id, resource_id, started_at_ms, finished_at_ms, trigger, status,
-                        started_by, reused_json
-                 FROM eval_runs WHERE ?1 IS NULL OR resource_id = ?1
-                 ORDER BY started_at_ms DESC, run_id DESC LIMIT ?2",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map(
-                        params![
-                            resource_id.map(ResourceId::as_str),
-                            i64::try_from(limit).unwrap_or(i64::MAX)
-                        ],
-                        |row| {
-                            Ok((
-                                (
-                                    row.get::<_, String>(0)?,
-                                    row.get::<_, String>(1)?,
-                                    row.get::<_, i64>(2)?,
-                                    row.get::<_, i64>(3)?,
-                                    row.get::<_, String>(4)?,
-                                    row.get::<_, String>(5)?,
-                                    row.get::<_, Option<String>>(6)?,
-                                ),
-                                row.get::<_, String>(7)?,
-                            ))
-                        },
-                    )?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read eval runs", source))?;
+        let runs = super::query_vec(
+            &self.connection,
+            "SELECT run_id, resource_id, started_at_ms, finished_at_ms, trigger, status,
+                    started_by, reused_json
+             FROM eval_runs WHERE ?1 IS NULL OR resource_id = ?1
+             ORDER BY started_at_ms DESC, run_id DESC LIMIT ?2",
+            params![
+                resource_id.map(ResourceId::as_str),
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
+            "read eval runs",
+            |row| {
+                Ok((
+                    (
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, Option<String>>(6)?,
+                    ),
+                    row.get::<_, String>(7)?,
+                ))
+            },
+        )?;
         let ids = json_list(runs.iter().map(|run| run.0.0.as_str()))?;
         let mut trials = trials_by_arm(
             &self.connection,
@@ -454,20 +440,18 @@ impl LibraryStore {
             [&ids],
         )?;
         let mut arms: HashMap<String, Vec<EvalArmRecord>> = HashMap::new();
-        let rows = self
-            .connection
-            .prepare_cached(concat!(
+        let rows = super::query_vec(
+            &self.connection,
+            concat!(
                 "SELECT ",
                 arm_columns!(),
                 " FROM eval_arm_runs AS arm WHERE arm.run_id IN (SELECT value FROM json_each(?1))
                  ORDER BY arm.run_id, arm.harness, arm.arm"
-            ))
-            .and_then(|mut statement| {
-                statement
-                    .query_map([&ids], arm_row)?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read eval arms", source))?;
+            ),
+            [&ids],
+            "read eval arms",
+            arm_row,
+        )?;
         for row in rows {
             let run_id = row.run_id.clone();
             if let Some(arm) = arm_record(row, &mut trials)? {
@@ -537,9 +521,9 @@ impl LibraryStore {
             ),
             [resource],
         )?;
-        let rows = self
-            .connection
-            .prepare_cached(concat!(
+        let rows = super::query_vec(
+            &self.connection,
+            concat!(
                 latest_cells!(),
                 " SELECT ",
                 arm_columns!(),
@@ -551,23 +535,21 @@ impl LibraryStore {
                   JOIN eval_runs AS run ON run.run_id = arm.run_id
                   ORDER BY run.resource_id, arm.harness, arm.arm, run.finished_at_ms,
                            arm.run_id"
-            ))
-            .and_then(|mut statement| {
-                statement
-                    .query_map([resource], |row| {
-                        Ok((
-                            arm_row(row)?,
-                            row.get::<_, String>(ARM_COLUMNS)?,
-                            (
-                                row.get::<_, i64>(ARM_COLUMNS + 1)?,
-                                row.get::<_, i64>(ARM_COLUMNS + 2)?,
-                            ),
-                            row.get::<_, Option<String>>(ARM_COLUMNS + 3)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read latest eval arms", source))?;
+            ),
+            [resource],
+            "read latest eval arms",
+            |row| {
+                Ok((
+                    arm_row(row)?,
+                    row.get::<_, String>(ARM_COLUMNS)?,
+                    (
+                        row.get::<_, i64>(ARM_COLUMNS + 1)?,
+                        row.get::<_, i64>(ARM_COLUMNS + 2)?,
+                    ),
+                    row.get::<_, Option<String>>(ARM_COLUMNS + 3)?,
+                ))
+            },
+        )?;
         let mut arms = Vec::with_capacity(rows.len());
         for (row, resource, (started_at_ms, finished_at_ms), started_by) in rows {
             let run_id = EvalRunId::try_new(row.run_id.clone()).map_err(validation)?;
@@ -586,49 +568,43 @@ impl LibraryStore {
     }
 
     fn running_eval_runs(&self) -> Result<Vec<EvalRunId>, LibraryError> {
-        let ids = self
-            .connection
-            .prepare_cached("SELECT run_id FROM eval_runs WHERE status = 'running' ORDER BY run_id")
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| row.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read running eval runs", source))?;
+        let ids = super::query_vec(
+            &self.connection,
+            "SELECT run_id FROM eval_runs WHERE status = 'running' ORDER BY run_id",
+            [],
+            "read running eval runs",
+            |row| row.get::<_, String>(0),
+        )?;
         ids.into_iter()
             .map(|id| EvalRunId::try_new(id).map_err(validation))
             .collect()
     }
 
     fn latest_eval_runs(&self) -> Result<Vec<LatestEvalRun>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT run_id, resource_id, status, planned_json,
-                        (SELECT COUNT(*) FROM eval_trials WHERE eval_trials.run_id = run.run_id)
-                 FROM (SELECT run_id, resource_id, status, planned_json,
-                              ROW_NUMBER() OVER (
-                                  PARTITION BY resource_id
-                                  ORDER BY finished_at_ms DESC, started_at_ms DESC,
-                                           run_id DESC) AS newest
-                       FROM eval_runs) AS run
-                 WHERE newest = 1
-                 ORDER BY resource_id",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                            row.get::<_, String>(3)?,
-                            row.get::<_, i64>(4)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read latest eval runs", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT run_id, resource_id, status, planned_json,
+                    (SELECT COUNT(*) FROM eval_trials WHERE eval_trials.run_id = run.run_id)
+             FROM (SELECT run_id, resource_id, status, planned_json,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY resource_id
+                              ORDER BY finished_at_ms DESC, started_at_ms DESC,
+                                       run_id DESC) AS newest
+                   FROM eval_runs) AS run
+             WHERE newest = 1
+             ORDER BY resource_id",
+            [],
+            "read latest eval runs",
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            },
+        )?;
         rows.into_iter()
             .map(|(run_id, resource, status, planned, recorded)| {
                 Ok(LatestEvalRun {
@@ -648,42 +624,38 @@ impl LibraryStore {
     /// reported any. The model is the one the run asked for (what a person chooses and an
     /// estimate is asked about), else the one it ran on.
     pub fn eval_trial_stats(&self) -> Result<TrialStats, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT run.resource_id, trial.harness, COALESCE(arm.asked_model, arm.model),
-                        trial.kind, COUNT(*),
-                        SUM(trial.duration_ms),
-                        COUNT(CASE WHEN trial.input_tokens IS NOT NULL
-                                     OR trial.output_tokens IS NOT NULL THEN 1 END),
-                        SUM(COALESCE(trial.input_tokens, 0) + COALESCE(trial.output_tokens, 0))
-                 FROM eval_trials AS trial
-                 JOIN eval_arm_runs AS arm ON arm.run_id = trial.run_id AND arm.arm = trial.arm
-                     AND arm.harness = trial.harness
-                 JOIN eval_runs AS run ON run.run_id = trial.run_id
-                 WHERE trial.outcome != 'infrastructure'
-                 GROUP BY 1, 2, 3, 4
-                 ORDER BY 1, 2, 3, 4",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                            row.get::<_, String>(3)?,
-                            [
-                                row.get::<_, i64>(4)?,
-                                row.get::<_, i64>(5)?,
-                                row.get::<_, i64>(6)?,
-                                row.get::<_, i64>(7)?,
-                            ],
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read eval trial stats", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT run.resource_id, trial.harness, COALESCE(arm.asked_model, arm.model),
+                    trial.kind, COUNT(*),
+                    SUM(trial.duration_ms),
+                    COUNT(CASE WHEN trial.input_tokens IS NOT NULL
+                                 OR trial.output_tokens IS NOT NULL THEN 1 END),
+                    SUM(COALESCE(trial.input_tokens, 0) + COALESCE(trial.output_tokens, 0))
+             FROM eval_trials AS trial
+             JOIN eval_arm_runs AS arm ON arm.run_id = trial.run_id AND arm.arm = trial.arm
+                 AND arm.harness = trial.harness
+             JOIN eval_runs AS run ON run.run_id = trial.run_id
+             WHERE trial.outcome != 'infrastructure'
+             GROUP BY 1, 2, 3, 4
+             ORDER BY 1, 2, 3, 4",
+            [],
+            "read eval trial stats",
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    [
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, i64>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, i64>(7)?,
+                    ],
+                ))
+            },
+        )?;
         let count = |value: i64| u32::try_from(value).unwrap_or(u32::MAX);
         let sum = |value: i64| u64::try_from(value).unwrap_or(0);
         let mut stats = TrialStats::default();
@@ -719,27 +691,23 @@ impl LibraryStore {
     ) -> Result<BTreeMap<ResourceId, RecentLoads>, LibraryError> {
         let week = super::ActivityWindow::Days7.cutoff_ms(now_ms);
         let month = super::ActivityWindow::Days30.cutoff_ms(now_ms);
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT resource_id,
-                        SUM(CASE WHEN observed_at_ms >= ?1 THEN 1 ELSE 0 END), COUNT(*)
-                 FROM resource_activity_events
-                 WHERE observed_at_ms >= ?2 AND observed_at_ms <= ?3
-                 GROUP BY resource_id",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map(params![week, month, now_ms], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read recent loads", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT resource_id,
+                    SUM(CASE WHEN observed_at_ms >= ?1 THEN 1 ELSE 0 END), COUNT(*)
+             FROM resource_activity_events
+             WHERE observed_at_ms >= ?2 AND observed_at_ms <= ?3
+             GROUP BY resource_id",
+            params![week, month, now_ms],
+            "read recent loads",
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
         let count = |value: i64| u32::try_from(value).unwrap_or(u32::MAX);
         rows.into_iter()
             .map(|(resource, week, month)| {
@@ -763,44 +731,40 @@ impl LibraryStore {
     }
 
     fn list_eval_skills(&self, listing: Listing) -> Result<Vec<EvalSkill>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT resource.id, resource.name,
-                        EXISTS (SELECT 1 FROM json_each(head_revision.payload_json, '$.files') AS file
-                                WHERE json_extract(file.value, '$.relativePath') LIKE 'evals/%'),
-                        EXISTS (SELECT 1 FROM eval_runs WHERE eval_runs.resource_id = resource.id),
-                        checks.on_save, checks.before_update, checks.kept_revision_id,
-                        updates.paused, member.resource_id IS NOT NULL
-                 FROM resources AS resource
-                 JOIN resource_heads AS head ON head.resource_id = resource.id
-                 JOIN resource_revisions AS head_revision ON head_revision.revision_id = head.revision_id
-                 LEFT JOIN eval_checks AS checks ON checks.resource_id = resource.id
-                 LEFT JOIN upstream_members AS member ON member.resource_id = resource.id
-                 LEFT JOIN upstream_member_updates AS updates
-                   ON updates.resource_id = member.resource_id
-                  AND updates.held_digest = member.baseline_digest
-                 WHERE resource.kind = 'skill'
-                 ORDER BY resource.name COLLATE NOCASE, resource.id",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| {
-                        Ok(SkillRow {
-                            id: row.get(0)?,
-                            name: row.get(1)?,
-                            has_suite: row.get(2)?,
-                            ran: row.get(3)?,
-                            on_save: row.get(4)?,
-                            before_update: row.get(5)?,
-                            kept_revision: row.get(6)?,
-                            paused: row.get(7)?,
-                            from_source: row.get(8)?,
-                        })
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read eval skills", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT resource.id, resource.name,
+                    EXISTS (SELECT 1 FROM json_each(head_revision.payload_json, '$.files') AS file
+                            WHERE json_extract(file.value, '$.relativePath') LIKE 'evals/%'),
+                    EXISTS (SELECT 1 FROM eval_runs WHERE eval_runs.resource_id = resource.id),
+                    checks.on_save, checks.before_update, checks.kept_revision_id,
+                    updates.paused, member.resource_id IS NOT NULL
+             FROM resources AS resource
+             JOIN resource_heads AS head ON head.resource_id = resource.id
+             JOIN resource_revisions AS head_revision ON head_revision.revision_id = head.revision_id
+             LEFT JOIN eval_checks AS checks ON checks.resource_id = resource.id
+             LEFT JOIN upstream_members AS member ON member.resource_id = resource.id
+             LEFT JOIN upstream_member_updates AS updates
+               ON updates.resource_id = member.resource_id
+              AND updates.held_digest = member.baseline_digest
+             WHERE resource.kind = 'skill'
+             ORDER BY resource.name COLLATE NOCASE, resource.id",
+            [],
+            "read eval skills",
+            |row| {
+                Ok(SkillRow {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    has_suite: row.get(2)?,
+                    ran: row.get(3)?,
+                    on_save: row.get(4)?,
+                    before_update: row.get(5)?,
+                    kept_revision: row.get(6)?,
+                    paused: row.get(7)?,
+                    from_source: row.get(8)?,
+                })
+            },
+        )?;
         let rows: Vec<SkillRow> = rows
             .into_iter()
             .filter(|row| listing == Listing::Every || row.has_suite || row.ran)
@@ -843,45 +807,38 @@ impl LibraryStore {
         resources: impl IntoIterator<Item = &'a str>,
     ) -> Result<HashMap<String, Vec<EvalVersion>>, LibraryError> {
         let resources = json_list(resources)?;
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT resource_id, revision_id, number
-                 FROM (SELECT revision.resource_id, revision.revision_id,
-                              revision.publication_order,
-                              ROW_NUMBER() OVER (PARTITION BY revision.resource_id
-                                                 ORDER BY revision.publication_order)
-                                  AS number,
-                              ROW_NUMBER() OVER (PARTITION BY revision.resource_id
-                                                 ORDER BY revision.publication_order DESC)
-                                  AS newest
-                       FROM resource_revisions AS revision
-                       WHERE revision.resource_id IN (SELECT value FROM json_each(?1))
-                         AND NOT EXISTS (SELECT 1 FROM unpublished_revisions AS attempt
-                                         WHERE attempt.revision_id = revision.revision_id)
-                         AND NOT EXISTS (SELECT 1 FROM saved_copy_revisions AS saved
-                                         WHERE saved.revision_id = revision.revision_id))
-                 WHERE newest <= ?2
-                 ORDER BY resource_id, publication_order DESC",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map(
-                        params![
-                            resources,
-                            i64::try_from(MAX_EVAL_VERSIONS).unwrap_or(i64::MAX)
-                        ],
-                        |row| {
-                            Ok((
-                                row.get::<_, String>(0)?,
-                                row.get::<_, String>(1)?,
-                                row.get::<_, i64>(2)?,
-                            ))
-                        },
-                    )?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read eval versions", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT resource_id, revision_id, number
+             FROM (SELECT revision.resource_id, revision.revision_id,
+                          revision.publication_order,
+                          ROW_NUMBER() OVER (PARTITION BY revision.resource_id
+                                             ORDER BY revision.publication_order)
+                              AS number,
+                          ROW_NUMBER() OVER (PARTITION BY revision.resource_id
+                                             ORDER BY revision.publication_order DESC)
+                              AS newest
+                   FROM resource_revisions AS revision
+                   WHERE revision.resource_id IN (SELECT value FROM json_each(?1))
+                     AND NOT EXISTS (SELECT 1 FROM unpublished_revisions AS attempt
+                                     WHERE attempt.revision_id = revision.revision_id)
+                     AND NOT EXISTS (SELECT 1 FROM saved_copy_revisions AS saved
+                                     WHERE saved.revision_id = revision.revision_id))
+             WHERE newest <= ?2
+             ORDER BY resource_id, publication_order DESC",
+            params![
+                resources,
+                i64::try_from(MAX_EVAL_VERSIONS).unwrap_or(i64::MAX)
+            ],
+            "read eval versions",
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
         let mut versions: HashMap<String, Vec<EvalVersion>> = HashMap::new();
         for (resource, revision_id, number) in rows {
             versions.entry(resource).or_default().push(EvalVersion {
@@ -910,7 +867,7 @@ impl LibraryStore {
                     })
                     .optional()
             })
-            .map_err(|source| sqlite_error("read eval checks", source))?;
+            .context("read eval checks")?;
         let Some((on_save, before_update, kept)) = row else {
             return Ok(EvalChecks::default());
         };
@@ -944,7 +901,7 @@ impl LibraryStore {
                 ],
             )
             .map(|_| ())
-            .map_err(|source| sqlite_error("record eval checks", source))
+            .context("record eval checks")
     }
 
     pub fn eval_revision(
@@ -999,7 +956,7 @@ impl LibraryStore {
                     )
                     .optional()
             })
-            .map_err(|source| sqlite_error("read eval transcript", source))?;
+            .context("read eval transcript")?;
         let Some(name) = name else {
             return Ok(None);
         };
@@ -1013,7 +970,7 @@ impl LibraryStore {
         let removed = self
             .connection
             .execute("DELETE FROM eval_runs", [])
-            .map_err(|source| sqlite_error("clear eval runs", source))?;
+            .context("clear eval runs")?;
         let root = self.transcripts_root();
         if let Err(error) = std::fs::remove_dir_all(&root)
             && error.kind() != std::io::ErrorKind::NotFound
@@ -1098,38 +1055,31 @@ fn trials_by_arm(
     sql: &str,
     parameters: impl rusqlite::Params,
 ) -> Result<TrialsByArm, LibraryError> {
-    let rows = connection
-        .prepare_cached(sql)
-        .and_then(|mut statement| {
-            statement
-                .query_map(parameters, |row| {
-                    Ok((
-                        (
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                        ),
-                        TrialRow {
-                            case_id: row.get(3)?,
-                            trial_no: row.get(4)?,
-                            outcome: row.get(5)?,
-                            input_tokens: row.get(6)?,
-                            output_tokens: row.get(7)?,
-                            commands: row.get(8)?,
-                            duration_ms: row.get(9)?,
-                            kept: row.get(10)?,
-                            steps: row.get(11)?,
-                            kind: row.get(12)?,
-                            case_digest: row.get(13)?,
-                            model: row.get(14)?,
-                            judge_model: row.get(15)?,
-                            effort: row.get(16)?,
-                        },
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|source| sqlite_error("read eval trials", source))?;
+    let rows = super::query_vec(connection, sql, parameters, "read eval trials", |row| {
+        Ok((
+            (
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ),
+            TrialRow {
+                case_id: row.get(3)?,
+                trial_no: row.get(4)?,
+                outcome: row.get(5)?,
+                input_tokens: row.get(6)?,
+                output_tokens: row.get(7)?,
+                commands: row.get(8)?,
+                duration_ms: row.get(9)?,
+                kept: row.get(10)?,
+                steps: row.get(11)?,
+                kind: row.get(12)?,
+                case_digest: row.get(13)?,
+                model: row.get(14)?,
+                judge_model: row.get(15)?,
+                effort: row.get(16)?,
+            },
+        ))
+    })?;
     let mut trials = TrialsByArm::new();
     for (key, row) in rows {
         trials.entry(key).or_default().push(trial_record(row)?);
@@ -1274,7 +1224,7 @@ pub(super) fn prune_over_cap(
         )
         .and_then(|mut statement| statement.execute([i64::try_from(cap).unwrap_or(i64::MAX)]))
         .map(|_| ())
-        .map_err(|source| sqlite_error("prune eval transcripts", source))
+        .context("prune eval transcripts")
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1321,7 +1271,7 @@ impl LibraryStore {
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
             .optional()
-            .map_err(|source| sqlite_error("read fixture skill", source))?
+            .context("read fixture skill")?
             .ok_or_else(|| LibraryError::Invalid(format!("no skill is named {}", run.resource)))?;
         let resource_id = ResourceId::try_new(resource_id).map_err(validation)?;
         let head = RevisionId::try_new(head).map_err(validation)?;
@@ -1449,7 +1399,7 @@ impl LibraryStore {
                     [run.run_id.as_str()],
                 )
                 .map(|_| ())
-                .map_err(|source| sqlite_error("interrupt eval run", source)),
+                .context("interrupt eval run"),
             status @ (EvalRunStatus::Done | EvalRunStatus::Cancelled | EvalRunStatus::Failed) => {
                 self.finish_eval_run(&EvalRunEnd {
                     run_id: run.run_id.clone(),

@@ -1,6 +1,7 @@
 //! Evidence for the Usage overview, read in a few grouped queries. Storage counts; the engine
 //! classifies (`engine::insights::usage_overview`).
 
+use super::SqliteResultExt as _;
 use std::collections::{BTreeMap, HashMap};
 
 use domain::{
@@ -20,8 +21,7 @@ use rusqlite::{OptionalExtension as _, Transaction, TransactionBehavior, params}
 
 use super::timestamps::timestamp_ms;
 use super::{
-    LibraryError, LibraryStore, MAX_ACTIVITY_DAY_BUCKETS, sqlite_error, sqlite_integer,
-    u64_from_i64_sql,
+    LibraryError, LibraryStore, MAX_ACTIVITY_DAY_BUCKETS, sqlite_integer, u64_from_i64_sql,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -76,7 +76,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context snapshots", source))?;
+            .context("begin context snapshots")?;
         for snapshot in snapshots {
             transaction
                 .execute(
@@ -96,7 +96,7 @@ impl LibraryStore {
                             .transpose()?,
                     ],
                 )
-                .map_err(|source| sqlite_error("record context snapshot", source))?;
+                .context("record context snapshot")?;
             transaction
                 .execute(
                     "DELETE FROM usage_context_snapshots
@@ -112,33 +112,25 @@ impl LibraryStore {
                         i64::try_from(MAX_ACTIVITY_DAY_BUCKETS).unwrap_or(i64::MAX),
                     ],
                 )
-                .map_err(|source| sqlite_error("trim context snapshots", source))?;
+                .context("trim context snapshots")?;
         }
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit context snapshots", source))
+        transaction.commit().context("commit context snapshots")
     }
 
     fn usage_first_sessions(&self, now_ms: i64) -> Result<Vec<(HarnessId, i64)>, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT harness, MIN(started_at_ms)
-                 FROM usage_sessions
-                 WHERE started_at_ms <= ?1
-                 GROUP BY harness
-                 ORDER BY harness",
-            )
-            .map_err(|source| sqlite_error("prepare first usage sessions", source))?;
-        let rows = statement
-            .query_map(params![now_ms], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })
-            .map_err(|source| sqlite_error("query first usage sessions", source))?;
-        let mut first_sessions = Vec::new();
-        for row in rows {
-            let (harness, started_at_ms) =
-                row.map_err(|source| sqlite_error("decode first usage session", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT harness, MIN(started_at_ms)
+             FROM usage_sessions
+             WHERE started_at_ms <= ?1
+             GROUP BY harness
+             ORDER BY harness",
+            params![now_ms],
+            "query first usage sessions",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        let mut first_sessions = Vec::with_capacity(rows.len());
+        for (harness, started_at_ms) in rows {
             first_sessions.push((parse_harness(&harness)?, started_at_ms));
         }
         Ok(first_sessions)
@@ -148,22 +140,20 @@ impl LibraryStore {
         &self,
         from_day_ms: Option<i64>,
     ) -> Result<Vec<ContextSnapshot>, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT snapshot.harness, snapshot.day_start_ms, snapshot.idle_tokens,
-                        snapshot.listing_chars
-                 FROM usage_context_snapshots AS snapshot
-                 WHERE snapshot.day_start_ms = (
-                     SELECT MIN(earliest.day_start_ms) FROM usage_context_snapshots AS earliest
-                     WHERE earliest.harness = snapshot.harness
-                       AND (?1 IS NULL OR earliest.day_start_ms >= ?1)
-                 )
-                 ORDER BY snapshot.harness",
-            )
-            .map_err(|source| sqlite_error("prepare context baselines", source))?;
-        let rows = statement
-            .query_map(params![from_day_ms], |row| {
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT snapshot.harness, snapshot.day_start_ms, snapshot.idle_tokens,
+                    snapshot.listing_chars
+             FROM usage_context_snapshots AS snapshot
+             WHERE snapshot.day_start_ms = (
+                 SELECT MIN(earliest.day_start_ms) FROM usage_context_snapshots AS earliest
+                 WHERE earliest.harness = snapshot.harness
+                   AND (?1 IS NULL OR earliest.day_start_ms >= ?1)
+             )
+             ORDER BY snapshot.harness",
+            params![from_day_ms],
+            "query context baselines",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
@@ -172,12 +162,10 @@ impl LibraryStore {
                         .map(|chars| u64_from_i64_sql(chars, 3))
                         .transpose()?,
                 ))
-            })
-            .map_err(|source| sqlite_error("query context baselines", source))?;
-        let mut baselines = Vec::new();
-        for row in rows {
-            let (harness, day_start_ms, idle_tokens, listing_chars) =
-                row.map_err(|source| sqlite_error("decode context baseline", source))?;
+            },
+        )?;
+        let mut baselines = Vec::with_capacity(rows.len());
+        for (harness, day_start_ms, idle_tokens, listing_chars) in rows {
             baselines.push(ContextSnapshot {
                 harness: parse_harness(&harness)?,
                 day_start_ms,
@@ -203,7 +191,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin keep", source))?;
+            .context("begin keep")?;
         let mut results = Vec::with_capacity(kept.len());
         for engine::mutations::KeptResource {
             resource_id,
@@ -220,7 +208,7 @@ impl LibraryStore {
                     |row| row.get(0),
                 )
                 .optional()
-                .map_err(|source| sqlite_error("read kept Resource head", source))?;
+                .context("read kept Resource head")?;
             let result = match head {
                 None => Err(LibraryError::NotFound(format!(
                     "resource {resource_id} was not found"
@@ -242,15 +230,13 @@ impl LibraryStore {
                                 kept_at_ms.max(0)
                             ],
                         )
-                        .map_err(|source| sqlite_error("record keep", source))?;
+                        .context("record keep")?;
                     Ok(())
                 }
             };
             results.push(result);
         }
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit keep", source))?;
+        transaction.commit().context("commit keep")?;
         Ok(results)
     }
 
@@ -258,18 +244,16 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin unkeep", source))?;
+            .context("begin unkeep")?;
         for resource_id in resource_ids {
             transaction
                 .execute(
                     "DELETE FROM usage_keeps WHERE resource_id = ?1",
                     params![resource_id.as_str()],
                 )
-                .map_err(|source| sqlite_error("remove keep", source))?;
+                .context("remove keep")?;
         }
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit unkeep", source))
+        transaction.commit().context("commit unkeep")
     }
 
     pub fn kept_bundle_digest(
@@ -283,32 +267,30 @@ impl LibraryStore {
                 |row| row.get(0),
             )
             .optional()
-            .map_err(|source| sqlite_error("read keep", source))
+            .context("read keep")
     }
 
     fn usage_resources(&self) -> Result<BTreeMap<String, ResourceEvidence>, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT resource.id, resource.name, resource.kind, head.revision_id,
-                        revision.bundle_digest, source.kind,
-                        json_extract(resource.payload_json, '$.createdAt'),
-                        (SELECT MIN(first.created_at_ms) FROM resource_revisions AS first
-                         WHERE first.resource_id = resource.id),
-                        keep.bundle_digest,
-                        EXISTS(SELECT 1 FROM resource_off AS off
-                               WHERE off.resource_id = resource.id)
-                 FROM resources AS resource
-                 JOIN resource_heads AS head ON head.resource_id = resource.id
-                 JOIN resource_revisions AS revision ON revision.revision_id = head.revision_id
-                 LEFT JOIN upstream_members AS member ON member.resource_id = resource.id
-                 LEFT JOIN upstream_sources AS source ON source.source_id = member.source_id
-                 LEFT JOIN usage_keeps AS keep ON keep.resource_id = resource.id
-                 ORDER BY resource.id",
-            )
-            .map_err(|source| sqlite_error("prepare usage resources", source))?;
-        let rows = statement
-            .query_map([], |row| {
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT resource.id, resource.name, resource.kind, head.revision_id,
+                    revision.bundle_digest, source.kind,
+                    json_extract(resource.payload_json, '$.createdAt'),
+                    (SELECT MIN(first.created_at_ms) FROM resource_revisions AS first
+                     WHERE first.resource_id = resource.id),
+                    keep.bundle_digest,
+                    EXISTS(SELECT 1 FROM resource_off AS off
+                           WHERE off.resource_id = resource.id)
+             FROM resources AS resource
+             JOIN resource_heads AS head ON head.resource_id = resource.id
+             JOIN resource_revisions AS revision ON revision.revision_id = head.revision_id
+             LEFT JOIN upstream_members AS member ON member.resource_id = resource.id
+             LEFT JOIN upstream_sources AS source ON source.source_id = member.source_id
+             LEFT JOIN usage_keeps AS keep ON keep.resource_id = resource.id
+             ORDER BY resource.id",
+            [],
+            "query usage resources",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -321,12 +303,11 @@ impl LibraryStore {
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, bool>(9)?,
                 ))
-            })
-            .map_err(|source| sqlite_error("query usage resources", source))?;
+            },
+        )?;
         let mut resources = BTreeMap::new();
-        for row in rows {
-            let (id, name, kind, head, digest, origin, created_at, first_revision_ms, kept, off) =
-                row.map_err(|source| sqlite_error("decode usage resource", source))?;
+        for (id, name, kind, head, digest, origin, created_at, first_revision_ms, kept, off) in rows
+        {
             let invalid = |field: &str| {
                 LibraryError::Invalid(format!("indexed Resource {id} has an invalid {field}"))
             };
@@ -374,22 +355,20 @@ impl LibraryStore {
         window: ActivityWindow,
         now_ms: i64,
     ) -> Result<(), LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT resource_id, harness,
-                        COALESCE(SUM(?1 IS NULL OR observed_at_ms >= ?1), 0),
-                        MAX(CASE WHEN ?1 IS NULL OR observed_at_ms >= ?1
-                                 THEN observed_at_ms END),
-                        MAX(observed_at_ms)
-                 FROM resource_activity_events
-                 WHERE observed_at_ms <= ?2
-                 GROUP BY resource_id, harness
-                 ORDER BY resource_id, harness",
-            )
-            .map_err(|source| sqlite_error("prepare usage loads", source))?;
-        let rows = statement
-            .query_map(params![window.cutoff_ms(now_ms), now_ms], |row| {
+        for (resource_id, harness, loads, last_in_window, last_ever) in super::query_vec(
+            &self.connection,
+            "SELECT resource_id, harness,
+                    COALESCE(SUM(?1 IS NULL OR observed_at_ms >= ?1), 0),
+                    MAX(CASE WHEN ?1 IS NULL OR observed_at_ms >= ?1
+                             THEN observed_at_ms END),
+                    MAX(observed_at_ms)
+             FROM resource_activity_events
+             WHERE observed_at_ms <= ?2
+             GROUP BY resource_id, harness
+             ORDER BY resource_id, harness",
+            params![window.cutoff_ms(now_ms), now_ms],
+            "query usage loads",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -397,11 +376,8 @@ impl LibraryStore {
                     row.get::<_, Option<i64>>(3)?,
                     row.get::<_, i64>(4)?,
                 ))
-            })
-            .map_err(|source| sqlite_error("query usage loads", source))?;
-        for row in rows {
-            let (resource_id, harness, loads, last_in_window, last_ever) =
-                row.map_err(|source| sqlite_error("decode usage loads", source))?;
+            },
+        )? {
             let Some(resource) = resources.get_mut(&resource_id) else {
                 continue;
             };
@@ -427,28 +403,23 @@ impl LibraryStore {
             return Ok(());
         };
         let buckets = i64::try_from(LOAD_BUCKETS).unwrap_or(i64::MAX);
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT resource_id, ((observed_at_ms - ?1) * ?3) / (?2 - ?1 + 1), COUNT(*)
-                 FROM resource_activity_events
-                 WHERE observed_at_ms >= ?1 AND observed_at_ms <= ?2
-                 GROUP BY 1, 2
-                 ORDER BY 1, 2",
-            )
-            .map_err(|source| sqlite_error("prepare usage load buckets", source))?;
-        let rows = statement
-            .query_map(params![cutoff_ms, now_ms, buckets], |row| {
+        for (resource_id, bucket, loads) in super::query_vec(
+            &self.connection,
+            "SELECT resource_id, ((observed_at_ms - ?1) * ?3) / (?2 - ?1 + 1), COUNT(*)
+             FROM resource_activity_events
+             WHERE observed_at_ms >= ?1 AND observed_at_ms <= ?2
+             GROUP BY 1, 2
+             ORDER BY 1, 2",
+            params![cutoff_ms, now_ms, buckets],
+            "query usage load buckets",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     u64_from_i64_sql(row.get(1)?, 1)?,
                     u64_from_i64_sql(row.get(2)?, 2)?,
                 ))
-            })
-            .map_err(|source| sqlite_error("query usage load buckets", source))?;
-        for row in rows {
-            let (resource_id, bucket, loads) =
-                row.map_err(|source| sqlite_error("decode usage load bucket", source))?;
+            },
+        )? {
             let Some(resource) = resources.get_mut(&resource_id) else {
                 continue;
             };
@@ -466,9 +437,14 @@ impl LibraryStore {
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
     ) -> Result<(), LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
+        let optional_u64 = |row: &rusqlite::Row<'_>, column| {
+            row.get::<_, Option<i64>>(column)?
+                .map(|value| u64_from_i64_sql(value, column))
+                .transpose()
+        };
+        for (resource_id, harness, scope, listing_tokens, listing_chars, per_use_tokens) in
+            super::query_vec(
+                &self.connection,
                 "SELECT footprint.resource_id, footprint.harness, footprint.scope,
                         MAX(footprint.listing_tokens), MAX(footprint.listing_chars),
                         MAX(footprint.instruction_tokens)
@@ -478,28 +454,20 @@ impl LibraryStore {
                  WHERE revision.bundle_digest = footprint.bundle_digest
                  GROUP BY footprint.resource_id, footprint.harness, footprint.scope
                  ORDER BY footprint.resource_id, footprint.harness, footprint.scope",
-            )
-            .map_err(|source| sqlite_error("prepare usage footprints", source))?;
-        let optional_u64 = |row: &rusqlite::Row<'_>, column| {
-            row.get::<_, Option<i64>>(column)?
-                .map(|value| u64_from_i64_sql(value, column))
-                .transpose()
-        };
-        let rows = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    optional_u64(row, 3)?,
-                    optional_u64(row, 4)?,
-                    u64_from_i64_sql(row.get(5)?, 5)?,
-                ))
-            })
-            .map_err(|source| sqlite_error("query usage footprints", source))?;
-        for row in rows {
-            let (resource_id, harness, scope, listing_tokens, listing_chars, per_use_tokens) =
-                row.map_err(|source| sqlite_error("decode usage footprint", source))?;
+                [],
+                "query usage footprints",
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        optional_u64(row, 3)?,
+                        optional_u64(row, 4)?,
+                        u64_from_i64_sql(row.get(5)?, 5)?,
+                    ))
+                },
+            )?
+        {
             let Some(resource) = resources.get_mut(&resource_id) else {
                 continue;
             };
@@ -524,33 +492,29 @@ impl LibraryStore {
         &self,
         resources: &mut BTreeMap<String, ResourceEvidence>,
     ) -> Result<(), LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT source.resource_id, source.harness, source.scope, source.real_path
-                 FROM native_sources AS source
-                 WHERE source.status != 'missing'
-                 UNION
-                 SELECT installation.resource_id, installation.harness, installation.scope,
-                        installation.artifact_root
-                 FROM installations AS installation
-                 WHERE installation.status NOT IN ('missing', 'not-installed')
-                 ORDER BY 1, 2, 3",
-            )
-            .map_err(|source| sqlite_error("prepare usage deliveries", source))?;
-        let rows = statement
-            .query_map([], |row| {
+        for (resource_id, harness, scope, path) in super::query_vec(
+            &self.connection,
+            "SELECT source.resource_id, source.harness, source.scope, source.real_path
+             FROM native_sources AS source
+             WHERE source.status != 'missing'
+             UNION
+             SELECT installation.resource_id, installation.harness, installation.scope,
+                    installation.artifact_root
+             FROM installations AS installation
+             WHERE installation.status NOT IN ('missing', 'not-installed')
+             ORDER BY 1, 2, 3",
+            [],
+            "query usage deliveries",
+            |row| {
                 Ok((
                     row.get::<_, Option<String>>(0)?,
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
                 ))
-            })
-            .map_err(|source| sqlite_error("query usage deliveries", source))?;
-        for row in rows {
-            let (Some(resource_id), Some(harness), Some(scope), path) =
-                row.map_err(|source| sqlite_error("decode usage delivery", source))?
+            },
+        )? {
+            let (Some(resource_id), Some(harness), Some(scope)) = (resource_id, harness, scope)
             else {
                 continue;
             };
@@ -610,26 +574,21 @@ impl LibraryStore {
     }
 
     fn all_usage_first_seen(&self) -> Result<FirstSeenTimes, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT resource_id, harness, scope, first_seen_ms FROM usage_first_seen",
-            )
-            .map_err(|source| sqlite_error("prepare first-seen times", source))?;
-        let rows = statement
-            .query_map([], |row| {
+        let mut first_seen = FirstSeenTimes::new();
+        for (resource_id, harness, scope, first_seen_ms) in super::query_vec(
+            &self.connection,
+            "SELECT resource_id, harness, scope, first_seen_ms FROM usage_first_seen",
+            [],
+            "read first-seen times",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
                 ))
-            })
-            .map_err(|source| sqlite_error("read first-seen times", source))?;
-        let mut first_seen = FirstSeenTimes::new();
-        for row in rows {
-            let (resource_id, harness, scope, first_seen_ms) =
-                row.map_err(|source| sqlite_error("decode first-seen time", source))?;
+            },
+        )? {
             first_seen.entry(resource_id).or_default().push((
                 parse_harness(&harness)?,
                 parse_scope(&scope)?,
@@ -654,7 +613,7 @@ impl LibraryStore {
     ) -> Result<(), LibraryError> {
         let transaction =
             Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
-                .map_err(|source| sqlite_error("begin first-seen times", source))?;
+                .context("begin first-seen times")?;
         {
             let mut statement = transaction
                 .prepare_cached(
@@ -663,7 +622,7 @@ impl LibraryStore {
                      ON CONFLICT (resource_id, harness, scope) DO UPDATE
                      SET first_seen_ms = MIN(first_seen_ms, excluded.first_seen_ms)",
                 )
-                .map_err(|source| sqlite_error("prepare first-seen times", source))?;
+                .context("prepare first-seen times")?;
             for (resource_id, harness, scope, born_ms) in births {
                 statement
                     .execute(params![
@@ -672,7 +631,7 @@ impl LibraryStore {
                         scope.wire_value(),
                         (*born_ms).max(0),
                     ])
-                    .map_err(|source| sqlite_error("record first-seen time", source))?;
+                    .context("record first-seen time")?;
             }
         }
         transaction
@@ -687,10 +646,8 @@ impl LibraryStore {
                  SET first_seen_ms = MIN(first_seen_ms, excluded.first_seen_ms)",
                 params![Scope::User.wire_value()],
             )
-            .map_err(|source| sqlite_error("record first-seen times from offers", source))?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit first-seen times", source))
+            .context("record first-seen times from offers")?;
+        transaction.commit().context("commit first-seen times")
     }
 
     pub fn usage_first_seen_ms(
@@ -716,7 +673,7 @@ impl LibraryStore {
                     )
                     .optional()
             })
-            .map_err(|source| sqlite_error("read first-seen time", source))
+            .context("read first-seen time")
     }
 
     fn attach_usage_availability(
@@ -725,50 +682,42 @@ impl LibraryStore {
         window: ActivityWindow,
         now_ms: i64,
     ) -> Result<(), LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT resource_id, harness, SUM(offered), SUM(exposed), SUM(seen)
-                 FROM (
-                     SELECT offer.resource_id AS resource_id, session.harness AS harness,
-                            COUNT(*) AS offered, 0 AS exposed, 0 AS seen
-                     FROM usage_session_offers AS offer
-                     JOIN usage_sessions AS session ON session.session_key = offer.session_key
-                     WHERE (?1 IS NULL OR session.started_at_ms >= ?1)
-                       AND session.started_at_ms <= ?2
-                     GROUP BY offer.resource_id, session.harness
-                     UNION ALL
-                     SELECT seen.resource_id, seen.harness, 0,
-                            (SELECT COUNT(*) FROM usage_sessions AS session
-                             WHERE session.harness = seen.harness
-                               AND session.started_at_ms
-                                   >= MAX(seen.first_seen_ms, COALESCE(?1, seen.first_seen_ms))
-                               AND session.started_at_ms <= ?2),
-                            1
-                     FROM usage_first_seen AS seen
-                     WHERE seen.scope = ?3
-                 )
-                 GROUP BY resource_id, harness
-                 ORDER BY resource_id, harness",
-            )
-            .map_err(|source| sqlite_error("prepare usage availability", source))?;
-        let rows = statement
-            .query_map(
-                params![window.cutoff_ms(now_ms), now_ms, Scope::User.wire_value()],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        u64_from_i64_sql(row.get(2)?, 2)?,
-                        u64_from_i64_sql(row.get(3)?, 3)?,
-                        row.get::<_, i64>(4)? > 0,
-                    ))
-                },
-            )
-            .map_err(|source| sqlite_error("query usage availability", source))?;
-        for row in rows {
-            let (resource_id, harness, offered_sessions, exposed, seen) =
-                row.map_err(|source| sqlite_error("decode usage availability", source))?;
+        for (resource_id, harness, offered_sessions, exposed, seen) in super::query_vec(
+            &self.connection,
+            "SELECT resource_id, harness, SUM(offered), SUM(exposed), SUM(seen)
+             FROM (
+                 SELECT offer.resource_id AS resource_id, session.harness AS harness,
+                        COUNT(*) AS offered, 0 AS exposed, 0 AS seen
+                 FROM usage_session_offers AS offer
+                 JOIN usage_sessions AS session ON session.session_key = offer.session_key
+                 WHERE (?1 IS NULL OR session.started_at_ms >= ?1)
+                   AND session.started_at_ms <= ?2
+                 GROUP BY offer.resource_id, session.harness
+                 UNION ALL
+                 SELECT seen.resource_id, seen.harness, 0,
+                        (SELECT COUNT(*) FROM usage_sessions AS session
+                         WHERE session.harness = seen.harness
+                           AND session.started_at_ms
+                               >= MAX(seen.first_seen_ms, COALESCE(?1, seen.first_seen_ms))
+                           AND session.started_at_ms <= ?2),
+                        1
+                 FROM usage_first_seen AS seen
+                 WHERE seen.scope = ?3
+             )
+             GROUP BY resource_id, harness
+             ORDER BY resource_id, harness",
+            params![window.cutoff_ms(now_ms), now_ms, Scope::User.wire_value()],
+            "query usage availability",
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    u64_from_i64_sql(row.get(2)?, 2)?,
+                    u64_from_i64_sql(row.get(3)?, 3)?,
+                    row.get::<_, i64>(4)? > 0,
+                ))
+            },
+        )? {
             let Some(resource) = resources.get_mut(&resource_id) else {
                 continue;
             };

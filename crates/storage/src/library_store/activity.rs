@@ -1,10 +1,11 @@
 //! Input validation and transactional helpers for the activity ledger and token footprints.
 
+use super::SqliteResultExt as _;
 use super::{
     ActivityObserverCursor, ActivityObserverFileScan, MAX_ACTIVITY_CURSOR_BYTES,
     MAX_ACTIVITY_FILE_PATH_BYTES, MAX_ACTIVITY_FILE_SCANS, MAX_ACTIVITY_STRING_BYTES,
     ResourceActivityEvent, ResourceTokenFootprint, UsageSessionOfferRecord, UsageSessionRecord,
-    sqlite_error, sqlite_integer,
+    sqlite_integer,
 };
 use crate::{LibraryError, validate_resource_id_shape};
 use rusqlite::{Transaction, params};
@@ -144,7 +145,7 @@ pub(super) fn upsert_token_footprints_in_transaction(
                AND adapter_contract_version = ?7
                AND primary_relative_path <> ?8",
         )
-        .map_err(|source| sqlite_error("prepare stale token footprint pruning", source))?;
+        .context("prepare stale token footprint pruning")?;
     let mut upsert_statement = transaction
         .prepare_cached(
             "INSERT INTO resource_token_footprints
@@ -165,7 +166,7 @@ pub(super) fn upsert_token_footprints_in_transaction(
                  listing_tokens = excluded.listing_tokens,
                  listing_chars = excluded.listing_chars",
         )
-        .map_err(|source| sqlite_error("prepare token footprint upsert", source))?;
+        .context("prepare token footprint upsert")?;
     let mut written = 0_usize;
     for footprint in footprints {
         // A renderer contract can move the primary file without changing the Resource revision
@@ -182,7 +183,7 @@ pub(super) fn upsert_token_footprints_in_transaction(
                 i64::from(footprint.adapter_contract_version),
                 footprint.primary_relative_path,
             ])
-            .map_err(|source| sqlite_error("prune stale token footprint", source))?;
+            .context("prune stale token footprint")?;
         written = written.saturating_add(
             upsert_statement
                 .execute(params![
@@ -208,7 +209,7 @@ pub(super) fn upsert_token_footprints_in_transaction(
                         .map(|value| sqlite_integer(value, "listing characters"))
                         .transpose()?,
                 ])
-                .map_err(|source| sqlite_error("record token footprint", source))?,
+                .context("record token footprint")?,
         );
     }
     Ok(written)

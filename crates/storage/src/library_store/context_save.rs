@@ -1,9 +1,10 @@
 //! One atomic save to a new or existing Context: its fields, notes, and file references.
 
+use super::SqliteResultExt as _;
 use super::context_documents::{free_context_slug, i64_tokens};
 use super::prompt_context::{context_digest, encode_content_format};
 use super::timestamps::timestamp_ms;
-use super::{LibraryError, LibraryStore, OptimisticUpdate, sqlite_error};
+use super::{LibraryError, LibraryStore, OptimisticUpdate};
 use chrono::Utc;
 use domain::{
     content_proposal::ContextSave,
@@ -103,7 +104,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context save", source))?;
+            .context("begin context save")?;
         let id = if let Some(context) = &existing {
             let updated = ContextCollection::try_new(
                 context.id.clone(),
@@ -132,7 +133,7 @@ impl LibraryStore {
                         timestamp_ms(&context.updated_at, "Context updatedAt")?
                     ],
                 )
-                .map_err(|source| sqlite_error("update saved context", source))?;
+                .context("update saved context")?;
             if changed != 1 {
                 drop(transaction);
                 return self
@@ -170,7 +171,7 @@ impl LibraryStore {
                         stored_now
                     ],
                 )
-                .map_err(|source| sqlite_error("create saved context", source))?;
+                .context("create saved context")?;
             created.id
         };
 
@@ -219,7 +220,7 @@ impl LibraryStore {
                             document.id.as_str()
                         ],
                     )
-                    .map_err(|source| sqlite_error("update saved note", source))?;
+                    .context("update saved note")?;
             } else {
                 Self::insert_context_document(&transaction, &document, &encoded_format)?;
             }
@@ -230,7 +231,7 @@ impl LibraryStore {
                     "DELETE FROM context_documents WHERE collection_id = ?1 AND relative_path = ?2",
                     params![id.as_str(), path],
                 )
-                .map_err(|source| sqlite_error("remove saved note", source))?;
+                .context("remove saved note")?;
         }
         for (path, digest, tokens) in &file_reads {
             transaction
@@ -253,7 +254,7 @@ impl LibraryStore {
                         stored_now
                     ],
                 )
-                .map_err(|source| sqlite_error("save context file", source))?;
+                .context("save context file")?;
         }
         for path in &save.remove_files {
             transaction
@@ -261,12 +262,10 @@ impl LibraryStore {
                     "DELETE FROM context_files WHERE collection_id = ?1 AND path = ?2",
                     params![id.as_str(), path],
                 )
-                .map_err(|source| sqlite_error("remove saved context file", source))?;
+                .context("remove saved context file")?;
         }
         Self::touch_context_collection(&transaction, &id)?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit context save", source))?;
+        transaction.commit().context("commit context save")?;
         self.read_context_collection(id.as_str())
             .map(OptimisticUpdate::Updated)
     }

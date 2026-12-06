@@ -1,6 +1,7 @@
 //! Generation-gated resource draft persistence.
 
-use super::{LibraryStore, sqlite_error};
+use super::LibraryStore;
+use super::SqliteResultExt as _;
 use crate::LibraryError;
 use domain::{
     draft::{ResourceDraft, ResourceDraftWriteOutcome},
@@ -32,7 +33,7 @@ impl LibraryStore {
                 resource_draft_row,
             )
             .optional()
-            .map_err(|source| sqlite_error("read Resource draft", source))?;
+            .context("read Resource draft")?;
         row.map(decode_resource_draft_row).transpose()
     }
 
@@ -54,7 +55,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin Resource draft upsert", source))?;
+            .context("begin Resource draft upsert")?;
         let persisted_identity = transaction
             .query_row(
                 "SELECT resource_id, generation FROM resource_drafts WHERE draft_id = ?1",
@@ -62,7 +63,7 @@ impl LibraryStore {
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()
-            .map_err(|source| sqlite_error("read persisted Resource draft generation", source))?
+            .context("read persisted Resource draft generation")?
             .map(|(resource_id, generation)| {
                 draft_generation_from_i64(generation).map(|generation| (resource_id, generation))
             })
@@ -75,18 +76,18 @@ impl LibraryStore {
                 )));
             }
             if attempted_generation < persisted_generation {
-                transaction.commit().map_err(|source| {
-                    sqlite_error("commit stale Resource draft observation", source)
-                })?;
+                transaction
+                    .commit()
+                    .context("commit stale Resource draft observation")?;
                 return Ok(ResourceDraftWriteOutcome::IgnoredStale {
                     attempted_generation,
                     persisted_generation,
                 });
             }
             if attempted_generation == persisted_generation {
-                transaction.commit().map_err(|source| {
-                    sqlite_error("commit current Resource draft observation", source)
-                })?;
+                transaction
+                    .commit()
+                    .context("commit current Resource draft observation")?;
                 return Ok(ResourceDraftWriteOutcome::AlreadyCurrent {
                     generation: persisted_generation,
                 });
@@ -104,7 +105,7 @@ impl LibraryStore {
         }
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit Resource draft upsert", source))?;
+            .context("commit Resource draft upsert")?;
         Ok(ResourceDraftWriteOutcome::Persisted {
             generation: attempted_generation,
         })
@@ -117,7 +118,7 @@ impl LibraryStore {
                 params![draft_id.as_str()],
             )
             .map(|deleted| deleted != 0)
-            .map_err(|source| sqlite_error("clear Resource draft", source))
+            .context("clear Resource draft")
     }
 }
 
@@ -239,7 +240,7 @@ fn replace_resource_draft(
                 draft_invocation_policy_json(draft)?,
             ],
         )
-        .map_err(|source| sqlite_error("replace Resource draft", source))
+        .context("replace Resource draft")
 }
 
 fn insert_resource_draft(
@@ -270,7 +271,7 @@ fn insert_resource_draft(
             ],
         )
         .map(|_| ())
-        .map_err(|source| sqlite_error("insert Resource draft", source))
+        .context("insert Resource draft")
 }
 
 fn draft_generation_from_i64(value: i64) -> Result<DraftGeneration, LibraryError> {

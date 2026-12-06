@@ -4,7 +4,8 @@ use super::file_approvals::now_ms;
 use super::timestamps::row_timestamp;
 use super::{
     DEFAULT_OPERATION_ACTOR, LibraryStore, MAX_OPERATION_RECORDS, OperationLedgerState,
-    OperationRecord, RecoveryOperationSummary, sqlite_error, sqlite_integer, usize_from_i64,
+    OperationRecord, RecoveryOperationSummary, SqliteResultExt as _, query_vec, sqlite_integer,
+    usize_from_i64,
 };
 use crate::LibraryError;
 use rusqlite::OptionalExtension as _;
@@ -68,7 +69,7 @@ impl LibraryStore {
                     actor,
                 ],
             )
-            .map_err(|source| sqlite_error("begin durable operation", source))?;
+            .context("begin durable operation")?;
         self.operation(operation_id)?.ok_or_else(|| {
             LibraryError::Invalid("durable operation disappeared after insertion".into())
         })
@@ -103,7 +104,7 @@ impl LibraryStore {
                  WHERE operation_id = ?1",
                 params![operation_id, state.as_wire(), error, timestamp],
             )
-            .map_err(|source| sqlite_error("update durable operation", source))?;
+            .context("update durable operation")?;
         self.operation(operation_id)?.ok_or_else(|| {
             LibraryError::Invalid("durable operation disappeared after update".into())
         })
@@ -149,7 +150,7 @@ impl LibraryStore {
                 operation_from_row,
             )
             .optional()
-            .map_err(|source| sqlite_error("read durable operation", source))
+            .context("read durable operation")
     }
 
     /// Marks interrupted open operations as requiring explicit recovery and returns them.
@@ -162,7 +163,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin durable operation recovery", source))?;
+            .context("begin durable operation recovery")?;
         // Every open state leaves through the lifecycle table: to review where it allows that,
         // otherwise (a row still `planned`, before any effect) to failed.
         for open in [
@@ -192,11 +193,11 @@ impl LibraryStore {
                         open.as_wire(),
                     ],
                 )
-                .map_err(|source| sqlite_error("mark interrupted operations", source))?;
+                .context("mark interrupted operations")?;
         }
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit durable operation recovery", source))?;
+            .context("commit durable operation recovery")?;
         self.operations(Some(OperationLedgerState::RecoveryRequired))
     }
 
@@ -236,7 +237,7 @@ impl LibraryStore {
                  WHERE operation_id = ?1",
                 params![operation_id, state.as_wire(), error, timestamp],
             )
-            .map_err(|source| sqlite_error("resolve durable operation recovery", source))?;
+            .context("resolve durable operation recovery")?;
         self.operation(operation_id)?.ok_or_else(|| {
             LibraryError::Invalid("durable operation disappeared after recovery resolution".into())
         })
@@ -258,7 +259,7 @@ impl LibraryStore {
                 params![kind, operation_id, resource_id],
                 |row| row.get::<_, i64>(0),
             )
-            .map_err(|source| sqlite_error("count operations naming a resource", source))?;
+            .context("count operations naming a resource")?;
         usize_from_i64(count, "operations naming a resource")
     }
 
@@ -267,31 +268,21 @@ impl LibraryStore {
         &self,
         state: Option<OperationLedgerState>,
     ) -> Result<Vec<OperationRecord>, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT operation_id, kind, generation, state, details_json, error, created_at_ms,
-                        updated_at_ms, actor
-                 FROM operations
-                 WHERE (?1 IS NULL OR state = ?1)
-                 ORDER BY updated_at_ms DESC, operation_id DESC
-                 LIMIT ?2",
-            )
-            .map_err(|source| sqlite_error("prepare durable operation list", source))?;
-        let records = statement
-            .query_map(
-                params![
-                    state.map(OperationLedgerState::as_wire),
-                    MAX_OPERATION_RECORDS
-                ],
-                operation_from_row,
-            )
-            .map_err(|source| sqlite_error("query durable operation list", source))?
-            .map(|record| {
-                record.map_err(|source| sqlite_error("decode durable operation list", source))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(records)
+        query_vec(
+            &self.connection,
+            "SELECT operation_id, kind, generation, state, details_json, error, created_at_ms,
+                    updated_at_ms, actor
+             FROM operations
+             WHERE (?1 IS NULL OR state = ?1)
+             ORDER BY updated_at_ms DESC, operation_id DESC
+             LIMIT ?2",
+            params![
+                state.map(OperationLedgerState::as_wire),
+                MAX_OPERATION_RECORDS
+            ],
+            "query durable operation list",
+            operation_from_row,
+        )
     }
 }
 
@@ -318,34 +309,28 @@ pub(super) fn running_operations(
         OperationLedgerState::TargetWritten,
         OperationLedgerState::ReceiptRecorded,
     ];
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT kind, actor, created_at_ms FROM operations
-             WHERE state IN (?1, ?2, ?3, ?4)
-             ORDER BY created_at_ms DESC, operation_id DESC
-             LIMIT ?5",
-        )
-        .map_err(|source| sqlite_error("prepare running operation list", source))?;
-    let rows = statement
-        .query_map(
-            params![
-                running[0].as_wire(),
-                running[1].as_wire(),
-                running[2].as_wire(),
-                running[3].as_wire(),
-                i64::try_from(limit).unwrap_or(i64::MAX)
-            ],
-            |row| {
-                Ok(engine::read_models::RunningOperationSummary {
-                    kind: row.get(0)?,
-                    actor: row.get(1)?,
-                    started_at: row_timestamp(row, 2)?,
-                })
-            },
-        )
-        .map_err(|source| sqlite_error("query running operation list", source))?;
-    rows.map(|row| row.map_err(|source| sqlite_error("decode running operation list", source)))
-        .collect()
+    query_vec(
+        connection,
+        "SELECT kind, actor, created_at_ms FROM operations
+         WHERE state IN (?1, ?2, ?3, ?4)
+         ORDER BY created_at_ms DESC, operation_id DESC
+         LIMIT ?5",
+        params![
+            running[0].as_wire(),
+            running[1].as_wire(),
+            running[2].as_wire(),
+            running[3].as_wire(),
+            i64::try_from(limit).unwrap_or(i64::MAX)
+        ],
+        "query running operation list",
+        |row| {
+            Ok(engine::read_models::RunningOperationSummary {
+                kind: row.get(0)?,
+                actor: row.get(1)?,
+                started_at: row_timestamp(row, 2)?,
+            })
+        },
+    )
 }
 
 pub(super) fn operation_count(
@@ -358,7 +343,7 @@ pub(super) fn operation_count(
             params![state.as_wire()],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|source| sqlite_error("count durable operations", source))?;
+        .context("count durable operations")?;
     usize_from_i64(count, "durable operation count")
 }
 

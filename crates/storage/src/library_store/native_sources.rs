@@ -2,7 +2,7 @@
 //!
 //! Triggers on `resources` keep the rows equal to the Resource payloads, so no Rust writes them.
 
-use super::sqlite_error;
+use super::SqliteResultExt as _;
 use crate::LibraryError;
 use rusqlite::{Connection, OptionalExtension as _};
 
@@ -14,7 +14,7 @@ pub(super) fn refuse_shared_sources(connection: &Connection) -> Result<(), Libra
                 .query_row([], |row| row.get::<_, String>(0))
                 .optional()
         })
-        .map_err(|source| sqlite_error("check native source ownership", source))?;
+        .context("check native source ownership")?;
     shared.map_or(Ok(()), |id| {
         Err(LibraryError::Invalid(format!(
             "native source {id} is tracked by more than one Resource"

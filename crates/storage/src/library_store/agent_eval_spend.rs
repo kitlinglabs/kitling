@@ -4,10 +4,11 @@
 //! The ledger is not an eval result: clearing results keeps it, so clearing never refills the
 //! day's budget.
 
+use super::SqliteResultExt as _;
 use engine::eval_records::{AgentEvalSpend, AgentEvalSpendEntry};
 use rusqlite::params;
 
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::{LibraryError, LibraryStore};
 
 fn stored(value: u64, what: &str) -> Result<i64, LibraryError> {
     i64::try_from(value).map_err(|_| LibraryError::Invalid(format!("{what} is too large to store")))
@@ -60,7 +61,7 @@ impl LibraryStore {
                 ],
             )
             .map(|_| ())
-            .map_err(|source| sqlite_error("record agent eval spend", source))
+            .context("record agent eval spend")
     }
 
     pub fn agent_eval_spend(&self, day: &str) -> Result<AgentEvalSpend, LibraryError> {
@@ -75,6 +76,6 @@ impl LibraryStore {
                 tokens: read(tokens),
                 usd_micros: usd.map(read),
             })
-            .map_err(|source| sqlite_error("read agent eval spend", source))
+            .context("read agent eval spend")
     }
 }

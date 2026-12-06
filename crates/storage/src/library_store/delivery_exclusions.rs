@@ -2,21 +2,19 @@
 //! never authority, export, or sync. Automatic delivery skips them. A Project Target's choice
 //! names its Project, so removing the Project removes it.
 
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::{LibraryError, LibraryStore, SqliteResultExt as _, query_vec};
 use domain::identifiers::TargetId;
 use rusqlite::params;
 
 impl LibraryStore {
     pub fn delivery_exclusions(&self, resource_id: &str) -> Result<Vec<String>, LibraryError> {
-        self.connection
-            .prepare_cached(
-                "SELECT target_id FROM delivery_exclusions WHERE resource_id = ?1 ORDER BY target_id",
-            )
-            .map_err(|source| sqlite_error("prepare delivery choices", source))?
-            .query_map(params![resource_id], |row| row.get::<_, String>(0))
-            .map_err(|source| sqlite_error("read delivery choices", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode delivery choice", source))
+        query_vec(
+            &self.connection,
+            "SELECT target_id FROM delivery_exclusions WHERE resource_id = ?1 ORDER BY target_id",
+            params![resource_id],
+            "read delivery choices",
+            |row| row.get::<_, String>(0),
+        )
     }
 
     pub fn include_delivery_target(
@@ -30,7 +28,7 @@ impl LibraryStore {
                 params![resource_id, target_id],
             )
             .map(|_| ())
-            .map_err(|source| sqlite_error("remove delivery choice", source))
+            .context("remove delivery choice")
     }
 
     pub fn exclude_delivery_targets(
@@ -41,11 +39,9 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction()
-            .map_err(|source| sqlite_error("begin delivery choices", source))?;
+            .context("begin delivery choices")?;
         insert_delivery_exclusions(&transaction, resource_id, target_ids)?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit delivery choices", source))
+        transaction.commit().context("commit delivery choices")
     }
 }
 
@@ -65,7 +61,7 @@ pub(crate) fn insert_delivery_exclusions(
             .and_then(|mut statement| {
                 statement.execute(params![resource_id, target_id, target.project_id()])
             })
-            .map_err(|source| sqlite_error("record delivery choice", source))?;
+            .context("record delivery choice")?;
     }
     Ok(())
 }

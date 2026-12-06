@@ -2,7 +2,8 @@
 //!
 //! The DDL itself lives in `schema.sql`.
 
-use super::{DEVICE_ID_KEY, LIBRARY_UUID_KEY, LibraryError, sqlite_error};
+use super::SqliteResultExt as _;
+use super::{DEVICE_ID_KEY, LIBRARY_UUID_KEY, LibraryError};
 use domain::identifiers::DeviceId;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::OnceLock;
@@ -30,7 +31,7 @@ pub(super) fn read_existing_schema_version(
             [],
             |row| row.get::<_, i64>(0),
         )
-        .map_err(|source| sqlite_error("inspect library metadata schema", source))?
+        .context("inspect library metadata schema")?
         == 1;
     if !metadata_present {
         return Ok(None);
@@ -42,7 +43,7 @@ pub(super) fn read_existing_schema_version(
             |row| row.get::<_, String>(0),
         )
         .optional()
-        .map_err(|source| sqlite_error("read library schema version", source))
+        .context("read library schema version")
 }
 /// Creates the current schema, its marker, and this Library's identities inside the caller's
 /// IMMEDIATE schema-admission transaction.
@@ -52,7 +53,7 @@ pub(super) fn read_existing_schema_version(
 pub(super) fn initialize_current_schema(transaction: &Connection) -> Result<(), LibraryError> {
     transaction
         .execute_batch(SCHEMA)
-        .map_err(|source| sqlite_error("initialize library database", source))?;
+        .context("initialize library database")?;
     let device_id = DeviceId::try_new(format!("device-{}", Uuid::new_v4()))
         .map_err(|error| LibraryError::Validation(Box::new(error)))?;
     transaction
@@ -66,7 +67,7 @@ pub(super) fn initialize_current_schema(transaction: &Connection) -> Result<(), 
                 Uuid::new_v4().to_string()
             ],
         )
-        .map_err(|source| sqlite_error("record library schema and identity", source))?;
+        .context("record library schema and identity")?;
     Ok(())
 }
 
@@ -135,8 +136,7 @@ fn reference_schema() -> Result<&'static ReferenceSchema, LibraryError> {
 }
 
 fn build_reference_schema() -> Result<ReferenceSchema, LibraryError> {
-    let connection = Connection::open_in_memory()
-        .map_err(|source| sqlite_error("open reference library schema", source))?;
+    let connection = Connection::open_in_memory().context("open reference library schema")?;
     initialize_current_schema(&connection)?;
     let mut statement = connection
         .prepare(
@@ -148,7 +148,7 @@ fn build_reference_schema() -> Result<ReferenceSchema, LibraryError> {
                AND master.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
              ORDER BY master.type, master.name",
         )
-        .map_err(|source| sqlite_error("prepare reference library schema", source))?;
+        .context("prepare reference library schema")?;
     let rows = statement
         .query_map([], |row| {
             Ok((
@@ -157,9 +157,9 @@ fn build_reference_schema() -> Result<ReferenceSchema, LibraryError> {
                 row.get::<_, Option<String>>(2)?,
             ))
         })
-        .map_err(|source| sqlite_error("query reference library schema", source))?
+        .context("query reference library schema")?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| sqlite_error("decode reference library schema", source))?;
+        .context("decode reference library schema")?;
     let mut reference = ReferenceSchema {
         objects: Vec::new(),
         columns: Vec::new(),
@@ -200,7 +200,7 @@ fn validate_required_objects(
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .map_err(|source| sqlite_error("check library metadata objects", source))?;
+            .context("check library metadata objects")?;
         if present.as_deref() != Some(object_type) {
             return Err(LibraryError::Invalid(format!(
                 "library metadata object {name} is missing or is not {article} {object_type}"
@@ -233,7 +233,7 @@ fn validate_required_foreign_keys(
 ) -> Result<(), LibraryError> {
     let foreign_keys_enabled = connection
         .query_row("PRAGMA foreign_keys", [], |row| row.get::<_, i64>(0))
-        .map_err(|source| sqlite_error("check library foreign keys", source))?;
+        .context("check library foreign keys")?;
     if foreign_keys_enabled != 1 {
         return Err(LibraryError::Invalid(
             "library database has foreign-key enforcement disabled".into(),
@@ -252,21 +252,21 @@ fn validate_required_foreign_keys(
 fn referenced_tables(connection: &Connection, table: &str) -> Result<Vec<String>, LibraryError> {
     let mut statement = connection
         .prepare("SELECT DISTINCT \"table\" FROM pragma_foreign_key_list(?1)")
-        .map_err(|source| sqlite_error("prepare library foreign-key schema", source))?;
+        .context("prepare library foreign-key schema")?;
     statement
         .query_map(params![table], |row| row.get::<_, String>(0))
-        .map_err(|source| sqlite_error("query library foreign-key schema", source))?
+        .context("query library foreign-key schema")?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| sqlite_error("decode library foreign-key schema", source))
+        .context("decode library foreign-key schema")
 }
 
 fn table_columns(connection: &Connection, table: &str) -> Result<Vec<String>, LibraryError> {
     let mut statement = connection
         .prepare("SELECT name FROM pragma_table_xinfo(?1)")
-        .map_err(|source| sqlite_error("prepare library metadata columns", source))?;
+        .context("prepare library metadata columns")?;
     statement
         .query_map(params![table], |row| row.get::<_, String>(0))
-        .map_err(|source| sqlite_error("query library metadata columns", source))?
+        .context("query library metadata columns")?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| sqlite_error("decode library metadata columns", source))
+        .context("decode library metadata columns")
 }

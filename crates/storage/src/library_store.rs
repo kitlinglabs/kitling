@@ -627,6 +627,29 @@ const fn sqlite_error(context: &'static str, source: rusqlite::Error) -> Library
     LibraryError::Sqlite { context, source }
 }
 
+pub(crate) trait SqliteResultExt<T> {
+    fn context(self, context: &'static str) -> Result<T, LibraryError>;
+}
+
+impl<T> SqliteResultExt<T> for Result<T, rusqlite::Error> {
+    fn context(self, context: &'static str) -> Result<T, LibraryError> {
+        self.map_err(|source| sqlite_error(context, source))
+    }
+}
+
+pub(super) fn query_vec<T>(
+    connection: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+    context: &'static str,
+    map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>, LibraryError> {
+    connection
+        .prepare_cached(sql)
+        .and_then(|mut statement| statement.query_map(params, map)?.collect())
+        .context(context)
+}
+
 /// Maps a failed `COMMIT`. Deferred foreign keys are checked only there, where `SQLite` does not
 /// name the row, so a foreign-key failure is reported as the invalid publication it is.
 fn commit_error(context: &'static str, source: rusqlite::Error) -> LibraryError {
@@ -651,12 +674,12 @@ impl LibraryStore {
     pub fn numbered_copies_reviewed(&self) -> Result<bool, LibraryError> {
         meta_get(&self.connection, NUMBERED_COPIES_REVIEWED_KEY)
             .map(|value| value.is_some())
-            .map_err(|source| sqlite_error("read the numbered copies review", source))
+            .context("read the numbered copies review")
     }
 
     pub fn record_numbered_copies_reviewed(&self) -> Result<(), LibraryError> {
         meta_set(&self.connection, NUMBERED_COPIES_REVIEWED_KEY, "1")
-            .map_err(|source| sqlite_error("record the numbered copies review", source))
+            .context("record the numbered copies review")
     }
 }
 

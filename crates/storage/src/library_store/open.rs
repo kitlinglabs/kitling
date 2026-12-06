@@ -1,5 +1,6 @@
 //! Opening authoritative and projection connections, connection policy, and library readiness checks.
 
+use super::SqliteResultExt as _;
 use super::index_validation::validate_index_contents;
 use super::migrations::{
     UPGRADE_BACKUP_FILE, foreign_key_violation, is_upgradable_schema_marker, upgrade_library,
@@ -10,7 +11,6 @@ use super::schema::{
 };
 use super::{
     DATABASE_FILE, DEVICE_ID_KEY, HARNESS_HOME_KEY, LIBRARY_UUID_KEY, LibraryStore, PortablePaths,
-    sqlite_error,
 };
 use crate::LibraryError;
 use domain::identifiers::DeviceId;
@@ -53,8 +53,7 @@ impl LibraryStore {
                 });
             }
         };
-        let mut connection = Connection::open(&database_path)
-            .map_err(|source| sqlite_error("open library database", source))?;
+        let mut connection = Connection::open(&database_path).context("open library database")?;
         configure_connection(&connection, ConnectionRole::Authoritative)?;
         // The common current-schema open needs no write lock. Initialization re-reads the marker
         // inside one IMMEDIATE transaction so concurrent openers serialize on the SQLite writer
@@ -72,7 +71,7 @@ impl LibraryStore {
         } else if !current {
             let transaction = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(|source| sqlite_error("begin library schema admission", source))?;
+                .context("begin library schema admission")?;
             let existing_schema_version = read_existing_schema_version(&transaction)?;
             match (database_existed, existing_schema_version.as_deref()) {
                 (false, None) => initialize_current_schema(&transaction)?,
@@ -86,7 +85,7 @@ impl LibraryStore {
             }
             transaction
                 .commit()
-                .map_err(|source| sqlite_error("commit library schema admission", source))?;
+                .context("commit library schema admission")?;
         }
 
         validate_physical_schema(&connection, &database_path)?;
@@ -122,7 +121,7 @@ impl LibraryStore {
         }
         let connection =
             Connection::open_with_flags(&database_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|source| sqlite_error("open library projection database", source))?;
+                .context("open library projection database")?;
         configure_connection(&connection, ConnectionRole::Projection)?;
         match read_existing_schema_version(&connection)?.as_deref() {
             Some(version) if is_current_schema_marker(Some(version)) => {}
@@ -146,7 +145,7 @@ impl LibraryStore {
     ) -> Result<T, LibraryError> {
         self.connection
             .execute_batch("BEGIN DEFERRED TRANSACTION;")
-            .map_err(|source| sqlite_error("begin library projection snapshot", source))?;
+            .context("begin library projection snapshot")?;
         // Rolls back on every exit that does not commit, a panic in `operation` included, so no
         // read transaction outlives the snapshot and blocks WAL checkpoints.
         let snapshot = OpenSnapshot {
@@ -156,7 +155,7 @@ impl LibraryStore {
         let value = operation(self)?;
         snapshot
             .commit()
-            .map_err(|source| sqlite_error("commit library projection snapshot", source))?;
+            .context("commit library projection snapshot")?;
         Ok(value)
     }
 
@@ -166,7 +165,7 @@ impl LibraryStore {
 
     pub fn record_harness_home(&self, home_dir: Option<&Path>) -> Result<(), LibraryError> {
         let recorded = super::meta_get(&self.connection, HARNESS_HOME_KEY)
-            .map_err(|source| sqlite_error("read the recorded Harness home", source))?;
+            .context("read the recorded Harness home")?;
         let home_dir = home_dir.map(|home| home.to_string_lossy().into_owned());
         if recorded == home_dir {
             return Ok(());
@@ -183,7 +182,7 @@ impl LibraryStore {
                 },
                 |home_dir| super::meta_set(&self.connection, HARNESS_HOME_KEY, &home_dir),
             )
-            .map_err(|source| sqlite_error("record the Harness home", source))
+            .context("record the Harness home")
     }
 
     pub(super) fn portable_paths(
@@ -191,7 +190,7 @@ impl LibraryStore {
         projects: &[Project],
     ) -> Result<PortablePaths, LibraryError> {
         let home_dir = super::meta_get(&self.connection, HARNESS_HOME_KEY)
-            .map_err(|source| sqlite_error("read the recorded Harness home", source))?;
+            .context("read the recorded Harness home")?;
         Ok(PortablePaths::new(home_dir.map(PathBuf::from), projects))
     }
 
@@ -217,7 +216,7 @@ impl LibraryStore {
                 [],
                 |row| row.get::<_, i64>(0),
             )
-            .map_err(|source| sqlite_error("inspect uninitialized library", source))?;
+            .context("inspect uninitialized library")?;
         Ok(populated == 0)
     }
 
@@ -232,7 +231,7 @@ impl LibraryStore {
                 [],
                 |row| row.get(0),
             )
-            .map_err(|source| sqlite_error("inspect Resource authority", source))
+            .context("inspect Resource authority")
     }
 
     /// Validates the rebuildable Resource, revision, and draft indexes in full.
@@ -265,14 +264,14 @@ fn check_foreign_keys(connection: &Connection) -> Result<(), LibraryError> {
 
 fn read_device_identity(connection: &Connection) -> Result<DeviceId, LibraryError> {
     let value = super::meta_get(connection, DEVICE_ID_KEY)
-        .map_err(|source| sqlite_error("read local device identity", source))?
+        .context("read local device identity")?
         .ok_or_else(|| LibraryError::Invalid("local device identity is missing".into()))?;
     DeviceId::try_new(value).map_err(|error| LibraryError::Validation(Box::new(error)))
 }
 
 fn read_library_uuid(connection: &Connection) -> Result<String, LibraryError> {
     let value = super::meta_get(connection, LIBRARY_UUID_KEY)
-        .map_err(|source| sqlite_error("read library uuid", source))?
+        .context("read library uuid")?
         .ok_or_else(|| LibraryError::Invalid("library uuid is missing".into()))?;
     uuid::Uuid::parse_str(&value)
         .map(|uuid| uuid.hyphenated().to_string())
@@ -313,13 +312,13 @@ pub(super) fn configure_connection(
     };
     connection
         .busy_timeout(busy_timeout)
-        .map_err(|source| sqlite_error("configure library busy timeout", source))?;
+        .context("configure library busy timeout")?;
     // Storage keeps far more `prepare_cached` statements in rotation than rusqlite's default
     // cache of 16 holds, and connections live long: size the cache to keep them all prepared.
     connection.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
     connection
         .execute_batch("PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;")
-        .map_err(|source| sqlite_error("configure library connection", source))?;
+        .context("configure library connection")?;
     if role == ConnectionRole::Authoritative {
         let journal_mode = enable_write_ahead_log(connection, busy_timeout)?;
         if !journal_mode.eq_ignore_ascii_case("wal") {
@@ -331,7 +330,7 @@ pub(super) fn configure_connection(
             .execute_batch(&format!(
                 "PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};"
             ))
-            .map_err(|source| sqlite_error("configure library write-ahead log", source))?;
+            .context("configure library write-ahead log")?;
     }
     Ok(())
 }
@@ -358,8 +357,7 @@ fn enable_write_ahead_log(
                 std::thread::sleep(RETRY_DELAY);
             }
             result => {
-                return result
-                    .map_err(|source| sqlite_error("enable library write-ahead log", source));
+                return result.context("enable library write-ahead log");
             }
         }
     }
@@ -425,7 +423,7 @@ fn validated_schema_key(
     };
     let cookie = connection
         .query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))
-        .map_err(|source| sqlite_error("read library schema cookie", source))?;
+        .context("read library schema cookie")?;
     Ok(Some(ValidatedSchema {
         database,
         marker: DATABASE_SCHEMA_VERSION,

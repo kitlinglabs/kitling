@@ -1,8 +1,9 @@
 //! Authoritative snapshots, Resource reads, and installation receipt publication.
 
+use super::SqliteResultExt as _;
 use super::{
     AUTHORITY_OPERATION_KEY, LibraryStore, commit_error, installation_history, installations,
-    resource_authority, sqlite_error, targets,
+    resource_authority, targets,
 };
 use crate::{LibraryError, authoring::InstallationPrecondition};
 use chrono::Utc;
@@ -174,7 +175,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin authoritative receipt publication", source))?;
+            .context("begin authoritative receipt publication")?;
         for (installation, target, resource_name) in &writes {
             let updated = installations::installation_exists(
                 &transaction,
@@ -212,7 +213,7 @@ impl LibraryStore {
     /// from a crash between the filesystem swap and the metadata transaction.
     pub fn authoritative_operation_id(&self) -> Result<Option<String>, LibraryError> {
         super::meta_get(&self.connection, AUTHORITY_OPERATION_KEY)
-            .map_err(|source| sqlite_error("read authoritative publication operation", source))
+            .context("read authoritative publication operation")
     }
 
     pub(super) fn verify_receipt_resources(

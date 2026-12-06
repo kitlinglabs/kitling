@@ -1,6 +1,7 @@
 //! Context Collection, Context Document, and Context file reference persistence on the library
 //! store.
 
+use super::SqliteResultExt as _;
 use super::file_approvals::now_ms;
 use super::prompt_context::{
     context_digest, decode_content_format, encode_content_format, row_identifier,
@@ -8,7 +9,7 @@ use super::prompt_context::{
 use super::timestamps::{expected_timestamp_ms, row_timestamp, timestamp_ms};
 use super::{
     LibraryError, LibraryStore, MAX_CONTEXT_QUERY_BYTES, OptimisticDelete, OptimisticUpdate,
-    sqlite_error, u64_from_i64_sql, usize_from_i64,
+    u64_from_i64_sql, usize_from_i64,
 };
 use chrono::Utc;
 use domain::{
@@ -60,7 +61,7 @@ impl LibraryStore {
                     rusqlite::params_from_iter(values.iter()),
                     |row| row.get::<_, i64>(0),
                 )
-                .map_err(|source| sqlite_error("count context collections", source))?,
+                .context("count context collections")?,
         )
         .map_err(|_| LibraryError::Invalid("context collection count is too large".into()))?;
         let effective_limit = request
@@ -82,28 +83,23 @@ impl LibraryStore {
         }
         values.push(rusqlite::types::Value::Integer(limit));
         values.push(rusqlite::types::Value::Integer(offset));
-        let mut statement = self
-            .connection
-            .prepare_cached(&format!(
+        let entries = super::query_vec(
+            &self.connection,
+            &format!(
                 "SELECT {COLLECTION_SUMMARY_COLUMNS}
                  FROM context_collections AS collection {where_clause}
                  ORDER BY {order}
                  LIMIT ?{} OFFSET ?{}",
                 values.len() - 1,
                 values.len()
-            ))
-            .map_err(|source| sqlite_error("prepare context collection page", source))?;
-        let entries = statement
-            .query_map(
-                rusqlite::params_from_iter(values.iter()),
-                collection_summary_parts,
-            )
-            .map_err(|source| sqlite_error("read context collection page", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode context collection page", source))?
-            .into_iter()
-            .map(CollectionSummaryParts::into_summary)
-            .collect::<Result<Vec<_>, _>>()?;
+            ),
+            rusqlite::params_from_iter(values.iter()),
+            "read context collection page",
+            collection_summary_parts,
+        )?
+        .into_iter()
+        .map(CollectionSummaryParts::into_summary)
+        .collect::<Result<Vec<_>, _>>()?;
         Ok(engine::contexts::ContextCollectionPage {
             offset: request.offset,
             limit: effective_limit,
@@ -126,7 +122,7 @@ impl LibraryStore {
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .map_err(|source| sqlite_error("find context collection", source))?
+            .context("find context collection")?
             .ok_or_else(|| {
                 LibraryError::NotFound(format!(
                     "context collection {} was not found",
@@ -149,7 +145,7 @@ impl LibraryStore {
                     params![collection_id, request.query],
                     |row| row.get::<_, i64>(0),
                 )
-                .map_err(|source| sqlite_error("count context document page", source))?,
+                .context("count context document page")?,
         )
         .map_err(|_| LibraryError::Invalid("context document count is too large".into()))?;
         let effective_limit = request
@@ -161,29 +157,22 @@ impl LibraryStore {
         let offset = i64::try_from(request.offset).map_err(|_| {
             LibraryError::Invalid("context document page offset is too large".into())
         })?;
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT document.id, document.collection_id, document.relative_path,
-                        document.name, document.description, document.content_format,
-                        document.digest, document.token_count, document.updated_at_ms
-                 FROM context_documents AS document
-                 WHERE document.collection_id = ?1
-                   AND (?2 = '' OR lower(document.name) LIKE '%' || lower(?2) || '%'
-                    OR lower(document.relative_path) LIKE '%' || lower(?2) || '%'
-                    OR lower(document.description) LIKE '%' || lower(?2) || '%')
-                 ORDER BY document.relative_path, document.id
-                 LIMIT ?3 OFFSET ?4",
-            )
-            .map_err(|source| sqlite_error("prepare context document page", source))?;
-        let rows = statement
-            .query_map(
-                params![collection_id, request.query, limit, offset],
-                Self::context_document_summary_from_row,
-            )
-            .map_err(|source| sqlite_error("read context document page", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode context document page", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT document.id, document.collection_id, document.relative_path,
+                    document.name, document.description, document.content_format,
+                    document.digest, document.token_count, document.updated_at_ms
+             FROM context_documents AS document
+             WHERE document.collection_id = ?1
+               AND (?2 = '' OR lower(document.name) LIKE '%' || lower(?2) || '%'
+                OR lower(document.relative_path) LIKE '%' || lower(?2) || '%'
+                OR lower(document.description) LIKE '%' || lower(?2) || '%')
+             ORDER BY document.relative_path, document.id
+             LIMIT ?3 OFFSET ?4",
+            params![collection_id, request.query, limit, offset],
+            "read context document page",
+            Self::context_document_summary_from_row,
+        )?;
         Ok(engine::contexts::ContextDocumentPage {
             collection_id,
             offset: request.offset,
@@ -215,7 +204,7 @@ impl LibraryStore {
                 },
             )
             .optional()
-            .map_err(|source| sqlite_error("read context collection", source))?
+            .context("read context collection")?
             .ok_or_else(|| {
                 LibraryError::NotFound(format!("context collection {key} was not found"))
             })?;
@@ -234,7 +223,7 @@ impl LibraryStore {
                 Self::context_document_from_row,
             )
             .optional()
-            .map_err(|source| sqlite_error("read context document", source))?
+            .context("read context document")?
             .ok_or_else(|| LibraryError::NotFound(format!("context document {id} was not found")))
     }
 
@@ -262,7 +251,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context collection create", source))?;
+            .context("begin context collection create")?;
         let slug = free_context_slug(&transaction, &title)?;
         let collection = ContextCollection::try_new(
             id.clone(),
@@ -291,10 +280,10 @@ impl LibraryStore {
                     timestamp_ms(&collection.updated_at, "Context updatedAt")?
                 ],
             )
-            .map_err(|source| sqlite_error("create context collection", source))?;
+            .context("create context collection")?;
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit context collection create", source))?;
+            .context("commit context collection create")?;
         self.read_context_collection(&id)
     }
 
@@ -329,7 +318,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context collection update", source))?;
+            .context("begin context collection update")?;
         let changed = transaction
             .execute(
                 "UPDATE context_collections
@@ -344,7 +333,7 @@ impl LibraryStore {
                     expected_timestamp_ms(expected_updated_at)
                 ],
             )
-            .map_err(|source| sqlite_error("update context collection", source))?;
+            .context("update context collection")?;
         if changed != 1 {
             drop(transaction);
             return self
@@ -353,7 +342,7 @@ impl LibraryStore {
         }
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit context collection update", source))?;
+            .context("commit context collection update")?;
         self.read_context_collection(&id)
             .map(OptimisticUpdate::Updated)
     }
@@ -368,19 +357,19 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context collection delete", source))?;
+            .context("begin context collection delete")?;
         let changed = transaction
             .execute(
                 "DELETE FROM context_collections WHERE id = ?1 AND updated_at_ms = ?2",
                 params![id, expected_timestamp_ms(expected_updated_at)],
             )
-            .map_err(|source| sqlite_error("delete context collection", source))?;
+            .context("delete context collection")?;
         if changed != 1 {
             return Ok(OptimisticDelete::Conflict(current));
         }
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit context collection delete", source))?;
+            .context("commit context collection delete")?;
         Ok(OptimisticDelete::Deleted)
     }
 
@@ -463,12 +452,12 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context document create", source))?;
+            .context("begin context document create")?;
         Self::insert_context_document(&transaction, &document, &format)?;
         Self::touch_context_collection(&transaction, &document.collection_id)?;
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit context document create", source))?;
+            .context("commit context document create")?;
         Ok(document)
     }
 
@@ -507,7 +496,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context document update", source))?;
+            .context("begin context document update")?;
         let changed = transaction
             .execute(
                 "UPDATE context_documents
@@ -528,7 +517,7 @@ impl LibraryStore {
                     expected_timestamp_ms(expected_updated_at)
                 ],
             )
-            .map_err(|source| sqlite_error("update context document", source))?;
+            .context("update context document")?;
         if changed != 1 {
             drop(transaction);
             return self
@@ -538,7 +527,7 @@ impl LibraryStore {
         Self::touch_context_collection(&transaction, &document.collection_id)?;
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit context document update", source))?;
+            .context("commit context document update")?;
         self.read_context_document(id)
             .map(OptimisticUpdate::Updated)
     }
@@ -553,7 +542,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context document delete", source))?;
+            .context("begin context document delete")?;
         let changed = transaction
             .execute(
                 "DELETE FROM context_documents
@@ -564,14 +553,14 @@ impl LibraryStore {
                     expected_timestamp_ms(expected_updated_at)
                 ],
             )
-            .map_err(|source| sqlite_error("delete context document", source))?;
+            .context("delete context document")?;
         if changed != 1 {
             return Ok(OptimisticDelete::Conflict(current));
         }
         Self::touch_context_collection(&transaction, &current.collection_id)?;
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit context document delete", source))?;
+            .context("commit context document delete")?;
         Ok(OptimisticDelete::Deleted)
     }
 
@@ -612,7 +601,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context file add", source))?;
+            .context("begin context file add")?;
         transaction
             .execute(
                 "INSERT INTO context_files
@@ -627,11 +616,9 @@ impl LibraryStore {
                     timestamp_ms(&file.recorded_at, "Context file recordedAt")?
                 ],
             )
-            .map_err(|source| sqlite_error("add context file", source))?;
+            .context("add context file")?;
         Self::touch_context_collection(&transaction, &collection.id)?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit context file add", source))?;
+        transaction.commit().context("commit context file add")?;
         self.read_context_collection(collection.id.as_str())
     }
 
@@ -640,14 +627,12 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context file remove", source))?;
+            .context("begin context file remove")?;
         transaction
             .execute("DELETE FROM context_files WHERE id = ?1", params![id])
-            .map_err(|source| sqlite_error("remove context file", source))?;
+            .context("remove context file")?;
         Self::touch_context_collection(&transaction, &collection_id)?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit context file remove", source))?;
+        transaction.commit().context("commit context file remove")?;
         self.read_context_collection(&collection_id)
     }
 
@@ -676,18 +661,18 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin context file refresh", source))?;
+            .context("begin context file refresh")?;
         transaction
             .execute(
                 "UPDATE context_files SET recorded_digest = ?1, token_count = ?2, recorded_at_ms = ?3
                  WHERE id = ?4",
                 params![digest, i64_tokens(read.token_count()), now_ms(), id],
             )
-            .map_err(|source| sqlite_error("refresh context file", source))?;
+            .context("refresh context file")?;
         Self::touch_context_collection(&transaction, &collection.id)?;
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit context file refresh", source))?;
+            .context("commit context file refresh")?;
         self.read_context_collection(&collection_id)
     }
 
@@ -699,7 +684,7 @@ impl LibraryStore {
                 |row| row.get::<_, String>(0),
             )
             .optional()
-            .map_err(|source| sqlite_error("find context file", source))?
+            .context("find context file")?
             .ok_or_else(|| LibraryError::NotFound(format!("context file {id} was not found")))
     }
 
@@ -743,32 +728,24 @@ impl LibraryStore {
         &self,
         parts: CollectionParts,
     ) -> Result<ContextCollection, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT id, collection_id, relative_path, name, description, content_format,
-                        digest, token_count, updated_at_ms
-                 FROM context_documents WHERE collection_id = ?1
-                 ORDER BY relative_path, id",
-            )
-            .map_err(|source| sqlite_error("prepare context document summaries", source))?;
-        let documents = statement
-            .query_map(params![parts.id], |row| {
-                Self::context_document_summary_from_row(row)
-            })
-            .map_err(|source| sqlite_error("read context document summaries", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode context document summaries", source))?;
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT id, collection_id, path, recorded_digest, token_count, recorded_at_ms
-                 FROM context_files WHERE collection_id = ?1
-                 ORDER BY path, id",
-            )
-            .map_err(|source| sqlite_error("prepare context files", source))?;
-        let files = statement
-            .query_map(params![parts.id], |row| {
+        let documents = super::query_vec(
+            &self.connection,
+            "SELECT id, collection_id, relative_path, name, description, content_format,
+                    digest, token_count, updated_at_ms
+             FROM context_documents WHERE collection_id = ?1
+             ORDER BY relative_path, id",
+            params![parts.id],
+            "read context document summaries",
+            Self::context_document_summary_from_row,
+        )?;
+        let files = super::query_vec(
+            &self.connection,
+            "SELECT id, collection_id, path, recorded_digest, token_count, recorded_at_ms
+             FROM context_files WHERE collection_id = ?1
+             ORDER BY path, id",
+            params![parts.id],
+            "read context files",
+            |row| {
                 ContextFile::try_new(
                     row_identifier(row, 0)?,
                     row_identifier(row, 1)?,
@@ -778,10 +755,8 @@ impl LibraryStore {
                     row_timestamp(row, 5)?,
                 )
                 .map_err(|error| rusqlite::Error::InvalidParameterName(error.to_string()))
-            })
-            .map_err(|source| sqlite_error("read context files", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| sqlite_error("decode context files", source))?;
+            },
+        )?;
         ContextCollection::try_new(
             ContextCollectionId::try_new(parts.id)
                 .map_err(|error| LibraryError::Validation(Box::new(error)))?,
@@ -861,7 +836,7 @@ impl LibraryStore {
                     timestamp_ms(&document.updated_at, "Context note updatedAt")?
                 ],
             )
-            .map_err(|source| sqlite_error("create context document", source))?;
+            .context("create context document")?;
         Ok(())
     }
 
@@ -874,7 +849,7 @@ impl LibraryStore {
                 "UPDATE context_collections SET updated_at_ms = ?1 WHERE id = ?2",
                 params![now_ms(), collection_id],
             )
-            .map_err(|source| sqlite_error("touch context collection", source))?;
+            .context("touch context collection")?;
         Ok(())
     }
 }
@@ -900,7 +875,7 @@ pub(super) fn free_context_slug(
                 params![slug],
                 |row| row.get::<_, bool>(0),
             )
-            .map_err(|source| sqlite_error("check Context slug", source))
+            .context("check Context slug")
     })
 }
 

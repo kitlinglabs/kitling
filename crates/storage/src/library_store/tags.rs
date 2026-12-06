@@ -3,7 +3,9 @@
 //! session, and how many Resources carry none. Counts cover what the Library lists, so a global
 //! instruction (shown above the list, not in it) counts in none of them.
 
-use super::{GLOBAL_INSTRUCTION_SQL_RESOURCES, LibraryError, LibraryStore, sqlite_error};
+use super::{
+    GLOBAL_INSTRUCTION_SQL_RESOURCES, LibraryError, LibraryStore, SqliteResultExt as _, query_vec,
+};
 use domain::{harness::HarnessId, identifiers::ResourceId, resource::ResourceKind};
 use engine::read_models::{TagMember, TagSummary};
 use std::collections::BTreeMap;
@@ -14,22 +16,18 @@ impl LibraryStore {
         let listed =
             format!("(resources.kind != 'instruction' OR NOT {GLOBAL_INSTRUCTION_SQL_RESOURCES})");
         let mut tags = BTreeMap::<String, TagSummary>::new();
-        let mut statement = self
-            .connection
-            .prepare_cached(&format!(
+        for (name, count) in query_vec(
+            &self.connection,
+            &format!(
                 "SELECT tag.value, COUNT(DISTINCT resources.id)
                  FROM resources, json_each(resources.tags_json) AS tag
                  WHERE {listed}
                  GROUP BY tag.value"
-            ))
-            .map_err(|source| sqlite_error("prepare tag counts", source))?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })
-            .map_err(|source| sqlite_error("count tags", source))?;
-        for row in rows {
-            let (name, count) = row.map_err(|source| sqlite_error("decode tag count", source))?;
+            ),
+            [],
+            "count tags",
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )? {
             tags.insert(
                 name.clone(),
                 TagSummary {
@@ -41,19 +39,19 @@ impl LibraryStore {
             );
         }
 
-        let mut statement = self
-            .connection
-            .prepare_cached(&format!(
+        for (tag, id, name, kind, off) in query_vec(
+            &self.connection,
+            &format!(
                 "SELECT DISTINCT tag.value, resources.id, resources.name, resources.kind,
                         EXISTS(SELECT 1 FROM resource_off AS off
                                WHERE off.resource_id = resources.id)
                  FROM resources, json_each(resources.tags_json) AS tag
                  WHERE resources.kind != 'instruction' AND {listed}
                  ORDER BY tag.value, resources.name COLLATE NOCASE, resources.id"
-            ))
-            .map_err(|source| sqlite_error("prepare tag members", source))?;
-        let rows = statement
-            .query_map([], |row| {
+            ),
+            [],
+            "read tag members",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -61,11 +59,8 @@ impl LibraryStore {
                     row.get::<_, String>(3)?,
                     row.get::<_, bool>(4)?,
                 ))
-            })
-            .map_err(|source| sqlite_error("read tag members", source))?;
-        for row in rows {
-            let (tag, id, name, kind, off) =
-                row.map_err(|source| sqlite_error("decode tag member", source))?;
+            },
+        )? {
             let Some(summary) = tags.get_mut(&tag) else {
                 continue;
             };
@@ -83,9 +78,9 @@ impl LibraryStore {
         // What each tag's Skills, Agents and Commands that are on add to a session's start in
         // each harness they reach at user scope: the largest listing across that harness's
         // Targets at the head's digest, as Usage counts it.
-        let mut statement = self
-            .connection
-            .prepare_cached(&format!(
+        for (tag, harness, tokens) in query_vec(
+            &self.connection,
+            &format!(
                 "WITH listing AS (
                      SELECT footprint.resource_id, footprint.harness,
                             MAX(footprint.listing_tokens) AS tokens
@@ -117,20 +112,17 @@ impl LibraryStore {
                    AND resources.id NOT IN (SELECT resource_id FROM resource_off)
                  GROUP BY tag.value, listing.harness
                  ORDER BY tag.value, listing.harness"
-            ))
-            .map_err(|source| sqlite_error("prepare tag listing tokens", source))?;
-        let rows = statement
-            .query_map([], |row| {
+            ),
+            [],
+            "read tag listing tokens",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, i64>(2)?,
                 ))
-            })
-            .map_err(|source| sqlite_error("read tag listing tokens", source))?;
-        for row in rows {
-            let (tag, harness, tokens) =
-                row.map_err(|source| sqlite_error("decode tag listing tokens", source))?;
+            },
+        )? {
             let Some(summary) = tags.get_mut(&tag) else {
                 continue;
             };
@@ -157,7 +149,7 @@ impl LibraryStore {
                 [],
                 |row| row.get::<_, i64>(0),
             )
-            .map_err(|source| sqlite_error("count untagged resources", source))?;
+            .context("count untagged resources")?;
         Ok((
             tags.into_values().collect(),
             super::usize_from_i64(untagged, "untagged count")?,

@@ -1,7 +1,7 @@
 //! Followed marketplaces: machine-local rows
 //! outside authority, like `upstream_checks`. Never exported or synced, and publishing nothing.
 
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::{LibraryError, LibraryStore, SqliteResultExt as _, query_vec};
 use domain::upstream::{CommitId, ProposedSource};
 use engine::marketplace_follow::{FollowedMarketplace, MarketplaceFollowWrite, marketplace_key};
 use rusqlite::{OptionalExtension as _, params};
@@ -29,16 +29,14 @@ fn parse_names(json: &str) -> Result<BTreeSet<String>, LibraryError> {
 
 impl LibraryStore {
     pub fn followed_marketplaces(&self) -> Result<Vec<FollowedMarketplace>, LibraryError> {
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "SELECT catalog_json, followed_at_ms, catalog_commit, catalog_plugins_json,
-                        seen_plugins_json, checked_at_ms, notified_at_ms
-                 FROM followed_marketplaces ORDER BY followed_at_ms, marketplace_key",
-            )
-            .map_err(|source| sqlite_error("prepare followed marketplaces", source))?;
-        let rows = statement
-            .query_map([], |row| {
+        let rows = query_vec(
+            &self.connection,
+            "SELECT catalog_json, followed_at_ms, catalog_commit, catalog_plugins_json,
+                    seen_plugins_json, checked_at_ms, notified_at_ms
+             FROM followed_marketplaces ORDER BY followed_at_ms, marketplace_key",
+            [],
+            "read followed marketplaces",
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
@@ -48,12 +46,11 @@ impl LibraryStore {
                     row.get::<_, Option<i64>>(5)?,
                     row.get::<_, Option<i64>>(6)?,
                 ))
-            })
-            .map_err(|source| sqlite_error("read followed marketplaces", source))?;
+            },
+        )?;
         let mut followed = Vec::new();
-        for row in rows {
-            let (catalog, followed_at_ms, commit, plugins, seen, checked_at_ms, notified_at_ms) =
-                row.map_err(|source| sqlite_error("read followed marketplace", source))?;
+        for (catalog, followed_at_ms, commit, plugins, seen, checked_at_ms, notified_at_ms) in rows
+        {
             let catalog: ProposedSource = serde_json::from_str(&catalog).map_err(|error| {
                 LibraryError::Invalid(format!("stored marketplace is unreadable: {error}"))
             })?;
@@ -105,7 +102,7 @@ impl LibraryStore {
                          ON CONFLICT(marketplace_key) DO NOTHING",
                         params![key, catalog_json, (*at_ms).max(0), commit, plugins],
                     )
-                    .map_err(|source| sqlite_error("follow marketplace", source))?;
+                    .context("follow marketplace")?;
             }
             MarketplaceFollowWrite::Unfollow { .. } => {
                 self.connection
@@ -113,7 +110,7 @@ impl LibraryStore {
                         "DELETE FROM followed_marketplaces WHERE marketplace_key = ?1",
                         params![key],
                     )
-                    .map_err(|source| sqlite_error("unfollow marketplace", source))?;
+                    .context("unfollow marketplace")?;
             }
             MarketplaceFollowWrite::Checked {
                 at_ms,
@@ -131,7 +128,7 @@ impl LibraryStore {
                          WHERE marketplace_key = ?1",
                         params![key, commit.as_str(), plugins, (*at_ms).max(0)],
                     )
-                    .map_err(|source| sqlite_error("record marketplace read", source))?;
+                    .context("record marketplace read")?;
             }
             MarketplaceFollowWrite::Seen { plugins, .. } => {
                 let Some(mut seen) = self
@@ -143,7 +140,7 @@ impl LibraryStore {
                         |row| row.get::<_, Option<String>>(0),
                     )
                     .optional()
-                    .map_err(|source| sqlite_error("read seen plugins", source))?
+                    .context("read seen plugins")?
                 else {
                     return Ok(());
                 };
@@ -160,7 +157,7 @@ impl LibraryStore {
                          WHERE marketplace_key = ?1",
                         params![key, names_json(&names)?],
                     )
-                    .map_err(|source| sqlite_error("record seen plugins", source))?;
+                    .context("record seen plugins")?;
             }
             MarketplaceFollowWrite::Notified { at_ms, .. } => {
                 self.connection
@@ -169,7 +166,7 @@ impl LibraryStore {
                          WHERE marketplace_key = ?1",
                         params![key, (*at_ms).max(0)],
                     )
-                    .map_err(|source| sqlite_error("record marketplace notification", source))?;
+                    .context("record marketplace notification")?;
             }
         }
         Ok(())

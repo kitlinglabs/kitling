@@ -4,7 +4,7 @@
 //! its Target's harness, scope and label, and a Resource cannot be removed while a receipt for it
 //! remains. Fields no query reads are kept in `extra_json`.
 
-use super::{LibraryStore, sqlite_error};
+use super::{LibraryStore, SqliteResultExt as _, query_vec};
 use crate::LibraryError;
 use domain::{
     harness::HarnessId,
@@ -70,32 +70,26 @@ impl LibraryStore {
         &self,
         resource_id: &str,
     ) -> Result<Vec<InstallationReceipt>, LibraryError> {
-        self.connection
-            .prepare_cached(&format!(
-                "{INSTALLATION_COLUMNS} WHERE resource_id = ?1 ORDER BY target_id"
-            ))
-            .and_then(|mut statement| {
-                statement
-                    .query_map(params![resource_id], installation_from_row)?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read Resource installation receipts", source))
+        query_vec(
+            &self.connection,
+            &format!("{INSTALLATION_COLUMNS} WHERE resource_id = ?1 ORDER BY target_id"),
+            params![resource_id],
+            "read Resource installation receipts",
+            installation_from_row,
+        )
     }
 }
 
 pub(super) fn read_installations(
     connection: &Connection,
 ) -> Result<Vec<InstallationReceipt>, LibraryError> {
-    connection
-        .prepare_cached(&format!(
-            "{INSTALLATION_COLUMNS} ORDER BY resource_id, target_id"
-        ))
-        .and_then(|mut statement| {
-            statement
-                .query_map([], installation_from_row)?
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|source| sqlite_error("read installation receipts", source))
+    query_vec(
+        connection,
+        &format!("{INSTALLATION_COLUMNS} ORDER BY resource_id, target_id"),
+        [],
+        "read installation receipts",
+        installation_from_row,
+    )
 }
 
 pub(super) fn installation_exists(
@@ -111,7 +105,7 @@ pub(super) fn installation_exists(
                 .optional()
         })
         .map(|found| found.is_some())
-        .map_err(|source| sqlite_error("look up installation receipt", source))
+        .context("look up installation receipt")
 }
 
 /// Records the receipt of one installation: the stored receipt for the same Resource and Target,
@@ -147,7 +141,7 @@ pub(super) fn replace_installations(
             "DELETE FROM installations WHERE id NOT IN (SELECT value FROM json_each(?1))",
         )
         .and_then(|mut statement| statement.execute(params![retained]))
-        .map_err(|source| sqlite_error("remove installation receipts", source))?;
+        .context("remove installation receipts")?;
     for receipt in receipts {
         upsert_installation(transaction, receipt, upsert_installation_sql!("id"))?;
     }
@@ -188,7 +182,7 @@ fn upsert_installation(
                 extra,
             ])
         })
-        .map_err(|source| sqlite_error("write installation receipt", source))?;
+        .context("write installation receipt")?;
     Ok(())
 }
 

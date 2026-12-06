@@ -4,6 +4,7 @@
 //! canonical/pinned-byte verification used by [`super::LibraryStore`]. The parent store remains
 //! the sole owner of the `SQLite` connection and transaction lifecycle.
 
+use super::SqliteResultExt as _;
 use super::{LibraryError, LibraryStore, MAX_PAGE_SIZE, MAX_RESOURCE_PAYLOAD_BYTES};
 use crate::load_resource_files_with_entrypoint;
 use domain::revision::{RevisionOrigin, RevisionRecord};
@@ -44,7 +45,7 @@ pub(super) fn read_resource_metadata(
             |row| row.get::<_, Option<String>>(0),
         )
         .optional()
-        .map_err(|source| super::sqlite_error("read durable resource detail", source))?
+        .context("read durable resource detail")?
         .flatten();
     decode_resource_payload(resource_id, payload.as_deref())
 }
@@ -78,42 +79,17 @@ pub(super) fn read_authoritative_resources(
     store: &LibraryStore,
     hydrate: bool,
 ) -> Result<Vec<Resource>, LibraryError> {
-    let query = "SELECT id, payload_json FROM resources ORDER BY display_order, id";
-    let mut statement = store.connection.prepare_cached(query).map_err(|source| {
-        super::sqlite_error(
-            if hydrate {
-                "prepare authoritative resource list"
-            } else {
-                "prepare authoritative resource metadata"
-            },
-            source,
-        )
-    })?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-        })
-        .map_err(|source| {
-            super::sqlite_error(
-                if hydrate {
-                    "query authoritative resource list"
-                } else {
-                    "query authoritative resource metadata"
-                },
-                source,
-            )
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| {
-            super::sqlite_error(
-                if hydrate {
-                    "decode authoritative resource list"
-                } else {
-                    "decode authoritative resource metadata"
-                },
-                source,
-            )
-        })?;
+    let rows = super::query_vec(
+        &store.connection,
+        "SELECT id, payload_json FROM resources ORDER BY display_order, id",
+        [],
+        if hydrate {
+            "query authoritative resource list"
+        } else {
+            "query authoritative resource metadata"
+        },
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+    )?;
 
     rows.into_iter()
         .map(|(resource_id, payload)| {
@@ -161,46 +137,38 @@ pub(super) fn read_revision_page(
 ) -> Result<Vec<ResourceRevision>, LibraryError> {
     store.ensure_library_ready()?;
     let limit = limit.clamp(1, MAX_PAGE_SIZE);
-    let mut statement = store
-        .connection
-        .prepare_cached(
-            "SELECT revision.payload_json, revision.origin_json,
-                    attempt.revision_id IS NOT NULL,
-                    saved.revision_id IS NOT NULL
-             FROM resource_revisions AS revision
-             LEFT JOIN unpublished_revisions AS attempt
-               ON attempt.revision_id = revision.revision_id
-             LEFT JOIN saved_copy_revisions AS saved
-               ON saved.revision_id = revision.revision_id
-             WHERE revision.resource_id = ?1
-               AND (?4 OR attempt.revision_id IS NULL)
-               AND (?5 OR saved.revision_id IS NULL)
-             ORDER BY revision.publication_order DESC, revision.revision_id DESC
-             LIMIT ?2 OFFSET ?3",
-        )
-        .map_err(|source| super::sqlite_error("prepare resource revision list", source))?;
-    let rows = statement
-        .query_map(
-            params![
-                resource_id.as_str(),
-                i64::try_from(limit).unwrap_or(i64::MAX),
-                i64::try_from(offset).unwrap_or(i64::MAX),
-                scope.includes_unpublished(),
-                scope.includes_saved_copies(),
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, bool>(2)?,
-                    row.get::<_, bool>(3)?,
-                ))
-            },
-        )
-        .map_err(|source| super::sqlite_error("query resource revision list", source))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| super::sqlite_error("decode resource revision row", source))?;
-    drop(statement);
+    let rows = super::query_vec(
+        &store.connection,
+        "SELECT revision.payload_json, revision.origin_json,
+                attempt.revision_id IS NOT NULL,
+                saved.revision_id IS NOT NULL
+         FROM resource_revisions AS revision
+         LEFT JOIN unpublished_revisions AS attempt
+           ON attempt.revision_id = revision.revision_id
+         LEFT JOIN saved_copy_revisions AS saved
+           ON saved.revision_id = revision.revision_id
+         WHERE revision.resource_id = ?1
+           AND (?4 OR attempt.revision_id IS NULL)
+           AND (?5 OR saved.revision_id IS NULL)
+         ORDER BY revision.publication_order DESC, revision.revision_id DESC
+         LIMIT ?2 OFFSET ?3",
+        params![
+            resource_id.as_str(),
+            i64::try_from(limit).unwrap_or(i64::MAX),
+            i64::try_from(offset).unwrap_or(i64::MAX),
+            scope.includes_unpublished(),
+            scope.includes_saved_copies(),
+        ],
+        "query resource revision list",
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        },
+    )?;
     let mut records = Vec::with_capacity(rows.len());
     let mut labels = Vec::with_capacity(rows.len());
     for (payload, origin, unpublished, saved_copy) in rows {
@@ -249,7 +217,7 @@ pub(super) fn read_revision(
             },
         )
         .optional()
-        .map_err(|source| super::sqlite_error("read resource revision", source))?
+        .context("read resource revision")?
         .ok_or_else(|| {
             LibraryError::Invalid(format!("resource revision {revision_id} was not found"))
         })?;
@@ -274,7 +242,7 @@ pub(super) fn read_revision_origin(
             |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?)),
         )
         .optional()
-        .map_err(|source| super::sqlite_error("read resource revision origin", source))?
+        .context("read resource revision origin")?
         .ok_or_else(|| {
             LibraryError::NotFound(format!("resource revision {revision_id} was not found"))
         })?;
@@ -309,24 +277,18 @@ pub(super) fn read_revision_parents(
     revision_id: &RevisionId,
 ) -> Result<RevisionParents, LibraryError> {
     let child_resource = read_revision_resource_id(store, revision_id)?;
-    let mut statement = store
-        .connection
-        .prepare_cached(
-            "SELECT parent.parent_revision_id, revision.resource_id
-             FROM revision_parents AS parent
-             JOIN resource_revisions AS revision
-               ON revision.revision_id = parent.parent_revision_id
-             WHERE parent.child_revision_id = ?1
-             ORDER BY parent.ordinal",
-        )
-        .map_err(|source| super::sqlite_error("prepare revision parents", source))?;
-    let rows = statement
-        .query_map(params![revision_id.as_str()], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|source| super::sqlite_error("query revision parents", source))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| super::sqlite_error("decode revision parents", source))?;
+    let rows = super::query_vec(
+        &store.connection,
+        "SELECT parent.parent_revision_id, revision.resource_id
+         FROM revision_parents AS parent
+         JOIN resource_revisions AS revision
+           ON revision.revision_id = parent.parent_revision_id
+         WHERE parent.child_revision_id = ?1
+         ORDER BY parent.ordinal",
+        params![revision_id.as_str()],
+        "query revision parents",
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
     let mut parents = Vec::with_capacity(rows.len());
     for (parent_id, parent_resource) in rows {
         if parent_resource != child_resource.as_str() {
@@ -354,7 +316,7 @@ pub(super) fn read_head(
             |row| row.get::<_, String>(0),
         )
         .optional()
-        .map_err(|source| super::sqlite_error("read Resource head", source))?;
+        .context("read Resource head")?;
     let head = revision_id
         .map(|revision_id| {
             RevisionId::try_new(revision_id)
@@ -435,7 +397,7 @@ pub(super) fn read_revision_resource_id(
             |row| row.get::<_, String>(0),
         )
         .optional()
-        .map_err(|source| super::sqlite_error("read revision Resource identity", source))?
+        .context("read revision Resource identity")?
         .ok_or_else(|| {
             LibraryError::Invalid(format!("resource revision {revision_id} was not found"))
         })?;
@@ -508,21 +470,20 @@ pub(super) fn hydrate_revision_page_parents(
             .iter()
             .map(|revision_id| (*revision_id).to_owned()),
     );
-    let mut statement = connection
-        .prepare_cached(&sql)
-        .map_err(|source| super::sqlite_error("prepare resource revision parent page", source))?;
-    let rows = statement
-        .query_map(rusqlite::params_from_iter(values), |row| {
+    let rows = super::query_vec(
+        connection,
+        &sql,
+        rusqlite::params_from_iter(values),
+        "query resource revision parent page",
+        |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
             ))
-        })
-        .map_err(|source| super::sqlite_error("query resource revision parent page", source))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| super::sqlite_error("decode resource revision parent page", source))?;
+        },
+    )?;
     let mut parents_by_revision = BTreeMap::<String, Vec<RevisionId>>::new();
     for (child_id, parent_id, child_resource_id, parent_resource_id) in rows {
         if child_resource_id != parent_resource_id {

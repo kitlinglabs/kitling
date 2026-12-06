@@ -37,13 +37,13 @@ fn foreign_keys_enabled(connection: &Connection) -> rusqlite::Result<bool> {
 fn create_probe(connection: &Connection) -> Result<(), LibraryError> {
     connection
         .execute_batch("CREATE TABLE upgrade_probe (step INTEGER NOT NULL) STRICT;")
-        .map_err(|source| sqlite_error("test step", source))
+        .context("test step")
 }
 
 fn record_second_step(connection: &Connection) -> Result<(), LibraryError> {
     connection
         .execute_batch("INSERT INTO upgrade_probe (step) VALUES (2);")
-        .map_err(|source| sqlite_error("test step", source))
+        .context("test step")
 }
 
 fn failing_step(_: &Connection) -> Result<(), LibraryError> {
@@ -55,7 +55,7 @@ fn orphan_trust(connection: &Connection) -> Result<(), LibraryError> {
         .execute_batch(
             "INSERT INTO project_trust (project_id, trusted_at_ms) VALUES ('missing', 1);",
         )
-        .map_err(|source| sqlite_error("test step", source))
+        .context("test step")
 }
 
 fn rebuild_projects(connection: &Connection) -> Result<(), LibraryError> {
@@ -71,7 +71,7 @@ fn rebuild_projects(connection: &Connection) -> Result<(), LibraryError> {
              DROP TABLE projects;
              ALTER TABLE projects_rebuilt RENAME TO projects;",
         )
-        .map_err(|source| sqlite_error("test step", source))
+        .context("test step")
 }
 
 #[test]

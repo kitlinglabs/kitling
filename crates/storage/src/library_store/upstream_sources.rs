@@ -7,8 +7,9 @@
 //! bytes and baseline capsules, so a crash leaves all of them or none. `upstream_checks` is
 //! machine-local: never authority, export, or sync.
 
+use super::SqliteResultExt as _;
 use super::timestamps::timestamp_ms;
-use super::{LibraryError, LibraryStore, sqlite_error};
+use super::{LibraryError, LibraryStore};
 use domain::{
     content_proposal::ProposedChange,
     identifiers::{BundleDigest, ResourceId, UpstreamSourceId},
@@ -195,7 +196,7 @@ pub(crate) fn refuse_native_member(
             params![resource_id],
             |row| row.get::<_, bool>(0),
         )
-        .map_err(|source| sqlite_error("read a member's native sources", source))?;
+        .context("read a member's native sources")?;
     if native {
         return Err(LibraryError::Conflict(format!(
             "Resource {resource_id} has a copy in a harness folder; detach it before it follows \
@@ -219,7 +220,7 @@ fn consume_source_proposal(
             |row| row.get::<_, String>(0),
         )
         .optional()
-        .map_err(|source| sqlite_error("read the request", source))?
+        .context("read the request")?
         .ok_or_else(|| LibraryError::Conflict("the request is no longer waiting".into()))?;
     let Ok(ProposedChange::Source(proposed)) = serde_json::from_str::<ProposedChange>(&change)
     else {
@@ -236,30 +237,27 @@ fn consume_source_proposal(
             params![request_id],
         )
         .map(|_| ())
-        .map_err(|source| sqlite_error("consume the request", source))
+        .context("consume the request")
 }
 
 fn sources_of_kind(
     connection: &rusqlite::Connection,
     kind: &UpstreamSourceKind,
 ) -> Result<Vec<(String, bool)>, LibraryError> {
-    let rows = connection
-        .prepare_cached(
-            "SELECT s.source_id, s.kind_json, c.error_kind IS 'moved' FROM upstream_sources s
-             LEFT JOIN upstream_checks c ON c.source_id = s.source_id",
-        )
-        .and_then(|mut statement| {
-            statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, bool>(2)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|source| sqlite_error("read upstream source kinds", source))?;
+    let rows = super::query_vec(
+        connection,
+        "SELECT s.source_id, s.kind_json, c.error_kind IS 'moved' FROM upstream_sources s
+         LEFT JOIN upstream_checks c ON c.source_id = s.source_id",
+        [],
+        "read upstream source kinds",
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        },
+    )?;
     Ok(rows
         .into_iter()
         .filter(|(_, stored, _)| {
@@ -319,7 +317,7 @@ fn leave_followed_sources(
                 "DELETE FROM upstream_members WHERE resource_id = ?1",
                 params![resource_id.as_str()],
             )
-            .map_err(|source| sqlite_error("leave a followed source", source))?;
+            .context("leave a followed source")?;
     }
     remove_empty_sources(connection)
 }
@@ -337,7 +335,7 @@ fn delete_source_rows(connection: &Connection, source_id: &str) -> Result<(), Li
             )
         })
         .map(|_| ())
-        .map_err(|source| sqlite_error("remove upstream source", source))
+        .context("remove upstream source")
 }
 
 pub(crate) fn apply_upstream_change(
@@ -382,7 +380,7 @@ pub(crate) fn apply_upstream_change(
                         timestamp_ms(added_at, "upstream source addedAt")?
                     ],
                 )
-                .map_err(|source| sqlite_error("record upstream source", source))?;
+                .context("record upstream source")?;
             insert_members(transaction, source_id, &change.members)?;
         }
         UpstreamPinChange::Join { expected } => {
@@ -404,7 +402,7 @@ pub(crate) fn apply_upstream_change(
                         expected.upstream_digest.as_str()
                     ],
                 )
-                .map_err(|source| sqlite_error("move upstream pin", source))?;
+                .context("move upstream pin")?;
             if moved != 1 {
                 return Err(LibraryError::Conflict(
                     "the source changed since it was reviewed; review it again".into(),
@@ -439,7 +437,7 @@ fn insert_members(
                     member.baseline_digest.as_str()
                 ],
             )
-            .map_err(|source| sqlite_error("record upstream member", source))?;
+            .context("record upstream member")?;
         write_member_follow(transaction, member)?;
     }
     Ok(())
@@ -462,7 +460,7 @@ fn move_baselines(
                     encode_path(member.upstream_path.as_ref())
                 ],
             )
-            .map_err(|source| sqlite_error("move upstream baseline", source))?;
+            .context("move upstream baseline")?;
         if updated != 1 {
             return Err(LibraryError::Conflict(
                 "a member left the source since it was reviewed; review it again".into(),
@@ -491,7 +489,7 @@ fn stay_at_pin(
             |_| Ok(()),
         )
         .optional()
-        .map_err(|source| sqlite_error("read upstream pin", source))?
+        .context("read upstream pin")?
         .is_some();
     if !unchanged {
         return Err(LibraryError::Conflict(
@@ -511,7 +509,7 @@ fn stay_at_pin(
                 |_| Ok(()),
             )
             .optional()
-            .map_err(|source| sqlite_error("read upstream member", source))?
+            .context("read upstream member")?
             .is_some();
         if !at_baseline {
             return Err(LibraryError::Conflict(
@@ -534,7 +532,7 @@ fn write_member_follow(
             "DELETE FROM upstream_member_updates WHERE resource_id = ?1",
             params![member.resource_id.as_str()],
         )
-        .map_err(|source| sqlite_error("clear member updates", source))?;
+        .context("clear member updates")?;
     if follow == &MemberFollow::default() {
         return Ok(());
     }
@@ -551,7 +549,7 @@ fn write_member_follow(
             ],
         )
         .map(|_| ())
-        .map_err(|source| sqlite_error("record member updates", source))
+        .context("record member updates")
 }
 
 fn forget_check_members(connection: &Connection, source_id: &str) -> Result<(), LibraryError> {
@@ -561,7 +559,7 @@ fn forget_check_members(connection: &Connection, source_id: &str) -> Result<(), 
             params![source_id],
         )
         .map(|_| ())
-        .map_err(|source| sqlite_error("forget the old pin's check members", source))
+        .context("forget the old pin's check members")
 }
 
 /// Moves a source to another folder of its repository (Change source folder): only the path of
@@ -578,7 +576,7 @@ fn repoint_source(
             |row| row.get::<_, String>(0),
         )
         .optional()
-        .map_err(|source| sqlite_error("read upstream source kind", source))?
+        .context("read upstream source kind")?
         .ok_or_else(|| LibraryError::NotFound(format!("source {source_id} was not found")))?;
     let stored = serde_json::from_str::<UpstreamSourceKind>(&stored)
         .map_err(|error| LibraryError::Invalid(format!("decode source {source_id}: {error}")))?;
@@ -608,7 +606,7 @@ fn repoint_source(
             "UPDATE upstream_sources SET kind_json = ?2 WHERE source_id = ?1",
             params![source_id, kind_json],
         )
-        .map_err(|source| sqlite_error("change source folder", source))?;
+        .context("change source folder")?;
     // The last check was of the old folder: its error and any update it found no longer apply.
     // A pause is the user's choice about the source, so it stays.
     connection
@@ -632,7 +630,7 @@ fn repoint_source(
             )
         })
         .map(|_| ())
-        .map_err(|source| sqlite_error("forget the old folder's check", source))
+        .context("forget the old folder's check")
 }
 
 fn record_review(connection: &Connection, change: &UpstreamRowsChange) -> Result<(), LibraryError> {
@@ -670,7 +668,7 @@ pub(crate) fn remove_empty_sources(connection: &Connection) -> Result<(), Librar
             [],
         )
         .map(|_| ())
-        .map_err(|source| sqlite_error("remove a source with no members", source))
+        .context("remove a source with no members")
 }
 
 type SourceRow = (String, String, String, String);
@@ -727,38 +725,35 @@ fn source_from_row(
     connection: &Connection,
     row: SourceRow,
 ) -> Result<StoredUpstreamSource, LibraryError> {
-    let members = connection
-        .prepare_cached(
-            "SELECT members.resource_id, members.upstream_path, members.baseline_digest,
-                    updates.paused, updates.held_digest, updates.resumed_digest
-             FROM upstream_members AS members
-             LEFT JOIN upstream_member_updates AS updates
-               ON updates.resource_id = members.resource_id
-             WHERE members.source_id = ?1
-             ORDER BY members.upstream_path, members.resource_id",
-        )
-        .and_then(|mut statement| {
-            statement
-                .query_map(params![row.0], |row| {
-                    Ok((
-                        (
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                        ),
-                        (
-                            row.get::<_, Option<String>>(3)?,
-                            row.get::<_, Option<String>>(4)?,
-                            row.get::<_, Option<String>>(5)?,
-                        ),
-                    ))
-                })?
-                .collect::<Result<Vec<RawMemberRow>, _>>()
-        })
-        .map_err(|source| sqlite_error("read upstream members", source))?
-        .into_iter()
-        .map(decode_member_row)
-        .collect::<Result<Vec<_>, LibraryError>>()?;
+    let members = super::query_vec(
+        connection,
+        "SELECT members.resource_id, members.upstream_path, members.baseline_digest,
+                updates.paused, updates.held_digest, updates.resumed_digest
+         FROM upstream_members AS members
+         LEFT JOIN upstream_member_updates AS updates
+           ON updates.resource_id = members.resource_id
+         WHERE members.source_id = ?1
+         ORDER BY members.upstream_path, members.resource_id",
+        params![row.0],
+        "read upstream members",
+        |row| {
+            Ok((
+                (
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ),
+                (
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ),
+            ))
+        },
+    )?
+    .into_iter()
+    .map(decode_member_row)
+    .collect::<Result<Vec<_>, LibraryError>>()?;
     build_stored_source(row, members)
 }
 
@@ -773,39 +768,36 @@ fn sources_from_rows(
         &rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
     )
     .map_err(|source| LibraryError::Invalid(format!("encode upstream source ids: {source}")))?;
-    let member_rows = connection
-        .prepare_cached(
-            "SELECT members.source_id, members.resource_id, members.upstream_path,
-                    members.baseline_digest, updates.paused, updates.held_digest,
-                    updates.resumed_digest
-             FROM upstream_members AS members
-             LEFT JOIN upstream_member_updates AS updates
-               ON updates.resource_id = members.resource_id
-             WHERE members.source_id IN (SELECT value FROM json_each(?1))
-             ORDER BY members.source_id, members.upstream_path, members.resource_id",
-        )
-        .and_then(|mut statement| {
-            statement
-                .query_map(params![ids_json], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        (
-                            (
-                                row.get::<_, String>(1)?,
-                                row.get::<_, String>(2)?,
-                                row.get::<_, String>(3)?,
-                            ),
-                            (
-                                row.get::<_, Option<String>>(4)?,
-                                row.get::<_, Option<String>>(5)?,
-                                row.get::<_, Option<String>>(6)?,
-                            ),
-                        ),
-                    ))
-                })?
-                .collect::<Result<Vec<(String, RawMemberRow)>, _>>()
-        })
-        .map_err(|source| sqlite_error("read upstream members", source))?;
+    let member_rows = super::query_vec(
+        connection,
+        "SELECT members.source_id, members.resource_id, members.upstream_path,
+                members.baseline_digest, updates.paused, updates.held_digest,
+                updates.resumed_digest
+         FROM upstream_members AS members
+         LEFT JOIN upstream_member_updates AS updates
+           ON updates.resource_id = members.resource_id
+         WHERE members.source_id IN (SELECT value FROM json_each(?1))
+         ORDER BY members.source_id, members.upstream_path, members.resource_id",
+        params![ids_json],
+        "read upstream members",
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (
+                    (
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ),
+                    (
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<String>>(6)?,
+                    ),
+                ),
+            ))
+        },
+    )?;
     let mut members_by_source: std::collections::HashMap<String, Vec<UpstreamMemberRow>> =
         std::collections::HashMap::with_capacity(rows.len());
     for (source_id, member_row) in member_rows {
@@ -828,24 +820,17 @@ impl LibraryStore {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<StoredUpstreamSource>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT source_id, kind_json, pin_commit, pin_upstream_digest
-                 FROM upstream_sources ORDER BY added_at_ms, source_id LIMIT ?1 OFFSET ?2",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map(
-                        params![
-                            i64::try_from(limit).unwrap_or(i64::MAX),
-                            i64::try_from(offset).unwrap_or(i64::MAX)
-                        ],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                    )?
-                    .collect::<Result<Vec<SourceRow>, _>>()
-            })
-            .map_err(|source| sqlite_error("read upstream sources", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT source_id, kind_json, pin_commit, pin_upstream_digest
+             FROM upstream_sources ORDER BY added_at_ms, source_id LIMIT ?1 OFFSET ?2",
+            params![
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                i64::try_from(offset).unwrap_or(i64::MAX)
+            ],
+            "read upstream sources",
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
         sources_from_rows(&self.connection, rows)
     }
 
@@ -863,15 +848,15 @@ impl LibraryStore {
         moved_sources_of_kind(&self.connection, kind)?
             .into_iter()
             .map(|source_id| {
-                let members = self
-                    .connection
-                    .prepare_cached("SELECT resource_id FROM upstream_members WHERE source_id = ?1")
-                    .and_then(|mut statement| {
-                        statement
-                            .query_map(params![source_id], |row| row.get::<_, String>(0))?
-                            .collect::<Result<BTreeSet<_>, _>>()
-                    })
-                    .map_err(|source| sqlite_error("read upstream members", source))?;
+                let members = super::query_vec(
+                    &self.connection,
+                    "SELECT resource_id FROM upstream_members WHERE source_id = ?1",
+                    params![source_id],
+                    "read upstream members",
+                    |row| row.get::<_, String>(0),
+                )?
+                .into_iter()
+                .collect();
                 Ok((source_id, members))
             })
             .collect()
@@ -890,7 +875,7 @@ impl LibraryStore {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
-            .map_err(|source| sqlite_error("read upstream source", source))?;
+            .context("read upstream source")?;
         row.map(|row| source_from_row(&self.connection, row))
             .transpose()
     }
@@ -914,7 +899,7 @@ impl LibraryStore {
                     })
                     .optional()
             })
-            .map_err(|source| sqlite_error("read upstream source of member", source))?;
+            .context("read upstream source of member")?;
         row.map(|row| source_from_row(&self.connection, row))
             .transpose()
     }
@@ -938,7 +923,7 @@ impl LibraryStore {
                     })
                     .optional()
             })
-            .map_err(|source| sqlite_error("read upstream member", source))?;
+            .context("read upstream member")?;
         row.map(|(kind_json, path)| {
             let kind = serde_json::from_str::<UpstreamSourceKind>(&kind_json).map_err(|error| {
                 LibraryError::Invalid(format!("decode source of {resource_id}: {error}"))
@@ -959,25 +944,21 @@ impl LibraryStore {
     /// what Discover matches its entries against. A Skill whose indexed metadata holds no slug
     /// takes its name's.
     pub fn library_skills(&self) -> Result<Vec<engine::upstream::LibrarySkill>, LibraryError> {
-        let rows = self
-            .connection
-            .prepare_cached(
-                "SELECT id, name, json_extract(payload_json, '$.slug') FROM resources
-                 WHERE kind = 'skill'
-                 ORDER BY name COLLATE NOCASE, id",
-            )
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read library skills", source))?;
+        let rows = super::query_vec(
+            &self.connection,
+            "SELECT id, name, json_extract(payload_json, '$.slug') FROM resources
+             WHERE kind = 'skill'
+             ORDER BY name COLLATE NOCASE, id",
+            [],
+            "read library skills",
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )?;
         rows.into_iter()
             .map(|(id, name, slug)| {
                 Ok(engine::upstream::LibrarySkill {
@@ -991,25 +972,25 @@ impl LibraryStore {
     }
 
     pub fn upstream_member_ids(&self) -> Result<BTreeSet<String>, LibraryError> {
-        self.connection
-            .prepare_cached("SELECT resource_id FROM upstream_members")
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| row.get::<_, String>(0))?
-                    .collect::<Result<BTreeSet<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read upstream members", source))
+        Ok(super::query_vec(
+            &self.connection,
+            "SELECT resource_id FROM upstream_members",
+            [],
+            "read upstream members",
+            |row| row.get::<_, String>(0),
+        )?
+        .into_iter()
+        .collect())
     }
 
     pub(crate) fn upstream_baselines(&self) -> Result<Vec<(String, String, String)>, LibraryError> {
-        self.connection
-            .prepare_cached("SELECT source_id, resource_id, baseline_digest FROM upstream_members")
-            .and_then(|mut statement| {
-                statement
-                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|source| sqlite_error("read upstream baselines", source))
+        super::query_vec(
+            &self.connection,
+            "SELECT source_id, resource_id, baseline_digest FROM upstream_members",
+            [],
+            "read upstream baselines",
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
     }
 
     pub(crate) fn apply_upstream_rows(
@@ -1019,11 +1000,9 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin upstream change", source))?;
+            .context("begin upstream change")?;
         apply_upstream_change(&transaction, change)?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit upstream change", source))
+        transaction.commit().context("commit upstream change")
     }
 
     pub(crate) fn remove_upstream_source(
@@ -1033,7 +1012,7 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin remove source", source))?;
+            .context("begin remove source")?;
         let exists = transaction
             .query_row(
                 "SELECT 1 FROM upstream_sources WHERE source_id = ?1",
@@ -1041,38 +1020,32 @@ impl LibraryStore {
                 |_| Ok(()),
             )
             .optional()
-            .map_err(|source| sqlite_error("read upstream source", source))?
+            .context("read upstream source")?
             .is_some();
         if !exists {
             return Ok(None);
         }
-        let members = {
-            let mut statement = transaction
-                .prepare_cached(
-                    "SELECT resource_id FROM upstream_members WHERE source_id = ?1
-                     ORDER BY resource_id",
-                )
-                .map_err(|source| sqlite_error("read upstream members", source))?;
-            statement
-                .query_map(params![source_id], |row| row.get::<_, String>(0))
-                .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-                .map_err(|source| sqlite_error("read upstream members", source))?
-        };
+        let members = super::query_vec(
+            &transaction,
+            "SELECT resource_id FROM upstream_members WHERE source_id = ?1
+             ORDER BY resource_id",
+            params![source_id],
+            "read upstream members",
+            |row| row.get::<_, String>(0),
+        )?;
         transaction
             .execute(
                 "DELETE FROM upstream_members WHERE source_id = ?1",
                 params![source_id],
             )
-            .map_err(|source| sqlite_error("remove upstream members", source))?;
+            .context("remove upstream members")?;
         transaction
             .execute(
                 "DELETE FROM upstream_sources WHERE source_id = ?1",
                 params![source_id],
             )
-            .map_err(|source| sqlite_error("remove upstream source", source))?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit remove source", source))?;
+            .context("remove upstream source")?;
+        transaction.commit().context("commit remove source")?;
         members
             .into_iter()
             .map(ResourceId::try_new)
@@ -1088,17 +1061,15 @@ impl LibraryStore {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|source| sqlite_error("begin stop updates", source))?;
+            .context("begin stop updates")?;
         let removed = transaction
             .execute(
                 "DELETE FROM upstream_members WHERE resource_id = ?1",
                 params![resource_id],
             )
-            .map_err(|source| sqlite_error("remove upstream member", source))?;
+            .context("remove upstream member")?;
         remove_empty_sources(&transaction)?;
-        transaction
-            .commit()
-            .map_err(|source| sqlite_error("commit stop updates", source))?;
+        transaction.commit().context("commit stop updates")?;
         Ok(removed == 1)
     }
 
@@ -1121,7 +1092,7 @@ impl LibraryStore {
         // while the check is recorded cannot receive what was found at the old one.
         let transaction =
             Transaction::new_unchecked(&self.connection, rusqlite::TransactionBehavior::Immediate)
-                .map_err(|source| sqlite_error("record update check", source))?;
+                .context("record update check")?;
         let stored = transaction
             .query_row(
                 "SELECT kind_json, pin_commit, pin_upstream_digest FROM upstream_sources
@@ -1136,7 +1107,7 @@ impl LibraryStore {
                 },
             )
             .optional()
-            .map_err(|source| sqlite_error("read upstream source", source))?;
+            .context("read upstream source")?;
         let Some(stored) = stored else {
             if matches!(write, UpdateCheckWrite::Checked { .. }) {
                 // The source was removed while the check ran: there is nothing to record.
@@ -1190,7 +1161,7 @@ impl LibraryStore {
             }
         }
         .and_then(|()| transaction.commit())
-        .map_err(|source| sqlite_error("record update check", source))
+        .context("record update check")
     }
 
     fn write_failed_check(
@@ -1326,7 +1297,7 @@ impl LibraryStore {
                 },
             )
             .optional()
-            .map_err(|source| sqlite_error("read update check", source))?;
+            .context("read update check")?;
         let Some((checked_at_ms, last_error, error_kind, commit, digest, notified, paused)) = row
         else {
             return Ok(None);
@@ -1338,23 +1309,18 @@ impl LibraryStore {
             }),
             _ => None,
         };
-        let changed_members = {
-            let mut statement = self
-                .connection
-                .prepare_cached(
-                    "SELECT resource_id FROM upstream_check_members
-                     WHERE source_id = ?1 ORDER BY resource_id",
-                )
-                .map_err(|source| sqlite_error("read update check members", source))?;
-            let ids = statement
-                .query_map(params![source_id], |row| row.get::<_, String>(0))
-                .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-                .map_err(|source| sqlite_error("read update check members", source))?;
-            ids.into_iter()
-                .map(ResourceId::try_new)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(invalid)?
-        };
+        let changed_members = super::query_vec(
+            &self.connection,
+            "SELECT resource_id FROM upstream_check_members
+             WHERE source_id = ?1 ORDER BY resource_id",
+            params![source_id],
+            "read update check members",
+            |row| row.get::<_, String>(0),
+        )?
+        .into_iter()
+        .map(ResourceId::try_new)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(invalid)?;
         let new_members = new_members::offered(&self.connection, source_id)?;
         Ok(Some(engine::upstream::UpstreamCheck {
             checked_at_ms,
