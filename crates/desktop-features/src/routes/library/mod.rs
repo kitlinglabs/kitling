@@ -11,6 +11,8 @@ pub(crate) mod install_sheet;
 pub(crate) mod install_sheet_presenters;
 pub(crate) mod install_sheet_view;
 pub(crate) mod library_changes;
+#[cfg(test)]
+mod library_collection_tests;
 pub(crate) mod library_collection_view;
 pub(crate) mod library_presenters;
 pub(crate) mod library_projection;

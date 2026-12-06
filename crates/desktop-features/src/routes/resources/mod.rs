@@ -2,6 +2,8 @@
 
 pub(crate) mod delete_sheet_presenters;
 pub(crate) mod delete_sheet_view;
+#[cfg(test)]
+mod resource_detail_tests;
 pub(crate) mod resource_inspector;
 pub(crate) mod resource_presenters;
 pub(crate) mod resource_route;

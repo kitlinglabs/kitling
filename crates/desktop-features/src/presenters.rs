@@ -475,6 +475,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scan_timestamps_are_readable_without_changing_the_scan_identity() {
+        assert_eq!(
+            display_scan_timestamp("2026-08-11T13:58:00.000+00:00"),
+            "2026-08-11 13:58:00.000 UTC"
+        );
+        assert_eq!(
+            source_scan_last_checked_label("2026-08-11T13:58:00.000+00:00"),
+            "Last checked 2026-08-11 13:58:00.000 UTC"
+        );
+    }
+
+    #[test]
     fn a_harness_folder_line_names_where_it_came_from() {
         use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
         let state = |folder: &str, from_env: Option<&str>| HarnessConfigurationReadModel {

@@ -8,12 +8,6 @@ mod infrastructure;
 #[cfg_attr(not(feature = "verify"), allow(dead_code))]
 mod verify_app;
 
-#[cfg(test)]
-use desktop_app::library_status::{
-    LibraryDataErrorKind, library_data_error_kind, library_watch_needs_retry,
-};
-#[cfg(test)]
-use desktop_features::presenters::{display_scan_timestamp, source_scan_last_checked_label};
 use desktop_features::shell::desktop_shell::fresh_library;
 
 #[cfg(test)]
@@ -51,8 +45,6 @@ impl AssetSource for AppAssets {
     }
 }
 
-#[cfg(test)]
-use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_features::shell::app_menu::install_menus;
 use desktop_features::shell::app_window::open_main_window;

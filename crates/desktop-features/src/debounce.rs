@@ -136,6 +136,29 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn a_cancelled_callback_never_runs(cx: &mut TestAppContext) {
+        let field = cx.new(|_| Field::default());
+        let later = Duration::from_secs(1);
+        field.update(cx, |field, cx| {
+            field
+                .debounce
+                .schedule(later, cx, |field, _| field.answered.push("cancelled"));
+            field.debounce.cancel();
+        });
+        cx.executor().advance_clock(later);
+        assert!(answered(&field, cx).is_empty());
+
+        // Cancelling ends only what was waiting.
+        field.update(cx, |field, cx| {
+            field
+                .debounce
+                .schedule(later, cx, |field, _| field.answered.push("next"));
+        });
+        cx.executor().advance_clock(later);
+        assert_eq!(answered(&field, cx), ["next"]);
+    }
+
     struct Batcher {
         window: QuietWindow,
         runs: usize,
@@ -197,5 +220,28 @@ mod tests {
             2,
             "the stream runs it at the 30 s max wait"
         );
+    }
+    #[gpui::test]
+    fn cancelling_a_quiet_window_forgets_its_first_request(cx: &mut TestAppContext) {
+        let quiet = Duration::from_secs(2);
+        let batcher = cx.new(|_| Batcher {
+            window: QuietWindow::new(quiet, Duration::from_secs(3)),
+            runs: 0,
+        });
+        nudge(&batcher, cx);
+        batcher.update(cx, |batcher, _| batcher.window.cancel());
+        cx.executor().advance_clock(quiet);
+        assert_eq!(runs(&batcher, cx), 0, "the cancelled request never runs");
+
+        // Measured from the cancelled request, the max wait would end in one second.
+        nudge(&batcher, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        assert_eq!(
+            runs(&batcher, cx),
+            0,
+            "the next request waits its own quiet"
+        );
+        cx.executor().advance_clock(Duration::from_secs(1));
+        assert_eq!(runs(&batcher, cx), 1);
     }
 }

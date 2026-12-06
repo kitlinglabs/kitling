@@ -1,0 +1,880 @@
+//! The Resource detail pane as drawn: its lines about copies, files and plugins, and what each
+//! action on them does.
+
+use crate::shell::desktop_shell::KitlingDesktop;
+use crate::test_harness::{inspector, mount, redraw, rendered, select_resource, settle};
+use desktop_app::navigation::Route;
+use gpui::prelude::*;
+use gpui::{Context, Entity, Window, div};
+
+/// A detail pane over the shell's Resources route, outside the shell, so its events reach only
+/// the test.
+struct ResourceDetailHarness {
+    desktop: Entity<KitlingDesktop>,
+    /// Built over the route's inspector, which exists once a selection has opened it.
+    detail:
+        Option<Entity<crate::routes::resources::resource_route::detail_view::ResourceDetailView>>,
+}
+
+impl ResourceDetailHarness {
+    const fn new(desktop: Entity<KitlingDesktop>, _: &mut Context<Self>) -> Self {
+        Self {
+            desktop,
+            detail: None,
+        }
+    }
+
+    /// The detail pane over the route's inspector; build it after a selection opened the
+    /// inspector.
+    fn detail(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::routes::resources::resource_route::detail_view::ResourceDetailView> {
+        if let Some(detail) = &self.detail {
+            return detail.clone();
+        }
+        let inspector = inspector(self.desktop.read(cx), cx);
+        let (route, library_route) = {
+            let desktop = self.desktop.read(cx);
+            (
+                desktop.resource_route.clone(),
+                desktop.library_route.clone(),
+            )
+        };
+        let selection = route.read(cx).selection().clone();
+        let version_history = route.read(cx).version_history().clone();
+        let library = self.desktop.read(cx).library.clone();
+        let detail = cx.new(|cx| {
+            crate::routes::resources::resource_route::detail_view::ResourceDetailView::new(
+                inspector,
+                &route,
+                &selection,
+                &library_route,
+                version_history,
+                &library,
+                cx,
+            )
+        });
+        self.detail = Some(detail.clone());
+        cx.notify();
+        detail
+    }
+}
+
+impl gpui::Render for ResourceDetailHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().children(self.detail.clone())
+    }
+}
+
+/// A Resource detail whose native sources have the given statuses.
+fn detail_with_sources(
+    statuses: &[domain::resource::SourceStatus],
+) -> engine::read_models::ResourceDetail {
+    let mut detail = desktop_app::resource_test_support::test_resource_detail(
+        "resource-1",
+        "revision",
+        "Read me",
+    );
+    let mut fields = (*detail.resource).clone();
+    fields.sources = statuses
+        .iter()
+        .enumerate()
+        .map(|(index, status)| domain::resource::NativeSourceRef {
+            id: format!("source-{index}"),
+            harness: domain::harness::HarnessId::ClaudeCode,
+            scope: domain::resource::Scope::User,
+            project_id: None,
+            logical_path: format!("/native/{index}/SKILL.md"),
+            real_path: format!("/native/{index}/SKILL.md"),
+            format: domain::resource::RepresentationFormat::AgentSkill,
+            adopted_digest: "bundle".into(),
+            delivered_bundle_digest: None,
+            status: *status,
+            ownership: domain::resource::SourceOwnership::Uncommitted,
+            approved_digest: None,
+            observed_digest: None,
+        })
+        .collect();
+    detail.resource = domain::resource::Resource::try_from_fields(fields)
+        .unwrap_or_else(|error| panic!("test resource should be valid: {error}"));
+    detail
+}
+
+/// Mounts the detail pane showing `detail` and draws it; returns the pane.
+fn show_detail_pane(
+    detail: engine::read_models::ResourceDetail,
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<KitlingDesktop>, &mut gpui::VisualTestContext) {
+    let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
+    view.update_in(cx, |view, window, cx| {
+        select_resource(view, "resource-1", Some(true), cx);
+        view.resource_route
+            .update(cx, |route, cx| route.replace_detail(detail, window, cx));
+    });
+    harness.update_in(cx, ResourceDetailHarness::detail);
+    settle(cx);
+    (view, cx)
+}
+
+/// A detail whose Claude Code user Target the plugin acme-tools provides, every adopted copy
+/// gone, with Kitling's copy there in `copy` (none when `None`), removable on its own when
+/// `removable`.
+fn provided_detail(
+    copy: Option<domain::installation::InstallationStatus>,
+    removable: bool,
+) -> engine::read_models::ResourceDetail {
+    use desktop_app::resource_test_support::{test_receipt, test_target};
+    const ROOT: &str = "/installed/.claude/skills/review";
+    let mut detail = detail_with_sources(&[domain::resource::SourceStatus::Missing]);
+    detail.targets = vec![test_target(
+        "target-cc",
+        domain::harness::HarnessId::ClaudeCode,
+    )];
+    detail.installation_receipts = copy
+        .map(|status| domain::installation::InstallationReceipt {
+            id: desktop_app::test_id("installation-cc"),
+            absolute_path: ROOT.into(),
+            ..test_receipt("cc", domain::harness::HarnessId::ClaudeCode, ROOT, status)
+        })
+        .into_iter()
+        .collect();
+    crate::routes::resources::resource_presenters::tests::provided_by_acme(
+        detail,
+        "target-cc",
+        removable,
+    )
+}
+
+/// A detail whose Claude Code user Target's `CLAUDE.md` holds content Kitling did not write
+/// for this Instruction, when `taken`.
+fn taken_file_detail(taken: bool) -> engine::read_models::ResourceDetail {
+    let mut detail = provided_detail(None, false);
+    detail.plugin_provided.clear();
+    if taken {
+        detail.taken_instruction_files = vec![engine::read_models::TakenInstructionFile {
+            target_id: "target-cc".into(),
+            file_name: "CLAUDE.md".into(),
+        }];
+    }
+    detail
+}
+
+/// Swaps the detail an already mounted [`show_detail_pane`] shows, so one mount checks a line
+/// both present and absent.
+fn replace_shown_detail(
+    view: &Entity<KitlingDesktop>,
+    detail: engine::read_models::ResourceDetail,
+    cx: &mut gpui::VisualTestContext,
+) {
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route
+            .update(cx, |route, cx| route.replace_detail(detail, window, cx));
+    });
+    settle(cx);
+}
+
+fn has_line(id: &'static str, cx: &mut gpui::VisualTestContext) -> bool {
+    cx.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &(id, 0_usize).into()).is_some()
+    })
+}
+
+/// `detail` with the copy at `provided_detail`'s Target listed as a residual unreadable copy.
+fn with_edited_copy(
+    mut detail: engine::read_models::ResourceDetail,
+) -> engine::read_models::ResourceDetail {
+    detail.taken_copies = vec![engine::read_models::TakenCopy {
+        target_ids: vec!["target-cc".into()],
+        path: "/installed/.claude/skills/review".into(),
+        reason: engine::read_models::TakenCopyReason::Unreadable(
+            "its frontmatter isn't valid".into(),
+        ),
+    }];
+    detail
+}
+
+/// `provided_detail` with a second provided Target, Codex for the user, holding a removable
+/// copy of Kitling's too.
+fn two_provided_detail() -> engine::read_models::ResourceDetail {
+    let mut detail = provided_detail(Some(domain::installation::InstallationStatus::InSync), true);
+    let mut codex = detail.targets[0].clone();
+    codex.id = desktop_app::test_id("target-codex");
+    codex.harness = domain::harness::HarnessId::Codex;
+    detail.targets.push(codex);
+    let mut receipt = detail.installation_receipts[0].clone();
+    receipt.id = desktop_app::test_id("installation-codex");
+    receipt.target_id = desktop_app::test_id("target-codex");
+    receipt.harness = domain::harness::HarnessId::Codex;
+    receipt.absolute_path = "/installed/.agents/skills/review".into();
+    receipt.artifact_root = "/installed/.agents/skills/review".into();
+    detail.installation_receipts.push(receipt);
+    detail
+        .plugin_provided
+        .push(engine::read_models::PluginProvidedTarget {
+            target_id: "target-codex".into(),
+            plugin: "acme-tools".into(),
+            marketplace_repository: None,
+        });
+    detail.removable_copies.push("target-codex".into());
+    detail
+}
+
+#[gpui::test]
+fn installed_nowhere_detail_offers_delete_from_library(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
+    use domain::resource::SourceStatus;
+    use std::{cell::Cell, rc::Rc};
+    let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
+    let show = |statuses: &[SourceStatus], cx: &mut gpui::VisualTestContext| {
+        let detail = detail_with_sources(statuses);
+        view.update_in(cx, |view, window, cx| {
+            select_resource(view, "resource-1", Some(true), cx);
+            view.resource_route
+                .update(cx, |route, cx| route.replace_detail(detail, window, cx));
+        });
+        settle(cx);
+    };
+    let delete_offered = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &"delete-installed-nowhere-resource".into())
+                .is_some()
+        })
+    };
+
+    // The route builds the inspector the harness's pane shows when a selection first opens it.
+    show(&[SourceStatus::Missing, SourceStatus::InSync], cx);
+    let detail_view = harness.update_in(cx, ResourceDetailHarness::detail);
+    let deletes = Rc::new(Cell::new(0_usize));
+    cx.update(|_, cx| {
+        let deletes = deletes.clone();
+        cx.subscribe(&detail_view, move |_, event, _| {
+            if *event == ResourceDetailEvent::Delete {
+                deletes.set(deletes.get() + 1);
+            }
+        })
+        .detach();
+    });
+    settle(cx);
+    assert!(!delete_offered(cx), "a present copy remains");
+
+    show(&[SourceStatus::Missing, SourceStatus::Missing], cx);
+    let center = cx.update(|window, _| {
+        let delete = desktop_ui::rendered_node(window, "delete-installed-nowhere-resource");
+        assert_eq!(delete.role(), Some(gpui::Role::Button));
+        assert_eq!(delete.label(), Some("Delete from Library"));
+        delete.bounds().center()
+    });
+    cx.simulate_click(center, gpui::Modifiers::none());
+    assert_eq!(
+        deletes.get(),
+        1,
+        "Delete from Library uses the existing delete flow"
+    );
+}
+
+/// Every enabled harness has every Resource, so a Resource installed as usual shows no harness
+/// marks and no identity row under its title; usage lives in the list's activity bars.
+#[gpui::test]
+fn an_installed_resource_shows_no_harness_marks(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = show_detail_pane(
+        detail_with_sources(&[domain::resource::SourceStatus::InSync]),
+        cx,
+    );
+    cx.update(|window, _| {
+        for id in [
+            "resource-availability-claude-code",
+            "resource-identity-row",
+            "resource-fact-usage",
+        ] {
+            assert!(
+                gpui_base::test_support::find(window, &[], &id.into()).is_none(),
+                "{id} is not drawn"
+            );
+        }
+        desktop_ui::rendered_node(window, "resource-description");
+    });
+}
+
+/// A taken instruction file shows one line, "Claude Code already has a CLAUDE.md", with
+/// Replace and Keep; a free one shows none.
+#[gpui::test]
+fn a_taken_instruction_file_shows_one_line_with_replace_and_keep(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = show_detail_pane(taken_file_detail(true), cx);
+    cx.update(|window, _| {
+        let node = |id: (&'static str, usize)| desktop_ui::rendered_node(window, id);
+        let line = node(("resource-taken-file", 0));
+        assert_eq!(line.role(), Some(gpui::Role::Group));
+        assert_eq!(line.label(), Some("Claude Code already has a CLAUDE.md"));
+        assert_eq!(
+            node(("resource-taken-file-replace", 0)).label(),
+            Some("Replace")
+        );
+        assert_eq!(node(("resource-taken-file-keep", 0)).label(), Some("Keep"));
+    });
+
+    replace_shown_detail(&view, taken_file_detail(false), cx);
+    assert!(
+        !has_line("resource-taken-file", cx),
+        "a free instruction file shows no taken line"
+    );
+}
+
+/// A Codex user Target that reads `AGENTS.override.md` instead shows one status line, "Codex is
+/// using AGENTS.override.md instead"; none without the override.
+#[gpui::test]
+fn an_instruction_override_shows_one_status_line(cx: &mut gpui::TestAppContext) {
+    let mut detail = taken_file_detail(false);
+    detail.targets[0].harness = domain::harness::HarnessId::Codex;
+    let mut overridden = detail.clone();
+    overridden.instruction_overrides = vec![engine::read_models::InstructionOverride {
+        target_id: "target-cc".into(),
+        file_name: "AGENTS.override.md".into(),
+    }];
+    let (view, cx) = show_detail_pane(overridden, cx);
+    cx.update(|window, _| {
+        let line = desktop_ui::rendered_node(window, ("resource-instruction-override", 0_usize));
+        assert_eq!(line.role(), Some(gpui::Role::Status));
+        assert_eq!(
+            line.label(),
+            Some("Codex is using AGENTS.override.md instead")
+        );
+    });
+
+    replace_shown_detail(&view, detail, cx);
+    assert!(
+        !has_line("resource-instruction-override", cx),
+        "no override shows no line"
+    );
+}
+
+/// Replace and Keep each send their own intent for the line they sit on.
+#[gpui::test]
+fn replace_and_keep_send_their_own_intent(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_presenters::TakenFileChoice;
+    use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
+    let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
+    view.update_in(cx, |view, window, cx| {
+        select_resource(view, "resource-1", Some(true), cx);
+        view.resource_route.update(cx, |route, cx| {
+            route.replace_detail(taken_file_detail(true), window, cx);
+        });
+    });
+    let detail_view = harness.update_in(cx, ResourceDetailHarness::detail);
+    settle(cx);
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update({
+        let events = events.clone();
+        |_, cx| {
+            cx.subscribe(&detail_view, move |_, event: &ResourceDetailEvent, _| {
+                events.borrow_mut().push(event.clone());
+            })
+            .detach();
+        }
+    });
+    for id in ["resource-taken-file-replace", "resource-taken-file-keep"] {
+        cx.run_until_parked();
+        redraw(cx);
+        let bounds =
+            cx.update(|window, _| desktop_ui::rendered_node(window, (id, 0_usize)).bounds());
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        settle(cx);
+    }
+    assert_eq!(
+        *events.borrow(),
+        [
+            ResourceDetailEvent::TakenFile(0, TakenFileChoice::Replace),
+            ResourceDetailEvent::TakenFile(0, TakenFileChoice::Keep),
+        ]
+    );
+}
+
+/// A saved-copy note renders calmly under Versions ("Cursor's copy was saved in Version
+/// history · View") and clicking View emits `ViewSavedCopy` for that saved revision.
+#[gpui::test]
+fn saved_copy_note_under_versions_opens_version_history_on_that_revision(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
+    let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
+    let saved_revision =
+        desktop_app::test_id::<domain::identifiers::RevisionId>("rev-saved-cursor");
+    let mut detail = provided_detail(None, false);
+    detail.recent_saved_copies = vec![engine::read_models::SavedCopyNote {
+        harness: domain::harness::HarnessId::Cursor,
+        revision_id: saved_revision.clone(),
+    }];
+    view.update_in(cx, |view, window, cx| {
+        select_resource(view, "resource-1", Some(true), cx);
+        view.resource_route.update(cx, |route, cx| {
+            route.replace_detail(detail, window, cx);
+        });
+    });
+    let detail_view = harness.update_in(cx, ResourceDetailHarness::detail);
+    settle(cx);
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update({
+        let events = events.clone();
+        |_, cx| {
+            cx.subscribe(&detail_view, move |_, event: &ResourceDetailEvent, _| {
+                events.borrow_mut().push(event.clone());
+            })
+            .detach();
+        }
+    });
+    redraw(cx);
+    let bounds = cx.update(|window, _| {
+        let note = desktop_ui::rendered_node(window, ("resource-saved-copy", 0_usize));
+        assert_eq!(note.role(), Some(gpui::Role::Status));
+        assert_eq!(
+            note.label(),
+            Some("Cursor's copy was saved in Version history")
+        );
+        let view_btn = desktop_ui::rendered_node(window, ("resource-saved-copy-view", 0_usize));
+        assert_eq!(view_btn.role(), Some(gpui::Role::Button));
+        assert_eq!(view_btn.label(), Some("View Cursor's saved copy"));
+        view_btn.bounds()
+    });
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    settle(cx);
+    assert_eq!(
+        *events.borrow(),
+        [ResourceDetailEvent::ViewSavedCopy(saved_revision)]
+    );
+}
+
+/// A Target a plugin provides reads as installed there (S4b) without a line of its own: the
+/// Source row already says where the Resource is from, and Kitling has no copy to remove.
+#[gpui::test]
+fn a_provided_target_reads_as_installed_without_a_line(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = show_detail_pane(provided_detail(None, false), cx);
+    assert!(
+        !cx.update(|window, _| {
+            gpui_base::test_support::find(
+                window,
+                &[],
+                &("resource-plugin-provided", 0_usize).into(),
+            )
+            .is_some()
+        }),
+        "nothing to say beyond where it is from"
+    );
+    assert!(
+        !rendered("resource-installed-in-none", cx),
+        "a plugin provides it, so it is installed somewhere"
+    );
+    assert!(
+        !rendered("resource-installed-nowhere-badge", cx),
+        "no Not installed anywhere badge while a plugin provides it"
+    );
+    assert!(
+        !cx.update(|window, _| {
+            gpui_base::test_support::find(
+                window,
+                &[],
+                &("resource-plugin-provided-remove", 0_usize).into(),
+            )
+            .is_some()
+        }),
+        "no copy of Kitling's, nothing to remove"
+    );
+}
+
+/// Remove copy is a link beside the reason. Each step replaces it in place, never a toast:
+/// busy while it runs, then "Copy removed" with focus on the line's reason, or why nothing was
+/// removed with Try again.
+#[gpui::test]
+fn remove_copy_steps_replace_the_action_and_keep_focus(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_presenters::{
+        COPY_NOT_REMOVED, PluginCopyPhase, PluginCopyRemoval,
+    };
+    let (view, cx) = show_detail_pane(
+        provided_detail(Some(domain::installation::InstallationStatus::InSync), true),
+        cx,
+    );
+    let node = |id: (&'static str, usize), cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| desktop_ui::rendered_node(window, id))
+    };
+    assert_eq!(
+        node(("resource-plugin-provided-remove", 0_usize), cx).label(),
+        Some(crate::routes::resources::resource_presenters::REMOVE_COPY)
+    );
+    let removal = PluginCopyRemoval {
+        resource_id: desktop_app::test_id("resource-1"),
+        target_id: "target-cc".into(),
+        phase: PluginCopyPhase::Removing,
+    };
+    view.update(cx, |view, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.set_plugin_copy_removal(Some(removal.clone()), cx);
+        });
+    });
+    settle(cx);
+    assert_eq!(
+        node(("resource-plugin-provided-remove", 0_usize), cx).label(),
+        Some("Removing"),
+        "Remove copy has its own busy state"
+    );
+
+    let finish = |phase, cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.resource_route.update(cx, |route, cx| {
+                route.finish_plugin_copy_removal(removal.clone(), phase, window, cx);
+            });
+        });
+        settle(cx);
+    };
+    finish(PluginCopyPhase::Failed(COPY_NOT_REMOVED), cx);
+    let status = node(("resource-plugin-provided-status", 0_usize), cx);
+    assert_eq!(status.role(), Some(gpui::Role::Status));
+    assert_eq!(
+        status.label(),
+        Some(crate::routes::resources::resource_presenters::COPY_NOT_REMOVED)
+    );
+    assert_eq!(
+        node(("resource-plugin-provided-remove", 0_usize), cx).label(),
+        Some(crate::presenters::TRY_AGAIN),
+        "one recovery, on the line"
+    );
+    assert_eq!(
+        node(("resource-plugin-provided-reason", 0_usize), cx).focused(),
+        Some(true),
+        "focus lands on the line's reason"
+    );
+
+    finish(PluginCopyPhase::Removed, cx);
+    assert_eq!(
+        node(("resource-plugin-provided-status", 0_usize), cx).label(),
+        Some(crate::routes::resources::resource_presenters::COPY_REMOVED)
+    );
+    assert!(!cx.update(|window, _| {
+        gpui_base::test_support::find(
+            window,
+            &[],
+            &("resource-plugin-provided-remove", 0_usize).into(),
+        )
+        .is_some()
+    }));
+    assert_eq!(
+        node(("resource-plugin-provided-reason", 0_usize), cx).focused(),
+        Some(true)
+    );
+
+    // The refreshed detail has no copy of Kitling's left: still installed, by the plugin.
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.replace_detail(provided_detail(None, false), window, cx);
+        });
+    });
+    settle(cx);
+    assert_eq!(
+        node(("resource-plugin-provided-status", 0_usize), cx).label(),
+        Some(crate::routes::resources::resource_presenters::COPY_REMOVED)
+    );
+    assert!(!rendered("resource-installed-in-none", cx));
+    assert!(!rendered("resource-installed-nowhere-badge", cx));
+}
+
+/// Remove copy finds its Target among the provided ones and, when no Library can take the
+/// removal, says so on that line with its recovery instead of a toast.
+#[gpui::test]
+fn remove_copy_without_a_library_says_why_on_its_line(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
+    let (view, cx) = show_detail_pane(
+        provided_detail(Some(domain::installation::InstallationStatus::InSync), true),
+        cx,
+    );
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.handle_detail_event(ResourceDetailEvent::RemovePluginCopy(0), window, cx);
+        });
+    });
+    settle(cx);
+    assert!(
+        !cx.has_pending_prompt(),
+        "with no Library open, it does not ask about a removal it cannot do"
+    );
+    cx.update(|window, _| {
+        let status =
+            desktop_ui::rendered_node(window, ("resource-plugin-provided-status", 0_usize));
+        assert_eq!(
+            status.label(),
+            Some(crate::routes::resources::resource_presenters::COPY_NOT_REMOVED)
+        );
+        assert_eq!(
+            desktop_ui::rendered_node(window, ("resource-plugin-provided-remove", 0_usize)).label(),
+            Some(crate::presenters::TRY_AGAIN)
+        );
+    });
+}
+
+/// An edited copy is named on its taken copy line, but a Missing copy at another Target is
+/// not, so it gets an attention line of its own.
+#[gpui::test]
+fn an_edited_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui::TestAppContext) {
+    let mut detail = with_edited_copy(provided_detail(
+        Some(domain::installation::InstallationStatus::Modified),
+        false,
+    ));
+    let mut codex = detail.targets[0].clone();
+    codex.id = desktop_app::test_id("target-codex");
+    codex.harness = domain::harness::HarnessId::Codex;
+    detail.targets.push(codex);
+    let mut missing = detail.installation_receipts[0].clone();
+    missing.id = desktop_app::test_id("installation-codex");
+    missing.target_id = desktop_app::test_id("target-codex");
+    missing.harness = domain::harness::HarnessId::Codex;
+    missing.absolute_path = "/installed/.agents/skills/review".into();
+    missing.artifact_root = "/installed/.agents/skills/review".into();
+    missing.status = domain::installation::InstallationStatus::Missing;
+    detail.installation_receipts.push(missing);
+    let (_, cx) = show_detail_pane(detail, cx);
+    assert!(
+        rendered("resource-attention", cx),
+        "the Missing Codex copy still needs attention"
+    );
+}
+
+/// An unreadable edited copy at a provided Target: its plugin line only says "Has its own edits",
+/// with no Remove copy, and the residual "Not synced: …" line offers Show in Finder (never Use
+/// Kitling's version or Review).
+#[gpui::test]
+fn an_edited_provided_copy_offers_show_in_finder_and_never_review(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_presenters::SHOW_COPY_IN_FINDER;
+    let (_, cx) = show_detail_pane(
+        with_edited_copy(provided_detail(
+            Some(domain::installation::InstallationStatus::Modified),
+            false,
+        )),
+        cx,
+    );
+    redraw(cx);
+    cx.update(|window, _| {
+        let node = |id: &'static str| desktop_ui::rendered_node(window, (id, 0_usize));
+        let status = node("resource-plugin-provided-status");
+        assert_eq!(status.role(), Some(gpui::Role::Status));
+        assert_eq!(
+            status.label(),
+            Some(crate::routes::resources::resource_presenters::COPY_EDITED)
+        );
+        assert!(
+            gpui_base::test_support::find(
+                window,
+                &[],
+                &("resource-plugin-provided-remove", 0_usize).into()
+            )
+            .is_none()
+        );
+        assert_eq!(
+            node("resource-taken-copy").label(),
+            Some("Not synced: Claude Code's copy can't be read (its frontmatter isn't valid).")
+        );
+        let show = node("resource-taken-copy-show");
+        assert_eq!(show.role(), Some(gpui::Role::Button));
+        assert_eq!(show.label(), Some(SHOW_COPY_IN_FINDER));
+        assert!(
+            gpui_base::test_support::snapshots(window)
+                .iter()
+                .all(|node| node.label() != Some("Review")),
+            "nothing offers Review for a copy"
+        );
+    });
+    assert!(
+        !rendered("resource-delivery-exception", cx),
+        "said once, on the copy's own lines"
+    );
+    assert!(
+        !rendered("resource-attention", cx),
+        "nor given an attention line"
+    );
+}
+
+/// The inspector says nothing about a Harness's copy: an edit made there is the user's.
+#[gpui::test]
+fn a_harness_copy_shows_no_exception_line(cx: &mut gpui::TestAppContext) {
+    use domain::resource::SourceStatus;
+    let (_, cx) = show_detail_pane(detail_with_sources(&[SourceStatus::InSync]), cx);
+    assert!(cx.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &"resource-delivery-exception".into()).is_none()
+    }));
+}
+
+/// The header's Edit button shows the source; while editing the header offers Cancel and Save
+/// in its place, and Cancel, with nothing changed, returns to Preview.
+#[gpui::test]
+fn the_header_edit_button_becomes_cancel_and_save_while_editing(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = show_detail_pane(detail_with_sources(&[]), cx);
+    let toggle = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| desktop_ui::rendered_node(window, "resource-edit-toggle"))
+    };
+    let source_mode = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| inspector(view, cx).read(cx).editing())
+    };
+    let edit = toggle(cx);
+    assert_eq!(edit.role(), Some(gpui::Role::Button));
+    assert_eq!(edit.label(), Some("Edit"));
+    assert!(!source_mode(cx));
+    assert!(
+        cx.update(|window, _| gpui_base::test_support::find(
+            window,
+            &[],
+            &"resource-content-mode-selector".into()
+        )
+        .is_none()),
+        "no Preview and Edit tabs"
+    );
+
+    cx.simulate_click(edit.bounds().center(), gpui::Modifiers::none());
+    settle(cx);
+    assert!(source_mode(cx));
+    let (cancel, save) = cx.update(|window, _| {
+        (
+            desktop_ui::rendered_node(window, "cancel-resource-edit"),
+            desktop_ui::rendered_node(window, "save-resource-edit"),
+        )
+    });
+    assert_eq!(cancel.label(), Some("Cancel"));
+    assert_eq!(save.label(), Some("Save"));
+    assert_eq!(
+        save.disabled(),
+        Some(true),
+        "nothing changed, nothing to save"
+    );
+    assert!(
+        cx.update(|window, _| gpui_base::test_support::find(
+            window,
+            &[],
+            &"resource-edit-toggle".into()
+        )
+        .is_none()),
+        "no Done"
+    );
+
+    // This pane is not the route's own, so Cancel's report is applied here as the route does;
+    // the Library tests click it end to end.
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route
+            .update(cx, |route, cx| route.discard_and_finish_editing(window, cx));
+    });
+    settle(cx);
+    assert!(!source_mode(cx));
+    assert_eq!(toggle(cx).label(), Some("Edit"));
+}
+
+/// A Remove copy asked for while another runs on the same Resource never starts: the running
+/// one stays on "Removing". (The Library holds the Resource busy only once a removal is
+/// submitted; `a_copy_removal_keeps_holding_delete_across_a_reopen` covers that hold.)
+#[gpui::test]
+fn a_refused_remove_copy_keeps_the_running_one(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_presenters::{PluginCopyPhase, PluginCopyRemoval};
+    let (view, cx) = show_detail_pane(two_provided_detail(), cx);
+    let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
+    let removing = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.resource_route.read(cx).plugin_copy_removal().cloned()
+        })
+    };
+    let first = PluginCopyRemoval {
+        resource_id,
+        target_id: "target-cc".into(),
+        phase: PluginCopyPhase::Removing,
+    };
+    view.update(cx, |view, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.start_plugin_copy_removal(first.clone(), cx);
+        });
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_plugin_copy_removal(1, window, cx);
+        });
+    });
+    settle(cx);
+    assert_eq!(
+        removing(cx),
+        Some(first.clone()),
+        "the running one stays Removing"
+    );
+    assert!(!cx.has_pending_prompt(), "the second removal asked anyway");
+    assert_eq!(
+        cx.update(|window, _| desktop_ui::rendered_node(
+            window,
+            ("resource-plugin-provided-remove", 0_usize)
+        ))
+        .label(),
+        Some("Removing")
+    );
+
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.finish_plugin_copy_removal(first.clone(), PluginCopyPhase::Removed, window, cx);
+        });
+    });
+    assert_eq!(
+        removing(cx).map(|removal| removal.phase),
+        Some(PluginCopyPhase::Removed)
+    );
+}
+
+/// A running Remove copy's line ends with its own answer; a re-open leaves it running, and a
+/// Library switch, whose answers are dropped, ends it so it never stays on "Removing".
+#[gpui::test]
+fn a_remove_copy_line_ends_with_its_answer_or_a_library_switch(cx: &mut gpui::TestAppContext) {
+    use crate::routes::library::library_session_controller::LibrarySessionEvent;
+    use crate::routes::resources::resource_presenters::{PluginCopyPhase, PluginCopyRemoval};
+    let (view, cx) = show_detail_pane(
+        provided_detail(Some(domain::installation::InstallationStatus::InSync), true),
+        cx,
+    );
+    let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
+    let removing = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.resource_route.read(cx).plugin_copy_removal().cloned()
+        })
+    };
+    let removal = PluginCopyRemoval {
+        resource_id,
+        target_id: "target-cc".into(),
+        phase: PluginCopyPhase::Removing,
+    };
+    view.update(cx, |view, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.start_plugin_copy_removal(removal.clone(), cx);
+        });
+    });
+    assert_eq!(removing(cx), Some(removal.clone()));
+
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.finish_plugin_copy_removal(removal.clone(), PluginCopyPhase::Removed, window, cx);
+        });
+    });
+    assert_eq!(
+        removing(cx).map(|removal| removal.phase),
+        Some(PluginCopyPhase::Removed),
+        "the line shows how it ended"
+    );
+
+    view.update(cx, |view, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.start_plugin_copy_removal(removal.clone(), cx);
+        });
+    });
+    let library = view.read_with(cx, |view, _| view.library.clone());
+    library.update(cx, |_, cx| cx.emit(LibrarySessionEvent::Detached));
+    settle(cx);
+    assert_eq!(
+        removing(cx),
+        Some(removal.clone()),
+        "a re-open does not end a removal whose answer is still coming"
+    );
+
+    view.update(cx, |view, cx| {
+        view.resource_route.update(
+            cx,
+            crate::routes::resources::resource_route::ResourceRoute::reset_for_library_switch,
+        );
+    });
+    assert_eq!(removing(cx), None, "the line does not stay on Removing");
+}

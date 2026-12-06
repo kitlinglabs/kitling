@@ -65,3 +65,76 @@ impl BusyRetry {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext as _, Entity, TestAppContext};
+
+    #[derive(Default)]
+    struct Reader {
+        retry: BusyRetry,
+        asked: usize,
+    }
+
+    /// Answers the reader's read busy; whether it will ask again.
+    fn answer_busy(reader: &Entity<Reader>, cx: &mut TestAppContext) -> bool {
+        reader.update(cx, |reader, cx| {
+            reader.retry.schedule(cx, |reader, _| reader.asked += 1)
+        })
+    }
+
+    fn asked_after(pause: Duration, reader: &Entity<Reader>, cx: &TestAppContext) -> usize {
+        cx.executor().advance_clock(pause);
+        cx.run_until_parked();
+        reader.read_with(cx, |reader, _| reader.asked)
+    }
+
+    #[gpui::test]
+    fn a_busy_read_is_asked_again_after_each_pause_then_gives_up(cx: &mut TestAppContext) {
+        let reader = cx.new(|_| Reader::default());
+        for (asked, pause) in BUSY_BACKOFF.into_iter().enumerate() {
+            assert!(answer_busy(&reader, cx), "retry {asked}");
+            assert_eq!(asked_after(pause / 2, &reader, cx), asked, "{pause:?}");
+            assert_eq!(asked_after(pause / 2, &reader, cx), asked + 1, "{pause:?}");
+        }
+        assert!(!answer_busy(&reader, cx), "every pause was used");
+    }
+
+    #[gpui::test]
+    fn a_reset_drops_the_waiting_retry_and_starts_over(cx: &mut TestAppContext) {
+        let reader = cx.new(|_| Reader::default());
+        answer_busy(&reader, cx);
+        answer_busy(&reader, cx);
+        reader.update(cx, |reader, _| reader.retry.reset());
+        assert_eq!(asked_after(Duration::from_secs(5), &reader, cx), 0);
+        assert_eq!(
+            reader.update(cx, |reader, _| reader.retry.next_pause()),
+            Some(BUSY_BACKOFF[0])
+        );
+    }
+
+    #[test]
+    fn only_a_busy_library_or_a_full_queue_is_asked_again() {
+        for (error, busy) in [
+            (
+                SupervisorError::Request(RequestError::Busy {
+                    reason: String::new(),
+                }),
+                true,
+            ),
+            (
+                SupervisorError::QueueFull(runtime::errors::RequestQueue::Resource),
+                true,
+            ),
+            (
+                SupervisorError::Request(RequestError::Storage {
+                    detail: String::new(),
+                }),
+                false,
+            ),
+        ] {
+            assert_eq!(is_busy(&error), busy, "{error:?}");
+        }
+    }
+}

@@ -14,6 +14,14 @@ pub(super) fn snapshot(name: &str, content: &str) -> ResourceEditSnapshot {
 }
 
 #[test]
+fn tags_are_trimmed_and_empty_values_are_removed() {
+    assert_eq!(
+        parse_tags(" review, adopted, , Security "),
+        vec!["review", "adopted", "Security"]
+    );
+}
+
+#[test]
 fn matches_inputs_agrees_with_snapshot_equality() {
     let base = ResourceEditSnapshot::new(
         "Review",

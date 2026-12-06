@@ -1,5 +1,4 @@
 use super::*;
-use desktop_app::resource_edit_session::parse_tags;
 use domain::harness::HarnessId;
 use std::ffi::OsString;
 
@@ -140,65 +139,6 @@ fn supplied_brand_assets_keep_their_artwork() {
             assert!(!svg.contains(text), "{harness:?} should not contain {text}");
         }
     }
-}
-
-#[test]
-fn manual_refresh_is_only_contextual_for_a_watch_error() {
-    assert!(library_watch_needs_retry(&LibraryWatchStatus::Error(
-        desktop_app::library_session::LibraryWatchStatusError::RegistrationFailed
-    )));
-    assert!(!library_watch_needs_retry(&LibraryWatchStatus::Starting));
-    assert!(!library_watch_needs_retry(
-        &LibraryWatchStatus::WaitingForLibrary
-    ));
-    assert!(!library_watch_needs_retry(&LibraryWatchStatus::Watching));
-    assert!(!library_watch_needs_retry(&LibraryWatchStatus::Pending));
-}
-
-#[test]
-fn local_library_errors_are_deduplicated_and_page_failures_take_priority() {
-    assert_eq!(
-        library_data_error_kind(
-            false,
-            &desktop_app::library_session::LibraryOpen::default(),
-            true,
-            &LibraryWatchStatus::Error(
-                desktop_app::library_session::LibraryWatchStatusError::RegistrationFailed
-            ),
-        ),
-        Some(LibraryDataErrorKind::Refresh),
-    );
-    assert_eq!(
-        library_data_error_kind(
-            true,
-            &desktop_app::library_session::LibraryOpen::default(),
-            true,
-            &LibraryWatchStatus::Error(
-                desktop_app::library_session::LibraryWatchStatusError::RegistrationFailed
-            ),
-        ),
-        Some(LibraryDataErrorKind::Items),
-    );
-}
-
-#[test]
-fn scan_timestamps_are_readable_without_changing_the_scan_identity() {
-    assert_eq!(
-        display_scan_timestamp("2026-08-11T13:58:00.000+00:00"),
-        "2026-08-11 13:58:00.000 UTC"
-    );
-    assert_eq!(
-        source_scan_last_checked_label("2026-08-11T13:58:00.000+00:00"),
-        "Last checked 2026-08-11 13:58:00.000 UTC"
-    );
-}
-
-#[test]
-fn tags_are_trimmed_and_empty_values_are_removed() {
-    assert_eq!(
-        parse_tags(" review, adopted, , Security "),
-        vec!["review", "adopted", "Security"]
-    );
 }
 
 #[cfg(target_os = "macos")]

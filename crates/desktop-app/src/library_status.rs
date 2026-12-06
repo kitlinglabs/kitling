@@ -36,3 +36,44 @@ pub const fn library_data_error_kind(
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{LibraryDataErrorKind, library_data_error_kind, library_watch_needs_retry};
+    use crate::library_session::{LibraryOpen, LibraryWatchStatus, LibraryWatchStatusError};
+
+    #[test]
+    fn manual_refresh_is_only_contextual_for_a_watch_error() {
+        assert!(library_watch_needs_retry(&LibraryWatchStatus::Error(
+            LibraryWatchStatusError::RegistrationFailed
+        )));
+        assert!(!library_watch_needs_retry(&LibraryWatchStatus::Starting));
+        assert!(!library_watch_needs_retry(
+            &LibraryWatchStatus::WaitingForLibrary
+        ));
+        assert!(!library_watch_needs_retry(&LibraryWatchStatus::Watching));
+        assert!(!library_watch_needs_retry(&LibraryWatchStatus::Pending));
+    }
+
+    #[test]
+    fn local_library_errors_are_deduplicated_and_page_failures_take_priority() {
+        assert_eq!(
+            library_data_error_kind(
+                false,
+                &LibraryOpen::default(),
+                true,
+                &LibraryWatchStatus::Error(LibraryWatchStatusError::RegistrationFailed),
+            ),
+            Some(LibraryDataErrorKind::Refresh),
+        );
+        assert_eq!(
+            library_data_error_kind(
+                true,
+                &LibraryOpen::default(),
+                true,
+                &LibraryWatchStatus::Error(LibraryWatchStatusError::RegistrationFailed),
+            ),
+            Some(LibraryDataErrorKind::Items),
+        );
+    }
+}

@@ -69,6 +69,7 @@ gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 gpui-component = { workspace = true, features = ["test-support"] }
 gpui-verify = { workspace = true, features = ["test-support"] }
 library-backend.workspace = true
+proptest.workspace = true
 storage = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"] }
