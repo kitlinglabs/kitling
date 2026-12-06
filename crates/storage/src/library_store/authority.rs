@@ -3,7 +3,7 @@
 use super::SqliteResultExt as _;
 use super::{
     AUTHORITY_OPERATION_KEY, LibraryStore, commit_error, installation_history, installations,
-    resource_authority, targets,
+    targets,
 };
 use crate::{LibraryError, authoring::InstallationPrecondition};
 use chrono::Utc;
@@ -28,32 +28,6 @@ impl LibraryStore {
             return Ok(None);
         };
         Ok(Some(resource))
-    }
-
-    /// Loads one durable resource and its verified canonical files in a single pass.
-    ///
-    /// This is useful for operations that need both the resource metadata and the bundle bytes;
-    /// it avoids reading and verifying the same canonical files twice.
-    pub fn resource_with_files(
-        &self,
-        resource_id: &str,
-    ) -> Result<Option<(Resource, engine::canonical_bundle::CanonicalBundle)>, LibraryError> {
-        resource_authority::read_resource_with_files(self, resource_id)
-    }
-
-    /// Loads one durable resource's metadata from `SQLite` only.
-    ///
-    /// Never reads or verifies canonical files, so a resource whose files are missing still
-    /// loads. Entrypoint content is not hydrated.
-    pub fn resource_metadata(&self, resource_id: &str) -> Result<Option<Resource>, LibraryError> {
-        resource_authority::read_resource_metadata(self, resource_id)
-    }
-
-    pub(super) fn decode_resource_payload(
-        resource_id: &str,
-        payload: Option<&str>,
-    ) -> Result<Option<Resource>, LibraryError> {
-        resource_authority::decode_resource_payload(resource_id, payload)
     }
 
     /// Reconstructs the authoritative typed library snapshot from `SQLite` and canonical files.
@@ -232,16 +206,6 @@ impl LibraryStore {
             "receipt canonical authority verified"
         );
         Ok(())
-    }
-
-    fn authoritative_resources(&self) -> Result<Vec<Resource>, LibraryError> {
-        resource_authority::read_authoritative_resources(self, true)
-    }
-
-    /// Every Resource's metadata from `SQLite` in one query; canonical files are not read and
-    /// entrypoint content is not hydrated.
-    pub fn authoritative_resource_metadata(&self) -> Result<Vec<Resource>, LibraryError> {
-        resource_authority::read_authoritative_resources(self, false)
     }
 
     pub fn entrypoint_content(&self, resource: &Resource) -> Result<String, LibraryError> {

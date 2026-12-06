@@ -6,7 +6,7 @@
 use super::{
     GLOBAL_INSTRUCTION_SQL_RESOURCES, LibraryError, LibraryStore, SqliteResultExt as _, query_vec,
 };
-use domain::{harness::HarnessId, identifiers::ResourceId, resource::ResourceKind};
+use domain::{identifiers::ResourceId, resource::ResourceKind};
 use engine::read_models::{TagMember, TagSummary};
 use std::collections::BTreeMap;
 
@@ -126,9 +126,7 @@ impl LibraryStore {
             let Some(summary) = tags.get_mut(&tag) else {
                 continue;
             };
-            let harness = HarnessId::parse(&harness).map_err(|_| {
-                LibraryError::Invalid(format!("indexed harness {harness} is invalid"))
-            })?;
+            let harness = super::stored_harness(&harness)?;
             let tokens = u64::try_from(tokens).unwrap_or(0);
             // The largest; the first harness in id order on a tie.
             if summary

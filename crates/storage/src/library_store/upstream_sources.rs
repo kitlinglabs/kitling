@@ -721,42 +721,6 @@ fn build_stored_source(
     })
 }
 
-fn source_from_row(
-    connection: &Connection,
-    row: SourceRow,
-) -> Result<StoredUpstreamSource, LibraryError> {
-    let members = super::query_vec(
-        connection,
-        "SELECT members.resource_id, members.upstream_path, members.baseline_digest,
-                updates.paused, updates.held_digest, updates.resumed_digest
-         FROM upstream_members AS members
-         LEFT JOIN upstream_member_updates AS updates
-           ON updates.resource_id = members.resource_id
-         WHERE members.source_id = ?1
-         ORDER BY members.upstream_path, members.resource_id",
-        params![row.0],
-        "read upstream members",
-        |row| {
-            Ok((
-                (
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ),
-                (
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                ),
-            ))
-        },
-    )?
-    .into_iter()
-    .map(decode_member_row)
-    .collect::<Result<Vec<_>, LibraryError>>()?;
-    build_stored_source(row, members)
-}
-
 fn sources_from_rows(
     connection: &Connection,
     rows: Vec<SourceRow>,
@@ -876,8 +840,10 @@ impl LibraryStore {
             )
             .optional()
             .context("read upstream source")?;
-        row.map(|row| source_from_row(&self.connection, row))
-            .transpose()
+        Ok(match row {
+            Some(row) => sources_from_rows(&self.connection, vec![row])?.pop(),
+            None => None,
+        })
     }
 
     pub(crate) fn upstream_source_of(
@@ -900,8 +866,10 @@ impl LibraryStore {
                     .optional()
             })
             .context("read upstream source of member")?;
-        row.map(|row| source_from_row(&self.connection, row))
-            .transpose()
+        Ok(match row {
+            Some(row) => sources_from_rows(&self.connection, vec![row])?.pop(),
+            None => None,
+        })
     }
 
     pub fn upstream_membership(
@@ -937,7 +905,7 @@ impl LibraryStore {
         &self,
         resource_id: &str,
     ) -> Result<Option<domain::resource::Resource>, LibraryError> {
-        super::resource_authority::read_resource_metadata(self, resource_id)
+        self.resource_metadata(resource_id)
     }
 
     /// Every Skill of the Library as `(id, name, slug)`, in name order, from the index alone:

@@ -156,10 +156,10 @@ impl LibraryStore {
                    AND NOT EXISTS (SELECT 1 FROM operations WHERE state = ?5)",
                 params![
                     operation_cutoff,
-                    OperationLedgerState::Complete.as_wire(),
-                    OperationLedgerState::Failed.as_wire(),
-                    OperationLedgerState::Cancelled.as_wire(),
-                    OperationLedgerState::RecoveryRequired.as_wire(),
+                    OperationLedgerState::Complete.wire_name(),
+                    OperationLedgerState::Failed.wire_name(),
+                    OperationLedgerState::Cancelled.wire_name(),
+                    OperationLedgerState::RecoveryRequired.wire_name(),
                 ],
             )
             .context("prune finished operations")?;

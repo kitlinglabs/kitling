@@ -274,10 +274,6 @@ impl OperationLedgerState {
         }
     }
 
-    const fn as_wire(self) -> &'static str {
-        self.wire_name()
-    }
-
     fn from_wire(value: &str) -> Option<Self> {
         match value {
             "planned" => Some(Self::Planned),
@@ -625,6 +621,16 @@ fn resource_project_scope_filter(
 
 const fn sqlite_error(context: &'static str, source: rusqlite::Error) -> LibraryError {
     LibraryError::Sqlite { context, source }
+}
+
+pub(super) fn stored_harness(harness: &str) -> Result<domain::harness::HarnessId, LibraryError> {
+    domain::harness::HarnessId::parse(harness)
+        .map_err(|_| LibraryError::Invalid(format!("indexed harness {harness} is invalid")))
+}
+
+pub(super) fn stored_scope(scope: &str) -> Result<Scope, LibraryError> {
+    Scope::from_wire(scope)
+        .ok_or_else(|| LibraryError::Invalid(format!("indexed scope {scope} is invalid")))
 }
 
 pub(crate) trait SqliteResultExt<T> {

@@ -11,7 +11,7 @@ use super::revisions::{
     ensure_revision_directory_tree, revision_confined_destination, sync_revision_directory,
     verify_pinned_revision, write_revision_file,
 };
-use super::{LibraryError, LibraryStore, resource_authority};
+use super::{LibraryError, LibraryStore};
 use crate::authoring::{CANONICAL_DIR, RESOURCES_DIR};
 use crate::{CanonicalFileExpectation, VerifiedCanonicalFile, verify_canonical_files};
 use domain::{
@@ -143,7 +143,7 @@ impl LibraryStore {
         };
         let revision_id = RevisionId::try_new(revision_id)
             .map_err(|error| LibraryError::Validation(Box::new(error)))?;
-        let revision = resource_authority::read_revision(self, &revision_id)?;
+        let revision = self.resource_revision(&revision_id)?;
         Ok(revision.content_available.then_some(revision))
     }
 }

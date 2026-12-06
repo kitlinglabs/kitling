@@ -9,8 +9,7 @@ use super::timestamps::timestamp_ms;
 use super::{
     AUTHORITY_OPERATION_KEY, LibraryStore, PreparedRevisionChange, PreparedRevisionPublication,
     REVISION_FILES_DIR, REVISIONS_DIR, RevisionOrigins, commit_error, file_verification,
-    installation_history, installations, meta_set, native_sources, projects, resource_authority,
-    targets,
+    installation_history, installations, meta_set, native_sources, projects, targets,
 };
 use crate::{
     LibraryError, LibraryMetadataSummary, load_resource_files, revision_content_from_summary,
@@ -22,7 +21,7 @@ use domain::revision::RevisionOrigin;
 use domain::{
     identifiers::{BundleDigest, CanonicalRelativePath, ResourceId, RevisionId},
     library::{CURRENT_PORTABLE_PACKAGE_VERSION, LibrarySnapshot, PortablePackageVersion, Project},
-    lineage::{ResourceHead, RevisionParents},
+    lineage::RevisionParents,
     resource::Resource,
     revision::ResourceRevision,
 };
@@ -415,59 +414,6 @@ impl LibraryStore {
         self.resource_revision_page(&resource_id, 0, limit)
     }
 
-    /// [`Self::resource_revisions`] with the unpublished attempts among them, each marked
-    /// ([`ResourceRevision::is_unpublished`]), in the same newest-first order. Saved copies are
-    /// excluded; use [`Self::resource_revision_history`] for the full Version history.
-    pub fn resource_revisions_including_unpublished(
-        &mut self,
-        resource_id: &str,
-        limit: usize,
-    ) -> Result<Vec<ResourceRevision>, LibraryError> {
-        let resource_id = ResourceId::try_new(resource_id.to_owned())
-            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
-        resource_authority::read_revision_page(
-            self,
-            &resource_id,
-            0,
-            limit,
-            resource_authority::HistoryScope::WithUnpublished,
-        )
-    }
-
-    /// Full Version history of `resource_id`: published revisions, unpublished attempts
-    /// ([`ResourceRevision::is_unpublished`]), and saved harness copies
-    /// ([`ResourceRevision::is_saved_copy`]), in newest-first publication order.
-    pub fn resource_revision_history(
-        &mut self,
-        resource_id: &str,
-        limit: usize,
-    ) -> Result<Vec<ResourceRevision>, LibraryError> {
-        let resource_id = ResourceId::try_new(resource_id.to_owned())
-            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
-        resource_authority::read_revision_page(
-            self,
-            &resource_id,
-            0,
-            limit,
-            resource_authority::HistoryScope::FullHistory,
-        )
-    }
-
-    pub fn resource_revision_page(
-        &mut self,
-        resource_id: &ResourceId,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<ResourceRevision>, LibraryError> {
-        resource_authority::read_revision_page(
-            self,
-            resource_id,
-            offset,
-            limit,
-            resource_authority::HistoryScope::PublishedOnly,
-        )
-    }
-
     /// The bundle digests of every recoverable revision of `resource_id` whose content the Library
     /// still holds (published revisions and saved harness copies): a copy matching one of them can
     /// be removed, since its bytes are recoverable. An unpublished attempt does not count:
@@ -506,20 +452,6 @@ impl LibraryStore {
                 |row| row.get(0),
             )
             .context("find a revision file digest")
-    }
-
-    pub(crate) fn resource_revision(
-        &self,
-        revision_id: &RevisionId,
-    ) -> Result<ResourceRevision, LibraryError> {
-        resource_authority::read_revision(self, revision_id)
-    }
-
-    pub fn revision_origin(
-        &self,
-        revision_id: &RevisionId,
-    ) -> Result<Option<domain::revision::RevisionOrigin>, LibraryError> {
-        resource_authority::read_revision_origin(self, revision_id)
     }
 
     pub fn revision_files(
@@ -651,40 +583,6 @@ impl LibraryStore {
                 Ok((file.clone(), bytes))
             })
             .collect()
-    }
-
-    pub fn revision_parents(
-        &self,
-        revision_id: &RevisionId,
-    ) -> Result<RevisionParents, LibraryError> {
-        resource_authority::read_revision_parents(self, revision_id)
-    }
-
-    pub fn resource_head(
-        &self,
-        resource_id: &ResourceId,
-    ) -> Result<Option<ResourceHead>, LibraryError> {
-        resource_authority::read_head(self, resource_id)
-    }
-
-    pub(crate) fn materialize_revision(
-        &self,
-        resource_id: &str,
-        revision_id: &str,
-    ) -> Result<ResourceRevision, LibraryError> {
-        resource_authority::materialize_revision(self, resource_id, revision_id)
-    }
-
-    /// Returns the app-owned local byte root for a pinned revision.
-    ///
-    /// The returned path must not be treated as available until the associated revision reports
-    /// `content_available = true` and its bytes pass verification.
-    pub fn revision_files_root(
-        &self,
-        resource_id: &str,
-        revision_id: &str,
-    ) -> Result<PathBuf, LibraryError> {
-        resource_authority::revision_files_root(self, resource_id, revision_id)
     }
 }
 

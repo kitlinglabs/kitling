@@ -149,32 +149,10 @@ impl RepresentationFormat {
 }
 
 // Persisted status of a Native source.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-pub enum SourceStatus {
-    #[serde(rename = "in-sync")]
-    InSync,
-    #[serde(rename = "missing")]
-    Missing,
-}
-
-impl SourceStatus {
-    #[must_use]
-    pub const fn wire_value(self) -> &'static str {
-        match self {
-            Self::InSync => "in-sync",
-            Self::Missing => "missing",
-        }
-    }
-
-    #[must_use]
-    pub fn from_wire(value: &str) -> Option<Self> {
-        match value {
-            "in-sync" => Some(Self::InSync),
-            "missing" => Some(Self::Missing),
-            _ => None,
-        }
-    }
-}
+string_enum!(SourceStatus {
+    InSync => "in-sync",
+    Missing => "missing",
+});
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

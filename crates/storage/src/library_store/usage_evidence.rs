@@ -21,7 +21,8 @@ use rusqlite::{OptionalExtension as _, Transaction, TransactionBehavior, params}
 
 use super::timestamps::timestamp_ms;
 use super::{
-    LibraryError, LibraryStore, MAX_ACTIVITY_DAY_BUCKETS, sqlite_integer, u64_from_i64_sql,
+    LibraryError, LibraryStore, MAX_ACTIVITY_DAY_BUCKETS, sqlite_integer, stored_harness,
+    stored_scope, u64_from_i64_sql,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -131,7 +132,7 @@ impl LibraryStore {
         )?;
         let mut first_sessions = Vec::with_capacity(rows.len());
         for (harness, started_at_ms) in rows {
-            first_sessions.push((parse_harness(&harness)?, started_at_ms));
+            first_sessions.push((stored_harness(&harness)?, started_at_ms));
         }
         Ok(first_sessions)
     }
@@ -167,7 +168,7 @@ impl LibraryStore {
         let mut baselines = Vec::with_capacity(rows.len());
         for (harness, day_start_ms, idle_tokens, listing_chars) in rows {
             baselines.push(ContextSnapshot {
-                harness: parse_harness(&harness)?,
+                harness: stored_harness(&harness)?,
                 day_start_ms,
                 idle_tokens,
                 listing_chars,
@@ -384,7 +385,7 @@ impl LibraryStore {
             resource.last_loaded_at_ms = resource.last_loaded_at_ms.max(Some(last_ever));
             if let Some(last_at_ms) = last_in_window.filter(|_| loads > 0) {
                 resource.loads.push(HarnessLoads {
-                    harness: parse_harness(&harness)?,
+                    harness: stored_harness(&harness)?,
                     loads,
                     last_at_ms,
                 });
@@ -472,8 +473,8 @@ impl LibraryStore {
                 continue;
             };
             resource.footprints.push(HarnessFootprint {
-                harness: parse_harness(&harness)?,
-                scope: parse_scope(&scope)?,
+                harness: stored_harness(&harness)?,
+                scope: stored_scope(&scope)?,
                 listing_tokens,
                 listing_chars,
                 per_use_tokens,
@@ -521,8 +522,8 @@ impl LibraryStore {
             let Some(resource) = resources.get_mut(&resource_id) else {
                 continue;
             };
-            let harness = parse_harness(&harness)?;
-            let scope = parse_scope(&scope)?;
+            let harness = stored_harness(&harness)?;
+            let scope = stored_scope(&scope)?;
             let since_ms = path.as_deref().and_then(file_birth_ms);
             // Rows arrive ordered by Resource, harness and scope, so a group is adjacent.
             match resource
@@ -590,8 +591,8 @@ impl LibraryStore {
             },
         )? {
             first_seen.entry(resource_id).or_default().push((
-                parse_harness(&harness)?,
-                parse_scope(&scope)?,
+                stored_harness(&harness)?,
+                stored_scope(&scope)?,
                 first_seen_ms,
             ));
         }
@@ -722,7 +723,7 @@ impl LibraryStore {
                 continue;
             };
             resource.availability.push(HarnessAvailability {
-                harness: parse_harness(&harness)?,
+                harness: stored_harness(&harness)?,
                 offered_sessions,
                 exposed_sessions: seen.then_some(exposed),
             });
@@ -735,14 +736,4 @@ fn file_birth_ms(path: &str) -> Option<i64> {
     let created = std::fs::metadata(path).ok()?.created().ok()?;
     let since_epoch = created.duration_since(std::time::UNIX_EPOCH).ok()?;
     i64::try_from(since_epoch.as_millis()).ok()
-}
-
-fn parse_harness(harness: &str) -> Result<HarnessId, LibraryError> {
-    HarnessId::parse(harness)
-        .map_err(|_| LibraryError::Invalid(format!("indexed harness {harness} is invalid")))
-}
-
-fn parse_scope(scope: &str) -> Result<Scope, LibraryError> {
-    Scope::from_wire(scope)
-        .ok_or_else(|| LibraryError::Invalid(format!("indexed scope {scope} is invalid")))
 }

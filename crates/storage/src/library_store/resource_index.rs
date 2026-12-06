@@ -953,7 +953,7 @@ fn resource_harness_availability(
         present
             .entry(resource_id)
             .or_default()
-            .insert(harness_id_from_wire(&harness)?);
+            .insert(super::stored_harness(&harness)?);
     }
     Ok(present
         .into_iter()
@@ -1066,11 +1066,6 @@ fn harness_resource_statuses(
         statuses.entry(resource_id).or_default().1 = Some(status);
     }
     Ok(statuses)
-}
-
-fn harness_id_from_wire(harness: &str) -> Result<HarnessId, LibraryError> {
-    HarnessId::parse(harness)
-        .map_err(|_| LibraryError::Invalid(format!("indexed harness {harness} is invalid")))
 }
 
 impl LibraryStore {

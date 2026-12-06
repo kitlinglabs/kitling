@@ -92,8 +92,8 @@ impl LibraryStore {
         if !valid_operation_transition(current.state, state) {
             return Err(LibraryError::Invalid(format!(
                 "invalid durable operation transition {} -> {}",
-                current.state.as_wire(),
-                state.as_wire()
+                current.state.wire_name(),
+                state.wire_name()
             )));
         }
         let timestamp = now_ms();
@@ -102,7 +102,7 @@ impl LibraryStore {
                 "UPDATE operations
                  SET state = ?2, error = ?3, updated_at_ms = ?4
                  WHERE operation_id = ?1",
-                params![operation_id, state.as_wire(), error, timestamp],
+                params![operation_id, state.wire_name(), error, timestamp],
             )
             .context("update durable operation")?;
         self.operation(operation_id)?.ok_or_else(|| {
@@ -187,10 +187,10 @@ impl LibraryStore {
                          updated_at_ms = ?3
                      WHERE state = ?4",
                     params![
-                        next.as_wire(),
+                        next.wire_name(),
                         "operation was interrupted before durable completion",
                         timestamp,
-                        open.as_wire(),
+                        open.wire_name(),
                     ],
                 )
                 .context("mark interrupted operations")?;
@@ -235,7 +235,7 @@ impl LibraryStore {
                 "UPDATE operations
                  SET state = ?2, error = ?3, updated_at_ms = ?4
                  WHERE operation_id = ?1",
-                params![operation_id, state.as_wire(), error, timestamp],
+                params![operation_id, state.wire_name(), error, timestamp],
             )
             .context("resolve durable operation recovery")?;
         self.operation(operation_id)?.ok_or_else(|| {
@@ -277,7 +277,7 @@ impl LibraryStore {
              ORDER BY updated_at_ms DESC, operation_id DESC
              LIMIT ?2",
             params![
-                state.map(OperationLedgerState::as_wire),
+                state.map(OperationLedgerState::wire_name),
                 MAX_OPERATION_RECORDS
             ],
             "query durable operation list",
@@ -316,10 +316,10 @@ pub(super) fn running_operations(
          ORDER BY created_at_ms DESC, operation_id DESC
          LIMIT ?5",
         params![
-            running[0].as_wire(),
-            running[1].as_wire(),
-            running[2].as_wire(),
-            running[3].as_wire(),
+            running[0].wire_name(),
+            running[1].wire_name(),
+            running[2].wire_name(),
+            running[3].wire_name(),
             i64::try_from(limit).unwrap_or(i64::MAX)
         ],
         "query running operation list",
@@ -340,7 +340,7 @@ pub(super) fn operation_count(
     let count = connection
         .query_row(
             "SELECT COUNT(*) FROM operations WHERE state = ?1",
-            params![state.as_wire()],
+            params![state.wire_name()],
             |row| row.get::<_, i64>(0),
         )
         .context("count durable operations")?;

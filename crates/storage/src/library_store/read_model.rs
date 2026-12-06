@@ -127,9 +127,7 @@ impl LibraryStore {
         .into_iter()
         .map(|(id, payload)| {
             let resource =
-                Self::decode_resource_payload(&id, Some(&payload))?.ok_or_else(|| {
-                    LibraryError::Invalid(format!("global instruction {id} has no payload"))
-                })?;
+                Self::decode_required_resource_payload(&id, Some(&payload), "global instruction")?;
             let user_sources = resource
                 .sources
                 .iter()

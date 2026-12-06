@@ -68,12 +68,11 @@ impl LibraryStore {
             )?
             .into_iter()
             .map(|(resource_id, name, head_revision_id, payload)| {
-                let resource = Self::decode_resource_payload(&resource_id, payload.as_deref())?
-                    .ok_or_else(|| {
-                        LibraryError::Invalid(format!(
-                            "indexed resource {resource_id} has no payload"
-                        ))
-                    })?;
+                let resource = Self::decode_required_resource_payload(
+                    &resource_id,
+                    payload.as_deref(),
+                    "indexed resource",
+                )?;
                 Ok(ResolvedResourceRow {
                     authored_digest: AuthoredDigest::of(&resource),
                     resource_id,
