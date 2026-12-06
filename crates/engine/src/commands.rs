@@ -433,6 +433,7 @@ fn execute_application<B: LibraryBackend>(
     command: LibraryCommand,
     operation: &OperationContext,
 ) -> Result<ExecutionResult, ExecutionError<B::Error>> {
+    check_actor(&command, operation)?;
     match command {
         LibraryCommand::Refresh { .. } => {
             completed(backend.refresh(library, operation), |read_model| {
@@ -776,13 +777,10 @@ fn execute_application<B: LibraryBackend>(
                 ExecutionResult::NumberedCopies { copies }
             })
         }
-        LibraryCommand::ResolveNumberedCopies { remove, .. } => {
-            app_only(operation, "only the app may resolve numbered copies")?;
-            completed(
-                backend.resolve_numbered_copies(library, remove, operation),
-                |removed| ExecutionResult::NumberedCopiesResolved { removed },
-            )
-        }
+        LibraryCommand::ResolveNumberedCopies { remove, .. } => completed(
+            backend.resolve_numbered_copies(library, remove, operation),
+            |removed| ExecutionResult::NumberedCopiesResolved { removed },
+        ),
         LibraryCommand::ReadUpstream { query, .. } => {
             let query = match query {
                 crate::upstream::UpstreamQuery::Sources { limit, offset } => {
@@ -807,29 +805,15 @@ fn execute_application<B: LibraryBackend>(
         }
         LibraryCommand::RecordUpdateCheck {
             source_id, write, ..
-        } => {
-            if write.is_users_decision() {
-                app_only(
-                    operation,
-                    "only the app may change source update preferences",
-                )?;
-            }
-            completed(
-                backend.record_update_check(library, &source_id, &write, operation),
-                move |()| ExecutionResult::UpdateCheckRecorded { source_id },
-            )
-        }
-        LibraryCommand::RecordMarketplaceFollow { write, .. } => {
-            if write.is_users_decision() {
-                app_only(operation, "only the app may change followed marketplaces")?;
-            }
-            completed(
-                backend.record_marketplace_follow(library, &write, operation),
-                move |()| ExecutionResult::MarketplaceFollowRecorded {},
-            )
-        }
+        } => completed(
+            backend.record_update_check(library, &source_id, &write, operation),
+            move |()| ExecutionResult::UpdateCheckRecorded { source_id },
+        ),
+        LibraryCommand::RecordMarketplaceFollow { write, .. } => completed(
+            backend.record_marketplace_follow(library, &write, operation),
+            move |()| ExecutionResult::MarketplaceFollowRecorded {},
+        ),
         LibraryCommand::RecordPublication { publication, .. } => {
-            app_only(operation, "only the app may record a publication")?;
             let write = crate::publication::PublicationWrite::Record(publication);
             completed(
                 backend.record_publication(library, &write, operation),
@@ -841,7 +825,6 @@ fn execute_application<B: LibraryBackend>(
             clone_path,
             ..
         } => {
-            app_only(operation, "only the app may forget a publication")?;
             let write = crate::publication::PublicationWrite::Forget {
                 resource_id,
                 clone_path,
@@ -961,37 +944,21 @@ fn execute_application<B: LibraryBackend>(
         LibraryCommand::Mutate { mutation, .. } => {
             let executable = match &mutation {
                 LibraryMutation::DeleteResource { plan } => plan.is_executable(),
-                LibraryMutation::DeleteResources { plans } => {
-                    deletion_batch_is_executable(plans) && granted_by_user(operation)
-                }
+                LibraryMutation::DeleteResources { plans } => deletion_batch_is_executable(plans),
                 LibraryMutation::TurnOff { resource_ids }
-                | LibraryMutation::TurnOn { resource_ids } => {
+                | LibraryMutation::TurnOn { resource_ids }
+                | LibraryMutation::UnkeepResources { resource_ids } => {
                     resource_set_is_bounded(resource_ids.iter())
                 }
                 LibraryMutation::KeepResources { resources } => {
                     resource_set_is_bounded(resources.iter().map(|kept| &kept.resource_id))
-                        && granted_by_user(operation)
-                }
-                LibraryMutation::UnkeepResources { resource_ids } => {
-                    resource_set_is_bounded(resource_ids.iter()) && granted_by_user(operation)
                 }
                 LibraryMutation::RemoveAvailability { plan } => plan.is_executable(),
                 LibraryMutation::ClearActivityHistory { effective_at_ms } => *effective_at_ms >= 0,
-                // Trust grants (`Access::Trust`) are the user's decisions: only the in-process
-                // app may make them, so no protocol, CLI, or agent caller can trust, approve,
-                // or adopt files on the user's behalf. A command-line grant waits as a trust
-                // request until the user approves it in the app.
-                mutation if mutation.is_trust_grant() => granted_by_user(operation),
-                // Removing a source or a Project, stopping a member's updates, and declining
-                // files are the user's own decisions too: no protocol request becomes one, and
-                // no other caller may submit one.
-                mutation if mutation.is_app_only() => granted_by_user(operation),
                 _ => true,
             };
             if !executable {
-                return Err(invalid(
-                    "mutation is not executable for this input or actor",
-                ));
+                return Err(invalid(MUTATION_REFUSED));
             }
             completed(
                 backend.mutate(library, &mutation, operation),
@@ -1027,23 +994,41 @@ fn invalid<E>(error: impl std::fmt::Display) -> ExecutionError<E> {
     ExecutionError::Invalid(error.to_string())
 }
 
-fn app_only<E>(operation: &OperationContext, message: &str) -> Result<(), ExecutionError<E>> {
-    if granted_by_user(operation) {
-        Ok(())
-    } else {
-        Err(ExecutionError::Invalid(message.to_owned()))
-    }
-}
+const MUTATION_REFUSED: &str = "mutation is not executable for this input or actor";
 
-fn granted_by_user(operation: &crate::operation::OperationContext) -> bool {
-    let app = operation.actor() == &crate::operation::Actor::app();
-    if !app {
-        tracing::warn!(
-            actor = operation.actor().as_str(),
-            "refused a decision only the user makes from a caller other than the app"
-        );
+/// Refuses the user's own decisions from every caller but the in-process app, before the backend
+/// runs. Trust grants (`Access::Trust`) are among them, so no protocol, CLI, or agent caller can
+/// trust, approve, or adopt files on the user's behalf: a command-line grant waits as a trust
+/// request until the user approves it in the app. No protocol request becomes one of the others.
+fn check_actor<E>(
+    command: &LibraryCommand,
+    operation: &OperationContext,
+) -> Result<(), ExecutionError<E>> {
+    let refusal = match command {
+        LibraryCommand::ResolveNumberedCopies { .. } => "only the app may resolve numbered copies",
+        LibraryCommand::RecordUpdateCheck { write, .. } if write.is_users_decision() => {
+            "only the app may change source update preferences"
+        }
+        LibraryCommand::RecordMarketplaceFollow { write, .. } if write.is_users_decision() => {
+            "only the app may change followed marketplaces"
+        }
+        LibraryCommand::RecordPublication { .. } => "only the app may record a publication",
+        LibraryCommand::ForgetPublication { .. } => "only the app may forget a publication",
+        LibraryCommand::Mutate { mutation, .. }
+            if mutation.is_trust_grant() || mutation.is_app_only() =>
+        {
+            MUTATION_REFUSED
+        }
+        _ => return Ok(()),
+    };
+    if operation.actor() == &crate::operation::Actor::app() {
+        return Ok(());
     }
-    app
+    tracing::warn!(
+        actor = operation.actor().as_str(),
+        "refused a decision only the user makes from a caller other than the app"
+    );
+    Err(invalid(refusal))
 }
 
 /// Adapter Interface used by [`crate::coordinator::LibraryCoordinator`] after lifecycle admission.
@@ -1090,3 +1075,7 @@ fn checked<T, E>(
         OperationResult::Cancelled => Ok(ExecutionResult::Cancelled),
     }
 }
+
+#[cfg(test)]
+#[path = "actor_gate_tests.rs"]
+mod actor_gate_tests;

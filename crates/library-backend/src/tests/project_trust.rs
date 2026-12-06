@@ -218,21 +218,6 @@ fn trusting_records_the_reviewed_scripts_and_a_new_script_needs_trust_again()
     Ok(())
 }
 
-#[cfg(unix)]
-#[test]
-fn only_the_app_may_trust_a_project() -> Result<(), Box<dyn Error>> {
-    let fixture = project_fixture()?;
-    let reviewed = summary(&fixture)?;
-    for actor in [Actor::cli("terminal")?, Actor::agent("claude-code")?] {
-        assert_actor_refused(
-            &trust_as(&fixture, &reviewed, actor.clone()),
-            NOT_FOR_THIS_ACTOR,
-        );
-        assert!(!summary(&fixture)?.trusted, "{actor:?} changed trust");
-    }
-    Ok(())
-}
-
 fn project_skill(fixture: &ProjectFixture) -> Result<domain::resource::Resource, Box<dyn Error>> {
     Ok(load_test_snapshot(fixture.library.path())?
         .resources
@@ -520,25 +505,6 @@ fn removing_a_project_with_a_project_receipt() -> Result<(), Box<dyn Error>> {
     assert_eq!(
         store.installations_for_resource(&resource.id)?,
         [] as [domain::installation::InstallationReceipt; 0]
-    );
-    Ok(())
-}
-
-#[test]
-fn only_the_app_may_remove_a_project() -> Result<(), Box<dyn Error>> {
-    let fixture = project_fixture()?;
-    for actor in [Actor::cli("terminal")?, Actor::agent("claude-code")?] {
-        let refused = fixture.coordinator.mutate_as(
-            LibraryMutation::RemoveProject {
-                project_id: fixture.project_id.clone(),
-            },
-            actor,
-        );
-        assert_actor_refused(&refused, NOT_FOR_THIS_ACTOR);
-    }
-    assert_eq!(
-        load_test_snapshot(fixture.library.path())?.projects.len(),
-        1
     );
     Ok(())
 }

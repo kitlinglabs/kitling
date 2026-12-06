@@ -194,11 +194,6 @@ fn tools_an_agent_adds_wait_for_allow_and_the_rest_applies() -> Result<(), Box<d
     let delivered = fs::read_to_string(delivered_dir(&fixture, &resource_id)?.join("SKILL.md"))?;
     assert!(!delivered.contains("allowed-tools"), "{delivered}");
 
-    // Only the user allows tools.
-    assert_actor_refused(
-        &allow(&fixture, &request.id, Actor::agent("claude-code")?),
-        NOT_FOR_THIS_ACTOR,
-    );
     let before_allow = revisions(&fixture, &resource_id)?;
     allow(&fixture, &request.id, Actor::app())?;
     let allowed = detail(&fixture, &resource_id)?;

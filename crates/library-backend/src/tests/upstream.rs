@@ -644,50 +644,6 @@ fn an_install_refuses_a_review_that_does_not_match() -> Result<(), Box<dyn Error
 }
 
 #[test]
-fn only_the_user_installs_or_resolves_a_source() -> Result<(), Box<dyn Error>> {
-    let fixture = fixture()?;
-    let first = two_members('a', "#!/bin/sh\necho notes\n")?;
-    let reviewed = reviewed_install(&fixture, &first, &[])?;
-    for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
-        assert_actor_refused(
-            &install_as(&fixture, &first, reviewed.clone(), actor),
-            NOT_FOR_THIS_ACTOR,
-        );
-    }
-    assert_eq!(source_rows(&fixture)?, 0);
-
-    // The same review installs for the user.
-    let (source_id, _) = committed(install_as(&fixture, &first, reviewed, Actor::app())?)?;
-    let next = two_members('b', "#!/bin/sh\necho newer\n")?;
-    let plan = plan(&fixture, &source_id, &next)?;
-    let reviewed = reviewed_update(&next, &plan, &[])?;
-    for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
-        assert_actor_refused(
-            &resolve_as(
-                &fixture,
-                &source_id,
-                &next,
-                defaults(&plan),
-                reviewed.clone(),
-                actor,
-            ),
-            NOT_FOR_THIS_ACTOR,
-        );
-    }
-    assert_eq!(status(&fixture, &source_id)?.source.pin, first.pin());
-    committed(resolve_as(
-        &fixture,
-        &source_id,
-        &next,
-        defaults(&plan),
-        reviewed,
-        Actor::app(),
-    )?)?;
-    assert_eq!(status(&fixture, &source_id)?.source.pin, next.pin());
-    Ok(())
-}
-
-#[test]
 fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let first = snapshot('a', &[("SKILL.md", NOTES, false)])?;
@@ -3528,28 +3484,6 @@ fn following_a_read_catalog_sees_its_plugins() -> Result<(), Box<dyn Error>> {
     let current = followed(&fixture)?;
     assert_eq!(current[0].catalog_plugins, plugin_names(&["deploy"]));
     assert_eq!(current[0].seen_plugins, Some(plugin_names(&["deploy"])));
-    Ok(())
-}
-
-#[test]
-fn only_the_user_follows_a_marketplace() -> Result<(), Box<dyn Error>> {
-    use engine::marketplace_follow::MarketplaceFollowWrite;
-    let fixture = fixture()?;
-    let catalog = ProposedSource::parse("https://github.com/acme/plugins", None, None)?;
-    let refused = follow_write(
-        &fixture,
-        MarketplaceFollowWrite::Follow {
-            catalog,
-            at_ms: 1,
-            read: None,
-        },
-        Actor::agent("agent:test")?,
-    );
-    assert_actor_refused(&refused, "only the app may change followed marketplaces");
-    assert_eq!(
-        followed(&fixture)?,
-        [] as [engine::marketplace_follow::FollowedMarketplace; 0]
-    );
     Ok(())
 }
 

@@ -188,18 +188,9 @@ fn allowing_after_declining_delivers_and_declining_after_allowing_restricts()
 }
 
 #[test]
-fn only_the_user_declines_and_only_current_files() -> Result<(), Box<dyn Error>> {
+fn only_current_files_are_declined() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let (resource_id, questions) = install_waiting(&fixture)?;
-    for actor in [Actor::cli("terminal")?, Actor::agent("claude-code")?] {
-        let refused = decline_as(&fixture, &resource_id, questions.clone(), actor);
-        assert_actor_refused(&refused, NOT_FOR_THIS_ACTOR);
-    }
-    assert_eq!(
-        declines(&fixture, &resource_id)?,
-        [] as [domain::trust::FileApproval; 0]
-    );
-
     let stale = FileApproval {
         digest: harnesses::fingerprint::sha256(b"other bytes"),
         ..question(&questions, ApprovalKind::Permissions)?
