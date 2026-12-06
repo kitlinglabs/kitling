@@ -1,3 +1,8 @@
+#![expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
+
 use super::*;
 use crate::library_queries::{LibraryQueryKey, LibraryQueryStore};
 use crate::library_watch::WatchMessage;
@@ -21,11 +26,11 @@ use std::sync::Arc;
 use storage::authoring::{AuthoringError, LibraryWriteSession};
 use subscriber_delivery::{deliver_messages, deliver_read_model, deliver_resource};
 use subscriber_mailbox::{SubscriberMailbox, SubscriberMailboxReceiver};
-use tempfile::tempdir;
+use tempfile::{TempDir, tempdir};
 
 #[test]
 fn library_roots_collapse_existing_path_aliases() {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     assert_eq!(
         canonical_root(root.path()),
         canonical_root(&root.path().join("."))
@@ -345,14 +350,54 @@ pub(super) fn settle(cx: &TestAppContext) {
     }
 }
 
+/// A fresh temporary folder.
+pub(super) fn temp_root() -> TempDir {
+    tempdir().unwrap_or_else(|error| panic!("temporary folder: {error}"))
+}
+
 fn register(cx: &TestAppContext, root: &Path) -> (SupervisorHandle, LibrarySubscription) {
+    register_with(cx, root, |_| {})
+}
+
+/// Installs the supervisor, lets `configure` adjust it, then registers the Library at `root`.
+pub(super) fn register_with(
+    cx: &TestAppContext,
+    root: &Path,
+    configure: impl FnOnce(&SupervisorHandle),
+) -> (SupervisorHandle, LibrarySubscription) {
     cx.update(|app| {
         ApplicationSupervisor::install_for_test(app);
         let handle = app.global::<ApplicationSupervisor>().handle();
+        configure(&handle);
         let subscription = handle.register_library_blocking(app, root)?;
         Ok::<_, SupervisorError>((handle, subscription))
     })
     .unwrap_or_else(|error| panic!("library registration: {error}"))
+}
+
+/// A Library registered in a fresh temporary folder.
+fn registered(cx: &TestAppContext) -> (TempDir, SupervisorHandle, LibrarySubscription) {
+    let root = temp_root();
+    let (handle, subscription) = register(cx, root.path());
+    (root, handle, subscription)
+}
+
+/// Stops the Library's filesystem watcher, so a test that writes to the Library cannot have the
+/// watcher's thread wake the deterministic test scheduler.
+fn stop_watching(handle: &SupervisorHandle, library: &LibraryId) {
+    if let Some(registration) = handle.state.borrow_mut().libraries.get_mut(library) {
+        registration.watch_task = watch_task::WatchTask::idle();
+    }
+}
+
+/// The host serving the Library at `root`.
+fn library_host(handle: &SupervisorHandle, root: &Path) -> Arc<runtime::host::Host> {
+    handle
+        .state
+        .borrow()
+        .agent_hosts
+        .find(Some(root))
+        .unwrap_or_else(|error| panic!("CLI host: {}", error.message))
 }
 
 #[test]
@@ -650,7 +695,6 @@ fn subscriber_mailbox_coalesces_every_delivery_kind_into_one_wake() {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn harness_detection_never_runs_on_the_foreground(cx: &mut TestAppContext) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let handle = cx.update(|app| {
@@ -722,9 +766,8 @@ fn harness_detection_never_runs_on_the_foreground(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn shutdown_marks_process_host_terminal_and_blocks_new_registrations(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     crate::library_test_support::write_current_schema_library(root.path());
 
     let result = cx.update(|app| {
@@ -743,10 +786,8 @@ fn shutdown_marks_process_host_terminal_and_blocks_new_registrations(cx: &mut Te
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn shutdown_drain_completes_once_owned_tasks_observe_teardown(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, subscription) = register(cx, root.path());
+    let (_root, handle, subscription) = registered(cx);
     cx.run_until_parked();
 
     let drained = Rc::new(Cell::new(false));
@@ -768,12 +809,10 @@ fn shutdown_drain_completes_once_owned_tasks_observe_teardown(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn subscribing_to_an_existing_library_admits_no_work_and_delivers_no_placeholder(
     cx: &mut TestAppContext,
 ) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, first) = register(cx, root.path());
+    let (root, handle, first) = registered(cx);
     let library = first.library_id().clone();
     let scheduler = handle.state.borrow().libraries.get(&library).map_or_else(
         || panic!("registered library missing"),
@@ -803,9 +842,8 @@ fn subscribing_to_an_existing_library_admits_no_work_and_delivers_no_placeholder
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn library_lock_contention_does_not_gate_read_only_host_refresh(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     crate::library_test_support::write_current_schema_library(root.path());
     // The library exists (and has its identity) before another process takes the writer lock.
     storage::library_location::resolve_library_location(root.path())
@@ -838,9 +876,8 @@ fn library_lock_contention_does_not_gate_read_only_host_refresh(cx: &mut TestApp
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn supervisor_executes_initial_schema_refresh_off_foreground(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     crate::library_test_support::write_current_schema_library(root.path());
 
     let (_, subscription) = register(cx, root.path());
@@ -903,9 +940,8 @@ fn assert_initial_observation_complete(handle: &SupervisorHandle, library: &Libr
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn initial_observation_completes_without_a_window_page(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     let source_root = root.path().join("sources");
     fs::create_dir_all(&source_root).unwrap_or_else(|error| panic!("create source root: {error}"));
     crate::library_test_support::write_current_schema_library(root.path());
@@ -950,22 +986,15 @@ fn initial_observation_completes_without_a_window_page(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn cli_mutations_run_through_the_write_fifo_and_refresh_window_read_models(
     cx: &mut TestAppContext,
 ) {
     use protocol::request::{Request, RequestEnvelope};
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, subscription) = register(cx, root.path());
+    let (_root, handle, subscription) = registered(cx);
     let mailbox = subscription.mailbox();
     settle(cx);
     while mailbox.try_recv().is_some() {}
-    let host = handle
-        .state
-        .borrow()
-        .agent_hosts
-        .find(None)
-        .unwrap_or_else(|error| panic!("CLI host: {}", error.message));
+    let host = handle.command_line_host_for_test();
 
     // The app's lanes answer the CLI host, which blocks its caller until they do, so the request
     // is made from its own thread while this one runs the lanes.
@@ -1003,10 +1032,8 @@ fn cli_mutations_run_through_the_write_fifo_and_refresh_window_read_models(
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn registered_libraries_are_served_to_the_cli_until_unregistered(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, subscription) = register(cx, root.path());
+    let (root, handle, subscription) = registered(cx);
     assert!(
         handle
             .state
@@ -1016,12 +1043,7 @@ fn registered_libraries_are_served_to_the_cli_until_unregistered(cx: &mut TestAp
             .is_ok()
     );
     // A CLI session still using the Library keeps it owned after the app unregisters it.
-    let session = handle
-        .state
-        .borrow()
-        .agent_hosts
-        .find(None)
-        .unwrap_or_else(|error| panic!("CLI host: {}", error.message));
+    let session = handle.command_line_host_for_test();
     let location = storage::library_location::resolve_library_location(root.path())
         .unwrap_or_else(|error| panic!("library location: {error}"));
     subscription.unregister();
@@ -1042,11 +1064,10 @@ fn registered_libraries_are_served_to_the_cli_until_unregistered(cx: &mut TestAp
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn registration_opens_off_the_foreground_and_settles_with_the_subscription(
     cx: &mut TestAppContext,
 ) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     // A slow open: the background open waits on this gate.
     let (release, gate) = async_channel::bounded::<()>(1);
     let (handle, first, second) = cx.update(|app| {
@@ -1088,9 +1109,8 @@ fn registration_opens_off_the_foreground_and_settles_with_the_subscription(
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn an_abandoned_open_completes_and_releases_its_library(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     let (release, gate) = async_channel::bounded::<()>(1);
     let (handle, registration) = cx.update(|app| {
         ApplicationSupervisor::install_for_test(app);
@@ -1128,9 +1148,8 @@ fn an_abandoned_open_completes_and_releases_its_library(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn aliases_of_a_new_library_folder_share_one_open(cx: &mut TestAppContext) {
-    let parent = tempdir().unwrap_or_else(|error| panic!("temporary folder: {error}"));
+    let parent = temp_root();
     let root = parent.path().join("new");
     let link = parent.path().join("link");
     std::os::unix::fs::symlink(parent.path(), &link)
@@ -1163,9 +1182,8 @@ fn aliases_of_a_new_library_folder_share_one_open(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn every_registration_awaiting_a_failed_open_gets_its_error(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     std::fs::write(root.path().join("workspace.db"), "not a database")
         .unwrap_or_else(|error| panic!("corrupt database: {error}"));
     let (handle, first, second) = cx.update(|app| {
@@ -1190,20 +1208,12 @@ fn every_registration_awaiting_a_failed_open_gets_its_error(cx: &mut TestAppCont
 /// The owner lock file moved with the folder and the registration still holds it, so the new
 /// path is refused as in use rather than reaching the copied-folder check.
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_library_moved_while_open_is_in_use_at_its_new_path(cx: &mut TestAppContext) {
-    let parent = tempdir().unwrap_or_else(|error| panic!("temporary folder: {error}"));
+    let parent = temp_root();
     let original = parent.path().join("original");
     let moved = parent.path().join("moved");
     let (handle, subscription) = register(cx, &original);
-    if let Some(registration) = handle
-        .state
-        .borrow_mut()
-        .libraries
-        .get_mut(&subscription.library)
-    {
-        registration.watch_task = watch_task::WatchTask::idle();
-    }
+    stop_watching(&handle, &subscription.library);
     fs::rename(&original, &moved).unwrap_or_else(|error| panic!("move folder: {error}"));
 
     let registration = cx.update(|app| handle.register_library(app, &moved));
@@ -1215,9 +1225,8 @@ fn a_library_moved_while_open_is_in_use_at_its_new_path(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn registration_of_an_owned_library_reports_library_in_use(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     let location = storage::library_location::resolve_library_location(root.path())
         .unwrap_or_else(|error| panic!("initialize library: {error}"));
     let _owner = runtime::owner::RuntimeOwner::acquire(&location)
@@ -1234,11 +1243,10 @@ fn registration_of_an_owned_library_reports_library_in_use(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppContext) {
     use protocol::request::{Request, RequestEnvelope};
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let home = tempdir().unwrap_or_else(|error| panic!("temporary home: {error}"));
+    let root = temp_root();
+    let home = temp_root();
     // Never deliver into the real user's Harnesses: nothing is enabled anywhere below.
     let no_harnesses =
         || harnesses::configuration::HarnessConfiguration::new(true, std::iter::empty());
@@ -1272,25 +1280,14 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
         ));
         assert!(created.ok, "{created:?}");
     }
-    let (handle, subscription) = cx
-        .update(|app| {
-            ApplicationSupervisor::install_for_test(app);
-            let handle = app.global::<ApplicationSupervisor>().handle();
-            configure_for_test(&mut handle.state.borrow_mut(), no_harnesses());
-            let subscription = handle.register_library_blocking(app, root.path())?;
-            Ok::<_, SupervisorError>((handle, subscription))
-        })
-        .unwrap_or_else(|error| panic!("library registration: {error}"));
+    let (handle, subscription) = register_with(cx, root.path(), |handle| {
+        configure_for_test(&mut handle.state.borrow_mut(), no_harnesses());
+    });
     let library = subscription.library_id().clone();
     let changes = handle
         .watch_proposals(&library)
         .unwrap_or_else(|| panic!("registered libraries serve proposals"));
-    let host = handle
-        .state
-        .borrow()
-        .agent_hosts
-        .find(None)
-        .unwrap_or_else(|error| panic!("CLI host: {}", error.message));
+    let host = handle.command_line_host_for_test();
     cx.run_until_parked();
     assert!(changes.try_recv().is_err(), "nothing was proposed yet");
 
@@ -1344,24 +1341,14 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
 }
 
 #[gpui::test]
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "gpui::test passes the context by mutable reference"
-)]
 fn applied_updates_reach_the_windows_watching(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, subscription) = cx
-        .update(|app| {
-            ApplicationSupervisor::install_for_test(app);
-            let handle = app.global::<ApplicationSupervisor>().handle();
-            configure_for_test(
-                &mut handle.state.borrow_mut(),
-                harnesses::configuration::HarnessConfiguration::new(true, std::iter::empty()),
-            );
-            let subscription = handle.register_library_blocking(app, root.path())?;
-            Ok::<_, SupervisorError>((handle, subscription))
-        })
-        .unwrap_or_else(|error| panic!("library registration: {error}"));
+    let root = temp_root();
+    let (handle, subscription) = register_with(cx, root.path(), |handle| {
+        configure_for_test(
+            &mut handle.state.borrow_mut(),
+            harnesses::configuration::HarnessConfiguration::new(true, std::iter::empty()),
+        );
+    });
     let library = subscription.library_id().clone();
     let applied_updates = handle
         .watch_applied_updates(&library)
@@ -1415,9 +1402,8 @@ fn head_revision(
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn history_reads_answer_revision_files(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     let resource_id = create_history_resource(root.path(), "# History");
     let head = head_revision(root.path(), &resource_id);
 
@@ -1458,9 +1444,8 @@ fn answered<T>(response: &engine::responder::Response<T>, read: &str) -> T {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn two_windows_reading_heads_and_deletion_plans_at_once_each_get_them(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     let resource_id = create_history_resource(root.path(), "# History");
     let (handle, first) = register(cx, root.path());
     let second = register_second_window(cx, &handle, root.path());
@@ -1505,7 +1490,6 @@ fn two_windows_reading_heads_and_deletion_plans_at_once_each_get_them(cx: &mut T
 /// A different read of the same Resource (its history beside its version count) gets its own:
 /// a waiting read takes another caller in and never replaces one.
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn two_windows_reading_one_resource_at_once_each_get_their_answer(cx: &mut TestAppContext) {
     let library = TwoRevisionLibrary::register(cx);
     let root = library.root.path();
@@ -1560,7 +1544,7 @@ fn two_windows_reading_one_resource_at_once_each_get_their_answer(cx: &mut TestA
 }
 
 struct TwoRevisionLibrary {
-    root: tempfile::TempDir,
+    root: TempDir,
     resource_id: domain::identifiers::ResourceId,
     first: domain::identifiers::RevisionId,
     second: domain::identifiers::RevisionId,
@@ -1569,7 +1553,7 @@ struct TwoRevisionLibrary {
 
 impl TwoRevisionLibrary {
     fn register(cx: &TestAppContext) -> Self {
-        let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+        let root = temp_root();
         let resource_id = create_history_resource(root.path(), "# First");
         let first = head_revision(root.path(), &resource_id);
         storage::authoring::ResourceAuthoring::default()
@@ -1588,16 +1572,8 @@ impl TwoRevisionLibrary {
             .unwrap_or_else(|error| panic!("fixture update: {error}"));
         let second = head_revision(root.path(), &resource_id);
         let (handle, subscription) = register(cx, root.path());
-        // These tests write to the Library; stop the filesystem watcher so its thread cannot
-        // wake the deterministic test scheduler.
-        if let Some(registration) = handle
-            .state
-            .borrow_mut()
-            .libraries
-            .get_mut(&subscription.library)
-        {
-            registration.watch_task = watch_task::WatchTask::idle();
-        }
+        // These tests write to the Library.
+        stop_watching(&handle, &subscription.library);
         Self {
             root,
             resource_id,
@@ -1632,22 +1608,12 @@ impl TwoRevisionLibrary {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAppContext) {
     use engine::read_models::ResourcePage;
 
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, subscription) = register(cx, root.path());
-    // This test writes to the Library; stop the filesystem watcher so its thread cannot wake the
-    // deterministic test scheduler.
-    if let Some(registration) = handle
-        .state
-        .borrow_mut()
-        .libraries
-        .get_mut(&subscription.library)
-    {
-        registration.watch_task = watch_task::WatchTask::idle();
-    }
+    let (_root, handle, subscription) = registered(cx);
+    // This test writes to the Library.
+    stop_watching(&handle, &subscription.library);
     let mailbox = subscription.mailbox();
     let requests = subscription.request_handle();
     let shown = ResourcePageRequest::new(0, 25, "", None);
@@ -1711,9 +1677,8 @@ fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAp
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_copied_library_folder_does_not_attach_to_the_open_original(cx: &mut TestAppContext) {
-    let parent = tempdir().unwrap_or_else(|error| panic!("temporary folder: {error}"));
+    let parent = temp_root();
     let original = parent.path().join("original");
     let copy = parent.path().join("copy");
     storage::library_location::resolve_library_location(&original)
@@ -1750,7 +1715,6 @@ fn a_copied_library_folder_does_not_attach_to_the_open_original(cx: &mut TestApp
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn restore_refuses_while_a_draft_is_pending_or_the_head_moved(cx: &mut TestAppContext) {
     use domain::revision::RestoreRevisionError;
     use runtime::outcomes::LibraryMutationUpdate;
@@ -1813,7 +1777,6 @@ fn restore_refuses_while_a_draft_is_pending_or_the_head_moved(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn restore_appends_a_restored_head(cx: &mut TestAppContext) {
     use domain::revision::RevisionOrigin;
     use engine::mutations::MutationOutcome;
@@ -1865,10 +1828,9 @@ fn restore_appends_a_restored_head(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn opening_a_library_looks_for_no_git(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let cache = tempdir().unwrap_or_else(|error| panic!("temporary cache: {error}"));
+    let root = temp_root();
+    let cache = temp_root();
     cx.update(|app| {
         crate::supervisor::sources::GitService::install(Some(cache.path()), app);
     });
@@ -1893,16 +1855,9 @@ fn opening_a_library_looks_for_no_git(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn unregistering_a_library_interrupts_its_host(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, subscription) = register(cx, root.path());
-    let host = handle
-        .state
-        .borrow()
-        .agent_hosts
-        .find(Some(root.path()))
-        .unwrap_or_else(|error| panic!("CLI host: {}", error.message));
+    let (root, handle, subscription) = registered(cx);
+    let host = library_host(&handle, root.path());
     assert!(!host.interrupted(), "a registered host is not interrupted");
     subscription.unregister();
     cx.run_until_parked();
@@ -1913,16 +1868,9 @@ fn unregistering_a_library_interrupts_its_host(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_retired_library_admits_no_more_commands(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, subscription) = register(cx, root.path());
-    let host = handle
-        .state
-        .borrow()
-        .agent_hosts
-        .find(Some(root.path()))
-        .unwrap_or_else(|error| panic!("CLI host: {}", error.message));
+    let (root, handle, subscription) = registered(cx);
+    let host = library_host(&handle, root.path());
     let read = |host: &runtime::host::Host| {
         let generation = host
             .runtime()
@@ -1950,16 +1898,9 @@ fn a_retired_library_admits_no_more_commands(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn shutdown_interrupts_every_host(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, subscription) = register(cx, root.path());
-    let host = handle
-        .state
-        .borrow()
-        .agent_hosts
-        .find(Some(root.path()))
-        .unwrap_or_else(|error| panic!("CLI host: {}", error.message));
+    let (root, handle, subscription) = registered(cx);
+    let host = library_host(&handle, root.path());
     assert!(!host.interrupted());
     handle.shutdown();
     assert!(handle.state.borrow().agent_hosts.find(None).is_err());
@@ -1968,10 +1909,8 @@ fn shutdown_interrupts_every_host(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn re_picking_the_open_library_keeps_the_menu_bar_subscribed(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, window) = register(cx, root.path());
+    let (root, handle, window) = registered(cx);
     let status = cx
         .foreground_executor()
         .block_test(cx.update(|app| {
@@ -2009,10 +1948,8 @@ fn re_picking_the_open_library_keeps_the_menu_bar_subscribed(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn an_unregistered_library_retires_when_its_last_subscriber_leaves(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
-    let (handle, window) = register(cx, root.path());
+    let (root, handle, window) = registered(cx);
     let status = cx
         .foreground_executor()
         .block_test(cx.update(|app| {
@@ -2033,9 +1970,8 @@ fn an_unregistered_library_retires_when_its_last_subscriber_leaves(cx: &mut Test
 /// Quit while a Library is opening waits for the open to settle and release the Library,
 /// instead of finishing while the open still holds it.
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn quit_during_an_open_waits_for_the_open_to_release_the_library(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     let (release, gate) = async_channel::bounded::<()>(1);
     let (handle, registration) = cx.update(|app| {
         ApplicationSupervisor::install_for_test(app);
@@ -2078,7 +2014,6 @@ fn quit_during_an_open_waits_for_the_open_to_release_the_library(cx: &mut TestAp
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn quit_cancels_a_harness_detection_pass_in_flight(cx: &mut TestAppContext) {
     let handle = cx.update(|app| {
         ApplicationSupervisor::install_for_test(app);
@@ -2153,7 +2088,6 @@ fn queued_harness_reconciliations(
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_replaced_detection_pass_keeps_the_work_of_the_change_it_replaced(cx: &mut TestAppContext) {
     use domain::harness::HarnessId;
     let (mut registry, _receiver) = subscribed_delivery_registry();
@@ -2186,9 +2120,8 @@ fn a_replaced_detection_pass_keeps_the_work_of_the_change_it_replaced(cx: &mut T
 /// A Library whose open started before a detection pass must not overwrite that newer pass when
 /// it lands.
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_slow_open_does_not_overwrite_a_newer_detection(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     let (release, gate) = async_channel::bounded::<()>(1);
     let (handle, registration) = cx.update(|app| {
         ApplicationSupervisor::install_for_test(app);
@@ -2223,9 +2156,8 @@ fn a_slow_open_does_not_overwrite_a_newer_detection(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_failed_watcher_start_is_retried_by_the_next_sync(cx: &mut TestAppContext) {
-    let library_root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let library_root = temp_root();
     let (mut registry, _receiver) = subscribed_delivery_registry();
     // The filesystem root has no parent to watch from, so starting a watcher on it fails.
     registration(&mut registry, &test_library()).root = PathBuf::from("/");
@@ -2267,12 +2199,8 @@ fn a_failed_watcher_start_is_retried_by_the_next_sync(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
-)]
 fn an_unchanged_detection_restarts_no_watcher(cx: &mut TestAppContext) {
-    let library_root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let library_root = temp_root();
     let (mut registry, _receiver) = subscribed_delivery_registry();
     registration(&mut registry, &test_library()).root = library_root.path().to_path_buf();
     registry.harness_detector = Arc::new(detect_every_harness);
@@ -2308,7 +2236,7 @@ fn an_unchanged_detection_restarts_no_watcher(cx: &mut TestAppContext) {
 }
 
 struct WatchedRegistration {
-    _library_root: tempfile::TempDir,
+    _library_root: TempDir,
     _receiver: SubscriberMailboxReceiver,
     handle: SupervisorHandle,
     scheduler: LibraryScheduler,
@@ -2317,7 +2245,7 @@ struct WatchedRegistration {
 
 impl WatchedRegistration {
     fn start(cx: &TestAppContext) -> Self {
-        let library_root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+        let library_root = temp_root();
         let (mut registry, receiver) = subscribed_delivery_registry();
         registration(&mut registry, &test_library()).root = library_root.path().to_path_buf();
         let runtime = InjectedWatch::default();
@@ -2363,7 +2291,6 @@ impl WatchedRegistration {
 /// A replacement watcher takes over from the running one; usage activity the running one was
 /// still debouncing is handed over rather than dropped with it.
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_replaced_watcher_hands_over_the_activity_it_was_debouncing(cx: &mut TestAppContext) {
     let watched = WatchedRegistration::start(cx);
     (watched.inject)(WatchMessage::Event(WatchInvalidation {
@@ -2388,7 +2315,6 @@ fn a_replaced_watcher_hands_over_the_activity_it_was_debouncing(cx: &mut TestApp
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_watcher_replaced_twice_still_hands_over_its_debounced_events(cx: &mut TestAppContext) {
     let watched = WatchedRegistration::start(cx);
     let source = PathBuf::from("/nonexistent/kitling-unit-test-home/.codex/skills");
@@ -2420,7 +2346,6 @@ fn a_watcher_replaced_twice_still_hands_over_its_debounced_events(cx: &mut TestA
 /// A pass that lands after a later-started detection (an open's) is not installed, and its
 /// follow-up work reads the newer detection rather than its own.
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_refused_detection_pass_follows_up_on_the_newer_detection(cx: &mut TestAppContext) {
     use domain::harness::HarnessId;
     let (mut registry, _receiver) = subscribed_delivery_registry();
@@ -2465,13 +2390,12 @@ fn a_refused_detection_pass_follows_up_on_the_newer_detection(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_changed_target_root_raises_a_notice_before_delivery(cx: &mut TestAppContext) {
     use domain::harness::HarnessId;
-    let home = tempdir().unwrap_or_else(|error| panic!("temporary home: {error}"));
+    let home = temp_root();
     fs::create_dir_all(home.path().join(".codex"))
         .unwrap_or_else(|error| panic!("codex folder: {error}"));
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     let environment = HarnessEnvironment::for_home(home.path());
     let mut targets = harnesses::inventory::discover_targets(&[], &environment);
     let codex = targets
@@ -2496,15 +2420,9 @@ fn a_changed_target_root_raises_a_notice_before_delivery(cx: &mut TestAppContext
         .unwrap_or_else(|error| panic!("previous launch: {error}"));
     let host = HarnessHost::at_home(home.path(), true, [HarnessId::Codex]);
 
-    let (handle, subscription) = cx
-        .update(|app| {
-            ApplicationSupervisor::install_for_test(app);
-            let handle = app.global::<ApplicationSupervisor>().handle();
-            handle.state.borrow_mut().harness_host = host.clone();
-            let subscription = handle.register_library_blocking(app, root.path())?;
-            Ok::<_, SupervisorError>((handle, subscription))
-        })
-        .unwrap_or_else(|error| panic!("library registration: {error}"));
+    let (handle, subscription) = register_with(cx, root.path(), |handle| {
+        handle.state.borrow_mut().harness_host = host.clone();
+    });
     settle(cx);
 
     let changes = cx.update(|app| {

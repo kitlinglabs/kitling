@@ -1,33 +1,33 @@
 //! Renaming Kitling's plugin while the app runs: open Libraries deliver under the new name, and
 //! what they delivered before moves out of the former plugin folder.
 
-use super::tests::settle;
-use super::{ApplicationSupervisor, LibrarySubscription, SupervisorHandle};
+#![expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes `&mut TestAppContext`"
+)]
+
+use super::tests::{register_with, settle, temp_root};
+use super::{LibrarySubscription, SupervisorHandle};
 use gpui::TestAppContext;
 use protocol::request::{Request, RequestEnvelope};
 use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 
 struct Scratch {
-    _library: tempfile::TempDir,
-    home: tempfile::TempDir,
+    _library: TempDir,
+    home: TempDir,
     handle: SupervisorHandle,
     subscription: LibrarySubscription,
 }
 
 impl Scratch {
     fn open(cx: &TestAppContext) -> Self {
-        let library = tempfile::tempdir().unwrap_or_else(|error| panic!("library: {error}"));
-        let home = tempfile::tempdir().unwrap_or_else(|error| panic!("home: {error}"));
+        let library = temp_root();
+        let home = temp_root();
         std::fs::create_dir_all(home.path().join(".claude"))
             .unwrap_or_else(|error| panic!("Claude Code folder: {error}"));
-        let (handle, subscription) = cx.update(|app| {
-            ApplicationSupervisor::install_for_test(app);
-            let handle = app.global::<ApplicationSupervisor>().handle();
+        let (handle, subscription) = register_with(cx, library.path(), |handle| {
             handle.use_scratch_home_for_test(home.path());
-            let subscription = handle
-                .register_library_blocking(app, library.path())
-                .unwrap_or_else(|error| panic!("library registration: {error}"));
-            (handle, subscription)
         });
         settle(cx);
         Self {
@@ -39,13 +39,7 @@ impl Scratch {
     }
 
     fn create_skill(&self, cx: &TestAppContext, name: &str) {
-        let host = self
-            .handle
-            .state
-            .borrow()
-            .agent_hosts
-            .find(None)
-            .unwrap_or_else(|error| panic!("CLI host: {}", error.message));
+        let host = self.handle.command_line_host_for_test();
         // The CLI host blocks its caller until the app's lanes answer, so the request is made
         // from its own thread while this one runs the lanes.
         let (answered, response) = async_channel::bounded(1);
@@ -103,7 +97,6 @@ fn skills_below(folder: &Path) -> Vec<PathBuf> {
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_skill_delivered_after_a_rename_lands_in_the_renamed_plugin(cx: &mut TestAppContext) {
     let scratch = Scratch::open(cx);
     scratch.rename(cx, "moonpay");
@@ -127,7 +120,6 @@ fn a_skill_delivered_after_a_rename_lands_in_the_renamed_plugin(cx: &mut TestApp
 }
 
 #[gpui::test]
-#[allow(clippy::needless_pass_by_ref_mut)]
 fn a_rename_after_delivery_moves_the_skill_and_retires_the_former_plugin(cx: &mut TestAppContext) {
     let scratch = Scratch::open(cx);
     scratch.create_skill(cx, "Review");

@@ -5,34 +5,14 @@ fn failure(detail: &str) -> SupervisorError {
         detail: detail.to_owned(),
     }
 }
-use engine::{
-    ids::{Generation, LibraryId},
-    insights::{
-        activity::{ActivityWindow, ResourceInsightSummary},
-        resource_ordering::ResourceSort,
-    },
-    read_models::ResourceListEntry,
-};
+use crate::resource_test_support::{test_list_entry, test_resource_page};
+use engine::insights::{activity::ActivityWindow, resource_ordering::ResourceSort};
 
-fn resource_entry(id: &str) -> ResourceListEntry {
-    ResourceListEntry {
-        id: crate::test_id(id.to_owned()),
-        slug: crate::test_id(id.to_owned()),
-        name: id.to_owned(),
-        description: String::new(),
-        kind: domain::resource::ResourceKind::Skill,
-        file_count: 1,
-        source_count: 0,
-        tags: Vec::new(),
-        available_harnesses: Vec::new(),
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Lifetime),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
+/// The page answering `request` with a row per id in `ids`, out of `total_count`.
+fn listed_page(request: &ResourcePageRequest, total_count: usize, ids: &[&str]) -> ResourcePage {
+    ResourcePage {
+        total_count,
+        ..test_resource_page(request, ids.iter().map(|id| test_list_entry(id)).collect())
     }
 }
 
@@ -125,18 +105,14 @@ fn inflight_resource_pages_publish_one_prefix_to_independent_consumers() {
     let key = LibraryQueryStore::resource_key(&first);
     assert!(store.begin_key(&LibraryQueryStore::resource_key(&first)));
     assert!(!store.begin_key(&LibraryQueryStore::resource_key(&first)));
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &first);
-    page.total_count = 4;
-    page.entries = vec![resource_entry("a"), resource_entry("b")];
+    let page = listed_page(&first, 4, &["a", "b"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
     assert_eq!(
         store.snapshot::<ResourcePage>(&key).state,
         QueryLoadState::Ready
     );
     assert!(store.begin_key(&LibraryQueryStore::resource_key(&second)));
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &second);
-    page.total_count = 4;
-    page.entries = vec![resource_entry("c"), resource_entry("d")];
+    let page = listed_page(&second, 4, &["c", "d"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
     let snapshot = store.snapshot::<ResourcePage>(&key);
     // Every reader of the key shares the one retained prefix.
@@ -174,9 +150,7 @@ fn appended_pages_extend_the_retained_prefix_without_copying_it() {
     };
     let key = LibraryQueryStore::resource_key(&first);
     let mut store = LibraryQueryStore::default();
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &first);
-    page.total_count = 2;
-    page.entries = vec![resource_entry("a")];
+    let page = listed_page(&first, 2, &["a"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
     let retained_name = |store: &LibraryQueryStore| {
         store.snapshot::<ResourcePage>(&key).data.map_or_else(
@@ -185,9 +159,7 @@ fn appended_pages_extend_the_retained_prefix_without_copying_it() {
         )
     };
     let before = retained_name(&store);
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &second);
-    page.total_count = 2;
-    page.entries = vec![resource_entry("b")];
+    let page = listed_page(&second, 2, &["b"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
     // A continuation moves into the retained prefix; copying the prefix per page is O(N²).
     assert_eq!(retained_name(&store), before);
@@ -198,9 +170,7 @@ fn failed_resource_continuation_retains_prefix_and_can_restart() {
     let request = ResourcePageRequest::new(0, 1, "", None);
     let mut store = LibraryQueryStore::default();
     let key = LibraryQueryStore::resource_key(&request);
-    let mut first = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
-    first.total_count = 3;
-    first.entries = vec![resource_entry("a")];
+    let first = listed_page(&request, 3, &["a"]);
     publish(
         &mut store,
         CachedQueryValue::ResourcePage(Arc::new(first.clone())),
@@ -212,18 +182,14 @@ fn failed_resource_continuation_retains_prefix_and_can_restart() {
     assert!(store.begin_key(&LibraryQueryStore::resource_key(&gap)));
     publish(
         &mut store,
-        CachedQueryValue::ResourcePage(Arc::new(ResourcePage::empty(
-            LibraryId::from_u128(1),
-            Generation::default(),
-            &gap,
-        ))),
+        CachedQueryValue::ResourcePage(Arc::new(test_resource_page(&gap, Vec::new()))),
     );
     let failed = store.snapshot::<ResourcePage>(&key);
     assert_eq!(failed.state, QueryLoadState::RefreshFailed);
     assert_eq!(failed.data.as_deref(), Some(&first));
     assert!(failed.error.is_some());
     assert!(store.begin_key(&LibraryQueryStore::resource_key(&request)));
-    let replacement = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
+    let replacement = test_resource_page(&request, Vec::new());
     publish(
         &mut store,
         CachedQueryValue::ResourcePage(Arc::new(replacement.clone())),
@@ -271,7 +237,7 @@ fn completion_uses_its_captured_attempt_for_success_and_failure() {
     let first = store.admit_read(key.clone());
     store.invalidate_family(QueryFamily::ResourceCollection);
     let current = store.admit_read(key.clone());
-    let page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
+    let page = test_resource_page(&request, Vec::new());
     assert!(!store.complete_read(&first, Err(failure("old failure"))));
     assert!(!store.complete_read(
         &first,
@@ -316,7 +282,7 @@ fn collection_identity_excludes_pagination_but_preserves_all_result_affecting_in
         let key = ResourceCollectionKey::from_request(&excluded);
         assert_ne!(key, next);
         assert_eq!(key.page_request(0, 32), excluded);
-        let page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &excluded);
+        let page = test_resource_page(&excluded, Vec::new());
         assert_eq!(
             LibraryQueryStore::resource_key_for_page(&page),
             LibraryQueryKey::ResourceCollection(key)
@@ -345,7 +311,7 @@ fn prompt_and_context_keys_retain_the_backend_query_verbatim() {
 #[test]
 fn typed_snapshot_keeps_data_and_state_together() {
     let request = ResourcePageRequest::new(0, 10, "search", None);
-    let page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
+    let page = test_resource_page(&request, Vec::new());
     let mut store = LibraryQueryStore::default();
     publish(
         &mut store,
@@ -370,7 +336,7 @@ fn typed_snapshot_keeps_data_and_state_together() {
 #[test]
 fn request_snapshot_retains_data_while_exposing_stale_state_after_invalidation() {
     let request = ResourcePageRequest::new(0, 10, "search", None);
-    let page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
+    let page = test_resource_page(&request, Vec::new());
     let mut store = LibraryQueryStore::default();
     publish(
         &mut store,
@@ -392,14 +358,8 @@ fn request_snapshot_retains_data_while_exposing_stale_state_after_invalidation()
 fn contiguous_pages_share_one_prefix_and_can_be_requested_again() {
     let first = ResourcePageRequest::new(0, 2, "search", None);
     let second = ResourcePageRequest::new(2, 2, "search", None);
-    let mut first_page =
-        ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &first);
-    first_page.entries = vec![resource_entry("first"), resource_entry("second")];
-    first_page.total_count = 4;
-    let mut second_page =
-        ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &second);
-    second_page.entries = vec![resource_entry("third"), resource_entry("fourth")];
-    second_page.total_count = 4;
+    let first_page = listed_page(&first, 4, &["first", "second"]);
+    let second_page = listed_page(&second, 4, &["third", "fourth"]);
     let mut store = LibraryQueryStore::default();
     publish(
         &mut store,
@@ -427,14 +387,8 @@ fn contiguous_pages_share_one_prefix_and_can_be_requested_again() {
 fn noncontiguous_pages_do_not_create_a_false_prefix() {
     let first = ResourcePageRequest::new(0, 2, "search", None);
     let skipped = ResourcePageRequest::new(4, 2, "search", None);
-    let mut first_page =
-        ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &first);
-    first_page.entries = vec![resource_entry("first"), resource_entry("second")];
-    first_page.total_count = 6;
-    let mut skipped_page =
-        ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &skipped);
-    skipped_page.entries = vec![resource_entry("fifth"), resource_entry("sixth")];
-    skipped_page.total_count = 6;
+    let first_page = listed_page(&first, 6, &["first", "second"]);
+    let skipped_page = listed_page(&skipped, 6, &["fifth", "sixth"]);
     let mut store = LibraryQueryStore::default();
     publish(
         &mut store,
@@ -523,11 +477,7 @@ fn family_invalidation_retires_an_in_flight_attempt_before_publication() {
     let mut store = LibraryQueryStore::default();
     publish(
         &mut store,
-        CachedQueryValue::ResourcePage(Arc::new(ResourcePage::empty(
-            LibraryId::from_u128(1),
-            Generation::default(),
-            &request,
-        ))),
+        CachedQueryValue::ResourcePage(Arc::new(test_resource_page(&request, Vec::new()))),
     );
     let key = LibraryQueryStore::resource_key(&request);
     let admission = store.admit_read(key);
@@ -536,7 +486,7 @@ fn family_invalidation_retires_an_in_flight_attempt_before_publication() {
     assert!(!store.complete_read(
         &admission,
         Ok(CachedQueryValue::ResourcePage(Arc::new(
-            ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request,)
+            test_resource_page(&request, Vec::new())
         ))),
     ));
 }

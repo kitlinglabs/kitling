@@ -8,9 +8,9 @@ use super::tests::{subscribed_delivery_registry, test_library};
 use crate::library_queries::LibraryQueryStore;
 use crate::pending_changes::{Expected, PendingChangeError};
 use crate::query_state::QueryLoadState;
+use crate::resource_test_support::{test_list_entry, test_resource_page};
 use domain::identifiers::ResourceId;
 use engine::{
-    ids::Generation,
     mutations::{DeletedResource, DeletionSkip, MutationOutcome, SkippedDeletion, StoppedDeletion},
     queries::ResourcePageRequest,
     read_models::{LibraryStatusReadModel, ResourcePage},
@@ -23,29 +23,6 @@ use std::sync::Arc;
 
 fn id(name: &str) -> ResourceId {
     crate::test_id(name)
-}
-
-fn entry(name: &str) -> engine::read_models::ResourceListEntry {
-    use engine::insights::activity::{ActivityWindow, ResourceInsightSummary};
-    engine::read_models::ResourceListEntry {
-        id: id(name),
-        slug: crate::test_id(name),
-        name: name.to_owned(),
-        description: String::new(),
-        kind: domain::resource::ResourceKind::Skill,
-        file_count: 1,
-        source_count: 0,
-        tags: Vec::new(),
-        available_harnesses: Vec::new(),
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Lifetime),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
-    }
 }
 
 fn request() -> ResourcePageRequest {
@@ -79,9 +56,13 @@ fn read_page(registry: &mut LibraryRegistry, names: &[&str]) {
         .unwrap_or_else(|| panic!("registration"))
         .queries
         .admit_read(key);
-    let mut page = ResourcePage::empty(test_library(), Generation::default(), &request());
-    page.entries = names.iter().map(|name| entry(name)).collect();
-    page.total_count = names.len();
+    let page = ResourcePage {
+        total_count: names.len(),
+        ..test_resource_page(
+            &request(),
+            names.iter().map(|name| test_list_entry(name)).collect(),
+        )
+    };
     deliver_page(
         registry,
         &test_library(),

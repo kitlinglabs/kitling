@@ -1,5 +1,6 @@
 use super::{ApprovalPlace, model_invocation_place, permissions_place};
-use crate::supervisor::{ApplicationSupervisor, SupervisorHandle, tests::configure_for_test};
+use crate::supervisor::SupervisorHandle;
+use crate::supervisor::tests::{configure_for_test, register_with, temp_root};
 use domain::approval_link::ApprovalLink;
 use domain::content_proposal::{ContentProposal, ProposedChange, ProposedPermissions};
 use domain::identifiers::ResourceId;
@@ -7,9 +8,7 @@ use domain::resource::InvocationPolicy;
 use domain::upstream::{ProposedSource, SourceUrl};
 use engine::ids::LibraryId;
 use gpui::TestAppContext;
-use runtime::errors::SupervisorError;
 use std::path::Path;
-use tempfile::tempdir;
 
 fn request(id: &str, target: Option<&str>, change: ProposedChange) -> ContentProposal {
     ContentProposal {
@@ -139,7 +138,7 @@ fn resolve(
     reason = "gpui::test passes the context by mutable reference"
 )]
 fn links_resolve_against_the_registered_library(cx: &mut TestAppContext) {
-    let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
+    let root = temp_root();
     let waiting = create_skill(root.path(), false);
     let allowed = create_skill(root.path(), true);
     let request = storage::library_store::LibraryStore::open(root.path())
@@ -156,18 +155,12 @@ fn links_resolve_against_the_registered_library(cx: &mut TestAppContext) {
             )
         })
         .unwrap_or_else(|error| panic!("permission request: {error}"));
-    let (handle, subscription) = cx
-        .update(|app| {
-            ApplicationSupervisor::install_for_test(app);
-            let handle = app.global::<ApplicationSupervisor>().handle();
-            configure_for_test(
-                &mut handle.state.borrow_mut(),
-                harnesses::configuration::HarnessConfiguration::new(true, std::iter::empty()),
-            );
-            let subscription = handle.register_library_blocking(app, root.path())?;
-            Ok::<_, SupervisorError>((handle, subscription))
-        })
-        .unwrap_or_else(|error| panic!("library registration: {error}"));
+    let (handle, subscription) = register_with(cx, root.path(), |handle| {
+        configure_for_test(
+            &mut handle.state.borrow_mut(),
+            harnesses::configuration::HarnessConfiguration::new(true, std::iter::empty()),
+        );
+    });
     let library = subscription.library_id().clone();
 
     assert_eq!(
