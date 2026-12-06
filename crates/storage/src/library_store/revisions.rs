@@ -1288,7 +1288,6 @@ pub(super) fn revision_content_matches_summary(
         && revision.instruction == summary.instruction
         && revision.version == summary.version
         && revision.author == summary.author
-        && revision.tags == summary.tags
         && revision.entrypoint_path == summary.entrypoint_path
         && revision.bundle_digest.as_str() == summary.bundle_digest
         && revision.files == summary.files

@@ -301,6 +301,56 @@ fn single_resource_commit_leaves_unrelated_revision_history_untouched()
 }
 
 #[test]
+fn tags_are_kept_out_of_version_history() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = author(&["resource-1", "tx-1", "tx-2", "tx-3", "tx-4", "tx-5"]);
+    let created = service.create_resource(root.path(), skill_input("Tagged Skill", "first"))?;
+    let id = ResourceId::try_new(created.id.clone())?;
+    let first_head = head_revision_id(root.path(), &created.id)?;
+    let edit = |content: &str, tags: &[&str]| UpdateResourceInput {
+        invocation_policy: created.invocation_policy,
+        id: created.id.clone(),
+        name: created.name.clone(),
+        description: created.description.clone(),
+        content: content.to_owned(),
+        tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+    };
+    let versions = || -> Result<usize, Box<dyn std::error::Error>> {
+        Ok(LibraryStore::open(root.path())?
+            .resource_revisions(id.as_str(), 10)?
+            .len())
+    };
+
+    // An edit that only changes tags keeps the head.
+    let tagged = service.update_resource_at_current_head(
+        root.path(),
+        edit(&created.entrypoint_content, &["imported"]),
+    )?;
+    assert_eq!(tagged.tags, ["imported"]);
+    assert_eq!(head_revision_id(root.path(), &created.id)?, first_head);
+    assert_eq!(versions()?, 1);
+    assert_eq!(
+        load_authority_snapshot(root.path())?.resources[0].tags,
+        ["imported"]
+    );
+
+    // Going back to an earlier version restores its content, not the tags it was saved with.
+    service.update_resource_at_current_head(root.path(), edit("second", &["imported"]))?;
+    service.update_resource_at_current_head(root.path(), edit("second", &["review"]))?;
+    assert_eq!(versions()?, 2);
+    let head = head_revision_id(root.path(), &created.id)?;
+    let restored = service.restore_revision(root.path(), &id, &first_head, &head)?;
+    assert_eq!(restored.entrypoint_content, created.entrypoint_content);
+    assert_eq!(restored.tags, ["review"]);
+    assert_eq!(
+        load_authority_snapshot(root.path())?.resources[0].tags,
+        ["review"]
+    );
+    assert_eq!(versions()?, 3);
+    Ok(())
+}
+
+#[test]
 fn metadata_commit_publishes_authority_only() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     author(&["resource-1", "tx-1"])

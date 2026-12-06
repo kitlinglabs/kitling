@@ -42,6 +42,8 @@ pub struct RevisionContent {
     pub instruction: Option<InstructionConfig>,
     pub version: String,
     pub author: String,
+    /// Empty in every version made since tags stopped being content; older versions keep the
+    /// tags they were saved with, which nothing restores.
     pub tags: Vec<String>,
     pub entrypoint_path: String,
     pub bundle_digest: BundleDigest,

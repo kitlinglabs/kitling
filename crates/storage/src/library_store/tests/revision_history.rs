@@ -13,7 +13,6 @@ fn revision_identity_serialization_and_hash_are_stable() -> Result<(), Box<dyn s
         instruction: None,
         version: "1.0.0".into(),
         author: "Kitling".into(),
-        tags: vec!["review".into()],
         entrypoint_path: "SKILL.md".into(),
         bundle_digest: "bundle-1".into(),
         files: vec![domain::resource::ResourceFile {

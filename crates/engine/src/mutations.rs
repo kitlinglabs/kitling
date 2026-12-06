@@ -148,9 +148,10 @@ pub enum MutationOutcome {
 
 /// One change to the Library's tags.
 ///
-/// Tags are part of a Resource's content, so every Resource it changes gets a new version; one
-/// already as asked is left alone. It applies to each Resource's head as the change commits: a
-/// tag is a label added or taken away, not an edit that could overwrite another.
+/// Tags are not part of a Resource's content: a change makes no version, and Going back to a
+/// version keeps the current tags. A Resource already as asked is left alone. It applies to each
+/// Resource's tags as the change commits: a tag is a label added or taken away, not an edit that
+/// could overwrite another.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TagChange {
     Add {

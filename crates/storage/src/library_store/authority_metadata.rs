@@ -61,7 +61,6 @@ pub(super) fn revision_summary_from_resource(
         instruction: resource.instruction.clone(),
         version: resource.version.clone(),
         author: resource.author.clone(),
-        tags: resource.tags.clone(),
         entrypoint_path: resource.entrypoint_path.clone(),
         bundle_digest: resource.bundle_digest.to_string(),
         files: resource.files.clone(),

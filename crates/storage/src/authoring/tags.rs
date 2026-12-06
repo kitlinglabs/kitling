@@ -1,7 +1,6 @@
-//! Tagging Resources: one change to the Library's tags,
-//! published as one authority commit in which each Resource it changes gets a new revision.
-//! Tags are not part of what a harness reads, so no canonical bundle is written and no copy
-//! goes out of date.
+//! Tagging Resources: one change to the Library's tags, published as one authority commit.
+//! Tags are not content: no version records them and a change makes none, and they are not part
+//! of what a harness reads, so no canonical bundle is written and no copy goes out of date.
 
 use super::bundle_transaction::commit_metadata;
 use super::write_session::load_for_write;
@@ -10,7 +9,6 @@ use crate::library_store::RevisionOrigins;
 use domain::{
     errors::{NotFoundError, ValidationError},
     identifiers::{ResourceId, TagSet, tag_name},
-    revision::RevisionOrigin,
 };
 use engine::mutations::TagChange;
 use std::collections::HashSet;
@@ -21,14 +19,13 @@ where
     I: IdGenerator,
     C: Clock,
 {
-    /// Applies `change` to each Resource's current tags, recording `revision_origin` on every
-    /// new revision; returns the Resources it changed, in Library order. A Resource already as
-    /// the change asks is left alone, and a change that alters none commits nothing.
+    /// Applies `change` to each Resource's current tags; returns the Resources it changed, in
+    /// Library order. A Resource already as the change asks is left alone, and a change that
+    /// alters none commits nothing.
     pub fn change_tags(
         &self,
         data_root: &Path,
         change: &TagChange,
-        revision_origin: RevisionOrigin,
     ) -> Result<Vec<ResourceId>, AuthoringError> {
         let retag = Retag::of(change)?;
         let mut session = LibraryWriteSession::acquire(data_root)?;
@@ -45,7 +42,6 @@ where
                 NotFoundError::new("Resource was not found", "Resource", missing.clone()).into(),
             );
         }
-        let updated_at = super::validate_generated(&self.clock.now(), "clock")?;
         let mut changed = Vec::new();
         for index in 0..snapshot.resources.len() {
             let current = &snapshot.resources[index];
@@ -61,17 +57,12 @@ where
             };
             let mut fields = current.clone().into_fields();
             fields.tags = TagSet::try_new(tags)?.into_inner();
-            fields.updated_at.clone_from(&updated_at);
             let transition = current.transition_fields(fields)?;
             changed.push(current.id.clone());
             super::apply_resource_transition(&mut snapshot, index, transition)?;
         }
         if !changed.is_empty() {
-            commit_metadata(
-                &mut session,
-                &snapshot,
-                &RevisionOrigins::every(revision_origin),
-            )?;
+            commit_metadata(&mut session, &snapshot, &RevisionOrigins::default())?;
         }
         Ok(changed)
     }

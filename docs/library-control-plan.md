@@ -715,7 +715,7 @@ accessible name:
 
 ## Phase 3: Tags (L1 tags, L2 Tag filter, L3 Tag several, L4 tag page)
 
-- Tags already live in each Revision (`resources.tags_json`). Add: Filters › Tag (each tag with
+- Tags already live on each Resource (`resources.tags_json`). Add: Filters › Tag (each tag with
   its count, and Untagged), a filter chip "Tag is review".
 - Details: a Tags fact row of chips (hidden when empty); a chip opens the tag's page.
 - Sidebar: a Tags group under Projects, by name with counts, shown once any tag exists.
@@ -725,9 +725,9 @@ accessible name:
   Turn off the other 2" (Instructions left out). ⋯: Rename tag, Remove tag (removes the tag from
   every member, never deletes them). The tag leaves the sidebar when its last member is untagged.
 - Selection bar: Tag opens a popover of tag checkboxes (tri-state "2 of 3"), a New tag field
-  (lowercase words and hyphens, as typed), each click applying at once. Each tagged Resource gets
-  a new Revision (tags are content), undoable in Version history. One mutation for a bulk tag
-  change so it is one ledger operation.
+  (lowercase words and hyphens, as typed), each click applying at once. Tags are not content
+  (2026-12-06): a tag change makes no Revision, and Going back keeps the current tags. One
+  mutation for a bulk tag change so it is one ledger operation.
 
 ## Phase 4: What an update changed (L5)
 

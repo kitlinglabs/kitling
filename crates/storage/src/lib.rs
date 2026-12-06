@@ -141,7 +141,6 @@ pub(crate) struct LibraryRevisionSummary {
     pub(crate) instruction: Option<InstructionConfig>,
     pub(crate) version: String,
     pub(crate) author: String,
-    pub(crate) tags: Vec<String>,
     pub(crate) entrypoint_path: String,
     pub(crate) bundle_digest: String,
     pub(crate) files: Vec<ResourceFile>,
@@ -206,7 +205,9 @@ pub(crate) fn revision_content_from_summary(
         instruction: summary.instruction.clone(),
         version: summary.version.clone(),
         author: summary.author.clone(),
-        tags: summary.tags.clone(),
+        // Tags are not content: a new version records none, so the field stays in the
+        // `kitling.revision.v1` encoding only for the versions made before.
+        tags: Vec::new(),
         entrypoint_path: summary.entrypoint_path.clone(),
         bundle_digest: BundleDigest::try_new(summary.bundle_digest.clone())?,
         files: summary.files.clone(),

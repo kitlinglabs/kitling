@@ -831,11 +831,11 @@ impl SqliteLibraryBackend {
             LibraryMutation::AllowRequestedPermissions { request_id } => {
                 self.allow_requested_permissions(request_id)?
             }
-            // Tags are content: each Resource the change alters gets a new version, all in one
-            // authority commit, recorded as who asked for it.
+            // Tags are not content: the change rewrites each Resource it alters in one
+            // authority commit and makes no version.
             LibraryMutation::ChangeTags { change } => MutationOutcome::Retagged {
                 resource_ids: ResourceAuthoring::default()
-                    .change_tags(&self.data_root, change, revision_origin(operation.actor()))?
+                    .change_tags(&self.data_root, change)?
                     .into_boxed_slice(),
             },
         };

@@ -1,6 +1,6 @@
 //! Tags: Filters › Tag, a tag's page with its Turn off,
 //! Rename tag and Remove tag, and tagging the selection. A tag change is one mutation, so one
-//! ledger operation, whatever it changes; each Resource it changes gets a new version.
+//! ledger operation, whatever it changes; it makes no version.
 
 use super::ResourceRoute;
 use super::turn_off::{Announce, Switch, TurnOffTarget};

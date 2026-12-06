@@ -360,8 +360,7 @@ fn detail_read_hydrates_only_the_requested_resource() -> Result<(), Box<dyn Erro
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn a_tag_change_is_one_operation_with_a_version_for_each_resource_it_changes()
--> Result<(), Box<dyn Error>> {
+fn a_tag_change_is_one_operation_and_makes_no_version() -> Result<(), Box<dyn Error>> {
     use engine::mutations::TagChange;
     let root = tempdir()?;
     let authoring = ResourceAuthoring::default();
@@ -421,7 +420,8 @@ fn a_tag_change_is_one_operation_with_a_version_for_each_resource_it_changes()
     assert_eq!(untagged, 1);
     assert_eq!(
         (versions(&first)?, versions(&second)?, versions(&third)?),
-        (2, 1, 1)
+        (1, 1, 1),
+        "tags are not content, so a tag change makes no version"
     );
 
     let (changed, tags, _) = change(TagChange::Rename {
@@ -454,7 +454,7 @@ fn a_tag_change_is_one_operation_with_a_version_for_each_resource_it_changes()
     assert_eq!(untagged, 3);
     assert_eq!(
         (versions(&first)?, versions(&second)?, versions(&third)?),
-        (4, 3, 1)
+        (1, 1, 1)
     );
     assert!(tags_of(&first)?.is_empty() && tags_of(&second)?.is_empty());
 

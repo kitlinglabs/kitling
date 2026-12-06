@@ -225,8 +225,9 @@ fn description_or_declared(
 
 /// Plans a Resource whose content, metadata, and bundle equal an earlier revision.
 ///
-/// Machine-local state (native sources, origin, format) is kept from the current Resource, so the
-/// restore behaves like any other canonical edit for installs. An unchanged
+/// Machine-local state (native sources, origin, format) and tags, which no version holds, are
+/// kept from the current Resource, so the restore behaves like any other canonical edit for
+/// installs. An unchanged
 /// manifest keeps the revision's (possibly legacy) bundle digest.
 pub(super) fn plan_restore<C>(
     snapshot: &LibrarySnapshot,
@@ -267,7 +268,6 @@ where
     fields.instruction.clone_from(&revision.instruction);
     fields.version.clone_from(&revision.version);
     fields.author.clone_from(&revision.author);
-    fields.tags.clone_from(&revision.tags);
     fields.entrypoint_path.clone_from(&revision.entrypoint_path);
     fields.entrypoint_content = entrypoint_content;
     fields.bundle_digest = BundleDigest::of_manifest(&manifest);
