@@ -822,47 +822,31 @@ mod tests {
     }
 
     #[test]
-    fn sparse_notifications_only_fire_on_attention_or_error_transitions() {
-        let clear = snapshot(0, false);
-        assert_eq!(sparse_notification(None, clear), None);
-        assert_eq!(
-            sparse_notification(Some(clear), snapshot(1, false)),
-            Some(SparseNotification::AttentionRaised(snapshot(1, false)))
-        );
-        assert_eq!(
-            sparse_notification(Some(snapshot(1, false)), snapshot(2, false)),
-            None
-        );
-        assert_eq!(
-            sparse_notification(Some(clear), snapshot(0, true)),
-            Some(SparseNotification::HostErrorRaised)
-        );
-        assert_eq!(
-            sparse_notification(Some(snapshot(0, true)), snapshot(0, true)),
-            None
-        );
-    }
-
-    #[test]
-    fn the_first_status_after_launch_raises_nothing() {
-        assert_eq!(sparse_notification(None, snapshot(2, false)), None);
-        assert_eq!(sparse_notification(None, snapshot(2, true)), None);
-    }
-
-    #[test]
-    fn sparse_notifications_prioritize_new_host_errors_over_attention() {
-        assert_eq!(
-            sparse_notification(Some(snapshot(0, false)), snapshot(2, true)),
-            Some(SparseNotification::HostErrorRaised)
-        );
-        assert_eq!(
-            sparse_notification(Some(snapshot(2, true)), snapshot(3, true)),
-            None
-        );
-        assert_eq!(
-            sparse_notification(Some(snapshot(2, true)), snapshot(2, false)),
-            None
-        );
+    fn only_a_change_into_attention_or_error_notifies() {
+        let attention = |count| Some(SparseNotification::AttentionRaised(snapshot(count, false)));
+        let error = Some(SparseNotification::HostErrorRaised);
+        // (attention items, host error) before and after.
+        for (before, after, raised) in [
+            (None, (0, false), None),
+            (None, (2, false), None),
+            (None, (2, true), None),
+            (Some((0, false)), (1, false), attention(1)),
+            (Some((1, false)), (2, false), None),
+            (Some((0, false)), (0, true), error),
+            (Some((0, true)), (0, true), None),
+            (Some((0, false)), (2, true), error),
+            (Some((2, true)), (3, true), None),
+            (Some((2, true)), (2, false), None),
+        ] {
+            assert_eq!(
+                sparse_notification(
+                    before.map(|(count, has_error)| snapshot(count, has_error)),
+                    snapshot(after.0, after.1)
+                ),
+                raised,
+                "{before:?} to {after:?}"
+            );
+        }
     }
 
     #[test]

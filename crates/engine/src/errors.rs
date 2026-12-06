@@ -290,86 +290,55 @@ mod tests {
     #[error("adapter failed")]
     struct AdapterError(#[source] TargetApplicationError);
 
+    /// A Target's failure keeps its meaning through the adapter's wrapping, and the adapter says
+    /// what class its own failures are.
     #[test]
-    fn stale_target_failures_survive_adapter_wrapping() {
-        let error: CoordinatorError<AdapterError> = CoordinatorError::Backend {
+    fn coordinator_failures_are_classified_by_type_not_by_message() {
+        let backend = |source| CoordinatorError::Backend {
             operation_id: OperationId(1),
-            source: AdapterError(TargetApplicationError::Stale {
-                reason: "Target root changed".to_owned(),
-            }),
+            source: AdapterError(source),
         };
-        assert_eq!(
-            RequestError::from_coordinator(&error),
-            RequestError::Stale {
-                reason: "Target root changed".to_owned()
-            }
-        );
-    }
+        let reason = || "Target root changed".to_owned();
+        let stale = AdmissionError::StaleGeneration {
+            expected: Generation(1),
+            actual: Generation(2),
+        };
+        let busy = AdmissionError::AtCapacity { limit: 1 };
 
-    #[test]
-    fn invalid_target_input_is_not_reported_as_stale() {
-        let error: CoordinatorError<AdapterError> = CoordinatorError::Backend {
-            operation_id: OperationId(1),
-            source: AdapterError(TargetApplicationError::Invalid {
-                reason: "Target identity must not be empty".to_owned(),
-            }),
-        };
-        let classified = RequestError::from_coordinator(&error);
-        assert!(matches!(classified, RequestError::Invalid { .. }));
+        let request = RequestError::from_coordinator(&backend(TargetApplicationError::Stale {
+            reason: reason(),
+        }));
+        assert_eq!(request, RequestError::Stale { reason: reason() });
+
+        let invalid = backend(TargetApplicationError::Invalid { reason: reason() });
+        let request = RequestError::from_coordinator(&invalid);
+        assert!(
+            matches!(request, RequestError::Invalid { .. }),
+            "{request:?}"
+        );
+        assert_eq!(
+            FailureClass::from_coordinator(&invalid),
+            FailureClass::NotFound
+        );
+
+        let stale: CoordinatorError<AdapterError> = CoordinatorError::Admission(stale);
+        let request = RequestError::from_coordinator(&stale);
+        assert!(matches!(request, RequestError::Stale { .. }), "{request:?}");
+        assert_eq!(
+            FailureClass::from_coordinator(&stale),
+            FailureClass::Conflict
+        );
+
+        let busy: CoordinatorError<AdapterError> = CoordinatorError::Admission(busy);
+        let request = RequestError::from_coordinator(&busy);
+        assert!(matches!(request, RequestError::Busy { .. }), "{request:?}");
+        assert_eq!(FailureClass::from_request(&request), FailureClass::Busy);
     }
 
     impl ClassifyFailure for AdapterError {
         fn failure_class(&self) -> FailureClass {
             FailureClass::NotFound
         }
-    }
-
-    #[test]
-    fn failure_classes_defer_backend_meaning_to_the_adapter() {
-        let backend: CoordinatorError<AdapterError> = CoordinatorError::Backend {
-            operation_id: OperationId(1),
-            source: AdapterError(TargetApplicationError::Invalid {
-                reason: "missing".to_owned(),
-            }),
-        };
-        assert_eq!(
-            FailureClass::from_coordinator(&backend),
-            FailureClass::NotFound
-        );
-        let stale: CoordinatorError<AdapterError> =
-            CoordinatorError::Admission(AdmissionError::StaleGeneration {
-                expected: Generation(1),
-                actual: Generation(2),
-            });
-        assert_eq!(
-            FailureClass::from_coordinator(&stale),
-            FailureClass::Conflict
-        );
-        assert_eq!(
-            FailureClass::from_request(&RequestError::Busy {
-                reason: "full".to_owned()
-            }),
-            FailureClass::Busy
-        );
-    }
-
-    #[test]
-    fn admission_failures_are_classified_without_strings() {
-        let stale: CoordinatorError<AdapterError> =
-            CoordinatorError::Admission(AdmissionError::StaleGeneration {
-                expected: Generation(1),
-                actual: Generation(2),
-            });
-        assert!(matches!(
-            RequestError::from_coordinator(&stale),
-            RequestError::Stale { .. }
-        ));
-        let busy: CoordinatorError<AdapterError> =
-            CoordinatorError::Admission(AdmissionError::AtCapacity { limit: 1 });
-        assert!(matches!(
-            RequestError::from_coordinator(&busy),
-            RequestError::Busy { .. }
-        ));
     }
 
     #[derive(Debug, thiserror::Error)]

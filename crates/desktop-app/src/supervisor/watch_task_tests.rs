@@ -204,21 +204,6 @@ fn canonical_writes(resource_ids: &[&str]) -> Vec<WatchMessage> {
         .collect()
 }
 
-fn assert_processed_in_full(
-    watch: &WatchLoop,
-    mailbox: &crate::supervisor::subscriber_mailbox::SubscriberMailboxReceiver,
-) {
-    let delivery = mailbox
-        .try_recv()
-        .unwrap_or_else(|| panic!("the subscriber was not woken"));
-    assert!(!delivery.watch.is_empty(), "the batch was not delivered");
-    assert!(matches!(
-        watch.scheduler.take_next_maintenance(),
-        Some(engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(request))
-            if request.refresh
-    ));
-}
-
 #[gpui::test]
 fn an_own_write_echo_wakes_no_subscriber_and_enqueues_no_reconcile(cx: &gpui::TestAppContext) {
     let (mut watch, _state, mailbox, written) = watch_after_own_write();
@@ -267,51 +252,55 @@ fn an_own_write_echo_keeps_the_source_part_of_its_batch(cx: &gpui::TestAppContex
     ));
 }
 
+/// Only a timely report of Kitling's own write, and nothing else, is an echo. A root replacement
+/// cannot be bounded to Resources, so it never is.
 #[gpui::test]
-fn an_echo_naming_a_foreign_resource_too_is_processed_in_full(cx: &gpui::TestAppContext) {
-    let (mut watch, _state, mailbox, written) = watch_after_own_write();
-    let messages = canonical_writes(&["own", "foreign"]);
-
-    assert!(watch.admit_batch(
-        &cx.to_async(),
-        &messages,
-        coalesce_watch_messages(&messages),
-        written + INSIDE_ECHO_WINDOW,
-    ));
-
-    assert_processed_in_full(&watch, &mailbox);
-}
-
-#[gpui::test]
-fn an_own_write_reported_after_the_echo_window_is_processed_in_full(cx: &gpui::TestAppContext) {
-    let (mut watch, _state, mailbox, written) = watch_after_own_write();
-    let messages = canonical_writes(&["own"]);
-
-    assert!(watch.admit_batch(
-        &cx.to_async(),
-        &messages,
-        coalesce_watch_messages(&messages),
-        written + PAST_ECHO_WINDOW,
-    ));
-
-    assert_processed_in_full(&watch, &mailbox);
-}
-
-/// A root replacement cannot be bounded to Resources, so it is never taken for an echo.
-#[gpui::test]
-fn a_root_change_alongside_an_own_write_is_processed_in_full(cx: &gpui::TestAppContext) {
-    let (mut watch, _state, mailbox, written) = watch_after_own_write();
-    let mut messages = canonical_writes(&["own"]);
-    messages.push(WatchMessage::Event(library_root_replaced()));
-
-    assert!(watch.admit_batch(
-        &cx.to_async(),
-        &messages,
-        coalesce_watch_messages(&messages),
-        written + INSIDE_ECHO_WINDOW,
-    ));
-
-    assert_processed_in_full(&watch, &mailbox);
+fn a_batch_that_is_more_than_an_echo_is_processed_in_full(cx: &gpui::TestAppContext) {
+    let mut with_root_change = canonical_writes(&["own"]);
+    with_root_change.push(WatchMessage::Event(library_root_replaced()));
+    for (case, messages, reported_after) in [
+        (
+            "another Resource in the batch",
+            canonical_writes(&["own", "foreign"]),
+            INSIDE_ECHO_WINDOW,
+        ),
+        (
+            "reported after the echo window",
+            canonical_writes(&["own"]),
+            PAST_ECHO_WINDOW,
+        ),
+        (
+            "a root change in the batch",
+            with_root_change,
+            INSIDE_ECHO_WINDOW,
+        ),
+    ] {
+        let (mut watch, _state, mailbox, written) = watch_after_own_write();
+        assert!(
+            watch.admit_batch(
+                &cx.to_async(),
+                &messages,
+                coalesce_watch_messages(&messages),
+                written + reported_after,
+            ),
+            "{case}"
+        );
+        let delivery = mailbox
+            .try_recv()
+            .unwrap_or_else(|| panic!("{case}: the subscriber was not woken"));
+        assert!(
+            !delivery.watch.is_empty(),
+            "{case}: the batch was not delivered"
+        );
+        assert!(
+            matches!(
+                watch.scheduler.take_next_maintenance(),
+                Some(engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(request))
+                    if request.refresh
+            ),
+            "{case}: no refresh was queued"
+        );
+    }
 }
 
 #[gpui::test]

@@ -110,101 +110,113 @@ mod tests {
         names.iter().map(|name| (*name).to_owned()).collect()
     }
 
-    #[test]
-    fn only_the_newest_runs_are_kept() {
-        let entries = names(&[
-            "kitling-20261121T150000000Z-3",
-            "kitling-20261121T153011542Z-27291",
-            "kitling-20261120T090000000Z-12",
-            "kitling-20261121T153921178Z-37972",
-        ]);
-        let mut removed = plan(&entries, 2, 2, "kitling-20261121T153921178Z-37972").remove;
-        removed.sort_unstable();
-        assert_eq!(
-            removed,
-            [
-                "kitling-20261120T090000000Z-12",
-                "kitling-20261121T150000000Z-3"
-            ]
-        );
-    }
-
-    #[test]
-    fn runs_of_other_worktrees_are_ordered_by_time_not_by_name() {
-        let entries = names(&[
-            "zz-tree-20261101T000000000Z-1",
-            "aa-tree-20261121T000000000Z-2",
-            "aa-tree-20261122T000000000Z-3",
-        ]);
-        assert_eq!(
-            plan(&entries, 2, 2, "aa-tree-20261122T000000000Z-3").remove,
-            ["zz-tree-20261101T000000000Z-1"]
-        );
-    }
-
-    #[test]
-    fn files_and_other_names_are_never_removed() {
-        let entries = names(&[
-            "last-pass",
-            "gates.json",
-            "gate-blocks",
-            "notes",
-            "kitling-not-a-run",
-            "kitling-20261121T153921178Z-37972",
-        ]);
-        assert_eq!(
-            plan(&entries, 0, 0, "kitling-20261121T153921178Z-37972").remove,
-            [] as [&str; 0]
-        );
-    }
-
-    #[test]
-    fn the_current_run_is_kept_even_when_it_is_not_among_the_newest() {
-        let entries = names(&[
-            "kitling-20261121T100000000Z-1",
-            "kitling-20261121T110000000Z-2",
-            "kitling-20261121T120000000Z-3",
-        ]);
-        let mut removed = plan(&entries, 1, 1, "kitling-20261121T100000000Z-1").remove;
-        removed.sort_unstable();
-        assert_eq!(removed, ["kitling-20261121T110000000Z-2"]);
-    }
-
-    #[test]
-    fn fewer_runs_than_kept_removes_nothing() {
-        let entries = names(&[
-            "kitling-20261121T100000000Z-1",
-            "kitling-20261121T110000000Z-2",
-        ]);
-        assert_eq!(
-            plan(&entries, 10, 10, "kitling-20261121T110000000Z-2").remove,
-            [] as [&str; 0]
-        );
+    struct Case {
+        name: &'static str,
+        entries: &'static [&'static str],
+        keep: (usize, usize),
+        current: &'static str,
+        strip: &'static [&'static str],
+        remove: &'static [&'static str],
     }
 
     /// Past the newest full runs, a run keeps only what a person reads afterwards (its report
     /// and shots), so a batch of runs never deletes its own earlier reports; past the report
-    /// limit it goes entirely. The current run is never touched.
+    /// limit it goes entirely. The current run and anything that is not a run are never touched.
     #[test]
-    fn older_runs_keep_their_report_until_the_report_limit() {
-        use super::plan;
-        let entries = names(&[
-            "kitling-20261121T100000000Z-1",
-            "kitling-20261121T110000000Z-2",
-            "kitling-20261121T120000000Z-3",
-            "kitling-20261121T130000000Z-4",
-            "kitling-20261121T140000000Z-5",
-            "last-pass",
-        ]);
-        let pruning = plan(&entries, 2, 4, "kitling-20261121T140000000Z-5");
-        assert_eq!(
-            pruning.strip,
-            [
-                "kitling-20261121T120000000Z-3",
-                "kitling-20261121T110000000Z-2"
-            ]
-        );
-        assert_eq!(pruning.remove, ["kitling-20261121T100000000Z-1"]);
+    fn older_runs_lose_their_data_then_their_report() {
+        for case in [
+            Case {
+                name: "only the newest runs are kept",
+                entries: &[
+                    "kitling-20261121T150000000Z-3",
+                    "kitling-20261121T153011542Z-27291",
+                    "kitling-20261120T090000000Z-12",
+                    "kitling-20261121T153921178Z-37972",
+                ],
+                keep: (2, 2),
+                current: "kitling-20261121T153921178Z-37972",
+                strip: &[],
+                remove: &[
+                    "kitling-20261120T090000000Z-12",
+                    "kitling-20261121T150000000Z-3",
+                ],
+            },
+            Case {
+                name: "other worktrees' runs are ordered by time, not by name",
+                entries: &[
+                    "zz-tree-20261101T000000000Z-1",
+                    "aa-tree-20261121T000000000Z-2",
+                    "aa-tree-20261122T000000000Z-3",
+                ],
+                keep: (2, 2),
+                current: "aa-tree-20261122T000000000Z-3",
+                strip: &[],
+                remove: &["zz-tree-20261101T000000000Z-1"],
+            },
+            Case {
+                name: "files and other names stay",
+                entries: &[
+                    "last-pass",
+                    "gates.json",
+                    "gate-blocks",
+                    "notes",
+                    "kitling-not-a-run",
+                    "kitling-20261121T153921178Z-37972",
+                ],
+                keep: (0, 0),
+                current: "kitling-20261121T153921178Z-37972",
+                strip: &[],
+                remove: &[],
+            },
+            Case {
+                name: "the current run stays when it is not among the newest",
+                entries: &[
+                    "kitling-20261121T100000000Z-1",
+                    "kitling-20261121T110000000Z-2",
+                    "kitling-20261121T120000000Z-3",
+                ],
+                keep: (1, 1),
+                current: "kitling-20261121T100000000Z-1",
+                strip: &[],
+                remove: &["kitling-20261121T110000000Z-2"],
+            },
+            Case {
+                name: "fewer runs than kept",
+                entries: &[
+                    "kitling-20261121T100000000Z-1",
+                    "kitling-20261121T110000000Z-2",
+                ],
+                keep: (10, 10),
+                current: "kitling-20261121T110000000Z-2",
+                strip: &[],
+                remove: &[],
+            },
+            Case {
+                name: "a run keeps its report until the report limit",
+                entries: &[
+                    "kitling-20261121T100000000Z-1",
+                    "kitling-20261121T110000000Z-2",
+                    "kitling-20261121T120000000Z-3",
+                    "kitling-20261121T130000000Z-4",
+                    "kitling-20261121T140000000Z-5",
+                    "last-pass",
+                ],
+                keep: (2, 4),
+                current: "kitling-20261121T140000000Z-5",
+                strip: &[
+                    "kitling-20261121T110000000Z-2",
+                    "kitling-20261121T120000000Z-3",
+                ],
+                remove: &["kitling-20261121T100000000Z-1"],
+            },
+        ] {
+            let entries = names(case.entries);
+            let mut pruning = plan(&entries, case.keep.0, case.keep.1, case.current);
+            pruning.strip.sort_unstable();
+            pruning.remove.sort_unstable();
+            assert_eq!(pruning.strip, case.strip, "{}", case.name);
+            assert_eq!(pruning.remove, case.remove, "{}", case.name);
+        }
     }
 
     #[test]

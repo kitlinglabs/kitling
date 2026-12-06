@@ -256,34 +256,75 @@ mod tests {
     }
 
     #[test]
-    fn untrusted_project_resources_are_withheld_and_user_resources_are_not() {
-        let resource = project_resource(Some("project"), SourceStatus::InSync);
-        assert!(withholds_delivery(&resource, Some(&[]), &[]));
-        assert!(!withholds_delivery(
-            &resource,
-            Some(&[]),
-            &[trust(Vec::new())]
-        ));
-        let user = project_resource(None, SourceStatus::InSync);
-        assert!(!withholds_delivery(&user, Some(&[]), &[]));
-        let unknown = project_resource(Some(""), SourceStatus::InSync);
-        assert!(withholds_delivery(
-            &unknown,
-            Some(&[]),
-            &[trust(Vec::new())]
-        ));
-    }
-
-    #[test]
-    fn a_missing_project_source_still_withholds() {
-        let resource = project_resource(Some("project"), SourceStatus::Missing);
-        assert!(withholds_delivery(&resource, Some(&[]), &[]));
-    }
-
-    #[test]
-    fn unreadable_scripts_withhold_even_when_trusted() {
-        let resource = project_resource(Some("project"), SourceStatus::InSync);
-        assert!(withholds_delivery(&resource, None, &[trust(Vec::new())]));
+    fn only_a_trusted_projects_reviewed_scripts_are_delivered() {
+        use SourceStatus::{InSync, Missing};
+        let trusted = || vec![trust(Vec::new())];
+        let was_not_executable = ReviewedFile {
+            executable: false,
+            ..script("SKILL.md", "a")
+        };
+        let executable = vec![script("SKILL.md", "a")];
+        for (case, project, status, scripts, trust, withheld) in [
+            (
+                "untrusted",
+                Some("project"),
+                InSync,
+                Some(vec![]),
+                vec![],
+                true,
+            ),
+            (
+                "trusted",
+                Some("project"),
+                InSync,
+                Some(vec![]),
+                trusted(),
+                false,
+            ),
+            ("a user's own", None, InSync, Some(vec![]), vec![], false),
+            (
+                "an unknown project",
+                Some(""),
+                InSync,
+                Some(vec![]),
+                trusted(),
+                true,
+            ),
+            (
+                "untrusted, source gone",
+                Some("project"),
+                Missing,
+                Some(vec![]),
+                vec![],
+                true,
+            ),
+            (
+                "unreadable scripts",
+                Some("project"),
+                InSync,
+                None,
+                trusted(),
+                true,
+            ),
+            (
+                "the same bytes made executable",
+                Some("project"),
+                InSync,
+                Some(executable),
+                vec![trust(vec![was_not_executable])],
+                true,
+            ),
+        ] {
+            assert_eq!(
+                withholds_delivery(
+                    &project_resource(project, status),
+                    scripts.as_deref(),
+                    &trust
+                ),
+                withheld,
+                "{case}"
+            );
+        }
     }
 
     #[test]
@@ -323,21 +364,6 @@ mod tests {
                 bundle_digest: resource.bundle_digest.to_string(),
             }]
         );
-    }
-
-    #[test]
-    fn the_same_bytes_made_executable_are_a_new_script() {
-        let resource = project_resource(Some("project"), SourceStatus::InSync);
-        let reviewed = ReviewedFile {
-            executable: false,
-            ..script("SKILL.md", "a")
-        };
-        let now = vec![script("SKILL.md", "a")];
-        assert!(withholds_delivery(
-            &resource,
-            Some(&now),
-            &[trust(vec![reviewed])]
-        ));
     }
 
     #[test]

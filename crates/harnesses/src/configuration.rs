@@ -164,80 +164,73 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    /// Until someone chooses, a harness is on once it is found. A choice is remembered whether or
+    /// not the harness is there, and only a harness both chosen and found is active.
     #[test]
-    fn unconfigured_selection_enables_detected_harnesses() -> std::io::Result<()> {
-        let home = tempdir()?;
-        fs::create_dir(home.path().join(".codex"))?;
-        let environment = HarnessEnvironment::for_home(home.path());
-        let read_model = HarnessConfiguration::default().read_model(&environment);
-
-        assert_eq!(
-            read_model
-                .harnesses
-                .iter()
-                .find(|state| state.harness == HarnessId::Codex),
-            Some(&DeviceHarnessState {
-                harness: HarnessId::Codex,
-                detected: true,
-                enabled: true,
-                active: true,
-                folder: Some("~/.codex".to_owned()),
-                folder_from_env: None,
-            })
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn unconfigured_selection_tracks_new_detection() -> std::io::Result<()> {
-        let home = tempdir()?;
-        let environment = HarnessEnvironment::for_home(home.path());
-        let configuration = HarnessConfiguration::default();
-
-        assert!(!configuration.is_active(HarnessId::Codex, &environment));
-        fs::create_dir(home.path().join(".codex"))?;
-        assert!(configuration.is_active(HarnessId::Codex, &environment));
-        Ok(())
-    }
-
-    #[test]
-    fn configuration_distinguishes_enabled_from_active() -> std::io::Result<()> {
-        let home = tempdir()?;
-        let environment = HarnessEnvironment::for_home(home.path());
-        let configuration = HarnessConfiguration::new(true, [HarnessId::Codex]);
-
-        assert!(configuration.is_enabled(HarnessId::Codex, &environment));
-        assert!(!configuration.is_active(HarnessId::Codex, &environment));
-
-        fs::create_dir(home.path().join(".codex"))?;
-        assert!(configuration.is_active(HarnessId::Codex, &environment));
-        assert!(!configuration.is_active(HarnessId::ClaudeCode, &environment));
-        Ok(())
-    }
-
-    #[test]
-    fn explicit_empty_selection_keeps_detected_harnesses_disabled() -> std::io::Result<()> {
-        let home = tempdir()?;
-        fs::create_dir(home.path().join(".codex"))?;
-        let environment = HarnessEnvironment::for_home(home.path());
-        let configuration = HarnessConfiguration::new(true, std::iter::empty());
-
-        assert!(!configuration.is_enabled(HarnessId::Codex, &environment));
-        assert!(!configuration.is_active(HarnessId::Codex, &environment));
-        Ok(())
-    }
-
-    #[test]
-    fn explicit_selection_does_not_enable_newly_detected_harnesses() -> std::io::Result<()> {
-        let home = tempdir()?;
-        fs::create_dir(home.path().join(".codex"))?;
-        let environment = HarnessEnvironment::for_home(home.path());
-        let configuration = HarnessConfiguration::new(true, [HarnessId::Codex]);
-
-        fs::create_dir(home.path().join(".cursor"))?;
-        assert!(configuration.is_active(HarnessId::Codex, &environment));
-        assert!(!configuration.is_enabled(HarnessId::Cursor, &environment));
-        assert!(!configuration.is_active(HarnessId::Cursor, &environment));
+    fn a_harness_is_enabled_by_choice_and_active_once_detected() -> std::io::Result<()> {
+        let none = Vec::new;
+        let codex = || vec![HarnessId::Codex];
+        let cursor = || vec![HarnessId::Cursor];
+        // (confirmed, chosen, detected), then (enabled, active).
+        for ((confirmed, chosen, detected), (enabled, active)) in [
+            ((false, none(), true), (true, true)),
+            ((false, none(), false), (false, false)),
+            ((true, codex(), true), (true, true)),
+            ((true, codex(), false), (true, false)),
+            ((true, none(), true), (false, false)),
+            ((true, cursor(), true), (false, false)),
+            ((true, cursor(), false), (false, false)),
+        ] {
+            let case = format!("confirmed {confirmed}, chosen {chosen:?}, detected {detected}");
+            let configuration = HarnessConfiguration::new(confirmed, chosen);
+            let home = tempdir()?;
+            let environment = HarnessEnvironment::for_home(home.path());
+            let folder = home.path().join(".codex");
+            let codex_state = || {
+                configuration
+                    .read_model(&environment)
+                    .harnesses
+                    .into_iter()
+                    .find(|state| state.harness == HarnessId::Codex)
+            };
+            // The folder appears or goes after a first read: detection is never remembered.
+            if detected {
+                assert_eq!(
+                    codex_state().map(|state| state.detected),
+                    Some(false),
+                    "{case}"
+                );
+                fs::create_dir(&folder)?;
+            } else {
+                fs::create_dir(&folder)?;
+                assert_eq!(
+                    codex_state().map(|state| state.detected),
+                    Some(true),
+                    "{case}"
+                );
+                fs::remove_dir(&folder)?;
+            }
+            assert_eq!(
+                (
+                    configuration.is_enabled(HarnessId::Codex, &environment),
+                    configuration.is_active(HarnessId::Codex, &environment),
+                ),
+                (enabled, active),
+                "{case}"
+            );
+            assert_eq!(
+                codex_state(),
+                Some(DeviceHarnessState {
+                    harness: HarnessId::Codex,
+                    detected,
+                    enabled,
+                    active,
+                    folder: Some("~/.codex".to_owned()),
+                    folder_from_env: None,
+                }),
+                "{case}"
+            );
+        }
         Ok(())
     }
 
@@ -255,47 +248,5 @@ mod tests {
                 enabled_harnesses: vec![HarnessId::ClaudeCode, HarnessId::Cursor],
             }
         );
-    }
-
-    #[test]
-    fn read_model_remembers_enabled_preference_after_detection_loss() -> std::io::Result<()> {
-        let home = tempdir()?;
-        let environment = HarnessEnvironment::for_home(home.path());
-        fs::create_dir(home.path().join(".codex"))?;
-        let configuration = HarnessConfiguration::new(true, [HarnessId::Codex]);
-
-        let detected = configuration.read_model(&environment);
-        assert_eq!(
-            detected
-                .harnesses
-                .iter()
-                .find(|state| state.harness == HarnessId::Codex),
-            Some(&DeviceHarnessState {
-                harness: HarnessId::Codex,
-                detected: true,
-                enabled: true,
-                active: true,
-                folder: Some("~/.codex".to_owned()),
-                folder_from_env: None,
-            })
-        );
-
-        fs::remove_dir(home.path().join(".codex"))?;
-        let missing = configuration.read_model(&environment);
-        assert_eq!(
-            missing
-                .harnesses
-                .iter()
-                .find(|state| state.harness == HarnessId::Codex),
-            Some(&DeviceHarnessState {
-                harness: HarnessId::Codex,
-                detected: false,
-                enabled: true,
-                active: false,
-                folder: Some("~/.codex".to_owned()),
-                folder_from_env: None,
-            })
-        );
-        Ok(())
     }
 }

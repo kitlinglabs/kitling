@@ -373,3 +373,101 @@ fn squash(name: &str) -> String {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{MAKER_OWNERS, lookalike_owner, maker_name_in_repository};
+
+    #[test]
+    fn an_owner_that_reads_like_a_known_one_is_a_lookalike() {
+        let known = [
+            "acme",
+            "anthropics",
+            "abc",
+            "aws",
+            "ai",
+            "go",
+            "widget",
+            "micro",
+        ];
+        for (owner, expected, why) in [
+            ("anthrop1cs", Some("anthropics"), "a digit for a letter"),
+            ("Anthr0pics", Some("anthropics"), "case folds too"),
+            ("ac-me", Some("acme"), "separators fold"),
+            ("acrne", Some("acme"), "rn reads as m"),
+            ("rnicro", Some("micro"), "rn reads as m"),
+            ("vvidget", Some("widget"), "vv reads as w"),
+            ("anthropic", Some("anthropics"), "one letter dropped"),
+            ("anthropicss", Some("anthropics"), "one letter added"),
+            ("anthrapics", Some("anthropics"), "one letter changed"),
+            ("acne", Some("acme"), "one letter changed"),
+            ("acmes", Some("acme"), "one letter added"),
+            ("acme-corp", Some("acme"), "a word after a separator"),
+            ("antrhopics", None, "two edits"),
+            ("acm", None, "an edit under four characters"),
+            ("abd", None, "an edit of a short owner"),
+            ("ab", None, "an edit of a short owner"),
+            ("aws-samples", None, "a word after a short owner"),
+            ("ai-tools", None, "a word after a short owner"),
+            ("awesome_ai", None, "a word before a short owner"),
+            ("go-kit", None, "a word after a short owner"),
+            ("acmecorp", None, "a word with no separator"),
+            ("my-acmes-tools", None, "words on both sides"),
+            ("Anthropics", None, "the same owner"),
+            ("ACME", None, "the same owner"),
+            ("acme", None, "the same owner"),
+            ("widget", None, "the same owner"),
+            ("globex", None, "unrelated"),
+            ("initech", None, "unrelated"),
+            ("corner", None, "unrelated, though rn folds"),
+            ("--", None, "nothing left once folded"),
+        ] {
+            assert_eq!(lookalike_owner(owner, known), expected, "{owner}: {why}");
+        }
+    }
+
+    #[test]
+    fn harness_makers_are_known_owners() {
+        for (owner, expected) in [
+            ("0penai", Some("openai")),
+            ("opena1", Some("openai")),
+            ("openai-labs", Some("openai")),
+            ("open-ai-labs", Some("openai")),
+            ("ai_openai", Some("openai")),
+            ("anthropics-ai", Some("anthropics")),
+            ("anthr0pics-hq", Some("anthropics")),
+            ("globex-labs", None),
+        ] {
+            assert_eq!(lookalike_owner(owner, MAKER_OWNERS), expected, "{owner}");
+        }
+    }
+
+    /// The maker's name must be most of the repository's name, or its first word: a repository
+    /// that only mentions a maker is not named after it.
+    #[test]
+    fn a_repository_named_after_another_owners_maker_is_found() {
+        for (owner, repository, expected) in [
+            ("evil", "anthropics-skills", Some("anthropics")),
+            ("evil", "Anthr0pics_Skills", Some("anthropics")),
+            ("evil", "anthr0pic", Some("anthropics")),
+            ("someone", "openai-official", Some("openai")),
+            ("someone", "Open-AI_skills", Some("openai")),
+            ("anthropics", "anthropics-skills", None),
+            ("Anthropics", "anthropics-skills", None),
+            ("openai", "skills", None),
+            ("acme", "release-notes", None),
+            ("acme", "anthropic-notes", None),
+            ("langchain-ai", "langchain-openai", None),
+            ("someone", "anthropic-sdk", None),
+            ("someone", "skills-for-openai", None),
+            ("someone", "openaiskills", None),
+            ("someone", "awesome-anthropics", None),
+        ] {
+            assert_eq!(
+                maker_name_in_repository(owner, repository),
+                expected,
+                "{owner}/{repository}"
+            );
+        }
+    }
+}
