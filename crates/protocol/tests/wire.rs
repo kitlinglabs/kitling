@@ -580,7 +580,15 @@ fn the_handshake_negotiates_a_version_and_an_actor() -> TestResult {
         schema: "other/1".to_owned(),
         ..Hello::new(None)
     };
-    assert!(accept_hello(&foreign).is_err());
+    assert_eq!(
+        accept_hello(&foreign)
+            .map(|_| ())
+            .map_err(|error| (error.code, error.message)),
+        Err((
+            ErrorCode::Usage,
+            format!("unsupported schema \"other/1\"; expected {SCHEMA}")
+        ))
+    );
     assert_eq!(
         ProtocolRange { min: 1, max: 4 }.negotiate(ProtocolRange { min: 2, max: 9 }),
         Some(4)
@@ -668,9 +676,11 @@ fn unknown_wire_harness_ids_are_refused_without_interning() {
             .map_err(|error| error.code),
         Err(ErrorCode::Usage)
     );
+    let parsed = domain::harness::without_interning(|| domain::harness::HarnessId::parse(unknown));
     assert!(
-        domain::harness::without_interning(|| domain::harness::HarnessId::parse(unknown)).is_err(),
-        "the refused id was not interned"
+        matches!(&parsed, Err(error) if error.field == "harness"
+            && error.message == format!("unknown Harness id \"{unknown}\"")),
+        "the refused id was not interned: {parsed:?}"
     );
     assert!(RequestEnvelope::from_frame(frame("claude-code")).is_ok());
 }
@@ -1701,13 +1711,16 @@ fn drafted_cases_carry_task_files_and_save_takes_them_back() -> TestResult {
     );
     let trigger: EvalCaseInput = serde_json::from_value(serde_json::json!({ "prompt": "Hi" }))?;
     assert!(trigger.fixtures.is_empty() && trigger.checks.is_empty());
-    assert!(
-        serde_json::from_value::<EvalCaseInput>(serde_json::json!({
-            "prompt": "Hi",
-            "kind": "task",
-            "checks": [{ "kind": "file_missing", "path": "a" }],
-        }))
-        .is_err(),
+    let unknown_check = serde_json::from_value::<EvalCaseInput>(serde_json::json!({
+        "prompt": "Hi",
+        "kind": "task",
+        "checks": [{ "kind": "file_missing", "path": "a" }],
+    }))
+    .err()
+    .map(|error| error.to_string());
+    assert_eq!(
+        unknown_check.as_deref(),
+        Some("unknown variant `file_missing`, expected `file_exists` or `files_match`"),
         "an unknown check kind is refused"
     );
     Ok(())
