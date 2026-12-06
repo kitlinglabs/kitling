@@ -2,7 +2,6 @@
 
 use domain::{
     content_proposal::{ContextSave, NoteChange, ProposedPrompt},
-    harness::HarnessId,
     identifiers::{BundleDigest, PromptId, RevisionId},
     inputs::{
         AddProjectInput, CreatePromptInput, CreateResourceInput, ImportResourceInput,
@@ -11,7 +10,7 @@ use domain::{
     installation::InstallPlan,
     lineage::{AuthoredDigest, Precondition},
     prompt_context::{ContentFormat, ContextCollection, ContextDocument, Prompt},
-    resource::{InvocationPolicy, Resource, ResourceKind, Scope},
+    resource::{InvocationPolicy, Resource, ResourceKind},
     trust::FileApproval,
 };
 use engine::{
@@ -32,24 +31,6 @@ use crate::SCHEMA;
 use crate::evals::{EvalRequest, ResultsOf};
 use crate::install_target::TargetQuery;
 use crate::response::{ErrorBody, ErrorCode};
-
-fn install_target(
-    target_id: Option<String>,
-    target_root: Option<String>,
-    harness: Option<HarnessId>,
-    scope: Option<Scope>,
-    project: Option<String>,
-) -> Result<TargetQuery, ErrorBody> {
-    let query = TargetQuery {
-        target_id,
-        target_root,
-        harness,
-        scope,
-        project,
-    };
-    query.validate()?;
-    Ok(query)
-}
 
 pub const DEFAULT_PAGE_LIMIT: usize = 50;
 
@@ -96,12 +77,14 @@ impl RequestEnvelope {
             .iter()
             .find(|(field, _)| frame.get(field).is_some())
         {
-            return Err(usage(format!("{field} is not accepted: {reason}")));
+            return Err(ErrorBody::usage(format!(
+                "{field} is not accepted: {reason}"
+            )));
         }
         // Harness ids on the wire must already be known to this process (built in or a loaded
         // spec); decoding never interns a client-chosen one.
         domain::harness::without_interning(|| serde_json::from_value(frame))
-            .map_err(|error| usage(format!("invalid request: {error}")))
+            .map_err(|error| ErrorBody::usage(format!("invalid request: {error}")))
     }
 
     /// Wraps a request with the current schema and no actor override.
@@ -121,16 +104,15 @@ impl RequestEnvelope {
     /// escape the agent write policy by relabeling a request.
     pub fn actor(&self, session: &Actor) -> Result<Actor, ErrorBody> {
         if self.schema != SCHEMA {
-            return Err(ErrorBody::new(
-                ErrorCode::Usage,
-                format!("unsupported schema {:?}; expected {SCHEMA}", self.schema),
-            ));
+            return Err(ErrorBody::usage(format!(
+                "unsupported schema {:?}; expected {SCHEMA}",
+                self.schema
+            )));
         }
         let Some(value) = self.actor.as_deref() else {
             return Ok(session.clone());
         };
-        let actor = Actor::parse(value)
-            .map_err(|error| ErrorBody::new(ErrorCode::Usage, error.to_string()))?;
+        let actor = Actor::parse(value).map_err(|error| ErrorBody::usage(error.to_string()))?;
         if narrows(session, &actor) {
             Ok(actor)
         } else {
@@ -155,11 +137,9 @@ pub const UNKNOWN_CLIENT_ACTOR: &str = "cli:unknown";
 
 pub fn parse_client_actor(value: Option<&str>) -> Result<Actor, ErrorBody> {
     let value = value.unwrap_or(UNKNOWN_CLIENT_ACTOR);
-    let actor =
-        Actor::parse(value).map_err(|error| ErrorBody::new(ErrorCode::Usage, error.to_string()))?;
+    let actor = Actor::parse(value).map_err(|error| ErrorBody::usage(error.to_string()))?;
     if actor == Actor::app() {
-        return Err(ErrorBody::new(
-            ErrorCode::Usage,
+        return Err(ErrorBody::usage(
             "the app actor is reserved for the Kitling app; use cli:<name> or agent:<name>",
         ));
     }
@@ -270,32 +250,16 @@ pub enum Request {
     InstallPlan {
         kind: ResourceKind,
         selector: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        target: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        target_root: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        harness: Option<HarnessId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        scope: Option<Scope>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        project: Option<String>,
+        #[serde(flatten)]
+        target: TargetQuery,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_match: Option<String>,
     },
     InstallApply {
         kind: ResourceKind,
         selector: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        target: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        target_root: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        harness: Option<HarnessId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        scope: Option<Scope>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        project: Option<String>,
+        #[serde(flatten)]
+        target: TargetQuery,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_match: Option<String>,
         #[serde(default)]
@@ -810,12 +774,8 @@ pub enum FollowUp {
     RemoveAvailability { artifact_id: Option<String> },
 }
 
-fn usage(message: impl Into<String>) -> ErrorBody {
-    ErrorBody::new(ErrorCode::Usage, message)
-}
-
 fn invalid<E: std::fmt::Display>(field: &str) -> impl FnOnce(E) -> ErrorBody + '_ {
-    move |error| usage(format!("invalid {field}: {error}"))
+    move |error| ErrorBody::usage(format!("invalid {field}: {error}"))
 }
 
 /// Prefix of the etag form that names a Resource's authored state rather than its head.
@@ -848,18 +808,21 @@ pub fn content_etag(digest: &str, updated_at: &str) -> String {
     format!("{digest}@{updated_at}")
 }
 
-fn parse_content_etag(etag: &str) -> Result<(String, String), ErrorBody> {
+fn parse_content_etag(etag: &str) -> Result<ContentPrecondition, ErrorBody> {
     etag.split_once('@')
         .filter(|(digest, updated_at)| !digest.is_empty() && !updated_at.is_empty())
-        .map(|(digest, updated_at)| (digest.to_owned(), updated_at.to_owned()))
-        .ok_or_else(|| usage("invalid if_match: expected <digest>@<updated_at>"))
+        .map(|(digest, updated_at)| ContentPrecondition {
+            digest: digest.to_owned(),
+            updated_at: updated_at.to_owned(),
+        })
+        .ok_or_else(|| ErrorBody::usage("invalid if_match: expected <digest>@<updated_at>"))
 }
 
 pub const MIN_PAGE_LIMIT: usize = 1;
 
 fn page_limit(limit: usize) -> Result<usize, ErrorBody> {
     if limit < MIN_PAGE_LIMIT {
-        return Err(usage(format!(
+        return Err(ErrorBody::usage(format!(
             "limit must be at least {MIN_PAGE_LIMIT}; got {limit}"
         )));
     }
@@ -876,7 +839,7 @@ fn optional_precondition(etag: Option<&str>) -> Result<Option<Precondition>, Err
 
 fn selector(kind: ResourceKind, value: String) -> Result<ResourceSelector, ErrorBody> {
     if value.trim().is_empty() {
-        return Err(usage("selector must not be empty"));
+        return Err(ErrorBody::usage("selector must not be empty"));
     }
     Ok(ResourceSelector { kind, value })
 }
@@ -900,14 +863,34 @@ fn command(command: LibraryCommand) -> EngineRequest {
     EngineRequest::Command(Box::new(command))
 }
 
+fn prompt_mutation(mutation: PromptMutation) -> EngineRequest {
+    EngineRequest::PromptMutation(Box::new(mutation))
+}
+
+fn context_mutation(mutation: ContextMutation) -> EngineRequest {
+    EngineRequest::ContextMutation(Box::new(mutation))
+}
+
+fn proposed_source(
+    url: &str,
+    reference: Option<&str>,
+    path: Option<&str>,
+) -> Result<domain::upstream::ProposedSource, ErrorBody> {
+    domain::upstream::ProposedSource::parse(url, reference, path)
+        .map_err(|error| ErrorBody::usage(format!("invalid {}: {}", error.field, error.message)))
+}
+
+fn upstream_source_id(source: String) -> Result<domain::identifiers::UpstreamSourceId, ErrorBody> {
+    domain::identifiers::UpstreamSourceId::try_new(source).map_err(invalid("source"))
+}
+
 /// A Library file's path, which must be absolute: the host's working folder is not the caller's.
 fn absolute_file(file: String) -> Result<std::path::PathBuf, ErrorBody> {
     let path = std::path::PathBuf::from(file);
     if path.is_absolute() {
         Ok(path)
     } else {
-        Err(ErrorBody::new(
-            ErrorCode::Usage,
+        Err(ErrorBody::usage(
             "the Library file must be an absolute path",
         ))
     }
@@ -1071,7 +1054,7 @@ impl Request {
                     limit: page_limit(limit)?.min(MAX_RESOURCE_DRAFT_PAGE_SIZE),
                 },
                 _ => {
-                    return Err(usage(
+                    return Err(ErrorBody::usage(
                         "proposal_list needs both kind and selector, or neither",
                     ));
                 }
@@ -1080,43 +1063,41 @@ impl Request {
                 kind,
                 selector,
                 target,
-                target_root,
-                harness,
-                scope,
-                project,
                 if_match,
-            } => resolve(
-                kind,
-                selector,
-                ResolvedAction::PlanInstall {
-                    target: install_target(target, target_root, harness, scope, project)?,
-                    precondition: optional_precondition(if_match.as_deref())?,
-                    then: FollowUp::Report,
-                },
-            )?,
+            } => {
+                target.validate()?;
+                resolve(
+                    kind,
+                    selector,
+                    ResolvedAction::PlanInstall {
+                        target,
+                        precondition: optional_precondition(if_match.as_deref())?,
+                        then: FollowUp::Report,
+                    },
+                )?
+            }
             Self::InstallApply {
                 kind,
                 selector,
                 target,
-                target_root,
-                harness,
-                scope,
-                project,
                 if_match,
                 dry_run,
-            } => resolve(
-                kind,
-                selector,
-                ResolvedAction::PlanInstall {
-                    target: install_target(target, target_root, harness, scope, project)?,
-                    precondition: optional_precondition(if_match.as_deref())?,
-                    then: if dry_run {
-                        FollowUp::Report
-                    } else {
-                        FollowUp::ApplyInstall
+            } => {
+                target.validate()?;
+                resolve(
+                    kind,
+                    selector,
+                    ResolvedAction::PlanInstall {
+                        target,
+                        precondition: optional_precondition(if_match.as_deref())?,
+                        then: if dry_run {
+                            FollowUp::Report
+                        } else {
+                            FollowUp::ApplyInstall
+                        },
                     },
-                },
-            )?,
+                )?
+            }
             Self::InstallApplyPlan { plan } => {
                 mutate(generation, LibraryMutation::Install { plan })
             }
@@ -1158,14 +1139,14 @@ impl Request {
                 description,
                 content,
                 content_format,
-            } => EngineRequest::PromptMutation(Box::new(PromptMutation::Create {
+            } => prompt_mutation(PromptMutation::Create {
                 input: CreatePromptInput {
                     name,
                     description,
                     content,
                     content_format,
                 },
-            })),
+            }),
             Self::PromptUpdate {
                 id,
                 if_match,
@@ -1173,25 +1154,19 @@ impl Request {
                 description,
                 content,
                 content_format,
-            } => {
-                let (digest, updated_at) = parse_content_etag(&if_match)?;
-                EngineRequest::PromptPatch(Box::new(PromptPatch {
-                    id: prompt_id(id)?,
-                    name,
-                    description,
-                    content,
-                    content_format,
-                    expected: Some(ContentPrecondition { digest, updated_at }),
-                    via: PatchVia::Update,
-                }))
-            }
-            Self::PromptDelete { id, if_match } => {
-                let (digest, updated_at) = parse_content_etag(&if_match)?;
-                EngineRequest::PromptMutation(Box::new(PromptMutation::Delete {
-                    id: prompt_id(id)?,
-                    expected: ContentPrecondition { digest, updated_at },
-                }))
-            }
+            } => EngineRequest::PromptPatch(Box::new(PromptPatch {
+                id: prompt_id(id)?,
+                name,
+                description,
+                content,
+                content_format,
+                expected: Some(parse_content_etag(&if_match)?),
+                via: PatchVia::Update,
+            })),
+            Self::PromptDelete { id, if_match } => prompt_mutation(PromptMutation::Delete {
+                id: prompt_id(id)?,
+                expected: parse_content_etag(&if_match)?,
+            }),
             Self::ContextList {
                 query,
                 offset,
@@ -1212,11 +1187,11 @@ impl Request {
                 title,
                 description,
                 project,
-            } => EngineRequest::ContextMutation(Box::new(ContextMutation::CreateCollection {
+            } => context_mutation(ContextMutation::CreateCollection {
                 title,
                 description,
                 project_id: project.filter(|project| !project.is_empty()),
-            })),
+            }),
             Self::ContextUpdate {
                 id,
                 if_match,
@@ -1235,10 +1210,10 @@ impl Request {
                 expected_updated_at: if_match,
             })),
             Self::ContextDelete { id, if_match } => {
-                EngineRequest::ContextMutation(Box::new(ContextMutation::DeleteCollection {
+                context_mutation(ContextMutation::DeleteCollection {
                     id,
                     expected_updated_at: if_match,
-                }))
+                })
             }
             Self::ContextDocumentList {
                 collection_id,
@@ -1258,14 +1233,14 @@ impl Request {
                 description,
                 content_format,
                 body,
-            } => EngineRequest::ContextMutation(Box::new(ContextMutation::CreateDocument {
+            } => context_mutation(ContextMutation::CreateDocument {
                 collection_id,
                 relative_path,
                 name,
                 description,
                 content_format,
                 body,
-            })),
+            }),
             Self::ContextDocumentUpdate {
                 id,
                 if_match,
@@ -1274,44 +1249,42 @@ impl Request {
                 description,
                 content_format,
                 body,
-            } => {
-                let (digest, updated_at) = parse_content_etag(&if_match)?;
-                EngineRequest::ContextDocumentPatch(Box::new(ContextDocumentPatch {
-                    id,
-                    relative_path,
-                    name,
-                    description,
-                    content_format,
-                    body,
-                    expected: ContentPrecondition { digest, updated_at },
-                }))
-            }
+            } => EngineRequest::ContextDocumentPatch(Box::new(ContextDocumentPatch {
+                id,
+                relative_path,
+                name,
+                description,
+                content_format,
+                body,
+                expected: parse_content_etag(&if_match)?,
+            })),
             Self::ContextDocumentDelete { id, if_match } => {
-                let (digest, updated_at) = parse_content_etag(&if_match)?;
-                EngineRequest::ContextMutation(Box::new(ContextMutation::DeleteDocument {
+                context_mutation(ContextMutation::DeleteDocument {
                     id,
-                    expected: ContentPrecondition { digest, updated_at },
-                }))
+                    expected: parse_content_etag(&if_match)?,
+                })
             }
             Self::ContextSave { save, if_match } => {
                 let save = ContextSave::from(save);
                 if save.context.is_some() && if_match.is_none() {
-                    return Err(usage("updating a context needs if_match from context_get"));
+                    return Err(ErrorBody::usage(
+                        "updating a context needs if_match from context_get",
+                    ));
                 }
-                EngineRequest::ContextMutation(Box::new(ContextMutation::Save {
+                context_mutation(ContextMutation::Save {
                     save,
                     expected_updated_at: if_match,
-                }))
+                })
             }
             Self::ContextPropose {
                 save,
                 if_match,
                 proposal_id,
-            } => EngineRequest::ContextMutation(Box::new(ContextMutation::Propose {
+            } => context_mutation(ContextMutation::Propose {
                 save: save.into(),
                 if_match,
                 proposal_id,
-            })),
+            }),
             Self::PromptPropose {
                 prompt: Some(prompt),
                 if_match,
@@ -1326,12 +1299,7 @@ impl Request {
                 description,
                 content,
                 content_format,
-                expected: if_match
-                    .map(|etag| {
-                        parse_content_etag(&etag)
-                            .map(|(digest, updated_at)| ContentPrecondition { digest, updated_at })
-                    })
-                    .transpose()?,
+                expected: if_match.as_deref().map(parse_content_etag).transpose()?,
                 via: PatchVia::Proposal { proposal_id },
             })),
             Self::PromptPropose {
@@ -1344,11 +1312,11 @@ impl Request {
                 ..
             } => {
                 let (Some(name), Some(body)) = (name, content) else {
-                    return Err(usage(
+                    return Err(ErrorBody::usage(
                         "prompt_propose without prompt creates one and needs name and content",
                     ));
                 };
-                EngineRequest::PromptMutation(Box::new(PromptMutation::Propose {
+                prompt_mutation(PromptMutation::Propose {
                     proposal: ProposedPrompt {
                         prompt: None,
                         name,
@@ -1358,23 +1326,21 @@ impl Request {
                     },
                     if_match: None,
                     proposal_id,
-                }))
+                })
             }
             Self::ProposalDismiss { id } => {
-                EngineRequest::ContextMutation(Box::new(ContextMutation::DismissProposal { id }))
+                context_mutation(ContextMutation::DismissProposal { id })
             }
             Self::ContextFileAdd {
                 collection_id,
                 path,
-            } => EngineRequest::ContextMutation(Box::new(ContextMutation::AddFile {
+            } => context_mutation(ContextMutation::AddFile {
                 collection_id,
                 path,
-            })),
-            Self::ContextFileRemove { id } => {
-                EngineRequest::ContextMutation(Box::new(ContextMutation::RemoveFile { id }))
-            }
+            }),
+            Self::ContextFileRemove { id } => context_mutation(ContextMutation::RemoveFile { id }),
             Self::ContextFileRefresh { id } => {
-                EngineRequest::ContextMutation(Box::new(ContextMutation::MarkFileCurrent { id }))
+                context_mutation(ContextMutation::MarkFileCurrent { id })
             }
             Self::ProjectAdd { name, path } => mutate(
                 generation,
@@ -1393,7 +1359,7 @@ impl Request {
                 review: Some(review),
             } => {
                 let digest = BundleDigest::try_new(review.digest)
-                    .map_err(|error| ErrorBody::new(ErrorCode::Usage, error.message))?;
+                    .map_err(|error| ErrorBody::usage(error.message))?;
                 mutate(
                     generation,
                     // A command-line import carries no Project: user scope.
@@ -1432,14 +1398,9 @@ impl Request {
                 url,
                 reference,
                 path,
-            } => EngineRequest::ContextMutation(Box::new(ContextMutation::ProposeSource {
-                source: domain::upstream::ProposedSource::parse(
-                    &url,
-                    reference.as_deref(),
-                    path.as_deref(),
-                )
-                .map_err(|error| usage(format!("invalid {}: {}", error.field, error.message)))?,
-            })),
+            } => context_mutation(ContextMutation::ProposeSource {
+                source: proposed_source(&url, reference.as_deref(), path.as_deref())?,
+            }),
             Self::SourceList { limit } => command(LibraryCommand::ReadUpstream {
                 generation,
                 query: engine::upstream::UpstreamQuery::Sources {
@@ -1451,14 +1412,11 @@ impl Request {
                 url,
                 reference,
                 path,
-            } => EngineRequest::Source(SourceRequest::Preview(
-                domain::upstream::ProposedSource::parse(
-                    &url,
-                    reference.as_deref(),
-                    path.as_deref(),
-                )
-                .map_err(|error| usage(format!("invalid {}: {}", error.field, error.message)))?,
-            )),
+            } => EngineRequest::Source(SourceRequest::Preview(proposed_source(
+                &url,
+                reference.as_deref(),
+                path.as_deref(),
+            )?)),
             Self::EvalPlan(fields) => eval(EvalRequest::Plan(fields.check()?)),
             Self::EvalStart(fields) => eval(EvalRequest::Start(fields.check()?)),
             Self::EvalStatus {
@@ -1481,7 +1439,7 @@ impl Request {
                 of: match (run_id, skill) {
                     (Some(run_id), None) => ResultsOf::Run(crate::evals::run_id(run_id)?),
                     (None, Some(skill)) => ResultsOf::Skill(crate::evals::skill(skill)?),
-                    _ => return Err(usage("name either run_id or skill")),
+                    _ => return Err(ErrorBody::usage("name either run_id or skill")),
                 },
                 detailed,
             }),
@@ -1516,22 +1474,20 @@ impl Request {
             Self::EvalCasesDraft { skill } => eval(EvalRequest::CasesDraft {
                 skill: crate::evals::skill(skill)?,
             }),
-            Self::SourceCheck { source } => EngineRequest::Source(SourceRequest::Check(
-                domain::identifiers::UpstreamSourceId::try_new(source)
-                    .map_err(invalid("source"))?,
-            )),
+            Self::SourceCheck { source } => {
+                EngineRequest::Source(SourceRequest::Check(upstream_source_id(source)?))
+            }
             Self::SourceStatus { source } => command(LibraryCommand::ReadUpstream {
                 generation,
                 query: engine::upstream::UpstreamQuery::Source {
-                    source_id: domain::identifiers::UpstreamSourceId::try_new(source)
-                        .map_err(invalid("source"))?,
+                    source_id: upstream_source_id(source)?,
                 },
             }),
             Self::FileApprove { resource_id, files } => mutate(
                 generation,
                 LibraryMutation::ApproveFiles {
                     resource_id: domain::identifiers::ResourceId::try_new(resource_id)
-                        .map_err(|error| ErrorBody::new(ErrorCode::Usage, error.message))?,
+                        .map_err(|error| ErrorBody::usage(error.message))?,
                     approvals: files,
                     request_id: None,
                 },
@@ -1748,7 +1704,7 @@ impl FollowUp {
                     (Some(chosen), _) => chosen,
                     (None, [only]) => only,
                     (None, _) => {
-                        return Err(usage(format!(
+                        return Err(ErrorBody::usage(format!(
                             "uninstall needs artifact_id; candidates: {}",
                             installed.join(", ")
                         )));

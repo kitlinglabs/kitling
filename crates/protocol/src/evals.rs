@@ -13,7 +13,7 @@ use domain::harness::HarnessId;
 use domain::identifiers::RevisionId;
 use serde::{Deserialize, Serialize};
 
-use crate::response::{ErrorBody, ErrorCode, WaitingDto};
+use crate::response::{ErrorBody, WaitingDto};
 
 pub const MAX_EVAL_WAIT_SECONDS: u32 = 50;
 
@@ -194,19 +194,16 @@ pub struct CheckedRun {
     pub trials: Option<u32>,
 }
 
-fn usage(message: impl Into<String>) -> ErrorBody {
-    ErrorBody::new(ErrorCode::Usage, message)
-}
-
 pub fn skill(value: String) -> Result<String, ErrorBody> {
     if value.trim().is_empty() {
-        return Err(usage("skill must name a skill by slug or id"));
+        return Err(ErrorBody::usage("skill must name a skill by slug or id"));
     }
     Ok(value)
 }
 
 pub fn run_id(value: String) -> Result<EvalRunId, ErrorBody> {
-    EvalRunId::try_new(value).map_err(|error| usage(format!("invalid run_id: {}", error.message)))
+    EvalRunId::try_new(value)
+        .map_err(|error| ErrorBody::usage(format!("invalid run_id: {}", error.message)))
 }
 
 impl EvalRunFields {
@@ -214,7 +211,7 @@ impl EvalRunFields {
         if let Some(trials) = self.trials
             && !(1..=MAX_EVAL_TRIALS).contains(&trials)
         {
-            return Err(usage(format!(
+            return Err(ErrorBody::usage(format!(
                 "trials is 1 to {MAX_EVAL_TRIALS}; got {trials}"
             )));
         }
@@ -223,8 +220,9 @@ impl EvalRunFields {
             revision_id: self
                 .revision_id
                 .map(|revision| {
-                    RevisionId::try_new(revision)
-                        .map_err(|error| usage(format!("invalid revision_id: {}", error.message)))
+                    RevisionId::try_new(revision).map_err(|error| {
+                        ErrorBody::usage(format!("invalid revision_id: {}", error.message))
+                    })
                 })
                 .transpose()?,
             harnesses: self.harnesses,
@@ -232,8 +230,9 @@ impl EvalRunFields {
                 .cases
                 .into_iter()
                 .map(|case| {
-                    CaseId::try_new(case)
-                        .map_err(|error| usage(format!("invalid case id: {}", error.message)))
+                    CaseId::try_new(case).map_err(|error| {
+                        ErrorBody::usage(format!("invalid case id: {}", error.message))
+                    })
                 })
                 .collect::<Result<_, _>>()?,
             trials: self.trials,
@@ -243,7 +242,7 @@ impl EvalRunFields {
 
 pub fn wait_seconds(seconds: u32) -> Result<u32, ErrorBody> {
     if seconds > MAX_EVAL_WAIT_SECONDS {
-        return Err(usage(format!(
+        return Err(ErrorBody::usage(format!(
             "wait_seconds is at most {MAX_EVAL_WAIT_SECONDS}; got {seconds}"
         )));
     }

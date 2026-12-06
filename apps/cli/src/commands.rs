@@ -510,15 +510,18 @@ fn import_folder(
 
 fn install(session: &mut Session, args: InstallArgs) -> Outcome<Response> {
     let kind = args.kind.into();
+    let target = protocol::install_target::TargetQuery {
+        target_id: args.target,
+        target_root: args.target_root,
+        harness: args.harness,
+        scope: args.scope.map(Into::into),
+        project: args.project,
+    };
     let Some(plan_out) = args.plan_out else {
         return Ok(session.send(Request::InstallApply {
             kind,
             selector: args.selector,
-            target: args.target,
-            target_root: args.target_root,
-            harness: args.harness,
-            scope: args.scope.map(Into::into),
-            project: args.project,
+            target,
             if_match: args.if_match,
             dry_run: args.dry_run,
         }));
@@ -533,11 +536,7 @@ fn install(session: &mut Session, args: InstallArgs) -> Outcome<Response> {
     let response = session.require(Request::InstallPlan {
         kind,
         selector: args.selector,
-        target: args.target,
-        target_root: args.target_root,
-        harness: args.harness,
-        scope: args.scope.map(Into::into),
-        project: args.project,
+        target,
         if_match: args.if_match,
     })?;
     let document = response

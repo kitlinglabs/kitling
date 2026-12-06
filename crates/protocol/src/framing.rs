@@ -127,21 +127,18 @@ pub struct Welcome {
 pub fn accept_hello(
     hello: &Hello,
 ) -> Result<(Welcome, engine::operation::Actor), crate::response::ErrorBody> {
-    use crate::response::{ErrorBody, ErrorCode};
+    use crate::response::ErrorBody;
     if hello.schema != SCHEMA {
-        return Err(ErrorBody::new(
-            ErrorCode::Usage,
-            format!("unsupported schema {:?}; expected {SCHEMA}", hello.schema),
-        ));
+        return Err(ErrorBody::usage(format!(
+            "unsupported schema {:?}; expected {SCHEMA}",
+            hello.schema
+        )));
     }
     let Some(protocol) = ProtocolRange::supported().negotiate(hello.protocol) else {
-        return Err(ErrorBody::new(
-            ErrorCode::Usage,
-            format!(
-                "no common protocol version: client {}..={}, server {PROTOCOL_VERSION}",
-                hello.protocol.min, hello.protocol.max
-            ),
-        ));
+        return Err(ErrorBody::usage(format!(
+            "no common protocol version: client {}..={}, server {PROTOCOL_VERSION}",
+            hello.protocol.min, hello.protocol.max
+        )));
     };
     let actor = crate::request::parse_client_actor(hello.actor.as_deref())?;
     Ok((

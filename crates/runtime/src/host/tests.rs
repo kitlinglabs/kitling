@@ -1471,11 +1471,11 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
         Request::InstallApply {
             kind: ResourceKind::Skill,
             selector: "notes".to_owned(),
-            target: None,
-            target_root: None,
-            harness: Some(HarnessId::ClaudeCode),
-            scope: Some(domain::resource::Scope::User),
-            project: None,
+            target: protocol::install_target::TargetQuery {
+                harness: Some(HarnessId::ClaudeCode),
+                scope: Some(domain::resource::Scope::User),
+                ..protocol::install_target::TargetQuery::default()
+            },
             if_match: None,
             dry_run: false,
         },
@@ -1528,11 +1528,11 @@ fn a_project_instruction_refusal_reads_as_its_own_sentence() -> TestResult {
         Request::InstallApply {
             kind: ResourceKind::Instruction,
             selector: "Project Conventions".to_owned(),
-            target: None,
-            target_root: None,
-            harness: Some(HarnessId::ClaudeCode),
-            scope: None,
-            project: Some("demo".to_owned()),
+            target: protocol::install_target::TargetQuery {
+                harness: Some(HarnessId::ClaudeCode),
+                project: Some("demo".to_owned()),
+                ..protocol::install_target::TargetQuery::default()
+            },
             if_match: None,
             dry_run: false,
         },

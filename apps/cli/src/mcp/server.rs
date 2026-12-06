@@ -805,10 +805,7 @@ impl Server {
             .unwrap_or_else(|| ErrorBody::new(ErrorCode::Internal, "the Library request failed"));
         eprintln!(
             "kitling mcp: {tool} failed: {}: {}",
-            serde_json::to_value(error.code)
-                .ok()
-                .and_then(|code| code.as_str().map(str::to_owned))
-                .unwrap_or_default(),
+            error.code.as_str(),
             error.message
         );
         let message = if tool.starts_with("eval_") {

@@ -113,11 +113,11 @@ fn golden_install_apply_request() -> TestResult {
     let mut envelope = RequestEnvelope::new(Request::InstallApply {
         kind: ResourceKind::Skill,
         selector: "code-review".to_owned(),
-        target: Some("claude-code:user".to_owned()),
-        target_root: Some("/Users/me/.claude".to_owned()),
-        harness: None,
-        scope: None,
-        project: None,
+        target: protocol::install_target::TargetQuery {
+            target_id: Some("claude-code:user".to_owned()),
+            target_root: Some("/Users/me/.claude".to_owned()),
+            ..protocol::install_target::TargetQuery::default()
+        },
         if_match: None,
         dry_run: true,
     });
@@ -127,11 +127,12 @@ fn golden_install_apply_request() -> TestResult {
         &RequestEnvelope::new(Request::InstallApply {
             kind: ResourceKind::Skill,
             selector: "code-review".to_owned(),
-            target: None,
-            target_root: None,
-            harness: Some(domain::harness::HarnessId::ClaudeCode),
-            scope: Some(domain::resource::Scope::Project),
-            project: Some("app".to_owned()),
+            target: protocol::install_target::TargetQuery {
+                harness: Some(domain::harness::HarnessId::ClaudeCode),
+                scope: Some(domain::resource::Scope::Project),
+                project: Some("app".to_owned()),
+                ..protocol::install_target::TargetQuery::default()
+            },
             if_match: None,
             dry_run: false,
         }),
@@ -895,6 +896,11 @@ fn every_error_code_maps_to_its_documented_exit_status() {
         (ErrorCode::AppUnavailable, 8),
     ] {
         assert_eq!(code.exit_code(), exit, "{code:?}");
+        assert_eq!(
+            serde_json::to_value(code).ok(),
+            Some(Value::String(code.as_str().to_owned())),
+            "{code:?}"
+        );
     }
 }
 

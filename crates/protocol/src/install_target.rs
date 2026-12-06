@@ -6,22 +6,27 @@ use domain::{
     harness::HarnessId, installation::HarnessTarget, library::Project, resource::ResourceKind,
     resource::Scope,
 };
+use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TargetQuery {
+    #[serde(default, rename = "target", skip_serializing_if = "Option::is_none")]
     pub target_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<HarnessId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<Scope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
 }
 
 impl TargetQuery {
     pub fn validate(&self) -> Result<(), ErrorBody> {
         if self.target_id.is_none() && self.harness.is_none() {
-            return Err(ErrorBody::new(
-                ErrorCode::Usage,
+            return Err(ErrorBody::usage(
                 "install needs --harness <id> (or --target <id> --target-root <dir>)",
             ));
         }

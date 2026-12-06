@@ -37,11 +37,7 @@ pub fn print(response: &Response, json: bool) -> i32 {
         }
     }
     if let Some(error) = &response.error {
-        let code = serde_json::to_value(error.code)
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_owned))
-            .unwrap_or_default();
-        eprintln!("kitling: {code}: {}", error.message);
+        eprintln!("kitling: {}: {}", error.code.as_str(), error.message);
         if !json && let Some(data) = &response.data {
             eprint!("{}", render(data, None));
         }

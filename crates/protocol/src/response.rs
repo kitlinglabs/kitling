@@ -49,6 +49,23 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Usage => "usage",
+            Self::Ambiguous => "ambiguous",
+            Self::NotFound => "not_found",
+            Self::Conflict => "conflict",
+            Self::Busy => "busy",
+            Self::RecoveryRequired => "recovery_required",
+            Self::ApprovalRequired => "approval_required",
+            Self::ApprovalDenied => "approval_denied",
+            Self::SetupRequired => "setup_required",
+            Self::AppUnavailable => "app_unavailable",
+            Self::Internal => "internal",
+        }
+    }
+
+    #[must_use]
     pub const fn exit_code(self) -> i32 {
         match self {
             Self::Internal => 1,
@@ -91,6 +108,11 @@ impl ErrorBody {
             code,
             message: message.into(),
         }
+    }
+
+    #[must_use]
+    pub fn usage(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Usage, message)
     }
 
     #[must_use]
@@ -161,6 +183,12 @@ impl Response {
             (Some(error), _) => error.code.exit_code(),
             (None, false) => ErrorCode::Internal.exit_code(),
         }
+    }
+}
+
+impl From<ErrorBody> for Response {
+    fn from(error: ErrorBody) -> Self {
+        Self::failure(error, None)
     }
 }
 
@@ -297,6 +325,21 @@ pub struct PageDto<T> {
     pub entries: Vec<T>,
 }
 
+impl<T> PageDto<T> {
+    #[must_use]
+    pub fn of<'a, E>(offset: usize, limit: usize, total_count: usize, entries: &'a [E]) -> Self
+    where
+        T: From<&'a E>,
+    {
+        Self {
+            offset,
+            limit,
+            total_count,
+            entries: entries.iter().map(T::from).collect(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ResourceSummaryDto {
     pub id: String,
@@ -312,31 +355,28 @@ pub struct ResourceSummaryDto {
     pub off: bool,
 }
 
+impl From<&engine::read_models::ResourceListEntry> for ResourceSummaryDto {
+    fn from(entry: &engine::read_models::ResourceListEntry) -> Self {
+        Self {
+            id: entry.id.as_str().to_owned(),
+            slug: String::new(),
+            kind: entry.kind,
+            name: entry.name.clone(),
+            description: entry.description.clone(),
+            tags: entry.tags.clone(),
+            harnesses: entry
+                .available_harnesses
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            off: entry.off,
+        }
+    }
+}
+
 impl From<&ResourcePage> for PageDto<ResourceSummaryDto> {
     fn from(page: &ResourcePage) -> Self {
-        Self {
-            offset: page.offset,
-            limit: page.limit,
-            total_count: page.total_count,
-            entries: page
-                .entries
-                .iter()
-                .map(|entry| ResourceSummaryDto {
-                    id: entry.id.as_str().to_owned(),
-                    slug: String::new(),
-                    kind: entry.kind,
-                    name: entry.name.clone(),
-                    description: entry.description.clone(),
-                    tags: entry.tags.clone(),
-                    harnesses: entry
-                        .available_harnesses
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect(),
-                    off: entry.off,
-                })
-                .collect(),
-        }
+        Self::of(page.offset, page.limit, page.total_count, &page.entries)
     }
 }
 
@@ -549,13 +589,10 @@ pub fn resolved(
 ) -> Result<ResolvedResource, Box<Response>> {
     match resolution {
         ResourceResolution::Resolved(resolved) => Ok(*resolved),
-        ResourceResolution::NotFound => Err(Box::new(Response::failure(
-            ErrorBody::new(
-                ErrorCode::NotFound,
-                format!("no Resource matches {selector:?}"),
-            ),
-            None,
-        ))),
+        ResourceResolution::NotFound => Err(Box::new(Response::from(ErrorBody::new(
+            ErrorCode::NotFound,
+            format!("no Resource matches {selector:?}"),
+        )))),
         ResourceResolution::Ambiguous(candidates) => {
             let candidates = CandidatesDto {
                 candidates: candidates.iter().map(ResolvedDto::from).collect(),
@@ -1063,7 +1100,7 @@ pub fn command_data(result: &CommandResult) -> Result<(Value, Option<String>), E
                 to_data(&crate::install_preview::InstallPreviewDto::from(preview))?,
                 None,
             )),
-            Err(refusal) => Err(ErrorBody::new(ErrorCode::Usage, refusal.to_string())),
+            Err(refusal) => Err(ErrorBody::usage(refusal.to_string())),
         },
         CommandResult::Upstream { answer } => match answer.as_ref() {
             engine::upstream::UpstreamAnswer::Sources(sources) => Ok((
@@ -1141,12 +1178,7 @@ impl From<&PromptSummary> for PromptSummaryDto {
 
 impl From<&PromptPage> for PageDto<PromptSummaryDto> {
     fn from(page: &PromptPage) -> Self {
-        Self {
-            offset: page.offset,
-            limit: page.limit,
-            total_count: page.total_count,
-            entries: page.entries.iter().map(PromptSummaryDto::from).collect(),
-        }
+        Self::of(page.offset, page.limit, page.total_count, &page.entries)
     }
 }
 
@@ -1419,27 +1451,13 @@ impl From<&ContextDocumentSummary> for ContextDocumentSummaryDto {
 
 impl From<&ContextCollectionPage> for PageDto<ContextSummaryDto> {
     fn from(page: &ContextCollectionPage) -> Self {
-        Self {
-            offset: page.offset,
-            limit: page.limit,
-            total_count: page.total_count,
-            entries: page.entries.iter().map(ContextSummaryDto::from).collect(),
-        }
+        Self::of(page.offset, page.limit, page.total_count, &page.entries)
     }
 }
 
 impl From<&ContextDocumentPage> for PageDto<ContextDocumentSummaryDto> {
     fn from(page: &ContextDocumentPage) -> Self {
-        Self {
-            offset: page.offset,
-            limit: page.limit,
-            total_count: page.total_count,
-            entries: page
-                .entries
-                .iter()
-                .map(ContextDocumentSummaryDto::from)
-                .collect(),
-        }
+        Self::of(page.offset, page.limit, page.total_count, &page.entries)
     }
 }
 
@@ -1581,7 +1599,7 @@ fn deleted() -> Value {
 // Boxed because every caller returns it as the `Err` of a `Result<_, Box<Response>>`.
 #[allow(clippy::unnecessary_box_returns)]
 fn failure(error: ErrorBody) -> Box<Response> {
-    Box::new(Response::failure(error, None))
+    Box::new(Response::from(error))
 }
 
 // Boxed because every caller returns it as the `Err` of a `Result<_, Box<Response>>`.

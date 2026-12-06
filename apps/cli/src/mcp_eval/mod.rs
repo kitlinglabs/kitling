@@ -632,11 +632,11 @@ mod tests {
         library.data(Request::InstallApply {
             kind: ResourceKind::Skill,
             selector: "docs-writer".to_owned(),
-            target: None,
-            target_root: None,
-            harness: Some(HarnessId::OpenCode),
-            scope: Some(domain::resource::Scope::User),
-            project: None,
+            target: protocol::install_target::TargetQuery {
+                harness: Some(HarnessId::OpenCode),
+                scope: Some(domain::resource::Scope::User),
+                ..protocol::install_target::TargetQuery::default()
+            },
             if_match: None,
             dry_run: false,
         })?;
