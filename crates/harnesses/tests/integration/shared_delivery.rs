@@ -83,10 +83,10 @@ fn shared_claude_codex_policy_has_one_stable_bundle() -> Result<(), Box<dyn std:
         assert!(!fs::read_to_string(shared.join("SKILL.md"))?.contains("disable-model-invocation"));
         assert!(!shared.join("agents/openai.yaml").exists());
         fs::write(shared.join("SKILL.md"), "external edit")?;
+        let rendered = gateway.render(&resource, &bundle, &initiating_target, None);
         assert!(
-            gateway
-                .render(&resource, &bundle, &initiating_target, None)
-                .is_err()
+            matches!(&rendered, Err(HarnessError::SourceChanged(path)) if *path == shared),
+            "{rendered:?}"
         );
         assert_eq!(
             fs::read_to_string(shared.join("SKILL.md"))?,
@@ -356,7 +356,11 @@ fn shared_gateway_rejects_broken_or_retargeted_alias_without_writing()
         }
         symlink(&retarget, &alias)?;
         let gateway = NativeHarnessTargetGateway::new(HarnessEnvironment::for_home(home.path()));
-        assert!(gateway.render(&resource, &bundle, &target, None).is_err());
+        let rendered = gateway.render(&resource, &bundle, &target, None);
+        assert!(
+            matches!(&rendered, Err(HarnessError::UnsafeRemoval(path)) if *path == alias),
+            "{retarget:?}: {rendered:?}"
+        );
         assert_eq!(fs::read(shared.join("SKILL.md"))?, OLD_CONTENT.as_bytes());
     }
     Ok(())
@@ -442,17 +446,17 @@ fn a_project_shared_folder_that_links_out_is_refused_before_writing()
     let outside = temporary.path().join("outside");
     fs::rename(project.join(".agents"), &outside)?;
     symlink(&outside, project.join(".agents"))?;
+    let applied = gateway.apply(
+        &resource,
+        &bundle,
+        &target,
+        &plan,
+        None,
+        "2026-11-06T00:00:00Z",
+    );
     assert!(
-        gateway
-            .apply(
-                &resource,
-                &bundle,
-                &target,
-                &plan,
-                None,
-                "2026-11-06T00:00:00Z"
-            )
-            .is_err()
+        matches!(&applied, Err(HarnessError::PathEscapesRoot { path, .. }) if path.ends_with(".agents/skills")),
+        "{applied:?}"
     );
     assert_eq!(
         fs::read(outside.join("skills/shared-skill/SKILL.md"))?,

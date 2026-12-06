@@ -620,7 +620,11 @@ fn skills_only_harnesses_take_skills_and_only_their_own_project_folders() -> Tes
     }
     assert!(target(HarnessId::Gemini, Scope::Project)?.available);
     assert!(target(HarnessId::Amp, Scope::User)?.available);
-    assert!(target(HarnessId::Amp, Scope::Project).is_err());
+    assert_eq!(
+        target(HarnessId::Amp, Scope::Project).err().as_deref(),
+        Some("Amp Project target"),
+        "Amp has no Project target"
+    );
     Ok(())
 }
 

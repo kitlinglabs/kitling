@@ -804,14 +804,14 @@ mod tests {
     }
 
     #[test]
-    fn catalog_declares_every_harness_and_each_usage_source() {
+    fn catalog_declares_every_harness_and_each_usage_source() -> TestResult {
         let gateway = NativeUsageEvidenceGateway::for_harnesses(
             HarnessEnvironment::for_home("/tmp/home"),
             supported_harnesses(),
         );
         let catalog = gateway.source_catalog();
         assert_eq!(catalog.harnesses.len(), supported_harnesses().len());
-        assert!(catalog.validate().is_ok());
+        catalog.validate()?;
         let mut sources = catalog
             .sources()
             .map(|source| (source.key.harness, source.watch_roots.clone()))
@@ -842,6 +842,7 @@ mod tests {
                 ),
             ]
         );
+        Ok(())
     }
 
     /// `OpenCode`'s database: a completed `skill` tool call is a confirmed load at its own time
@@ -908,7 +909,7 @@ mod tests {
             batch.checkpoint.coverage,
             UsageSourceCoverage::Complete { .. }
         ));
-        assert!(batch.validate().is_ok());
+        batch.validate()?;
         assert!(!records_offered_skills(OPENCODE_SQLITE_PARSER));
         assert!(times_loads(OPENCODE_SQLITE_PARSER));
         Ok(())
@@ -958,7 +959,7 @@ mod tests {
         assert_eq!(observation.observed_at_ms, 1_795_168_860_000);
         assert_eq!(batch.sessions.len(), 1);
         assert!(batch.offers.is_empty());
-        assert!(batch.validate().is_ok());
+        batch.validate()?;
         Ok(())
     }
 
@@ -966,8 +967,17 @@ mod tests {
     fn cursor_transcripts_report_reads_of_skill_files() -> TestResult {
         let (_home, gateway, source, root) = usage_source(HarnessId::Cursor)?;
         let mut review = agent_binding("review", HarnessId::Cursor);
+        // A Skill is a folder; its receipt lists the SKILL.md Cursor reads.
         review.kind = ResourceKind::Skill;
-        let skill_file = PathBuf::from(&review.installations[0].artifact_root);
+        let skill_file = PathBuf::from("/tmp/skills/review/SKILL.md");
+        let installation = &mut review.installations[0];
+        "/tmp/skills/review".clone_into(&mut installation.artifact_root);
+        installation.files = vec![domain::installation::ReceiptFile {
+            relative_path: "SKILL.md".to_owned(),
+            absolute_path: skill_file.display().to_string(),
+            digest: "digest".to_owned(),
+            executable: false,
+        }];
         let transcript = root.join("Users-me-project/agent-transcripts/chat/chat.jsonl");
         fs::create_dir_all(transcript.parent().ok_or("missing transcript parent")?)?;
         fs::write(
@@ -995,21 +1005,26 @@ mod tests {
         );
         assert_eq!(batch.sessions.len(), 1);
         assert!(batch.offers.is_empty());
-        assert!(batch.validate().is_ok());
+        batch.validate()?;
         assert!(!records_offered_skills(
             CURSOR_AGENT_TRANSCRIPTS_JSONL_PARSER
         ));
         assert!(!times_loads(CURSOR_AGENT_TRANSCRIPTS_JSONL_PARSER));
+        Ok(())
+    }
+
+    /// Which parsers date each load and which list the Skills a session offered.
+    #[test]
+    fn parsers_say_whether_they_time_loads_and_record_offers() {
         assert!(times_loads(CLAUDE_CODE_PROJECTS_JSONL_PARSER));
         assert!(times_loads(CODEX_ROLLOUT_JSONL_PARSER));
         // Pi dates every entry, but no session lists the Skills it offered.
         assert!(times_loads(PI_SESSIONS_JSONL_PARSER));
         assert!(!records_offered_skills(PI_SESSIONS_JSONL_PARSER));
-        Ok(())
     }
 
     #[test]
-    fn filtered_catalog_remains_complete_and_exposes_only_enabled_sources() {
+    fn filtered_catalog_remains_complete_and_exposes_only_enabled_sources() -> TestResult {
         let environment = HarnessEnvironment::for_home("/tmp/home");
         let disabled = NativeUsageEvidenceGateway::for_harnesses(environment.clone(), []);
         let disabled_catalog = disabled.source_catalog();
@@ -1017,7 +1032,7 @@ mod tests {
             disabled_catalog.harnesses.len(),
             supported_harnesses().len()
         );
-        assert!(disabled_catalog.validate().is_ok());
+        disabled_catalog.validate()?;
         assert_eq!(disabled_catalog.sources().count(), 0);
 
         let codex = NativeUsageEvidenceGateway::for_harnesses(
@@ -1026,7 +1041,7 @@ mod tests {
         );
         let codex_catalog = codex.source_catalog();
         assert_eq!(codex_catalog.harnesses.len(), supported_harnesses().len());
-        assert!(codex_catalog.validate().is_ok());
+        codex_catalog.validate()?;
         assert_eq!(codex_catalog.sources().count(), 1);
         assert_eq!(
             codex_catalog
@@ -1035,6 +1050,7 @@ mod tests {
                 .map(|source| source.key.harness),
             Some(HarnessId::Codex)
         );
+        Ok(())
     }
 
     #[test]
@@ -1344,7 +1360,7 @@ mod tests {
         );
         assert!(!session.session_key.contains("session"));
         assert_eq!(session.harness, HarnessId::ClaudeCode);
-        assert!(batch.validate().is_ok());
+        batch.validate()?;
         Ok(())
     }
 

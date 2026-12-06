@@ -252,7 +252,12 @@ fn a_plugin_location_is_a_catalog_folder_or_its_own_repository() -> TestResult {
         plugin_location(&catalog, &commit, &PluginSource::Repository(other.clone()))?,
         other
     );
-    assert!(plugin_location(&catalog, &commit, &PluginSource::NotImported("npm package")).is_err());
+    assert_eq!(
+        plugin_location(&catalog, &commit, &PluginSource::NotImported("npm package"))
+            .err()
+            .as_deref(),
+        Some("npm package: not imported")
+    );
     Ok(())
 }
 

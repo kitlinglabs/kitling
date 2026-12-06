@@ -326,5 +326,10 @@ fn a_database_without_the_session_tables_is_an_error() {
         .and_then(|connection| connection.execute_batch("CREATE TABLE session (id TEXT);"))
         .unwrap_or_else(|error| panic!("old schema: {error}"));
 
-    assert!(observe_opencode_database(&database, &[], None, OpenCodeLimits::default()).is_err());
+    let observed = observe_opencode_database(&database, &[], None, OpenCodeLimits::default());
+    assert!(
+        matches!(&observed, Err(rusqlite::Error::SqliteFailure(_, Some(message))) if message == "no such table: session_v2"),
+        "{:?}",
+        observed.err()
+    );
 }

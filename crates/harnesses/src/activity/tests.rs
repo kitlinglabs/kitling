@@ -1005,7 +1005,11 @@ fn accepted_rollout_open_rejects_a_symlink() -> Result<()> {
         source,
     })?;
     let identity = root_identity(temporary.path())?;
-    assert!(open_rollout_file(temporary.path(), &link, identity).is_err());
+    let opened = open_rollout_file(temporary.path(), &link, identity);
+    assert!(
+        matches!(&opened, Err(HarnessError::Io { source, .. }) if source.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())),
+        "{opened:?}"
+    );
     Ok(())
 }
 

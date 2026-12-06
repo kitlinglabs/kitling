@@ -477,13 +477,14 @@ fn deepseek_maps_commands_to_skill_directories_and_has_no_agents() -> TestResult
         "Internal Codex skill for Internal Maintenance. Invoke explicitly.",
         "Review agent.",
     );
+    let rendered = render(
+        &agent,
+        &entrypoint_bundle(&agent)?,
+        &target(HarnessId::DeepSeek),
+    );
     assert!(
-        render(
-            &agent,
-            &entrypoint_bundle(&agent)?,
-            &target(HarnessId::DeepSeek)
-        )
-        .is_err()
+        matches!(&rendered, Err(HarnessError::UnsupportedResourceKind { kind, .. }) if kind == "Agent"),
+        "{rendered:?}"
     );
     Ok(())
 }

@@ -306,7 +306,13 @@ mod tests {
             checks.admit("Docs", EntryKind::Directory),
             Ok(EntryDecision::Descend)
         );
-        assert!(checks.admit("docs", EntryKind::Directory).is_err());
+        assert_eq!(
+            checks.admit("docs", EntryKind::Directory),
+            Err(BundleRefusal::PathsCollide {
+                first: "Docs".to_owned(),
+                second: "docs".to_owned(),
+            })
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use super::bundle::{read_bounded, read_bundle_with_limits};
 use super::candidate_metadata::{body_description, read_candidate, suggested_skill_description};
 use super::*;
+use crate::error::HarnessError;
 use crate::test_fixtures::TestResult;
 use domain::discovery::{
     DiscoveryDiagnostic, DiscoveryDiagnosticKind, DiscoveryStatus, MetadataRepair,
@@ -319,12 +320,18 @@ fn bounded_reads_reject_fifos_and_nested_symlinks_without_blocking() -> TestResu
             .status()?
             .success()
     );
-    assert!(read_bounded(&fifo, 10, 0, false).is_err());
+    assert!(matches!(
+        read_bounded(&fifo, 10, 0, false),
+        Err(HarnessError::SpecialFile(path)) if path == fifo
+    ));
 
     fs::write(bundle.path().join("real.md"), b"outside")?;
     let link = bundle.path().join("link.md");
     std::os::unix::fs::symlink(bundle.path().join("real.md"), &link)?;
-    assert!(read_bounded(&link, 10, 7, false).is_err());
+    assert!(matches!(
+        read_bounded(&link, 10, 7, false),
+        Err(HarnessError::SymbolicLink(path)) if path == link
+    ));
     assert_eq!(read_bounded(&link, 10, 7, true)?, b"outside");
     Ok(())
 }

@@ -1152,7 +1152,12 @@ mod tests {
         let owner = root.path().join("x/y/AGENTS.md");
         assert_eq!(relative_link_text(&alias, &owner)?, "../../x/y/AGENTS.md");
         fs::write(root.path().join("file"), "not a directory")?;
-        assert!(relative_link_text(&root.path().join("file/missing/CLAUDE.md"), &owner).is_err());
+        let through_a_file =
+            relative_link_text(&root.path().join("file/missing/CLAUDE.md"), &owner);
+        assert!(
+            matches!(&through_a_file, Err(crate::error::HarnessError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotADirectory),
+            "{through_a_file:?}"
+        );
         Ok(())
     }
 
@@ -1184,10 +1189,16 @@ mod tests {
             inspect_alias(&fixture, &tampered),
             Ok(TargetObservation::InSync)
         ));
-        assert!(remove_alias(&fixture, &tampered).is_err());
+        assert!(matches!(
+            remove_alias(&fixture, &tampered),
+            Err(crate::error::HarnessError::UnsafeRemoval(path)) if path == alias
+        ));
         assert!(fs::symlink_metadata(&alias)?.file_type().is_symlink());
         let tampered_link = tampered.linked_alias.clone().ok_or("missing link")?;
-        assert!(plan_alias(&fixture, Some(&tampered), tampered_link).is_err());
+        assert!(matches!(
+            plan_alias(&fixture, Some(&tampered), tampered_link),
+            Err(crate::error::HarnessError::PathEscapesRoot { path, .. }) if path.ends_with("evil/AGENTS.md")
+        ));
         Ok(())
     }
 
@@ -1270,7 +1281,10 @@ mod tests {
             .as_mut()
             .ok_or("missing link")?
             .owner_digest = "forged".to_owned();
-        assert!(apply_alias(&fixture, &forged, Some(&stale)).is_err());
+        assert!(matches!(
+            apply_alias(&fixture, &forged, Some(&stale)),
+            Err(crate::error::HarnessError::RenderedResourceChanged)
+        ));
         Ok(())
     }
 
@@ -1324,10 +1338,16 @@ mod tests {
         let resource = resource(ResourceKind::Instruction)?;
         let bundle = bundle(&resource, &[]);
         let owner_plan = plan_install(&resource, &bundle, &owner, None)?;
-        assert!(plan_pending_link(&resource, &bundle, &alias, &owner, &owner_plan).is_err());
+        assert!(matches!(
+            plan_pending_link(&resource, &bundle, &alias, &owner, &owner_plan),
+            Err(crate::error::HarnessError::ReceiptTargetMismatch)
+        ));
         let owner_receipt =
             apply_install(&resource, &bundle, &owner, &owner_plan, None, INSTALLED_AT)?;
-        assert!(link_from_owner(&resource, &bundle, &alias, &owner, &owner_receipt).is_err());
+        assert!(matches!(
+            link_from_owner(&resource, &bundle, &alias, &owner, &owner_receipt),
+            Err(crate::error::HarnessError::ReceiptTargetMismatch)
+        ));
         Ok(())
     }
 
@@ -1378,8 +1398,15 @@ mod tests {
             }),
         };
         let environment = HarnessEnvironment::for_home(root.path().join("home"));
-        assert!(inspect_linked_installation(&target, &environment, &receipt).is_err());
-        assert!(remove_linked_installation(&target, &environment, &receipt).is_err());
+        let linked_project_folder = project.join(".claude");
+        assert!(matches!(
+            inspect_linked_installation(&target, &environment, &receipt),
+            Err(crate::error::HarnessError::PathEscapesRoot { path, .. }) if path == linked_project_folder
+        ));
+        assert!(matches!(
+            remove_linked_installation(&target, &environment, &receipt),
+            Err(crate::error::HarnessError::PathEscapesRoot { path, .. }) if path == linked_project_folder
+        ));
         assert!(
             fs::symlink_metadata(outside.join("CLAUDE.md"))?
                 .file_type()

@@ -207,7 +207,11 @@ fn hard_linked_backup_to_a_different_file_is_not_trusted() -> TestResult {
         }))?,
     )?;
 
-    assert!(super::recover_interrupted_apply(&root, &journal).is_err());
+    let recovered = super::recover_interrupted_apply(&root, &journal);
+    assert!(
+        matches!(recovered, Err(HarnessError::InvalidJournal(_))),
+        "{recovered:?}"
+    );
     assert_eq!(fs::read(&artifact)?, b"user edit");
     assert_eq!(fs::read(&backup)?, b"original");
     Ok(())
@@ -261,7 +265,10 @@ fn fifo_artifacts_are_rejected_without_blocking() -> TestResult {
     ));
     let entries = super::inspect_artifact(&root, &fifo)?;
     assert_eq!(entries[0].kind, TargetEntryKind::Special);
-    assert!(super::read_artifact(&root, &fifo, false, None).is_err());
+    assert!(matches!(
+        super::read_artifact(&root, &fifo, false, None),
+        Err(HarnessError::TargetShape(path)) if path == fifo
+    ));
     Ok(())
 }
 
@@ -317,7 +324,10 @@ fn read_artifact_accepts_verified_root_links_for_files_and_directories() -> Test
     );
     assert_eq!(directory.files[0].target_relative_path, "SKILL.md");
 
-    assert!(super::read_artifact(&root, &linked_file, false, Some(&shared)).is_err());
+    assert!(matches!(
+        super::read_artifact(&root, &linked_file, false, Some(&shared)),
+        Err(HarnessError::SymbolicLink(_))
+    ));
     Ok(())
 }
 
@@ -334,8 +344,14 @@ fn descriptor_relative_operations_reject_a_symlinked_ancestor() -> TestResult {
     symlink(&outside, root.join("swapped"))?;
 
     let path = root.join("swapped").join("artifact");
-    assert!(confined_unlink(&root, &path, false).is_err());
-    assert!(confined_rename(&root, &path, &root.join("replacement")).is_err());
+    let through_the_link = |result: Result<(), HarnessError>| {
+        assert!(
+            matches!(&result, Err(HarnessError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotADirectory),
+            "{result:?}"
+        );
+    };
+    through_the_link(confined_unlink(&root, &path, false));
+    through_the_link(confined_rename(&root, &path, &root.join("replacement")));
     assert!(!outside.join("artifact").exists());
     Ok(())
 }
@@ -398,7 +414,12 @@ fn tracked_symlink_alias_removal_unlinks_only_the_alias() -> TestResult {
     remove_symlink_alias(&root, &alias, &target)?;
 
     assert!(target.is_dir());
-    assert!(fs::symlink_metadata(&alias).is_err());
+    assert_eq!(
+        fs::symlink_metadata(&alias)
+            .map_err(|error| error.kind())
+            .err(),
+        Some(std::io::ErrorKind::NotFound)
+    );
     Ok(())
 }
 
@@ -418,7 +439,12 @@ fn tracked_symlink_alias_removal_handles_a_broken_alias() -> TestResult {
 
     remove_symlink_alias(&root, &alias, &target)?;
 
-    assert!(fs::symlink_metadata(&alias).is_err());
+    assert_eq!(
+        fs::symlink_metadata(&alias)
+            .map_err(|error| error.kind())
+            .err(),
+        Some(std::io::ErrorKind::NotFound)
+    );
     Ok(())
 }
 
@@ -438,12 +464,18 @@ fn tracked_symlink_alias_removal_rejects_retargeted_and_regular_entries() -> Tes
     fs::create_dir_all(alias.parent().ok_or("alias parent missing")?)?;
     symlink(&other, &alias)?;
 
-    assert!(remove_symlink_alias(&root, &alias, &target).is_err());
+    assert!(matches!(
+        remove_symlink_alias(&root, &alias, &target),
+        Err(HarnessError::UnsafeRemoval(path)) if path == alias
+    ));
     assert!(fs::symlink_metadata(&alias)?.file_type().is_symlink());
 
     fs::remove_file(&alias)?;
     fs::write(&alias, "user replacement")?;
-    assert!(remove_symlink_alias(&root, &alias, &target).is_err());
+    assert!(matches!(
+        remove_symlink_alias(&root, &alias, &target),
+        Err(HarnessError::UnsafeRemoval(path)) if path == alias
+    ));
     assert_eq!(fs::read_to_string(&alias)?, "user replacement");
     Ok(())
 }
@@ -463,7 +495,10 @@ fn tracked_symlink_alias_removal_rejects_a_symlinked_ancestor() -> TestResult {
     let alias = alias_parent.join("skills/resource");
     let target = fixture.path().join("target/resource");
 
-    assert!(remove_symlink_alias(&root, &alias, &target).is_err());
+    assert!(matches!(
+        remove_symlink_alias(&root, &alias, &target),
+        Err(HarnessError::SymbolicLink(path)) if path == alias_parent
+    ));
     assert!(
         fs::symlink_metadata(&alias_parent)?
             .file_type()
@@ -473,7 +508,10 @@ fn tracked_symlink_alias_removal_rejects_a_symlinked_ancestor() -> TestResult {
     let linked_root = fixture.path().join("linked-root");
     let linked_alias = linked_root.join("skills/resource");
     symlink(&outside, &linked_root)?;
-    assert!(remove_symlink_alias(&linked_root, &linked_alias, &target).is_err());
+    assert!(matches!(
+        remove_symlink_alias(&linked_root, &linked_alias, &target),
+        Err(HarnessError::SymbolicLink(path)) if path == linked_root
+    ));
     Ok(())
 }
 

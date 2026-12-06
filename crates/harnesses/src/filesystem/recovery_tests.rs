@@ -7,6 +7,7 @@ use super::journal::{inspect_transaction, journal_paths};
 use super::{
     JournalRecoveryPlan, inspect_artifact, recover_interrupted_apply, resolve_transaction,
 };
+use crate::error::HarnessError;
 use crate::fingerprint::target_fingerprint;
 use crate::test_fixtures::TestResult;
 use std::collections::BTreeMap;
@@ -377,14 +378,18 @@ fn a_tree_edited_after_the_crash_is_left_for_review() -> TestResult {
             apply_rendered(&root, &artifact, &rendered(true), &current)
         });
         crash::AT.set(None);
-        assert!(outcome.is_err(), "{step}");
+        assert_eq!(
+            crashed_at(outcome),
+            Some(format!("simulated crash after {step}"))
+        );
         fs::write(artifact.join("SKILL.md"), b"edited")?;
         let before = sidecars(&root)?;
 
         let journal = journal_paths(&artifact)?;
+        let recovered = recover_interrupted_apply(&root, &journal[0]);
         assert!(
-            recover_interrupted_apply(&root, &journal[0]).is_err(),
-            "{step}"
+            matches!(recovered, Err(HarnessError::InvalidJournal(_))),
+            "{step}: {recovered:?}"
         );
         assert_eq!(fs::read(artifact.join("SKILL.md"))?, b"edited", "{step}");
         assert_eq!(sidecars(&root)?, before, "{step}");
@@ -413,7 +418,10 @@ fn a_committed_transaction_is_never_restored() -> TestResult {
     let outcome =
         std::panic::catch_unwind(|| apply_rendered(&root, &artifact, &rendered(false), &current));
     crash::AT.set(None);
-    assert!(outcome.is_err());
+    assert_eq!(
+        crashed_at(outcome),
+        Some("simulated crash after committed".to_owned())
+    );
     fs::remove_file(&artifact)?;
     let before = sidecars(&root)?;
 
@@ -428,8 +436,20 @@ fn a_committed_transaction_is_never_restored() -> TestResult {
         )?),
     )?;
     assert_eq!(inspection.plan, JournalRecoveryPlan::Review);
-    assert!(recover_interrupted_apply(&root, &journal[0]).is_err());
+    let recovered = recover_interrupted_apply(&root, &journal[0]);
+    assert!(
+        matches!(recovered, Err(HarnessError::InvalidJournal(_))),
+        "{recovered:?}"
+    );
     assert!(!artifact.exists());
     assert_eq!(sidecars(&root)?, before);
     Ok(())
+}
+
+/// The message of the simulated crash `outcome` panicked with, if it panicked.
+fn crashed_at<T>(outcome: std::thread::Result<T>) -> Option<String> {
+    outcome
+        .err()
+        .and_then(|payload| payload.downcast::<String>().ok())
+        .map(|message| *message)
 }

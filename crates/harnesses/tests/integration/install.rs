@@ -36,6 +36,15 @@ use harnesses::{
 };
 use tempfile::TempDir;
 
+/// Asserts `result` refused to reach through a link that leads out of the Project.
+#[track_caller]
+fn escapes_the_project<T: std::fmt::Debug>(result: &Result<T, HarnessError>) {
+    assert!(
+        matches!(result, Err(HarnessError::PathEscapesRoot { .. })),
+        "{result:?}"
+    );
+}
+
 #[test]
 fn every_harness_compiles_previews_applies_and_reports_drift()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -198,7 +207,11 @@ fn pi_refuses_agents() -> Result<(), Box<dyn std::error::Error>> {
     let target = target(temporary.path(), HarnessId::Pi)?;
     let resource = resource(ResourceKind::Agent, "helper", "Help.\n");
     let files = files(&resource, false);
-    assert!(render(&resource, &files, &target).is_err());
+    let rendered = render(&resource, &files, &target);
+    assert!(
+        matches!(&rendered, Err(HarnessError::UnsupportedResourceKind { harness, kind }) if harness == "Pi" && kind == "Agent"),
+        "{rendered:?}"
+    );
     Ok(())
 }
 
@@ -576,7 +589,11 @@ fn changed_render_after_preview_is_rejected_before_writing()
 fn unsafe_relative_paths_cannot_escape_the_target_root() -> Result<(), Box<dyn std::error::Error>> {
     let temporary = TempDir::new()?;
     // A traversal slug is unrepresentable, so no Resource can carry it to a renderer.
-    assert!(domain::identifiers::ResourceSlug::try_new("../escape").is_err());
+    let slug = domain::identifiers::ResourceSlug::try_new("../escape");
+    assert!(
+        matches!(&slug, Err(error) if error.field == "slug"),
+        "{slug:?}"
+    );
     assert!(!temporary.path().join("escape").exists());
     Ok(())
 }
@@ -731,7 +748,8 @@ fn a_project_whose_harness_folder_is_a_link_outside_it_receives_nothing()
     let files = files(&resource, false);
 
     let planned = plan_install(&resource, &files, &target, None);
-    assert!(planned.is_err(), "planning through the link is refused");
+    // Planning through the link is refused.
+    escapes_the_project(&planned);
     // Even a plan made before the link appeared is refused at apply.
     fs::remove_file(project.join(".claude"))?;
     fs::create_dir_all(&skills)?;
@@ -746,7 +764,8 @@ fn a_project_whose_harness_folder_is_a_link_outside_it_receives_nothing()
         None,
         "2026-11-06T00:00:00Z",
     );
-    assert!(applied.is_err(), "applying through the link is refused");
+    // Applying through the link is refused.
+    escapes_the_project(&applied);
     assert_eq!(
         fs::read_dir(outside.join("skills"))?.count(),
         0,
@@ -843,10 +862,8 @@ fn a_link_that_leaves_the_project_is_refused_for_delivery_inspection_and_removal
         let files = files(&resource, false);
 
         link_out(&project, &outside, how)?;
-        assert!(
-            plan_install(&resource, &files, &target, None).is_err(),
-            "{how}: planning through the link is refused"
-        );
+        // Planning through the link is refused.
+        escapes_the_project(&plan_install(&resource, &files, &target, None));
 
         fs::remove_file(project.join(".claude"))?;
         let _ = fs::remove_file(project.join("hop"));
@@ -861,14 +878,11 @@ fn a_link_that_leaves_the_project_is_refused_for_delivery_inspection_and_removal
         )?;
         fs::remove_dir_all(project.join(".claude"))?;
         link_out(&project, &outside, how)?;
-        assert!(
-            inspect_installation(&target, &installed).is_err(),
-            "{how}: inspection through the link is refused"
-        );
-        assert!(
-            harnesses::workflow::remove_installation(&target, &installed).is_err(),
-            "{how}: removal through the link is refused"
-        );
+        // Inspection and removal through the link are refused.
+        escapes_the_project(&inspect_installation(&target, &installed));
+        escapes_the_project(&harnesses::workflow::remove_installation(
+            &target, &installed,
+        ));
         assert!(
             outside.join("skills/leaving/SKILL.md").is_file(),
             "{how}: nothing outside the Project is removed"
@@ -892,16 +906,17 @@ fn a_link_swapped_in_after_planning_is_refused_at_write_time()
     let plan = plan_install(&resource, &files, &target, None)?;
     fs::remove_dir_all(project.join(".claude/skills"))?;
     symlink("../shared", project.join(".claude/skills"))?;
+    let applied = apply_install(
+        &resource,
+        &files,
+        &target,
+        &plan,
+        None,
+        "2026-11-06T00:00:00Z",
+    );
     assert!(
-        apply_install(
-            &resource,
-            &files,
-            &target,
-            &plan,
-            None,
-            "2026-11-06T00:00:00Z"
-        )
-        .is_err()
+        matches!(applied, Err(HarnessError::RenderedResourceChanged)),
+        "{applied:?}"
     );
     assert_eq!(fs::read_dir(project.join("shared"))?.count(), 0);
     Ok(())
@@ -938,22 +953,27 @@ fn a_link_into_another_harness_or_git_or_a_linked_project_root_is_refused()
 
     fs::remove_file(project.join(".claude/skills"))?;
     symlink("../.git/hooks", project.join(".claude/skills"))?;
-    assert!(plan_install(&resource, &files, &claude, None).is_err());
+    escapes_the_project(&plan_install(&resource, &files, &claude, None));
 
     fs::remove_file(project.join(".claude/skills"))?;
     fs::write(project.join(".claude/skills"), "not a folder")?;
-    assert!(plan_install(&resource, &files, &claude, None).is_err());
+    let planned = plan_install(&resource, &files, &claude, None);
+    assert!(
+        matches!(&planned, Err(HarnessError::NonDirectoryAncestor(path)) if path.ends_with(".claude/skills")),
+        "{planned:?}"
+    );
 
     let linked_root = temporary.path().join("linked-project");
     symlink(&project, &linked_root)?;
+    let planned = plan_install(
+        &resource,
+        &files,
+        &project_target(&linked_root, HarnessId::Codex),
+        None,
+    );
     assert!(
-        plan_install(
-            &resource,
-            &files,
-            &project_target(&linked_root, HarnessId::Codex),
-            None
-        )
-        .is_err()
+        matches!(&planned, Err(HarnessError::SymbolicLink(path)) if *path == linked_root),
+        "{planned:?}"
     );
     Ok(())
 }
@@ -978,12 +998,19 @@ fn two_way_or_third_folder_links_share_no_folder() -> Result<(), Box<dyn std::er
     symlink("../.agents/skills", project.join(".claude/skills"))?;
     symlink("../.claude/skills", project.join(".agents/skills"))?;
     for target in [&claude, &codex] {
+        // A two-way link is refused.
+        let owner = harnesses::linked_delivery::project_folder_owner(target, ResourceKind::Skill);
         assert!(
-            harnesses::linked_delivery::project_folder_owner(target, ResourceKind::Skill).is_err(),
-            "{}: a two-way link is refused",
+            matches!(&owner, Err(HarnessError::TooManyLinks(_))),
+            "{}: {owner:?}",
             target.label
         );
-        assert!(plan_install(&resource, &files, target, None).is_err());
+        let planned = plan_install(&resource, &files, target, None);
+        assert!(
+            matches!(&planned, Err(HarnessError::TooManyLinks(_))),
+            "{}: {planned:?}",
+            target.label
+        );
     }
 
     fs::remove_file(project.join(".claude/skills"))?;

@@ -1267,6 +1267,10 @@ fn a_clone_catalog_is_read_locally_and_never_through_a_link() -> TestResult {
     write(&elsewhere.join("marketplace.json"), catalog)?;
     fs::remove_dir_all(clone.join(".claude-plugin"))?;
     symlink(&elsewhere, clone.join(".claude-plugin"))?;
-    assert!(super::read_clone_catalog(&clone, "github.com/acme/tools").is_err());
+    let read = super::read_clone_catalog(&clone, "github.com/acme/tools");
+    assert!(
+        matches!(&read, Err(crate::marketplace::CatalogError::Invalid(reason)) if reason == "its folder is a link"),
+        "{read:?}"
+    );
     Ok(())
 }
