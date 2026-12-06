@@ -45,77 +45,109 @@ fn escapes_the_project<T: std::fmt::Debug>(result: &Result<T, HarnessError>) {
     );
 }
 
-#[test]
-fn every_harness_compiles_previews_applies_and_reports_drift()
--> Result<(), Box<dyn std::error::Error>> {
-    for harness in HarnessId::BUILT_IN {
-        let temporary = TempDir::new()?;
-        let target = target(temporary.path(), harness)?;
-        let slug = format!("{}-workflow", harness.wire_value());
-        let resource = resource(ResourceKind::Skill, &slug, "# Harness Workflow\n");
-        let files = files(&resource, false);
+fn compiles_previews_applies_and_reports_drift(
+    harness: HarnessId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let temporary = TempDir::new()?;
+    let target = target(temporary.path(), harness)?;
+    let slug = format!("{}-workflow", harness.wire_value());
+    let resource = resource(ResourceKind::Skill, &slug, "# Harness Workflow\n");
+    let files = files(&resource, false);
 
-        let compiled = render(&resource, &files, &target)?;
-        assert!(
-            compiled.directory,
-            "{harness:?} skill must compile as a bundle"
-        );
-        let expected_file_count = if harness == HarnessId::Codex { 2 } else { 1 };
-        assert_eq!(
-            compiled.files.len(),
-            expected_file_count,
-            "{harness:?} compile fixture"
-        );
-        assert_eq!(compiled.primary_relative_path, "SKILL.md");
+    let compiled = render(&resource, &files, &target)?;
+    assert!(
+        compiled.directory,
+        "{harness:?} skill must compile as a bundle"
+    );
+    let expected_file_count = if harness == HarnessId::Codex { 2 } else { 1 };
+    assert_eq!(
+        compiled.files.len(),
+        expected_file_count,
+        "{harness:?} compile fixture"
+    );
+    assert_eq!(compiled.primary_relative_path, "SKILL.md");
 
-        let preview = plan_install(&resource, &files, &target, None)?;
-        assert_eq!(preview.harness, harness);
-        assert_eq!(
-            preview.changes.len(),
-            expected_file_count,
-            "{harness:?} preview fixture"
-        );
-        assert_eq!(
-            inspect_install_plan(&resource, &files, &target, &preview)?,
-            TargetObservation::Missing,
-            "{harness:?} preview must remain read-only"
-        );
+    let preview = plan_install(&resource, &files, &target, None)?;
+    assert_eq!(preview.harness, harness);
+    assert_eq!(
+        preview.changes.len(),
+        expected_file_count,
+        "{harness:?} preview fixture"
+    );
+    assert_eq!(
+        inspect_install_plan(&resource, &files, &target, &preview)?,
+        TargetObservation::Missing,
+        "{harness:?} preview must remain read-only"
+    );
 
-        let installed = apply_install(
-            &resource,
-            &files,
-            &target,
-            &preview,
-            None,
-            "2026-08-12T00:00:00.000Z",
-        )?;
-        assert_eq!(
-            inspect_installation(&target, &installed)?,
-            TargetObservation::InSync,
-            "{harness:?} apply fixture"
-        );
+    let installed = apply_install(
+        &resource,
+        &files,
+        &target,
+        &preview,
+        None,
+        "2026-08-12T00:00:00.000Z",
+    )?;
+    assert_eq!(
+        inspect_installation(&target, &installed)?,
+        TargetObservation::InSync,
+        "{harness:?} apply fixture"
+    );
 
-        let entrypoint = PathBuf::from(&installed.absolute_path);
-        fs::write(&entrypoint, "native drift must survive")?;
-        assert_eq!(
-            inspect_installation(&target, &installed)?,
-            TargetObservation::Modified,
-            "{harness:?} drift fixture"
-        );
-        let error = apply_install(
-            &resource,
-            &files,
-            &target,
-            &preview,
-            None,
-            "2026-08-12T00:01:00.000Z",
-        )
-        .err()
-        .ok_or("expected drift to invalidate the reviewed preview")?;
-        assert!(matches!(error, HarnessError::TargetChanged(_)));
-        assert_eq!(fs::read_to_string(entrypoint)?, "native drift must survive");
-    }
+    let entrypoint = PathBuf::from(&installed.absolute_path);
+    fs::write(&entrypoint, "native drift must survive")?;
+    assert_eq!(
+        inspect_installation(&target, &installed)?,
+        TargetObservation::Modified,
+        "{harness:?} drift fixture"
+    );
+    let error = apply_install(
+        &resource,
+        &files,
+        &target,
+        &preview,
+        None,
+        "2026-08-12T00:01:00.000Z",
+    )
+    .err()
+    .ok_or("expected drift to invalidate the reviewed preview")?;
+    assert!(matches!(error, HarnessError::TargetChanged(_)));
+    assert_eq!(fs::read_to_string(entrypoint)?, "native drift must survive");
     Ok(())
+}
+
+macro_rules! in_every_harness {
+    ($($name:ident: $harness:ident,)+) => {
+        mod every_harness_compiles_previews_applies_and_reports_drift {
+            use domain::harness::HarnessId;
+
+            $(
+                #[test]
+                fn $name() -> Result<(), Box<dyn std::error::Error>> {
+                    super::compiles_previews_applies_and_reports_drift(HarnessId::$harness)
+                }
+            )+
+
+            #[test]
+            fn every_built_in_harness_is_listed() {
+                assert_eq!([$(HarnessId::$harness),+], HarnessId::BUILT_IN);
+            }
+        }
+    };
+}
+
+in_every_harness! {
+    claude_code: ClaudeCode,
+    codex: Codex,
+    cursor: Cursor,
+    opencode: OpenCode,
+    deepseek: DeepSeek,
+    pi: Pi,
+    gemini: Gemini,
+    copilot: Copilot,
+    cline: Cline,
+    kiro: Kiro,
+    amp: Amp,
 }
 
 #[test]

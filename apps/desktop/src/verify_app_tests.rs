@@ -107,6 +107,7 @@ fn run_scenario(
     cx: &TestAppContext,
 ) -> Result<Vec<Failure>, gpui_verify::app::HookError> {
     gpui_verify::semantic::run_scenario::<KitlingVerify>(scenario, pristine, cx)
+        .map(|outcome| outcome.failures)
 }
 
 struct Bench {
@@ -154,78 +155,72 @@ fn route_scenarios(route: ScenarioRoute) -> Vec<Scenario> {
     scenarios
 }
 
-fn route_scenarios_meet_their_expectations(route: ScenarioRoute, cx: &TestAppContext) {
+/// Every `of`th scenario of `route` from the `part`th meets its expectations and ends on a frame
+/// whose headings outline the page: exactly one level 1 heading (the route's title, visible or
+/// not), and no skipped level below it.
+fn route_scenarios_meet_their_expectations(
+    route: ScenarioRoute,
+    part: usize,
+    of: usize,
+    cx: &TestAppContext,
+) {
     let bench = bench(cx);
     let scenarios = route_scenarios(route);
+    assert!(
+        part < scenarios.len(),
+        "{route:?} has no scenario for part {part}"
+    );
 
+    let mut failed = 0;
     let mut report = Vec::new();
-    for scenario in &scenarios {
-        match run_scenario(scenario, &bench.pristine, cx) {
-            Ok(failures) if failures.is_empty() => {}
-            Ok(failures) => {
-                report.push(format!("{} (light, regular):", scenario.id));
-                report.extend(failures.iter().map(|failure| {
-                    format!("  {}\n    actual: {}", failure.expectation, failure.actual)
-                }));
+    for scenario in scenarios.iter().skip(part).step_by(of) {
+        let result =
+            gpui_verify::semantic::run_scenario::<KitlingVerify>(scenario, &bench.pristine, cx);
+        let failures = match result {
+            Ok(outcome) => {
+                let mut failures = outcome.failures;
+                failures.extend(gpui_verify::outline::outline_failures(&outcome.headings));
+                failures
             }
-            Err(error) => report.push(format!("{}: could not run: {error}", scenario.id)),
+            Err(error) => {
+                failed += 1;
+                report.push(format!("{}: could not run: {error}", scenario.id));
+                continue;
+            }
+        };
+        if !failures.is_empty() {
+            failed += 1;
+            report.push(format!("{} (light, regular):", scenario.id));
+            report.extend(failures.iter().map(|failure| {
+                format!("  {}\n    actual: {}", failure.expectation, failure.actual)
+            }));
         }
     }
     assert!(
         report.is_empty(),
-        "{} of {} scenarios failed:\n{}",
-        report.iter().filter(|line| !line.starts_with(' ')).count(),
-        scenarios.len(),
+        "{failed} scenarios failed:\n{}",
         report.join("\n")
     );
 }
 
-/// Each scenario of `route` ends on a frame whose headings outline the page: exactly one level 1
-/// heading (the route's title, visible or not), and no skipped level below it.
-fn route_headings_outline_the_page(route: ScenarioRoute, cx: &TestAppContext) {
-    let bench = bench(cx);
-    let mut report = Vec::new();
-    let scenarios = route_scenarios(route);
-    for scenario in &scenarios {
-        match gpui_verify::semantic::scenario_outline::<KitlingVerify>(
-            scenario,
-            &bench.pristine,
-            cx,
-        ) {
-            Ok(headings) => {
-                let failures = gpui_verify::outline::outline_failures(&headings);
-                if !failures.is_empty() {
-                    report.push(format!("{} (light, regular):", scenario.id));
-                    report.extend(failures.iter().map(|failure| {
-                        format!("  {}\n    actual: {}", failure.expectation, failure.actual)
-                    }));
-                }
-            }
-            Err(error) => report.push(format!("{}: could not run: {error}", scenario.id)),
-        }
-    }
-    assert!(
-        report.is_empty(),
-        "{} of {} scenarios break the heading outline:\n{}",
-        report.iter().filter(|line| !line.starts_with(' ')).count(),
-        scenarios.len(),
-        report.join("\n")
-    );
-}
-
+/// The tests of each route's scenarios, in as many parts as it lists, so a route with many does
+/// not hold up the rest of the suite.
 macro_rules! route_scenario_tests {
-    (without scenarios: $($bare:ident)|*; $($name:ident, $outline:ident: $route:ident;)*) => {
-        $(
+    (without scenarios: $($bare:ident)|*; $($route:ident in $of:tt: $($name:ident = $part:literal),+;)*) => {
+        $($(
             #[gpui::test]
             fn $name(cx: &TestAppContext) {
-                route_scenarios_meet_their_expectations(ScenarioRoute::$route, cx);
+                route_scenarios_meet_their_expectations(ScenarioRoute::$route, $part, $of, cx);
             }
+        )+)*
 
-            #[gpui::test]
-            fn $outline(cx: &TestAppContext) {
-                route_headings_outline_the_page(ScenarioRoute::$route, cx);
-            }
-        )*
+        #[test]
+        fn every_part_of_a_route_has_a_test() {
+            $(
+                let parts: &[usize] = &[$($part),+];
+                assert!(parts.iter().copied().eq(0..$of), "{}", stringify!($route));
+            )*
+        }
 
         #[test]
         fn every_route_has_a_scenario_test() {
@@ -243,14 +238,25 @@ macro_rules! route_scenario_tests {
 
 route_scenario_tests! {
     without scenarios: ;
-    resources_scenarios_meet_their_expectations, resources_headings_outline_the_page: Resources;
-    prompts_scenarios_meet_their_expectations, prompts_headings_outline_the_page: Prompts;
-    contexts_scenarios_meet_their_expectations, contexts_headings_outline_the_page: Contexts;
-    discover_scenarios_meet_their_expectations, discover_headings_outline_the_page: Discover;
-    usage_scenarios_meet_their_expectations, usage_headings_outline_the_page: Usage;
-    evals_scenarios_meet_their_expectations, evals_headings_outline_the_page: Evals;
-    settings_scenarios_meet_their_expectations, settings_headings_outline_the_page: Settings;
-    setup_scenarios_meet_their_expectations, setup_headings_outline_the_page: Setup;
+    Resources in 6:
+        resources_scenarios_0 = 0,
+        resources_scenarios_1 = 1,
+        resources_scenarios_2 = 2,
+        resources_scenarios_3 = 3,
+        resources_scenarios_4 = 4,
+        resources_scenarios_5 = 5;
+    Prompts in 1: prompts_scenarios = 0;
+    Contexts in 1: contexts_scenarios = 0;
+    Discover in 1: discover_scenarios = 0;
+    Usage in 1: usage_scenarios = 0;
+    Evals in 2:
+        evals_scenarios_0 = 0,
+        evals_scenarios_1 = 1;
+    Settings in 3:
+        settings_scenarios_0 = 0,
+        settings_scenarios_1 = 1,
+        settings_scenarios_2 = 2;
+    Setup in 1: setup_scenarios = 0;
 }
 
 #[test]

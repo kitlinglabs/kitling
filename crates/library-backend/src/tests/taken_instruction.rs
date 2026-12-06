@@ -330,8 +330,7 @@ fn replace_refuses_an_unreadable_file_without_overwriting() -> Result<(), Box<dy
 }
 
 #[test]
-fn replace_after_backup_is_race_and_crash_safe() -> Result<(), Box<dyn Error>> {
-    // Race: file changes after backup is saved, before Install runs.
+fn a_file_changed_after_its_backup_is_never_replaced() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(false)?;
     let claude_md = taken.claude_md();
     let newer = "# Edited mid-replace\n";
@@ -353,8 +352,12 @@ fn replace_after_backup_is_race_and_crash_safe() -> Result<(), Box<dyn Error>> {
         newer,
         "unsaved bytes are never overwritten"
     );
+    Ok(())
+}
 
-    // Crash: backup commits, Install is interrupted before writing; retry succeeds with 1 saved copy.
+#[test]
+fn a_replace_interrupted_after_its_backup_retries_with_one_saved_copy() -> Result<(), Box<dyn Error>>
+{
     let taken = taken_fixture(false)?;
     let head_before = LibraryStore::open(taken.library.path())?
         .resource_head(&taken.conventions.id)?

@@ -18,16 +18,6 @@ use domain::three_way::{FileAspect, FileDecision};
 use domain::upstream::{CommitId, SourceUrl, UpstreamPin, UpstreamSourceKind};
 
 const SOURCE: &str = "source-1";
-const PHASES: [Checkpoint; 7] = [
-    Checkpoint::Preparing,
-    Checkpoint::Staged,
-    Checkpoint::CapsulesSwapped,
-    Checkpoint::BackedUp,
-    Checkpoint::BundleSwapped,
-    Checkpoint::RevisionsPinned,
-    Checkpoint::AuthorityCommitted,
-];
-
 pub(super) fn file(path: &str, content: &str, executable: bool) -> AdoptedResourceFile {
     AdoptedResourceFile {
         relative_path: path.into(),
@@ -111,169 +101,202 @@ fn capsule_dirs(root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> 
     Ok(names)
 }
 
-#[test]
-fn an_install_interrupted_at_each_checkpoint_recovers_to_all_or_nothing()
--> Result<(), Box<dyn std::error::Error>> {
-    for phase in PHASES {
-        let root = tempdir()?;
-        // A first Resource so the Library exists before the install.
-        author(&["resource-0", "tx-0"])
-            .create_resource(root.path(), skill_input("Own", "# Own\n"))?;
-        let input = install_input(vec![
-            file(
-                "SKILL.md",
-                "---\nname: release-notes\n---\n# Notes\n",
-                false,
-            ),
-            file("scripts/run.sh", "#!/bin/sh\n", true),
-        ])?;
-        CRASH_AFTER.with(|crash| crash.set(Some(phase)));
-        let crashed = author(&["resource-1", "tx-1"]).install_from_upstream(root.path(), input);
-        CRASH_AFTER.with(|crash| crash.set(None));
-        assert!(
-            matches!(&crashed, Err(error) if is_simulated_crash(error)),
-            "{phase:?}: {crashed:?}"
-        );
-        assert!(root.path().join(JOURNAL_FILE).exists(), "{phase:?}");
+fn check_an_install_interrupted_after(phase: Checkpoint) -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    // A first Resource so the Library exists before the install.
+    author(&["resource-0", "tx-0"]).create_resource(root.path(), skill_input("Own", "# Own\n"))?;
+    let input = install_input(vec![
+        file(
+            "SKILL.md",
+            "---\nname: release-notes\n---\n# Notes\n",
+            false,
+        ),
+        file("scripts/run.sh", "#!/bin/sh\n", true),
+    ])?;
+    CRASH_AFTER.with(|crash| crash.set(Some(phase)));
+    let crashed = author(&["resource-1", "tx-1"]).install_from_upstream(root.path(), input);
+    CRASH_AFTER.with(|crash| crash.set(None));
+    assert!(
+        matches!(&crashed, Err(error) if is_simulated_crash(error)),
+        "{phase:?}: {crashed:?}"
+    );
+    assert!(root.path().join(JOURNAL_FILE).exists(), "{phase:?}");
 
-        recover_authoring(root.path())?;
-        assert!(!root.path().join(JOURNAL_FILE).exists(), "{phase:?}");
-        let snapshot = load_authority_snapshot(root.path())?;
-        let committed = phase == Checkpoint::AuthorityCommitted;
-        assert_eq!(
+    recover_authoring(root.path())?;
+    assert!(!root.path().join(JOURNAL_FILE).exists(), "{phase:?}");
+    let snapshot = load_authority_snapshot(root.path())?;
+    let committed = phase == Checkpoint::AuthorityCommitted;
+    assert_eq!(
+        snapshot
+            .resources
+            .iter()
+            .any(|resource| resource.id == "resource-1"),
+        committed,
+        "{phase:?}"
+    );
+    assert_eq!(
+        source_count(root.path())?,
+        i64::from(committed),
+        "{phase:?}"
+    );
+    assert_eq!(
+        root.path()
+            .join(RESOURCES_DIR)
+            .join("resource-1")
+            .join(CANONICAL_DIR)
+            .exists(),
+        committed,
+        "{phase:?}"
+    );
+    if committed {
+        let baseline = load_upstream_baseline(
+            root.path(),
+            SOURCE,
+            "resource-1",
             snapshot
                 .resources
                 .iter()
-                .any(|resource| resource.id == "resource-1"),
-            committed,
-            "{phase:?}"
+                .find(|resource| resource.id == "resource-1")
+                .map(|resource| resource.bundle_digest.as_str())
+                .ok_or("installed")?,
+        )?;
+        assert!(
+            baseline.iter().any(|file| file.executable),
+            "modes are kept"
         );
-        assert_eq!(
-            source_count(root.path())?,
-            i64::from(committed),
-            "{phase:?}"
-        );
-        assert_eq!(
-            root.path()
-                .join(RESOURCES_DIR)
-                .join("resource-1")
-                .join(CANONICAL_DIR)
-                .exists(),
-            committed,
-            "{phase:?}"
-        );
-        if committed {
-            let baseline = load_upstream_baseline(
-                root.path(),
-                SOURCE,
-                "resource-1",
-                snapshot
-                    .resources
-                    .iter()
-                    .find(|resource| resource.id == "resource-1")
-                    .map(|resource| resource.bundle_digest.as_str())
-                    .ok_or("installed")?,
-            )?;
-            assert!(
-                baseline.iter().any(|file| file.executable),
-                "modes are kept"
-            );
-        } else {
-            assert!(capsule_dirs(root.path())?.is_empty(), "{phase:?}");
-        }
+    } else {
+        assert!(capsule_dirs(root.path())?.is_empty(), "{phase:?}");
     }
     Ok(())
 }
 
 /// A resolve interrupted at each checkpoint recovers to the old bytes, baseline, and pin, or to
 /// the new ones; never a mix.
-#[test]
-fn a_resolve_interrupted_at_each_checkpoint_recovers_to_all_or_nothing()
--> Result<(), Box<dyn std::error::Error>> {
-    for phase in PHASES {
-        let root = tempdir()?;
-        let old = vec![file("SKILL.md", "---\nname: notes\n---\n# Old\n", false)];
-        let input = install_input(old)?;
-        let old_pin = input.pin.clone();
-        author(&["resource-1", "tx-1"]).install_from_upstream(root.path(), input)?;
-        let installed = load_authority_snapshot(root.path())?.resources[0].clone();
-        let head = LibraryStore::open(root.path())?
-            .resource_head(&ResourceId::try_new("resource-1")?)?
-            .ok_or("head")?;
-        let new = vec![file("SKILL.md", "---\nname: notes\n---\n# New\n", false)];
-        let new_digest = BundleDigest::of_manifest(&manifest(&new)?);
-        let resolve = UpstreamResolveInput {
-            source_id: UpstreamSourceId::try_new(SOURCE)?,
-            base_pin: old_pin.clone(),
-            pin: pin('b', &new_digest)?,
-            members: vec![UpstreamResolveMember {
-                resource_id: ResourceId::try_new("resource-1")?,
-                precondition: Precondition::HeadAndBundle {
-                    head: head.revision_id,
-                    bundle_digest: BundleDigest::try_new(installed.bundle_digest.clone())?,
-                },
-                decisions: vec![FileDecision {
-                    relative_path: "SKILL.md".into(),
-                    aspect: FileAspect::Content,
-                    choice: FileChoice::Observed,
-                }],
-                incoming: new,
-                allowed: Vec::new(),
-                declined: Vec::new(),
+fn check_a_resolve_interrupted_after(phase: Checkpoint) -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let old = vec![file("SKILL.md", "---\nname: notes\n---\n# Old\n", false)];
+    let input = install_input(old)?;
+    let old_pin = input.pin.clone();
+    author(&["resource-1", "tx-1"]).install_from_upstream(root.path(), input)?;
+    let installed = load_authority_snapshot(root.path())?.resources[0].clone();
+    let head = LibraryStore::open(root.path())?
+        .resource_head(&ResourceId::try_new("resource-1")?)?
+        .ok_or("head")?;
+    let new = vec![file("SKILL.md", "---\nname: notes\n---\n# New\n", false)];
+    let new_digest = BundleDigest::of_manifest(&manifest(&new)?);
+    let resolve = UpstreamResolveInput {
+        source_id: UpstreamSourceId::try_new(SOURCE)?,
+        base_pin: old_pin.clone(),
+        pin: pin('b', &new_digest)?,
+        members: vec![UpstreamResolveMember {
+            resource_id: ResourceId::try_new("resource-1")?,
+            precondition: Precondition::HeadAndBundle {
+                head: head.revision_id,
+                bundle_digest: BundleDigest::try_new(installed.bundle_digest.clone())?,
+            },
+            decisions: vec![FileDecision {
+                relative_path: "SKILL.md".into(),
+                aspect: FileAspect::Content,
+                choice: FileChoice::Observed,
             }],
-            approved_at_ms: 0,
-            repoint: None,
-        };
-        CRASH_AFTER.with(|crash| crash.set(Some(phase)));
-        let crashed = author(&["tx-2"]).resolve_upstream(root.path(), resolve);
-        CRASH_AFTER.with(|crash| crash.set(None));
-        assert!(
-            matches!(&crashed, Err(error) if is_simulated_crash(error)),
-            "{phase:?}: {crashed:?}"
-        );
-        recover_authoring(root.path())?;
+            incoming: new,
+            allowed: Vec::new(),
+            declined: Vec::new(),
+        }],
+        approved_at_ms: 0,
+        repoint: None,
+    };
+    CRASH_AFTER.with(|crash| crash.set(Some(phase)));
+    let crashed = author(&["tx-2"]).resolve_upstream(root.path(), resolve);
+    CRASH_AFTER.with(|crash| crash.set(None));
+    assert!(
+        matches!(&crashed, Err(error) if is_simulated_crash(error)),
+        "{phase:?}: {crashed:?}"
+    );
+    recover_authoring(root.path())?;
 
-        let committed = phase == Checkpoint::AuthorityCommitted;
-        let resource = load_authority_snapshot(root.path())?.resources[0].clone();
-        let stored = LibraryStore::open(root.path())?
-            .upstream_source(SOURCE)?
-            .ok_or("source")?;
-        let (content, pin, baseline) = if committed {
-            (
-                "---\nname: notes\n---\n# New\n",
-                pin('b', &new_digest)?,
-                new_digest.clone(),
-            )
-        } else {
-            (
-                "---\nname: notes\n---\n# Old\n",
-                old_pin,
-                BundleDigest::try_new(installed.bundle_digest.clone())?,
-            )
-        };
-        assert_eq!(resource.entrypoint_content, content, "{phase:?}");
-        assert_eq!(stored.pin, pin, "{phase:?}");
-        assert_eq!(stored.members[0].baseline_digest, baseline, "{phase:?}");
-        load_upstream_baseline(root.path(), SOURCE, "resource-1", baseline.as_str())?;
-        let expected_capsules = if committed {
-            // The resolve adds the new baseline; pruning the old one runs after the commit, which
-            // the crash cut off, so the next write prunes it.
-            vec![
-                upstream_baseline_capsule_id(SOURCE, "resource-1", baseline.as_str()),
-                upstream_baseline_capsule_id(SOURCE, "resource-1", &installed.bundle_digest),
-            ]
-        } else {
-            vec![upstream_baseline_capsule_id(
-                SOURCE,
-                "resource-1",
-                &installed.bundle_digest,
-            )]
-        };
-        let mut expected_capsules = expected_capsules;
-        expected_capsules.sort();
-        assert_eq!(capsule_dirs(root.path())?, expected_capsules, "{phase:?}");
-    }
+    let committed = phase == Checkpoint::AuthorityCommitted;
+    let resource = load_authority_snapshot(root.path())?.resources[0].clone();
+    let stored = LibraryStore::open(root.path())?
+        .upstream_source(SOURCE)?
+        .ok_or("source")?;
+    let (content, pin, baseline) = if committed {
+        (
+            "---\nname: notes\n---\n# New\n",
+            pin('b', &new_digest)?,
+            new_digest.clone(),
+        )
+    } else {
+        (
+            "---\nname: notes\n---\n# Old\n",
+            old_pin,
+            BundleDigest::try_new(installed.bundle_digest.clone())?,
+        )
+    };
+    assert_eq!(resource.entrypoint_content, content, "{phase:?}");
+    assert_eq!(stored.pin, pin, "{phase:?}");
+    assert_eq!(stored.members[0].baseline_digest, baseline, "{phase:?}");
+    load_upstream_baseline(root.path(), SOURCE, "resource-1", baseline.as_str())?;
+    let expected_capsules = if committed {
+        // The resolve adds the new baseline; pruning the old one runs after the commit, which
+        // the crash cut off, so the next write prunes it.
+        vec![
+            upstream_baseline_capsule_id(SOURCE, "resource-1", baseline.as_str()),
+            upstream_baseline_capsule_id(SOURCE, "resource-1", &installed.bundle_digest),
+        ]
+    } else {
+        vec![upstream_baseline_capsule_id(
+            SOURCE,
+            "resource-1",
+            &installed.bundle_digest,
+        )]
+    };
+    let mut expected_capsules = expected_capsules;
+    expected_capsules.sort();
+    assert_eq!(capsule_dirs(root.path())?, expected_capsules, "{phase:?}");
     Ok(())
+}
+
+/// Interrupts an install and a resolve after each checkpoint their transaction passes before its
+/// files are finalized, one test each.
+macro_rules! interrupted_after {
+    ($($name:ident: $phase:ident,)+; not interrupted: $($rest:ident)|+) => {
+        mod an_interrupted_install_recovers_to_all_or_nothing_after {
+            use super::Checkpoint;
+            $(
+                #[test]
+                fn $name() -> Result<(), Box<dyn std::error::Error>> {
+                    super::check_an_install_interrupted_after(Checkpoint::$phase)
+                }
+            )+
+        }
+
+        mod an_interrupted_resolve_recovers_to_all_or_nothing_after {
+            use super::Checkpoint;
+            $(
+                #[test]
+                fn $name() -> Result<(), Box<dyn std::error::Error>> {
+                    super::check_a_resolve_interrupted_after(Checkpoint::$phase)
+                }
+            )+
+        }
+
+        /// A new checkpoint does not compile until it is listed.
+        const _: fn(Checkpoint) = |phase| match phase {
+            $(Checkpoint::$phase)|+ | $(Checkpoint::$rest)|+ => {}
+        };
+    };
+}
+
+interrupted_after! {
+    preparing: Preparing,
+    staged: Staged,
+    capsules_swapped: CapsulesSwapped,
+    backed_up: BackedUp,
+    bundle_swapped: BundleSwapped,
+    revisions_pinned: RevisionsPinned,
+    authority_committed: AuthorityCommitted,
+    ; not interrupted: FinalizingCommitted
 }
 
 /// A Resource with a native source cannot join an upstream source (detach first), and an

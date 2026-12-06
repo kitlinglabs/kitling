@@ -12,7 +12,16 @@ use crate::report::Failure;
 use crate::scenario::{Appearance, Scenario, WidthClass};
 use gpui::{Bounds, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px};
 
-/// Mounts `scenario`, runs its acts, and returns every failure, as the runner reports them.
+/// What one scenario came to.
+pub struct Outcome {
+    /// Every failure, as the runner reports them.
+    pub failures: Vec<Failure>,
+    /// The headings of its last frame in reading order ([`outline::headings`]), with
+    /// accessibility on as a screen reader turns it on, whether or not an expectation failed.
+    pub headings: Vec<Heading>,
+}
+
+/// Mounts `scenario`, runs its acts, and returns what it came to.
 ///
 /// As under the runner, the frame starts from `pristine`: `HOME` (the home given to
 /// [`VerifyApp::prepare`]) as it was when `pristine` was captured, and the frame's own copy of
@@ -23,7 +32,7 @@ pub fn run_scenario<A: VerifyApp>(
     scenario: &Scenario<A::Route, A::Seed, A::Fault>,
     pristine: &Pristine,
     cx: &TestAppContext,
-) -> Result<Vec<Failure>, HookError> {
+) -> Result<Outcome, HookError> {
     let appearance = Appearance::Light;
     let width = WidthClass::Regular;
     let name = scenario.id.frame_name(appearance, width);
@@ -34,53 +43,27 @@ pub fn run_scenario<A: VerifyApp>(
         width,
         data_dir: &data_dir,
     };
-    let checked = check::<A, _>(&spec, cx, |_| ());
+    let checked = check::<A>(&spec, cx);
     let finished = pristine.finish(&name);
-    let (failures, ()) = checked?;
+    let outcome = checked?;
     finished?;
-    Ok(failures)
+    Ok(outcome)
 }
 
-/// Mounts `scenario`, runs its acts, and returns the headings of its last frame in reading
-/// order ([`outline::headings`]), with accessibility on as a screen reader turns it on.
-///
-/// Acts and expectations that fail are [`run_scenario`]'s to report; the outline is of
-/// whatever frame the scenario ends on.
-pub fn scenario_outline<A: VerifyApp>(
-    scenario: &Scenario<A::Route, A::Seed, A::Fault>,
-    pristine: &Pristine,
-    cx: &TestAppContext,
-) -> Result<Vec<Heading>, HookError> {
-    let appearance = Appearance::Light;
-    let width = WidthClass::Regular;
-    let name = scenario.id.frame_name(appearance, width);
-    let data_dir = pristine.begin(&name)?;
-    let spec = FrameSpec {
-        scenario,
-        appearance,
-        width,
-        data_dir: &data_dir,
-    };
-    let checked = check::<A, _>(&spec, cx, |window| {
-        window.update(|window, _| window.force_a11y_active_for_tests(true));
-        window.run_until_parked();
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.last_a11y_tree().map(outline::headings)
-        })
-    });
-    let finished = pristine.finish(&name);
-    let (_, headings) = checked?;
-    finished?;
-    Ok(headings.ok_or("no accessibility tree was built")?)
+/// The headings of the window's frame, drawn again with accessibility on.
+fn headings(window: &mut VisualTestContext) -> Option<Vec<Heading>> {
+    window.update(|window, _| window.force_a11y_active_for_tests(true));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.last_a11y_tree().map(outline::headings)
+    })
 }
 
-/// Runs the frame, then `after` on its window before the window closes.
-fn check<A: VerifyApp, T>(
+fn check<A: VerifyApp>(
     spec: &FrameSpec<'_, A::Route, A::Seed, A::Fault>,
     cx: &TestAppContext,
-    after: impl FnOnce(&mut VisualTestContext) -> T,
-) -> Result<(Vec<Failure>, T), HookError> {
+) -> Result<Outcome, HookError> {
     cx.update(|cx| A::before_window(spec, cx))?;
     let mut mounted = None;
     let handle = cx.update(|cx| {
@@ -112,7 +95,11 @@ fn check<A: VerifyApp, T>(
             &spec.scenario.expect,
             A::is_empty_state,
         )?;
-        Ok((checked.failures, after(&mut window)))
+        // Read last: turning accessibility on must not change what the expectations saw.
+        Ok(Outcome {
+            failures: checked.failures,
+            headings: headings(&mut window).ok_or("no accessibility tree was built")?,
+        })
     });
     // The next scenario opens another copy of the same data: this one must let it go.
     window.update(|window, cx| {

@@ -669,19 +669,23 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
     Ok(())
 }
 
-#[test]
-fn removal_recovery_distinguishes_checkpoints_and_rejects_unproven_completion()
--> Result<(), Box<dyn Error>> {
-    for availability in [false, true] {
-        for point in [
-            FailurePoint::TargetWritten,
-            FailurePoint::NativeArtifactRemoved,
-            FailurePoint::ReceiptRecorded,
-        ] {
-            check_removal_recovery(availability, point)?;
+/// Recovery tells each checkpoint of a removal apart and never takes one for complete unproven.
+macro_rules! removal_recoveries {
+    ($($name:ident: $availability:literal, $point:ident;)+) => {$(
+        #[test]
+        fn $name() -> Result<(), Box<dyn Error>> {
+            check_removal_recovery($availability, FailurePoint::$point)
         }
-    }
-    Ok(())
+    )+};
+}
+
+removal_recoveries! {
+    a_deletion_recovers_after_its_target_is_written: false, TargetWritten;
+    a_deletion_recovers_after_its_artifact_is_removed: false, NativeArtifactRemoved;
+    a_deletion_recovers_after_its_receipt_is_recorded: false, ReceiptRecorded;
+    an_availability_removal_recovers_after_its_target_is_written: true, TargetWritten;
+    an_availability_removal_recovers_after_its_artifact_is_removed: true, NativeArtifactRemoved;
+    an_availability_removal_recovers_after_its_receipt_is_recorded: true, ReceiptRecorded;
 }
 
 #[allow(clippy::too_many_lines)]

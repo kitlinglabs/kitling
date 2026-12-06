@@ -377,9 +377,11 @@ Warnings and errors logged while a scenario runs are reported in `logs`.
 
 - `cargo test -p kitling`: `apps/desktop/src/verify_app_tests.rs` runs every registered
   scenario through `gpui_verify::semantic::run_scenario` under `TestAppContext` (light theme,
-  regular width, no Metal), one test per route so they run in parallel, and fails listing each
-  scenario's failures; `every_route_has_a_scenario_test` fails when a route with scenarios has
-  no test. Each route test authors the fixture Library into a temporary folder beside the home
+  regular width, no Metal), one test per route (a route with many scenarios has several, each
+  running a share) so they run in parallel, and fails listing each scenario's failures, among
+  them a last frame whose headings do not outline the page. `every_route_has_a_scenario_test`
+  fails when a route with scenarios has no test, and `every_part_of_a_route_has_a_test` when a
+  share of one has none. Each test authors the fixture Library into a temporary folder beside the home
   it prepares the app with, and every scenario starts pristine there as under the runner
   (`gpui_verify::pristine`: that home put back as before the first scenario, and its own copy
   of the Library), so a seed written into the home never reaches the next scenario. It also checks the

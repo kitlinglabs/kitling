@@ -118,7 +118,7 @@ from the diff, visual baselines, a report, and a Stop-hook gate for coding agent
        let pristine = gpui_verify::pristine::Pristine::capture(root, home, data).unwrap();
        cx.update(|cx| MyApp::prepare(home, cx)).unwrap();
        for scenario in &scenarios {
-           let failures = gpui_verify::semantic::run_scenario::<MyApp>(scenario, &pristine, cx);
+           let outcome = gpui_verify::semantic::run_scenario::<MyApp>(scenario, &pristine, cx);
            …
        }
    }
