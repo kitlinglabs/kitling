@@ -924,17 +924,51 @@ fn heading_element(title: &'static str, cx: &App) -> impl IntoElement {
 }
 
 fn mark_tile(mark: AnyElement, cx: &App) -> impl IntoElement {
+    mark_tile_with_bg(mark, cx.theme().background, cx)
+}
+
+fn mark_tile_with_bg(mark: AnyElement, bg: gpui::Hsla, cx: &App) -> impl IntoElement {
     div()
         .size(px(36.))
         .flex_none()
         .rounded_lg()
         .border_1()
         .border_color(cx.theme().border)
-        .bg(cx.theme().background)
+        .bg(bg)
         .flex()
         .items_center()
         .justify_center()
         .child(mark)
+}
+
+/// One mark-tile row shared across Setup's Sources, Agents, and Ready cards: a 36 px framed mark,
+/// a title over a detail line, and an optional trailing control.
+pub(super) fn setup_item_row(
+    id: impl Into<gpui::ElementId>,
+    mark: AnyElement,
+    tile_bg: gpui::Hsla,
+    title: impl IntoElement,
+    detail: impl IntoElement,
+    action: Option<AnyElement>,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    h_flex()
+        .id(id)
+        .w_full()
+        .gap_3()
+        .px_4()
+        .py_3()
+        .items_center()
+        .child(mark_tile_with_bg(mark, tile_bg, cx))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(title)
+                .child(detail),
+        )
+        .children(action)
 }
 
 /// Under the name of a harness that gets only Skills, as Settings › Harnesses says it.
@@ -1064,50 +1098,35 @@ fn try_it_card(harness: HarnessId, step: &TryIt, is_dark: bool, cx: &App) -> Any
         TryIt::Type(command) => ("Type", command),
         TryIt::Ask(skill) => ("Ask it to use", skill),
     };
-    ready_card("setup-try-it", Some(harness_icon(harness, is_dark)), cx)
-        .test_support()
-        .role(Role::Group)
-        .aria_label(SharedString::from(step.label(harness)))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(format!("Try it in {name}")),
-                )
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(verb)
-                        .child(
-                            div()
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .text_color(cx.theme().primary)
-                                .child(words.clone()),
-                        ),
-                ),
-        )
-        .into_any_element()
-}
-
-fn ready_card(id: &'static str, mark: Option<AnyElement>, cx: &App) -> gpui::Stateful<gpui::Div> {
-    h_flex()
-        .id(id)
-        .w_full()
-        .gap_3()
-        .px_4()
-        .py_3()
-        .items_center()
-        .rounded(cx.theme().radius_lg)
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().secondary)
-        .children(mark.map(|mark| mark_tile(mark, cx)))
+    setup_item_row(
+        "setup-try-it",
+        harness_icon(harness, is_dark),
+        cx.theme().background,
+        div()
+            .font_weight(FontWeight::MEDIUM)
+            .child(format!("Try it in {name}")),
+        h_flex()
+            .gap_1p5()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(verb)
+            .child(
+                div()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(cx.theme().primary)
+                    .child(words.clone()),
+            ),
+        None,
+        cx,
+    )
+    .rounded(cx.theme().radius_lg)
+    .border_1()
+    .border_color(cx.theme().border)
+    .bg(cx.theme().secondary)
+    .test_support()
+    .role(Role::Group)
+    .aria_label(SharedString::from(step.label(harness)))
+    .into_any_element()
 }
 
 fn progress_bar(

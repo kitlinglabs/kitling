@@ -7,7 +7,9 @@
 //! ran the command in Terminal), after an install, and on "Check again". A window that became
 //! active while another page showed is checked when General shows next.
 
-use crate::features::agent_facts::{self, AgentFacts};
+use crate::features::agent_facts::{
+    self, AgentActions, cli_install_button, cli_status_line, connect_client_button, mcp_snippet_box,
+};
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::settings_layout::settings_panel;
 use crate::routes::settings::agents_settings;
@@ -22,31 +24,21 @@ use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::{Tone, status_line};
 use gpui::{
-    Axis, ClickEvent, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    Axis, ClickEvent, Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*,
+    px,
 };
 use gpui_base::RadioGroup;
-use gpui_component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, clipboard::Clipboard, h_flex,
-    v_flex,
-};
+use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 
 pub(crate) const SHOW_SETUP_COMMAND: &str = "Show setup command";
 const HIDE_SETUP_COMMAND: &str = "Hide setup command";
 
 pub(crate) struct AgentSetupView {
-    facts: Option<AgentFacts>,
+    actions: AgentActions,
     client: McpClient,
-    install_error: Option<SharedString>,
-    installing: bool,
     page: SettingsPage,
     stale: bool,
     setup_command_open: bool,
-    connecting: Option<McpClient>,
-    connect_error: Option<(McpClient, SharedString)>,
-    check_task: Option<Task<()>>,
-    install_task: Option<Task<()>>,
-    connect_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     window_activation: Option<Subscription>,
 }
@@ -65,72 +57,30 @@ impl AgentSetupView {
             }
         })];
         Self {
-            facts: None,
+            actions: AgentActions::default(),
             client: McpClient::ClaudeCode,
-            install_error: None,
-            installing: false,
             page,
             stale: true,
             setup_command_open: false,
-            connecting: None,
-            connect_error: None,
-            check_task: None,
-            connect_task: None,
-            install_task: None,
             _subscriptions: subscriptions,
             window_activation: None,
         }
     }
 
+    const fn actions(&mut self) -> &mut AgentActions {
+        &mut self.actions
+    }
+
     fn check(&mut self, cx: &Context<Self>) {
-        let read = agent_facts::read_facts(cx);
-        self.check_task = Some(cx.spawn(async move |this, cx| {
-            let facts = read.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.facts.as_ref() != Some(&facts) {
-                    this.facts = Some(facts);
-                    cx.notify();
-                }
-            });
-        }));
+        self.actions.check(Self::actions, cx);
     }
 
     fn install_cli(&mut self, cx: &mut Context<Self>) {
-        if self.installing {
-            return;
-        }
-        self.installing = true;
-        self.install_error = None;
-        cx.notify();
-        let install = agent_facts::install_cli(cx);
-        self.install_task = Some(cx.spawn(async move |this, cx| {
-            let error = install.await;
-            let _ = this.update(cx, |this, cx| {
-                this.installing = false;
-                this.install_error = error;
-                this.check(cx);
-                cx.notify();
-            });
-        }));
+        self.actions.install_cli(Self::actions, cx);
     }
 
     fn connect(&mut self, client: McpClient, cx: &mut Context<Self>) {
-        if self.connecting.is_some() {
-            return;
-        }
-        self.connecting = Some(client);
-        self.connect_error = None;
-        cx.notify();
-        let connect = agent_facts::connect_client(client, cx);
-        self.connect_task = Some(cx.spawn(async move |this, cx| {
-            let error = connect.await;
-            let _ = this.update(cx, |this, cx| {
-                this.connecting = None;
-                this.connect_error = error.map(|error| (client, error));
-                this.check(cx);
-                cx.notify();
-            });
-        }));
+        self.actions.connect(client, Self::actions, cx);
     }
 
     fn select_client(&mut self, client: McpClient, cx: &mut Context<Self>) {
@@ -141,53 +91,22 @@ impl AgentSetupView {
     }
 
     fn render_cli_settings(&self, cx: &Context<Self>) -> impl IntoElement {
-        let install = self.facts.as_ref().map(|facts| facts.cli.clone());
-        let status = install.as_ref().map_or_else(
-            || {
-                status_line(
-                    "cli-install-status",
-                    "Checking",
-                    Tone::Neutral,
-                    IconName::LoaderCircle,
-                    cx,
-                )
-                .into_any_element()
-            },
-            |install| {
-                let (label, tone) = agents_settings::cli_install_status(install);
-                let icon = match install {
-                    CliInstall::Installed(_) => IconName::CircleCheck,
-                    CliInstall::NotInstalled => IconName::Info,
-                    CliInstall::OtherCopy(_) | CliInstall::Foreign(_) | CliInstall::Unavailable => {
-                        IconName::TriangleAlert
-                    }
-                };
-                status_line("cli-install-status", label, tone, icon, cx).into_any_element()
-            },
+        let install = self.actions.cli();
+        let status = cli_status_line("cli-install-status", install, cx);
+        let install_button = cli_install_button(
+            "install-cli",
+            install,
+            self.actions.installing(),
+            cx.listener(|this, _, _, cx| this.install_cli(cx)),
         );
-        let action = install
-            .as_ref()
-            .and_then(agents_settings::cli_install_action);
         settings_panel("Command-line tool")
             .description("Agents and scripts reach your Library with the kitling command.")
             .child(
                 SettingRow::new("cli-install-row", agent_setup::CLI_NAME)
                     .description(status)
-                    .field(h_flex().when(action.is_some() || self.installing, |this| {
-                        this.child(
-                            app_button("install-cli", ButtonRole::Neutral)
-                                .label(action.unwrap_or("Install"))
-                                .loading(self.installing)
-                                .disabled(self.installing)
-                                .tooltip(format!(
-                                    "Link the kitling command at {}",
-                                    agent_setup::CLI_LINK_PATH
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| this.install_cli(cx))),
-                        )
-                    })),
+                    .field(h_flex().children(install_button)),
             )
-            .when_some(self.install_error.clone(), |this, error| {
+            .when_some(self.actions.install_error().cloned(), |this, error| {
                 this.child(settings_error("cli-install-error", error))
             })
     }
@@ -228,41 +147,6 @@ impl AgentSetupView {
                         .child(client.label()),
                 )
             }))
-    }
-
-    fn render_snippet(client: McpClient, cx: &Context<Self>) -> impl IntoElement {
-        let snippet = agents_settings::mcp_snippet(client);
-        // A settings file's entry is pasted, not run.
-        let copy_label = if client.uses_settings_file() {
-            "Copy config"
-        } else {
-            "Copy command"
-        };
-        h_flex()
-            .id("mcp-snippet")
-            .w_full()
-            .items_start()
-            .justify_between()
-            .gap_2()
-            .p_3()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .text_xs()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .child(snippet),
-            )
-            .child(
-                Clipboard::new("mcp-snippet-copy")
-                    .value(snippet)
-                    .tooltip(copy_label)
-                    .with_size(gpui_component::Size::Small),
-            )
     }
 
     fn render_setup_command_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -312,35 +196,30 @@ impl AgentSetupView {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
         let client = self.client;
-        let cli = self.facts.as_ref().map(|facts| &facts.cli);
-        connection
-            .is_some_and(|connection| connection != McpConnection::Connected)
-            .then(|| {
-                app_button("mcp-connect", ButtonRole::Neutral)
-                    .small()
-                    .label("Connect")
-                    .accessibility_label(format!("Connect {}", client.label()))
-                    .loading(self.connecting == Some(client))
-                    .disabled(
-                        !cli.is_some_and(agents_settings::cli_runs_kitling)
-                            || self.connecting.is_some(),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.connect(client, cx)))
-            })
+        let cli_ready = self
+            .actions
+            .cli()
+            .is_some_and(agents_settings::cli_runs_kitling);
+        connect_client_button(
+            "mcp-connect",
+            client,
+            cli_ready,
+            connection,
+            self.actions.connecting(),
+            cx.listener(move |this, _, _, cx| this.connect(client, cx)),
+        )
+        .map(gpui_component::Sizable::small)
     }
 
     fn render_mcp_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let client = self.client;
-        let connection = self.facts.as_ref().map(|facts| facts.connection(client));
+        let facts = self.actions.facts();
+        let connection = facts.map(|facts| facts.connection(client));
         let status = Self::render_connection_status(client, connection, cx);
-        let cli = self.facts.as_ref().map(|facts| &facts.cli);
+        let cli = self.actions.cli();
         let cli_missing = cli.and_then(agents_settings::cli_missing_note);
         let connect = self.render_connect_button(connection, cx);
-        let connect_error = self
-            .connect_error
-            .as_ref()
-            .filter(|(failed, _)| *failed == client)
-            .map(|(_, error)| error.clone());
+        let connect_error = self.actions.connect_error(client);
         let steps = agents_settings::shows_connection_steps(cli);
         // A connected harness needs no setup: the command stays behind a closed disclosure.
         let connected = connection == Some(McpConnection::Connected);
@@ -391,12 +270,10 @@ impl AgentSetupView {
                             .text_color(cx.theme().muted_foreground)
                             .child(agents_settings::mcp_instruction(
                                 client,
-                                self.facts
-                                    .as_ref()
-                                    .and_then(|facts| facts.settings_path(client)),
+                                facts.and_then(|facts| facts.settings_path(client)),
                             )),
                     )
-                    .child(Self::render_snippet(client, cx))
+                    .child(mcp_snippet_box("mcp-snippet", "mcp-snippet-copy", client, cx))
                 })
                 .when(steps_open && client.uses_settings_file(), |this| {
                     this.child(
@@ -442,10 +319,7 @@ impl Render for AgentSetupView {
         }
         // A build without the tool says so once, under the connection steps, so its own
         // section would only repeat it.
-        let cli_included = !matches!(
-            self.facts.as_ref().map(|facts| &facts.cli),
-            Some(CliInstall::Unavailable)
-        );
+        let cli_included = !matches!(self.actions.cli(), Some(CliInstall::Unavailable));
         v_flex()
             .gap_6()
             .when(cli_included, |this| {
@@ -473,7 +347,7 @@ mod tests {
         });
         cx.run_until_parked();
         view.read_with(cx, |view, _| {
-            assert!(view.check_task.is_none());
+            assert!(!view.actions.has_check_task());
             assert!(view.stale, "the first render checks");
         });
 
@@ -482,7 +356,7 @@ mod tests {
             cx.run_until_parked();
         }
         view.read_with(cx, |view, _| {
-            assert!(view.check_task.is_none());
+            assert!(!view.actions.has_check_task());
             assert!(view.stale);
         });
     }

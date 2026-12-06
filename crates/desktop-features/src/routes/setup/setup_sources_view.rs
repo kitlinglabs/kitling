@@ -694,45 +694,23 @@ fn source_line(
     cx: &App,
 ) -> AnyElement {
     let name = name.into();
-    h_flex()
-        .id(id)
-        .test_support()
-        .role(Role::ListItem)
-        .aria_label(name.clone())
-        .w_full()
-        .gap_3()
-        .px_4()
-        .py_3()
-        .items_center()
-        .child(
-            div()
-                .size(px(36.))
-                .flex_none()
-                .rounded_lg()
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().background)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(mark),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    div()
-                        .truncate()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(name),
-                )
-                .child(status),
-        )
-        .children(action)
-        .into_any_element()
+    super::setup_view::setup_item_row(
+        id,
+        mark,
+        cx.theme().background,
+        div()
+            .truncate()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .child(name.clone()),
+        status,
+        action,
+        cx,
+    )
+    .test_support()
+    .role(Role::ListItem)
+    .aria_label(name)
+    .into_any_element()
 }
 
 fn group_heading(id: &'static str, title: &'static str, aside: AnyElement) -> AnyElement {
