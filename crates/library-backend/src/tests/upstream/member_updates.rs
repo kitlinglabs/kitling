@@ -500,6 +500,28 @@ fn taking_the_update_resumes_a_paused_skill() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn only_the_app_pauses_a_skill() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
+        let refused = fixture.coordinator.mutate_as(
+            LibraryMutation::SetUpstreamUpdates {
+                resource_id: notes.clone(),
+                updates: FollowUpdates::Paused,
+            },
+            actor,
+        );
+        assert_actor_refused(&refused, NOT_FOR_THIS_ACTOR);
+    }
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+    Ok(())
+}
+
+#[test]
 fn pausing_one_skill_survives_reopening_the_library() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
@@ -508,17 +530,6 @@ fn pausing_one_skill_survives_reopening_the_library() -> Result<(), Box<dyn Erro
         resource_id: notes.clone(),
         updates,
     };
-    for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
-        let refused = fixture
-            .coordinator
-            .mutate_as(set(FollowUpdates::Paused), actor);
-        assert_actor_refused(&refused, NOT_FOR_THIS_ACTOR);
-    }
-    assert_eq!(
-        updates_of(&fixture, &source_id, &notes)?,
-        FollowState::Following
-    );
-
     fixture.coordinator.mutate(set(FollowUpdates::Paused))?;
     let reopened = reopen(&fixture);
     assert_eq!(
