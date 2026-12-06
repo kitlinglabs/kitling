@@ -12,8 +12,16 @@ code; nothing was measured. Each step names the check that proves it.
 In progress. Its open decisions (D1–D4) were settled on 2026-12-06; see Decisions. Phases 0 and
 1 built (2026-12-06), including `proptest` with the first properties on storage timestamps
 (P0.2), the `cargo xtask refusals` gate (P0.3) and the shared test support every crate's tests
-now use (P0.1, P1.1–P1.7). Left: P7.2–P7.4, the typed requests of P6.4 (after P7.3), Phase 8 and
+now use (P0.1, P1.1–P1.7). Left: P7.3–P7.4, the typed requests of P6.4 (after P7.3), Phase 8 and
 Phase 9.
+
+P7.2 built (2026-12-06). Route states are `route_state_tests.rs`; the four JSONL transcript
+formats share `activity/format_contract_tests.rs` (OpenCode reads a database, so its tests stay
+apart); the other listed groups are tables that keep every case. Cursor's window case pins that
+its reader reports loads at the file's date even before the history start: the activity ledger
+drops those. Mutation-checked: the Cursor, Pi and transcript-file readers, `configuration.rs`,
+engine `marketplace.rs`, `errors.rs` and `project_trust.rs`, and retention. The other merges were
+checked by reading.
 
 Phase 2 built (2026-12-06). P2.1: bare refusals 343 → 0 (`KNOWN = 0`); library-backend actor
 refusals go through `assert_actor_refused`; `cargo xtask refusals` skips its own file; desktop

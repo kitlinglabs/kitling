@@ -1,3 +1,4 @@
+use super::format_contract_tests::{FormatContract, at};
 use super::test_support::{events, io, observe, temporary, write_jsonl};
 use super::*;
 use crate::error::{HarnessError, Result};
@@ -7,6 +8,23 @@ use std::path::{Path, PathBuf};
 
 const SESSION: &str = "-Users-me-project/5b19752c.jsonl";
 const FORMAT: TranscriptFormat = TranscriptFormat::ClaudeCodeProjects;
+
+pub(super) const CONTRACT: FormatContract = FormatContract {
+    format: FORMAT,
+    session: SESSION,
+    opening: || plain_user("opening", &at(0)),
+    load: |minute, skill_file| {
+        let directory = skill_file.parent().unwrap_or(skill_file);
+        skill_load(&format!("u-{minute}"), &at(minute), directory, true)
+    },
+    strays: &[
+        "-Users-me-project/5b19752c/subagents/agent-a1.meta.json",
+        "-Users-me-project/5b19752c/tool-results/output.jsonl",
+        "stray.jsonl",
+    ],
+    ignored_changes: &["-Users-me-project/5b19752c/subagents/agent-a1.meta.json"],
+    dated_by_file: false,
+};
 
 fn agent(resource_key: &str, name: &str) -> ActivityResource {
     ActivityResource {
@@ -234,147 +252,6 @@ fn infers_resources_from_exact_bash_command_paths() -> Result<()> {
             ActivityConfidence::Inferred,
             ActivityDetectionMethod::ClaudeBashInputPath
         )]
-    );
-    Ok(())
-}
-
-#[test]
-fn scans_subagent_transcripts_and_skips_other_files() -> Result<()> {
-    let temporary = temporary()?;
-    let directory = temporary.path().join("home/.claude/skills/router");
-    let load = [skill_load("u-1", "2026-09-28T10:00:00Z", &directory, true)];
-    write_jsonl(
-        temporary.path(),
-        "-Users-me-project/5b19752c/subagents/agent-a1.jsonl",
-        &load,
-    )?;
-    write_jsonl(
-        temporary.path(),
-        "-Users-me-project/5b19752c/subagents/agent-a1.meta.json",
-        &load,
-    )?;
-    write_jsonl(
-        temporary.path(),
-        "-Users-me-project/5b19752c/tool-results/output.jsonl",
-        &load,
-    )?;
-    write_jsonl(temporary.path(), "stray.jsonl", &load)?;
-    let report = observe(
-        FORMAT,
-        temporary.path(),
-        &[ActivityResource::skill_dir("router", &directory)],
-        None,
-    )?;
-    assert_eq!(report.files_scanned, 1);
-    assert_eq!(report.events.len(), 1);
-    Ok(())
-}
-
-#[test]
-fn skips_transcripts_last_modified_before_the_history_start() -> Result<()> {
-    let temporary = temporary()?;
-    let directory = temporary.path().join("home/.claude/skills/router");
-    let load = [skill_load("u-1", "2026-09-28T10:00:00Z", &directory, true)];
-    write_jsonl(temporary.path(), "-Users-me-old/old.jsonl", &load)?;
-    write_jsonl(temporary.path(), "-Users-me-new/new.jsonl", &load)?;
-    let old = temporary.path().join("-Users-me-old/old.jsonl");
-    fs::File::options()
-        .write(true)
-        .open(&old)
-        .and_then(|file| {
-            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
-        })
-        .map_err(io(&old))?;
-    let since_ms = 1_000_000 + 1;
-    let report = observe(
-        FORMAT,
-        temporary.path(),
-        &[ActivityResource::skill_dir("router", &directory)],
-        Some(since_ms),
-    )?;
-    assert_eq!(report.files_scanned, 1);
-    assert_eq!(
-        report.file_cursors[0].relative_path,
-        "-Users-me-new/new.jsonl"
-    );
-    Ok(())
-}
-
-#[test]
-fn incremental_scans_read_only_appended_records() -> Result<()> {
-    let temporary = temporary()?;
-    let directory = temporary.path().join("home/.claude/skills/router");
-    let resources = [ActivityResource::skill_dir("router", &directory)];
-    write_jsonl(
-        temporary.path(),
-        SESSION,
-        &[skill_load("u-1", "2026-09-28T10:00:00Z", &directory, true)],
-    )?;
-    let changed = [PathBuf::from(SESSION)];
-    let first = observe_activity_changes(
-        TranscriptFormat::ClaudeCodeProjects,
-        temporary.path(),
-        &resources,
-        None,
-        &changed,
-        &[],
-        ActivityLimits::default(),
-    )?;
-    assert_eq!(first.events.len(), 1);
-    let path = temporary.path().join(SESSION);
-    let length = fs::metadata(&path).map_err(io(&path))?.len();
-    assert_eq!(first.file_cursors[0].offset, length);
-
-    let appended = skill_load("u-2", "2026-09-28T10:05:00Z", &directory, true);
-    let mut content = fs::read(&path).map_err(io(&path))?;
-    content.extend(format!("{appended}\n").bytes());
-    fs::write(&path, content).map_err(io(&path))?;
-    let second = observe_activity_changes(
-        TranscriptFormat::ClaudeCodeProjects,
-        temporary.path(),
-        &resources,
-        None,
-        &changed,
-        &first.file_cursors,
-        ActivityLimits::default(),
-    )?;
-    assert_eq!(second.events.len(), 1);
-    assert_ne!(second.events[0].event_key, first.events[0].event_key);
-    assert!(second.bytes_scanned < length * 2);
-    Ok(())
-}
-
-#[test]
-fn ignores_records_before_since_and_malformed_lines() -> Result<()> {
-    let temporary = temporary()?;
-    let directory = temporary.path().join("home/.claude/skills/router");
-    let path = temporary.path().join(SESSION);
-    write_jsonl(
-        temporary.path(),
-        SESSION,
-        &[
-            skill_load("u-1", "2020-01-01T00:00:00Z", &directory, true),
-            json!({"type": "user", "isMeta": true, "message": "no uuid or timestamp"}),
-            skill_load("u-2", "2026-09-28T10:00:00Z", &directory, true),
-        ],
-    )?;
-    let mut content = b"{not json\n".to_vec();
-    content.extend(fs::read(&path).map_err(io(&path))?);
-    fs::write(&path, content).map_err(io(&path))?;
-    let since = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-        .map_err(|_| HarnessError::InvalidRoot(path.clone()))?
-        .timestamp_millis();
-    let report = observe(
-        FORMAT,
-        temporary.path(),
-        &[ActivityResource::skill_dir("router", &directory)],
-        Some(since),
-    )?;
-    assert_eq!(report.events.len(), 1);
-    assert_eq!(
-        report.events[0].observed_at_ms,
-        millis("2026-09-28T10:00:00Z")?,
-        "the load before `since` and the malformed line are skipped"
     );
     Ok(())
 }

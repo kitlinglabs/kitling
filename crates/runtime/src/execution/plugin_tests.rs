@@ -251,31 +251,27 @@ fn an_enabled_plugin_skips_the_matching_target() -> TestResult {
 }
 
 #[test]
-fn a_disabled_plugin_does_not_skip_the_target() -> TestResult {
-    let fixture = PluginFixture::new()?;
-    fixture.install_plugin(SKILL)?;
-    fixture.enable_plugin(false)?;
-    fixture.observe();
+fn a_skill_no_enabled_plugin_provides_is_delivered() -> TestResult {
+    for (case, enabled, skill) in [
+        ("the plugin is off", false, SKILL.to_owned()),
+        (
+            "the user's own release-notes is not the plugin's",
+            true,
+            SKILL.replace("# Notes", "# My notes"),
+        ),
+    ] {
+        let fixture = PluginFixture::new()?;
+        fixture.install_plugin(SKILL)?;
+        fixture.enable_plugin(enabled)?;
+        fixture.observe();
 
-    let resource_id = fixture.import(SKILL)?;
-    assert!(fixture.has_claude_copy());
-    assert!(fixture.detail(&resource_id)?.plugin_provided.is_empty());
-    Ok(())
-}
-
-#[test]
-fn a_same_name_skill_with_other_bytes_is_delivered() -> TestResult {
-    let fixture = PluginFixture::new()?;
-    fixture.install_plugin(SKILL)?;
-    fixture.enable_plugin(true)?;
-    fixture.observe();
-
-    let resource_id = fixture.import(&SKILL.replace("# Notes", "# My notes"))?;
-    assert!(
-        fixture.has_claude_copy(),
-        "the user's own release-notes is not the plugin's"
-    );
-    assert!(fixture.detail(&resource_id)?.plugin_provided.is_empty());
+        let resource_id = fixture.import(&skill)?;
+        assert!(fixture.has_claude_copy(), "{case}");
+        assert!(
+            fixture.detail(&resource_id)?.plugin_provided.is_empty(),
+            "{case}"
+        );
+    }
     Ok(())
 }
 

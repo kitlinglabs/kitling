@@ -108,6 +108,8 @@ fn upstream_canary_dropdown_menu_keyboard_contract(cx: &mut gpui::TestAppContext
         press(cx, key);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(builds.get(), index + 1);
+        let menu = cx.update(|window, _| rendered_node(window, "popup-menu"));
+        assert_eq!(menu.role(), Some(Role::Menu), "{key} opens the menu");
         cx.simulate_keystrokes("escape");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(cx.update(|window, cx| window.focused(cx)), trigger_focus);
@@ -118,23 +120,4 @@ fn upstream_canary_dropdown_menu_keyboard_contract(cx: &mut gpui::TestAppContext
     );
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(builds.get(), 3);
-}
-
-#[gpui::test]
-fn enter_on_a_dropdown_trigger_opens_its_menu(cx: &mut gpui::TestAppContext) {
-    cx.update(gpui_component::init);
-    let (_, cx) = cx.add_window_view(|_, _| MenuHarness {
-        builds: Rc::new(Cell::new(0)),
-    });
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.focus_next(cx);
-        window.draw(cx).clear(cx);
-    });
-    press(cx, "enter");
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let menu = rendered_node(window, "popup-menu");
-        assert_eq!(menu.role(), Some(Role::Menu));
-    });
 }

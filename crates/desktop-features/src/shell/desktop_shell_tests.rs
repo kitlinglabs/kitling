@@ -1497,17 +1497,6 @@ fn show_contexts_browses_without_creating_a_collection(cx: &mut gpui::TestAppCon
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Contexts);
 }
 
-#[gpui::test]
-fn primary_sidebar_opens_prompts_and_contexts(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = shell_window(cx);
-    click_rendered(&["primary-nav-prompts", "sidebar-item"], cx);
-    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Prompts);
-    click_rendered(&["primary-nav-contexts", "sidebar-item"], cx);
-    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Contexts);
-    click_rendered(&["primary-nav-resources", "sidebar-item"], cx);
-    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
-}
-
 /// An open editor session holds Library keyboard navigation, and typing into the editor does
 /// not notify the shell.
 #[gpui::test]

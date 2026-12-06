@@ -90,52 +90,39 @@ fn field<'a>(response: &'a Response, name: &str) -> Option<&'a Value> {
 
 #[test]
 fn the_policy_matrix_restricts_only_agents() -> TestResult {
-    let read = Request::Status;
-    let proposal = propose("x");
-    let write = create("x");
-    assert_eq!(Access::of(&read), Access::Read);
-    assert_eq!(
-        Access::of(&proposal),
-        Access::Write,
-        "a Resource proposal applies the change, so it is a write"
-    );
-    assert_eq!(Access::of(&write), Access::Write);
-
     let agent = Actor::agent("codex")?;
-    let expectations = [
+    for (request, access) in [
+        (Request::Status, Access::Read),
+        // A Resource proposal applies the change, so it is a write.
+        (propose("x"), Access::Write),
+        (create("x"), Access::Write),
+        (attempt("review", "etag", "x"), Access::Write),
+        (publish("review", "rev", "etag"), Access::Write),
         (
-            AgentWritePolicy::Off,
-            [
-                None,
-                Some(ErrorCode::ApprovalDenied),
-                Some(ErrorCode::ApprovalDenied),
-            ],
+            Request::ResourceDelete {
+                kind: ResourceKind::Skill,
+                selector: "x".into(),
+                if_match: "rev".into(),
+                dry_run: true,
+            },
+            Access::Read,
         ),
-        (AgentWritePolicy::On, [None, None, None]),
-    ];
-    for (policy, expected) in expectations {
-        for (request, expected) in [&read, &proposal, &write].into_iter().zip(expected) {
+    ] {
+        assert_eq!(Access::of(&request), access, "{request:?}");
+        for policy in [AgentWritePolicy::Off, AgentWritePolicy::On] {
+            let refused = access == Access::Write && policy == AgentWritePolicy::Off;
             assert_eq!(
-                authorize(request, &agent, policy)
+                authorize(&request, &agent, policy)
                     .err()
                     .map(|error| error.code),
-                expected,
+                refused.then_some(ErrorCode::ApprovalDenied),
                 "{policy:?} {request:?}"
             );
             for unrestricted in [Actor::app(), Actor::cli("terminal")?] {
-                assert!(authorize(request, &unrestricted, policy).is_ok());
+                assert!(authorize(&request, &unrestricted, policy).is_ok());
             }
         }
     }
-    assert_eq!(
-        Access::of(&Request::ResourceDelete {
-            kind: ResourceKind::Skill,
-            selector: "x".into(),
-            if_match: "rev".into(),
-            dry_run: true,
-        }),
-        Access::Read
-    );
     Ok(())
 }
 
@@ -1772,24 +1759,6 @@ fn resource_history_lists_attempts_only_when_asked() -> TestResult {
         serde_json::json!({ "kind": "tried-by-agent", "agent": "codex" })
     );
     assert_eq!(entries[1]["unpublished"], false);
-    Ok(())
-}
-
-#[test]
-fn attempts_and_publishing_follow_the_write_policy() -> TestResult {
-    let agent = Actor::agent("claude-code")?;
-    for request in [
-        attempt("review", "etag", "x"),
-        publish("review", "rev", "etag"),
-    ] {
-        assert_eq!(Access::of(&request), Access::Write);
-        assert_eq!(
-            authorize(&request, &agent, AgentWritePolicy::Off)
-                .err()
-                .map(|error| error.code),
-            Some(ErrorCode::ApprovalDenied)
-        );
-    }
     Ok(())
 }
 

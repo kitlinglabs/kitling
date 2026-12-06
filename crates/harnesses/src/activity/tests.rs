@@ -1,4 +1,5 @@
 use super::event_collector::MAX_ACTIVITY_LINE_BYTES;
+use super::format_contract_tests::{FormatContract, at};
 use super::test_support::{io, millis, observe, temporary};
 use super::*;
 use crate::error::{HarnessError, Result};
@@ -10,6 +11,33 @@ use std::path::{Path, PathBuf};
 
 const CODEX: TranscriptFormat = TranscriptFormat::CodexRollout;
 const ROLLOUT: &str = "2026/08/22/rollout.jsonl";
+
+pub(super) const CONTRACT: FormatContract = FormatContract {
+    format: CODEX,
+    session: "2026/01/20/rollout.jsonl",
+    opening: || {
+        json!({
+            "type": "session_meta",
+            "timestamp": at(0),
+            "payload": {"id": "s", "timestamp": at(0), "cwd": "/x"}
+        })
+    },
+    load: |minute, skill_file| {
+        exec_record(
+            &at(minute),
+            &format!("call-{minute}"),
+            "completed",
+            &format!("cat {}", skill_file.display()),
+        )
+    },
+    strays: &[
+        "stray.jsonl",
+        "2026/01/20/notes.txt",
+        "2026/13/20/rollout.jsonl",
+    ],
+    ignored_changes: &["2026/01/20/notes.txt"],
+    dated_by_file: false,
+};
 
 fn write_rollout(root: &Path, records: &[Value]) -> Result<()> {
     write_rollout_at(root, ROLLOUT, records)
@@ -403,7 +431,7 @@ fn path_matcher_supports_utf8_paths() {
 }
 
 #[test]
-fn streaming_parser_ignores_malformed_lines_and_accepts_timestamp_variants() -> Result<()> {
+fn integer_and_text_timestamps_are_read() -> Result<()> {
     let temporary = temporary()?;
     let skill_path = temporary.path().join("skill/SKILL.md");
     let millis = DateTime::parse_from_rfc3339("2026-08-22T01:00:00Z")
@@ -426,7 +454,7 @@ fn streaming_parser_ignores_malformed_lines_and_accepts_timestamp_variants() -> 
         "completed",
         &format!("cat {}", skill_path.to_string_lossy()),
     );
-    let content = format!("{{malformed\n{integer_record}\nnot-json\n{string_record}");
+    let content = format!("{integer_record}\n{string_record}");
     write_rollout_raw(temporary.path(), content.as_bytes())?;
 
     let report = observe(

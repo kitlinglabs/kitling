@@ -687,16 +687,6 @@ mod tests {
         footer_button("primary-nav-settings", cx)
     }
 
-    #[gpui::test]
-    fn the_footer_has_a_help_button_beside_settings(cx: &mut gpui::TestAppContext) {
-        let (_, cx) = shell_window(cx);
-        settle(cx);
-        let settings = settings_item(cx);
-        let help = footer_button("primary-nav-help", cx);
-        assert_eq!(help.label(), Some("Help"));
-        assert!(settings.bounds().right() <= help.bounds().left());
-    }
-
     #[test]
     fn the_help_icon_marks_only_an_update_that_waits_on_the_user() {
         let version = gpui_updater::Version::new(1, 2, 3);
@@ -720,30 +710,27 @@ mod tests {
 
     /// Help opens About, where the version and updates are, rather than a menu of one item.
     #[gpui::test]
-    fn the_help_button_opens_about(cx: &mut gpui::TestAppContext) {
+    fn the_footer_opens_settings_and_beside_it_help_opens_about(cx: &mut gpui::TestAppContext) {
         let (view, cx) = shell_window(cx);
         settle(cx);
+        let settings = settings_item(cx);
         let help = footer_button("primary-nav-help", cx);
-        cx.simulate_click(help.bounds().center(), gpui::Modifiers::default());
-        settle(cx);
-        view.read_with(cx, |view, cx| {
-            assert_eq!(view.route(cx), super::Route::Settings);
-            assert_eq!(view.settings_route.read(cx).page(), SettingsPage::About);
-        });
-    }
-
-    #[gpui::test]
-    fn the_footer_settings_item_opens_settings(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = shell_window(cx);
-        settle(cx);
-        let item = settings_item(cx);
-        assert_eq!(item.label(), Some("Settings"));
-        cx.simulate_click(item.bounds().center(), gpui::Modifiers::default());
-        settle(cx);
-        view.read_with(cx, |view, cx| {
-            assert_eq!(view.route(cx), super::Route::Settings);
-            assert_eq!(view.settings_route.read(cx).page(), SettingsPage::General);
-        });
+        assert!(settings.bounds().right() <= help.bounds().left());
+        for (item, label, page) in [
+            (settings, "Settings", SettingsPage::General),
+            (help, "Help", SettingsPage::About),
+        ] {
+            assert_eq!(item.label(), Some(label));
+            cx.simulate_click(item.bounds().center(), gpui::Modifiers::default());
+            settle(cx);
+            view.update_in(cx, |view, window, cx| {
+                assert_eq!(view.route(cx), super::Route::Settings, "{label}");
+                assert_eq!(view.settings_route.read(cx).page(), page, "{label}");
+                // Settings has its own sidebar: go back for the next item.
+                view.navigate_back(&crate::actions::NavigateBack, window, cx);
+            });
+            settle(cx);
+        }
     }
 
     #[gpui::test]
@@ -766,13 +753,18 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_sidebar_lists_usage_after_discover(cx: &mut gpui::TestAppContext) {
-        const ITEMS: [&str; 5] = [
-            "primary-nav-resources",
-            "primary-nav-prompts",
-            "primary-nav-contexts",
-            "primary-nav-discover",
-            "primary-nav-usage",
+    fn each_sidebar_item_opens_its_route_and_is_then_the_selected_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::Route;
+        // Top to bottom. The first is open at launch, so it is clicked last.
+        const ITEMS: [(&str, &str, Route); 6] = [
+            ("primary-nav-resources", "All resources", Route::Resources),
+            ("primary-nav-prompts", "Prompts", Route::Prompts),
+            ("primary-nav-contexts", "Contexts", Route::Contexts),
+            ("primary-nav-discover", "Discover", Route::Discover),
+            ("primary-nav-usage", "Usage", Route::Usage),
+            ("primary-nav-evals", "Evals", Route::Evals),
         ];
         let (view, cx) = shell_window(cx);
         settle(cx);
@@ -780,7 +772,7 @@ mod tests {
             redraw(cx);
             cx.update(|window, _| {
                 let snapshots = gpui_base::test_support::snapshots(window);
-                ITEMS.map(|id| {
+                ITEMS.map(|(id, ..)| {
                     snapshots
                         .iter()
                         .find(|node| {
@@ -798,17 +790,23 @@ mod tests {
         for pair in drawn.windows(2) {
             assert!(pair[0].bounds().top() < pair[1].bounds().top());
         }
-        assert_eq!(drawn[4].label(), Some("Usage"));
-        assert_eq!(drawn[4].selected(), Some(false));
+        for (item, (_, label, _)) in drawn.iter().zip(ITEMS) {
+            assert_eq!(item.label(), Some(label));
+        }
 
-        cx.simulate_click(drawn[4].bounds().center(), gpui::Modifiers::default());
-        settle(cx);
-        view.read_with(cx, |view, cx| {
-            assert_eq!(view.route(cx), super::Route::Usage);
-        });
-        let drawn = items(cx);
-        assert_eq!(drawn[4].selected(), Some(true));
-        assert_eq!(drawn[0].selected(), Some(false));
+        for opened in (1..ITEMS.len()).chain([0]) {
+            let item = &items(cx)[opened];
+            cx.simulate_click(item.bounds().center(), gpui::Modifiers::default());
+            settle(cx);
+            let (_, label, route) = ITEMS[opened];
+            assert_eq!(
+                view.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
+                route
+            );
+            let selected = items(cx).map(|item| item.selected());
+            let expected = std::array::from_fn(|index| Some(index == opened));
+            assert_eq!(selected, expected, "after opening {label}");
+        }
     }
 
     fn home_with_agent_history() -> (tempfile::TempDir, std::path::PathBuf) {

@@ -1,6 +1,7 @@
-use super::test_support::{io, lines, observe, temporary, write_jsonl};
+use super::format_contract_tests::FormatContract;
+use super::test_support::{io, observe, temporary, write_jsonl};
 use super::*;
-use crate::error::{HarnessError, Result};
+use crate::error::Result;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -8,6 +9,27 @@ use std::path::Path;
 const SESSION: &str = "Users-me-project/agent-transcripts/1afe4642/1afe4642.jsonl";
 const SUBAGENT: &str = "Users-me-project/agent-transcripts/1afe4642/subagents/0b2c.jsonl";
 const FORMAT: TranscriptFormat = TranscriptFormat::CursorAgentTranscripts;
+
+pub(super) const CONTRACT: FormatContract = FormatContract {
+    format: FORMAT,
+    session: SESSION,
+    opening: || user("hi"),
+    // The same read each time: only its place in the file tells two loads apart.
+    load: |_, skill_file| tool_use("Read", &json!({"path": skill_file})),
+    strays: &[
+        "Users-me-project/stray.jsonl",
+        "Users-me-project/terminals/1.jsonl",
+        "Users-me-project/agent-transcripts/loose.jsonl",
+        "Users-me-project/agent-transcripts/1afe4642/notes.txt",
+    ],
+    ignored_changes: &[
+        "Users-me-project/stray.jsonl",
+        "Users-me-project/terminals/1.jsonl",
+        "Users-me-project/agent-transcripts/loose.jsonl",
+        "Users-me-project/agent-transcripts/1afe4642/notes.txt",
+    ],
+    dated_by_file: true,
+};
 
 fn user(text: &str) -> Value {
     json!({"role": "user", "message": {"content": [{"type": "text", "text": text}]}})
@@ -139,37 +161,6 @@ fn subagent_reads_count_as_loads_but_not_as_sessions() -> Result<()> {
 }
 
 #[test]
-fn only_agent_transcripts_are_read() -> Result<()> {
-    let temporary = temporary()?;
-    let root = temporary.path().join("projects");
-    let directory = temporary.path().join("home/.cursor/skills/review");
-    let read = [tool_use(
-        "Read",
-        &json!({"path": directory.join("SKILL.md")}),
-    )];
-    for relative in [
-        "Users-me-project/stray.jsonl",
-        "Users-me-project/terminals/1.jsonl",
-        "Users-me-project/agent-transcripts/loose.jsonl",
-        "Users-me-project/agent-transcripts/1afe4642/notes.txt",
-    ] {
-        write_jsonl(&root, relative, &read)?;
-    }
-
-    let report = observe(
-        FORMAT,
-        &root,
-        &[ActivityResource::skill_dir("review", &directory)],
-        None,
-    )?;
-
-    assert_eq!(report.files_scanned, 0);
-    assert!(report.events.is_empty());
-    assert!(report.sessions.is_empty());
-    Ok(())
-}
-
-#[test]
 fn a_transcript_with_no_conversation_is_not_a_session() -> Result<()> {
     let temporary = temporary()?;
     let root = temporary.path().join("projects");
@@ -186,27 +177,24 @@ fn a_transcript_with_no_conversation_is_not_a_session() -> Result<()> {
 }
 
 #[test]
-fn malformed_lines_and_string_inputs_are_skipped() -> Result<()> {
+fn string_inputs_and_contents_are_skipped() -> Result<()> {
     let temporary = temporary()?;
     let root = temporary.path().join("projects");
     let directory = temporary.path().join("home/.cursor/skills/review");
-    let path = root.join(SESSION);
-    let parent = path
-        .parent()
-        .ok_or_else(|| HarnessError::InvalidRoot(path.clone()))?;
-    fs::create_dir_all(parent).map_err(io(parent))?;
-    let content = format!(
-        "not json\n{}{}",
-        lines(&[json!({
-            "role": "assistant",
-            "message": {"content": [
-                {"type": "tool_use", "name": "Shell", "input": "ls"},
-                {"type": "tool_use", "name": "Read", "input": {"path": directory.join("SKILL.md")}}
-            ]}
-        })]),
-        lines(&[json!({"role": "user", "message": {"content": "plain text"}})])
-    );
-    fs::write(&path, content).map_err(io(&path))?;
+    write_jsonl(
+        &root,
+        SESSION,
+        &[
+            json!({
+                "role": "assistant",
+                "message": {"content": [
+                    {"type": "tool_use", "name": "Shell", "input": "ls"},
+                    {"type": "tool_use", "name": "Read", "input": {"path": directory.join("SKILL.md")}}
+                ]}
+            }),
+            json!({"role": "user", "message": {"content": "plain text"}}),
+        ],
+    )?;
 
     let report = observe(
         FORMAT,
@@ -220,95 +208,8 @@ fn malformed_lines_and_string_inputs_are_skipped() -> Result<()> {
     assert_eq!(
         report.events[0].detection_method,
         ActivityDetectionMethod::CursorReadToolPath,
-        "the Read survives the malformed line and the string input"
+        "the Read survives the string input beside it"
     );
     assert_eq!(report.sessions.len(), 1);
-    Ok(())
-}
-
-#[test]
-fn reading_a_transcript_again_reports_the_same_loads_and_an_appended_one_once() -> Result<()> {
-    let temporary = temporary()?;
-    let root = temporary.path().join("projects");
-    let directory = temporary.path().join("home/.cursor/skills/review");
-    let resources = [ActivityResource::skill_dir("review", &directory)];
-    let read = tool_use("Read", &json!({"path": directory.join("SKILL.md")}));
-    write_jsonl(&root, SESSION, &[user("hi"), read.clone()])?;
-
-    let first = observe(FORMAT, &root, &resources, None)?;
-    let again = observe(FORMAT, &root, &resources, None)?;
-    assert_eq!(first.events, again.events);
-
-    // Cursor writes the same read twice in a later turn: a second load, under its own key.
-    let path = root.join(SESSION);
-    let mut content = fs::read_to_string(&path).map_err(io(&path))?;
-    content.push_str(&lines(&[read]));
-    fs::write(&path, content).map_err(io(&path))?;
-    let appended = observe_activity_changes(
-        TranscriptFormat::CursorAgentTranscripts,
-        &root,
-        &resources,
-        None,
-        &[PathBuf::from(SESSION)],
-        &first.file_cursors,
-        ActivityLimits::default(),
-    )?;
-
-    assert_eq!(appended.events.len(), 1);
-    assert_ne!(appended.events[0].event_key, first.events[0].event_key);
-    assert!(
-        appended.sessions.is_empty(),
-        "an appended transcript is not a new session"
-    );
-    Ok(())
-}
-
-#[test]
-fn changed_paths_outside_agent_transcripts_are_ignored() -> Result<()> {
-    let temporary = temporary()?;
-    let root = temporary.path().join("projects");
-    let directory = temporary.path().join("home/.cursor/skills/review");
-    let stray = "Users-me-project/terminals/1.jsonl";
-    write_jsonl(
-        &root,
-        stray,
-        &[tool_use(
-            "Read",
-            &json!({"path": directory.join("SKILL.md")}),
-        )],
-    )?;
-
-    let report = observe_activity_changes(
-        TranscriptFormat::CursorAgentTranscripts,
-        &root,
-        &[ActivityResource::skill_dir("review", &directory)],
-        None,
-        &[PathBuf::from(stray)],
-        &[],
-        ActivityLimits::default(),
-    )?;
-
-    assert_eq!(report.files_scanned, 0);
-    assert!(report.events.is_empty());
-    Ok(())
-}
-
-#[test]
-fn transcripts_last_modified_before_the_history_start_are_skipped() -> Result<()> {
-    let temporary = temporary()?;
-    let root = temporary.path().join("projects");
-    write_jsonl(&root, SESSION, &[user("hi")])?;
-    let modified = file_date_ms(&root.join(SESSION))?;
-
-    let report = observe_activity_page(
-        TranscriptFormat::CursorAgentTranscripts,
-        &root,
-        &[],
-        Some(modified + 60_000),
-        None,
-        ActivityLimits::default(),
-    )?;
-
-    assert_eq!(report.files_scanned, 0);
     Ok(())
 }

@@ -411,38 +411,41 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_file_refuses_the_archive() -> TestResult {
+    fn an_archive_over_a_limit_is_refused() -> TestResult {
+        let standard = ArchiveLimits::STANDARD;
         let big = vec![0_u8; usize::try_from(MAX_BUNDLE_FILE_BYTES)? + 1];
-        let bytes = tarball(&[
-            Item::File("skill/SKILL.md", b"# Notes\n", 0o644),
-            Item::File("skill/data.bin", &big, 0o644),
-        ])?;
-        assert_eq!(
-            read_tarball(bytes.as_slice(), path("skill").as_ref()),
-            Err(ArchiveRefusal::Oversized("data.bin".into()))
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn reading_stops_at_the_byte_caps() -> TestResult {
-        let bytes = tarball(&[Item::File("skill/SKILL.md", &[b'x'; 4096], 0o644)])?;
-        let compressed = ArchiveLimits {
-            compressed_bytes: 16,
-            ..ArchiveLimits::STANDARD
-        };
-        assert_eq!(
-            read_tarball_with(bytes.as_slice(), path("skill").as_ref(), compressed),
-            Err(ArchiveRefusal::TooLarge)
-        );
-        let unpacked = ArchiveLimits {
-            unpacked_bytes: 1024,
-            ..ArchiveLimits::STANDARD
-        };
-        assert_eq!(
-            read_tarball_with(bytes.as_slice(), path("skill").as_ref(), unpacked),
-            Err(ArchiveRefusal::TooLarge)
-        );
+        for (data, limits, refusal) in [
+            (
+                big.as_slice(),
+                standard,
+                ArchiveRefusal::Oversized("data.bin".into()),
+            ),
+            (
+                &[b'x'; 4096],
+                ArchiveLimits {
+                    compressed_bytes: 16,
+                    ..standard
+                },
+                ArchiveRefusal::TooLarge,
+            ),
+            (
+                &[b'x'; 4096],
+                ArchiveLimits {
+                    unpacked_bytes: 1024,
+                    ..standard
+                },
+                ArchiveRefusal::TooLarge,
+            ),
+        ] {
+            let bytes = tarball(&[
+                Item::File("skill/SKILL.md", b"# Notes\n", 0o644),
+                Item::File("skill/data.bin", data, 0o644),
+            ])?;
+            assert_eq!(
+                read_tarball_with(bytes.as_slice(), path("skill").as_ref(), limits),
+                Err(refusal)
+            );
+        }
         Ok(())
     }
 

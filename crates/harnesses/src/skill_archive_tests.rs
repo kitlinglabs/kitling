@@ -176,48 +176,36 @@ fn names_one_disk_would_merge_are_refused() {
 
 #[test]
 fn the_bundle_limits_hold() {
-    let small = BundleLimits {
+    let limits = BundleLimits {
         file_bytes: 64,
         total_bytes: 100,
         files: 2,
     };
-    let (_dir, result) = unpack_with(
-        "x.zip",
-        &[
-            Entry::File("s/SKILL.md", b"a", 0o644),
-            Entry::File("s/b", b"b", 0o644),
-            Entry::File("s/c", b"c", 0o644),
-        ],
-        small,
-    );
-    assert_eq!(
-        refusal(result),
-        SkillArchiveRefusal::TooManyFiles { limit: 2 }
-    );
-    let (_dir, result) = unpack_with(
-        "x.zip",
-        &[Entry::File("s/SKILL.md", &[b'a'; 65], 0o644)],
-        small,
-    );
-    assert_eq!(
-        refusal(result),
-        SkillArchiveRefusal::FileTooLarge {
-            path: "s/SKILL.md".to_owned(),
-            limit_bytes: 64
-        }
-    );
-    let (_dir, result) = unpack_with(
-        "x.zip",
-        &[
-            Entry::File("s/SKILL.md", &[b'a'; 60], 0o644),
-            Entry::File("s/b", &[b'b'; 60], 0o644),
-        ],
-        small,
-    );
-    assert_eq!(
-        refusal(result),
-        SkillArchiveRefusal::TooLarge { limit_bytes: 100 }
-    );
+    let file = |path, bytes| Entry::File(path, bytes, 0o644);
+    for (entries, expected) in [
+        (
+            vec![
+                file("s/SKILL.md", b"a"),
+                file("s/b", b"b"),
+                file("s/c", b"c"),
+            ],
+            SkillArchiveRefusal::TooManyFiles { limit: 2 },
+        ),
+        (
+            vec![file("s/SKILL.md", &[b'a'; 65])],
+            SkillArchiveRefusal::FileTooLarge {
+                path: "s/SKILL.md".to_owned(),
+                limit_bytes: 64,
+            },
+        ),
+        (
+            vec![file("s/SKILL.md", &[b'a'; 60]), file("s/b", &[b'b'; 60])],
+            SkillArchiveRefusal::TooLarge { limit_bytes: 100 },
+        ),
+    ] {
+        let (_dir, result) = unpack_with("x.zip", &entries, limits);
+        assert_eq!(refusal(result), expected);
+    }
 }
 
 #[test]

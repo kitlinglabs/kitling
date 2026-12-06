@@ -771,6 +771,8 @@ mod claude_tests;
 #[cfg(test)]
 mod cursor_tests;
 #[cfg(test)]
+mod format_contract_tests;
+#[cfg(test)]
 mod opencode_tests;
 #[cfg(test)]
 mod pi_tests;

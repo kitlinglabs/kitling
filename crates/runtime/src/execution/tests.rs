@@ -765,9 +765,10 @@ fn transient_reconciliation_reads_retry_the_same_position_with_backoff() {
 }
 
 /// A closed coordinator (a retired Library, the CLI's transport dropped) refuses every read as
-/// cancelled, so the pass ends at once instead of sleeping through its retries.
+/// cancelled, and an unusable lane fails every read the same way, so the pass ends at once
+/// instead of sleeping through its retries.
 #[test]
-fn reconciliation_ends_at_once_on_a_closed_coordinator() -> TestResult {
+fn reconciliation_ends_at_once_when_no_read_can_succeed() -> TestResult {
     let home = tempfile::tempdir()?;
     let coordinator = test_coordinator(
         home.path(),
@@ -776,20 +777,20 @@ fn reconciliation_ends_at_once_on_a_closed_coordinator() -> TestResult {
     );
     coordinator.close();
     let mut request = HarnessReconciliationRequest::all_active();
-    let Err(error) = reconciliation_resource(&coordinator, &mut request) else {
+    let Err(closed) = reconciliation_resource(&coordinator, &mut request) else {
         return Err("a closed coordinator answered the scan".into());
     };
     let skip_to = request.next_resource(test_id::<domain::identifiers::ResourceId>("next"));
 
-    let outcome = reconciliation_read_failed(&request, skip_to, &error);
-
-    assert!(
-        matches!(
-            outcome,
-            ExecutionOutcome::Reconciliation(ReconciliationOutcome::Step { next: None })
-        ),
-        "a closed coordinator must end the pass without a retry ({error})"
-    );
+    for error in [closed, engine::errors::RequestError::Unusable] {
+        assert!(
+            matches!(
+                reconciliation_read_failed(&request, skip_to.clone(), &error),
+                ExecutionOutcome::Reconciliation(ReconciliationOutcome::Step { next: None })
+            ),
+            "the pass must end without a retry ({error})"
+        );
+    }
     Ok(())
 }
 
@@ -813,25 +814,6 @@ fn stale_reads_are_bounded() {
         }
     }
     panic!("stale reads retried the same position 1000 times");
-}
-
-/// An unusable lane fails every read the same way, so the pass ends at once instead of sleeping
-/// through its retries.
-#[test]
-fn reconciliation_ends_at_once_on_an_unusable_lane() {
-    let request = HarnessReconciliationRequest::all_active();
-    let skip_to = request.next_resource(test_id::<domain::identifiers::ResourceId>("next"));
-
-    let outcome =
-        reconciliation_read_failed(&request, skip_to, &engine::errors::RequestError::Unusable);
-
-    assert!(
-        matches!(
-            outcome,
-            ExecutionOutcome::Reconciliation(ReconciliationOutcome::Step { next: None })
-        ),
-        "an unusable lane must end the pass without a retry"
-    );
 }
 
 #[test]
@@ -861,63 +843,42 @@ fn adoption_reconciles_only_committed_resources() {
     assert!(reconciliation_for_mutation(&empty).is_none());
 }
 
+/// A completed source observation reads the plugins too, but a failed one does not: a stale one
+/// that dropped its plugin half left delivery waiting on the first observation for ever.
 #[test]
-fn stale_combined_reconcile_readmits_its_source_observation() {
-    let source_request =
-        SourceRefreshRequest::dirty_roots([std::path::PathBuf::from("/library/.cursor")]);
-    let stale = ReconcileRequest {
-        refresh: true,
-        sources: Some(source_request.clone()),
-        plugins: false,
-    };
-    let ExecutionOutcome::Maintenance(MaintenanceOutcome::SourceObservationSuperseded(retry)) =
-        superseded_reconcile(&stale)
-    else {
-        panic!("combined stale work did not retain its source request");
-    };
-    let (scheduler, _interactive, _writes, _maintenance) = LibraryScheduler::new();
+fn a_stale_combined_reconcile_readmits_each_observation_it_carried() {
+    let sources = SourceRefreshRequest::dirty_roots([std::path::PathBuf::from("/library/.cursor")]);
+    for (refresh, plugins) in [(true, false), (false, true)] {
+        let stale = ReconcileRequest {
+            refresh,
+            sources: Some(sources.clone()),
+            plugins,
+        };
+        let ExecutionOutcome::Maintenance(MaintenanceOutcome::SourceObservationSuperseded(retry)) =
+            superseded_reconcile(&stale)
+        else {
+            panic!("combined stale work did not retain its source request");
+        };
+        let (scheduler, _interactive, _writes, _maintenance) = LibraryScheduler::new();
 
-    requeue_source_observation(&scheduler, retry);
+        requeue_source_observation(&scheduler, retry);
 
-    assert!(matches!(
-        scheduler.take_next_maintenance(),
-        Some(BackgroundLibraryMaintenance::Reconcile(ReconcileRequest {
-            refresh: false,
-            sources: Some(actual),
-            plugins: false,
-        })) if actual == source_request
-    ));
-}
-
-/// A stale source observation that also carried the plugin observation re-admitted only the
-/// source half. A completed source observation reads the plugins too, but a failed one does not,
-/// so the plugin request was lost and delivery waiting on the first observation never decided.
-#[test]
-fn a_stale_combined_reconcile_readmits_its_plugin_observation() {
-    let stale = ReconcileRequest {
-        refresh: false,
-        sources: Some(SourceRefreshRequest::dirty_roots([
-            std::path::PathBuf::from("/library/.cursor"),
-        ])),
-        plugins: true,
-    };
-    let ExecutionOutcome::Maintenance(MaintenanceOutcome::SourceObservationSuperseded(retry)) =
-        superseded_reconcile(&stale)
-    else {
-        panic!("combined stale work did not retain its source request");
-    };
-    let (scheduler, _interactive, _writes, _maintenance) = LibraryScheduler::new();
-
-    requeue_source_observation(&scheduler, retry);
-
-    let queued = std::iter::from_fn(|| scheduler.take_next_maintenance()).collect::<Vec<_>>();
-    assert!(
-        queued.iter().any(|work| matches!(
-            work,
-            BackgroundLibraryMaintenance::Reconcile(ReconcileRequest { plugins: true, .. })
-        )),
-        "the plugin observation was dropped"
-    );
+        let queued = std::iter::from_fn(|| scheduler.take_next_maintenance())
+            .map(|work| match work {
+                BackgroundLibraryMaintenance::Reconcile(request) => request,
+                _ => panic!("only reconciles are queued again"),
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            queued.iter().all(|request| !request.refresh),
+            "the refresh was done already"
+        );
+        assert_eq!(
+            queued.iter().find_map(|request| request.sources.as_ref()),
+            Some(&sources)
+        );
+        assert_eq!(queued.iter().any(|request| request.plugins), plugins);
+    }
 }
 
 #[test]

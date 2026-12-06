@@ -1153,97 +1153,6 @@ fn mcp_attempts_are_unpublished_until_published() -> TestResult {
 }
 
 #[test]
-fn mcp_resource_update_changes_only_the_fields_it_names() -> TestResult {
-    let fixture = Fixture::new()?;
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "name": "Keeper", "description": "keep me",
-            "tags": ["a"], "content": "# Keeper\n" }),
-    )?;
-    let get = json!({ "kind": "skill", "slug_or_id": "keeper" });
-    let read = mcp_tool(&fixture, "get", &get)?;
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "slug_or_id": "keeper", "if_match": etag(&read)?,
-            "content": "# Keeper, updated\n" }),
-    )?;
-    let kept = mcp_tool(&fixture, "get", &get)?;
-    assert_eq!(
-        (
-            &kept["name"],
-            &kept["description"],
-            &kept["tags"],
-            &kept["content"],
-        ),
-        (
-            &json!("Keeper"),
-            &json!("keep me"),
-            &json!(["a"]),
-            &json!("# Keeper, updated\n"),
-        ),
-        "{kept}"
-    );
-
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "slug_or_id": "keeper", "if_match": etag(&kept)?,
-            "description": "", "tags": [] }),
-    )?;
-    let cleared = mcp_tool(&fixture, "get", &get)?;
-    assert_eq!(cleared["description"], "", "{cleared}");
-    assert_eq!(cleared["tags"], json!([]), "{cleared}");
-    assert_eq!(cleared["content"], "# Keeper, updated\n", "{cleared}");
-    Ok(())
-}
-
-#[test]
-fn mcp_prompt_update_changes_only_the_fields_it_names() -> TestResult {
-    let fixture = Fixture::new()?;
-    let created = mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "prompt", "name": "Keeper", "description": "keep me", "content": "Keep.\n",
-            "content_format": "text" }),
-    )?;
-    let get = json!({ "kind": "prompt", "slug_or_id": created["id"].as_str().ok_or("prompt id")? });
-    let read = mcp_tool(&fixture, "get", &get)?;
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "prompt", "slug_or_id": "keeper", "if_match": etag(&read)?, "content": "Keep, updated.\n" }),
-    )?;
-    let kept = mcp_tool(&fixture, "get", &get)?;
-    assert_eq!(
-        (
-            &kept["name"],
-            &kept["description"],
-            &kept["content_format"],
-            &kept["content"],
-        ),
-        (
-            &json!("Keeper"),
-            &json!("keep me"),
-            &json!("text"),
-            &json!("Keep, updated.\n"),
-        ),
-        "{kept}"
-    );
-
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "prompt", "slug_or_id": "keeper", "if_match": etag(&kept)?, "description": "" }),
-    )?;
-    let cleared = mcp_tool(&fixture, "get", &get)?;
-    assert_eq!(cleared["description"], "", "{cleared}");
-    assert_eq!(cleared["content"], "Keep, updated.\n", "{cleared}");
-    Ok(())
-}
-
-#[test]
 fn context_and_note_updates_keep_the_fields_they_leave_out() -> TestResult {
     let fixture = Fixture::new()?;
     let context = envelope(&fixture.run(&[
@@ -3503,26 +3412,23 @@ fn mcp_save_creates_patches_and_refuses_a_stale_etag_for_every_kind() -> TestRes
             json!({ "kind": "skill", "name": "Keeper", "description": "keep me",
                 "tags": ["a"], "content": "# Keeper\n" }),
             json!({ "content": "# Keeper, updated\n" }),
-            "content",
-            ("description", json!("keep me")),
+            json!({ "description": "", "tags": [] }),
         ),
         (
             json!({ "kind": "prompt", "name": "Keeper", "description": "keep me",
                 "content": "Keep.\n", "content_format": "text" }),
             json!({ "content": "Keep, updated.\n" }),
-            "content",
-            ("content_format", json!("text")),
+            json!({ "description": "" }),
         ),
         (
             json!({ "kind": "context", "title": "Keeper", "description": "keep me",
                 "notes": [{ "path": "brief.md", "body": "First.\n" }] }),
             json!({ "notes": [{ "path": "rules.md", "body": "Rules.\n" }],
                 "remove_notes": ["brief.md"] }),
-            "notes",
-            ("description", json!("keep me")),
+            json!({ "description": "" }),
         ),
     ];
-    for (create, patch, changed, kept) in cases {
+    for (create, patch, clear) in cases {
         let kind = create["kind"].as_str().ok_or("kind")?.to_owned();
         let created = mcp_tool(&fixture, "save", &create)?;
         assert_eq!(
@@ -3532,30 +3438,33 @@ fn mcp_save_creates_patches_and_refuses_a_stale_etag_for_every_kind() -> TestRes
         );
         let first = etag(&created)?;
 
-        let mut change = patch.clone();
-        change["kind"] = json!(kind);
-        change["slug_or_id"] = json!("keeper");
-        change["if_match"] = json!(first);
-        let updated = mcp_tool(&fixture, "save", &change)?;
-        assert_ne!(etag(&updated)?, first, "{kind}: {updated}");
+        // Each save names only some fields; the rest keep what they held.
+        let mut expected = create;
+        let mut current = first;
+        let mut change = Value::Null;
+        for fields in [patch, clear] {
+            change = fields.clone();
+            change["kind"] = json!(kind);
+            change["slug_or_id"] = json!("keeper");
+            change["if_match"] = json!(current);
+            let updated = mcp_tool(&fixture, "save", &change)?;
+            assert_ne!(etag(&updated)?, current, "{kind}: {updated}");
+            current = etag(&updated)?;
 
-        let read = mcp_tool(
-            &fixture,
-            "get",
-            &json!({ "kind": kind, "slug_or_id": "keeper" }),
-        )?;
-        assert_eq!(
-            read[kept.0], kept.1,
-            "{kind} keeps what it left out: {read}"
-        );
-        assert_eq!(etag(&read)?, etag(&updated)?, "{kind}: {read}");
-        match changed {
-            "notes" => assert_eq!(
-                read["notes"],
-                json!([{ "path": "rules.md", "body": "Rules.\n" }]),
-                "{read}"
-            ),
-            field => assert_eq!(read[field], patch[field], "{kind}: {read}"),
+            for (field, value) in fields.as_object().ok_or("fields")? {
+                if field != "remove_notes" {
+                    expected[field] = value.clone();
+                }
+            }
+            let read = mcp_tool(
+                &fixture,
+                "get",
+                &json!({ "kind": kind, "slug_or_id": "keeper" }),
+            )?;
+            assert_eq!(etag(&read)?, current, "{kind}: {read}");
+            for (field, value) in expected.as_object().ok_or("expected")? {
+                assert_eq!(&read[field], value, "{kind} {field}: {read}");
+            }
         }
 
         let stale = mcp_tool_envelope(&fixture, "save", &change)?;

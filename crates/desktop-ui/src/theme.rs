@@ -45,16 +45,56 @@ mod tests {
     use super::*;
     use gpui_component::{ThemeMode, ThemeSet};
 
-    #[test]
-    fn bundled_theme_set_contains_a_named_pair() -> Result<()> {
-        let theme_set: ThemeSet = serde_json::from_str(KITLING_THEME_SET)?;
+    const REQUIRED_THEME_ROLES: &[&str] = &[
+        "background",
+        "foreground",
+        "border",
+        "muted.background",
+        "muted.foreground",
+        "ring",
+        "selection.background",
+        "sidebar.background",
+        "sidebar.accent.background",
+        "sidebar.accent.foreground",
+        "primary.background",
+        "danger.background",
+        "info.background",
+        "success.background",
+        "warning.background",
+        "chart.1",
+        "chart.2",
+        "chart.3",
+    ];
 
-        assert!(theme_set.themes.iter().any(|theme| {
-            theme.name.as_ref() == LIGHT_THEME_NAME && theme.mode == ThemeMode::Light
-        }));
-        assert!(theme_set.themes.iter().any(|theme| {
-            theme.name.as_ref() == DARK_THEME_NAME && theme.mode == ThemeMode::Dark
-        }));
+    fn theme_colors() -> Result<Vec<(String, serde_json::Value)>> {
+        let mut theme_set: serde_json::Value = serde_json::from_str(KITLING_THEME_SET)?;
+        let themes = theme_set["themes"].as_array_mut().context("themes")?;
+        Ok(themes
+            .iter_mut()
+            .map(|theme| (theme["name"].to_string(), theme["colors"].take()))
+            .collect())
+    }
+
+    #[test]
+    fn the_bundled_themes_are_a_light_and_dark_pair_with_every_role() -> Result<()> {
+        let theme_set: ThemeSet = serde_json::from_str(KITLING_THEME_SET)?;
+        let themes = theme_set
+            .themes
+            .iter()
+            .map(|theme| (theme.name.as_ref(), theme.mode))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            themes,
+            [
+                (LIGHT_THEME_NAME, ThemeMode::Light),
+                (DARK_THEME_NAME, ThemeMode::Dark)
+            ]
+        );
+        for (name, colors) in theme_colors()? {
+            for role in REQUIRED_THEME_ROLES {
+                assert!(colors.get(role).is_some(), "{name} is missing {role}");
+            }
+        }
         Ok(())
     }
 
@@ -85,10 +125,7 @@ mod tests {
 
     #[test]
     fn destructive_button_label_meets_aa_contrast() -> Result<()> {
-        let theme_set: serde_json::Value = serde_json::from_str(KITLING_THEME_SET)?;
-        let themes = theme_set["themes"].as_array().context("themes")?;
-        for theme in themes {
-            let colors = &theme["colors"];
+        for (name, colors) in theme_colors()? {
             let color = |key: &str| colors[key].as_str().map(rgb).context(key.to_owned());
             let danger = color("danger.background")?;
             let panel = color("group_box.background")?;
@@ -101,8 +138,7 @@ mod tests {
             let ratio = (label.max(fill) + 0.05) / (label.min(fill) + 0.05);
             assert!(
                 ratio >= 4.5,
-                "{}: destructive label contrast {ratio:.2}:1",
-                theme["name"]
+                "{name}: destructive label contrast {ratio:.2}:1"
             );
         }
         Ok(())

@@ -1,3 +1,4 @@
+use super::format_contract_tests::{FormatContract, at};
 use super::test_support::{events, observe, temporary, write_jsonl};
 use super::*;
 use crate::error::{HarnessError, Result};
@@ -9,6 +10,25 @@ const SESSION: &str =
 const STARTED: &str = "2026-11-20T10:00:00.000Z";
 const STARTED_MS: i64 = 1_795_168_800_000;
 const FORMAT: TranscriptFormat = TranscriptFormat::PiSessions;
+
+pub(super) const CONTRACT: FormatContract = FormatContract {
+    format: FORMAT,
+    session: SESSION,
+    opening: || json!({"type": "session", "version": 3, "id": "s", "timestamp": at(0), "cwd": "/x"}),
+    // Every load branches from one parent, as `/tree` writes them: each branch is its own load.
+    load: |minute, skill_file| {
+        json!({
+            "type": "message",
+            "id": format!("load-{minute}"),
+            "parentId": "start",
+            "timestamp": at(minute),
+            "message": tool_call(&format!("call-{minute}"), "read", &json!({"path": skill_file}))
+        })
+    },
+    strays: &["stray.jsonl", "--a--/nested/deeper.jsonl"],
+    ignored_changes: &["stray.jsonl", "--a--/nested/deeper.jsonl"],
+    dated_by_file: false,
+};
 
 fn header() -> Value {
     json!({
@@ -224,52 +244,6 @@ fn read_and_bash_tool_calls_naming_a_registered_path_are_inferred() -> Result<()
 }
 
 #[test]
-fn branched_entries_count_once_across_rescans_and_appends() -> Result<()> {
-    let temporary = temporary()?;
-    let root = temporary.path().join("sessions");
-    let effect = temporary.path().join("home/.pi/agent/skills/effect");
-    let read = |call: &str| tool_call(call, "read", &json!({"path": effect.join("SKILL.md")}));
-    let first = [
-        header(),
-        entry("c1", None, 1, &user_text("go")),
-        entry("c2", Some("c1"), 2, &read("call_a")),
-    ];
-    write_jsonl(&root, SESSION, &first)?;
-    let resources = [ActivityResource::skill_dir("effect", &effect)];
-    let initial = observe(FORMAT, &root, &resources, None)?;
-    assert_eq!(initial.events.len(), 1);
-
-    // `/tree` back to c1 and a second branch, appended to the same file.
-    let mut branched = first.to_vec();
-    branched.push(entry("c3", Some("c1"), 3, &read("call_b")));
-    write_jsonl(&root, SESSION, &branched)?;
-    let full = observe(FORMAT, &root, &resources, None)?;
-    assert_eq!(full.events.len(), 2);
-
-    let incremental = observe_activity_changes(
-        TranscriptFormat::PiSessions,
-        &root,
-        &resources,
-        None,
-        &[PathBuf::from(SESSION)],
-        &initial.file_cursors,
-        ActivityLimits::default(),
-    )?;
-    assert_eq!(incremental.events.len(), 1);
-    assert!(
-        initial
-            .events
-            .iter()
-            .all(|event| event.event_key != incremental.events[0].event_key)
-    );
-    assert!(
-        incremental.sessions.is_empty(),
-        "the session was counted already"
-    );
-    Ok(())
-}
-
-#[test]
 fn a_version_one_session_without_entry_ids_still_reports_loads() -> Result<()> {
     let temporary = temporary()?;
     let root = temporary.path().join("sessions");
@@ -339,83 +313,5 @@ fn a_large_image_line_is_skipped_without_losing_later_evidence() -> Result<()> {
 
     assert_eq!(report.events.len(), 1);
     assert!(!report.truncated);
-    Ok(())
-}
-
-#[test]
-fn only_session_files_one_folder_deep_are_read() -> Result<()> {
-    let temporary = temporary()?;
-    let root = temporary.path().join("sessions");
-    let effect = temporary.path().join("home/.pi/agent/skills/effect");
-    let records = [
-        header(),
-        entry(
-            "e1",
-            None,
-            1,
-            &tool_call("call_1", "read", &json!({"path": effect.join("SKILL.md")})),
-        ),
-    ];
-    write_jsonl(&root, SESSION, &records)?;
-    write_jsonl(&root, "stray.jsonl", &records)?;
-    write_jsonl(&root, "--a--/nested/deeper.jsonl", &records)?;
-    let resources = [ActivityResource::skill_dir("effect", &effect)];
-
-    let report = observe(FORMAT, &root, &resources, None)?;
-    assert_eq!(report.sessions.len(), 1);
-    assert_eq!(report.events.len(), 1);
-
-    let changes = observe_activity_changes(
-        TranscriptFormat::PiSessions,
-        &root,
-        &resources,
-        None,
-        &[
-            PathBuf::from("stray.jsonl"),
-            PathBuf::from("--a--/nested/deeper.jsonl"),
-        ],
-        &[],
-        ActivityLimits::default(),
-    )?;
-    assert!(changes.events.is_empty());
-    Ok(())
-}
-
-#[test]
-fn loads_before_the_window_are_not_reported() -> Result<()> {
-    let temporary = temporary()?;
-    let root = temporary.path().join("sessions");
-    let effect = temporary.path().join("home/.pi/agent/skills/effect");
-    write_jsonl(
-        &root,
-        SESSION,
-        &[
-            header(),
-            entry(
-                "f1",
-                None,
-                1,
-                &tool_call("call_1", "read", &json!({"path": effect.join("SKILL.md")})),
-            ),
-            entry(
-                "f2",
-                Some("f1"),
-                30,
-                &tool_call("call_2", "read", &json!({"path": effect.join("SKILL.md")})),
-            ),
-        ],
-    )?;
-
-    let report = observe_activity_page(
-        TranscriptFormat::PiSessions,
-        &root,
-        &[ActivityResource::skill_dir("effect", &effect)],
-        Some(STARTED_MS + 10 * 60_000),
-        None,
-        ActivityLimits::default(),
-    )?;
-
-    assert_eq!(report.events.len(), 1);
-    assert_eq!(report.events[0].observed_at_ms, STARTED_MS + 30 * 60_000);
     Ok(())
 }

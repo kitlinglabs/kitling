@@ -53,10 +53,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whole_seconds_round_trip_with_explicit_milliseconds() -> Result<(), LibraryError> {
-        let millis = timestamp_ms("2026-08-23T00:00:00Z", "createdAt")?;
-        assert_eq!(millis, 1_787_443_200_000);
-        assert_eq!(timestamp_text(millis)?, "2026-08-23T00:00:00.000Z");
+    fn text_is_stored_as_utc_milliseconds() -> Result<(), LibraryError> {
+        for (text, millis, stored) in [
+            (
+                "2026-08-23T00:00:00Z",
+                1_787_443_200_000,
+                "2026-08-23T00:00:00.000Z",
+            ),
+            (
+                "2026-08-08T14:34:56.789+02:00",
+                1_786_192_496_789,
+                "2026-08-08T12:34:56.789Z",
+            ),
+            (
+                "2026-08-08T12:34:56.789999Z",
+                1_786_192_496_789,
+                "2026-08-08T12:34:56.789Z",
+            ),
+        ] {
+            assert_eq!(timestamp_ms(text, "createdAt")?, millis, "{text}");
+            assert_eq!(timestamp_text(millis)?, stored, "{text}");
+        }
         Ok(())
     }
 
@@ -87,20 +104,6 @@ mod tests {
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             proptest::prop_assert_eq!(timestamp_ms(&text, "updatedAt")?, millis);
         }
-    }
-
-    #[test]
-    fn an_offset_normalises_to_the_same_utc_instant() -> Result<(), LibraryError> {
-        let offset = timestamp_ms("2026-08-08T14:34:56.789+02:00", "updatedAt")?;
-        assert_eq!(timestamp_text(offset)?, "2026-08-08T12:34:56.789Z");
-        Ok(())
-    }
-
-    #[test]
-    fn precision_below_a_millisecond_is_truncated() -> Result<(), LibraryError> {
-        let millis = timestamp_ms("2026-08-08T12:34:56.789999Z", "updatedAt")?;
-        assert_eq!(timestamp_text(millis)?, "2026-08-08T12:34:56.789Z");
-        Ok(())
     }
 
     #[test]

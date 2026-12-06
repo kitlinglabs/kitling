@@ -880,119 +880,113 @@ mod tests {
             UsageSourceCoverage::Complete { .. }
         ));
         batch.validate()?;
-        assert!(!records_offered_skills(OPENCODE_SQLITE_PARSER));
-        assert!(times_loads(OPENCODE_SQLITE_PARSER));
         Ok(())
     }
 
+    /// A transcript source's loads carry its harness, detection method and confidence.
     #[test]
-    fn pi_sessions_report_skill_command_loads() -> TestResult {
-        let (_home, gateway, source, root) = usage_source(HarnessId::Pi)?;
-        let mut review = agent_binding("review", HarnessId::Pi);
-        review.kind = ResourceKind::Skill;
-        let skill_file = PathBuf::from(&review.installations[0].artifact_root);
-        let session = root.join("--Users-me-project--/2026-11-20T10-00-00-000Z_0001.jsonl");
-        fs::create_dir_all(session.parent().ok_or("missing session parent")?)?;
-        let records = [
-            serde_json::json!({
-                "type": "session", "version": 3, "id": "0001",
-                "timestamp": "2026-11-20T10:00:00.000Z", "cwd": "/Users/me/project"
-            }),
-            serde_json::json!({
-                "type": "message", "id": "a1b2c3d4", "parentId": null,
-                "timestamp": "2026-11-20T10:01:00.000Z",
-                "message": {"role": "user", "content": [{"type": "text", "text": format!(
-                    "<skill name=\"review\" location=\"{}\">\nBody\n</skill>",
-                    skill_file.display()
-                )}]}
-            }),
-        ];
-        fs::write(
-            &session,
-            records
-                .iter()
-                .map(|record| record.to_string() + "\n")
-                .collect::<String>(),
-        )?;
+    fn transcript_sources_report_loads_as_their_harness() -> TestResult {
+        use engine::insights::activity::ActivityConfidence;
+        let skill_file = "/tmp/skills/review/SKILL.md";
+        for (harness, transcript, records, method, confidence, dated_ms) in [
+            (
+                HarnessId::Pi,
+                "--Users-me-project--/2026-11-20T10-00-00-000Z_0001.jsonl",
+                vec![
+                    serde_json::json!({
+                        "type": "session", "version": 3, "id": "0001",
+                        "timestamp": "2026-11-20T10:00:00.000Z", "cwd": "/Users/me/project"
+                    }),
+                    serde_json::json!({
+                        "type": "message", "id": "a1b2c3d4", "parentId": null,
+                        "timestamp": "2026-11-20T10:01:00.000Z",
+                        "message": {"role": "user", "content": [{"type": "text", "text": format!(
+                            "<skill name=\"review\" location=\"{skill_file}\">\nBody\n</skill>"
+                        )}]}
+                    }),
+                ],
+                "pi-skill-block-v1",
+                ActivityConfidence::Confirmed,
+                Some(1_795_168_860_000),
+            ),
+            (
+                HarnessId::Cursor,
+                "Users-me-project/agent-transcripts/chat/chat.jsonl",
+                vec![serde_json::json!({
+                    "role": "assistant",
+                    "message": {"content": [
+                        {"type": "tool_use", "name": "Read", "input": {"path": skill_file}}
+                    ]}
+                })],
+                "cursor-read-tool-path-v1",
+                ActivityConfidence::Inferred,
+                // Dated by its file.
+                None,
+            ),
+        ] {
+            let (_home, gateway, source, root) = usage_source(harness)?;
+            // A Skill is a folder; its receipt lists the SKILL.md the harness reads.
+            let mut review = agent_binding("review", harness);
+            review.kind = ResourceKind::Skill;
+            let installation = &mut review.installations[0];
+            "/tmp/skills/review".clone_into(&mut installation.artifact_root);
+            installation.files = vec![domain::installation::ReceiptFile {
+                relative_path: "SKILL.md".to_owned(),
+                absolute_path: skill_file.to_owned(),
+                digest: "digest".to_owned(),
+                executable: false,
+            }];
+            let transcript = root.join(transcript);
+            fs::create_dir_all(transcript.parent().ok_or("missing transcript parent")?)?;
+            fs::write(
+                &transcript,
+                records
+                    .iter()
+                    .map(|record| record.to_string() + "\n")
+                    .collect::<String>(),
+            )?;
 
-        let batch = gateway.observe(&full_scan(source, vec![review], 1_795_168_900_000))?;
+            let batch = gateway.observe(&full_scan(source, vec![review], 1_795_168_900_000))?;
 
-        let [observation] = batch.observations.as_slice() else {
-            return Err(format!("one load expected, got {:?}", batch.observations).into());
-        };
-        assert_eq!(observation.harness, HarnessId::Pi);
-        assert_eq!(observation.detection_method, "pi-skill-block-v1");
-        assert_eq!(
-            observation.confidence,
-            engine::insights::activity::ActivityConfidence::Confirmed
-        );
-        assert_eq!(observation.observed_at_ms, 1_795_168_860_000);
-        assert_eq!(batch.sessions.len(), 1);
-        assert!(batch.offers.is_empty());
-        batch.validate()?;
+            let [observation] = batch.observations.as_slice() else {
+                return Err(format!("{harness:?}: one load, got {:?}", batch.observations).into());
+            };
+            assert_eq!(
+                (
+                    observation.harness,
+                    observation.detection_method.as_str(),
+                    observation.confidence
+                ),
+                (harness, method, confidence)
+            );
+            if let Some(dated_ms) = dated_ms {
+                assert_eq!(observation.observed_at_ms, dated_ms, "{harness:?}");
+            }
+            assert_eq!(batch.sessions.len(), 1, "{harness:?}");
+            assert!(batch.offers.is_empty(), "{harness:?}");
+            batch.validate()?;
+        }
         Ok(())
     }
 
-    #[test]
-    fn cursor_transcripts_report_reads_of_skill_files() -> TestResult {
-        let (_home, gateway, source, root) = usage_source(HarnessId::Cursor)?;
-        let mut review = agent_binding("review", HarnessId::Cursor);
-        // A Skill is a folder; its receipt lists the SKILL.md Cursor reads.
-        review.kind = ResourceKind::Skill;
-        let skill_file = PathBuf::from("/tmp/skills/review/SKILL.md");
-        let installation = &mut review.installations[0];
-        "/tmp/skills/review".clone_into(&mut installation.artifact_root);
-        installation.files = vec![domain::installation::ReceiptFile {
-            relative_path: "SKILL.md".to_owned(),
-            absolute_path: skill_file.display().to_string(),
-            digest: "digest".to_owned(),
-            executable: false,
-        }];
-        let transcript = root.join("Users-me-project/agent-transcripts/chat/chat.jsonl");
-        fs::create_dir_all(transcript.parent().ok_or("missing transcript parent")?)?;
-        fs::write(
-            &transcript,
-            serde_json::json!({
-                "role": "assistant",
-                "message": {"content": [
-                    {"type": "tool_use", "name": "Read", "input": {"path": skill_file}}
-                ]}
-            })
-            .to_string()
-                + "\n",
-        )?;
-
-        let batch = gateway.observe(&full_scan(source, vec![review], 2_000))?;
-
-        let [observation] = batch.observations.as_slice() else {
-            return Err(format!("one load expected, got {:?}", batch.observations).into());
-        };
-        assert_eq!(observation.harness, HarnessId::Cursor);
-        assert_eq!(observation.detection_method, "cursor-read-tool-path-v1");
-        assert_eq!(
-            observation.confidence,
-            engine::insights::activity::ActivityConfidence::Inferred
-        );
-        assert_eq!(batch.sessions.len(), 1);
-        assert!(batch.offers.is_empty());
-        batch.validate()?;
-        assert!(!records_offered_skills(
-            CURSOR_AGENT_TRANSCRIPTS_JSONL_PARSER
-        ));
-        assert!(!times_loads(CURSOR_AGENT_TRANSCRIPTS_JSONL_PARSER));
-        Ok(())
-    }
-
-    /// Which parsers date each load and which list the Skills a session offered.
+    /// Cursor dates a load by its file, and only Claude Code and Codex list the Skills a session
+    /// offered.
     #[test]
     fn parsers_say_whether_they_time_loads_and_record_offers() {
-        assert!(times_loads(CLAUDE_CODE_PROJECTS_JSONL_PARSER));
-        assert!(times_loads(CODEX_ROLLOUT_JSONL_PARSER));
-        // Pi dates every entry, but no session lists the Skills it offered.
-        assert!(times_loads(PI_SESSIONS_JSONL_PARSER));
-        assert!(!records_offered_skills(PI_SESSIONS_JSONL_PARSER));
-        assert!(records_offered_skills(CODEX_ROLLOUT_JSONL_PARSER));
-        assert!(!records_offered_skills("unknown-parser"));
+        for (parser, times, offers) in [
+            (CLAUDE_CODE_PROJECTS_JSONL_PARSER, true, true),
+            (CODEX_ROLLOUT_JSONL_PARSER, true, true),
+            (CURSOR_AGENT_TRANSCRIPTS_JSONL_PARSER, false, false),
+            (OPENCODE_SQLITE_PARSER, true, false),
+            (PI_SESSIONS_JSONL_PARSER, true, false),
+            ("unknown-parser", false, false),
+        ] {
+            assert_eq!(
+                (times_loads(parser), records_offered_skills(parser)),
+                (times, offers),
+                "{parser}"
+            );
+        }
     }
 
     #[test]
@@ -1374,7 +1368,6 @@ mod tests {
         assert_eq!(batch.sessions[0].session_key, offer.session_key);
         assert!(batch.observations.is_empty());
         batch.validate()?;
-        assert!(records_offered_skills(CLAUDE_CODE_PROJECTS_JSONL_PARSER));
         Ok(())
     }
 

@@ -1843,23 +1843,10 @@ fn usage_listing_tokens(entrypoint_path: &str, rendered: &str) -> Option<u64> {
     .map(|footprint| footprint.listing_tokens)
 }
 
+/// Idle tokens count the listing usage counts, as delivered: delivery adds a missing `name` (the
+/// slug) and `description` before a harness lists the Skill.
 #[test]
-fn idle_tokens_count_the_listing_usage_counts() -> TestResult {
-    let fixture = skill()?;
-    let ArmInput::Revision { resource, .. } = &fixture.skill.arm else {
-        return Err("the fixture is a Revision".into());
-    };
-    let facts = super::arm::revision_facts(&fixture.skill.arm).ok_or("a Revision has facts")?;
-    assert_eq!(
-        facts.idle_tokens,
-        usage_listing_tokens(&resource.entrypoint_path, &resource.entrypoint_content),
-    );
-    assert!(facts.idle_tokens.is_some());
-    Ok(())
-}
-
-#[test]
-fn idle_tokens_without_frontmatter_count_the_delivered_listing() -> TestResult {
+fn idle_tokens_count_the_delivered_listing() -> TestResult {
     let fixture = skill()?;
     let ArmInput::Revision {
         revision_id,
@@ -1869,24 +1856,26 @@ fn idle_tokens_without_frontmatter_count_the_delivered_listing() -> TestResult {
     else {
         return Err("the fixture is a Revision".into());
     };
-    let mut fields = (**resource).clone();
-    fields.entrypoint_content = "# Haiku\n\nWrite three lines.\n".to_owned();
-    let resource = domain::resource::Resource::try_from_fields(fields)?;
-    // Delivery adds the missing `name` (the slug) and `description` before a harness lists it.
-    let rendered = format!(
-        "---\nname: {}\ndescription: {}\n---\n\n# Haiku\n\nWrite three lines.\n",
+    let body = "# Haiku\n\nWrite three lines.\n";
+    let completed = format!(
+        "---\nname: {}\ndescription: {}\n---\n\n{body}",
         resource.slug.as_str(),
         resource.description
     );
-    let expected = usage_listing_tokens(&resource.entrypoint_path, &rendered);
-    let arm = ArmInput::Revision {
-        revision_id,
-        resource: Box::new(resource),
-        bundle,
-    };
-    let facts = super::arm::revision_facts(&arm).ok_or("a Revision has facts")?;
-    assert_eq!(facts.idle_tokens, expected);
-    assert!(expected.is_some());
+    let own = resource.entrypoint_content.clone();
+    for (content, delivered) in [(own.clone(), own), (body.to_owned(), completed)] {
+        let mut fields = (**resource).clone();
+        fields.entrypoint_content = content;
+        let arm = ArmInput::Revision {
+            revision_id: revision_id.clone(),
+            resource: Box::new(domain::resource::Resource::try_from_fields(fields)?),
+            bundle: bundle.clone(),
+        };
+        let facts = super::arm::revision_facts(&arm).ok_or("a Revision has facts")?;
+        let expected = usage_listing_tokens(&resource.entrypoint_path, &delivered);
+        assert!(expected.is_some(), "{delivered}");
+        assert_eq!(facts.idle_tokens, expected, "{delivered}");
+    }
     Ok(())
 }
 

@@ -168,68 +168,72 @@ mod tests {
     /// not the harness is there, and only a harness both chosen and found is active.
     #[test]
     fn a_harness_is_enabled_by_choice_and_active_once_detected() -> std::io::Result<()> {
-        let none = Vec::new;
-        let codex = || vec![HarnessId::Codex];
-        let cursor = || vec![HarnessId::Cursor];
-        // (confirmed, chosen, detected), then (enabled, active).
-        for ((confirmed, chosen, detected), (enabled, active)) in [
-            ((false, none(), true), (true, true)),
-            ((false, none(), false), (false, false)),
-            ((true, codex(), true), (true, true)),
-            ((true, codex(), false), (true, false)),
-            ((true, none(), true), (false, false)),
-            ((true, cursor(), true), (false, false)),
-            ((true, cursor(), false), (false, false)),
+        for (harness, other, name) in [
+            (HarnessId::Codex, HarnessId::Cursor, ".codex"),
+            (HarnessId::Cursor, HarnessId::Codex, ".cursor"),
         ] {
-            let case = format!("confirmed {confirmed}, chosen {chosen:?}, detected {detected}");
-            let configuration = HarnessConfiguration::new(confirmed, chosen);
-            let home = tempdir()?;
-            let environment = HarnessEnvironment::for_home(home.path());
-            let folder = home.path().join(".codex");
-            let codex_state = || {
-                configuration
-                    .read_model(&environment)
-                    .harnesses
-                    .into_iter()
-                    .find(|state| state.harness == HarnessId::Codex)
-            };
-            // The folder appears or goes after a first read: detection is never remembered.
-            if detected {
+            // (confirmed, chosen, detected), then (enabled, active).
+            for ((confirmed, chosen, detected), (enabled, active)) in [
+                ((false, vec![], true), (true, true)),
+                ((false, vec![], false), (false, false)),
+                ((true, vec![harness], true), (true, true)),
+                ((true, vec![harness], false), (true, false)),
+                ((true, vec![], true), (false, false)),
+                ((true, vec![other], true), (false, false)),
+                ((true, vec![other], false), (false, false)),
+            ] {
+                let case = format!(
+                    "{harness:?}: confirmed {confirmed}, chosen {chosen:?}, detected {detected}"
+                );
+                let configuration = HarnessConfiguration::new(confirmed, chosen);
+                let home = tempdir()?;
+                let environment = HarnessEnvironment::for_home(home.path());
+                let folder = home.path().join(name);
+                let state_now = || {
+                    configuration
+                        .read_model(&environment)
+                        .harnesses
+                        .into_iter()
+                        .find(|state| state.harness == harness)
+                };
+                // The folder appears or goes after a first read: detection is never remembered.
+                if detected {
+                    assert_eq!(
+                        state_now().map(|state| state.detected),
+                        Some(false),
+                        "{case}"
+                    );
+                    fs::create_dir(&folder)?;
+                } else {
+                    fs::create_dir(&folder)?;
+                    assert_eq!(
+                        state_now().map(|state| state.detected),
+                        Some(true),
+                        "{case}"
+                    );
+                    fs::remove_dir(&folder)?;
+                }
                 assert_eq!(
-                    codex_state().map(|state| state.detected),
-                    Some(false),
+                    (
+                        configuration.is_enabled(harness, &environment),
+                        configuration.is_active(harness, &environment),
+                    ),
+                    (enabled, active),
                     "{case}"
                 );
-                fs::create_dir(&folder)?;
-            } else {
-                fs::create_dir(&folder)?;
                 assert_eq!(
-                    codex_state().map(|state| state.detected),
-                    Some(true),
+                    state_now(),
+                    Some(DeviceHarnessState {
+                        harness,
+                        detected,
+                        enabled,
+                        active,
+                        folder: Some(format!("~/{name}")),
+                        folder_from_env: None,
+                    }),
                     "{case}"
                 );
-                fs::remove_dir(&folder)?;
             }
-            assert_eq!(
-                (
-                    configuration.is_enabled(HarnessId::Codex, &environment),
-                    configuration.is_active(HarnessId::Codex, &environment),
-                ),
-                (enabled, active),
-                "{case}"
-            );
-            assert_eq!(
-                codex_state(),
-                Some(DeviceHarnessState {
-                    harness: HarnessId::Codex,
-                    detected,
-                    enabled,
-                    active,
-                    folder: Some("~/.codex".to_owned()),
-                    folder_from_env: None,
-                }),
-                "{case}"
-            );
         }
         Ok(())
     }
