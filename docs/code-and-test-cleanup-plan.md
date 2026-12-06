@@ -38,6 +38,18 @@ The `watch_task_tests` own-harness-write cases keep `300ms`: their window,
 on. Real waits left: the native-watcher poll in `library_watch_tests`, `owner.rs` and
 `verify_requires_feature.rs` cross-process polls.
 
+Phase 3 in progress (2026-12-06). P3.1 built: 31 hand-built headings use `heading` at the D3
+levels (Evals' loading, failed and empty pages get a hidden level 1; install questions move to
+2/3; an edited Resource name keeps its level 2 through the new `hidden_heading`); about 20
+hand-built lines use `muted_line`/`text_line`/`plain_status_line` (which now returns its
+element, so callers keep their text size); Discover's `status_line` is gone; Sources' read and
+check failures are `RefreshStatus::failed`; `Tone::text_color` is public. Each route's
+scenarios end on a frame with exactly one level 1 heading and no skipped level
+(`<route>_headings_outline_the_page` in `apps/desktop/src/verify_app_tests.rs`, from
+`gpui_verify::outline`). P3.2 started: `SettingRow::leading` and `accessibility_label` exist;
+the nine `settings_row_with_leading` sites, `drafting_row`, one `settings_panel` and the
+shared `features` module are still to do. P3.3 and P3.4 not started.
+
 Starting point:
 
 - About 470k lines of Rust and 4,227 tests (`#[test]` and `#[gpui::test]`).
