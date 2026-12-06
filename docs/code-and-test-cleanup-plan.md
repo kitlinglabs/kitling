@@ -9,13 +9,15 @@ code; nothing was measured. Each step names the check that proves it.
 
 ## Status (2026-12-06)
 
-Nothing in this plan is built. Its open decisions (D1–D4) were settled on 2026-12-06; see
-Decisions.
+In progress. Its open decisions (D1–D4) were settled on 2026-12-06; see Decisions. Built so far
+(2026-12-06): P0.2 (`proptest`, with the first properties on storage timestamps), P0.3 (the
+`cargo xtask refusals` gate), P0.4, and P1.3 (library-backend, about −1,100 lines).
 
 Starting point:
 
 - About 470k lines of Rust and 4,227 tests (`#[test]` and `#[gpui::test]`).
-- 158 bare `assert!(x.is_err())`, which [testing.md](testing.md) bans; 42 `thread::sleep` in tests.
+- 343 bare `assert!(x.is_err())` (counted by `cargo xtask refusals`, multi-line asserts
+  included), which [testing.md](testing.md) bans; 42 `thread::sleep` in tests.
 - No property-based tests and no `proptest` dependency.
 - The shared test-support modules are nearly empty: `runtime/src/test_support.rs` holds only
   `test_id`, `desktop-app/src/resource_test_support.rs` one fixture. Every test file defines its
@@ -58,8 +60,9 @@ Settled by this plan:
 - **Property tests** use `proptest` as a workspace dev-dependency. Default case counts stay low
   (`PROPTEST_CASES` 64 locally); CI may raise them. Each property states its invariant in its
   name.
-- **Refusal asserts** go through one macro per crate family (`assert_refused!`), and a gate keeps
-  new bare `is_err()` asserts out (P0.3).
+- **Refusal asserts** match the error with `assert!(matches!(result, Err(..)), "{result:?}")`,
+  as [testing.md](testing.md) already shows; no new macro. `cargo xtask refusals` keeps new bare
+  `is_err()` asserts out (P0.3).
 - **Backend error variants (D1, settled 2026-12-06).** `SqliteLibraryBackendError` gains
   `conflict`, `invalid` and `validation` constructors; `Index` and `Library` stay separate
   variants (P5.3). A merge would not fix the wording: `Index` wraps refusals such as "Prompt nope
@@ -107,12 +110,12 @@ Lays the ground every later phase uses. No production code changes.
 
   Only the helpers land here; callers migrate in P1. Check: `cargo check --all-targets` on each
   crate.
-- **P0.2 `proptest`.** Add to `[workspace.dependencies]` and as a dev-dependency of `domain`,
-  `storage`, `engine`, `protocol`, `harnesses`, `runtime`, `desktop-features`, `desktop-ui`,
-  `gpui-verify`. Check: `cargo tree -d` shows no new duplicate versions.
-- **P0.3 Refusal assert macro and gate.** `assert_refused!(expr, Pattern)` that prints the actual
-  result on failure. A `cargo xtask` gate fails on new `assert!(… .is_err())` in test code
-  (baseline file listing existing sites, shrinking to empty by the end of P2).
+- **P0.2 `proptest`.** Add to `[workspace.dependencies]`; each crate takes it as a
+  dev-dependency with its first property (Phase 8). `PROPTEST_CASES` is 64 in
+  `.cargo/config.toml`.
+- **P0.3 Refusal gate.** `cargo xtask refusals`, a `cargo xtask verify` gate, counts bare
+  `assert!(… .is_err())` in `crates/`, `apps/` and `xtask/` and ratchets the count (`KNOWN`):
+  more fails, fewer fails until `KNOWN` is lowered. It reaches 0 by the end of P2.
 - **P0.4 Update [testing.md](testing.md)** with the copy-pinning rule, the table-vs-macro rule,
   the property-test conventions, and "tests that need a tool (git, root) fail in CI when it is
   missing, never return `Ok(())`".
@@ -148,7 +151,7 @@ Check per step: the crate's tests pass with the same test count as before.
 
 ## Phase 2: Make every test able to fail for the right reason
 
-No deletions; the biggest gain in trust. About 160 assert rewrites.
+No deletions; the biggest gain in trust. About 340 assert rewrites.
 
 - **P2.1 Refusals match their error.** Security-relevant first:
   - git `ext::`/helper fetch (`runtime/src/git/tests.rs:1658, 1661`) and the 9 other git sites;
@@ -197,7 +200,7 @@ No deletions; the biggest gain in trust. About 160 assert rewrites.
   `desktop-app/src/supervisor/sources.rs:973`. Weak counts (`events.len() == 1`) assert which
   event survived.
 
-Check: P0.3's baseline is empty; the touched crates' tests pass.
+Check: `cargo xtask refusals` reports 0 left; the touched crates' tests pass.
 
 ## Phase 3: Use the UI primitives that exist, and add the missing ones
 

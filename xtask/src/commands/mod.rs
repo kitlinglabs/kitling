@@ -4,6 +4,7 @@ pub mod fixtures;
 pub mod macos;
 pub mod mutants;
 pub mod performance;
+pub mod refusals;
 pub mod size;
 pub mod skills;
 pub mod verify;
@@ -86,6 +87,8 @@ pub enum Command {
         #[command(subcommand)]
         command: size::Command,
     },
+    /// Check that tests match the error a refusal returns, not any error.
+    Refusals,
     /// Check that the agent skills in `.claude/skills` still match the repository.
     Skills,
     /// Verify desktop changes: gates, sandboxed scenarios, screenshots, and baselines.
@@ -103,6 +106,7 @@ pub fn run(command: Command) -> Result<()> {
         Command::Macos { command } => macos::run(command),
         Command::Mutants(options) => mutants::run(&options),
         Command::Perf { command } => performance::run(command),
+        Command::Refusals => refusals::run(),
         Command::Size { command } => size::run(command),
         Command::Skills => skills::run(),
         Command::Verify(args) => verify::run(&args),

@@ -423,6 +423,7 @@ cargo xtask verify --full [--update-baselines] [--no-shots] [--no-cache] [--json
    |---|---|
    | `cargo fmt --all --check` | same |
    | `cargo xtask arch`: dependencies point inward ([ddd-architecture-plan.md](ddd-architecture-plan.md)); known violations are ratcheted in `xtask/arch-allowlist.toml`, so after a fix run `cargo xtask arch --prune` | same |
+   | `cargo xtask refusals`: no new test assert accepts any error (`assert!(x.is_err())`, [testing.md](testing.md)); the count left is ratcheted in `xtask/src/commands/refusals.rs` (`KNOWN`), so after a fix lower it to the count the check prints | same |
    | `cargo xtask skills`: the agent skills in `.claude/skills` match the repository (a copied upstream guide is from the pinned `gpui-component` rev, and the repository paths and Rust items the skills name exist); after a gpui-component bump run `.claude/skills/kitling-gpui/scripts/sync-upstream.sh` | same |
    | `cargo clippy -p <changed packages> --all-targets --locked -- -D warnings` | `cargo clippy --workspace --all-targets …` |
    | `cargo clippy --workspace --locked -- -D warnings` (the plain build: catches test-support-only code leaking into it, without code generation) | same |

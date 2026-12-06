@@ -92,6 +92,12 @@ pub const CONFIG: Config = Config {
                    run `cargo xtask arch --prune`",
         },
         Check {
+            name: "refusals",
+            args: &["xtask", "refusals"],
+            hint: "match the refusal's error variant instead of `assert!(x.is_err())` \
+                   (docs/testing.md); after fixing some, lower `KNOWN` as the message says",
+        },
+        Check {
             name: "skills",
             args: &["xtask", "skills"],
             hint: "after a gpui-component bump, run \

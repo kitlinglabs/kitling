@@ -353,7 +353,7 @@ fn desktop_violations(src: &Path) -> Result<BTreeMap<Key, usize>> {
     Ok(found)
 }
 
-fn collect_rust_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+pub(super) fn collect_rust_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(dir).with_context(|| format!("could not list {}", dir.display()))? {
         let path = entry?.path();
         if path.is_dir() {
