@@ -104,7 +104,13 @@ mod tests {
         let output = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
                       /dev/disk3s5 482797652 398000000 57671680 88% /System/Volumes/Data\n";
         assert_eq!(parse_df(output)?, 57_671_680 * 1024);
-        assert!(parse_df("Filesystem\n").is_err());
+        assert_eq!(
+            parse_df("Filesystem\n")
+                .err()
+                .map(|error| error.to_string())
+                .as_deref(),
+            Some("df printed no volume")
+        );
         Ok(())
     }
 }

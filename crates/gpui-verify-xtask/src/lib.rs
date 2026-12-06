@@ -1440,12 +1440,25 @@ mod tests {
 
     #[test]
     fn rejects_conflicting_flags() {
-        for arguments in [
-            &["xtask", "verify", "--update-baselines", "--no-shots"][..],
-            &["xtask", "verify", "--adhoc", "a.json", "--scenario", "x"],
-            &["xtask", "verify-stamp"],
+        use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
+        for (arguments, kind) in [
+            (
+                &["xtask", "verify", "--update-baselines", "--no-shots"][..],
+                ArgumentConflict,
+            ),
+            (
+                &["xtask", "verify", "--adhoc", "a.json", "--scenario", "x"],
+                ArgumentConflict,
+            ),
+            (&["xtask", "verify-stamp"], MissingRequiredArgument),
         ] {
-            assert!(Cli::try_parse_from(arguments).is_err(), "{arguments:?}");
+            assert_eq!(
+                Cli::try_parse_from(arguments)
+                    .map(drop)
+                    .map_err(|error| error.kind()),
+                Err(kind),
+                "{arguments:?}"
+            );
         }
     }
 
@@ -1459,7 +1472,12 @@ mod tests {
             };
             assert_eq!(options.mode(), mode);
         }
-        assert!(Cli::try_parse_from(["xtask", "verify-stamp", "--check", "--gate"]).is_err());
+        assert_eq!(
+            Cli::try_parse_from(["xtask", "verify-stamp", "--check", "--gate"])
+                .map(drop)
+                .map_err(|error| error.kind()),
+            Err(clap::error::ErrorKind::ArgumentConflict)
+        );
         Ok(())
     }
 
@@ -1515,8 +1533,11 @@ mod tests {
             "--scenario=x",
             "--adhoc=a.json",
         ] {
-            assert!(
-                Cli::try_parse_from(["xtask", "verify", "--full", conflicting]).is_err(),
+            assert_eq!(
+                Cli::try_parse_from(["xtask", "verify", "--full", conflicting])
+                    .map(drop)
+                    .map_err(|error| error.kind()),
+                Err(clap::error::ErrorKind::ArgumentConflict),
                 "{conflicting}"
             );
         }

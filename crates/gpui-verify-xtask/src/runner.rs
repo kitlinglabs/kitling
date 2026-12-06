@@ -385,20 +385,35 @@ mod tests {
 
     #[test]
     fn rejects_contract_violations() {
-        assert!(parse_line(SCHEMA, "warning: not json").is_err());
-        assert!(
-            parse_line(
+        assert_eq!(
+            message(parse_line(SCHEMA, "warning: not json")).as_deref(),
+            Some("runner wrote non-JSON: warning: not json")
+        );
+        assert_eq!(
+            message(parse_line(
                 SCHEMA,
                 &SUMMARY.replace("kitling.verify/1", "kitling.verify/2")
-            )
-            .is_err()
+            ))
+            .as_deref(),
+            Some("runner wrote schema kitling.verify/2, expected kitling.verify/1")
         );
-        assert!(parse_line(SCHEMA, r#"{"schema":"kitling.verify/1","kind":"other"}"#).is_err());
-        assert!(collect(SCHEMA, [RESULT]).is_err(), "missing summary");
-        assert!(
-            collect(SCHEMA, [SUMMARY, RESULT]).is_err(),
-            "line after summary"
+        let other = r#"{"schema":"kitling.verify/1","kind":"other"}"#;
+        assert_eq!(
+            message(parse_line(SCHEMA, other)),
+            Some(format!("runner wrote an invalid line: {other}"))
         );
+        assert_eq!(
+            message(collect(SCHEMA, [RESULT])).as_deref(),
+            Some("runner exited without a summary line")
+        );
+        assert_eq!(
+            message(collect(SCHEMA, [SUMMARY, RESULT])).as_deref(),
+            Some("runner wrote a line after its summary")
+        );
+    }
+
+    fn message<T>(result: anyhow::Result<T>) -> Option<String> {
+        result.err().map(|error| error.to_string())
     }
 
     #[test]
@@ -461,13 +476,17 @@ mod tests {
             ],
         )?;
         assert_eq!(ids, ["resources/empty", "settings/general"]);
-        assert!(parse_scenario_ids(SCHEMA, [SUMMARY]).is_err());
-        assert!(
-            parse_scenario_ids(
+        assert_eq!(
+            message(parse_scenario_ids(SCHEMA, [SUMMARY])),
+            Some(format!("runner listed an invalid line: {SUMMARY}"))
+        );
+        assert_eq!(
+            message(parse_scenario_ids(
                 SCHEMA,
                 [r#"{"schema":"kitling.verify/2","kind":"scenario","id":"resources/empty"}"#]
-            )
-            .is_err()
+            ))
+            .as_deref(),
+            Some("runner listed schema kitling.verify/2, expected kitling.verify/1")
         );
         Ok(())
     }
