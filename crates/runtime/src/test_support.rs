@@ -10,13 +10,6 @@ use crate::library::LibraryRuntime;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-pub fn test_id<T>(value: impl Into<String>) -> T
-where
-    T: TryFrom<String, Error = domain::errors::ValidationError>,
-{
-    T::try_from(value.into()).unwrap_or_else(|error| panic!("invalid test identifier: {error}"))
-}
-
 /// A temp folder holding a Library (`library`) and a harness home (`home`) beside it.
 pub struct TestLibrary {
     pub folder: TempDir,

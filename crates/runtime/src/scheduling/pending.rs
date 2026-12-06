@@ -427,9 +427,9 @@ impl<M> PendingLibraryWork<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::test_id;
     use domain::{draft::ResourceDraft, identifiers::DraftId};
     use engine::{errors::RequestError, library_runtime::MAX_RESOURCE_REVISION_PAGE_SIZE};
+    use storage::test_support::test_id;
 
     fn queue<M>(max_pending_mutations: usize) -> PendingLibraryWork<M> {
         PendingLibraryWork::with_limits(

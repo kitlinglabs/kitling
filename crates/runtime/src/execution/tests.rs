@@ -10,7 +10,7 @@ use crate::library::LibraryRuntime;
 use crate::outcomes::{CreatedResourceDelivery, LibraryMutationFailureKind, LibraryMutationUpdate};
 use crate::reconciliation_request::{HarnessReconciliationRequest, HarnessReconciliationScope};
 use crate::scheduling::{LibraryExecutionClass, MutationRequest};
-use crate::test_support::{TestResult, test_id};
+use crate::test_support::TestResult;
 use engine::{
     commands::{CommandResult, LibraryCommand},
     library_runtime::{
@@ -19,6 +19,7 @@ use engine::{
     },
 };
 use std::path::Path;
+use storage::test_support::test_id;
 
 fn test_coordinator(
     home: &Path,

@@ -811,9 +811,9 @@ fn source_and_library_events_coalesce_without_crossing_refresh_boundaries() {
         drain_pending(&mailbox),
         vec![WatchMessage::Event(WatchInvalidation {
             library: Some(LibraryWatchChange {
-                resource_ids: Some(vec![crate::test_id::<domain::identifiers::ResourceId>(
-                    "one"
-                )]),
+                resource_ids: Some(vec![
+                    desktop_app::test_id::<domain::identifiers::ResourceId>("one")
+                ]),
                 root_changed: false,
                 rescan: false,
             }),

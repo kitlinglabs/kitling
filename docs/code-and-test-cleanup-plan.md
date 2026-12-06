@@ -104,7 +104,10 @@ Lays the ground every later phase uses. No production code changes.
   - `harnesses`: `test_fixtures.rs` (`resource`, `bundle`, `user_target`) and
     `activity/test_support.rs` (`temporary`, `write_jsonl`, `observe(format, …)`, `events`,
     `ActivityResource::skill_dir`).
-  - `domain`: `test-support` feature with the one `test_id`; delete the 5 other copies.
+  - `test_id`: runtime uses `storage::test_support::test_id` and the desktop binary
+    `desktop_app::test_id`, deleting their copies. No `domain` `test-support` feature: enabling
+    it in test builds would give `domain` and every crate above it a second build, against
+    [testing.md](testing.md)'s one-build rule, to save about 30 lines.
   - `gpui-verify/src/query.rs`: `Query::id`, `with_id`, `Query::{status, button, heading}`;
     `Seed::fixture()` in `verify/scenario.rs`.
 

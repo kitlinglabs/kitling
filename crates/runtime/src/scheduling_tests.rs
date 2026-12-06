@@ -1,5 +1,6 @@
 use super::*;
-use crate::test_support::{TestResult, test_id};
+use crate::test_support::TestResult;
+use storage::test_support::test_id;
 
 fn poll_delay(shutdown: &Receiver<()>, timer: impl Future<Output = ()>) -> Option<Delay> {
     let mut delay = std::pin::pin!(delay_unless_shutdown(shutdown, timer));
