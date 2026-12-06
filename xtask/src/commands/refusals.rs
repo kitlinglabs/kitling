@@ -15,7 +15,7 @@ use super::{EXIT_REGRESSION, arch::collect_rust_files, failure};
 use crate::support::fs::repo_root;
 
 /// Bare refusal asserts left in the workspace. Lower it as they are fixed; never raise it.
-const KNOWN: usize = 30;
+const KNOWN: usize = 25;
 
 /// Where the workspace's Rust code lives; `patches/` is vendored upstream code.
 const ROOTS: [&str; 3] = ["crates", "apps", "xtask"];

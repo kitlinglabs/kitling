@@ -213,11 +213,19 @@ fn edits_respect_the_persisted_draft_generation_limit() {
         i64::MAX as u64 - 1,
     );
     let edited = snapshot("Edited", "# Edited");
-    assert!(session.edit(ResourceKind::Skill, edited.clone()).is_ok());
+    session
+        .edit(ResourceKind::Skill, edited.clone())
+        .unwrap_or_else(|error| panic!("the last generation is admitted: {error}"));
     assert_eq!(session.draft_generation(), i64::MAX as u64);
-    assert!(session.edit(ResourceKind::Skill, edited.clone()).is_ok());
+    session
+        .edit(ResourceKind::Skill, edited.clone())
+        .unwrap_or_else(|error| panic!("an unchanged edit needs no generation: {error}"));
 
-    assert!(session.edit(ResourceKind::Agent, original).is_err());
+    let refused = session.edit(ResourceKind::Agent, original);
+    assert!(
+        matches!(refused, Err(message) if message.contains("generation limit")),
+        "{refused:?}"
+    );
     assert_eq!(session.draft_generation(), i64::MAX as u64);
     assert_eq!(session.kind(), Some(ResourceKind::Skill));
     let request = session

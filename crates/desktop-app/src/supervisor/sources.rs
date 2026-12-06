@@ -973,7 +973,7 @@ mod tests {
         catalog.settle(false, first);
         assert!(
             catalog.begin(first + CHECK_TICK),
-            "a failed refresh waits a day"
+            "a failed refresh is tried again at the next check, not a day later"
         );
         catalog.settle(true, first + CHECK_TICK);
         assert!(!catalog.begin(first + CHECK_TICK * 2));

@@ -1048,7 +1048,7 @@ fn registered_libraries_are_served_to_the_cli_until_unregistered(cx: &mut TestAp
         .unwrap_or_else(|error| panic!("library location: {error}"));
     subscription.unregister();
     cx.run_until_parked();
-    assert!(handle.state.borrow().agent_hosts.find(None).is_err());
+    assert_no_library_served(&handle);
     assert!(
         matches!(
             runtime::owner::RuntimeOwner::acquire(&location),
@@ -1289,7 +1289,10 @@ fn agent_changes_apply_wake_watchers_and_are_reported_for_undo(cx: &mut TestAppC
         .unwrap_or_else(|| panic!("registered libraries serve proposals"));
     let host = handle.command_line_host_for_test();
     cx.run_until_parked();
-    assert!(changes.try_recv().is_err(), "nothing was proposed yet");
+    assert!(
+        matches!(changes.try_recv(), Err(async_channel::TryRecvError::Empty)),
+        "nothing was proposed yet"
+    );
 
     let agent_changes = handle
         .watch_agent_changes(&library)
@@ -1891,9 +1894,16 @@ fn a_retired_library_admits_no_more_commands(cx: &mut TestAppContext) {
     subscription.unregister();
     cx.run_until_parked();
 
+    let refused = read(&host);
     assert!(
-        read(&host).is_err(),
-        "the retired Library still ran a CLI session's command"
+        matches!(
+            &refused,
+            Err(runtime::errors::CommandFailure {
+                class: engine::errors::FailureClass::Busy,
+                detail,
+            }) if *detail == engine::errors::AdmissionError::Closed.to_string()
+        ),
+        "the retired Library still ran a CLI session's command: {refused:?}"
     );
 }
 
@@ -1903,7 +1913,7 @@ fn shutdown_interrupts_every_host(cx: &mut TestAppContext) {
     let host = library_host(&handle, root.path());
     assert!(!host.interrupted());
     handle.shutdown();
-    assert!(handle.state.borrow().agent_hosts.find(None).is_err());
+    assert_no_library_served(&handle);
     assert!(host.interrupted(), "shutdown never reached the host");
     drop(subscription);
 }
@@ -2455,4 +2465,19 @@ fn a_changed_target_root_raises_a_notice_before_delivery(cx: &mut TestAppContext
             .contains(&HarnessId::Codex)
     );
     subscription.unregister();
+}
+
+/// The app serves no Library to the CLI any more.
+fn assert_no_library_served(handle: &SupervisorHandle) {
+    let found = handle.state.borrow().agent_hosts.find(None).map(|_| ());
+    assert!(
+        matches!(
+            &found,
+            Err(protocol::response::ErrorBody {
+                code: protocol::response::ErrorCode::AppUnavailable,
+                ..
+            })
+        ),
+        "{found:?}"
+    );
 }

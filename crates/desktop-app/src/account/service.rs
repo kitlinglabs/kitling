@@ -667,18 +667,31 @@ mod tests {
     #[test]
     fn concurrent_restores_never_send_the_same_refresh_token_twice() {
         let client = Arc::new(FakeClient {
-            refresh_delay: std::time::Duration::from_millis(100),
+            during_refresh: Some(Box::new(|| {
+                assert!(
+                    matches!(
+                        CREDENTIAL_ROTATION.try_lock(),
+                        Err(std::sync::TryLockError::WouldBlock)
+                    ),
+                    "a refresh ran outside the credential rotation lock"
+                );
+            })),
             ..FakeClient::default()
         });
-        let store = Arc::new(store_with(&Credential::OAuth(oauth(
-            "access-1",
-            "refresh-1",
-            0,
-        ))));
+        let stale = Credential::OAuth(oauth("access-1", "refresh-1", 0));
+        let store = Arc::new(store_with(&stale));
+        // Both restores hold the same loaded credential before either refreshes, so the second
+        // to take the lock must re-read the store instead of spending `refresh-1` again.
+        let ready = Arc::new(std::sync::Barrier::new(2));
         let restores: Vec<_> = (0..2)
             .map(|_| {
-                let (client, store) = (Arc::clone(&client), Arc::clone(&store));
-                std::thread::spawn(move || restore_session(client.as_ref(), store.as_ref()))
+                let (client, store, ready) =
+                    (Arc::clone(&client), Arc::clone(&store), Arc::clone(&ready));
+                let stale = stale.clone();
+                std::thread::spawn(move || {
+                    ready.wait();
+                    restore_credential(client.as_ref(), store.as_ref(), Some(stale))
+                })
             })
             .collect();
         for restore in restores {

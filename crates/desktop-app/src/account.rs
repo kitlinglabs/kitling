@@ -493,7 +493,6 @@ pub mod fakes {
     use std::{
         collections::VecDeque,
         sync::atomic::{AtomicUsize, Ordering},
-        time::Duration,
     };
 
     pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -601,7 +600,8 @@ pub mod fakes {
         pub(crate) signed_out_tokens: Mutex<Vec<String>>,
         pub(crate) restores: AtomicUsize,
         pub(crate) refresh: Result<OAuthTokens, AccountClientError>,
-        pub(crate) refresh_delay: Duration,
+        /// Runs inside `refresh`, after the call is recorded.
+        pub(crate) during_refresh: Option<Box<dyn Fn() + Send + Sync>>,
         pub(crate) userinfo: Mutex<VecDeque<Result<HostedIdentity, AccountClientError>>>,
         pub(crate) revoke: Result<(), AccountClientError>,
         pub(crate) oauth_calls: Mutex<Vec<String>>,
@@ -617,7 +617,7 @@ pub mod fakes {
                 signed_out_tokens: Mutex::new(Vec::new()),
                 restores: AtomicUsize::new(0),
                 refresh: Ok(fresh_oauth("access-2", "refresh-2")),
-                refresh_delay: Duration::ZERO,
+                during_refresh: None,
                 userinfo: Mutex::new(VecDeque::new()),
                 revoke: Ok(()),
                 oauth_calls: Mutex::new(Vec::new()),
@@ -651,7 +651,9 @@ pub mod fakes {
 
         fn refresh(&self, refresh_token: &SecretString) -> Result<OAuthTokens, AccountClientError> {
             lock(&self.oauth_calls).push(format!("refresh {}", refresh_token.expose_secret()));
-            std::thread::sleep(self.refresh_delay);
+            if let Some(during_refresh) = &self.during_refresh {
+                during_refresh();
+            }
             self.refresh.clone()
         }
 

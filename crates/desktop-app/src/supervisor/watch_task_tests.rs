@@ -2,7 +2,13 @@ use super::*;
 use crate::library_watch::fixtures::{
     canonical_write, library_root_replaced, plugin_record_change, source_change,
 };
+use crate::pending_changes::OWN_WRITE_ECHO_WINDOW;
 use engine::library_runtime::SourceRefreshRequest;
+
+/// Just inside the window in which an own write's echo is recognised.
+const INSIDE_ECHO_WINDOW: Duration = OWN_WRITE_ECHO_WINDOW.saturating_sub(Duration::from_millis(1));
+/// Just past it.
+const PAST_ECHO_WINDOW: Duration = OWN_WRITE_ECHO_WINDOW.saturating_add(Duration::from_millis(1));
 
 #[test]
 fn a_plugin_record_write_enqueues_a_plugin_observation_and_no_source_scan() {
@@ -217,7 +223,7 @@ fn an_own_write_echo_wakes_no_subscriber_and_enqueues_no_reconcile(cx: &gpui::Te
         &cx.to_async(),
         &messages,
         coalesce_watch_messages(&messages),
-        written + Duration::from_millis(300),
+        written + INSIDE_ECHO_WINDOW,
     ));
 
     assert!(mailbox.try_recv().is_none(), "the subscriber was woken");
@@ -235,7 +241,7 @@ fn an_own_write_echo_keeps_the_source_part_of_its_batch(cx: &gpui::TestAppContex
         &cx.to_async(),
         &messages,
         coalesce_watch_messages(&messages),
-        written + Duration::from_millis(300),
+        written + INSIDE_ECHO_WINDOW,
     ));
 
     let delivery = mailbox
@@ -263,7 +269,7 @@ fn an_echo_naming_a_foreign_resource_too_is_processed_in_full(cx: &gpui::TestApp
         &cx.to_async(),
         &messages,
         coalesce_watch_messages(&messages),
-        written + Duration::from_millis(300),
+        written + INSIDE_ECHO_WINDOW,
     ));
 
     assert_processed_in_full(&watch, &mailbox);
@@ -278,7 +284,7 @@ fn an_own_write_reported_after_the_echo_window_is_processed_in_full(cx: &gpui::T
         &cx.to_async(),
         &messages,
         coalesce_watch_messages(&messages),
-        written + Duration::from_secs(2),
+        written + PAST_ECHO_WINDOW,
     ));
 
     assert_processed_in_full(&watch, &mailbox);
@@ -295,7 +301,7 @@ fn a_root_change_alongside_an_own_write_is_processed_in_full(cx: &gpui::TestAppC
         &cx.to_async(),
         &messages,
         coalesce_watch_messages(&messages),
-        written + Duration::from_millis(300),
+        written + INSIDE_ECHO_WINDOW,
     ));
 
     assert_processed_in_full(&watch, &mailbox);

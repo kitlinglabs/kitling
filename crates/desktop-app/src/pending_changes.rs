@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const OWN_WRITE_ECHO_WINDOW: Duration = Duration::from_secs(1);
+pub(crate) const OWN_WRITE_ECHO_WINDOW: Duration = Duration::from_secs(1);
 
 const SETTLED_KEPT: usize = 1024;
 
