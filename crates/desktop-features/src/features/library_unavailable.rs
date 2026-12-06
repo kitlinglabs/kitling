@@ -8,6 +8,7 @@
 
 use crate::actions::{CheckForUpdates, RefreshStatus, StartNewLibrary};
 use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::setup::setup_view::{CONTENT_MAX_WIDTH, brand_row};
 use desktop_app::library_session::{LibraryErrorCause, LibraryOpen};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
@@ -192,7 +193,7 @@ impl LibraryUnavailableView {
             UnavailableScreen::CouldNotOpen if has_root => Some(
                 row.child(
                     app_button("retry-library-open", ButtonRole::Primary)
-                        .label("Try again")
+                        .label(TRY_AGAIN)
                         .icon(IconName::Redo2)
                         .track_focus(&self.main_focus)
                         .on_click(cx.listener(|this, _, window, cx| {

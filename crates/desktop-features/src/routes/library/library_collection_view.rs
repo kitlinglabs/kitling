@@ -8,6 +8,7 @@
 
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::resource_components::resource_kind_icon;
+use crate::features::retry::{load_failed, refresh_failed};
 use crate::routes::library::harness_line::{
     HarnessLine, NO_HARNESS_YET, SET_UP_HARNESSES, arrived_label,
 };
@@ -25,7 +26,6 @@ use crate::routes::library::library_status::{
 use crate::routes::library::project_page_header::render_project_page_header;
 use crate::routes::library::share_sheet_view::disclosure;
 use crate::routes::library::tag_page_header::render_tag_page_header;
-use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::selection::{ManySelection, SelectedResource, Selection};
 use crate::shell::project_menu::{selected_project_menu, selected_project_summary};
@@ -1064,15 +1064,11 @@ impl ResourceCollectionView {
             return ErrorState::new("resources-unusable", LIBRARY_UNUSABLE, QUIT_AND_REOPEN)
                 .into_any_element();
         }
-        ErrorState::new(
+        load_failed(
             "resources-load-error",
             ITEMS_LOAD_FAILED,
-            LOAD_FAILED_DESCRIPTION,
-        )
-        .action(
-            app_button("resources-retry", ButtonRole::Neutral)
-                .label(TRY_AGAIN)
-                .on_click(cx.listener(|this, _, _, cx| this.retry_library_data(cx))),
+            "resources-retry",
+            cx.listener(|this, _, _, cx| this.retry_library_data(cx)),
         )
         .into_any_element()
     }
@@ -1096,12 +1092,11 @@ impl ResourceCollectionView {
             .px_4()
             .py_2()
             .gap_1()
-            .child(RefreshStatus::failed(
+            .child(refresh_failed(
                 "resources-refresh-failed",
                 copy.message,
-                Button::new("resources-refresh-retry")
-                    .label(TRY_AGAIN)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_library_data(cx))),
+                "resources-refresh-retry",
+                cx.listener(|this, _, _, cx| this.retry_library_data(cx)),
             ))
             .when(!copy.folders.is_empty(), |this| {
                 this.child(disclosure(

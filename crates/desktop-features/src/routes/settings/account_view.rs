@@ -1,6 +1,7 @@
 //! The Account settings page as its own GPUI view.
 
 use crate::features::settings_layout::settings_group;
+use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::settings::settings_route::SettingsRoute;
 use desktop_app::account::{
     AccountClientError, AccountSessionState, BrowserAuthMode, CredentialStoreError,
@@ -287,7 +288,7 @@ impl AccountView {
                     .gap_2()
                     .child(
                         app_button("account-keychain-try-again", ButtonRole::Neutral)
-                            .label("Try again")
+                            .label(TRY_AGAIN)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.account_runtime
                                     .update(cx, AccountRuntime::retry_restore);

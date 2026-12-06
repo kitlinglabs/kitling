@@ -178,6 +178,11 @@ impl<P: QueriedPage> PagedQueryCollection<P> {
         &mut self.collection
     }
 
+    #[cfg(test)]
+    pub(crate) const fn set_loading(&mut self, loading: bool) {
+        self.loading = loading;
+    }
+
     pub(crate) fn set_request_handle(&mut self, request_handle: Option<LibraryRequestHandle>) {
         self.key = None;
         self.debounce.cancel();

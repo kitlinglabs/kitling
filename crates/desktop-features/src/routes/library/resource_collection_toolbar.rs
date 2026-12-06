@@ -4,6 +4,7 @@ use super::{CollectionEmitter, ResourceCollectionEvent, ResourceCollectionView};
 use crate::features::{
     collection_route::search_field,
     harness_icons::icon as harness_icon,
+    menu::checked_items,
     resource_components::{power_icon, resource_kind_icon, tag_icon},
 };
 use crate::routes::library::library_presenters::selection_bar_labels;
@@ -161,25 +162,25 @@ fn resource_harness_menu(
                 );
             }),
     );
-    let menu = supported_harnesses()
-        .into_iter()
-        .fold(menu, |menu, candidate| {
+    let menu = checked_items(
+        menu,
+        supported_harnesses(),
+        |candidate| harness == Some(*candidate),
+        |candidate| runtime::harness_catalog::display_name(*candidate),
+        {
             let emit = emit.clone();
-            menu.item(
-                PopupMenuItem::new(runtime::harness_catalog::display_name(candidate))
-                    .checked(harness == Some(candidate))
-                    .on_click(move |_, _, cx| {
-                        emit.emit(
-                            ResourceCollectionEvent::HarnessFilter {
-                                harness: Some(candidate),
-                                reset_kind: false,
-                            },
-                            cx,
-                        );
-                    }),
-            )
-        })
-        .item(PopupMenuItem::separator());
+            move |candidate, _, cx| {
+                emit.emit(
+                    ResourceCollectionEvent::HarnessFilter {
+                        harness: Some(candidate),
+                        reset_kind: false,
+                    },
+                    cx,
+                );
+            }
+        },
+    )
+    .item(PopupMenuItem::separator());
     let manage = emit.clone();
     menu.item(
         PopupMenuItem::new("Manage harnesses")
@@ -299,25 +300,24 @@ fn resource_property_menu(
             resource_kind_menu(menu, replacing, &kind_emit, kind)
         })
         .submenu("Harness", window, cx, move |menu, _, _| {
-            supported_harnesses()
-                .into_iter()
-                .fold(menu, |menu, candidate| {
+            checked_items(
+                menu,
+                supported_harnesses(),
+                |candidate| harness == Some(*candidate),
+                |candidate| runtime::harness_catalog::display_name(*candidate),
+                {
                     let emit = harness_emit.clone();
-                    menu.item(
-                        PopupMenuItem::new(runtime::harness_catalog::display_name(candidate))
-                            .checked(harness == Some(candidate))
-                            .on_click(move |_, _, cx| {
-                                emit.emit(
-                                    ResourceCollectionEvent::HarnessFilter {
-                                        harness: Some(candidate),
-                                        reset_kind: replacing
-                                            == Some(ResourceFilterProperty::Resource),
-                                    },
-                                    cx,
-                                );
-                            }),
-                    )
-                })
+                    move |candidate, _, cx| {
+                        emit.emit(
+                            ResourceCollectionEvent::HarnessFilter {
+                                harness: Some(candidate),
+                                reset_kind: replacing == Some(ResourceFilterProperty::Resource),
+                            },
+                            cx,
+                        );
+                    }
+                },
+            )
         });
     // Filters (not a chip's property menu) also offers the Tag and Off filters,
     // which have no property or operator of their own.
@@ -395,24 +395,21 @@ impl ResourceCollectionView {
                 resource_operator_label(selected)
             ))
             .dropdown_menu(move |menu, _, _| {
-                [ResourceFilterOperator::Is, ResourceFilterOperator::IsNot]
-                    .into_iter()
-                    .fold(menu, |menu, operator| {
+                checked_items(
+                    menu,
+                    [ResourceFilterOperator::Is, ResourceFilterOperator::IsNot],
+                    |operator| *operator == selected,
+                    |operator| resource_operator_label(*operator),
+                    {
                         let emit = emit.clone();
-                        menu.item(
-                            PopupMenuItem::new(resource_operator_label(operator))
-                                .checked(operator == selected)
-                                .on_click(move |_, _, cx| {
-                                    emit.emit(
-                                        ResourceCollectionEvent::FilterOperator {
-                                            property,
-                                            operator,
-                                        },
-                                        cx,
-                                    );
-                                }),
-                        )
-                    })
+                        move |operator, _, cx| {
+                            emit.emit(
+                                ResourceCollectionEvent::FilterOperator { property, operator },
+                                cx,
+                            );
+                        }
+                    },
+                )
             })
             .into_any_element()
     }
@@ -669,46 +666,45 @@ impl ResourceCollectionView {
             })
             .accessibility_label(format!("Sort by {trigger}"))
             .dropdown_menu(move |menu, _, _| {
-                let menu = [
-                    ResourceSort::Name,
-                    ResourceSort::LastObservedNewest,
-                    ResourceSort::LoadsDescending,
-                    ResourceSort::CurrentFootprintDescending,
-                ]
-                .into_iter()
-                .fold(menu, |menu, sort| {
-                    let view = view.clone();
-                    menu.item(
-                        PopupMenuItem::new(resource_sort_label(sort))
-                            .checked(sort == selected)
-                            .on_click(move |_, _, cx| {
-                                let _ =
-                                    view.update(cx, |this, cx| this.set_resource_sort(sort, cx));
-                            }),
-                    )
-                });
+                let menu = checked_items(
+                    menu,
+                    [
+                        ResourceSort::Name,
+                        ResourceSort::LastObservedNewest,
+                        ResourceSort::LoadsDescending,
+                        ResourceSort::CurrentFootprintDescending,
+                    ],
+                    |sort| *sort == selected,
+                    |sort| resource_sort_label(*sort),
+                    {
+                        let view = view.clone();
+                        move |sort, _, cx| {
+                            let _ = view.update(cx, |this, cx| this.set_resource_sort(sort, cx));
+                        }
+                    },
+                );
                 if !uses_activity {
                     return menu;
                 }
-                [
-                    ActivityWindow::Days7,
-                    ActivityWindow::Days30,
-                    ActivityWindow::Days90,
-                    ActivityWindow::Lifetime,
-                ]
-                .into_iter()
-                .fold(menu.item(PopupMenuItem::separator()), |menu, candidate| {
-                    let view = view.clone();
-                    menu.item(
-                        PopupMenuItem::new(activity_window_label(candidate))
-                            .checked(candidate == period)
-                            .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    this.set_activity_window(candidate, cx);
-                                });
-                            }),
-                    )
-                })
+                checked_items(
+                    menu.item(PopupMenuItem::separator()),
+                    [
+                        ActivityWindow::Days7,
+                        ActivityWindow::Days30,
+                        ActivityWindow::Days90,
+                        ActivityWindow::Lifetime,
+                    ],
+                    |candidate| *candidate == period,
+                    |candidate| activity_window_label(*candidate),
+                    {
+                        let view = view.clone();
+                        move |candidate, _, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.set_activity_window(candidate, cx);
+                            });
+                        }
+                    },
+                )
             })
             .into_any_element()
     }

@@ -2,6 +2,7 @@
 //! palette, whose confirmed row the route reports for the shell to open.
 
 use crate::features::resource_components::resource_kind_icon;
+use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::search::global_search_route::{
     GlobalSearchEntry, GlobalSearchRoute, GlobalSearchRouteEvent, GlobalSearchTarget,
 };
@@ -193,7 +194,7 @@ impl GlobalSearchView {
                     SharedString::from(format!("retry-{id}")),
                     ButtonRole::Neutral,
                 )
-                .label("Try again")
+                .label(TRY_AGAIN)
                 // The Library requests the current query's pages again.
                 .on_click(move |_, _, cx| route.update(cx, GlobalSearchRoute::retry)),
             )

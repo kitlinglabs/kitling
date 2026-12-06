@@ -15,6 +15,7 @@ use super::discover_view::{
     DISCOVER_RESULTS_CONTEXT, DiscoverView, DiscoverViewEvent, RepositoryInstall, bundle_install,
     flag_pills,
 };
+use crate::features::menu::checked_items;
 use crate::routes::library::add_from_git::GETTING_FILES;
 use crate::routes::library::library_collection_view::toolbar::resource_filter_button;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
@@ -22,11 +23,7 @@ use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::muted_line;
 use domain::trust::visible_text;
 use gpui::{AnyElement, Context, ElementId, Role, SharedString, div, prelude::*, px};
-use gpui_component::{
-    IconName, StyledExt as _, h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    v_flex,
-};
+use gpui_component::{IconName, StyledExt as _, h_flex, menu::DropdownMenu as _, v_flex};
 use runtime::discovery::Bundle;
 use std::sync::Arc;
 
@@ -50,16 +47,18 @@ impl DiscoverView {
             .tooltip(SORT_TIP)
             .accessibility_label(format!("{SORT}: {}", sort_label(selected)))
             .dropdown_menu(move |menu, _, _| {
-                POPULAR_SORTS.iter().copied().fold(menu, |menu, sort| {
-                    let state = state.clone();
-                    menu.item(
-                        PopupMenuItem::new(sort_label(sort))
-                            .checked(sort == selected)
-                            .on_click(move |_, _, cx| {
-                                let _ = state.update(cx, |picks, cx| picks.select_sort(sort, cx));
-                            }),
-                    )
-                })
+                checked_items(
+                    menu,
+                    POPULAR_SORTS,
+                    |sort| *sort == selected,
+                    |sort| sort_label(*sort),
+                    {
+                        let state = state.clone();
+                        move |sort, _, cx| {
+                            let _ = state.update(cx, |picks, cx| picks.select_sort(sort, cx));
+                        }
+                    },
+                )
             })
             .into_any_element()
     }

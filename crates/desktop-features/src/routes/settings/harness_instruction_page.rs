@@ -4,15 +4,14 @@
 //! before opening or leaving an instruction.
 
 use super::{SettingsView, settings_page};
+use crate::features::retry::load_failed;
 use crate::routes::library::library_projection::{
     GlobalInstructionSummary, global_instruction_summaries_from_read_model,
 };
-use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::resource_editor::instruction_history_button;
 use crate::routes::resource_editor::state::InstructionEditorContext;
 use crate::routes::usage::usage_presenters::join_names;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
-use desktop_ui::primitives::error_state::ErrorState;
+use desktop_ui::primitives::button::toolbar_button;
 use domain::harness::HarnessId;
 use gpui::{Context, Div, IntoElement, Stateful, div, prelude::*};
 use gpui_component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
@@ -88,21 +87,17 @@ impl SettingsView {
     }
 
     fn render_harness_instruction_error(cx: &Context<Self>) -> impl IntoElement {
-        ErrorState::new(
+        load_failed(
             "harness-instructions-error",
             INSTRUCTIONS_LOAD_FAILED,
-            LOAD_FAILED_DESCRIPTION,
-        )
-        .action(
-            app_button("retry-harness-instructions", ButtonRole::Neutral)
-                .label(TRY_AGAIN)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if let Some(editor) = &this.resource_editor {
-                        editor.update(cx, |editor, cx| {
-                            editor.retry_harness_instruction(window, cx);
-                        });
-                    }
-                })),
+            "retry-harness-instructions",
+            cx.listener(|this, _, window, cx| {
+                if let Some(editor) = &this.resource_editor {
+                    editor.update(cx, |editor, cx| {
+                        editor.retry_harness_instruction(window, cx);
+                    });
+                }
+            }),
         )
     }
 

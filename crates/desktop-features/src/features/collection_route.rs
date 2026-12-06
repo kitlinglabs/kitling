@@ -21,11 +21,11 @@ use crate::actions::{
     OpenSelectedResource, SelectFirstResource, SelectLastResource, SelectNextResource,
     SelectPreviousResource,
 };
-use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
+use crate::features::retry::refresh_failed;
+use crate::routes::paged_query_collection::{PagedQueryCollection, QueriedPage, REFRESH_FAILED};
 use desktop_app::content_authoring::AuthoringCompletion;
 use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button, icon_button};
 use desktop_ui::primitives::list_row::list_row_selection;
-use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::status::{Tone, plain_status_line};
 use desktop_ui::primitives::window_drag::WindowDrag;
 use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, WINDOW_TOOLBAR_HEIGHT};
@@ -107,9 +107,9 @@ pub fn toolbar_drag_band(id: impl Into<ElementId>, drag: &WindowDrag) -> Statefu
 ///
 /// It shows its title, the brand-orange edge while selected (as in the Library list), and
 /// a dot while it has unsaved changes. It is a selectable option of its list (a list box), as
-/// the Library's rows are. The dot is a non-text mark, so `label` must say "unsaved
-/// changes" too. The list keeps keyboard focus, so rows are not Tab stops; callers add the click
-/// handler, the keyboard marks, and anything after the title.
+/// the Library's rows are. The dot is a non-text mark, so when `unsaved` is true `collection_row`
+/// appends `", unsaved changes"` to `label`. The list keeps keyboard focus, so rows are not Tab
+/// stops; callers add the click handler, the keyboard marks, and anything after the title.
 pub fn collection_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -119,6 +119,12 @@ pub fn collection_row(
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
     let theme = cx.theme();
+    let label = label.into();
+    let label = if unsaved {
+        SharedString::from(format!("{label}, unsaved changes"))
+    } else {
+        label
+    };
     list_row_selection(id, label, selected, cx)
         .size_full()
         .flex()
@@ -181,22 +187,6 @@ pub fn back_to_list_button(
     cx: &App,
 ) -> Button {
     icon_button(id, label, IconName::ArrowLeft, cx)
-}
-
-pub fn load_more_button(
-    id: impl Into<ElementId>,
-    label: &'static str,
-    noun: &str,
-    loaded: usize,
-    total: usize,
-    loading: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    button(id, ButtonRole::Neutral)
-        .label(if loading { "Loading more" } else { label })
-        .tooltip(format!("Showing {loaded} of {total} {noun}"))
-        .disabled(loading)
-        .on_click(on_click)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -296,11 +286,10 @@ pub fn refresh_failed_row(
     retry_id: &'static str,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    div().px_4().pb_2().child(RefreshStatus::failed(
-        id,
-        REFRESH_FAILED,
-        Button::new(retry_id).label(TRY_AGAIN).on_click(on_retry),
-    ))
+    div()
+        .px_4()
+        .pb_2()
+        .child(refresh_failed(id, REFRESH_FAILED, retry_id, on_retry))
 }
 
 /// A list column's one-line status (nothing matches the search, nothing yet), centred.
@@ -315,15 +304,32 @@ pub fn list_status(
         .text_center()
 }
 
-pub fn load_more_footer(button: Button, cx: &App) -> AnyElement {
-    div()
-        .flex()
-        .justify_center()
-        .p_2()
-        .border_t_1()
-        .border_color(cx.theme().border)
-        .child(button)
-        .into_any_element()
+pub(crate) fn load_more_footer<P: QueriedPage>(
+    id: impl Into<ElementId>,
+    noun: &str,
+    collection: &PagedQueryCollection<P>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
+    collection.has_more().then(|| {
+        let loading = collection.is_loading();
+        let loaded = collection.entries().len();
+        let total = collection.total_count();
+        div()
+            .flex()
+            .justify_center()
+            .p_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                button(id, ButtonRole::Neutral)
+                    .label(if loading { "Loading more" } else { "Load more" })
+                    .tooltip(format!("Showing {loaded} of {total} {noun}"))
+                    .disabled(loading)
+                    .on_click(on_click),
+            )
+            .into_any_element()
+    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -408,7 +414,8 @@ mod tests {
     }
 
     struct Harness {
-        loading: bool,
+        collection: PagedQueryCollection<engine::prompts::PromptPage>,
+        unsaved: bool,
     }
 
     impl Render for Harness {
@@ -419,17 +426,15 @@ mod tests {
                     "Daily standup",
                     "Daily standup".into(),
                     true,
-                    false,
+                    self.unsaved,
                     cx,
                 ))
-                .child(load_more_button(
+                .children(load_more_footer(
                     "load-more",
-                    "Load more",
                     "prompts",
-                    128,
-                    300,
-                    self.loading,
+                    &self.collection,
                     |_, _, _| {},
+                    cx,
                 ))
         }
     }
@@ -463,7 +468,27 @@ mod tests {
     #[gpui::test]
     fn scaffold_names_rows_and_load_more(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
-        let (view, cx) = cx.add_window_view(|_, _| Harness { loading: false });
+        let mut collection = PagedQueryCollection::new(1, None);
+        collection.pages_mut().accept(engine::prompts::PromptPage {
+            offset: 0,
+            limit: 1,
+            query: String::new(),
+            total_count: 3,
+            entries: vec![domain::prompt_context::PromptSummary {
+                id: domain::identifiers::PromptId::try_new("prompt-1")
+                    .unwrap_or_else(|error| panic!("{error}")),
+                name: "Daily standup".into(),
+                slug: "daily-standup".into(),
+                description: String::new(),
+                content_format: domain::prompt_context::ContentFormat::Markdown,
+                digest: "digest".into(),
+                updated_at: "2026-12-06T00:00:00Z".into(),
+            }],
+        });
+        let (view, cx) = cx.add_window_view(|_, _| Harness {
+            collection,
+            unsaved: false,
+        });
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
             let row = rendered_node(window, "row");
@@ -475,11 +500,14 @@ mod tests {
             assert_eq!(load_more.label(), Some("Load more"));
         });
         view.update(cx, |view, cx| {
-            view.loading = true;
+            view.unsaved = true;
+            view.collection.set_loading(true);
             cx.notify();
         });
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
+            let row = rendered_node(window, "row");
+            assert_eq!(row.label(), Some("Daily standup, unsaved changes"));
             let load_more = rendered_node(window, "load-more");
             assert_eq!(load_more.label(), Some("Loading more"));
         });

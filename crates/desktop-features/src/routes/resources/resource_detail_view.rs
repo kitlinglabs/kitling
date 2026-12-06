@@ -11,11 +11,11 @@
 //! [`ResourceDetailEvent`].
 
 use crate::actions::{CancelEditor, LeaveVersionHistory};
+use crate::features::retry::load_failed;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::source_folder::SourceTarget;
 use crate::routes::library::source_presenters::{SourceLine, detail_source_line, stopped_line};
 use crate::routes::library::sources_state::{SourcesLoad, SourcesState};
-use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
@@ -35,7 +35,6 @@ use desktop_app::resource_edit_session::{ResourceEditSession, ResourceEditStatus
 use desktop_app::resource_inspector_session::ResourceInspectorSession;
 use desktop_ui::primitives::button::icon_button;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
-use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
 use desktop_ui::primitives::window_drag::WindowDrag;
 use desktop_ui::tokens::LIBRARY_COMPACT_WIDTH;
@@ -911,18 +910,11 @@ fn render_detail_placeholder(
     } else if session.error().is_some() {
         // The read's own error is logged where it arrives; the pane says what failed.
         Some(
-            ErrorState::new(
+            load_failed(
                 "resource-detail-load-error",
                 DETAIL_LOAD_FAILED,
-                LOAD_FAILED_DESCRIPTION,
-            )
-            .action(
-                app_button("resource-detail-retry", ButtonRole::Neutral)
-                    .label(TRY_AGAIN)
-                    .on_click(emit_on_click(
-                        view.clone(),
-                        ResourceDetailEvent::RetryDetail,
-                    )),
+                "resource-detail-retry",
+                emit_on_click(view.clone(), ResourceDetailEvent::RetryDetail),
             )
             .into_any_element(),
         )

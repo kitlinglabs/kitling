@@ -5,6 +5,7 @@
 //! this version. The detail pane draws the header (back, the Resource's name, close) and the
 //! Version history label above it.
 
+use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::resource_presenters::RESOURCE_CONTENT_HORIZONTAL_PADDING_PX;
 use crate::routes::resources::version_history::{
     AttemptGroup, CHANGED_FROM_BEFORE, CHANGED_FROM_CURRENT, DESCRIPTION_PATH, FIRST_VERSION_FILES,
@@ -243,7 +244,7 @@ impl Render for VersionHistory {
             )
             .child(
                 app_button("retry-version-history", ButtonRole::Neutral)
-                    .label("Try again")
+                    .label(TRY_AGAIN)
                     .on_click(cx.listener(|this, _, _, cx| this.request_list(cx))),
             )
             .into_any_element(),
@@ -603,7 +604,7 @@ impl VersionHistory {
             .w_full()
             .child(
                 app_button("retry-version-history-diff", ButtonRole::Neutral)
-                    .label("Try again")
+                    .label(TRY_AGAIN)
                     .on_click(cx.listener(|this, _, _, cx| this.retry_diff(cx))),
             )
             .into_any_element(),

@@ -15,10 +15,11 @@ use crate::features::github_connection::{
     self, CHOOSE_ORGANIZATIONS, DISCONNECT, DISCONNECT_AND_REVOKE, DISCONNECT_DETAIL,
     DISCONNECT_TITLE, GITHUB_ICON_PATH, GitHubAction, Place, code_chip, github_line, perform,
 };
+use crate::features::menu::{more_actions_button, view_item};
+use crate::features::retry::refresh_failed;
 use crate::features::settings_layout::settings_group;
 use crate::routes::library::add_from_git::ADD_TITLE;
 use crate::routes::library::harness_plugins::HarnessPlugins;
-use crate::routes::library::install_sheet_presenters::RETRY;
 use crate::routes::library::library_projection::kind_index;
 use crate::routes::library::library_route::SourceFilter;
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -33,9 +34,8 @@ use crate::routes::library::sources_state::{
 use crate::routes::resources::resource_route::ResourceRoute;
 use desktop_app::github_session::{GitHubSession, GitHubState};
 use desktop_app::preference_writer::{set_update_automatically, update_automatically};
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::feedback::busy_indicator;
-use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line};
 use domain::resource::ResourceKind;
@@ -48,7 +48,7 @@ use gpui::{
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     menu::{DropdownMenu as _, PopupMenuItem},
     skeleton::Skeleton,
     spinner::Spinner,
@@ -411,44 +411,45 @@ impl SourcesSettingsView {
         let source_id = status.source.id.clone();
         let library = self.library.downgrade();
         let resource_route = self.resource_route.clone();
-        toolbar_button(("source-menu", index), cx)
-            .icon(IconName::Ellipsis)
-            .tooltip("Source actions")
-            .accessibility_label(format!("Actions for {}", list_name(&status.source.kind)))
-            .dropdown_menu(move |menu, _, _| {
-                let check = (library.clone(), source_id.clone());
-                let pause = (library.clone(), source_id.clone());
-                let remove = (library.clone(), source_id.clone(), resource_route.clone());
-                menu.item(PopupMenuItem::new(check_now).on_click(move |_, _, cx| {
-                    let _ = check.0.update(cx, |library, cx| {
-                        library.check_sources(Some(check.1.clone()), cx);
-                    });
-                }))
-                .item(
-                    PopupMenuItem::new(pause_or_resume).on_click(move |_, _, cx| {
-                        let _ = pause.0.update(cx, |library, cx| {
-                            library.set_source_paused(pause.1.clone(), !paused, cx);
-                        });
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new(remove_label).on_click(move |_, window, cx| {
-                        let resource_route = remove.2.clone();
-                        let _ = remove.0.update(cx, |library, cx| {
-                            library.confirm_remove_source(
-                                &remove.1,
-                                move |members, window, cx| {
-                                    let _ = resource_route.update(cx, |route, cx| {
-                                        route.request_source_deletion(members, window, cx);
-                                    });
-                                },
-                                window,
-                                cx,
-                            );
-                        });
-                    }),
-                )
-            })
+        more_actions_button(
+            ("source-menu", index),
+            format!("Actions for {}", list_name(&status.source.kind)),
+            cx,
+        )
+        .tooltip("Source actions")
+        .dropdown_menu(move |menu, _, _| {
+            let check_id = source_id.clone();
+            let pause_id = source_id.clone();
+            let remove_id = source_id.clone();
+            let resource_route = resource_route.clone();
+            menu.item(view_item(&library, check_now, move |library, _, cx| {
+                library.check_sources(Some(check_id.clone()), cx);
+            }))
+            .item(view_item(
+                &library,
+                pause_or_resume,
+                move |library, _, cx| {
+                    library.set_source_paused(pause_id.clone(), !paused, cx);
+                },
+            ))
+            .item(view_item(
+                &library,
+                remove_label,
+                move |library, window, cx| {
+                    let resource_route = resource_route.clone();
+                    library.confirm_remove_source(
+                        &remove_id,
+                        move |members, window, cx| {
+                            let _ = resource_route.update(cx, |route, cx| {
+                                route.request_source_deletion(members, window, cx);
+                            });
+                        },
+                        window,
+                        cx,
+                    );
+                },
+            ))
+        })
     }
 
     fn fix_button(
@@ -728,10 +729,8 @@ fn github_menu(
     cx: &Context<SourcesSettingsView>,
 ) -> impl IntoElement {
     let session = session.clone();
-    toolbar_button("settings-github-menu", cx)
-        .icon(IconName::Ellipsis)
+    more_actions_button("settings-github-menu", "Actions for GitHub", cx)
         .tooltip("GitHub actions")
-        .accessibility_label("Actions for GitHub")
         .dropdown_menu(move |menu, _, _| {
             let choose = session.clone();
             let disconnect = session.clone();
@@ -780,28 +779,26 @@ fn confirm_disconnect(session: &Entity<GitHubSession>, window: &mut Window, cx: 
 impl SourcesSettingsView {
     fn read_failed(&self) -> gpui::AnyElement {
         let library = self.library.clone();
-        RefreshStatus::failed(
+        refresh_failed(
             "sources-failed",
             COULDNT_READ,
-            Button::new("sources-retry")
-                .label(RETRY)
-                .on_click(move |_, _, cx| {
-                    library.update(cx, |library, cx| library.retry_sources(cx));
-                }),
+            "sources-retry",
+            move |_, _, cx| {
+                library.update(cx, |library, cx| library.retry_sources(cx));
+            },
         )
         .into_any_element()
     }
 
     fn check_failed(&self) -> gpui::AnyElement {
         let library = self.library.clone();
-        RefreshStatus::failed(
+        refresh_failed(
             "sources-check-failed",
             COULDNT_CHECK,
-            Button::new("sources-check-retry")
-                .label(RETRY)
-                .on_click(move |_, _, cx| {
-                    library.update(cx, |library, cx| library.check_sources(None, cx));
-                }),
+            "sources-check-retry",
+            move |_, _, cx| {
+                library.update(cx, |library, cx| library.check_sources(None, cx));
+            },
         )
         .into_any_element()
     }

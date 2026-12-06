@@ -32,7 +32,6 @@ pub(crate) const LOADING: &str = "Loading usage";
 pub(crate) const UPDATING: &str = "Updating";
 pub(crate) const REFRESH_FAILED: &str = "Couldn’t refresh";
 pub(crate) const LOAD_FAILED: &str = "Couldn’t load usage";
-pub(crate) const LOAD_FAILED_DESCRIPTION: &str = "Nothing in your Library changed.";
 pub(crate) const TRIM_HEADING: &str = "What you can trim";
 pub(crate) const COST_HEADING: &str = "What each one costs";
 pub(crate) const COST_DESCRIPTION: &str = "Tokens each one adds when it’s used";

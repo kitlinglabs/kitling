@@ -50,8 +50,9 @@ use crate::actions::{
 };
 use crate::debounce::Debounced;
 use crate::features::collection_route::search_field;
+use crate::features::retry::refresh_failed;
 use crate::routes::library::git_sheet_preview::PluginRef;
-use crate::routes::library::install_sheet_presenters::{INSTALL_BUSY, RETRY};
+use crate::routes::library::install_sheet_presenters::INSTALL_BUSY;
 use desktop_ui::primitives::feedback::busy_indicator;
 
 pub(super) const OFFLINE_DETAIL: &str =
@@ -79,9 +80,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
-    button::Button,
-    h_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
     input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
     skeleton::Skeleton,
@@ -1248,12 +1247,11 @@ impl DiscoverView {
                 } else {
                     COULDNT_LOAD
                 };
-                RefreshStatus::failed(
+                refresh_failed(
                     "discover-refresh-failed",
                     message,
-                    Button::new("discover-retry")
-                        .label(RETRY)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DiscoverViewEvent::Refresh))),
+                    "discover-retry",
+                    cx.listener(|_, _, _, cx| cx.emit(DiscoverViewEvent::Refresh)),
                 )
                 .into_any_element()
             }

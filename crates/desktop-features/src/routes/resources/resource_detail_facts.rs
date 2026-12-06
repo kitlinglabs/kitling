@@ -14,6 +14,7 @@ use crate::routes::library::library_collection_view::tag_popover::{
 };
 use crate::routes::library::source_presenters::{SourceAction, SourceLine};
 use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS, open_tag_label};
+use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     COPY_COMMAND, COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact,
@@ -1430,7 +1431,7 @@ fn plugin_line(
                     IconName::TriangleAlert,
                     cx,
                 ))
-                .when(retry, |this| this.child(remove("Try again"))),
+                .when(retry, |this| this.child(remove(TRY_AGAIN))),
         })
 }
 

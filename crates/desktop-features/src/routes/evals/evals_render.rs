@@ -13,7 +13,8 @@ use crate::actions::{
     CloseTry, NextTry, OpenTry, PreviousTry, RunEvals, SelectNextResource, SelectPreviousResource,
     StopEvals,
 };
-use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
+use crate::features::retry::refresh_failed;
+use crate::routes::paged_query_collection::REFRESH_FAILED;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, toolbar_button,
@@ -23,7 +24,6 @@ use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::list_row::list_row_selection;
-use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, busy_line, muted_line, status_line, text_line};
 use desktop_ui::tokens;
@@ -38,7 +38,7 @@ use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName,
     alert::Alert,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     popover::Popover,
     progress::Progress,
@@ -1681,15 +1681,12 @@ impl EvalsView {
         v_flex()
             .size_full()
             .min_h_0()
-            .child(
-                div().px_4().py_2().child(RefreshStatus::failed(
-                    "evals-refresh-failed",
-                    REFRESH_FAILED,
-                    Button::new("evals-refresh-retry")
-                        .label(TRY_AGAIN)
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                )),
-            )
+            .child(div().px_4().py_2().child(refresh_failed(
+                "evals-refresh-failed",
+                REFRESH_FAILED,
+                "evals-refresh-retry",
+                cx.listener(|this, _, _, cx| this.refresh(cx)),
+            )))
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     }

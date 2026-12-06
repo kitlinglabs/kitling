@@ -12,10 +12,11 @@ use super::usage_view::{TrimSort, UsageView, UsageViewEvent};
 use crate::features::harness_icons::{
     icon as harness_icon, icon_with_size as harness_icon_with_size,
 };
+use crate::features::menu::more_actions_button;
 use crate::features::resource_components::resource_kind_icon;
+use crate::features::retry::{load_failed, refresh_failed};
 use desktop_ui::keyed_id;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
-use desktop_ui::primitives::error_state::ErrorState;
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::status::{Tone, announce, plain_status_line};
@@ -133,14 +134,13 @@ impl UsageView {
                             .filter(|_| self.read.shown_for(self.period).is_some())
                             .map(|_| {
                                 let view = view.clone();
-                                RefreshStatus::failed(
+                                refresh_failed(
                                     "usage-refresh-failed",
                                     copy::REFRESH_FAILED,
-                                    Button::new("usage-refresh-retry")
-                                        .label(copy::TRY_AGAIN)
-                                        .on_click(move |_, _, cx| {
-                                            let _ = view.update(cx, Self::refresh);
-                                        }),
+                                    "usage-refresh-retry",
+                                    move |_, _, cx| {
+                                        let _ = view.update(cx, Self::refresh);
+                                    },
                                 )
                             }),
                     )
@@ -698,13 +698,12 @@ impl UsageView {
     fn trim_menu(&self, row: &TrimRow, cx: &Context<Self>) -> impl IntoElement {
         let open = self.row_actions.as_ref() == Some(&row.resource_id);
         let resource_id = row.resource_id.clone();
-        toolbar_button(
+        more_actions_button(
             keyed_id("usage-trim-more", row.resource_id.as_str().to_owned()),
+            copy::more_label(&row.name),
             cx,
         )
-        .icon(IconName::Ellipsis)
         .small()
-        .accessibility_label(copy::more_label(&row.name))
         .aria_expanded(open)
         .on_click(cx.listener(move |view, _, _, cx| {
             view.row_actions = if view.row_actions.as_ref() == Some(&resource_id) {
@@ -1053,15 +1052,15 @@ impl UsageView {
     fn failed(title: &SharedString, cx: &Context<Self>) -> Vec<AnyElement> {
         let view = cx.weak_entity();
         vec![
-            ErrorState::new("usage-error", title.clone(), copy::LOAD_FAILED_DESCRIPTION)
-                .action(
-                    app_button("usage-retry", ButtonRole::Neutral)
-                        .label(copy::TRY_AGAIN)
-                        .on_click(move |_, _, cx| {
-                            let _ = view.update(cx, Self::refresh);
-                        }),
-                )
-                .into_any_element(),
+            load_failed(
+                "usage-error",
+                title.clone(),
+                "usage-retry",
+                move |_, _, cx| {
+                    let _ = view.update(cx, Self::refresh);
+                },
+            )
+            .into_any_element(),
         ]
     }
 }

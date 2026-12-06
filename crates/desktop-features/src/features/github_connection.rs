@@ -1,6 +1,7 @@
 //! The GitHub connection row Setup's sources step and Settings → Sources share: what it says in
 //! each state, its one action, and the device-flow code.
 
+use crate::routes::paged_query_collection::TRY_AGAIN;
 use desktop_app::github_connection::organizations_label;
 use desktop_app::github_session::{GitHubFailure, GitHubSession, GitHubState};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
@@ -70,7 +71,7 @@ impl GitHubAction {
             Self::Connect => "Connect GitHub",
             Self::CopyAndOpen => "Copy and open GitHub",
             Self::Cancel => "Cancel",
-            Self::TryAgain => "Try again",
+            Self::TryAgain => TRY_AGAIN,
             Self::ChooseOrganizations => CHOOSE_ORGANIZATIONS,
         }
     }

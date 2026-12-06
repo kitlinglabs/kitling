@@ -9,11 +9,13 @@ use super::{
 };
 use crate::features::collection_route::{
     COLLECTION_HEADER_HEIGHT, ListMove, PaneLayout, StackedPane, back_to_list_button,
-    collection_row, list_box, list_column, list_status, load_more_button, load_more_footer,
-    move_list_focus, refresh_failed_row, search_header, toolbar_drag_band,
+    collection_row, list_box, list_column, list_status, load_more_footer, move_list_focus,
+    refresh_failed_row, search_header, toolbar_drag_band,
 };
+use crate::features::menu::{more_actions_button, view_item};
+use crate::features::retry::{load_failed, refresh_failed};
 use crate::presenters::token_label;
-use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, REFRESH_FAILED, TRY_AGAIN};
+use crate::routes::paged_query_collection::REFRESH_FAILED;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{
@@ -21,10 +23,8 @@ use desktop_ui::primitives::button::{
 };
 use desktop_ui::primitives::copy::{COPIED, copy_button};
 use desktop_ui::primitives::empty_state::EmptyState;
-use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
-use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::status::{Tone, badge, text_line};
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
@@ -38,7 +38,6 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
     StyledExt as _,
     alert::Alert,
-    button::Button,
     h_flex,
     input::Textarea,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
@@ -88,11 +87,7 @@ impl ContextView {
                 .child(
                     collection_row(
                         keyed_id("context-row-item", id.clone()),
-                        format!(
-                            "{title}, ~{}{}",
-                            token_label(tokens),
-                            if unsaved { ", unsaved changes" } else { "" }
-                        ),
+                        format!("{title}, ~{}", token_label(tokens)),
                         title,
                         selected,
                         unsaved,
@@ -130,17 +125,12 @@ impl ContextView {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let view = cx.weak_entity();
         move |menu, _, _| {
-            let view = view.clone();
             let slug = slug.clone();
-            menu.item(
-                PopupMenuItem::new("Copy load command").on_click(move |_, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if let Some(command) = load_command(this.load_client(), &slug) {
-                            this.copy_text(command, None, cx);
-                        }
-                    });
-                }),
-            )
+            menu.item(view_item(&view, "Copy load command", move |this, _, cx| {
+                if let Some(command) = load_command(this.load_client(), &slug) {
+                    this.copy_text(command, None, cx);
+                }
+            }))
         }
     }
 
@@ -210,20 +200,13 @@ impl ContextView {
                 .child(rows)
                 .vertical_scrollbar(&list_scroll),
             )
-            .when(self.collections.has_more(), |this| {
-                this.child(load_more_footer(
-                    load_more_button(
-                        "load-more-contexts",
-                        "Load more",
-                        "contexts",
-                        self.collections.entries().len(),
-                        self.collections.total_count(),
-                        self.collections.is_loading(),
-                        cx.listener(|this, _, _, cx| this.load_more_collections(cx)),
-                    ),
-                    cx,
-                ))
-            })
+            .children(load_more_footer(
+                "load-more-contexts",
+                "contexts",
+                &self.collections,
+                cx.listener(|this, _, _, cx| this.load_more_collections(cx)),
+                cx,
+            ))
     }
 
     fn render_context_menu(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -238,62 +221,56 @@ impl ContextView {
             .iter()
             .map(|project| (project.id.clone(), project.name.clone()))
             .collect::<Vec<_>>();
-        toolbar_button("context-more-actions", cx)
-            .icon(IconName::Ellipsis)
-            .tooltip("More actions")
-            .accessibility_label("More actions")
-            .dropdown_menu(move |menu, _, _| {
-                let action =
-                    |label: &'static str, run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-                        let view = view.clone();
-                        PopupMenuItem::new(label)
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                let _ = view.update(cx, |this, cx| run(this, window, cx));
-                            })
-                    };
+        more_actions_button("context-more-actions", "More actions", cx).dropdown_menu(
+            move |menu, _, _| {
                 let mut menu = menu
-                    .item(action("Copy for other AI harnesses", |this, _, cx| {
-                        this.copy_load_words(cx);
-                    }))
-                    .separator()
-                    .item(action("Rename", |this, window, cx| {
-                        this.rename_collection(window, cx);
-                    }))
-                    .item(action("Edit description", |this, window, cx| {
-                        this.edit_description(window, cx);
-                    }))
-                    .separator()
-                    .label("Project");
-                let no_project = {
-                    let view = view.clone();
-                    PopupMenuItem::new("No project")
-                        .checked(current.is_none())
-                        .disabled(busy)
-                        .on_click(move |_, window, cx| {
-                            let _ = view.update(cx, |this, cx| this.set_project(None, window, cx));
+                    .item(
+                        view_item(&view, "Copy for other AI harnesses", |this, _, cx| {
+                            this.copy_load_words(cx);
                         })
-                };
-                menu = menu.item(no_project);
+                        .disabled(busy),
+                    )
+                    .separator()
+                    .item(
+                        view_item(&view, "Rename", |this, window, cx| {
+                            this.rename_collection(window, cx);
+                        })
+                        .disabled(busy),
+                    )
+                    .item(
+                        view_item(&view, "Edit description", |this, window, cx| {
+                            this.edit_description(window, cx);
+                        })
+                        .disabled(busy),
+                    )
+                    .separator()
+                    .label("Project")
+                    .item(
+                        view_item(&view, "No project", |this, window, cx| {
+                            this.set_project(None, window, cx);
+                        })
+                        .checked(current.is_none())
+                        .disabled(busy),
+                    );
                 for (id, name) in &projects {
-                    let view = view.clone();
                     let id = id.clone();
+                    let checked = current.as_deref() == Some(id.as_str());
                     menu = menu.item(
-                        PopupMenuItem::new(name.clone())
-                            .checked(current.as_deref() == Some(id.as_str()))
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    this.set_project(Some(id.clone()), window, cx);
-                                });
-                            }),
+                        view_item(&view, name.clone(), move |this, window, cx| {
+                            this.set_project(Some(id.clone()), window, cx);
+                        })
+                        .checked(checked)
+                        .disabled(busy),
                     );
                 }
-                menu.separator()
-                    .item(action("Delete context", |this, window, cx| {
+                menu.separator().item(
+                    view_item(&view, "Delete context", |this, window, cx| {
                         this.delete_collection(window, cx);
-                    }))
-            })
+                    })
+                    .disabled(busy),
+                )
+            },
+        )
     }
 
     fn render_detail_toolbar(&self, cx: &Context<Self>) -> Div {
@@ -550,41 +527,37 @@ impl ContextView {
     ) -> impl IntoElement {
         let view = cx.weak_entity();
         let busy = self.is_loading();
-        toolbar_button(SharedString::from(format!("context-file-menu-{id}")), cx)
-            .icon(IconName::Ellipsis)
-            .small()
-            .accessibility_label(format!("Actions for {path}"))
-            .dropdown_menu(move |menu, _, _| {
-                let mut menu = menu;
-                if status == Some(ContextFileStatus::Changed) {
-                    let view = view.clone();
-                    let id = id.clone();
-                    menu = menu.item(PopupMenuItem::new("Mark current").disabled(busy).on_click(
-                        move |_, window, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                this.mark_file_current(id.clone(), window, cx);
-                            });
-                        },
-                    ));
-                }
-                if status != Some(ContextFileStatus::Missing) {
-                    let view = view.clone();
-                    let path = path.clone();
-                    menu = menu.item(PopupMenuItem::new("Reveal in Finder").on_click(
-                        move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| this.reveal_file(&path, cx));
-                        },
-                    ));
-                }
-                let view = view.clone();
+        more_actions_button(
+            SharedString::from(format!("context-file-menu-{id}")),
+            format!("Actions for {path}"),
+            cx,
+        )
+        .small()
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu;
+            if status == Some(ContextFileStatus::Changed) {
                 let id = id.clone();
-                menu.item(PopupMenuItem::new("Remove").disabled(busy).on_click(
-                    move |_, window, cx| {
-                        let _ =
-                            view.update(cx, |this, cx| this.remove_file(id.clone(), window, cx));
-                    },
-                ))
-            })
+                menu = menu.item(
+                    view_item(&view, "Mark current", move |this, window, cx| {
+                        this.mark_file_current(id.clone(), window, cx);
+                    })
+                    .disabled(busy),
+                );
+            }
+            if status != Some(ContextFileStatus::Missing) {
+                let path = path.clone();
+                menu = menu.item(view_item(&view, "Reveal in Finder", move |this, _, cx| {
+                    this.reveal_file(&path, cx);
+                }));
+            }
+            let id = id.clone();
+            menu.item(
+                view_item(&view, "Remove", move |this, window, cx| {
+                    this.remove_file(id.clone(), window, cx);
+                })
+                .disabled(busy),
+            )
+        })
     }
 
     fn render_choose_project(&self, cx: &Context<Self>) -> AnyElement {
@@ -601,15 +574,10 @@ impl ContextView {
             .dropdown_menu(move |menu, _, _| {
                 let mut menu = menu;
                 for (id, name) in &projects {
-                    let view = view.clone();
                     let id = id.clone();
-                    menu = menu.item(PopupMenuItem::new(name.clone()).on_click(
-                        move |_, window, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                this.set_project(Some(id.clone()), window, cx);
-                            });
-                        },
-                    ));
+                    menu = menu.item(view_item(&view, name.clone(), move |this, window, cx| {
+                        this.set_project(Some(id.clone()), window, cx);
+                    }));
                 }
                 if !projects.is_empty() {
                     menu = menu.separator();
@@ -770,31 +738,35 @@ impl ContextView {
                                     )
                                 })
                                 .child(
-                                    toolbar_button("context-note-more-actions", cx)
-                                        .icon(IconName::Ellipsis)
-                                        .accessibility_label("Note actions")
-                                        .dropdown_menu(move |menu, _, _| {
-                                            let rename = view.clone();
-                                            let delete = view.clone();
+                                    more_actions_button(
+                                        "context-note-more-actions",
+                                        "Note actions",
+                                        cx,
+                                    )
+                                    .dropdown_menu(
+                                        move |menu, _, _| {
                                             menu.item(
-                                                PopupMenuItem::new("Rename note")
-                                                    .disabled(busy || dirty)
-                                                    .on_click(move |_, window, cx| {
-                                                        let _ = rename.update(cx, |this, cx| {
-                                                            this.rename_document(window, cx);
-                                                        });
-                                                    }),
+                                                view_item(
+                                                    &view,
+                                                    "Rename note",
+                                                    |this, window, cx| {
+                                                        this.rename_document(window, cx);
+                                                    },
+                                                )
+                                                .disabled(busy || dirty),
                                             )
                                             .item(
-                                                PopupMenuItem::new("Delete note")
-                                                    .disabled(busy)
-                                                    .on_click(move |_, window, cx| {
-                                                        let _ = delete.update(cx, |this, cx| {
-                                                            this.delete_document(window, cx);
-                                                        });
-                                                    }),
+                                                view_item(
+                                                    &view,
+                                                    "Delete note",
+                                                    |this, window, cx| {
+                                                        this.delete_document(window, cx);
+                                                    },
+                                                )
+                                                .disabled(busy),
                                             )
-                                        }),
+                                        },
+                                    ),
                                 ),
                         ),
                 )
@@ -824,15 +796,11 @@ impl ContextView {
             );
         }
         if self.detail_failure == Some(DetailFailure::Load) {
-            return ErrorState::new(
+            return load_failed(
                 "context-load-error",
                 CONTEXT_LOAD_FAILED,
-                LOAD_FAILED_DESCRIPTION,
-            )
-            .action(
-                app_button("context-retry", ButtonRole::Neutral)
-                    .label(TRY_AGAIN)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_detail(cx))),
+                "context-retry",
+                cx.listener(|this, _, _, cx| this.retry_detail(cx)),
             )
             .into_any_element();
         }
@@ -899,17 +867,12 @@ impl ContextView {
                     .when(
                         self.detail_failure == Some(DetailFailure::Refresh),
                         |this| {
-                            this.child(
-                                div().pb_3().child(RefreshStatus::failed(
-                                    "context-refresh-failed",
-                                    REFRESH_FAILED,
-                                    Button::new("context-refresh-retry")
-                                        .label(TRY_AGAIN)
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.retry_detail(cx)),
-                                        ),
-                                )),
-                            )
+                            this.child(div().pb_3().child(refresh_failed(
+                                "context-refresh-failed",
+                                REFRESH_FAILED,
+                                "context-refresh-retry",
+                                cx.listener(|this, _, _, cx| this.retry_detail(cx)),
+                            )))
                         },
                     )
                     .when_some(self.error.clone(), |this, error| {
@@ -1044,18 +1007,12 @@ impl Render for ContextView {
                 .items_center()
                 .justify_center()
                 .child(toolbar_drag_band("contexts-titlebar", &self.window_drag))
-                .child(
-                    ErrorState::new(
-                        "contexts-load-error",
-                        CONTEXTS_LOAD_FAILED,
-                        LOAD_FAILED_DESCRIPTION,
-                    )
-                    .action(
-                        app_button("contexts-retry", ButtonRole::Neutral)
-                            .label(TRY_AGAIN)
-                            .on_click(cx.listener(|this, _, _, cx| this.retry_collections(cx))),
-                    ),
-                )
+                .child(load_failed(
+                    "contexts-load-error",
+                    CONTEXTS_LOAD_FAILED,
+                    "contexts-retry",
+                    cx.listener(|this, _, _, cx| this.retry_collections(cx)),
+                ))
                 .into_any_element();
         }
         if !has_library || (!has_contexts && !searching) {

@@ -6,20 +6,19 @@
 //! adds, so the header says once that everything in All resources works there too.
 
 use crate::actions::{RefreshStatus, RemoveSelectedProject, ReviewProjectTrust};
+use crate::features::menu::more_actions_button;
+use crate::features::page_header::PageHeader;
 use crate::shell::project_menu::{
     REMOVE_PROJECT_MENU_LABEL, SelectedProjectMenu, change_line, changes_to_commit_label,
     project_page_menu, workspace_path_label,
 };
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
-use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::notice::Notice;
 use desktop_ui::primitives::status::muted_line;
 use engine::read_models::{ProjectFolder, ProjectSummary};
 use gpui::{AnyElement, App, Role, SharedString, Window, div, prelude::*};
 use gpui_base::TestSupportExt as _;
-use gpui_component::{
-    ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, menu::DropdownMenu as _, v_flex,
-};
+use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, menu::DropdownMenu as _};
 
 pub(crate) const PROJECT_PAGE_LEAD: &str =
     "Only what this project adds. Everything in All resources works here too.";
@@ -94,72 +93,39 @@ pub(crate) fn render_project_page_header(
     let name = SharedString::from(project.name.clone());
     let path = SharedString::from(workspace_path_label(&project.path));
     let full_path = SharedString::from(project.path.clone());
-    let title = h_flex()
-        .gap_2()
-        .min_w_0()
-        .child(
-            Icon::new(IconName::FolderClosed)
-                .flex_shrink_0()
-                .text_color(cx.theme().muted_foreground),
-        )
-        .child(
-            heading("project-page-title", name, 1)
-                .min_w_0()
-                .truncate()
-                .text_lg()
-                .font_semibold(),
-        );
-    let more = icon_button(
-        "project-page-more",
-        PROJECT_MORE_ACTIONS,
-        Icon::new(IconName::Ellipsis),
-        cx,
+    let more = more_actions_button("project-page-more", PROJECT_MORE_ACTIONS, cx)
+        .dropdown_menu(move |popup, _: &mut Window, _| project_page_menu(popup, menu));
+    PageHeader::new(
+        "project-page-header",
+        format!("Project {}", project.name),
+        "project-page-title",
+        name,
+        Icon::new(IconName::FolderClosed),
     )
-    .dropdown_menu(move |popup, _: &mut Window, _| project_page_menu(popup, menu));
-    v_flex()
-        .id("project-page-header")
-        .test_support()
-        .role(Role::Group)
-        .aria_label(format!("Project {}", project.name))
-        .w_full()
-        .gap_1()
-        .px_4()
-        .pt_3()
-        .pb_3()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().background)
-        .child(
-            h_flex()
-                .w_full()
-                .justify_between()
-                .gap_2()
-                .child(title)
-                .child(more),
-        )
-        .child(
-            div()
-                .id("project-page-path")
-                .test_support()
-                .role(Role::Label)
-                .aria_label(full_path.clone())
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(full_path.clone()).build(window, cx)
-                })
-                .min_w_0()
-                .truncate()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(path),
-        )
-        // The lead holds only while the folder can be read; the banner says why it can't.
-        .when(project.folder.is_present(), |this| {
-            this.child(muted_line("project-page-lead", PROJECT_PAGE_LEAD, cx).pt_1())
-        })
-        .when_some(ProjectBanner::of(project), |this, banner| {
-            this.child(render_banner(banner, project))
-        })
-        .into_any_element()
+    .action(more)
+    .child(
+        div()
+            .id("project-page-path")
+            .test_support()
+            .role(Role::Label)
+            .aria_label(full_path.clone())
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(full_path.clone()).build(window, cx)
+            })
+            .min_w_0()
+            .truncate()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(path),
+    )
+    // The lead holds only while the folder can be read; the banner says why it can't.
+    .when(project.folder.is_present(), |this| {
+        this.child(muted_line("project-page-lead", PROJECT_PAGE_LEAD, cx).pt_1())
+    })
+    .when_some(ProjectBanner::of(project), |this, banner| {
+        this.child(render_banner(banner, project))
+    })
+    .into_any_element()
 }
 
 fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement {

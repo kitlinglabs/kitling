@@ -4,9 +4,11 @@
 use super::body::reader_column;
 use super::{ResourceDetailEvent, ResourceDetailView, emit_on_click};
 use crate::actions::SaveResource;
+use crate::features::menu::{more_actions_button, view_item};
 use crate::features::resource_components::kind_tile as resource_kind_tile;
+use crate::features::retry::refresh_failed;
 use crate::routes::library::source_presenters::SHOW_SOURCE;
-use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
+use crate::routes::paged_query_collection::REFRESH_FAILED;
 use crate::routes::resources::resource_presenters::{
     OPEN_IN_EDITOR, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, SHOW_IN_FINDER, TURN_OFF,
 };
@@ -23,9 +25,7 @@ use gpui::{
     AnyElement, App, Div, Entity, SharedString, Stateful, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Disableable as _, IconName, StyledExt as _,
-    button::Button,
-    h_flex,
+    Disableable as _, IconName, StyledExt as _, h_flex,
     input::{Input, InputState},
     kbd::Kbd,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -401,7 +401,7 @@ fn name(
 /// status, since the detail shown stays and a failed read loses nothing.
 fn load_status(
     refreshing: bool,
-    refresh_failed: bool,
+    failed: bool,
     view: &WeakEntity<ResourceDetailView>,
 ) -> Option<AnyElement> {
     if refreshing {
@@ -409,16 +409,12 @@ fn load_status(
             RefreshStatus::updating("resource-detail-updating", UPDATING).into_any_element(),
         );
     }
-    refresh_failed.then(|| {
-        RefreshStatus::failed(
+    failed.then(|| {
+        refresh_failed(
             "resource-detail-refresh-failed",
             REFRESH_FAILED,
-            Button::new("resource-detail-refresh-retry")
-                .label(TRY_AGAIN)
-                .on_click(emit_on_click(
-                    view.clone(),
-                    ResourceDetailEvent::RetryDetail,
-                )),
+            "resource-detail-refresh-retry",
+            emit_on_click(view.clone(), ResourceDetailEvent::RetryDetail),
         )
         .into_any_element()
     })
@@ -493,66 +489,51 @@ fn actions_menu(
     } = actions;
     let view = view.clone();
     let menu_focus = focus.clone();
-    toolbar_button("resource-more-actions", cx)
+    more_actions_button("resource-more-actions", "More actions", cx)
         .track_focus(focus)
-        .icon(IconName::Ellipsis)
-        .tooltip("More actions")
-        .accessibility_label("More actions")
         .dropdown_menu(move |menu, _, _| {
+            let emit = |label: SharedString, event: ResourceDetailEvent| {
+                view_item(&view, label, move |_, _, cx| cx.emit(event.clone()))
+            };
             let menu = if has_local_files {
-                let reveal_view = view.clone();
-                let open_view = view.clone();
-                menu.item(
-                    PopupMenuItem::new(SHOW_IN_FINDER).on_click(move |_, _, cx| {
-                        let _ = reveal_view
-                            .update(cx, |_, cx| cx.emit(ResourceDetailEvent::ShowInFinder));
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new(OPEN_IN_EDITOR).on_click(move |_, _, cx| {
-                        let _ = open_view
-                            .update(cx, |_, cx| cx.emit(ResourceDetailEvent::OpenInEditor));
-                    }),
-                )
+                menu.item(emit(
+                    SHOW_IN_FINDER.into(),
+                    ResourceDetailEvent::ShowInFinder,
+                ))
+                .item(emit(
+                    OPEN_IN_EDITOR.into(),
+                    ResourceDetailEvent::OpenInEditor,
+                ))
                 .item(PopupMenuItem::separator())
             } else {
                 menu
             };
             let menu = if let Some(enabled) = model_invocation {
-                let invocation_view = view.clone();
                 menu.item(
-                    PopupMenuItem::new("Allow automatic invocation")
-                        .checked(enabled)
-                        .on_click(move |_, _, cx| {
-                            let _ = invocation_view.update(cx, |_, cx| {
-                                cx.emit(ResourceDetailEvent::SetModelInvocation(!enabled));
-                            });
-                        }),
+                    emit(
+                        "Allow automatic invocation".into(),
+                        ResourceDetailEvent::SetModelInvocation(!enabled),
+                    )
+                    .checked(enabled),
                 )
                 .item(PopupMenuItem::separator())
             } else {
                 menu
             };
             let menu = if let Some(has_eval) = eval {
-                let eval_view = view.clone();
-                menu.item(
-                    PopupMenuItem::new(if has_eval { EDIT_EVAL } else { ADD_EVAL }).on_click(
-                        move |_, _, cx| {
-                            let _ = eval_view
-                                .update(cx, |_, cx| cx.emit(ResourceDetailEvent::OpenEvalSheet));
-                        },
-                    ),
-                )
+                menu.item(emit(
+                    if has_eval { EDIT_EVAL } else { ADD_EVAL }.into(),
+                    ResourceDetailEvent::OpenEvalSheet,
+                ))
             } else {
                 menu
             };
             let menu = if shareable {
-                let share_view = view.clone();
                 let share_focus = menu_focus.clone();
-                menu.item(PopupMenuItem::new(SHARE).on_click(move |_, window, cx| {
+                menu.item(view_item(&view, SHARE, move |_, window, cx| {
                     // The sheet returns focus here when it closes.
                     share_focus.focus(window, cx);
-                    let _ = share_view.update(cx, |_, cx| cx.emit(ResourceDetailEvent::Share));
+                    cx.emit(ResourceDetailEvent::Share);
                 }))
             } else {
                 menu
@@ -563,62 +544,43 @@ fn actions_menu(
                 menu
             };
             let menu = if let Some(source) = &source {
-                let event_item = |label: SharedString, event: ResourceDetailEvent, disabled| {
-                    let view = view.clone();
-                    PopupMenuItem::new(label)
-                        .disabled(disabled)
-                        .on_click(move |_, _, cx| {
-                            let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
-                        })
-                };
                 let menu = match &source.listed_source {
-                    Some(name) => menu.item(event_item(
+                    Some(name) => menu.item(emit(
                         show_all_from_label(name).into(),
                         ResourceDetailEvent::ShowSourceMembers,
-                        false,
                     )),
                     None => menu,
                 };
                 let menu = if source.followed == FollowedSource::Git {
-                    menu.item(event_item(
-                        SHOW_SOURCE.into(),
-                        ResourceDetailEvent::ShowSource,
-                        false,
-                    ))
+                    menu.item(emit(SHOW_SOURCE.into(), ResourceDetailEvent::ShowSource))
                 } else {
                     menu
                 };
-                menu.item(event_item(
-                    stop_updates_label(kind).into(),
-                    ResourceDetailEvent::StopUpdates,
-                    mutation_pending,
-                ))
+                menu.item(
+                    emit(
+                        stop_updates_label(kind).into(),
+                        ResourceDetailEvent::StopUpdates,
+                    )
+                    .disabled(mutation_pending),
+                )
                 .item(PopupMenuItem::separator())
             } else {
                 menu
             };
             // Turn off sits just above Delete: the gentler choice beside the final one.
             let menu = if turn_off {
-                let switch_view = view.clone();
                 menu.item(
-                    PopupMenuItem::new(TURN_OFF)
-                        .disabled(mutation_pending)
-                        .on_click(move |_, _, cx| {
-                            let _ = switch_view
-                                .update(cx, |_, cx| cx.emit(ResourceDetailEvent::TurnOff));
-                        }),
+                    emit(TURN_OFF.into(), ResourceDetailEvent::TurnOff).disabled(mutation_pending),
                 )
             } else {
                 menu
             };
-            let delete_view = view.clone();
             menu.item(
-                PopupMenuItem::new(delete_resource_label(kind))
-                    .disabled(mutation_pending)
-                    .on_click(move |_, _, cx| {
-                        let _ =
-                            delete_view.update(cx, |_, cx| cx.emit(ResourceDetailEvent::Delete));
-                    }),
+                emit(
+                    delete_resource_label(kind).into(),
+                    ResourceDetailEvent::Delete,
+                )
+                .disabled(mutation_pending),
             )
         })
         .into_any_element()

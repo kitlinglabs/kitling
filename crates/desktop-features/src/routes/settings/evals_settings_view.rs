@@ -19,7 +19,7 @@ use gpui::{
 use gpui_component::{
     IconName, Sizable as _,
     input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     v_flex,
 };
 use runtime::preferences::eval_setup::{EvalSetup, TrialsAtOnce};
@@ -27,6 +27,7 @@ use runtime::preferences::eval_setup::{EvalSetup, TrialsAtOnce};
 use super::evals_settings::{
     self as copy, format_run_tokens, parse_run_tokens, settings_setup, trials_at_once_choices,
 };
+use crate::features::menu::checked_items;
 use crate::features::settings_layout::{settings_panel, settings_row};
 use crate::routes::evals::eval_setup::SetupMode;
 use crate::routes::evals::eval_setup_view::{EvalSetupEvent, EvalSetupView};
@@ -186,20 +187,20 @@ impl EvalsSettingsView {
             .dropdown_caret(true)
             .accessibility_label(copy::TRIALS_AT_ONCE)
             .dropdown_menu(move |popup, _, _| {
-                trials_at_once_choices()
-                    .into_iter()
-                    .fold(popup, |popup, choice| {
+                checked_items(
+                    popup,
+                    trials_at_once_choices(),
+                    |choice| *choice == current,
+                    |choice| choice.get().to_string(),
+                    {
                         let view = view.clone();
-                        popup.item(
-                            PopupMenuItem::new(choice.get().to_string())
-                                .checked(choice == current)
-                                .on_click(move |_, _, cx| {
-                                    let _ = view.update(cx, |view, cx| {
-                                        view.set_trials_at_once(choice, cx);
-                                    });
-                                }),
-                        )
-                    })
+                        move |choice, _, cx| {
+                            let _ = view.update(cx, |view, cx| {
+                                view.set_trials_at_once(choice, cx);
+                            });
+                        }
+                    },
+                )
             });
         settings_row(
             "settings-evals-trials",

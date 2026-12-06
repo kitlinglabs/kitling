@@ -4,10 +4,12 @@
 
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
+use crate::features::menu::{more_actions_button, view_item};
+use crate::features::retry::load_failed;
 use crate::features::settings_layout::SettingsGroup;
 use crate::routes::library::harness_plugins::HarnessPlugins;
 use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
+use crate::routes::paged_query_collection::LOAD_FAILED_DESCRIPTION;
 use crate::routes::settings::add_harness_sheet::{AddHarnessEvent, AddHarnessSheet, SHEET_WIDTH};
 use crate::routes::settings::harness_presenters::{
     self as copy, ADD_A_HARNESS, ADD_A_HARNESS_DETAIL, ADD_HARNESS, CANCEL, EDIT, NOT_INSTALLED,
@@ -18,7 +20,7 @@ use crate::routes::settings::settings_view::settings_action_button;
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::library_status::library_watch_needs_retry;
 use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability};
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::setting_row::SettingRow;
@@ -31,16 +33,9 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
-    alert::Alert,
-    button::ButtonVariants as _,
-    collapsible::Collapsible,
-    h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    notification::Notification,
-    separator::Separator,
-    switch::Switch,
-    v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, alert::Alert,
+    button::ButtonVariants as _, collapsible::Collapsible, h_flex, menu::DropdownMenu as _,
+    notification::Notification, separator::Separator, switch::Switch, v_flex,
 };
 use runtime::custom_harness::{self, CustomHarness};
 
@@ -608,26 +603,20 @@ impl HarnessesView {
         let edit = harness.clone();
         let remove = harness.clone();
         let view = cx.weak_entity();
-        let more = icon_button(
+        let more = more_actions_button(
             SharedString::from(format!("harness-more-{id}")),
             copy::more_actions_label(&name),
-            Icon::new(IconName::Ellipsis),
             cx,
         )
         .dropdown_menu(move |popup, _: &mut Window, _| {
             let (edit, remove) = (edit.clone(), remove.clone());
-            let (edit_view, remove_view) = (view.clone(), view.clone());
             popup
                 .min_w(px(160.))
-                .item(PopupMenuItem::new(EDIT).on_click(move |_, window, cx| {
-                    let _ = edit_view.update(cx, |view, cx| {
-                        view.open_sheet(Some(edit.clone()), window, cx);
-                    });
+                .item(view_item(&view, EDIT, move |view, window, cx| {
+                    view.open_sheet(Some(edit.clone()), window, cx);
                 }))
-                .item(PopupMenuItem::new(REMOVE).on_click(move |_, window, cx| {
-                    let _ = remove_view.update(cx, |_, cx| {
-                        Self::remove_custom(remove.clone(), window, cx);
-                    });
+                .item(view_item(&view, REMOVE, move |_, window, cx| {
+                    Self::remove_custom(remove.clone(), window, cx);
                 }))
         });
         SettingRow::new(
@@ -922,22 +911,24 @@ impl HarnessesView {
 
     fn render_harness_settings(&self, cx: &Context<Self>) -> gpui::AnyElement {
         if let StatusLoad::Failed { retryable } = self.status {
-            return ErrorState::new(
-                "harness-settings-load-error",
-                LOAD_FAILED,
-                LOAD_FAILED_DESCRIPTION,
-            )
-            .when(retryable, |error| {
-                error.action(
-                    app_button("harness-settings-retry", ButtonRole::Neutral)
-                        .label(TRY_AGAIN)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.library
-                                .update(cx, |library, cx| library.reload(window, cx));
-                        })),
+            let error = if retryable {
+                load_failed(
+                    "harness-settings-load-error",
+                    LOAD_FAILED,
+                    "harness-settings-retry",
+                    cx.listener(|this, _, window, cx| {
+                        this.library
+                            .update(cx, |library, cx| library.reload(window, cx));
+                    }),
                 )
-            })
-            .into_any_element();
+            } else {
+                ErrorState::new(
+                    "harness-settings-load-error",
+                    LOAD_FAILED,
+                    LOAD_FAILED_DESCRIPTION,
+                )
+            };
+            return error.into_any_element();
         }
         let Some(availability) = self
             .harness_availability

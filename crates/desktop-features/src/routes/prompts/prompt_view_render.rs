@@ -6,13 +6,14 @@ use super::{PROMPT_EDITOR_CONTEXT, PROMPT_LIST_CONTEXT, PromptPane, PromptView, 
 use crate::actions::{CancelEditor, SaveResource};
 use crate::features::collection_route::{
     COLLECTION_HEADER_HEIGHT, PaneLayout, StackedPane, back_to_list_button, collection_row,
-    list_box, list_column, list_status, load_more_button, load_more_footer, refresh_failed_row,
-    search_header, toolbar_drag_band,
+    list_box, list_column, list_status, load_more_footer, refresh_failed_row, search_header,
+    toolbar_drag_band,
 };
-use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
+use crate::features::menu::{more_actions_button, view_item};
+use crate::features::retry::load_failed;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
-    ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
+    ButtonRole, binding_keystroke, button as app_button, icon_button,
 };
 use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::empty_state::EmptyState;
@@ -34,7 +35,7 @@ use gpui_component::{
     h_flex,
     input::{Input, Textarea},
     kbd::Kbd,
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu},
     resizable::{h_resizable, resizable_panel},
     scroll::ScrollableElement as _,
 };
@@ -92,11 +93,7 @@ impl PromptView {
                 .child(
                     collection_row(
                         keyed_id("prompt-row-item", key.clone()),
-                        if unsaved {
-                            format!("{name}, unsaved changes").into()
-                        } else {
-                            name.clone()
-                        },
+                        name.clone(),
                         name.clone(),
                         selected,
                         unsaved,
@@ -157,13 +154,10 @@ impl PromptView {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let view = cx.weak_entity();
         move |menu, _, _| {
-            let view = view.clone();
             let id = id.clone();
-            menu.item(
-                PopupMenuItem::new("Copy prompt").on_click(move |_, window, cx| {
-                    let _ = view.update(cx, |this, cx| this.copy_prompt(&id, window, cx));
-                }),
-            )
+            menu.item(view_item(&view, "Copy prompt", move |this, window, cx| {
+                this.copy_prompt(&id, window, cx);
+            }))
         }
     }
 
@@ -198,23 +192,12 @@ impl PromptView {
                     )
                 })
                 .child(
-                    collection_row(
-                        "prompt-draft-row",
-                        if unsaved {
-                            format!("{name}, unsaved changes").into()
-                        } else {
-                            name.clone()
-                        },
-                        name,
-                        true,
-                        unsaved,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.stacked_pane = StackedPane::Detail;
-                        this.title.read(cx).focus_handle(cx).focus(window, cx);
-                        cx.notify();
-                    })),
+                    collection_row("prompt-draft-row", name.clone(), name, true, unsaved, cx)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.stacked_pane = StackedPane::Detail;
+                            this.title.read(cx).focus_handle(cx).focus(window, cx);
+                            cx.notify();
+                        })),
                 ),
         )
     }
@@ -293,37 +276,28 @@ impl PromptView {
                 .child(rows)
                 .vertical_scrollbar(&list_scroll),
             )
-            .when(self.prompts.has_more(), |this| {
-                this.child(load_more_footer(
-                    load_more_button(
-                        "load-more-prompts",
-                        "Load more",
-                        "prompts",
-                        self.prompts.entries().len(),
-                        self.prompts.total_count(),
-                        self.prompts.is_loading(),
-                        cx.listener(|this, _, _, cx| this.load_more_prompts(cx)),
-                    ),
-                    cx,
-                ))
-            })
+            .children(load_more_footer(
+                "load-more-prompts",
+                "prompts",
+                &self.prompts,
+                cx.listener(|this, _, _, cx| this.load_more_prompts(cx)),
+                cx,
+            ))
     }
 
     fn render_more_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let busy = self.is_busy();
-        toolbar_button("prompt-more-actions", cx)
-            .icon(IconName::Ellipsis)
-            .tooltip("More actions")
-            .accessibility_label("More actions")
-            .dropdown_menu(move |menu, _, _| {
-                let view = view.clone();
-                menu.item(PopupMenuItem::new("Delete prompt").disabled(busy).on_click(
-                    move |_, window, cx| {
-                        let _ = view.update(cx, |this, cx| this.delete_prompt(window, cx));
-                    },
-                ))
-            })
+        more_actions_button("prompt-more-actions", "More actions", cx).dropdown_menu(
+            move |menu, _, _| {
+                menu.item(
+                    view_item(&view, "Delete prompt", |this, window, cx| {
+                        this.delete_prompt(window, cx);
+                    })
+                    .disabled(busy),
+                )
+            },
+        )
     }
 
     fn render_editor_toolbar(&self, cx: &Context<Self>) -> Div {
@@ -466,17 +440,13 @@ impl PromptView {
                     cx,
                 );
             }
-            PromptPane::LoadFailed { .. } => ErrorState::new(
+            PromptPane::LoadFailed { .. } => load_failed(
                 "prompt-load-error",
                 PROMPT_LOAD_FAILED,
-                LOAD_FAILED_DESCRIPTION,
-            )
-            .action(
-                app_button("prompt-retry", ButtonRole::Neutral)
-                    .label(TRY_AGAIN)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.retry_failed_prompt(window, cx);
-                    })),
+                "prompt-retry",
+                cx.listener(|this, _, window, cx| {
+                    this.retry_failed_prompt(window, cx);
+                }),
             )
             .into_any_element(),
             PromptPane::Empty => self.error.clone().map_or_else(
@@ -512,15 +482,11 @@ impl PromptView {
     }
 
     fn render_load_failed(cx: &Context<Self>) -> ErrorState {
-        ErrorState::new(
+        load_failed(
             "prompts-load-error",
             PROMPTS_LOAD_FAILED,
-            LOAD_FAILED_DESCRIPTION,
-        )
-        .action(
-            app_button("prompts-retry", ButtonRole::Neutral)
-                .label(TRY_AGAIN)
-                .on_click(cx.listener(|this, _, _, cx| this.retry_prompts(cx))),
+            "prompts-retry",
+            cx.listener(|this, _, _, cx| this.retry_prompts(cx)),
         )
     }
 
