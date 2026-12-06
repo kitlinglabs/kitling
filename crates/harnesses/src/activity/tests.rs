@@ -1,5 +1,5 @@
 use super::event_collector::MAX_ACTIVITY_LINE_BYTES;
-use super::test_support::{io, observe, temporary};
+use super::test_support::{io, millis, observe, temporary};
 use super::*;
 use crate::error::{HarnessError, Result};
 use chrono::DateTime;
@@ -335,6 +335,11 @@ fn file_and_event_limits_report_truncation_only_when_data_remains() -> Result<()
         limits,
     )?;
     assert_eq!(report.events.len(), 1);
+    assert_eq!(
+        report.events[0].observed_at_ms,
+        millis("2026-08-22T00:00:00Z"),
+        "the earlier read fills the one-event page"
+    );
     assert!(report.truncated);
     Ok(())
 }
@@ -696,6 +701,11 @@ fn changed_file_scan_reads_only_the_safe_appended_tail() -> Result<()> {
     assert_eq!(second.files_scanned, 1);
     assert_eq!(second.bytes_scanned, appended.len() as u64);
     assert_eq!(second.events.len(), 1);
+    assert_eq!(
+        second.events[0].observed_at_ms,
+        millis("2026-08-22T01:00:00Z"),
+        "only the appended read is reported"
+    );
     Ok(())
 }
 
@@ -984,6 +994,11 @@ fn changed_file_scan_resets_after_truncation() -> Result<()> {
         ActivityLimits::default(),
     )?;
     assert_eq!(second.events.len(), 1);
+    assert_eq!(
+        second.events[0].observed_at_ms,
+        millis("2026-08-22T01:00:00Z"),
+        "the truncated rollout is read again from its new content"
+    );
     assert!(second.bytes_scanned > 0);
     Ok(())
 }

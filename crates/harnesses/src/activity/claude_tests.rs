@@ -371,6 +371,11 @@ fn ignores_records_before_since_and_malformed_lines() -> Result<()> {
         Some(since),
     )?;
     assert_eq!(report.events.len(), 1);
+    assert_eq!(
+        report.events[0].observed_at_ms,
+        millis("2026-09-28T10:00:00Z")?,
+        "the load before `since` and the malformed line are skipped"
+    );
     Ok(())
 }
 
@@ -555,13 +560,17 @@ fn rescanning_an_appended_session_does_not_report_it_again() -> Result<()> {
     assert!(second.sessions.is_empty());
 
     // A replaced file (new inode) is read again from its first byte and reports the same
-    // transcript path, which storage keys idempotently.
-    fs::remove_file(&path).map_err(io(&path))?;
-    fs::write(&path, &content).map_err(io(&path))?;
+    // transcript path, which storage keys idempotently. The copy is written while the original
+    // still exists, so it cannot reuse the original's inode.
+    let copy = path.with_extension("replacement");
+    fs::write(&copy, &content).map_err(io(&copy))?;
+    fs::rename(&copy, &path).map_err(io(&path))?;
     let replaced = changes(&second.file_cursors)?;
-    if replaced.file_cursors[0].inode != second.file_cursors[0].inode {
-        assert_eq!(replaced.sessions, first.sessions);
-    }
+    assert_ne!(
+        replaced.file_cursors[0].inode, second.file_cursors[0].inode,
+        "the replacement kept the original's inode"
+    );
+    assert_eq!(replaced.sessions, first.sessions);
     Ok(())
 }
 

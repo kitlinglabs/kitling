@@ -129,6 +129,11 @@ fn subagent_reads_count_as_loads_but_not_as_sessions() -> Result<()> {
     )?;
 
     assert_eq!(report.events.len(), 1);
+    assert_eq!(report.events[0].resource_key, "review");
+    assert_eq!(
+        report.events[0].detection_method,
+        ActivityDetectionMethod::CursorReadToolPath
+    );
     assert!(report.sessions.is_empty());
     Ok(())
 }
@@ -211,6 +216,12 @@ fn malformed_lines_and_string_inputs_are_skipped() -> Result<()> {
     )?;
 
     assert_eq!(report.events.len(), 1);
+    assert_eq!(report.events[0].resource_key, "review");
+    assert_eq!(
+        report.events[0].detection_method,
+        ActivityDetectionMethod::CursorReadToolPath,
+        "the Read survives the malformed line and the string input"
+    );
     assert_eq!(report.sessions.len(), 1);
     Ok(())
 }

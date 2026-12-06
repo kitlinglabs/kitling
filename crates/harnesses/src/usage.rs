@@ -1021,6 +1021,8 @@ mod tests {
         // Pi dates every entry, but no session lists the Skills it offered.
         assert!(times_loads(PI_SESSIONS_JSONL_PARSER));
         assert!(!records_offered_skills(PI_SESSIONS_JSONL_PARSER));
+        assert!(records_offered_skills(CODEX_ROLLOUT_JSONL_PARSER));
+        assert!(!records_offered_skills("unknown-parser"));
     }
 
     #[test]
@@ -1401,10 +1403,8 @@ mod tests {
         );
         assert_eq!(batch.sessions[0].session_key, offer.session_key);
         assert!(batch.observations.is_empty());
-        assert!(batch.validate().is_ok());
+        batch.validate()?;
         assert!(records_offered_skills(CLAUDE_CODE_PROJECTS_JSONL_PARSER));
-        assert!(records_offered_skills(CODEX_ROLLOUT_JSONL_PARSER));
-        assert!(!records_offered_skills("unknown-parser"));
         Ok(())
     }
 

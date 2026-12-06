@@ -374,7 +374,7 @@ fn special_discovery_roots_are_skipped_without_content_reads() -> TestResult {
 }
 
 #[test]
-fn discovers_nested_skills_without_following_symlinks() -> TestResult {
+fn discovers_a_skill_with_its_nested_files_shared_between_clones() -> TestResult {
     let home = tempdir()?;
     let skill = home.path().join(".cursor/skills/review");
     fs::create_dir_all(skill.join("references"))?;

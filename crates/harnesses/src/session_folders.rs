@@ -214,6 +214,12 @@ mod tests {
     use crate::test_fixtures::TestResult;
     use std::fs;
 
+    /// The tests' present, 2026-11-20T10:05:00Z: five minutes after every transcript below
+    /// starts, and never the wall clock, so no test depends on today's date.
+    fn test_now() -> SystemTime {
+        UNIX_EPOCH + Duration::from_mins(29_919_485)
+    }
+
     fn claude_session(home: &Path, folder: &str, session: &str, cwd: &Path) -> TestResult {
         let directory = home.join(".claude/projects").join(folder);
         fs::create_dir_all(&directory)?;
@@ -225,8 +231,9 @@ mod tests {
             })
             .to_string(),
         ];
-        fs::write(directory.join(format!("{session}.jsonl")), lines.join("\n"))?;
-        Ok(())
+        let path = directory.join(format!("{session}.jsonl"));
+        fs::write(&path, lines.join("\n"))?;
+        set_modified(&path, test_now())
     }
 
     fn codex_rollout(home: &Path, name: &str, cwd: &Path, padding: usize) -> TestResult {
@@ -240,16 +247,17 @@ mod tests {
             "x".repeat(padding),
             serde_json::to_string(cwd)?,
         );
-        fs::write(
-            directory.join(format!("rollout-{name}.jsonl")),
-            format!("{meta}\n"),
-        )?;
-        Ok(())
+        let path = directory.join(format!("rollout-{name}.jsonl"));
+        fs::write(&path, format!("{meta}\n"))?;
+        set_modified(&path, test_now())
     }
 
     fn codex_day(home: &Path) -> PathBuf {
-        home.join(".codex/sessions")
-            .join(chrono::Utc::now().format("%Y/%m/%d").to_string())
+        home.join(".codex/sessions").join(
+            chrono::DateTime::<chrono::Utc>::from(test_now())
+                .format("%Y/%m/%d")
+                .to_string(),
+        )
     }
 
     fn set_modified(path: &Path, at: SystemTime) -> TestResult {
@@ -277,7 +285,7 @@ mod tests {
         claude_session(home.path(), "-work-comfy-app", "new", app)?;
         codex_rollout(home.path(), "a", api, 64)?;
         codex_rollout(home.path(), "b", app, 64)?;
-        let now = SystemTime::now();
+        let now = test_now();
         let claude = home.path().join(".claude/projects/-work-comfy-app");
         set_modified(&claude.join("old.jsonl"), now - Duration::from_secs(300))?;
         set_modified(&claude.join("new.jsonl"), now - Duration::from_secs(100))?;
@@ -313,7 +321,7 @@ mod tests {
         let home = tempfile::tempdir()?;
         let environment = HarnessEnvironment::for_home(home.path());
         claude_session(home.path(), "-work-old", "s", Path::new("/work/old"))?;
-        let now = SystemTime::now();
+        let now = test_now();
         set_modified(
             &home.path().join(".claude/projects/-work-old/s.jsonl"),
             now - DEFAULT_SESSION_WINDOW - Duration::from_secs(60),
@@ -346,11 +354,8 @@ mod tests {
             max_bytes_per_file: 4 * 1024,
             ..SessionFolderLimits::default()
         };
-        let folders = recent_session_folders(
-            &environment,
-            SystemTime::now() - DEFAULT_SESSION_WINDOW,
-            limits,
-        );
+        let folders =
+            recent_session_folders(&environment, test_now() - DEFAULT_SESSION_WINDOW, limits);
         assert_eq!(
             paths(&folders),
             vec![(PathBuf::from("/work/near"), HarnessId::Codex)]
@@ -368,11 +373,8 @@ mod tests {
             max_files: 1,
             ..SessionFolderLimits::default()
         };
-        let folders = recent_session_folders(
-            &environment,
-            SystemTime::now() - DEFAULT_SESSION_WINDOW,
-            limits,
-        );
+        let folders =
+            recent_session_folders(&environment, test_now() - DEFAULT_SESSION_WINDOW, limits);
         assert_eq!(
             paths(&folders),
             vec![(PathBuf::from("/work/two"), HarnessId::Codex)]
@@ -398,14 +400,13 @@ mod tests {
             "type": "session", "version": 3, "id": "abc",
             "timestamp": "2026-11-20T10:00:00.000Z", "cwd": "/work/pi-app",
         });
-        fs::write(
-            directory.join("2026-11-20T10-00-00-000Z_abc.jsonl"),
-            format!("{header}\n"),
-        )?;
+        let session = directory.join("2026-11-20T10-00-00-000Z_abc.jsonl");
+        fs::write(&session, format!("{header}\n"))?;
+        set_modified(&session, test_now())?;
 
         let folders = recent_session_folders(
             &HarnessEnvironment::for_home(home.path()),
-            SystemTime::now() - DEFAULT_SESSION_WINDOW,
+            test_now() - DEFAULT_SESSION_WINDOW,
             SessionFolderLimits::default(),
         );
 

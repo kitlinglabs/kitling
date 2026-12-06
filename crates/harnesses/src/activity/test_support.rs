@@ -16,6 +16,13 @@ pub(super) fn io(path: &Path) -> impl FnOnce(std::io::Error) -> HarnessError + '
     }
 }
 
+/// Milliseconds since the epoch of an RFC 3339 time, as events report it.
+pub(super) fn millis(time: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(time)
+        .unwrap_or_else(|error| panic!("{time}: {error}"))
+        .timestamp_millis()
+}
+
 pub(super) fn temporary() -> Result<tempfile::TempDir> {
     tempfile::tempdir().map_err(io(Path::new("activity-test")))
 }
