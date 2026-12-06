@@ -60,20 +60,38 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn sub_second_precision_survives_the_round_trip() -> Result<(), LibraryError> {
-        let text = "2026-08-08T12:34:56.789Z";
-        let millis = timestamp_ms(text, "updatedAt")?;
-        assert_eq!(millis % 1_000, 789);
-        assert_eq!(timestamp_text(millis)?, text);
-        Ok(())
+    /// The latest instant RFC 3339's four-digit year can write.
+    const LAST_STORABLE_MS: i64 = 253_402_300_799_999;
+    const DAY_MS: i64 = 86_400_000;
+
+    proptest::proptest! {
+        #[test]
+        fn stored_milliseconds_round_trip_through_utc_text(millis in 0..=LAST_STORABLE_MS) {
+            let text = timestamp_text(millis)?;
+            proptest::prop_assert_eq!(timestamp_ms(&text, "at")?, millis);
+        }
+
+        #[test]
+        fn any_offset_names_the_same_utc_instant(
+            millis in DAY_MS..=LAST_STORABLE_MS - DAY_MS,
+            offset_minutes in -1439..=1439_i32,
+        ) {
+            let (Some(offset), Some(instant)) = (
+                chrono::FixedOffset::east_opt(offset_minutes * 60),
+                DateTime::<Utc>::from_timestamp_millis(millis),
+            ) else {
+                return Err(proptest::test_runner::TestCaseError::fail("generated out of range"));
+            };
+            let text = instant
+                .with_timezone(&offset)
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            proptest::prop_assert_eq!(timestamp_ms(&text, "updatedAt")?, millis);
+        }
     }
 
     #[test]
     fn an_offset_normalises_to_the_same_utc_instant() -> Result<(), LibraryError> {
         let offset = timestamp_ms("2026-08-08T14:34:56.789+02:00", "updatedAt")?;
-        let utc = timestamp_ms("2026-08-08T12:34:56.789Z", "updatedAt")?;
-        assert_eq!(offset, utc);
         assert_eq!(timestamp_text(offset)?, "2026-08-08T12:34:56.789Z");
         Ok(())
     }
@@ -96,13 +114,5 @@ mod tests {
                 "{value:?} must be refused"
             );
         }
-    }
-
-    #[test]
-    fn utc_text_round_trips_through_milliseconds_unchanged() -> Result<(), LibraryError> {
-        for millis in [0, 1, 999, 1_787_443_200_123, 4_102_444_800_000] {
-            assert_eq!(timestamp_ms(&timestamp_text(millis)?, "at")?, millis);
-        }
-        Ok(())
     }
 }

@@ -7386,6 +7386,7 @@ dependencies = [
  "chrono",
  "domain",
  "engine",
+ "proptest",
  "rusqlite",
  "rustix",
  "serde",

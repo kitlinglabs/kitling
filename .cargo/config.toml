@@ -7,6 +7,9 @@
 # (storage::durability, harnesses filesystem::confinement); release builds ignore it. Measured
 # 2026-11-21: storage, harnesses, library-backend, and runtime tests 51 s -> 17 s wall.
 KITLING_TEST_RELAXED_DURABILITY = "1"
+# Property tests run 64 cases locally (proptest's default is 256). A run can raise it with
+# `PROPTEST_CASES=1024 cargo nextest run …` before landing a new property.
+PROPTEST_CASES = { value = "64", force = false }
 
 [alias]
 xtask = "run --locked --package xtask --"

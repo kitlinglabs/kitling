@@ -13,9 +13,20 @@ Background and measurements: [dev-loop-optimisation-plan.md](dev-loop-optimisati
   `is_some()` / `!is_empty()` only when the value itself does not matter.
 - Don't test what cannot fail usefully: a constant compared with its own literal, a match arm
   restated arm by arm, a one-line setter, a derived trait, or std and third-party behaviour.
-- Pin UI copy once, in the presenter's test. View tests check roles, presence, and wiring, and
-  compare a label with the presenter's output rather than repeating the literal.
-- Copy-pasted tests that differ only in input become one table. Keep every case.
+- Pin UI copy once, where a function builds it: the presenter's test, or the test of the
+  function that formats it. View and end-to-end tests check roles, presence, and wiring, and
+  compare a label with the constant or presenter output rather than repeating the literal. A
+  constant compared with its own literal is not a test.
+- Copy-pasted tests that differ only in input become one table. Keep every case. Cheap cases
+  share one test; slow cases (windows, temporary Libraries, processes, crash sweeps) are generated
+  one test per case (see Speed).
+- Invariants over many inputs (round-trips, parsers, ordering, bounds, model-based state
+  machines) are property tests with `proptest`. Name each property after its invariant, keep the
+  default case count low (`PROPTEST_CASES`), and keep example tests only for cases that document
+  a specific bug.
+- A test that needs a tool (git) or a privilege (an unreadable folder) fails when the tool is
+  missing; it never returns `Ok(())` early. Inject the fault instead of relying on the
+  environment where you can.
 - A test named for a claim checks that claim. "Deduplicates shared parents" asserts no path is
   watched twice; a test that ends in `Ok(())` without an assertion proves only that nothing
   panicked.
