@@ -21,6 +21,12 @@ use crate::shell::primary_sidebar::PrimarySidebarEvent;
 use desktop_app::navigation::Route;
 use gpui::{Context, Window};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum UsageOpen {
+    View,
+    Edit,
+}
+
 impl KitlingDesktop {
     pub(crate) fn handle_primary_sidebar_event(
         &mut self,
@@ -316,12 +322,12 @@ impl KitlingDesktop {
     }
 
     /// A name or Edit in Usage. User-wide instructions open in their editor over Usage, since
-    /// the Library never lists them; anything else opens in the Library, and with `edit` its
-    /// editor too.
+    /// the Library never lists them; anything else opens in the Library, and with
+    /// [`UsageOpen::Edit`] its editor too.
     pub(crate) fn open_from_usage(
         &mut self,
         resource_id: domain::identifiers::ResourceId,
-        edit: bool,
+        mode: UsageOpen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -346,10 +352,11 @@ impl KitlingDesktop {
             });
             self.edit_when_loaded = Some(resource_id);
             self.edit_if_waiting(window, cx);
-        } else if edit {
-            self.open_resource_for_edit(resource_id, window, cx);
         } else {
-            self.open_resource(resource_id, window, cx);
+            match mode {
+                UsageOpen::Edit => self.open_resource_for_edit(resource_id, window, cx),
+                UsageOpen::View => self.open_resource(resource_id, window, cx),
+            }
         }
     }
 

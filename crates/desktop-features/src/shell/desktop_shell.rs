@@ -869,10 +869,20 @@ impl KitlingDesktop {
         self.subscriptions.push(
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
                 UsageViewEvent::OpenResource(resource_id) => {
-                    this.open_from_usage(resource_id.clone(), false, window, cx);
+                    this.open_from_usage(
+                        resource_id.clone(),
+                        crate::shell::route_events::UsageOpen::View,
+                        window,
+                        cx,
+                    );
                 }
                 UsageViewEvent::EditResource(resource_id) => {
-                    this.open_from_usage(resource_id.clone(), true, window, cx);
+                    this.open_from_usage(
+                        resource_id.clone(),
+                        crate::shell::route_events::UsageOpen::Edit,
+                        window,
+                        cx,
+                    );
                 }
                 UsageViewEvent::DeleteResources {
                     targets,

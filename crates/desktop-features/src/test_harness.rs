@@ -22,7 +22,11 @@ use std::{
 };
 
 pub(crate) fn desktop(window: &mut Window, cx: &mut Context<KitlingDesktop>) -> KitlingDesktop {
-    test_shell(None, ThemePreference::System, false)(window, cx)
+    test_shell(
+        None,
+        ThemePreference::System,
+        runtime::preferences::SetupLifecycle::Complete,
+    )(window, cx)
 }
 
 pub(crate) fn shell_window(
@@ -688,8 +692,13 @@ fn library_window(
     slot: Rc<RefCell<Option<Entity<KitlingDesktop>>>>,
 ) -> impl FnOnce(&mut Window, &mut Context<gpui_component::Root>) -> gpui_component::Root {
     move |window, cx| {
-        let view =
-            cx.new(|cx| test_shell(Some(data_root), ThemePreference::System, false)(window, cx));
+        let view = cx.new(|cx| {
+            test_shell(
+                Some(data_root),
+                ThemePreference::System,
+                runtime::preferences::SetupLifecycle::Complete,
+            )(window, cx)
+        });
         crate::shell::editor_lifecycle::register_window(&view, window, cx);
         *slot.borrow_mut() = Some(view.clone());
         let frame = cx.new(|cx| crate::shell::app_window::AppFrame::new(view, cx));

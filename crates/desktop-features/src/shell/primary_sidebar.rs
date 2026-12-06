@@ -466,8 +466,8 @@ const fn update_pending_label(status: &UpdateStatus) -> Option<&'static str> {
     }
 }
 
-fn attention_dot(color: Hsla) -> AnyElement {
-    div().size_2().rounded_full().bg(color).into_any_element()
+fn attention_dot(color: Hsla) -> gpui::Div {
+    div().size_2().rounded_full().bg(color)
 }
 
 fn with_dot(button: impl IntoElement, color: Option<Hsla>) -> AnyElement {
@@ -475,15 +475,7 @@ fn with_dot(button: impl IntoElement, color: Option<Hsla>) -> AnyElement {
         .relative()
         .child(button)
         .when_some(color, |this, color| {
-            this.child(
-                div()
-                    .absolute()
-                    .top(px(3.))
-                    .right(px(3.))
-                    .size_2()
-                    .rounded_full()
-                    .bg(color),
-            )
+            this.child(attention_dot(color).absolute().top(px(3.)).right(px(3.)))
         })
         .into_any_element()
 }

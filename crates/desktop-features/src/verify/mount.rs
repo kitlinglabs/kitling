@@ -31,19 +31,17 @@ pub enum SeedError {
 /// Library registration, or account restoration, so a test never opens the user's Library.
 /// Without `data_root` the shell shows an empty loaded Library rather than the missing-folder
 /// error state; with one it waits for the Library to be bound. The shell applies
-/// `theme_preference` as it starts, as it would a saved preference. Setup is complete unless
-/// `first_run`, which leaves it unseen so Setup opens on its first step, as a first launch does.
+/// `theme_preference` as it starts, as it would a saved preference, and seeds Setup's lifecycle
+/// with `setup_lifecycle` (`Unseen` opens Setup on its first step, as a first launch does).
 pub(crate) fn test_shell(
     data_root: Option<PathBuf>,
     theme_preference: ThemePreference,
-    first_run: bool,
+    setup_lifecycle: runtime::preferences::SetupLifecycle,
 ) -> impl FnOnce(&mut Window, &mut Context<KitlingDesktop>) -> KitlingDesktop {
     move |window, cx| {
         let without_library = data_root.is_none();
         let mut setup_preferences = runtime::preferences::SetupPreferences::default();
-        if !first_run {
-            setup_preferences.lifecycle = runtime::preferences::SetupLifecycle::Complete;
-        }
+        setup_preferences.lifecycle = setup_lifecycle;
         let shell = KitlingDesktop::from_startup(
             ShellStartup {
                 data_root,
@@ -287,8 +285,12 @@ pub fn app_root(
         MountLibrary::Unbacked { .. } => None,
         MountLibrary::Opened(root) => Some(root.clone()),
     };
-    let shell =
-        cx.new(|cx| test_shell(data_root, plan.theme, plan.route == Route::Setup)(window, cx));
+    let setup_lifecycle = if plan.route == Route::Setup {
+        runtime::preferences::SetupLifecycle::Unseen
+    } else {
+        runtime::preferences::SetupLifecycle::Complete
+    };
+    let shell = cx.new(|cx| test_shell(data_root, plan.theme, setup_lifecycle)(window, cx));
     crate::shell::editor_lifecycle::register_window(&shell, window, cx);
     let shown = shell.update(cx, |view, cx| {
         match plan.library {
