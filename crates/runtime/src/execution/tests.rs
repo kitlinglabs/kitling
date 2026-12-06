@@ -1771,9 +1771,10 @@ fn installing_a_withheld_resource_is_refused_to_cli_and_agent_callers() -> TestR
         engine::operation::Actor::cli("terminal")?,
         engine::operation::Actor::agent("claude-code")?,
     ] {
+        let planned = prepare(actor.clone());
         assert!(
-            prepare(actor.clone()).is_err(),
-            "{actor:?} planned an install"
+            matches!(&planned, Err(error) if error.to_string().contains("not trusted")),
+            "{actor:?} planned an install: {planned:?}"
         );
         let installed = fixture.harness.runtime.execute_as(
             LibraryCommand::Mutate {
@@ -1785,8 +1786,8 @@ fn installing_a_withheld_resource_is_refused_to_cli_and_agent_callers() -> TestR
             actor.clone(),
         );
         assert!(
-            installed.is_err(),
-            "{actor:?} installed a withheld Resource"
+            matches!(&installed, Err(failure) if failure.detail.contains("not trusted")),
+            "{actor:?} installed a withheld Resource: {installed:?}"
         );
         let linked_plan = fixture.harness.runtime.execute_as(
             LibraryCommand::PrepareLinkedInstallPlan {

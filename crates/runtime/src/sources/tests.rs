@@ -482,9 +482,10 @@ fn a_branch_moving_after_preview_installs_the_previewed_commit() -> TestResult {
         snapshot: Box::new((*preview.snapshot).clone()),
         reviewed,
     };
+    let mismatched = mutate(&fixture, mismatched);
     assert!(
-        mutate(&fixture, mismatched).is_err(),
-        "a review of other files installs nothing"
+        matches!(&mismatched, Err(error) if error.to_string().contains("Source changed. Nothing installed.")),
+        "a review of other files installs nothing: {mismatched:?}"
     );
     assert!(source_statuses(fixture.runtime())?.is_empty());
 
@@ -1914,7 +1915,10 @@ fn an_unreachable_check_changes_nothing_but_its_check_row() -> TestResult {
 
     fs::rename(fixture.work(), fixture.temp.path().join("gone"))?;
     let failed = check(&fixture, &source_id, 2)?;
-    assert!(failed.is_err(), "{failed:?}");
+    assert!(
+        matches!(&failed, Err(failure) if failure.kind == UpdateCheckErrorKind::Unavailable),
+        "{failed:?}"
+    );
     let after = (
         authority(&fixture)?,
         status(&fixture, &source_id)?.source.pin,
@@ -2113,7 +2117,10 @@ fn an_agent_install_under_allow_is_refused() -> TestResult {
         ),
         Actor::agent("codex")?,
     );
-    assert!(refused.is_err(), "{refused:?}");
+    assert!(
+        matches!(&refused, Err(failure) if failure.class == FailureClass::Invalid && failure.detail.contains("actor")),
+        "{refused:?}"
+    );
     assert!(source_statuses(fixture.runtime())?.is_empty());
     Ok(())
 }
@@ -2268,13 +2275,13 @@ fn collection_keeps_what_any_library_references() -> TestResult {
     assert_eq!(repositories()?, 1, "kept for the other Library");
     fs::remove_dir_all(&other)?;
     // A git child another test thread forks holds a copy of a lock file until it execs, so a
-    // lock can look held for an instant: collect again until the repository goes.
+    // lock can look held for that instant: collect again at once until the repository goes.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     fixture
         .sources
         .collect(&fixture.library(), &[], Caller::app(&no_cancel()))?;
     while repositories()? != 0 && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::yield_now();
         fixture
             .sources
             .collect(&fixture.library(), &[], Caller::app(&no_cancel()))?;
@@ -2451,13 +2458,13 @@ fn a_repository_shaped_folder_is_refused_at_preview() -> TestResult {
         .err()
         .ok_or("the repository-shaped folder was previewed")?;
     assert!(refusal.to_string().contains("git repository"), "{refusal}");
+    let installed = mutate(
+        &fixture,
+        install_from_upstream(&evil.kind, &evil.snapshot, Vec::new(), None, None),
+    );
     assert!(
-        mutate(
-            &fixture,
-            install_from_upstream(&evil.kind, &evil.snapshot, Vec::new(), None, None)
-        )
-        .is_err(),
-        "nothing installs"
+        matches!(&installed, Err(error) if error.to_string().contains("Nothing installed.")),
+        "nothing installs: {installed:?}"
     );
     let good = preview_git(
         fixture.runtime(),
@@ -2982,12 +2989,12 @@ fn a_non_app_preview_is_anonymous_and_says_one_thing_on_failure() -> TestResult 
 fn interrupting_the_host_stops_a_fetch_and_kills_git() -> TestResult {
     use crate::ipc::Handler as _;
     let temp = tempfile::tempdir()?;
-    let pid_file = temp.path().join("git-pid");
+    let pid_pipe = crate::eval_test_support::pipe(temp.path())?;
     let (host, _) = fake_host(
         temp.path(),
         &format!(
             "case \"$*\" in *\" fetch \"*) echo $$ > '{}'; exec /bin/sleep 30;; esac\nexit 0",
-            pid_file.display()
+            pid_pipe.display()
         ),
         AgentWritePolicy::On,
     )?;
@@ -2997,19 +3004,8 @@ fn interrupting_the_host_stops_a_fetch_and_kills_git() -> TestResult {
     let (answer, pid) = std::thread::scope(|scope| -> TestResult<_> {
         let request =
             scope.spawn(|| host.handle(preview_request("https://example.invalid/acme/skills")));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let pid = loop {
-            if let Some(pid) = fs::read_to_string(&pid_file)
-                .ok()
-                .and_then(|text| text.trim().parse::<i32>().ok())
-            {
-                break pid;
-            }
-            if std::time::Instant::now() > deadline {
-                return Err("git never started".into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
+        // git writes its pid into the pipe, so this read waits until it is fetching.
+        let pid = fs::read_to_string(&pid_pipe)?.trim().parse::<i32>()?;
         directory.interrupt();
         let answer = request.join().map_err(|_| "the request panicked")?;
         Ok((answer, pid))
@@ -3021,11 +3017,12 @@ fn interrupting_the_host_stops_a_fetch_and_kills_git() -> TestResult {
         started.elapsed()
     );
     let pid = rustix::process::Pid::from_raw(pid).ok_or("no pid")?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while rustix::process::test_kill_process(pid).is_ok() {
-        assert!(std::time::Instant::now() < deadline, "git still runs");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    // The fetch reaps git before it answers, so the pid is gone by now.
+    assert!(
+        rustix::process::test_kill_process(pid)
+            .is_err_and(|error| error == rustix::io::Errno::SRCH),
+        "git still runs"
+    );
     Ok(())
 }
 
@@ -3067,7 +3064,10 @@ fn a_check_that_lands_after_change_source_folder_is_dropped() -> TestResult {
         7,
         Caller::app(&no_cancel()),
     )?;
-    assert!(landed.is_err(), "the old folder is gone: {landed:?}");
+    assert!(
+        matches!(&landed, Err(failure) if failure.kind == UpdateCheckErrorKind::FolderMissing),
+        "the old folder is gone: {landed:?}"
+    );
     assert_eq!(
         status(&fixture, &source_id)?.last_check,
         None,
@@ -3651,9 +3651,10 @@ fn an_update_never_applies_twice() -> TestResult {
     let (first, second) = (ready()?, ready()?);
     mutate(&fixture, first)?;
     let revisions = resource(&fixture, &resource_ids[0])?.head_revision_id;
+    let stale = mutate_as(&fixture, second, Actor::app());
     assert!(
-        mutate_as(&fixture, second, Actor::app()).is_err(),
-        "the second resolve names the old pin"
+        matches!(&stale, Err(failure) if failure.class == FailureClass::Conflict),
+        "the second resolve names the old pin: {stale:?}"
     );
     assert_eq!(
         resource(&fixture, &resource_ids[0])?.head_revision_id,
@@ -3707,9 +3708,10 @@ fn only_the_app_applies_an_update() -> TestResult {
         return Err("not ready".into());
     };
     for actor in [Actor::cli("terminal")?, Actor::agent("claude-code")?] {
+        let applied = mutate_as(&fixture, (*mutation).clone(), actor.clone());
         assert!(
-            mutate_as(&fixture, (*mutation).clone(), actor.clone()).is_err(),
-            "{} applied an update",
+            matches!(&applied, Err(failure) if failure.class == FailureClass::Invalid && failure.detail.contains("actor")),
+            "{} applied an update: {applied:?}",
             actor.as_str()
         );
     }

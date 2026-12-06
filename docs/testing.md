@@ -26,7 +26,9 @@ Background and measurements: [dev-loop-optimisation-plan.md](dev-loop-optimisati
   a specific bug.
 - A test that needs a tool (git) or a privilege (an unreadable folder) fails when the tool is
   missing; it never returns `Ok(())` early. Inject the fault instead of relying on the
-  environment where you can.
+  environment where you can. Locally, `KITLING_TESTS_ALLOW_MISSING_GIT=1` lets the runtime tests
+  that need a real git (2.48.1 or later) pass without running when it is missing or too old
+  (each prints why); CI never sets it.
 - A test named for a claim checks that claim. "Deduplicates shared parents" asserts no path is
   watched twice; a test that ends in `Ok(())` without an assertion proves only that nothing
   panicked.

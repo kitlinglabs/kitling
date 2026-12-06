@@ -66,14 +66,18 @@ pub mod git {
         std::env::var_os("PATH").unwrap_or_default()
     }
 
-    /// The `git` on `PATH`, or `None` with a skip message when it is missing or too old.
+    /// Set to `1` to let a test that needs a real `git` pass without running when `git` is
+    /// missing or too old. Without it such a test fails, so CI never passes untested.
+    pub const ALLOW_MISSING_GIT: &str = "KITLING_TESTS_ALLOW_MISSING_GIT";
+
+    /// The `git` on `PATH`. When it is missing or too old the test fails, unless
+    /// [`ALLOW_MISSING_GIT`] is `1`: then this is `None` with a skip message.
     pub fn real_git(test: &str) -> Option<PathBuf> {
         let found = std::env::split_paths(&search_path())
             .map(|directory| directory.join("git"))
             .find(|candidate| candidate.is_file());
         let Some(git) = found else {
-            eprintln!("skipped {test}: git is not installed, and this test needs a real git");
-            return None;
+            return missing(test, "git is not installed, and this test needs a real git");
         };
         let version = Command::new(&git)
             .arg("--version")
@@ -81,12 +85,20 @@ pub mod git {
             .ok()
             .and_then(|output| GitVersion::parse(&String::from_utf8_lossy(&output.stdout)));
         if version.is_none_or(|version| version < MIN_GIT_VERSION) {
-            eprintln!(
-                "skipped {test}: this test needs git {MIN_GIT_VERSION} or later, found {version:?}"
+            return missing(
+                test,
+                &format!("this test needs git {MIN_GIT_VERSION} or later, found {version:?}"),
             );
-            return None;
         }
         Some(git)
+    }
+
+    fn missing(test: &str, reason: &str) -> Option<PathBuf> {
+        if std::env::var_os(ALLOW_MISSING_GIT).is_some_and(|allowed| allowed == "1") {
+            eprintln!("skipped {test}: {reason}");
+            return None;
+        }
+        panic!("{test}: {reason}; set {ALLOW_MISSING_GIT}=1 to skip tests that need git");
     }
 
     /// `git` with a cleared environment: only `PATH`, `home` as `HOME`, no system

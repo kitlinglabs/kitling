@@ -173,7 +173,10 @@ mod tests {
         let path = folder.path().join("record");
         replace_file(&path, b"kept")?;
         let failed = replace_file_with(&path, |_| Err(io::Error::other("full")));
-        assert!(failed.is_err());
+        assert_eq!(
+            failed.map_err(|error| error.to_string()).err().as_deref(),
+            Some("full")
+        );
         assert_eq!(fs::read(&path)?, b"kept");
         assert_eq!(fs::read_dir(folder.path())?.count(), 1);
         Ok(())

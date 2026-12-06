@@ -423,14 +423,14 @@ mod tests {
     fn a_watcher_wakes_when_a_run_starts_moves_on_and_ends() {
         let lane = EvalLane::default();
         let watch = lane.watch();
-        assert!(watch.try_recv().is_err());
+        assert_eq!(watch.try_recv(), Err(async_channel::TryRecvError::Empty));
         let run = lane
             .admit(id("run"), label(Some("agent:claude-code")))
             .unwrap_or_else(|error| panic!("{error}"));
         run.reached((1, 4), HarnessId::ClaudeCode, &case());
         // Two changes, one wake held.
-        assert!(watch.try_recv().is_ok());
-        assert!(watch.try_recv().is_err());
+        assert_eq!(watch.try_recv(), Ok(()));
+        assert_eq!(watch.try_recv(), Err(async_channel::TryRecvError::Empty));
         let current = lane.current().unwrap_or_else(|| panic!("a run goes"));
         assert_eq!(current.trial, Some((1, 4)));
         assert_eq!(current.at, Some((HarnessId::ClaudeCode, case())));

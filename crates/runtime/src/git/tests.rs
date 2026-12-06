@@ -825,7 +825,7 @@ fn inherited_git_config_cannot_set_the_ssh_command() -> TestResult {
         None,
         &AtomicBool::new(false),
     );
-    assert!(result.is_err());
+    assert!(matches!(result, Err(GitError::Failed { .. })), "{result:?}");
     assert!(!evil_marker.exists(), "the inherited ssh command ran");
     let arguments = fs::read_to_string(&kitling_marker)?;
     assert!(arguments.contains("-o ForwardAgent=no"), "{arguments}");
@@ -877,9 +877,10 @@ fn the_environment_and_command_line_are_fixed() -> TestResult {
     assert_eq!(names, vec!["HOME", "PATH", "SSH_AUTH_SOCK", "https_proxy"]);
     let source = source("https://example.invalid/acme/skills", Some("main"), None)?;
     let cache = GitCache::open(temp.path().join("cache"))?;
+    let fetched = git.fetch_source(&cache, &source, &AtomicBool::new(false));
     assert!(
-        git.fetch_source(&cache, &source, &AtomicBool::new(false))
-            .is_err()
+        matches!(fetched, Err(GitError::Failed { .. })),
+        "{fetched:?}"
     );
 
     let environment = fs::read_to_string(dump.with_extension("env"))?;
@@ -995,7 +996,11 @@ fn hostile_sources_are_refused_before_git_runs() -> TestResult {
     assert!(!marker.exists(), "git ran for a hostile source");
     // Positive control: a valid source reaches git.
     let source = source("https://example.invalid/acme/skills", None, None)?;
-    assert!(git.fetch_source(&cache, &source, &never).is_err());
+    let fetched = git.fetch_source(&cache, &source, &never);
+    assert!(
+        matches!(fetched, Err(GitError::Failed { .. })),
+        "{fetched:?}"
+    );
     assert!(marker.exists(), "the marker mechanism works");
     Ok(())
 }
@@ -1112,7 +1117,7 @@ fn a_slow_fetch_times_out_and_a_cancelled_one_stops() -> TestResult {
     )?;
     let cache = GitCache::open(temp.path().join("cache"))?;
     let source = source("https://example.invalid/acme/skills", None, None)?;
-    let timeout = Duration::from_millis(300);
+    let timeout = Duration::from_millis(50);
     let git = fake_fetcher(
         &bin,
         temp.path(),
@@ -1133,12 +1138,23 @@ fn a_slow_fetch_times_out_and_a_cancelled_one_stops() -> TestResult {
         started.elapsed()
     );
 
+    // The cancelled fetch tells the test it started through a named pipe, then sleeps.
+    let started_pipe = crate::eval_test_support::pipe(temp.path())?;
+    let bin = fake_git(
+        &temp.path().join("cancel-bin"),
+        "2.50.0",
+        &format!(
+            "case \"$*\" in *\" fetch \"*) echo started > '{}'; /bin/sleep 30;; esac\nexit 0",
+            started_pipe.display()
+        ),
+    )?;
     let git = fake_fetcher(&bin, temp.path(), GitLimits::STANDARD)?;
     let cancel = AtomicBool::new(false);
     let started = Instant::now();
     let result = std::thread::scope(|scope| {
         scope.spawn(|| {
-            std::thread::sleep(Duration::from_millis(200));
+            // Opening the pipe blocks until git is fetching.
+            let _ = fs::read(&started_pipe);
             cancel.store(true, Ordering::Relaxed);
         });
         git.fetch_source(&cache, &source, &cancel)
@@ -1230,6 +1246,9 @@ fn the_cache_directory_is_private() -> TestResult {
     Ok(())
 }
 
+/// Collects until `expected` repositories went. A git child another test thread forks holds a
+/// copy of a lock file until it execs, so a lock can look held for that instant: collect again
+/// at once until it is released.
 fn collect_expecting(
     cache: &GitCache,
     referenced: &[String],
@@ -1243,7 +1262,7 @@ fn collect_expecting(
         if collected >= expected || Instant::now() >= deadline {
             return Ok(collected);
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::yield_now();
     }
 }
 
@@ -1477,16 +1496,21 @@ fn an_anonymous_fetch_ignores_the_users_git_configuration() -> TestResult {
     )?;
     let with_ssh = Git::for_tests(fixture.parent(), Some(ssh), true, GitLimits::STANDARD)?;
     let remote = "ssh://git@example.invalid/acme/skills";
-    assert!(with_ssh.fetch(&cache, remote, None, None, &never).is_err());
+    let fetched = with_ssh.fetch(&cache, remote, None, None, &never);
+    assert!(
+        matches!(fetched, Err(GitError::Failed { .. })),
+        "{fetched:?}"
+    );
     let app = fs::read_to_string(&recorded)?;
     assert!(app.contains("-o StrictHostKeyChecking=yes"), "{app}");
     assert!(!app.contains("IdentityAgent=none"), "{app}");
     fs::remove_file(&recorded)?;
+    let fetched = with_ssh
+        .anonymous(&empty_home)
+        .fetch(&cache, remote, None, None, &never);
     assert!(
-        with_ssh
-            .anonymous(&empty_home)
-            .fetch(&cache, remote, None, None, &never)
-            .is_err()
+        matches!(fetched, Err(GitError::Failed { .. })),
+        "{fetched:?}"
     );
     let anonymous = fs::read_to_string(&recorded)?;
     for option in [
@@ -1610,10 +1634,16 @@ fn hostile_user_config_cannot_reenable_transports_or_disable_checks() -> TestRes
         "{file_fetch:?}"
     );
     let ext_fetch = production.fetch_source(&cache, &source(ext_url, None, None)?, &never);
-    assert!(ext_fetch.is_err());
+    assert!(
+        matches!(&ext_fetch, Err(GitError::Failed { excerpt }) if excerpt.contains("transport 'ext' not allowed")),
+        "{ext_fetch:?}"
+    );
     assert!(!marker.exists(), "an ext:: command ran");
     let helper_fetch = production.fetch_source(&cache, &source(helper_url, None, None)?, &never);
-    assert!(helper_fetch.is_err());
+    assert!(
+        matches!(&helper_fetch, Err(GitError::Failed { excerpt }) if excerpt.contains("transport 'evil' not allowed")),
+        "{helper_fetch:?}"
+    );
     assert!(!helper_marker.exists(), "a remote helper ran");
     let fixtures = fixture.fetcher(GitLimits::STANDARD)?;
     let checked = fixture.fetch(&fixtures, &cache, Some("dotgit"), None);
@@ -1699,9 +1729,10 @@ fn a_failed_fetch_leaves_no_temporary_pack() -> TestResult {
     let git = fake_fetcher(&bin, temp.path(), GitLimits::STANDARD)?;
     let cache = GitCache::open(temp.path().join("cache"))?;
     let url = "https://example.invalid/acme/skills";
+    let fetched = git.fetch_source(&cache, &source(url, None, None)?, &AtomicBool::new(false));
     assert!(
-        git.fetch_source(&cache, &source(url, None, None)?, &AtomicBool::new(false))
-            .is_err()
+        matches!(fetched, Err(GitError::Failed { .. })),
+        "{fetched:?}"
     );
     let pack = cache::pack_directory(
         &cache
@@ -1845,7 +1876,11 @@ fn an_offline_fetch_keeps_the_cache_and_its_pins() -> TestResult {
         commit: CommitId::parse(&"c".repeat(40))?,
         upstream_digest: pin.upstream_digest.clone(),
     };
-    assert!(read_pin(&uncached).is_err());
+    let unread = read_pin(&uncached);
+    assert!(
+        matches!(unread, Err(GitError::RepositoryNotFound { .. })),
+        "{unread:?}"
+    );
     assert_eq!(
         read_pin(&pin)?.snapshot,
         fetched.snapshot,
@@ -1913,17 +1948,21 @@ type ChallengingServer = (
     std::thread::JoinHandle<()>,
 );
 
+/// Answers every request with a Basic challenge and records its `Authorization` header. Set
+/// `stop`, then connect once to wake the blocking accept, to end it.
 fn challenging_server(stop: std::sync::Arc<AtomicBool>) -> TestResult<ChallengingServer> {
     use std::io::{BufRead as _, BufReader};
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = std::sync::Arc::clone(&seen);
     let server = std::thread::spawn(move || {
-        while !stop.load(Ordering::Relaxed) {
-            let Ok((stream, _)) = listener.accept() else {
-                std::thread::sleep(Duration::from_millis(5));
+        loop {
+            let accepted = listener.accept();
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let Ok((stream, _)) = accepted else {
                 continue;
             };
             let _ = stream.set_nonblocking(false);
@@ -1990,9 +2029,13 @@ fn an_anonymous_preview_sends_no_netrc_credentials() -> TestResult {
     let app = sources.fetch(&source, sources::Caller::app(&never));
     let app_requests = take();
     stop.store(true, Ordering::Relaxed);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
     let _ = server.join();
 
-    assert!(anonymous.is_err(), "{anonymous:?}");
+    assert!(
+        matches!(anonymous, Err(GitError::RepositoryNotFound { .. })),
+        "{anonymous:?}"
+    );
     assert!(
         !anonymous_requests.is_empty(),
         "git never reached the server"
@@ -2002,7 +2045,10 @@ fn an_anonymous_preview_sends_no_netrc_credentials() -> TestResult {
         "an anonymous preview sent credentials: {anonymous_requests:?}"
     );
     // Positive control: the app's fetch from the same HOME sends the netrc login.
-    assert!(app.is_err(), "{app:?}");
+    assert!(
+        matches!(app, Err(GitError::RepositoryNotFound { .. })),
+        "{app:?}"
+    );
     assert!(
         app_requests
             .iter()
@@ -2044,7 +2090,7 @@ fn a_caller_other_than_the_app_fetches_under_a_shorter_timeout() -> TestResult {
     )?;
     let git = fake_fetcher(&bin, temp.path(), GitLimits::STANDARD)?;
     let sources = sources::GitSources::for_tests(git, temp.path().join("cache"));
-    let timeout = Duration::from_millis(300);
+    let timeout = Duration::from_millis(50);
     let started = Instant::now();
     let fetched = sources.fetch(
         &source("https://example.invalid/acme/skills", None, None)?,
@@ -2073,8 +2119,12 @@ fn a_reader_that_stops_early_keeps_its_error_when_the_pipe_kills_the_command() {
     let limit = Limit::TreeEntries(1);
     let result: Result<(), GitError> = read_with(&mut command, &cancel, |child| {
         drop(child.stdout.take());
-        // Long enough for `yes` to write into the closed pipe and die.
-        std::thread::sleep(Duration::from_millis(200));
+        // Wait for `yes` to write into the closed pipe and die of it.
+        let died = child
+            .wait()
+            .ok()
+            .and_then(|status| std::os::unix::process::ExitStatusExt::signal(&status));
+        assert_eq!(died, Some(rustix::process::Signal::PIPE.as_raw()));
         Err(GitError::LimitExceeded(limit))
     });
     assert!(

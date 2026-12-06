@@ -303,7 +303,10 @@ fn closing_stops_admission_and_releases_every_lane() {
     let _ = maintenance.try_recv();
     for receiver in [read, write, maintenance, shutdown] {
         assert!(receiver.is_closed());
-        assert!(receiver.try_recv().is_err());
+        assert_eq!(
+            receiver.try_recv(),
+            Err(async_channel::TryRecvError::Closed)
+        );
     }
 }
 
@@ -485,7 +488,10 @@ fn prompt_and_context_reads_share_the_bounded_content_lane() {
         ContextCommand::ReadCollections(engine::content::ContentPageRequest::new(0, 10, "",)),
     ));
     assert_eq!(wake_receiver.try_recv(), Ok(()));
-    assert!(wake_receiver.try_recv().is_err());
+    assert_eq!(
+        wake_receiver.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    );
     assert!(matches!(
         scheduler.take_next_scheduled(LibraryExecutionClass::InteractiveRead),
         Some(ScheduledLibraryWork::ContentRead(
@@ -884,7 +890,10 @@ fn harness_reconciliation_requests_are_deduplicated() {
     assert!(scheduler.enqueue_harness_reconciliation_request(request.clone()));
     assert!(scheduler.enqueue_harness_reconciliation_request(request.clone()));
     assert_eq!(wake_receiver.try_recv(), Ok(()));
-    assert!(wake_receiver.try_recv().is_err());
+    assert_eq!(
+        wake_receiver.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    );
     assert!(matches!(
         scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance),
         Some(ScheduledLibraryWork::HarnessReconciliation(actual)) if actual.subsumes(&request)
@@ -1046,10 +1055,19 @@ fn refresh_reconcile_and_page_admission_use_independent_lanes() {
     assert!(scheduler.enqueue_reconcile(true, true));
 
     assert_eq!(wake_receiver.try_recv(), Ok(()));
-    assert!(wake_receiver.try_recv().is_err());
+    assert_eq!(
+        wake_receiver.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    );
     assert_eq!(page_receiver.try_recv(), Ok(()));
-    assert!(page_receiver.try_recv().is_err());
-    assert!(write_receiver.try_recv().is_err());
+    assert_eq!(
+        page_receiver.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    );
+    assert_eq!(
+        write_receiver.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    );
 
     match scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance) {
         Some(ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(
@@ -1095,10 +1113,19 @@ fn page_admission_does_not_enter_the_serialized_observation_lane() {
     ));
 
     assert_eq!(wake_receiver.try_recv(), Ok(()));
-    assert!(wake_receiver.try_recv().is_err());
+    assert_eq!(
+        wake_receiver.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    );
     assert_eq!(page_receiver.try_recv(), Ok(()));
-    assert!(page_receiver.try_recv().is_err());
-    assert!(write_receiver.try_recv().is_err());
+    assert_eq!(
+        page_receiver.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    );
+    assert_eq!(
+        write_receiver.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    );
 
     assert!(matches!(
         scheduler.take_next_scheduled(LibraryExecutionClass::InteractiveRead),
@@ -1142,7 +1169,10 @@ fn initial_observation_is_state_owned_and_admitted_once_after_indexing() {
         InitialObservationState::Pending
     );
     assert!(!scheduler.admit_initial_observation(false));
-    assert!(wake_receiver.try_recv().is_err());
+    assert_eq!(
+        wake_receiver.try_recv(),
+        Err(async_channel::TryRecvError::Empty)
+    );
 
     scheduler.mark_initial_indexed_ready();
     assert_eq!(

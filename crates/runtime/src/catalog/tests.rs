@@ -561,7 +561,11 @@ fn an_archive_that_does_not_match_its_digest_installs_nothing() -> TestResult {
         download_pick(&transport, &entry),
         Err(PickError::DigestMismatch)
     );
-    assert!(install(&library, &transport, &entry).is_err());
+    let installed = install(&library, &transport, &entry);
+    assert!(
+        matches!(&installed, Err(error) if error.downcast_ref::<PickError>() == Some(&PickError::DigestMismatch)),
+        "{installed:?}"
+    );
     assert!(
         sources_of(&library.runtime)?.is_empty(),
         "nothing was installed"

@@ -509,13 +509,9 @@ fn interrupting_the_directory_answers_a_request_waiting_on_an_undriven_lane() ->
     while write_wake.try_recv().is_ok() {}
     let waiting = std::thread::spawn(move || send(&host, "agent:codex", create("stuck")));
     // The write lane wakes once the request's mutation is admitted.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while write_wake.try_recv().is_err() {
-        if std::time::Instant::now() >= deadline {
-            return Err("the request was never admitted".into());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    write_wake
+        .recv_blocking()
+        .map_err(|_| "the request was never admitted")?;
     assert!(!waiting.is_finished(), "the request waits for its lane");
 
     directory.interrupt();
@@ -864,7 +860,12 @@ fn the_host_directory_is_keyed_by_library_identity() -> TestResult {
     assert!(Arc::ptr_eq(&found, &second));
 
     directory.remove(&id);
-    assert!(directory.find(None).is_err());
+    let removed = directory.find(None);
+    assert!(
+        matches!(&removed, Err(body) if body.code == ErrorCode::AppUnavailable),
+        "{:?}",
+        removed.err()
+    );
     Ok(())
 }
 
@@ -1886,7 +1887,21 @@ fn status_reports_the_agent_eval_settings_and_todays_spend() -> TestResult {
             },
         },
     };
-    let host = host.with_eval_settings(move || settings);
+    // One fixed instant for the spend and the status, so the test never straddles midnight.
+    let noon = || {
+        chrono::TimeZone::with_ymd_and_hms(
+            &chrono::FixedOffset::east_opt(0).unwrap_or_else(|| panic!("UTC")),
+            2026,
+            11,
+            23,
+            12,
+            0,
+            0,
+        )
+        .single()
+        .unwrap_or_else(|| panic!("a valid time"))
+    };
+    let host = host.with_eval_settings(move || settings).with_clock(noon);
     crate::agent_spend::record_spend(
         host.runtime(),
         &Actor::agent("claude-code")?,
@@ -1895,7 +1910,7 @@ fn status_reports_the_agent_eval_settings_and_todays_spend() -> TestResult {
             tokens: 30_000,
             usd_micros: Some(2_500_000),
         },
-        &chrono::Local::now(),
+        &noon(),
     )?;
     let on = send(&host, "agent:codex", Request::Status);
     assert_eq!(

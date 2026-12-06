@@ -179,9 +179,15 @@ fn drafting_runs_on_the_given_model() -> TestResult {
             .collect::<Vec<_>>(),
         ["Write a haiku."]
     );
+    let refused = draft_cases(&environment, &model("haiku"), &source, &cancel);
     assert!(
-        draft_cases(&environment, &model("haiku"), &source, &cancel).is_err(),
-        "the stand-in answers only on opus"
+        matches!(
+            refused,
+            Err(EvalError::Draft(
+                eval_runner::helper::HelperError::NoStructuredOutput
+            ))
+        ),
+        "the stand-in answers only on opus: {refused:?}"
     );
     Ok(())
 }
@@ -334,6 +340,7 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One run queued, started and paused, checked at each step.
 fn a_queued_run_starts_after_the_lane_frees_and_pauses_on_a_usage_limit() -> TestResult {
     use std::sync::atomic::{AtomicI64, Ordering};
     let fixture = library()?;
@@ -390,8 +397,10 @@ fn a_queued_run_starts_after_the_lane_frees_and_pauses_on_a_usage_limit() -> Tes
             .collect::<Vec<_>>(),
         std::slice::from_ref(&handle.run_id)
     );
-    assert!(
-        handle.events.try_recv().is_err(),
+    let nothing = handle.events.try_recv();
+    assert_eq!(
+        nothing,
+        Err(async_channel::TryRecvError::Empty),
         "nothing starts while it waits"
     );
     drop(holding);
@@ -1651,10 +1660,16 @@ fn a_harness_probe_is_kept_while_fresh_and_asked_again_once_stale_or_forgotten()
     };
     let start = std::time::Instant::now();
     for _ in 0..3 {
+        let probed = cache.probe_at(HarnessId::Codex, &env, start, not_installed);
         assert!(
-            cache
-                .probe_at(HarnessId::Codex, &env, start, not_installed)
-                .is_err()
+            matches!(
+                &probed,
+                Err(ProbeError::NotInstalled {
+                    harness: HarnessId::Codex,
+                    ..
+                })
+            ),
+            "{probed:?}"
         );
     }
     assert_eq!(asked.get(), 1, "one version command for three asks");

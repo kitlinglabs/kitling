@@ -324,7 +324,7 @@ fn shutdown_interrupts_and_joins_a_session_stuck_in_a_request() -> TestResult {
     );
     let outcome = request.join().map_err(|_| "client thread panicked")?;
     assert!(
-        outcome.is_err(),
+        matches!(outcome, Err(ClientError::Frame(_))),
         "the client sees its session closed: {outcome:?}"
     );
     Ok(())
@@ -362,16 +362,26 @@ fn idle_sessions_time_out_and_free_their_slot() -> TestResult {
     let socket = directory.path().join("run").join("k.sock");
     let config = ServerConfig {
         max_connections: 1,
-        idle_timeout: Duration::from_millis(200),
+        idle_timeout: Duration::from_millis(50),
         ..ServerConfig::new(socket.clone())
     };
     let server = IpcServer::start(config, Arc::new(Echo))?;
     let mut idle = IpcClient::connect(&socket, &Hello::new(None))?;
-    // Stay silent past the idle timeout: any request on `idle` would restart its timer.
-    std::thread::sleep(Duration::from_millis(300));
-    // The session thread frees the slot shortly after the timeout, so a connect can still meet a
-    // busy refusal. The host writes `busy` and closes without reading the hello, so the client
-    // sees either `Refused` or, when its hello write or read races the close, `Unavailable`.
+    // Stay silent until the host closes the session: any request on `idle` would restart its
+    // timer, so wait for the end of the stream instead.
+    idle.reader
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut byte = [0_u8; 1];
+    assert_eq!(
+        std::io::Read::read(idle.reader.get_mut(), &mut byte)?,
+        0,
+        "the host closes the idle session"
+    );
+    // The session thread frees the slot just after closing the socket, so a connect can still
+    // meet a busy refusal. The host writes `busy` and closes without reading the hello, so the
+    // client sees either `Refused` or, when its hello write or read races the close,
+    // `Unavailable`.
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let mut next = loop {
         match IpcClient::connect(&socket, &Hello::new(None)) {
@@ -379,15 +389,15 @@ fn idle_sessions_time_out_and_free_their_slot() -> TestResult {
             Err(ClientError::Refused(_) | ClientError::Unavailable(_))
                 if std::time::Instant::now() < deadline =>
             {
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::yield_now();
             }
             Err(error) => return Err(error.into()),
         }
     };
+    let closed = idle.request(&RequestEnvelope::new(Request::Status));
     assert!(
-        idle.request(&RequestEnvelope::new(Request::Status))
-            .is_err(),
-        "the idle session was closed"
+        matches!(closed, Err(ClientError::Frame(_))),
+        "the idle session was closed: {closed:?}"
     );
     assert!(next.request(&RequestEnvelope::new(Request::Status))?.ok);
     drop(next);
