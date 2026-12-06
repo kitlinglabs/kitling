@@ -4,9 +4,10 @@ use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     RESOURCE_CONTENT_BODY_FONT_SIZE_PX, RESOURCE_CONTENT_LINE_HEIGHT_PX,
 };
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::text_line;
 use domain::resource::ResourceKind;
-use gpui::{App, Entity, Role, SharedString, div, prelude::*, px};
+use gpui::{App, Entity, SharedString, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _,
@@ -55,16 +56,12 @@ impl ResourceDescriptionSnapshot {
     }
 }
 
+/// A detail section's label, a level 3 heading under the Resource's name.
 pub(super) fn section_label(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement {
-    div()
-        .id(id)
+    heading(id, text, 3)
         .debug_selector(move || id.to_owned())
-        .test_support()
-        .role(Role::Heading)
-        .aria_label(text)
         .text_xs()
         .text_color(cx.theme().muted_foreground)
-        .child(text)
 }
 
 fn label(kind: ResourceKind, cx: &App) -> impl IntoElement {

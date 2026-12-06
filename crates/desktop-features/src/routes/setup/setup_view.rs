@@ -30,7 +30,7 @@ use desktop_ui::primitives::button::{ButtonRole, binding_keystroke, button as ap
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::announce;
-use desktop_ui::primitives::status::{Tone, status_line};
+use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line, status_line, text_line};
 use domain::harness::HarnessId;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
@@ -380,15 +380,14 @@ impl SetupView {
         let body = if finds_none {
             self.render_install_list(is_dark, cx)
         } else if choices.detected.is_empty() {
-            let line = "Looking for your AI harnesses";
-            div()
-                .id("setup-no-tools")
-                .role(Role::Status)
-                .aria_label(line)
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(line)
-                .into_any_element()
+            plain_status_line(
+                "setup-no-tools",
+                "Looking for your AI harnesses",
+                Tone::Neutral,
+                cx,
+            )
+            .text_sm()
+            .into_any_element()
         } else {
             self.render_tool_cards(&choices, is_dark, cx)
         };
@@ -577,14 +576,9 @@ impl SetupView {
             .w_full()
             .child(heading_element(heading, cx))
             .child(
-                div()
-                    .id("setup-detail")
-                    .test_support()
-                    .role(Role::Label)
-                    .aria_label(detail)
+                text_line("setup-detail", detail)
                     .mt_2()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(detail),
+                    .text_color(cx.theme().muted_foreground),
             )
             .child(div().mt_8().w_full().child(body))
             .when_some(self.save_error.clone(), |this, error| {
@@ -723,16 +717,11 @@ impl SetupView {
                         }
                     }))
                     // With no harness on this Mac there were no harnesses to save.
-                    .children(saved_note(step).filter(|_| !finds_none).map(|note| {
-                        div()
-                            .id("setup-saved-note")
-                            .test_support()
-                            .role(Role::Label)
-                            .aria_label(note)
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(note)
-                    })),
+                    .children(
+                        saved_note(step)
+                            .filter(|_| !finds_none)
+                            .map(|note| muted_line("setup-saved-note", note, cx)),
+                    ),
             )
             .child(
                 h_flex()
@@ -927,17 +916,11 @@ fn step_indicator(step: SetupStep, plan: StepPlan, cx: &App) -> impl IntoElement
         )
 }
 
-fn heading_element(heading: &'static str, cx: &App) -> impl IntoElement {
-    div()
-        .id("setup-heading")
-        .test_support()
-        .role(Role::Heading)
-        .aria_level(1)
-        .aria_label(heading)
+fn heading_element(title: &'static str, cx: &App) -> impl IntoElement {
+    heading("setup-heading", title, 1)
         .text_3xl()
         .font_semibold()
         .text_color(cx.theme().foreground)
-        .child(heading)
 }
 
 fn mark_tile(mark: AnyElement, cx: &App) -> impl IntoElement {

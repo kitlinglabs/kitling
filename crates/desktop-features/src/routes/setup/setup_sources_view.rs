@@ -21,6 +21,7 @@ use desktop_app::github_connection::Discovery;
 use desktop_app::github_session::{GitHubSession, GitHubState};
 use desktop_app::supervisor::sources::FetchAuthority;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::{Tone, busy_line, status_line};
 use domain::trust::visible_text;
 use domain::upstream::{ProposedSource, UpstreamName, UpstreamSourceKind};
@@ -734,19 +735,14 @@ fn source_line(
         .into_any_element()
 }
 
-fn group_heading(id: &'static str, heading: &'static str, aside: AnyElement) -> AnyElement {
+fn group_heading(id: &'static str, title: &'static str, aside: AnyElement) -> AnyElement {
     h_flex()
         .gap_2()
         .items_baseline()
         .child(
-            div()
-                .id(id)
-                .role(Role::Heading)
-                .aria_level(2)
-                .aria_label(heading)
+            heading(id, title, 2)
                 .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .child(heading),
+                .font_weight(FontWeight::MEDIUM),
         )
         .child(aside)
         .into_any_element()

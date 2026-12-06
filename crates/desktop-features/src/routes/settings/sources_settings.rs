@@ -35,8 +35,9 @@ use desktop_app::github_session::{GitHubSession, GitHubState};
 use desktop_app::preference_writer::{set_update_automatically, update_automatically};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
 use desktop_ui::primitives::feedback::busy_indicator;
+use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::setting_row::SettingRow;
-use desktop_ui::primitives::status::muted_line;
+use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line};
 use domain::resource::ResourceKind;
 use domain::trust::visible_text;
 use engine::upstream::UpstreamSourceStatus;
@@ -47,7 +48,7 @@ use gpui::{
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _,
-    button::ButtonVariants as _,
+    button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
     skeleton::Skeleton,
     spinner::Spinner,
@@ -701,10 +702,15 @@ impl SourcesSettingsView {
                     .when_some(failed, |this, failed| {
                         let text = action_failed_line(failed);
                         this.child(
-                            muted_line(("source-row-failed", index), text, cx)
-                                .role(Role::Status)
-                                // Lines up with the row's title, past its small icon and gap.
-                                .pl(px(ROW_TEXT_INSET)),
+                            plain_status_line(
+                                ("source-row-failed", index),
+                                text,
+                                Tone::Neutral,
+                                cx,
+                            )
+                            .text_sm()
+                            // Lines up with the row's title, past its small icon and gap.
+                            .pl(px(ROW_TEXT_INSET)),
                         )
                     })
                     .into_any_element()
@@ -777,42 +783,32 @@ fn confirm_disconnect(session: &Entity<GitHubSession>, window: &mut Window, cx: 
 }
 
 impl SourcesSettingsView {
-    fn read_failed(&self, cx: &Context<Self>) -> gpui::AnyElement {
+    fn read_failed(&self) -> gpui::AnyElement {
         let library = self.library.clone();
-        gpui_component::h_flex()
-            .id("sources-failed")
-            .gap_2()
-            .items_center()
-            .role(Role::Status)
-            .aria_label(COULDNT_READ)
-            .child(muted_line("sources-failed-text", COULDNT_READ, cx))
-            .child(
-                app_button("sources-retry", ButtonRole::Neutral)
-                    .label(RETRY)
-                    .on_click(move |_, _, cx| {
-                        library.update(cx, |library, cx| library.retry_sources(cx));
-                    }),
-            )
-            .into_any_element()
+        RefreshStatus::failed(
+            "sources-failed",
+            COULDNT_READ,
+            Button::new("sources-retry")
+                .label(RETRY)
+                .on_click(move |_, _, cx| {
+                    library.update(cx, |library, cx| library.retry_sources(cx));
+                }),
+        )
+        .into_any_element()
     }
 
-    fn check_failed(&self, cx: &Context<Self>) -> gpui::AnyElement {
+    fn check_failed(&self) -> gpui::AnyElement {
         let library = self.library.clone();
-        gpui_component::h_flex()
-            .id("sources-check-failed")
-            .gap_2()
-            .items_center()
-            .role(Role::Status)
-            .aria_label(COULDNT_CHECK)
-            .child(muted_line("sources-check-failed-text", COULDNT_CHECK, cx))
-            .child(
-                app_button("sources-check-retry", ButtonRole::Neutral)
-                    .label(RETRY)
-                    .on_click(move |_, _, cx| {
-                        library.update(cx, |library, cx| library.check_sources(None, cx));
-                    }),
-            )
-            .into_any_element()
+        RefreshStatus::failed(
+            "sources-check-failed",
+            COULDNT_CHECK,
+            Button::new("sources-check-retry")
+                .label(RETRY)
+                .on_click(move |_, _, cx| {
+                    library.update(cx, |library, cx| library.check_sources(None, cx));
+                }),
+        )
+        .into_any_element()
     }
 }
 
@@ -868,12 +864,12 @@ impl Render for SourcesSettingsView {
                 .gap_2()
                 .children((0..2).map(|_| Skeleton::new().h(px(40.))))
                 .into_any_element(),
-            SourcesLoad::Failed if rows.is_empty() => self.read_failed(cx),
+            SourcesLoad::Failed if rows.is_empty() => self.read_failed(),
             // A refresh that fails keeps the rows already shown, with Retry under them.
             SourcesLoad::Failed => v_flex()
                 .gap_3()
                 .children(rows)
-                .child(self.read_failed(cx))
+                .child(self.read_failed())
                 .into_any_element(),
             _ if rows.is_empty() => gpui_component::h_flex()
                 .id("sources-empty")
@@ -909,7 +905,7 @@ impl Render for SourcesSettingsView {
                         this.child(muted_line("sources-checked", checked, cx))
                     })
                     .child(list)
-                    .when(check_failed, |this| this.child(self.check_failed(cx))),
+                    .when(check_failed, |this| this.child(self.check_failed())),
             )
     }
 }

@@ -11,8 +11,10 @@ use crate::routes::library::tag_presenters::{
     REMOVE_TAG, RENAME_TAG, TAG_MORE_ACTIONS, tag_page_summary, tag_switch,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
+use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line};
 use engine::read_models::TagSummary;
-use gpui::{AnyElement, App, Role, SharedString, WeakEntity, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Role, SharedString, WeakEntity, Window, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, StyledExt as _, h_flex,
@@ -44,17 +46,11 @@ pub(crate) fn render_tag_page_header(
                 .text_color(cx.theme().muted_foreground),
         )
         .child(
-            div()
-                .id("tag-page-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_level(1)
-                .aria_label(name.clone())
+            heading("tag-page-title", name.clone(), 1)
                 .min_w_0()
                 .truncate()
                 .text_lg()
-                .font_semibold()
-                .child(name.clone()),
+                .font_semibold(),
         );
     let rename = emit(ResourceCollectionEvent::RenameTag);
     let remove = emit(ResourceCollectionEvent::RemoveTag);
@@ -91,14 +87,8 @@ pub(crate) fn render_tag_page_header(
             .items_center()
             .when_some(status, |this, status| {
                 this.child(
-                    div()
-                        .id("tag-page-switch-status")
-                        .test_support()
-                        .role(Role::Status)
-                        .aria_label(status.clone())
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(status),
+                    plain_status_line("tag-page-switch-status", status, Tone::Neutral, cx)
+                        .text_sm(),
                 )
             })
             .child(
@@ -132,17 +122,7 @@ pub(crate) fn render_tag_page_header(
                 .child(title)
                 .child(more),
         )
-        .child(
-            div()
-                .id("tag-page-summary")
-                .test_support()
-                .role(Role::Label)
-                .aria_label(summary.clone())
-                .min_w_0()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(summary),
-        )
+        .child(muted_line("tag-page-summary", summary, cx).min_w_0())
         .children(switch)
         .into_any_element()
 }

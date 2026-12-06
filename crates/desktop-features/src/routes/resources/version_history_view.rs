@@ -16,7 +16,9 @@ use crate::routes::resources::version_history::{
 };
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::roving_focus::RovingFocus;
+use desktop_ui::primitives::status::{Tone, plain_status_line};
 use engine::revision_changes::{
     ChangedLine, ContentChanges, FileChanges, RevisionChanges, TextChanges,
 };
@@ -478,22 +480,18 @@ impl VersionHistory {
         let show_all = listing.is_some_and(DiffListing::has_more);
         let usable = !self.waiting_update_open()
             && self.selected_item().is_some_and(|item| !item.is_current);
-        let heading = self.expanded_heading();
+        let title = self.expanded_heading();
         v_flex()
             .id("version-history-selection")
             .w_full()
             .gap_3()
             .px_3()
             .pb_3()
+            // Under the panel's "Version history" (level 3).
             .child(
-                div()
-                    .id("version-history-expanded-heading")
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_label(heading)
+                heading("version-history-expanded-heading", title, 4)
                     .text_sm()
-                    .font_semibold()
-                    .child(heading),
+                    .font_semibold(),
             )
             .children(self.render_restore_notes(cx))
             .child(self.render_diff_state(cx))
@@ -609,13 +607,20 @@ impl VersionHistory {
                     .on_click(cx.listener(|this, _, _, cx| this.retry_diff(cx))),
             )
             .into_any_element(),
-            VersionDiffState::NothingWaiting => {
-                muted_status("version-history-nothing-waiting", NO_WAITING_UPDATE, cx)
-            }
+            VersionDiffState::NothingWaiting => plain_status_line(
+                "version-history-nothing-waiting",
+                NO_WAITING_UPDATE,
+                Tone::Neutral,
+                cx,
+            )
+            .text_sm()
+            .into_any_element(),
             VersionDiffState::Loaded => match self.diff_listing.as_ref() {
                 None => div().into_any_element(),
                 Some(listing) if listing.unchanged() => {
-                    muted_status("version-history-no-changes", NO_CHANGES, cx)
+                    plain_status_line("version-history-no-changes", NO_CHANGES, Tone::Neutral, cx)
+                        .text_sm()
+                        .into_any_element()
                 }
                 Some(listing) => v_flex()
                     .w_full()
@@ -769,18 +774,6 @@ fn expanded_frame(row: gpui::Stateful<gpui::Div>, cx: &App) -> gpui::Stateful<gp
         .border_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().secondary.opacity(0.5))
-}
-
-fn muted_status(id: &'static str, text: &'static str, cx: &App) -> gpui::AnyElement {
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Status)
-        .aria_label(text)
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-        .child(text)
-        .into_any_element()
 }
 
 fn render_loading(id: &'static str, label: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {

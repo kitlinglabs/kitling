@@ -60,10 +60,11 @@ use crate::routes::library::sources_state::{SourcesState, follows_plugin};
 use desktop_ui::primitives::button::{
     ButtonRole, GITHUB_ICON_PATH, REFRESH_ICON_PATH, button as app_button, icon_button,
 };
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::muted_line;
-use desktop_ui::primitives::status::{Tone, badge, icon_badge};
+use desktop_ui::primitives::status::{Tone, badge, icon_badge, plain_status_line};
 use desktop_ui::primitives::window_drag::WindowDrag;
 use desktop_ui::tokens::{RESOURCE_GRID_COLUMNS_U16, WINDOW_TOOLBAR_HEIGHT};
 use domain::catalog::{CatalogCategory, CatalogEntry};
@@ -228,13 +229,6 @@ pub(crate) fn flag_pills(id: &str, flags: &[CatalogFlag]) -> Vec<AnyElement> {
             )
         })
         .collect()
-}
-
-pub(super) fn status_line(id: &'static str, label: String, text: String, cx: &App) -> AnyElement {
-    muted_line(id, text, cx)
-        .role(Role::Status)
-        .aria_label(label)
-        .into_any_element()
 }
 
 pub(super) fn spinner(id: impl Into<gpui::ElementId>, label: &'static str) -> AnyElement {
@@ -623,16 +617,12 @@ impl DiscoverView {
         window.defer(cx, move |window, cx| handle.focus(window, cx));
     }
 
+    /// The title of a page inside Discover (a skill, plugin, or repository), its level 1
+    /// heading: the toolbar shows crumbs there instead of "Discover".
     pub(super) fn heading(text: impl Into<SharedString>) -> AnyElement {
-        let text = text.into();
-        div()
-            .id("discover-title")
-            .test_support()
-            .role(Role::Heading)
-            .aria_label(text.clone())
+        heading("discover-title", text, 1)
             .text_xl()
             .font_semibold()
-            .child(text)
             .into_any_element()
     }
 
@@ -1245,12 +1235,11 @@ impl DiscoverView {
     fn refresh_banner(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let content = match self.picks.read(cx).refresh_state() {
             PicksRefresh::Idle | PicksRefresh::Refreshing(_) => return None,
-            PicksRefresh::Offline => status_line(
-                "discover-offline",
-                OFFLINE_DETAIL.to_owned(),
-                OFFLINE_DETAIL.to_owned(),
-                cx,
-            ),
+            PicksRefresh::Offline => {
+                plain_status_line("discover-offline", OFFLINE_DETAIL, Tone::Neutral, cx)
+                    .text_sm()
+                    .into_any_element()
+            }
             PicksRefresh::Failed => {
                 // Before any catalog was read there is nothing kept to refresh: the picks
                 // couldn't load at all.
@@ -1317,12 +1306,9 @@ impl DiscoverView {
     }
 
     fn empty(cx: &App) -> AnyElement {
-        status_line(
-            "discover-empty",
-            NOTHING_HERE.to_owned(),
-            NOTHING_HERE.to_owned(),
-            cx,
-        )
+        plain_status_line("discover-empty", NOTHING_HERE, Tone::Neutral, cx)
+            .text_sm()
+            .into_any_element()
     }
 
     fn pick_rows(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -1476,7 +1462,7 @@ impl DiscoverView {
         }
         v_flex()
             .gap(px(12.))
-            .child(Self::section_heading_text(
+            .child(Self::section_heading(
                 "discover-plugins-heading",
                 plugins_count(marketplace.catalog.plugins.len()),
             ))

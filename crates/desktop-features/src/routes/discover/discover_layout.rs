@@ -5,6 +5,7 @@
 use super::discover_presenters::{CardNumber, DISCOVER, Stat, crumb_label, monogram};
 use super::discover_view::{DETAIL_WIDTH, DiscoverView, SourceAddress};
 use desktop_ui::primitives::button::{DOWNLOAD_ICON_PATH, toolbar_button};
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::muted_line;
 use gpui::{AnyElement, App, Context, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
@@ -75,7 +76,7 @@ impl DiscoverView {
             .child(
                 v_flex()
                     .gap(px(2.))
-                    .child(Self::section_heading(heading))
+                    .child(Self::section_heading(heading, heading))
                     .child(muted_line(caption_id, caption, cx).role(Role::Note)),
             )
             .child(h_flex().gap(px(8.)).items_center().children(controls))
@@ -178,16 +179,12 @@ impl DiscoverView {
         }
     }
 
+    /// "Discover", the route's level 1 heading, on its first page.
     pub(super) fn page_title() -> AnyElement {
-        div()
-            .id("discover-page-heading")
-            .test_support()
-            .role(Role::Heading)
-            .aria_label(DISCOVER)
+        heading("discover-page-heading", DISCOVER, 1)
             .flex_shrink_0()
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
-            .child(DISCOVER)
             .into_any_element()
     }
 

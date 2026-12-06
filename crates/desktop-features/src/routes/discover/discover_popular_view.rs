@@ -18,10 +18,10 @@ use super::discover_view::{
 use crate::routes::library::add_from_git::GETTING_FILES;
 use crate::routes::library::library_collection_view::toolbar::resource_filter_button;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::muted_line;
 use domain::trust::visible_text;
-use gpui::{AnyElement, Context, Role, SharedString, div, prelude::*, px};
-use gpui_base::TestSupportExt as _;
+use gpui::{AnyElement, Context, ElementId, Role, SharedString, div, prelude::*, px};
 use gpui_component::{
     IconName, StyledExt as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -31,27 +31,14 @@ use runtime::discovery::Bundle;
 use std::sync::Arc;
 
 impl DiscoverView {
-    pub(super) fn section_heading(text: &'static str) -> AnyElement {
-        div()
-            .id(SharedString::from(text))
-            .test_support()
-            .role(Role::Heading)
-            .aria_label(text)
+    /// A section's level 2 heading.
+    pub(super) fn section_heading(
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+    ) -> AnyElement {
+        heading(id, text, 2)
             .text_base()
             .font_semibold()
-            .child(text)
-            .into_any_element()
-    }
-
-    pub(super) fn section_heading_text(id: &'static str, text: String) -> AnyElement {
-        div()
-            .id(id)
-            .test_support()
-            .role(Role::Heading)
-            .aria_label(text.clone())
-            .text_base()
-            .font_semibold()
-            .child(text)
             .into_any_element()
     }
 
@@ -223,7 +210,7 @@ impl DiscoverView {
         content.push(
             v_flex()
                 .gap(px(12.))
-                .child(Self::section_heading_text(
+                .child(Self::section_heading(
                     "discover-bundle-heading",
                     skills_heading(skills),
                 ))

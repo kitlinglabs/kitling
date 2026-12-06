@@ -141,8 +141,8 @@ fn bench(cx: &TestAppContext) -> Bench {
     }
 }
 
-fn route_scenarios_meet_their_expectations(route: ScenarioRoute, cx: &TestAppContext) {
-    let bench = bench(cx);
+/// The scenarios of `route` that run at regular width, as the semantic executor runs them.
+fn route_scenarios(route: ScenarioRoute) -> Vec<Scenario> {
     let scenarios: Vec<Scenario> = registry::scenarios()
         .unwrap_or_else(|error| panic!("{error}"))
         .into_iter()
@@ -151,6 +151,12 @@ fn route_scenarios_meet_their_expectations(route: ScenarioRoute, cx: &TestAppCon
         })
         .collect();
     assert!(!scenarios.is_empty(), "{route:?} has no scenario");
+    scenarios
+}
+
+fn route_scenarios_meet_their_expectations(route: ScenarioRoute, cx: &TestAppContext) {
+    let bench = bench(cx);
+    let scenarios = route_scenarios(route);
 
     let mut report = Vec::new();
     for scenario in &scenarios {
@@ -174,12 +180,50 @@ fn route_scenarios_meet_their_expectations(route: ScenarioRoute, cx: &TestAppCon
     );
 }
 
+/// Each scenario of `route` ends on a frame whose headings outline the page: exactly one level 1
+/// heading (the route's title, visible or not), and no skipped level below it.
+fn route_headings_outline_the_page(route: ScenarioRoute, cx: &TestAppContext) {
+    let bench = bench(cx);
+    let mut report = Vec::new();
+    let scenarios = route_scenarios(route);
+    for scenario in &scenarios {
+        match gpui_verify::semantic::scenario_outline::<KitlingVerify>(
+            scenario,
+            &bench.pristine,
+            cx,
+        ) {
+            Ok(headings) => {
+                let failures = gpui_verify::outline::outline_failures(&headings);
+                if !failures.is_empty() {
+                    report.push(format!("{} (light, regular):", scenario.id));
+                    report.extend(failures.iter().map(|failure| {
+                        format!("  {}\n    actual: {}", failure.expectation, failure.actual)
+                    }));
+                }
+            }
+            Err(error) => report.push(format!("{}: could not run: {error}", scenario.id)),
+        }
+    }
+    assert!(
+        report.is_empty(),
+        "{} of {} scenarios break the heading outline:\n{}",
+        report.iter().filter(|line| !line.starts_with(' ')).count(),
+        scenarios.len(),
+        report.join("\n")
+    );
+}
+
 macro_rules! route_scenario_tests {
-    (without scenarios: $($bare:ident)|*; $($name:ident: $route:ident;)*) => {
+    (without scenarios: $($bare:ident)|*; $($name:ident, $outline:ident: $route:ident;)*) => {
         $(
             #[gpui::test]
             fn $name(cx: &TestAppContext) {
                 route_scenarios_meet_their_expectations(ScenarioRoute::$route, cx);
+            }
+
+            #[gpui::test]
+            fn $outline(cx: &TestAppContext) {
+                route_headings_outline_the_page(ScenarioRoute::$route, cx);
             }
         )*
 
@@ -199,14 +243,14 @@ macro_rules! route_scenario_tests {
 
 route_scenario_tests! {
     without scenarios: ;
-    resources_scenarios_meet_their_expectations: Resources;
-    prompts_scenarios_meet_their_expectations: Prompts;
-    contexts_scenarios_meet_their_expectations: Contexts;
-    discover_scenarios_meet_their_expectations: Discover;
-    usage_scenarios_meet_their_expectations: Usage;
-    evals_scenarios_meet_their_expectations: Evals;
-    settings_scenarios_meet_their_expectations: Settings;
-    setup_scenarios_meet_their_expectations: Setup;
+    resources_scenarios_meet_their_expectations, resources_headings_outline_the_page: Resources;
+    prompts_scenarios_meet_their_expectations, prompts_headings_outline_the_page: Prompts;
+    contexts_scenarios_meet_their_expectations, contexts_headings_outline_the_page: Contexts;
+    discover_scenarios_meet_their_expectations, discover_headings_outline_the_page: Discover;
+    usage_scenarios_meet_their_expectations, usage_headings_outline_the_page: Usage;
+    evals_scenarios_meet_their_expectations, evals_headings_outline_the_page: Evals;
+    settings_scenarios_meet_their_expectations, settings_headings_outline_the_page: Settings;
+    setup_scenarios_meet_their_expectations, setup_headings_outline_the_page: Setup;
 }
 
 #[test]

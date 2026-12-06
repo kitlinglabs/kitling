@@ -16,8 +16,9 @@ use crate::features::resource_components::resource_kind_icon;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
 use desktop_ui::primitives::error_state::ErrorState;
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
-use desktop_ui::primitives::status::announce;
+use desktop_ui::primitives::status::{Tone, announce, plain_status_line};
 use desktop_ui::tokens;
 use domain::identifiers::ResourceId;
 use gpui::{
@@ -110,14 +111,9 @@ impl UsageView {
             .items_center()
             .gap_4()
             .child(
-                div()
-                    .id("usage-title")
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_label(copy::PAGE_TITLE)
+                heading("usage-title", copy::PAGE_TITLE, 1)
                     .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(copy::PAGE_TITLE),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 h_flex()
@@ -193,15 +189,10 @@ impl UsageView {
                     .test_support()
                     .gap_1()
                     .child(
-                        div()
-                            .id("usage-headline-title")
-                            .test_support()
-                            .role(Role::Heading)
-                            .aria_label(SharedString::from(headline.title.clone()))
+                        heading("usage-headline-title", headline.title.clone(), 2)
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .when(headline.warning, |title| title.text_color(theme.warning))
-                            .child(headline.title.clone()),
+                            .when(headline.warning, |title| title.text_color(theme.warning)),
                     )
                     .child(
                         div()
@@ -392,21 +383,12 @@ impl UsageView {
             content = content.child(self.selection_bar(cx));
         }
         if let Some(showing) = &group.showing {
-            let showing = SharedString::from(showing.clone());
-            content = content.child(
-                div()
-                    .id(SharedString::from(format!("usage-trim-showing-{slug}")))
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(showing.clone())
-                    .child(announce(
-                        SharedString::from(format!("usage-trim-showing-{slug}")),
-                        showing.clone(),
-                    ))
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(showing),
-            );
+            content = content.child(plain_status_line(
+                SharedString::from(format!("usage-trim-showing-{slug}")),
+                showing.clone(),
+                Tone::Neutral,
+                cx,
+            ));
         }
         content.into_any_element()
     }
@@ -1132,9 +1114,10 @@ impl Render for UsageView {
     }
 }
 
+/// A level 2 section of the page: its heading and description over its panel.
 fn section(
     id: &'static str,
-    heading: &'static str,
+    title: &'static str,
     description: impl Into<SharedString>,
     panel: AnyElement,
     cx: &App,
@@ -1143,13 +1126,17 @@ fn section(
         .id(id)
         .test_support()
         .role(Role::Group)
-        .aria_label(heading)
+        .aria_label(title)
         .gap_3()
         .child(
             v_flex()
                 .min_w_0()
                 .gap_0p5()
-                .child(section_heading(id, heading))
+                .child(
+                    heading(SharedString::from(format!("{id}-heading")), title, 2)
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
                 .child(
                     div()
                         .text_sm()
@@ -1159,17 +1146,6 @@ fn section(
         )
         .child(panel)
         .into_any_element()
-}
-
-fn section_heading(id: &'static str, heading: &'static str) -> impl IntoElement {
-    div()
-        .id(SharedString::from(format!("{id}-heading")))
-        .test_support()
-        .role(Role::Heading)
-        .aria_label(heading)
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(heading)
 }
 
 fn panel(id: &'static str, content: impl IntoElement, cx: &App) -> AnyElement {

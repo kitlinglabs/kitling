@@ -5,6 +5,7 @@ use super::evals_presenters::{
 use super::evals_view::EvalsView;
 use crate::features::harness_icons::icon_with_size;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line, status_line, text_line};
 use engine::eval_records::CheckSwitch;
 use engine::eval_scoring::ScoreBand;
@@ -292,11 +293,7 @@ pub(super) fn stat_value(stat: &Stat, cx: &App) -> AnyElement {
         return value.into_any_element();
     }
     let (icon, tone) = status_icon(stat.kind);
-    let color = match tone {
-        Tone::Success => cx.theme().success,
-        Tone::Error => cx.theme().danger,
-        _ => cx.theme().warning,
-    };
+    let color = tone.text_color(cx);
     h_flex()
         .gap_1()
         .items_center()
@@ -329,9 +326,10 @@ pub(super) fn link(id: impl Into<gpui::ElementId>, label: impl Into<SharedString
     Button::new(id).label(label.into()).link().px_0().h_auto()
 }
 
+/// An inspector section: a group named by its level 3 heading.
 pub(super) fn section(
     id: &'static str,
-    heading: SharedString,
+    heading_text: SharedString,
     body: Vec<AnyElement>,
     cx: &App,
 ) -> AnyElement {
@@ -339,16 +337,12 @@ pub(super) fn section(
         .id(id)
         .test_support()
         .role(Role::Group)
-        .aria_label(heading.clone())
+        .aria_label(heading_text.clone())
         .gap_2()
         .child(
-            div()
-                .id(SharedString::from(format!("{id}-heading")))
-                .role(Role::Heading)
-                .aria_label(heading.clone())
+            heading(SharedString::from(format!("{id}-heading")), heading_text, 3)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(cx.theme().foreground)
-                .child(heading),
+                .text_color(cx.theme().foreground),
         )
         .children(body)
         .into_any_element()
@@ -458,15 +452,7 @@ pub(super) fn ask_content(
         .track_focus(focus)
         .w(px(ASK_WIDTH))
         .gap_3()
-        .child(
-            div()
-                .id("evals-check-ask-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_label(ask.title)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(ask.title),
-        )
+        .child(heading("evals-check-ask-title", ask.title, 2).font_weight(FontWeight::SEMIBOLD))
         .child(text_line("evals-check-ask-does", ask.does.clone()))
         .children(ask.costs.clone().map(|costs| {
             text_line("evals-check-ask-costs", costs).font_weight(FontWeight::SEMIBOLD)

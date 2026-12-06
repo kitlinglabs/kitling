@@ -17,7 +17,7 @@ use super::share_sheet::{
 use crate::routes::library::install_sheet_presenters::RETRY;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
-use desktop_ui::primitives::status::{Tone, busy_line, muted_line};
+use desktop_ui::primitives::status::{Tone, busy_line, muted_line, plain_status_line};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, Render, Role, SharedString,
     Subscription, WeakEntity, Window, div, prelude::*, px,
@@ -102,10 +102,7 @@ pub(crate) fn file_list(id: &'static str, files: &[PathBuf], cx: &App) -> AnyEle
 
 /// A warning or error said in words beside an icon, never by colour alone.
 fn notice(id: &'static str, text: String, tone: Tone, role: Role, cx: &App) -> AnyElement {
-    let color = match tone {
-        Tone::Error => cx.theme().danger,
-        _ => cx.theme().warning,
-    };
+    let color = tone.text_color(cx);
     h_flex()
         .id(id)
         .test_support()
@@ -344,11 +341,14 @@ impl ShareSheetView {
                         )),
                 )
                 .into_any_element(),
-            Candidates::Ready(rows) if rows.is_empty() => {
-                muted_line("share-marketplaces-empty", NO_MARKETPLACES, cx)
-                    .role(Role::Status)
-                    .into_any_element()
-            }
+            Candidates::Ready(rows) if rows.is_empty() => plain_status_line(
+                "share-marketplaces-empty",
+                NO_MARKETPLACES,
+                Tone::Neutral,
+                cx,
+            )
+            .text_sm()
+            .into_any_element(),
             Candidates::Ready(rows) => RadioGroup::new("share-marketplaces")
                 .aria_label("Marketplaces")
                 .flex()

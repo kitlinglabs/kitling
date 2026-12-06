@@ -6,6 +6,7 @@
 
 use crate::app::{FrameSpec, HookError, Mounted, VerifyApp};
 use crate::driver;
+use crate::outline::{self, Heading};
 use crate::pristine::Pristine;
 use crate::report::Failure;
 use crate::scenario::{Appearance, Scenario, WidthClass};
@@ -33,17 +34,53 @@ pub fn run_scenario<A: VerifyApp>(
         width,
         data_dir: &data_dir,
     };
-    let checked = check::<A>(&spec, cx);
+    let checked = check::<A, _>(&spec, cx, |_| ());
     let finished = pristine.finish(&name);
-    let failures = checked?;
+    let (failures, ()) = checked?;
     finished?;
     Ok(failures)
 }
 
-fn check<A: VerifyApp>(
+/// Mounts `scenario`, runs its acts, and returns the headings of its last frame in reading
+/// order ([`outline::headings`]), with accessibility on as a screen reader turns it on.
+///
+/// Acts and expectations that fail are [`run_scenario`]'s to report; the outline is of
+/// whatever frame the scenario ends on.
+pub fn scenario_outline<A: VerifyApp>(
+    scenario: &Scenario<A::Route, A::Seed, A::Fault>,
+    pristine: &Pristine,
+    cx: &TestAppContext,
+) -> Result<Vec<Heading>, HookError> {
+    let appearance = Appearance::Light;
+    let width = WidthClass::Regular;
+    let name = scenario.id.frame_name(appearance, width);
+    let data_dir = pristine.begin(&name)?;
+    let spec = FrameSpec {
+        scenario,
+        appearance,
+        width,
+        data_dir: &data_dir,
+    };
+    let checked = check::<A, _>(&spec, cx, |window| {
+        window.update(|window, _| window.force_a11y_active_for_tests(true));
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.last_a11y_tree().map(outline::headings)
+        })
+    });
+    let finished = pristine.finish(&name);
+    let (_, headings) = checked?;
+    finished?;
+    Ok(headings.ok_or("no accessibility tree was built")?)
+}
+
+/// Runs the frame, then `after` on its window before the window closes.
+fn check<A: VerifyApp, T>(
     spec: &FrameSpec<'_, A::Route, A::Seed, A::Fault>,
     cx: &TestAppContext,
-) -> Result<Vec<Failure>, HookError> {
+    after: impl FnOnce(&mut VisualTestContext) -> T,
+) -> Result<(Vec<Failure>, T), HookError> {
     cx.update(|cx| A::before_window(spec, cx))?;
     let mut mounted = None;
     let handle = cx.update(|cx| {
@@ -69,12 +106,13 @@ fn check<A: VerifyApp>(
     let (state, seeded) = mounted.ok_or("the window was built without its root")?;
     let mut window = VisualTestContext::from_window(handle.into(), cx);
     let checked = seeded.and_then(|()| {
-        Ok(driver::check(
+        let checked = driver::check(
             &mut window,
             &spec.scenario.acts,
             &spec.scenario.expect,
             A::is_empty_state,
-        )?)
+        )?;
+        Ok((checked.failures, after(&mut window)))
     });
     // The next scenario opens another copy of the same data: this one must let it go.
     window.update(|window, cx| {
@@ -82,5 +120,5 @@ fn check<A: VerifyApp>(
         window.remove_window();
     });
     window.run_until_parked();
-    Ok(checked?.failures)
+    checked
 }

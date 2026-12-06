@@ -21,7 +21,7 @@ use crate::routes::resources::resource_presenters::OFF;
 use crate::routes::resources::selection::ManySelection;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::button::{icon_button, toolbar_button};
-use desktop_ui::primitives::status::announce;
+use desktop_ui::primitives::status::{Tone, announce, plain_status_line};
 use domain::harness::HarnessId;
 use engine::{
     insights::{activity::ActivityWindow, resource_ordering::ResourceSort},
@@ -835,17 +835,14 @@ impl ResourceCollectionView {
                 result_summary.filter(|_| !narrow),
                 |this, result_summary| {
                     this.child(
-                        div()
-                            .id("resource-result-summary")
-                            .test_support()
-                            .role(Role::Status)
-                            .aria_label(result_summary.clone())
-                            .child(announce("resource-result-summary", result_summary.clone()))
-                            .flex_shrink_0()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .whitespace_nowrap()
-                            .child(result_summary),
+                        plain_status_line(
+                            "resource-result-summary",
+                            result_summary,
+                            Tone::Neutral,
+                            cx,
+                        )
+                        .flex_shrink_0()
+                        .whitespace_nowrap(),
                     )
                 },
             )

@@ -20,6 +20,8 @@ use desktop_ui::primitives::button::{
 };
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
+use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, busy_line, muted_line, status_line, text_line};
@@ -249,13 +251,7 @@ impl EvalsView {
                 .border_b_1()
                 .border_color(theme.border)
                 .child(
-                    div()
-                        .id("evals-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_label(copy::PAGE_TITLE)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(copy::PAGE_TITLE),
+                    heading("evals-title", copy::PAGE_TITLE, 1).font_weight(FontWeight::SEMIBOLD),
                 )
                 .children(self.render_add_eval(page, cx)),
         )
@@ -318,16 +314,11 @@ impl EvalsView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
-                div()
-                    .id("evals-skill-name")
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_label(inspector.name.clone())
+                heading("evals-skill-name", inspector.name.clone(), 2)
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(inspector.name.clone()),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .when(inspector.sheet_action == Some(SheetAction::Edit), |this| {
                 this.child(Self::sheet_button(inspector, ButtonRole::Neutral, cx))
@@ -380,14 +371,9 @@ impl EvalsView {
                         v_flex()
                             .gap_2()
                             .child(
-                                div()
-                                    .id("evals-picker-title")
-                                    .test_support()
-                                    .role(Role::Heading)
-                                    .aria_label(copy::EMPTY_TITLE)
+                                heading("evals-picker-title", copy::EMPTY_TITLE, 1)
                                     .text_2xl()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(copy::EMPTY_TITLE),
+                                    .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
                                 text_line("evals-picker-lead", page.picker.lead.clone())
@@ -1138,7 +1124,7 @@ impl EvalsView {
             groups.iter().map(|group| group.rows.len()).sum()
         });
         // Nothing failed: the section is every case, under a plain heading.
-        let heading = failures.map_or(copy::CASES, |(heading, _)| *heading);
+        let heading_text = failures.map_or(copy::CASES, |(heading, _)| *heading);
         // All shows when asked for; Failed (0) says every case passed in one line.
         let all = tests.is_some() && self.open.tests;
         let control = tests.map(|tests| {
@@ -1166,7 +1152,7 @@ impl EvalsView {
                 .id("evals-failures")
                 .test_support()
                 .role(Role::Group)
-                .aria_label(heading)
+                .aria_label(heading_text)
                 .gap_2()
                 .child(
                     h_flex()
@@ -1175,12 +1161,8 @@ impl EvalsView {
                         .justify_between()
                         .flex_wrap()
                         .child(
-                            div()
-                                .id("evals-failures-heading")
-                                .role(Role::Heading)
-                                .aria_label(heading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(heading),
+                            heading("evals-failures-heading", heading_text, 3)
+                                .font_weight(FontWeight::SEMIBOLD),
                         )
                         .children(control),
                 )
@@ -1450,15 +1432,11 @@ impl EvalsView {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
-                div()
-                    .id("evals-try-title")
-                    .role(Role::Heading)
-                    .aria_label(tries.title.clone())
+                heading("evals-try-title", tries.title.clone(), 2)
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tries.title.clone()),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .when(total > 1, |this| {
                 this.child(
@@ -1748,6 +1726,16 @@ impl EvalsView {
             .child(self.render_inspector(page, cx))
             .into_any_element()
     }
+
+    /// Whether the page draws its own level 1 heading: "Evals" over the list, the picker's
+    /// title, or setup's.
+    fn draws_title(&self) -> bool {
+        self.setup.is_some()
+            || self
+                .page
+                .as_ref()
+                .is_some_and(|page| !page.groups.is_empty() || !page.picker.is_empty())
+    }
 }
 
 impl Render for EvalsView {
@@ -1766,6 +1754,12 @@ impl Render for EvalsView {
             .test_support()
             .role(Role::Main)
             .aria_label(copy::PAGE_TITLE)
+            // The list, the picker, and setup draw a title; loading, a failed first read and
+            // the empty page are headed by a hidden one.
+            .when(!self.draws_title(), |this| {
+                this.child(hidden_page_heading("evals-page-heading", copy::PAGE_TITLE))
+            })
+            .relative()
             .key_context(EVALS_CONTEXT)
             .track_focus(&self.focus.clone().tab_stop(true))
             .on_action(

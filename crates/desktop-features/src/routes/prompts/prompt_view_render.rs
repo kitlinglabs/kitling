@@ -18,13 +18,13 @@ use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
+use desktop_ui::primitives::status::text_line;
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
 use domain::identifiers::PromptId;
 use gpui::{
     AnyElement, Context, Div, Focusable as _, IntoElement, Render, Role, SharedString, Stateful,
     Window, div, prelude::*, px, uniform_list,
 };
-use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
     alert::Alert,
@@ -562,18 +562,9 @@ impl PromptView {
 
     fn render_usage(&self, cx: &Context<Self>) -> Option<Div> {
         let prompt = self.authoring.baseline()?;
-        let line = |id: SharedString, text: String| {
-            let text = SharedString::from(text);
-            div()
-                .id(id)
-                .test_support()
-                .role(Role::Label)
-                .aria_label(text.clone())
-                .child(text)
-        };
         let commands = self.prompt_clients.iter().filter_map(|client| {
             let command = client.prompt_command(prompt.slug.as_str())?;
-            Some(line(
+            Some(text_line(
                 SharedString::from(format!("prompt-command-{}", client.harness().wire_value())),
                 format!("In {}: {command}", client.label()),
             ))
@@ -588,8 +579,8 @@ impl PromptView {
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .children(commands)
-                .child(line(
-                    "prompt-plain-words".into(),
+                .child(text_line(
+                    "prompt-plain-words",
                     format!(
                         "In other AI harnesses: {}",
                         prompt_words(prompt.name.as_str())

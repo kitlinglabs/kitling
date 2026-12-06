@@ -37,6 +37,7 @@ use desktop_app::preference_writer;
 use desktop_app::preferences::ThemePreference;
 use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button as app_button};
 use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone as StatusTone, status_line};
@@ -139,15 +140,9 @@ pub(crate) fn settings_page(
                                         .min_w_0()
                                         .gap_1()
                                         .child(
-                                            div()
-                                                .id("settings-heading")
-                                                .test_support()
-                                                .role(Role::Heading)
-                                                .aria_level(1)
-                                                .aria_label(title.clone())
+                                            heading("settings-heading", title, 1)
                                                 .text_xl()
-                                                .font_semibold()
-                                                .child(title),
+                                                .font_semibold(),
                                         )
                                         .when_some(description, |this, description| {
                                             this.child(
@@ -237,15 +232,7 @@ pub(crate) fn settings_panel(
         .title(
             v_flex()
                 .gap_0p5()
-                .child(
-                    div()
-                        .id("title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(title)
-                        .child(title),
-                )
+                .child(heading("title", title, 2))
                 .when_some(description, |this, description| {
                     this.child(
                         div()
@@ -268,15 +255,7 @@ pub(crate) fn settings_panel_with_action(
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(
-                    div()
-                        .id("title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(title)
-                        .child(title),
-                )
+                .child(heading("title", title, 2))
                 .child(
                     div()
                         .flex_none()

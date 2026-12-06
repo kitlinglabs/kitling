@@ -6,10 +6,11 @@ use std::rc::Rc;
 
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::{muted_line, text_line};
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement, Role, SharedString, WeakEntity, div,
-    prelude::*, px,
+    AnyElement, App, Context, FontWeight, IntoElement, SharedString, WeakEntity, div, prelude::*,
+    px,
 };
 use gpui_base::{RadioGroup, TestSupportExt as _};
 use gpui_component::{
@@ -144,13 +145,8 @@ fn popover_content(
         .w(px(POPOVER_WIDTH))
         .gap_3()
         .child(
-            div()
-                .id("evals-run-popover-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_label(model.title.clone())
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(model.title.clone()),
+            heading("evals-run-popover-title", model.title.clone(), 2)
+                .font_weight(FontWeight::SEMIBOLD),
         );
     if let Some(finishing) = &model.finishing {
         body = body.child(text_line("evals-run-popover-finishing", finishing.clone()));

@@ -1000,16 +1000,13 @@ impl EvalSheet {
                 .disabled(busy)
                 .w_full()
                 .into_any_element(),
-            (None, PassesWhen::Kept(kept)) => div()
-                .id(SharedString::from(format!("eval-sheet-kept-{position}")))
-                .test_support()
-                .role(Role::Label)
-                .aria_label(kept.clone())
-                .pt_1()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(kept.clone())
-                .into_any_element(),
+            (None, PassesWhen::Kept(kept)) => muted_line(
+                SharedString::from(format!("eval-sheet-kept-{position}")),
+                kept.clone(),
+                cx,
+            )
+            .pt_1()
+            .into_any_element(),
             (None, _) => div().into_any_element(),
         };
         let empty = self.model.says_passes_when_is_empty(case);

@@ -25,6 +25,7 @@ use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
 use desktop_app::content_authoring::AuthoringCompletion;
 use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button, icon_button};
 use desktop_ui::primitives::refresh_status::RefreshStatus;
+use desktop_ui::primitives::status::{Tone, plain_status_line};
 use desktop_ui::primitives::window_drag::WindowDrag;
 use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, WINDOW_TOOLBAR_HEIGHT};
 
@@ -323,15 +324,16 @@ pub fn refresh_failed_row(
     ))
 }
 
-pub fn list_status(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
-    div()
-        .id(id)
-        .role(Role::Status)
+/// A list column's one-line status (nothing matches the search, nothing yet), centred.
+pub fn list_status(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> gpui_base::ObservedElement<Stateful<Div>> {
+    plain_status_line(id, text, Tone::Neutral, cx)
         .p_4()
         .text_sm()
         .text_center()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
 }
 
 pub fn load_more_footer(button: Button, cx: &App) -> AnyElement {

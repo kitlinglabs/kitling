@@ -13,10 +13,10 @@ use crate::routes::library::request_presenters::{
     ANSWER_FAILED, DISMISS, REVIEW, request_line, review_label,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
-use desktop_ui::primitives::status::muted_line;
+use desktop_ui::primitives::status::{Tone, plain_status_line};
 use domain::content_proposal::ContentProposal;
 use domain::trust::visible_text;
-use gpui::{App, Entity, Role, SharedString, prelude::*};
+use gpui::{App, Entity, SharedString, prelude::*};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 
@@ -141,12 +141,13 @@ fn request_row(
         )
         .when(failed, |this| {
             this.child(
-                muted_line(
+                plain_status_line(
                     SharedString::from(format!("{prefix}-failed-{index}")),
                     ANSWER_FAILED,
+                    Tone::Neutral,
                     cx,
                 )
-                .role(Role::Status),
+                .text_sm(),
             )
         })
         .into_any_element()

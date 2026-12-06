@@ -29,6 +29,8 @@ use crate::routes::library::add_from_git::CANCEL;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::feedback::loading_panel;
+use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::status::{muted_line, text_line};
 use domain::trust::visible_text;
 use engine::one_click::MemberClash;
 use gpui::{
@@ -86,8 +88,10 @@ impl BatchInstallQuestionsView {
         }
     }
 
+    /// A sheet's headings start at level 2: a section is level 2 on its own, and level 3
+    /// under its plugin's heading in a batch.
     const fn level(&self) -> usize {
-        if self.questions.single() { 3 } else { 4 }
+        if self.questions.single() { 2 } else { 3 }
     }
 
     fn tool_access(
@@ -111,15 +115,10 @@ impl BatchInstallQuestionsView {
                 .justify_between()
                 .gap_3()
                 .child(
-                    div()
-                        .id(self.id("install-questions-tools", index))
-                        .test_support()
-                        .role(Role::Label)
-                        .aria_label(line.clone())
+                    text_line(self.id("install-questions-tools", index), line)
                         .flex_1()
                         .min_w_0()
-                        .text_sm()
-                        .child(line),
+                        .text_sm(),
                 )
                 .when(hidden > 0, |this| {
                     this.child(
@@ -140,15 +139,11 @@ impl BatchInstallQuestionsView {
                 })
         });
         let all = (open && access.hidden() > 0).then(|| {
-            let all = access.all_tools();
-            div()
-                .id(self.id("install-questions-all-tools", index))
-                .test_support()
-                .role(Role::Label)
-                .aria_label(all.clone())
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(all)
+            muted_line(
+                self.id("install-questions-all-tools", index),
+                access.all_tools(),
+                cx,
+            )
         });
         let other = access
             .other_line()
@@ -345,7 +340,7 @@ impl BatchInstallQuestionsView {
         Some(section_group(
             ElementId::from("install-questions-shared-names"),
             ElementId::from("install-questions-shared-names-heading"),
-            3,
+            2,
             shared_heading(&self.questions.shared),
             vec![
                 bordered(rows, cx),
@@ -389,22 +384,16 @@ impl BatchInstallQuestionsView {
                     })),
                 )
         });
-        let heading = h_flex()
+        let title = h_flex()
             .justify_between()
             .items_center()
             .gap_3()
             .child(
-                div()
-                    .id(("install-questions-plugin-heading", index))
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_level(3)
-                    .aria_label(name.clone())
+                heading(("install-questions-plugin-heading", index), name, 2)
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cx.theme().foreground)
-                    .child(name),
+                    .text_color(cx.theme().foreground),
             )
             .children(bulk);
         v_flex()
@@ -412,7 +401,7 @@ impl BatchInstallQuestionsView {
             .test_support()
             .role(Role::Group)
             .gap(px(16.))
-            .child(v_flex().gap_1().child(heading).child(muted(
+            .child(v_flex().gap_1().child(title).child(muted(
                 ("install-questions-subtitle", index),
                 section.subtitle.clone(),
                 cx,
@@ -503,11 +492,12 @@ impl BatchInstallQuestionsView {
     }
 }
 
+/// A sheet's section under its heading: level 2 on its own, 3 under a plugin's heading.
 fn section_group(
     id: ElementId,
     heading_id: ElementId,
     level: usize,
-    heading: String,
+    title: String,
     body: Vec<AnyElement>,
     cx: &App,
 ) -> AnyElement {
@@ -517,16 +507,10 @@ fn section_group(
         .role(Role::Group)
         .gap(px(10.))
         .child(
-            div()
-                .id(heading_id)
-                .test_support()
-                .role(Role::Heading)
-                .aria_level(level)
-                .aria_label(heading.clone())
+            heading(heading_id, title, level)
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(cx.theme().foreground)
-                .child(heading),
+                .text_color(cx.theme().foreground),
         )
         .children(body)
         .into_any_element()
@@ -575,16 +559,7 @@ fn radio(
 }
 
 fn muted(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let text = text.into();
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Label)
-        .aria_label(text.clone())
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-        .child(text)
-        .into_any_element()
+    muted_line(id, text, cx).into_any_element()
 }
 
 impl Focusable for BatchInstallQuestionsView {

@@ -11,6 +11,7 @@
 use desktop_app::help::{REPORT_LOG_LINES, UncleanExit, last_problem, readable_log_line, redact};
 use desktop_app::host::Host;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::status::text_line;
 use engine::read_models::{HarnessVersionSummary, LibraryStatusReadModel};
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Role, SharedString, Task,
@@ -245,15 +246,12 @@ impl ReportProblemSheet {
             .gap_0p5()
             .text_xs()
             .font_family(cx.theme().mono_font_family.clone())
-            .children(lines.iter().enumerate().map(|(index, line)| {
-                div()
-                    .id((id, index))
-                    .test_support()
-                    .role(Role::Label)
-                    .aria_label(SharedString::from(line.clone()))
-                    .min_w_0()
-                    .child(line.clone())
-            }))
+            .children(
+                lines
+                    .iter()
+                    .enumerate()
+                    .map(|(index, line)| text_line((id, index), line.clone()).min_w_0()),
+            )
             .into_any_element()
     }
 

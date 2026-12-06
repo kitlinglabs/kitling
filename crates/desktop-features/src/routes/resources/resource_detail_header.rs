@@ -13,15 +13,15 @@ use crate::routes::resources::resource_presenters::{
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
 };
+use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::hidden_heading::hidden_heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::window_drag::WindowDrag;
 use desktop_ui::tokens::RESOURCE_PANEL_HEADER_HEIGHT;
 use domain::resource::ResourceKind;
 use gpui::{
-    AnyElement, App, Div, Entity, Role, SharedString, Stateful, WeakEntity, Window, div,
-    prelude::*, px,
+    AnyElement, App, Div, Entity, SharedString, Stateful, WeakEntity, Window, div, prelude::*, px,
 };
-use gpui_base::TestSupportExt as _;
 use gpui_component::{
     Disableable as _, IconName, StyledExt as _,
     button::Button,
@@ -333,24 +333,20 @@ pub(super) fn panel_header(
         )
 }
 
-/// The panel's title: the Resource's name as a heading, in the details' title style.
+/// The panel's title: the Resource's name as a level 2 heading (the panel is a section of the
+/// Resources page), in the details' title style.
 pub(super) fn panel_title(
     id: &'static str,
     text: SharedString,
 ) -> gpui_base::ObservedElement<Stateful<Div>> {
-    div()
+    heading(id, text, 2)
+        .debug_selector(move || id.to_owned())
         .flex_1()
         .w_full()
         .min_w(px(0.))
-        .id(id)
-        .test_support()
-        .debug_selector(move || id.to_owned())
-        .role(Role::Heading)
-        .aria_label(text.clone())
         .truncate()
         .font_semibold()
         .text_lg()
-        .child(text)
 }
 
 /// Close details, at the right end of the panel's header.
@@ -365,7 +361,8 @@ pub(super) fn close_button(view: &WeakEntity<ResourceDetailView>, cx: &App) -> A
     .into_any_element()
 }
 
-/// The Resource's name: a heading while reading, a bordered field while Edit is on.
+/// The Resource's name: a heading while reading, a bordered field while Edit is on, which keeps
+/// the panel's level 2 heading for screen readers.
 fn name(
     name: &Entity<InputState>,
     editing: bool,
@@ -379,6 +376,12 @@ fn name(
             .min_w(px(0.))
             .id("resource-name-editor")
             .debug_selector(|| "resource-name-editor".to_owned())
+            .relative()
+            .child(hidden_heading(
+                "resource-name-heading",
+                name.read(cx).value(),
+                2,
+            ))
             .child(
                 Input::new(name)
                     .aria_label("Resource name")

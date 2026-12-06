@@ -11,6 +11,8 @@ use crate::shell::project_menu::{
     project_page_menu, workspace_path_label,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
+use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::status::muted_line;
 use engine::read_models::{ProjectFolder, ProjectSummary};
 use gpui::{AnyElement, App, Role, SharedString, Window, div, prelude::*};
 use gpui_base::TestSupportExt as _;
@@ -100,17 +102,11 @@ pub(crate) fn render_project_page_header(
                 .text_color(cx.theme().muted_foreground),
         )
         .child(
-            div()
-                .id("project-page-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_level(1)
-                .aria_label(name.clone())
+            heading("project-page-title", name, 1)
                 .min_w_0()
                 .truncate()
                 .text_lg()
-                .font_semibold()
-                .child(name),
+                .font_semibold(),
         );
     let more = icon_button(
         "project-page-more",
@@ -157,17 +153,7 @@ pub(crate) fn render_project_page_header(
         )
         // The lead holds only while the folder can be read; the banner says why it can't.
         .when(project.folder.is_present(), |this| {
-            this.child(
-                div()
-                    .id("project-page-lead")
-                    .test_support()
-                    .role(Role::Label)
-                    .aria_label(PROJECT_PAGE_LEAD)
-                    .pt_1()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(PROJECT_PAGE_LEAD),
-            )
+            this.child(muted_line("project-page-lead", PROJECT_PAGE_LEAD, cx).pt_1())
         })
         .when_some(ProjectBanner::of(project), |this, banner| {
             this.child(render_banner(banner, project, cx))

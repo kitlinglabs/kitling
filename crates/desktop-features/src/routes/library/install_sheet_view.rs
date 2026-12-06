@@ -32,7 +32,7 @@ use desktop_app::catalog::ReadFailure;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::status::announce;
-use desktop_ui::primitives::status::{busy_line, muted_line};
+use desktop_ui::primitives::status::{Tone, busy_line, muted_line, plain_status_line};
 use domain::harness::HarnessId;
 use domain::trust::{FileApproval, visible_text};
 use engine::install_preview::{InstallDecision, InstallPreview, PreviewTarget};
@@ -401,8 +401,8 @@ impl InstallSheetView {
     fn refused(refusal: &engine::install_preview::InstallRefusal, cx: &App) -> Vec<AnyElement> {
         let line = refusal_line(refusal);
         vec![
-            muted_line("install-refused", line, cx)
-                .role(Role::Status)
+            plain_status_line("install-refused", line, Tone::Neutral, cx)
+                .text_sm()
                 .into_any_element(),
         ]
     }
@@ -492,8 +492,8 @@ impl InstallSheetView {
         let clash = NameClash::of(preview)?;
         let NameClash::Taken { replaceable } = clash else {
             return Some(
-                muted_line("install-same-files", ALREADY_HAVE_IT, cx)
-                    .role(Role::Status)
+                plain_status_line("install-same-files", ALREADY_HAVE_IT, Tone::Neutral, cx)
+                    .text_sm()
                     .into_any_element(),
             );
         };

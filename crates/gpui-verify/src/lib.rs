@@ -26,6 +26,7 @@ pub mod driver;
 pub mod execute;
 pub mod frame;
 pub mod logs;
+pub mod outline;
 pub mod platform;
 pub mod pristine;
 pub mod query;

@@ -10,6 +10,7 @@
 use desktop_app::help::{WhatsNewAtLaunch, whats_new_at_launch};
 use desktop_app::preference_writer;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::heading::heading;
 use gpui::{App, FocusHandle, ObjectFit, Role, SharedString, Window, div, img, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -115,16 +116,11 @@ fn body(notes: &ReleaseNotes, title: &SharedString, cx: &App) -> impl IntoElemen
                 .child(
                     v_flex()
                         .gap_0p5()
+                        // A sheet's headings start at level 2, under the page's own title.
                         .child(
-                            div()
-                                .id("whats-new-title")
-                                .test_support()
-                                .role(Role::Heading)
-                                .aria_level(1)
-                                .aria_label(title.clone())
+                            heading("whats-new-title", title.clone(), 2)
                                 .text_base()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(title.clone()),
+                                .font_weight(gpui::FontWeight::SEMIBOLD),
                         )
                         .child(
                             div()

@@ -40,8 +40,9 @@ use crate::routes::library::library_session_controller::LibrarySessionController
 use crate::routes::resources::resource_presenters::{resource_markdown, resource_text_style};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::empty_state::EmptyState;
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::announce;
-use desktop_ui::primitives::status::muted_line;
+use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line};
 use domain::trust::visible_text;
 use gpui::{AnyElement, Context, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
@@ -716,12 +717,13 @@ impl DiscoverView {
                     .gap(px(8.))
                     .items_center()
                     .child(
-                        muted_line(
+                        plain_status_line(
                             "discover-instructions-failed",
                             COULDNT_LOAD_INSTRUCTIONS,
+                            Tone::Neutral,
                             cx,
                         )
-                        .role(Role::Status),
+                        .text_sm(),
                     )
                     .child(
                         app_button("discover-instructions-retry", ButtonRole::Neutral)
@@ -774,10 +776,7 @@ impl DiscoverView {
                 .border_color(theme.border)
                 .overflow_hidden()
                 .child(
-                    div()
-                        .id("discover-instructions-label")
-                        .role(Role::Heading)
-                        .aria_label(INSTRUCTIONS)
+                    heading("discover-instructions-label", INSTRUCTIONS, 2)
                         .px_4()
                         .py_2()
                         .border_b_1()
@@ -785,8 +784,7 @@ impl DiscoverView {
                         .bg(theme.secondary)
                         .text_xs()
                         .font_medium()
-                        .text_color(theme.muted_foreground)
-                        .child(INSTRUCTIONS),
+                        .text_color(theme.muted_foreground),
                 )
                 .child(div().px_4().py_3().child(body))
                 .into_any_element(),

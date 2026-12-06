@@ -23,6 +23,7 @@ use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
+use desktop_ui::primitives::heading::heading;
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
 use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
@@ -604,15 +605,7 @@ impl HarnessesView {
         settings_group(id).accessibility_label(title).title(
             v_flex()
                 .gap_0p5()
-                .child(
-                    div()
-                        .id("title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(title)
-                        .child(title),
-                )
+                .child(heading("title", title, 2))
                 .children(note),
         )
     }

@@ -75,10 +75,10 @@ impl Tone {
             Self::Error => TagVariant::Danger,
         }
     }
-}
 
-impl Tone {
-    fn text_color(self, cx: &App) -> gpui::Hsla {
+    /// The text colour of a line or icon in this tone: muted when neutral.
+    #[must_use]
+    pub fn text_color(self, cx: &App) -> gpui::Hsla {
         let theme = cx.theme();
         match self {
             Self::Neutral => theme.muted_foreground,
@@ -132,12 +132,14 @@ pub fn ticking_busy_line(
     )
 }
 
+/// A status said in words alone, small and in its tone's colour, announced when it appears or
+/// changes. Style it further (size, padding, alignment) as its place needs.
 pub fn plain_status_line(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     tone: Tone,
     cx: &App,
-) -> impl IntoElement {
+) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
     let id = id.into();
     let label = label.into();
     div()
