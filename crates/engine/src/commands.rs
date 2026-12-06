@@ -461,9 +461,7 @@ fn execute_application<B: LibraryBackend>(
             |pass| ExecutionResult::PluginsAdopted { pass },
         ),
         LibraryCommand::ObserveActivity { request, .. } => {
-            if let Err(error) = request.validate() {
-                return Err(ExecutionError::Invalid(error.to_string()));
-            }
+            request.validate().map_err(invalid)?;
             checked(
                 backend.observe_activity(library, &request, operation),
                 |outcome| {
@@ -577,7 +575,7 @@ fn execute_application<B: LibraryBackend>(
             ..
         } => {
             if !(1..=MAX_RESOURCE_REVISION_PAGE_SIZE).contains(&limit) {
-                return Err(ExecutionError::Invalid(format!(
+                return Err(invalid(format!(
                     "revision page limit must be between 1 and {MAX_RESOURCE_REVISION_PAGE_SIZE}, not {limit}"
                 )));
             }
@@ -626,9 +624,7 @@ fn execute_application<B: LibraryBackend>(
             },
         ),
         LibraryCommand::ReadResourceActivity { request, .. } => {
-            if let Err(error) = request.validate() {
-                return Err(ExecutionError::Invalid(error.to_string()));
-            }
+            request.validate().map_err(invalid)?;
             checked(
                 backend.read_resource_activity(library, &request, operation),
                 |activity| {
@@ -640,9 +636,7 @@ fn execute_application<B: LibraryBackend>(
             )
         }
         LibraryCommand::ReadUsageOverview { request, .. } => {
-            if let Err(error) = request.validate() {
-                return Err(ExecutionError::Invalid(error.to_string()));
-            }
+            request.validate().map_err(invalid)?;
             completed(
                 backend.read_usage_evidence(library, &request, operation),
                 |evidence| ExecutionResult::UsageOverview {
@@ -783,11 +777,7 @@ fn execute_application<B: LibraryBackend>(
             })
         }
         LibraryCommand::ResolveNumberedCopies { remove, .. } => {
-            if !granted_by_user(operation) {
-                return Err(ExecutionError::Invalid(
-                    "only the app may resolve numbered copies".to_owned(),
-                ));
-            }
+            app_only(operation, "only the app may resolve numbered copies")?;
             completed(
                 backend.resolve_numbered_copies(library, remove, operation),
                 |removed| ExecutionResult::NumberedCopiesResolved { removed },
@@ -818,10 +808,11 @@ fn execute_application<B: LibraryBackend>(
         LibraryCommand::RecordUpdateCheck {
             source_id, write, ..
         } => {
-            if write.is_users_decision() && !granted_by_user(operation) {
-                return Err(ExecutionError::Invalid(
-                    "only the app may change source update preferences".to_owned(),
-                ));
+            if write.is_users_decision() {
+                app_only(
+                    operation,
+                    "only the app may change source update preferences",
+                )?;
             }
             completed(
                 backend.record_update_check(library, &source_id, &write, operation),
@@ -829,10 +820,8 @@ fn execute_application<B: LibraryBackend>(
             )
         }
         LibraryCommand::RecordMarketplaceFollow { write, .. } => {
-            if write.is_users_decision() && !granted_by_user(operation) {
-                return Err(ExecutionError::Invalid(
-                    "only the app may change followed marketplaces".to_owned(),
-                ));
+            if write.is_users_decision() {
+                app_only(operation, "only the app may change followed marketplaces")?;
             }
             completed(
                 backend.record_marketplace_follow(library, &write, operation),
@@ -840,11 +829,7 @@ fn execute_application<B: LibraryBackend>(
             )
         }
         LibraryCommand::RecordPublication { publication, .. } => {
-            if !granted_by_user(operation) {
-                return Err(ExecutionError::Invalid(
-                    "only the app may record a publication".to_owned(),
-                ));
-            }
+            app_only(operation, "only the app may record a publication")?;
             let write = crate::publication::PublicationWrite::Record(publication);
             completed(
                 backend.record_publication(library, &write, operation),
@@ -856,11 +841,7 @@ fn execute_application<B: LibraryBackend>(
             clone_path,
             ..
         } => {
-            if !granted_by_user(operation) {
-                return Err(ExecutionError::Invalid(
-                    "only the app may forget a publication".to_owned(),
-                ));
-            }
+            app_only(operation, "only the app may forget a publication")?;
             let write = crate::publication::PublicationWrite::Forget {
                 resource_id,
                 clone_path,
@@ -874,7 +855,7 @@ fn execute_application<B: LibraryBackend>(
             resource_id, limit, ..
         } => {
             if limit == 0 || limit > crate::eval_records::MAX_EVAL_RUNS_PER_READ {
-                return Err(ExecutionError::Invalid(format!(
+                return Err(invalid(format!(
                     "an eval read takes 1 to {} runs, not {limit}",
                     crate::eval_records::MAX_EVAL_RUNS_PER_READ
                 )));
@@ -923,9 +904,7 @@ fn execute_application<B: LibraryBackend>(
         ),
         // Runs, trials and ends are validated here, once; storage checks each against its run.
         LibraryCommand::BeginEvalRun { begin, .. } => {
-            begin
-                .validate()
-                .map_err(|error| ExecutionError::Invalid(error.to_string()))?;
+            begin.validate().map_err(invalid)?;
             let run_id = begin.run_id.clone();
             completed(
                 backend.begin_eval_run(library, &begin, operation),
@@ -933,17 +912,14 @@ fn execute_application<B: LibraryBackend>(
             )
         }
         LibraryCommand::RecordEvalTrial { trial, .. } => {
-            trial
-                .validate()
-                .map_err(|error| ExecutionError::Invalid(error.to_string()))?;
+            trial.validate().map_err(invalid)?;
             completed(
                 backend.record_eval_trial(library, &trial, operation),
                 |()| ExecutionResult::EvalTrialRecorded {},
             )
         }
         LibraryCommand::FinishEvalRun { end, .. } => {
-            end.validate()
-                .map_err(|error| ExecutionError::Invalid(error.to_string()))?;
+            end.validate().map_err(invalid)?;
             completed(backend.finish_eval_run(library, &end, operation), |()| {
                 ExecutionResult::EvalRunEnded {}
             })
@@ -1013,8 +989,8 @@ fn execute_application<B: LibraryBackend>(
                 _ => true,
             };
             if !executable {
-                return Err(ExecutionError::Invalid(
-                    "mutation is not executable for this input or actor".to_owned(),
+                return Err(invalid(
+                    "mutation is not executable for this input or actor",
                 ));
             }
             completed(
@@ -1045,6 +1021,18 @@ fn resource_set_is_bounded<'id>(
     let mut seen = std::collections::HashSet::with_capacity(count);
     (1..=crate::mutations::MAX_RESOURCES_PER_ACTION).contains(&count)
         && resource_ids.all(|resource_id| seen.insert(resource_id))
+}
+
+fn invalid<E>(error: impl std::fmt::Display) -> ExecutionError<E> {
+    ExecutionError::Invalid(error.to_string())
+}
+
+fn app_only<E>(operation: &OperationContext, message: &str) -> Result<(), ExecutionError<E>> {
+    if granted_by_user(operation) {
+        Ok(())
+    } else {
+        Err(ExecutionError::Invalid(message.to_owned()))
+    }
 }
 
 fn granted_by_user(operation: &crate::operation::OperationContext) -> bool {

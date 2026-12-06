@@ -74,7 +74,7 @@ pub fn classify(
             let message = said
                 .lines()
                 .find(|line| !line.trim().is_empty())
-                .map_or_else(String::new, |line| domain::trust::remote_text(line.trim()));
+                .map_or_default(|line| domain::trust::remote_text(line.trim()));
             return infrastructure(InfrastructureReason::UnknownModel { message });
         }
         let resets_at_ms = observation.events.iter().find_map(|event| match event {

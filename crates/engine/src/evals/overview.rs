@@ -102,6 +102,18 @@ pub struct EvalRanOn {
     pub effort: Option<EvalEffort>,
 }
 
+impl EvalRanOn {
+    #[must_use]
+    pub fn of(arm: &EvalArmRecord) -> Self {
+        Self {
+            harness: arm.harness,
+            version: arm.harness_version.clone(),
+            model: arm.model.clone(),
+            effort: arm.asked_effort.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StaleResult {
     pub harness: HarnessId,
@@ -691,12 +703,7 @@ fn head_runs(
         };
         let arm = recorded.newest;
         read.ran_at_ms = read.ran_at_ms.max(Some(recorded.finished_at_ms));
-        read.ran_on.push(EvalRanOn {
-            harness,
-            version: arm.harness_version.clone(),
-            model: arm.model.clone(),
-            effort: arm.asked_effort.clone(),
-        });
+        read.ran_on.push(EvalRanOn::of(arm));
         let ran = RunOn {
             harness_version: arm.harness_version.clone(),
             model: arm.asked_model.clone(),
@@ -719,12 +726,7 @@ fn head_runs(
         );
         let baseline = baseline_on(&harness);
         if let Some(baseline) = &baseline {
-            read.previous_ran_on.push(EvalRanOn {
-                harness,
-                version: baseline.newest.harness_version.clone(),
-                model: baseline.newest.model.clone(),
-                effort: baseline.newest.asked_effort.clone(),
-            });
+            read.previous_ran_on.push(EvalRanOn::of(baseline.newest));
         }
         read.tries.extend(try_comparisons(
             &recorded,
@@ -930,7 +932,7 @@ fn card(
         .iter()
         .map(|failure| &failure.case_id)
         .collect();
-    let failed_cases = suite.map_or_else(Vec::new, |suite| {
+    let failed_cases = suite.map_or_default(|suite| {
         suite
             .cases()
             .iter()
@@ -940,8 +942,8 @@ fn card(
     });
     let changed = suite
         .zip(loaded_previous.and_then(|loaded| loaded.suite.as_ref()))
-        .map_or_else(Vec::new, |(suite, before)| changed_cases(suite, before));
-    let reusable = suite.map_or_else(Reusable::default, |suite| {
+        .map_or_default(|(suite, before)| changed_cases(suite, before));
+    let reusable = suite.map_or_default(|suite| {
         let cases: Vec<&domain::eval_suite::EvalCase> = suite.cases().iter().collect();
         Reusable::index(arms, &run_on, context.judge_model.as_deref(), &cases)
     });
@@ -955,23 +957,20 @@ fn card(
         resource_id: skill.resource_id.clone(),
         name: skill.name.clone(),
         history: history(skill, latest, &delivered_by, head_point),
-        repository: loaded.map_or_else(Vec::new, |loaded| {
-            repository_results(&loaded.committed, &versions, &measures)
-        }),
+        repository: loaded
+            .map_or_default(|loaded| repository_results(&loaded.committed, &versions, &measures)),
         head,
         previous,
         versions,
-        cases: suite.map_or_else(Vec::new, |suite| {
-            suite.cases().iter().map(CaseShape::of).collect()
-        }),
-        prompts: suite.map_or_else(Vec::new, |suite| {
+        cases: suite.map_or_default(|suite| suite.cases().iter().map(CaseShape::of).collect()),
+        prompts: suite.map_or_default(|suite| {
             suite
                 .cases()
                 .iter()
                 .map(|case| (case.id.clone(), case.prompt.clone()))
                 .collect()
         }),
-        models: suite.map_or_else(ModelPins::default, |suite| suite.pins().clone()),
+        models: suite.map_or_default(|suite| suite.pins().clone()),
         suite_error,
         from_source: skill.from_source,
         summary,

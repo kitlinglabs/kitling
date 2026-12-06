@@ -141,17 +141,13 @@ where
     }
 
     pub fn request_refresh(&self) -> Result<Generation, CoordinatorStateError> {
-        let mut state = self
-            .lock_state()
-            .map_err(|_| CoordinatorStateError::Poisoned)?;
+        let mut state = self.lock_state()?;
         state.generation.0 = state.generation.0.saturating_add(1);
         Ok(state.generation)
     }
 
     pub fn current_generation(&self) -> Result<Generation, CoordinatorStateError> {
-        let state = self
-            .lock_state()
-            .map_err(|_| CoordinatorStateError::Poisoned)?;
+        let state = self.lock_state()?;
         Ok(state.generation)
     }
 
@@ -175,9 +171,7 @@ where
     }
 
     pub fn read_model(&self) -> Result<LibraryStatusReadModel, CoordinatorStateError> {
-        let state = self
-            .lock_state()
-            .map_err(|_| CoordinatorStateError::Poisoned)?;
+        let state = self.lock_state()?;
         Ok(state.read_model.clone())
     }
 
@@ -187,9 +181,7 @@ where
         &self,
         read: impl FnOnce(&LibraryStatusReadModel) -> R,
     ) -> Result<R, CoordinatorStateError> {
-        let state = self
-            .lock_state()
-            .map_err(|_| CoordinatorStateError::Poisoned)?;
+        let state = self.lock_state()?;
         Ok(read(&state.read_model))
     }
 
@@ -327,9 +319,7 @@ where
         let Some(mut backend_guard) = self.lock_lane(backend) else {
             drop(mutation_guard);
             tracing::error!("library backend is unusable after an earlier panic");
-            slot.disarm();
-            self.finish_failed(active.id);
-            return Err(CoordinatorError::BackendPoisoned {
+            return slot.fail(CoordinatorError::BackendPoisoned {
                 operation_id: active.id,
             });
         };
@@ -346,27 +336,21 @@ where
             }
             Err(commands::ExecutionError::Backend(source)) => {
                 tracing::warn!(error = %source, "library operation failed");
-                slot.disarm();
-                self.finish_failed(active.id);
-                Err(CoordinatorError::Backend {
+                slot.fail(CoordinatorError::Backend {
                     operation_id: active.id,
                     source,
                 })
             }
             Err(commands::ExecutionError::Invalid(reason)) => {
                 tracing::warn!(%reason, "library operation refused its input");
-                slot.disarm();
-                self.finish_failed(active.id);
-                Err(CoordinatorError::InvalidCommand {
+                slot.fail(CoordinatorError::InvalidCommand {
                     operation_id: active.id,
                     reason,
                 })
             }
             Ok(_) | Err(commands::ExecutionError::Unexpected) => {
                 tracing::error!("library operation returned an unexpected result");
-                slot.disarm();
-                self.finish_failed(active.id);
-                Err(CoordinatorError::UnexpectedBackendResult {
+                slot.fail(CoordinatorError::UnexpectedBackendResult {
                     operation_id: active.id,
                 })
             }
@@ -606,6 +590,15 @@ where
 {
     const fn disarm(&mut self) {
         self.settled = true;
+    }
+
+    fn fail<T>(
+        mut self,
+        error: CoordinatorError<B::Error>,
+    ) -> Result<T, CoordinatorError<B::Error>> {
+        self.disarm();
+        self.coordinator.finish_failed(self.id);
+        Err(error)
     }
 }
 
