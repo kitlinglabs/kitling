@@ -5,14 +5,15 @@ an app that answers a click within one frame and always shows the Library as it 
 changed it. This plan covers how a change to Resources travels from a click to the Library and
 back, the state that tracks it, and how each step is measured against a copy of a real Library.
 
-## Status (2026-12-05)
+## Status (2026-12-06): phases 0–4 complete
 
 **Built before this plan (the `rust-skills` fix):**
 
 - Remove › Delete N everywhere reads each member's version one at a time
   (`ResourceRoute::request_source_deletion`), so a source with more members than the
   revision-read queue holds (32) is offered whole. Test:
-  `a_large_source_offers_every_member_for_deletion`.
+  `a_large_source_offers_every_member_for_deletion`. (Since phase 4: all members in one
+  unbounded request, `ResourceHeadsRequest`.)
 - `LibraryMutation::DeleteResources { plans }`: a bulk Delete (Usage's selection, Remove › Delete
   N everywhere) is one write. Each Resource keeps its own `delete-resource` operation record, so
   recovery reads it as one deletion; their Library metadata leaves in one publication
@@ -350,7 +351,7 @@ Library.**
 
 **Phase 4 partly built (2026-12-06): cheaper harness-copy removal.** Item 1 (Turn off's
 removals) is done; deletion plans in one request, the window work after a publication and
-batching a Delete run's flushes are not started.
+batching a Delete run's flushes followed in the next two sessions (below).
 
 - Cause confirmed before optimising (release bench + macOS `sample`, new bench
   `turn_off/resources_20/copies_80/library_200`): phase 1's guess (device flushes) was only part
@@ -420,8 +421,8 @@ batching a Delete run's flushes are not started.
   read one request per member. Both are built below (2026-12-06, second session).
 
 **Phase 4 continued (2026-12-06): deletion plans in one request, and Delete runs that skip a
-changed Resource with one flush per folder.** Built, tested and measured. Left: the window work
-after a publication (item 3), and the Delete sheet's version reads (below).
+changed Resource with one flush per folder.** Built, tested and measured. The window work after
+a publication and the Delete sheet's version reads followed (below).
 
 - Plans in one request: `engine::library_runtime::ResourceDeletionPlansRequest` (members =
   Resource + precondition, answered `DeletionPlanReplies`, a plan or `RequestError` per member
@@ -489,6 +490,90 @@ after a publication (item 3), and the Delete sheet's version reads (below).
   baseline regressions (`resources/add-eval-menu`, `resources/turn-off-menu`,
   `settings/sources-harness-plugin`, `settings/sources-new-skills`,
   `settings/sources-new-skills-skipped`) and the expected missing baselines. No baselines
+  updated.
+
+**Phase 4 complete (2026-12-06, third session): the sheet's version reads, the work after a
+publication, and the status rebuild.** Click → committed beats phase 0 on the bench
+(`source_removal`, 68 members: 4.75 s one write per member → 0.744 s, second session) and on
+the copied Library (Remove `pg` 502 / 564 → 332 / 340 ms; Turn off tag `imported` 18 121 ms
+for 32 of 61 → 1 313 / 1 333 ms for all 61), so phase 4 is done.
+
+- Measurement first. New ledger spans (`docs/performance.md`): every lane job
+  (`resource_read`, `revisions_read`, `deletion_plans_read`, `harness_reconciliation`,
+  `automatic_harness_mutation`, `lane_work` for the rest; `work_milestone` now matches every
+  job by name), the query-store reads (`sources_read`, `harness_plugins_read`,
+  `library_skills_read`), `waiting_approvals_read`, and the window's mailbox handling
+  (`library_delivery` around each drained delivery and what its events run, `status_delivery`
+  inside it). The library-copy report gained `committed_to_page` (last write's end → the next
+  `page_accepted`). Two release `sample` profiles of the runner (mid-frame, 5 s at 1 ms) back
+  the spans.
+- **Sheet ready (item 1): the cause was not the version reads.** The ledger splits Remove `pg`'s
+  click → sheet ready (37 ms) into 11 one-at-a-time version reads, 3–4 ms all told, and the one
+  `deletion_plans_read`, 33–37 ms: planning inspects every harness copy of every member
+  (`source_deletion_view` → `harnesses::filesystem::inspect_artifact`, confined directory
+  listings and opens, ~3 ms per member), which is the review the sheet shows and was left as
+  it is. The version reads were batched anyway, since they were sequential round trips:
+  `engine::library_runtime::ResourceHeadsRequest` (Resources → `HeadReplies`, a head, none for a
+  gone one, or a failure each, in order; unbounded, so a source larger than any queue is read
+  whole), one interactive-lane job (`execute_resource_heads`), one latest-wins slot
+  (`PendingLibraryWork::heads`), `LibrarySubscription::request_resource_heads` (test counter
+  `head_requests`). Remove (`request_source_deletion`) and the sheet's follow-up of changed
+  members (`follow_member_changes`) each send one; `CurrentVersion` went. Test (failed first:
+  0 requests): `a_large_source_reads_its_members_versions_in_one_request`;
+  `a_large_source_offers_every_member_for_deletion` still passes. The reads went from 11 jobs
+  (~3.5 ms) to one (0.8 ms); click → sheet ready 37.0 / 76.9 → 36.8 / 38.7 ms (3 runs each,
+  within spread).
+- **Work after a publication (item 2): it was not window foreground work.** With the spans,
+  the window's delivery takes 1–2 ms (`status_delivery` 0.1 ms). The gap was
+  `ReadWaitingApprovals`, which `LibraryRequests::refresh_waiting` starts on every status
+  update: `LibraryStore::waiting_approvals` read and verified every file of every Resource
+  (`resource_with_files` → `verify_canonical_files`: realpath, open, SHA-256 per file) to ask
+  `needs_approvals`, which needs only the metadata and the entrypoint. 54% of the runner's
+  main thread in the mid-frame profile; 81 ms median per read (511 reads in one frame, slowest
+  248 ms). The runner runs it on its one thread between the sources read and the deleting
+  window's answer, so the page re-read waited for it. [INFERENCE] In the app it runs on a
+  background thread beside the page and sources reads, so a window didn't wait on it there,
+  but it took a core for ~80 ms on every status update (hundreds during a first open).
+  Fix: `waiting_approvals` reads each Resource's metadata and verifies only its entrypoint
+  (`asks_for_approvals`), and reads and verifies the whole bundle only for a Resource whose
+  entrypoint or file paths ask for approvals; same answer (a Resource that asks for nothing
+  has no waiting decisions), and one whose files can't be verified is still left out. Existing
+  approval tests pass unchanged (`file_approvals`, `file_declines`, `name_clashes`, upstream).
+  Release, 3 runs each, median / slowest ms:
+
+  | Scenario | | Committed → Sources current | Committed → page accepted | Click → committed |
+  |---|---|---|---|---|
+  | Remove `pg` › Delete 11 everywhere | Before | 140.2 / 145.3 | 141.5 / 146.5 | 362.0 / 365.2 |
+  | | After | 83.5 / 89.5 | 84.7 / 90.6 | 332.4 / 339.6 |
+  | Turn off tag `imported` (61) | Before | 129.6 / 136.8 | 130.8 / 138.1 | 1 312.3 / 1 350.3 |
+  | | After | 79.4 / 80.3 | 80.5 / 81.5 | 1 312.6 / 1 333.0 |
+
+  `waiting_approvals_read` 81.4 → 38.6 ms median per read, and each copy frame ~80 s → ~55 s
+  (the first open's ~510 status updates each paid it). What is left after a commit in the
+  runner, serialized: the sources read (~33 ms), the approvals read (~38 ms, now mostly
+  verifying 197 entrypoints), the page read (~6 ms).
+- **Status rebuild (item 3): not worth it.** `indexed_read_model` is ~2.6 ms per rebuild (122
+  of 3 616 main-thread samples over ~47 writes; most of it `tag_summaries`' query): under 1% of
+  Remove `pg`'s 330 ms commit and 0.2% of Turn off's 1.31 s. Nothing changed.
+- Found, not changed (outside phase 4's actions):
+  - The approvals read still runs on every status update. Reading it again only when a change
+    can move it (content, approvals, Resources added or removed), e.g. as a query-store
+    family invalidated by `MutationEffects`, would remove the remaining ~38 ms per update.
+  - The copy's first open is mostly automatic install plans: `taken_instruction::
+    other_holder_for_paths` builds `authoritative_snapshot`, verifying every Resource's files,
+    per plan and per `sync_copies` (~35% of the runner's main thread after the fix).
+  - The scenarios act while that first open still runs (517 automatic harness mutations per
+    frame), so their timings include its contention.
+- Checks: `cargo clippy -p storage -p engine -p runtime -p desktop-app -p desktop-features -p
+  kitling -p xtask --all-targets --locked -- -D warnings` clean (after shortening one doc
+  paragraph); `cargo nextest run -p desktop-app -p runtime -p engine -p xtask` 1091 passed;
+  `-p storage -p library-backend -p kitling -E 'test(/approv|declin|clash|upstream|performance|infrastructure/)'`
+  231 passed; desktop-features delete/usage/sources/library/requests filters 433 passed. One
+  `cargo xtask verify --changed`: fmt, arch, clippy (changed packages all targets, workspace)
+  and tests (3922) passed, 1108 frames passed; exit 4 only for the known baseline regressions
+  (`resources/add-eval-menu`, `resources/turn-off-menu`, `settings/sources-harness-plugin`,
+  `settings/sources-new-skills`, `settings/sources-new-skills-skipped`) and the expected missing
+  `settings/sources-remove`, `settings/sources-show-members` and phase 3's shots. No baselines
   updated.
 
 Nothing below is built yet beyond what phases 3 and 4 list above.

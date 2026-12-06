@@ -252,6 +252,50 @@ fn a_large_sheet_reads_every_plan_in_one_request(cx: &mut gpui::TestAppContext) 
     assert_eq!(requests, Some(1), "the plans were not read in one request");
 }
 
+/// Remove › Delete N everywhere reads every member's version in one request before its sheet
+/// opens, so the sheet is ready in two round trips to the Library however large the source.
+#[gpui::test]
+fn a_large_source_reads_its_members_versions_in_one_request(cx: &mut gpui::TestAppContext) {
+    const MEMBERS: usize = 40;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let members = (0..MEMBERS)
+        .map(|index| {
+            let name = format!("member-{index}");
+            let resource_id = library
+                .create_skill(&name, "# Member")
+                .unwrap_or_else(|error| panic!("{error}"));
+            SourceMemberTarget {
+                resource_id,
+                name,
+                kind: ResourceKind::Skill,
+            }
+        })
+        .collect::<Vec<_>>();
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_source_deletion(members, window, cx);
+        });
+    });
+    settle_library(cx);
+    assert_eq!(
+        sheet_state(&view, cx, |sheet| sheet.members().len()),
+        MEMBERS
+    );
+    let requests = view.read_with(cx, |view, cx| {
+        view.library
+            .read(cx)
+            .session()
+            .subscription()
+            .map(desktop_app::supervisor::LibrarySubscription::head_requests)
+    });
+    assert_eq!(
+        requests,
+        Some(1),
+        "the versions were not read in one request"
+    );
+}
+
 /// A bulk Delete whose member changed after the sheet read its plan deletes the others and
 /// leaves that one as it is, with one notice for the whole run.
 #[gpui::test]

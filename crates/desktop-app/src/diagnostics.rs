@@ -120,6 +120,32 @@ pub enum Milestone {
     /// Every member of the Delete sheet a window opened has its first plan answer, so Delete
     /// can be pressed.
     DeleteSheetReady,
+    /// The interactive lane read one Resource's details.
+    ResourceRead,
+    /// The interactive lane read the versions of one or more Resources.
+    RevisionsRead,
+    /// The interactive lane read the deletion plans of a Delete sheet's members.
+    DeletionPlansRead,
+    /// The maintenance lane delivered to, or checked, the harnesses' folders.
+    HarnessReconciliation,
+    /// The write lane ran an automatic harness change (a copy taken in, a delivery repaired).
+    AutomaticHarnessMutation,
+    /// Any other lane job: drafts, revision files, Prompt and Context reads and writes, plugin
+    /// adoption.
+    LaneWork,
+    /// The sources (every member's three-way plan) read into the query store.
+    SourcesRead,
+    /// The harnesses' plugins read into the query store.
+    HarnessPluginsRead,
+    /// The Library's Skills by name read into the query store.
+    LibrarySkillsRead,
+    /// A window applied one drained mailbox delivery (watch, status, sources, query keys,
+    /// pending changes).
+    LibraryDelivery,
+    /// The status part of a window's delivery: the published read model taken in.
+    StatusDelivery,
+    /// Which Resources' permissions wait for the user, read again after the Library changed.
+    WaitingApprovalsRead,
 }
 
 /// Whether milestones are being captured.
@@ -155,14 +181,15 @@ pub fn event_once(milestone: Milestone) -> bool {
 }
 
 /// A timed milestone, ended when dropped.
-pub(crate) struct Interval {
+#[must_use = "the interval ends when dropped"]
+pub struct Interval {
     milestone: Milestone,
     event_id: u64,
     started: Instant,
 }
 
 /// Starts timing `milestone`.
-pub(crate) fn interval(milestone: Milestone) -> Interval {
+pub fn interval(milestone: Milestone) -> Interval {
     let event_id = sink().map_or(0, |sink| sink.begin(milestone));
     Interval {
         milestone,

@@ -59,6 +59,42 @@ impl ResourceDeletionPlansRequest {
     }
 }
 
+/// The head of each Resource of a [`ResourceHeadsRequest`], in order: its newest published
+/// revision, `None` when it has none (it is gone), or why it could not be read.
+pub type HeadReplies = Vec<Result<Option<ResourceRevision>, RequestError>>;
+
+/// One one-shot request for the heads of several Resources, read in one job and answered
+/// together, a head or failure per Resource.
+///
+/// Remove reads its source's members with one before their Delete sheet opens. It has no bound
+/// on members, so a source larger than any queue bound is read whole.
+pub struct ResourceHeadsRequest {
+    resource_ids: Vec<ResourceId>,
+    response: Responder<HeadReplies>,
+}
+
+impl ResourceHeadsRequest {
+    /// Creates a request for the head of each of `resource_ids`, answered at most once.
+    #[must_use]
+    pub const fn new(resource_ids: Vec<ResourceId>, response: Responder<HeadReplies>) -> Self {
+        Self {
+            resource_ids,
+            response,
+        }
+    }
+
+    /// Splits the request into its Resources and response channel.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<ResourceId>, Responder<HeadReplies>) {
+        (self.resource_ids, self.response)
+    }
+
+    /// Answers this replaced request's responder with `Superseded`.
+    pub fn supersede(self) {
+        supersede(self.response);
+    }
+}
+
 fn supersede<T>(responder: Responder<T>) {
     let delivery = responder.supersede();
     tracing::debug!(outcome = delivery.as_str(), "superseded request answered");
@@ -423,6 +459,8 @@ pub enum InteractiveLibraryRead {
     RevisionFiles(RevisionFilesRequest),
     /// Prepare the reviewed Resource/native-artifact deletion plans of several Resources.
     ResourceDeletionPlans(ResourceDeletionPlansRequest),
+    /// Read the heads of several Resources.
+    ResourceHeads(ResourceHeadsRequest),
 }
 
 /// Work that shares the single durable-write executor.

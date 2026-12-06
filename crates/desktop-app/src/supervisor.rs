@@ -406,4 +406,7 @@ pub struct LibrarySubscription {
     /// Deletion plan requests this subscription sent (tests count them).
     #[cfg(any(test, feature = "test-support"))]
     deletion_plan_requests: Cell<usize>,
+    /// Heads requests this subscription sent (tests count them).
+    #[cfg(any(test, feature = "test-support"))]
+    head_requests: Cell<usize>,
 }

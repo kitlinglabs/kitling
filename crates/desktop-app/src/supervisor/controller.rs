@@ -317,7 +317,7 @@ impl ControllerLane {
             let _span = span.entered();
             let started = Instant::now();
             tracing::debug!("work execution started");
-            let _interval = work_milestone(&work).map(diagnostics::interval);
+            let _interval = diagnostics::interval(work_milestone(&work));
             let outcome = runtime.execute_scheduled(class, work, activity_initialized);
             tracing::debug!(
                 elapsed_us = started.elapsed().as_micros(),
@@ -328,26 +328,38 @@ impl ControllerLane {
     }
 }
 
-/// The local performance milestone a job's execution measures, if any.
-const fn work_milestone(work: &ScheduledLibraryWork) -> Option<Milestone> {
+/// The local performance milestone a job's execution measures.
+const fn work_milestone(work: &ScheduledLibraryWork) -> Milestone {
     match work {
-        ScheduledLibraryWork::InteractiveRead(InteractiveLibraryRead::Page(_)) => {
-            Some(Milestone::ResourcePage)
-        }
-        ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(request)) => {
-            Some(if request.refresh {
-                Milestone::Reconcile
-            } else {
-                Milestone::SourceObservation
-            })
-        }
-        ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Activity(_)) => {
-            Some(Milestone::ActivityObservation)
-        }
+        ScheduledLibraryWork::InteractiveRead(read) => match read {
+            InteractiveLibraryRead::Page(_) => Milestone::ResourcePage,
+            InteractiveLibraryRead::Resource(_) => Milestone::ResourceRead,
+            InteractiveLibraryRead::ResourceRevisions(_)
+            | InteractiveLibraryRead::ResourceHeads(_) => Milestone::RevisionsRead,
+            InteractiveLibraryRead::ResourceDeletionPlans(_) => Milestone::DeletionPlansRead,
+            InteractiveLibraryRead::ResourceDraft(_) | InteractiveLibraryRead::RevisionFiles(_) => {
+                Milestone::LaneWork
+            }
+        },
+        ScheduledLibraryWork::Maintenance(maintenance) => match maintenance {
+            BackgroundLibraryMaintenance::Reconcile(request) => {
+                if request.refresh {
+                    Milestone::Reconcile
+                } else {
+                    Milestone::SourceObservation
+                }
+            }
+            BackgroundLibraryMaintenance::Activity(_) => Milestone::ActivityObservation,
+            BackgroundLibraryMaintenance::AdoptPlugins => Milestone::LaneWork,
+        },
         ScheduledLibraryWork::SerializedWrite(SerializedLibraryWrite::Mutation(
             MutationRequest::Library { .. },
-        )) => Some(Milestone::ResourceMutation),
-        _ => None,
+        )) => Milestone::ResourceMutation,
+        ScheduledLibraryWork::SerializedWrite(_) | ScheduledLibraryWork::ContentRead(_) => {
+            Milestone::LaneWork
+        }
+        ScheduledLibraryWork::HarnessReconciliation(_) => Milestone::HarnessReconciliation,
+        ScheduledLibraryWork::AutomaticHarnessMutation(_) => Milestone::AutomaticHarnessMutation,
     }
 }
 

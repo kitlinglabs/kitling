@@ -14,8 +14,8 @@ use engine::{
     library_runtime::{
         BackgroundLibraryMaintenance, InteractiveLibraryRead, ReconcileRequest,
         ResourceDeletionPlansRequest, ResourceDraftReadRequest, ResourceDraftWriteRequest,
-        ResourceRevisionRequest, RevisionFilesRequest, SerializedLibraryWrite,
-        SourceRefreshRequest,
+        ResourceHeadsRequest, ResourceRevisionRequest, RevisionFilesRequest,
+        SerializedLibraryWrite, SourceRefreshRequest,
     },
     queries::ResourcePageRequest,
     usage::ActivityScanRequest,
@@ -209,6 +209,8 @@ pub(super) struct PendingLibraryWork<M> {
     draft_writes: LatestByKey<(ResourceId, DraftId), ResourceDraftWriteRequest>,
     /// One Delete sheet's plans at a time: a newer request replaces a waiting one.
     deletion_plans: Option<ResourceDeletionPlansRequest>,
+    /// One read of several Resources' heads at a time: a newer request replaces a waiting one.
+    heads: Option<ResourceHeadsRequest>,
     mutations: VecDeque<M>,
     /// User mutations are primary; local draft writes are secondary.
     write_turns: FairTurns,
@@ -235,6 +237,7 @@ impl<M> PendingLibraryWork<M> {
             draft_reads: LatestByKey::default(),
             draft_writes: LatestByKey::default(),
             deletion_plans: None,
+            heads: None,
             mutations: VecDeque::new(),
             write_turns: FairTurns::default(),
             interactive_cursor: 0,
@@ -348,6 +351,13 @@ impl<M> PendingLibraryWork<M> {
         }
     }
 
+    /// Replaces a pending heads request and completes the replaced response safely.
+    pub(super) fn enqueue_resource_heads(&mut self, request: ResourceHeadsRequest) {
+        if let Some(previous) = self.heads.replace(request) {
+            previous.supersede();
+        }
+    }
+
     /// Appends a mutation until the bounded FIFO is full.
     pub(super) fn enqueue_mutation(&mut self, mutation: M) -> bool {
         if self.mutations.len() >= self.max_pending_mutations {
@@ -369,7 +379,7 @@ impl<M> PendingLibraryWork<M> {
 
     /// Takes one latency-sensitive read, rotating across read classes so none starves.
     pub(super) fn take_interactive_read(&mut self) -> Option<InteractiveLibraryRead> {
-        const INTERACTIVE_CLASSES: usize = 6;
+        const INTERACTIVE_CLASSES: usize = 7;
         for _ in 0..INTERACTIVE_CLASSES {
             let class = self.interactive_cursor;
             self.interactive_cursor = (self.interactive_cursor + 1) % INTERACTIVE_CLASSES;
@@ -395,6 +405,7 @@ impl<M> PendingLibraryWork<M> {
                     .revision_file_reads
                     .pop()
                     .map(InteractiveLibraryRead::RevisionFiles),
+                6 => self.heads.take().map(InteractiveLibraryRead::ResourceHeads),
                 _ => None,
             };
             if read.is_some() {

@@ -299,6 +299,8 @@ impl LibrarySessionController {
     ) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
             while let Some(delivery) = mailbox.recv().await {
+                // Also times what the delivery's events and notifications run once it returns.
+                let _interval = diagnostics::interval(Milestone::LibraryDelivery);
                 let result = this.update_in(cx, |this, window, cx| {
                     if this.session.is_current_epoch(epoch) {
                         this.receive_library_delivery(delivery, window, cx);
@@ -332,6 +334,7 @@ impl LibrarySessionController {
             self.receive_watch_message(message, cx);
         }
         if let Some(update) = status {
+            let _interval = diagnostics::interval(Milestone::StatusDelivery);
             // Copies only the shared read-model handle while other subscribers hold the update.
             self.receive_library_status_update(std::sync::Arc::unwrap_or_clone(update), window, cx);
         }

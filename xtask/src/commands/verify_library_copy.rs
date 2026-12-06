@@ -531,6 +531,9 @@ struct Timings {
     click_to_committed_ms: Option<f64>,
     /// Last `resource_mutation_end` → the next `sources_current`.
     committed_to_sources_ms: Option<f64>,
+    /// Last `resource_mutation_end` → the next `page_accepted` (the Library page read again
+    /// after the write, taken in by a window).
+    committed_to_page_ms: Option<f64>,
     /// `resource_mutation` intervals (the write lane's work per mutation).
     writes: Span,
     /// From one write's end to the next's start.
@@ -616,6 +619,7 @@ impl Timings {
         let sheet_ready = events("delete_sheet_ready");
         let shown = events("change_shown");
         let sources = events("sources_current");
+        let pages = events("page_accepted");
         let writes = intervals("resource_mutation");
         let first_after =
             |times: &[f64], after: f64| times.iter().copied().find(|time| *time >= after);
@@ -633,6 +637,9 @@ impl Timings {
                 .map(|(click, committed)| committed - click),
             committed_to_sources_ms: committed.and_then(|committed| {
                 first_after(&sources, committed).map(|current| current - committed)
+            }),
+            committed_to_page_ms: committed.and_then(|committed| {
+                first_after(&pages, committed).map(|accepted| accepted - committed)
             }),
             writes: Span::of(
                 &writes
@@ -713,6 +720,7 @@ impl Summary {
         add("committed_to_sources", |timings| {
             timings.committed_to_sources_ms
         });
+        add("committed_to_page", |timings| timings.committed_to_page_ms);
         add("writes_total", |timings| {
             (timings.writes.count > 0).then_some(timings.writes.total_ms)
         });
@@ -807,6 +815,7 @@ mod tests {
             ("resource_mutation_end", "end", 260),
             ("change_shown", "event", 270),
             ("sources_current", "event", 300),
+            ("page_accepted", "event", 320),
         ]
         .iter()
         .map(|(name, phase, ms)| {
@@ -825,6 +834,7 @@ mod tests {
         assert_eq!(timings.click_to_result_ms, Some(170.0));
         assert_eq!(timings.click_to_committed_ms, Some(160.0));
         assert_eq!(timings.committed_to_sources_ms, Some(40.0));
+        assert_eq!(timings.committed_to_page_ms, Some(60.0));
         assert_eq!(timings.writes.count, 2);
         assert_eq!(timings.writes.total_ms, 110.0);
         assert_eq!(timings.gaps.median_ms, Some(40.0));

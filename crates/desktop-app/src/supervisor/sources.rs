@@ -14,6 +14,7 @@
 
 use super::{SupervisorHandle, SupervisorRequestError};
 use crate::catalog::CatalogService;
+use crate::diagnostics::{self, Milestone};
 use crate::library_queries::{CachedQueryValue, HarnessPluginsRead, LibraryQueryKey};
 use domain::identifiers::UpstreamSourceId;
 use domain::upstream::{ProposedSource, UpstreamPath};
@@ -628,6 +629,7 @@ impl SupervisorHandle {
         self.request_store_read(
             library,
             LibraryQueryKey::Sources,
+            Milestone::SourcesRead,
             |runtime| {
                 runtime::sources::source_statuses(runtime)
                     .map(|statuses| CachedQueryValue::Sources(Arc::new(statuses)))
@@ -642,6 +644,7 @@ impl SupervisorHandle {
         self.request_store_read(
             library,
             LibraryQueryKey::LibrarySkills,
+            Milestone::LibrarySkillsRead,
             |runtime| {
                 runtime::sources::library_skills(runtime)
                     .map(|skills| CachedQueryValue::LibrarySkills(Arc::new(skills)))
@@ -657,6 +660,7 @@ impl SupervisorHandle {
         self.request_store_read(
             library,
             LibraryQueryKey::HarnessPlugins,
+            Milestone::HarnessPluginsRead,
             |runtime| {
                 let report = runtime::sources::harness_plugins::harness_plugins(runtime)?;
                 let sources = runtime::sources::harness_plugins::harness_plugin_sources(runtime)
@@ -687,10 +691,12 @@ impl SupervisorHandle {
     /// Reads `key` off the foreground with `read` into the Library's query store, unless the
     /// store holds it current or a read of it runs, then tells every window. A read the store
     /// stopped waiting for (the key went stale again, the Library closed) lands on nothing.
+    /// The read is timed as `milestone`.
     fn request_store_read(
         &self,
         library: &LibraryId,
         key: LibraryQueryKey,
+        milestone: Milestone,
         read: fn(&LibraryRuntime) -> Result<CachedQueryValue, runtime::errors::CommandFailure>,
         cx: &App,
     ) {
@@ -707,7 +713,10 @@ impl SupervisorHandle {
                 Arc::clone(&registration.runtime),
             )
         };
-        let read = cx.background_spawn(async move { read(&runtime) });
+        let read = cx.background_spawn(async move {
+            let _interval = diagnostics::interval(milestone);
+            read(&runtime)
+        });
         let state = std::rc::Rc::downgrade(&self.state);
         let library = library.clone();
         cx.spawn(async move |_| {

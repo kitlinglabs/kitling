@@ -149,8 +149,10 @@ impl LibraryStore {
     /// Every Resource whose current files wait for the user, in Resource id order: one entry
     /// each, with its waiting decisions ([`Self::awaiting_approval`]).
     ///
-    /// A Resource whose files cannot be read or verified is left out and logged: it is not
-    /// delivered, so nothing of it can wait.
+    /// Only a Resource whose metadata and entrypoint ask for approvals has its whole bundle read
+    /// and verified; for the rest that one file decides, so reading every Resource's files on
+    /// each change of the Library is avoided. A Resource whose files cannot be read or verified
+    /// is left out and logged: it is not delivered, so nothing of it can wait.
     ///
     /// # Errors
     ///
@@ -167,7 +169,16 @@ impl LibraryStore {
                 break;
             };
             for resource_id in &page {
-                let (resource, bundle) = match self.resource_with_files(resource_id) {
+                let read = self
+                    .asks_for_approvals(rules, resource_id)
+                    .and_then(|asks| {
+                        if asks {
+                            self.resource_with_files(resource_id)
+                        } else {
+                            Ok(None)
+                        }
+                    });
+                let (resource, bundle) = match read {
                     Ok(Some(found)) => found,
                     Ok(None) => continue,
                     Err(error) => {
@@ -192,6 +203,24 @@ impl LibraryStore {
             after = Some(last);
         }
         Ok(waiting)
+    }
+
+    /// Whether `resource_id`'s metadata and entrypoint ask for any approval
+    /// ([`DeliveryRules::needs_approvals`]), reading and verifying only its entrypoint file.
+    /// `false` for a Resource that is gone.
+    fn asks_for_approvals(
+        &self,
+        rules: &dyn DeliveryRules,
+        resource_id: &str,
+    ) -> Result<bool, LibraryError> {
+        let Some(mut resource) = self.resource_metadata(resource_id)? else {
+            return Ok(false);
+        };
+        let content = self.entrypoint_content(&resource)?;
+        resource
+            .hydrate_entrypoint_content(content)
+            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+        Ok(rules.needs_approvals(&resource))
     }
 
     /// Records `approvals` for one Resource, consuming the command-line trust request

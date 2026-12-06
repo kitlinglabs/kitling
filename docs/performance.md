@@ -146,6 +146,7 @@ per run and gives each measure's median and slowest across the runs:
 | `click_to_result` | first `resource_mutation_submitted` (any mutation a window submits) | the next `change_shown`: the window's views first hold the change's expected result, drawn by the frame that follows (its Resources gone from the Library list and Settings › Sources, or every listed one off or on) |
 | `click_to_committed` | first `resource_mutation_submitted` | the last `resource_mutation_end` |
 | `committed_to_sources` | the last `resource_mutation_end` | the next `sources_current` (a window's sources read again) |
+| `committed_to_page` | the last `resource_mutation_end` | the next `page_accepted` (a window took in the Library page read again) |
 | `writes_total`, `write_median` | each `resource_mutation_start` | its `resource_mutation_end` |
 | `gap_between_writes_median` | one write's `resource_mutation_end` | the next write's `resource_mutation_start` |
 | `mutation_commit_total` | `mutation_commit_start` (the coordinator's command) | `mutation_commit_end` |
@@ -155,11 +156,18 @@ per run and gives each measure's median and slowest across the runs:
 
 `mutation_commit`, `attention_recount`, and `source_references_after_commit` are
 `runtime::timing` steps, which the app's Diagnostics port forwards to the ledger; without a
-ledger they are debug lines under `kitling.performance`. The runner
-schedules tasks deterministically on one thread (GPUI's test dispatcher), so a write and the
-frames around it run in turn rather than at once: `click_to_result` includes the work queued
-before that frame was drawn, and is an upper bound of what a person waits. The copy's
-snapshot, its shots, and its report name the person's Resources: they stay local.
+ledger they are debug lines under `kitling.performance`. The ledger also times every lane job
+(`page_query`, `resource_read`, `revisions_read`, `deletion_plans_read`,
+`harness_reconciliation`, `automatic_harness_mutation`, `resource_mutation`, `lane_work` for
+the rest), the query-store reads (`sources_read`, `harness_plugins_read`,
+`library_skills_read`), `waiting_approvals_read`, and each mailbox delivery a window applies
+(`library_delivery`, with its `status_delivery`), so a gap between two milestones can be
+read as the work that filled it. The runner schedules tasks deterministically on one thread
+(GPUI's test dispatcher), so a write, the reads it starts and the frames around it run in
+turn rather than at once: background work the app runs beside the foreground delays the
+next milestone here, and `click_to_result` includes the work queued before that frame was
+drawn, an upper bound of what a person waits. The copy's snapshot, its shots, and its
+report name the person's Resources: they stay local.
 
 ## Size reports
 

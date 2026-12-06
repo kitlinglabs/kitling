@@ -20,8 +20,9 @@ use engine::{
         ContextCommand, ContextDocumentPageRequest, ContextMutation, ContextMutationOutcome,
     },
     library_runtime::{
-        DeletionPlanReplies, ResourceDeletionPlansRequest, ResourceDraftReadRequest,
-        ResourceDraftWriteRequest, ResourceRevisionRequest, RevisionFilesRequest,
+        DeletionPlanReplies, HeadReplies, ResourceDeletionPlansRequest, ResourceDraftReadRequest,
+        ResourceDraftWriteRequest, ResourceHeadsRequest, ResourceRevisionRequest,
+        RevisionFilesRequest,
     },
     mutations::LibraryMutation,
     operation::Actor,
@@ -469,6 +470,27 @@ impl LibrarySubscription {
     #[must_use]
     pub const fn deletion_plan_requests(&self) -> usize {
         self.deletion_plan_requests.get()
+    }
+
+    /// Requests the heads of `resource_ids` in one request, answered in order with a head (or
+    /// none, for one that is gone) or failure each.
+    #[must_use]
+    pub fn request_resource_heads(
+        &self,
+        resource_ids: Vec<ResourceId>,
+    ) -> Option<Response<HeadReplies>> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.head_requests.set(self.head_requests.get() + 1);
+        self.handle.respond(&self.library, |scheduler, sender| {
+            scheduler.enqueue_resource_heads(ResourceHeadsRequest::new(resource_ids, sender))
+        })
+    }
+
+    /// How many heads requests this subscription has sent.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub const fn head_requests(&self) -> usize {
+        self.head_requests.get()
     }
 
     /// Submits a typed mutation to the library's serialized engine lane.

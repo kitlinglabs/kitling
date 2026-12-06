@@ -134,12 +134,13 @@ enum PlanFailure {
     Failed(String),
 }
 
-/// A sheet member's current version, read to ask for its plan again.
-enum CurrentVersion {
-    /// Its head and bundle; `None` when it has none (gone) or the read was refused.
-    Read(Option<domain::lineage::Precondition>),
-    /// The read failed.
-    Unreadable,
+/// The version `head` is: what a sheet member's plan is asked for at.
+fn head_precondition(head: domain::revision::ResourceRevision) -> domain::lineage::Precondition {
+    let (head, content) = head.into_parts();
+    domain::lineage::Precondition::HeadAndBundle {
+        head,
+        bundle_digest: content.bundle_digest,
+    }
 }
 
 /// What a deletion the Library did not admit says.
@@ -389,11 +390,11 @@ impl ResourceRoute {
         self.ask_to_delete(members, unreported, window, cx);
     }
 
-    /// Remove › Delete N everywhere: reads each member's current version, then opens the same
-    /// Delete sheet on them all. The source goes with its last member. A member whose version
-    /// can't be read (gone already, or refused) is left out and keeps the source; when none can
-    /// be, a notice says so. The reads go one at a time: the Library's revision-read queue holds
-    /// a bounded number of Resources, and a large source has more members than that.
+    /// Remove › Delete N everywhere: reads every member's current version, all in one request,
+    /// then opens the same Delete sheet on them all. The source goes with its last member. A
+    /// member whose version can't be read (gone already, or failed) is left out and keeps the
+    /// source; when none can be, a notice says so. The request has no bound on members, so a
+    /// source larger than any of the Library's queues is offered whole.
     pub(crate) fn request_source_deletion(
         &self,
         members: Vec<SourceMemberTarget>,
@@ -401,39 +402,43 @@ impl ResourceRoute {
         cx: &mut Context<Self>,
     ) {
         diagnostics::event(Milestone::DeleteSheetRequested);
-        let Some(handle) = self.library.read(cx).request_handle() else {
+        let Some(subscription) = self.library.read(cx).session().subscription() else {
             window.push_notification(Notification::error(LIBRARY_LOADING), cx);
             return;
         };
+        let Some(receiver) = subscription.request_resource_heads(
+            members
+                .iter()
+                .map(|member| member.resource_id.clone())
+                .collect(),
+        ) else {
+            window.push_notification(Notification::error(LIBRARY_BUSY), cx);
+            return;
+        };
         cx.spawn_in(window, async move |route, cx| {
-            let mut targets = Vec::with_capacity(members.len());
-            for member in members {
-                let Some(receiver) =
-                    handle.request_resource_revisions(member.resource_id.clone(), 1)
-                else {
-                    tracing::warn!("a source member's version read was refused");
-                    continue;
-                };
-                let head = match receiver.recv().await {
-                    Ok(revisions) => revisions.into_iter().next(),
+            let heads = match receiver.recv().await {
+                Ok(heads) => heads,
+                Err(error) => {
+                    tracing::warn!(?error, "the source members' versions could not be read");
+                    Vec::new()
+                }
+            };
+            let targets = members
+                .into_iter()
+                .zip(heads)
+                .filter_map(|(member, head)| match head {
+                    Ok(head) => Some(DeletionTarget {
+                        resource_id: member.resource_id,
+                        precondition: head_precondition(head?),
+                        name: member.name,
+                        kind: member.kind,
+                    }),
                     Err(error) => {
                         tracing::warn!(?error, "a source member's version could not be read");
                         None
                     }
-                };
-                if let Some(revision) = head {
-                    let (head, content) = revision.into_parts();
-                    targets.push(DeletionTarget {
-                        resource_id: member.resource_id,
-                        precondition: domain::lineage::Precondition::HeadAndBundle {
-                            head,
-                            bundle_digest: content.bundle_digest,
-                        },
-                        name: member.name,
-                        kind: member.kind,
-                    });
-                }
-            }
+                })
+                .collect::<Vec<_>>();
             let _ = route.update_in(cx, |route, window, cx| {
                 if targets.is_empty() {
                     window.push_notification(Notification::error(COULDNT_READ_MEMBERS), cx);
@@ -574,9 +579,9 @@ impl ResourceRoute {
     }
 
     /// The members at `indices` were asked about versions the Library no longer holds (Usage
-    /// rows read before they changed): reads each one's current version, then asks again for
-    /// them all in one request at those, and the sheet says "This changed since you opened
-    /// it." so nothing goes without another press.
+    /// rows read before they changed): reads each one's current version, all in one request,
+    /// then asks again for them all in one request at those, and the sheet says "This changed
+    /// since you opened it." so nothing goes without another press.
     fn follow_member_changes(
         &self,
         generation: u64,
@@ -585,12 +590,6 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(handle) = self.library.read(cx).request_handle() else {
-            for index in indices {
-                self.member_changed(generation, index, recheck, window, cx);
-            }
-            return;
-        };
         let members = indices
             .into_iter()
             .filter_map(|index| {
@@ -598,40 +597,46 @@ impl ResourceRoute {
                 Some((index, context.resource_id.clone()))
             })
             .collect::<Vec<_>>();
-        cx.spawn_in(window, async move |view, cx| {
-            // One at a time: the Library's revision-read queue holds a bounded number of
-            // Resources.
-            let mut versions = Vec::with_capacity(members.len());
-            for (index, resource_id) in members {
-                let version = match handle.request_resource_revisions(resource_id, 1) {
-                    Some(receiver) => match receiver.recv().await {
-                        Ok(revisions) => {
-                            CurrentVersion::Read(revisions.into_iter().next().map(|revision| {
-                                let (head, content) = revision.into_parts();
-                                domain::lineage::Precondition::HeadAndBundle {
-                                    head,
-                                    bundle_digest: content.bundle_digest,
-                                }
-                            }))
-                        }
-                        Err(error) => {
-                            tracing::warn!(
-                                ?error,
-                                "a deleted member's current version could not be read"
-                            );
-                            CurrentVersion::Unreadable
-                        }
-                    },
-                    None => CurrentVersion::Read(None),
-                };
-                versions.push((index, version));
+        let receiver = self
+            .library
+            .read(cx)
+            .session()
+            .subscription()
+            .and_then(|subscription| {
+                subscription.request_resource_heads(
+                    members
+                        .iter()
+                        .map(|(_, resource_id)| resource_id.clone())
+                        .collect(),
+                )
+            });
+        let Some(receiver) = receiver else {
+            for (index, _) in members {
+                self.member_changed(generation, index, recheck, window, cx);
             }
+            return;
+        };
+        cx.spawn_in(window, async move |view, cx| {
+            let heads = receiver.recv().await;
             let _ = view.update_in(cx, |this, window, cx| {
+                let mut heads = match heads {
+                    Ok(heads) => heads.into_iter(),
+                    Err(error) => {
+                        tracing::warn!(?error, "the deleted members' versions could not be read");
+                        Vec::new().into_iter()
+                    }
+                };
                 let mut followed = Vec::new();
-                for (index, version) in versions {
-                    let current = match version {
-                        CurrentVersion::Read(current) => current,
-                        CurrentVersion::Unreadable => {
+                for (index, _) in members {
+                    let current = match heads.next() {
+                        Some(Ok(head)) => head.map(head_precondition),
+                        unreadable => {
+                            if let Some(Err(error)) = unreadable {
+                                tracing::warn!(
+                                    ?error,
+                                    "a deleted member's current version could not be read"
+                                );
+                            }
                             let review = MemberReview::Failed(COULDNT_CHECK.to_owned());
                             this.answer_member(generation, index, recheck, review, window, cx);
                             continue;

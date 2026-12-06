@@ -3,6 +3,7 @@
 use super::proposals::execute_direct;
 use super::{SupervisorHandle, SupervisorRequestError};
 use crate::catalog::{CatalogService, PickPreview, ReadFailure};
+use crate::diagnostics::Milestone;
 use domain::catalog::CatalogEntry;
 use domain::identifiers::ResourceId;
 use engine::{
@@ -133,6 +134,7 @@ impl SupervisorHandle {
             return SupervisorRequestError::not_open();
         };
         cx.background_spawn(async move {
+            let _interval = crate::diagnostics::interval(Milestone::WaitingApprovalsRead);
             match execute_direct(&reads, |generation| LibraryCommand::ReadWaitingApprovals {
                 generation,
             })

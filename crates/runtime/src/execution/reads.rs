@@ -9,8 +9,8 @@ use engine::{
     coordinator::LibraryCoordinator,
     errors::{CoordinatorError, RequestError, command_value},
     library_runtime::{
-        InteractiveLibraryRead, ResourceDeletionPlansRequest, ResourceDraftReadRequest,
-        ResourceRevisionRequest,
+        HeadReplies, InteractiveLibraryRead, ResourceDeletionPlansRequest,
+        ResourceDraftReadRequest, ResourceHeadsRequest, ResourceRevisionRequest,
     },
     queries::ResourcePageRequest,
     responder::Responder,
@@ -77,6 +77,9 @@ pub(crate) fn execute_interactive_read(
         }
         InteractiveLibraryRead::ResourceDeletionPlans(request) => {
             execute_resource_deletion_plans(coordinator, request)
+        }
+        InteractiveLibraryRead::ResourceHeads(request) => {
+            execute_resource_heads(coordinator, request)
         }
     }
 }
@@ -228,6 +231,33 @@ fn execute_resource_deletion_plans(
                     _ => None,
                 },
             )
+        })
+        .collect();
+    respond(responder, Ok(replies))
+}
+
+/// Every Resource's head in one job, in request order: one that can't be read fails alone.
+fn execute_resource_heads(
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+    request: ResourceHeadsRequest,
+) -> ExecutionOutcome {
+    let (resource_ids, responder) = request.into_parts();
+    let replies: HeadReplies = resource_ids
+        .into_iter()
+        .map(|resource_id| {
+            let generation = coordinator.current_generation()?;
+            let requested_resource_id = resource_id.clone();
+            map_resource_revision_command_result(
+                coordinator.execute(LibraryCommand::ReadResourceRevisions {
+                    generation,
+                    resource_id,
+                    limit: 1,
+                    include_unpublished: false,
+                }),
+                &requested_resource_id,
+                1,
+            )
+            .map(|revisions| revisions.into_iter().next())
         })
         .collect();
     respond(responder, Ok(replies))

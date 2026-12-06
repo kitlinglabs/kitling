@@ -231,6 +231,18 @@ const fn milestone_name(milestone: Milestone) -> &'static str {
         M::ChangeShown => "change_shown",
         M::DeleteSheetRequested => "delete_sheet_requested",
         M::DeleteSheetReady => "delete_sheet_ready",
+        M::ResourceRead => "resource_read",
+        M::RevisionsRead => "revisions_read",
+        M::DeletionPlansRead => "deletion_plans_read",
+        M::HarnessReconciliation => "harness_reconciliation",
+        M::AutomaticHarnessMutation => "automatic_harness_mutation",
+        M::LaneWork => "lane_work",
+        M::SourcesRead => "sources_read",
+        M::HarnessPluginsRead => "harness_plugins_read",
+        M::LibrarySkillsRead => "library_skills_read",
+        M::LibraryDelivery => "library_delivery",
+        M::StatusDelivery => "status_delivery",
+        M::WaitingApprovalsRead => "waiting_approvals_read",
     }
 }
 
