@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Output, Stdio},
     sync::Arc,
     time::Duration,
@@ -27,27 +27,15 @@ impl Fixture {
         })
     }
 
-    fn root(&self) -> &Path {
-        self.home.root()
-    }
-
-    fn library(&self) -> PathBuf {
-        self.home.library()
-    }
-
-    fn socket(&self) -> PathBuf {
-        self.home.socket()
-    }
-
     fn file(&self, name: &str, contents: &str) -> Result<PathBuf, std::io::Error> {
-        let path = self.root().join(name);
+        let path = self.home.root().join(name);
         std::fs::write(&path, contents)?;
         Ok(path)
     }
 
     fn command(&self, args: &[&str]) -> Command {
         let mut command = self.home.kitling();
-        command.arg("--library").arg(self.library()).args(args);
+        command.arg("--library").arg(self.home.library()).args(args);
         command
     }
 
@@ -221,14 +209,14 @@ fn library_export_then_import_moves_the_library_and_refuses_a_library_with_skill
         "# Review\nFirst.\n",
     )?;
     assert_eq!(created.status.code(), Some(0), "{created:?}");
-    let file = fixture.root().join("moved.kitling-library");
+    let file = fixture.home.root().join("moved.kitling-library");
     let file_arg = file.to_string_lossy();
     let exported = fixture.run(&["--json", "library", "export", &file_arg])?;
     assert_eq!(exported.status.code(), Some(0), "{exported:?}");
     assert_eq!(envelope(&exported)?["data"]["outcome"], "package_exported");
     assert!(file.is_file());
 
-    let other = fixture.root().join("other-library");
+    let other = fixture.home.root().join("other-library");
     let other_arg = other.to_string_lossy();
     let import = |library: &str| {
         fixture
@@ -272,7 +260,7 @@ fn library_export_then_import_moves_the_library_and_refuses_a_library_with_skill
 #[test]
 fn an_owned_library_without_a_socket_is_busy_and_require_app_is_unavailable() -> TestResult {
     let fixture = Fixture::new()?;
-    let location = storage::library_location::resolve_library_location(&fixture.library())?;
+    let location = storage::library_location::resolve_library_location(&fixture.home.library())?;
     let owner = runtime::owner::RuntimeOwner::acquire(&location)?;
     let busy = fixture.run(&["status"])?;
     assert_eq!(busy.status.code(), Some(5), "{busy:?}");
@@ -289,7 +277,7 @@ fn a_library_owned_elsewhere_is_busy_before_its_database_exists() -> TestResult 
     let fixture = Fixture::new()?;
     let location = engine::ids::LibraryLocation {
         id: engine::ids::LibraryId::from_u128(1),
-        root: fixture.library(),
+        root: fixture.home.library(),
     };
     let _owner = runtime::owner::RuntimeOwner::acquire(&location)?;
 
@@ -297,7 +285,7 @@ fn a_library_owned_elsewhere_is_busy_before_its_database_exists() -> TestResult 
 
     assert_eq!(busy.status.code(), Some(5), "{busy:?}");
     assert!(String::from_utf8_lossy(&busy.stderr).contains("another Kitling process"));
-    assert!(!fixture.library().join("workspace.db").exists());
+    assert!(!fixture.home.library().join("workspace.db").exists());
     Ok(())
 }
 
@@ -311,19 +299,19 @@ fn a_running_host_serves_the_cli_over_its_socket() -> TestResult {
         preferences::AgentWritePolicy,
     };
     let fixture = Fixture::new()?;
-    let location = storage::library_location::resolve_library_location(&fixture.library())?;
+    let location = storage::library_location::resolve_library_location(&fixture.home.library())?;
     // This process owns the Library, so only the socket can reach it.
     let _owner = RuntimeOwner::acquire(&location)?;
     let runtime = LibraryRuntime::open(
         location,
         harnesses::configuration::HarnessConfiguration::default(),
-        harnesses::inventory::HarnessEnvironment::for_home(fixture.root().join("home")),
+        harnesses::inventory::HarnessEnvironment::for_home(fixture.home.home()),
     )?;
     let hosts = Arc::new(HostDirectory::default());
     hosts.insert(Arc::new(
         Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On),
     ));
-    let server = IpcServer::start(ServerConfig::new(fixture.socket()), hosts)?;
+    let server = IpcServer::start(ServerConfig::new(fixture.home.socket()), hosts)?;
 
     let created = fixture.run_with_stdin(
         &[
@@ -343,7 +331,7 @@ fn a_running_host_serves_the_cli_over_its_socket() -> TestResult {
         envelope(&fixture.run(&["--require-app", "--json", "skill", "get", "served"])?)?;
     assert_eq!(fetched["data"]["name"], "Served");
 
-    let other = fixture.root().join("other");
+    let other = fixture.home.root().join("other");
     std::fs::create_dir_all(&other)?;
     let elsewhere = fixture
         .home
@@ -400,64 +388,36 @@ fn mcp_serves_tools_as_the_client_agent() -> TestResult {
     )?;
     assert_eq!(seeded.status.code(), Some(0), "{seeded:?}");
 
-    let mut child = fixture
-        .command(&["mcp"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut stdin = child.stdin.take().ok_or("stdin")?;
-    let messages = [
-        rpc(
-            1,
-            "initialize",
-            &json!({
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": { "name": "claude-code", "version": "1" }
-            }),
-        ),
-        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string(),
-        rpc(2, "tools/list", &json!({})),
-        rpc(
-            3,
-            "tools/call",
-            &json!({ "name": "search", "arguments": { "kinds": ["skill"] } }),
-        ),
-        rpc(
-            4,
-            "tools/call",
-            &json!({ "name": "save", "arguments": {
-                "kind": "skill", "name": "Sneaky", "content": "# Sneaky" } }),
-        ),
-        rpc(
-            5,
-            "tools/call",
-            &json!({ "name": "save", "arguments": {
-                "kind": "skill", "slug_or_id": "review", "content": "# Review\nBetter." } }),
-        ),
-        rpc(6, "no/such/method", &json!({})),
-        "{not json".to_owned(),
-    ];
-    for message in &messages {
-        writeln!(stdin, "{message}")?;
-    }
-    drop(stdin);
-    let reader = BufReader::new(child.stdout.take().ok_or("stdout")?);
-    let responses: Vec<Value> = reader
-        .lines()
-        .map(|line| serde_json::from_str(&line?).map_err(Into::into))
-        .collect::<Result<_, Box<dyn std::error::Error>>>()?;
-    assert!(child.wait()?.success());
+    let responses = mcp_session(
+        &fixture,
+        &[
+            mcp_initialize(),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string(),
+            rpc(2, "tools/list", &json!({})),
+            rpc(
+                3,
+                "tools/call",
+                &json!({ "name": "search", "arguments": { "kinds": ["skill"] } }),
+            ),
+            rpc(
+                4,
+                "tools/call",
+                &json!({ "name": "save", "arguments": {
+                    "kind": "skill", "name": "Sneaky", "content": "# Sneaky" } }),
+            ),
+            rpc(
+                5,
+                "tools/call",
+                &json!({ "name": "save", "arguments": {
+                    "kind": "skill", "slug_or_id": "review", "content": "# Review\nBetter." } }),
+            ),
+            rpc(6, "no/such/method", &json!({})),
+            "{not json".to_owned(),
+        ],
+    )?;
     // One reply per request; the notification gets none.
     assert_eq!(responses.len(), 7, "{responses:#?}");
-    let by_id = |id: u64| {
-        responses
-            .iter()
-            .find(|response| response["id"] == id)
-            .cloned()
-            .unwrap_or(Value::Null)
-    };
+    let by_id = |id: u64| reply(&responses, id);
 
     let initialize = by_id(1);
     assert_eq!(initialize["jsonrpc"], "2.0");
@@ -551,12 +511,7 @@ fn mcp_serves_library_prompts_by_slug() -> TestResult {
         &fixture,
         &[
             rpc(1, "prompts/list", &json!({})),
-            rpc(
-                2,
-                "initialize",
-                &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                    "clientInfo": { "name": "claude-code", "version": "1" } }),
-            ),
+            mcp_initialize_with(2),
             rpc(3, "prompts/list", &json!({})),
             rpc(4, "prompts/get", &json!({ "name": "code-review" })),
             rpc(5, "prompts/get", &json!({ "name": "missing" })),
@@ -656,12 +611,7 @@ fn mcp_serves_library_prompts_by_slug() -> TestResult {
 fn mcp_prompt_list_pages_with_a_cursor() -> TestResult {
     let fixture = Fixture::new()?;
     seed_prompts(&fixture)?;
-    let initialize = rpc(
-        1,
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": { "name": "claude-code", "version": "1" } }),
-    );
+    let initialize = mcp_initialize();
     let responses = mcp_session(
         &fixture,
         &[
@@ -680,7 +630,7 @@ fn mcp_prompt_list_pages_with_a_cursor() -> TestResult {
 }
 
 fn save_agent_writes(fixture: &Fixture, policy: &str) -> TestResult {
-    let home = fixture.root().join("home");
+    let home = fixture.home.home();
     for directory in [
         home.join("Library")
             .join("Application Support")
@@ -742,7 +692,7 @@ fn context_get_prints_the_loading_text() -> TestResult {
 #[test]
 fn context_import_turns_a_folder_into_notes() -> TestResult {
     let fixture = Fixture::new()?;
-    let folder = fixture.root().join("brand");
+    let folder = fixture.home.root().join("brand");
     std::fs::create_dir_all(folder.join("examples"))?;
     std::fs::write(folder.join("voice.md"), "Warm and direct.\n")?;
     std::fs::write(folder.join("examples/launch.md"), "We shipped it.\n")?;
@@ -759,7 +709,7 @@ fn context_import_turns_a_folder_into_notes() -> TestResult {
     assert_eq!(paths, ["examples/launch.md", "voice.md"]);
     let body = fixture.run(&["context", "get", "brand", "--body"])?;
     assert!(String::from_utf8(body.stdout)?.contains("Warm and direct."));
-    let empty = fixture.root().join("empty");
+    let empty = fixture.home.root().join("empty");
     std::fs::create_dir_all(&empty)?;
     let refused = fixture.run(&["context", "import", &empty.to_string_lossy()])?;
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
@@ -767,7 +717,7 @@ fn context_import_turns_a_folder_into_notes() -> TestResult {
 }
 
 fn seed_reference_project(fixture: &Fixture) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let repo = fixture.root().join("repo");
+    let repo = fixture.home.root().join("repo");
     std::fs::create_dir_all(repo.join("docs"))?;
     std::fs::write(repo.join("docs/guide.md"), "The real guide.\n")?;
     std::fs::write(repo.join("guide.md"), "A different guide.\n")?;
@@ -865,9 +815,12 @@ fn context_import_references_never_guess_a_named_projects_root() -> TestResult {
 #[test]
 fn context_import_titles_a_dot_dot_folder_by_its_name() -> TestResult {
     let fixture = Fixture::new()?;
-    let examples = fixture.root().join("brand/examples");
+    let examples = fixture.home.root().join("brand/examples");
     std::fs::create_dir_all(&examples)?;
-    std::fs::write(fixture.root().join("brand/voice.md"), "Warm and direct.\n")?;
+    std::fs::write(
+        fixture.home.root().join("brand/voice.md"),
+        "Warm and direct.\n",
+    )?;
     let imported = fixture
         .command(&["--json", "context", "import", ".."])
         .current_dir(&examples)
@@ -882,12 +835,7 @@ fn context_import_titles_a_dot_dot_folder_by_its_name() -> TestResult {
 fn mcp_loads_contexts_and_offers_to_save_them() -> TestResult {
     let fixture = Fixture::new()?;
     seed_context(&fixture)?;
-    let initialize = rpc(
-        1,
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": { "name": "claude-code", "version": "1" } }),
-    );
+    let initialize = mcp_initialize();
     let responses = mcp_session(
         &fixture,
         &[
@@ -964,12 +912,7 @@ fn mcp_loads_contexts_and_offers_to_save_them() -> TestResult {
 #[test]
 fn mcp_context_saves_follow_the_write_policy() -> TestResult {
     let fixture = Fixture::new()?;
-    let initialize = rpc(
-        1,
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": { "name": "claude-code", "version": "1" } }),
-    );
+    let initialize = mcp_initialize();
     let save = json!({
         "kind": "context",
         "title": "Release work",
@@ -1031,7 +974,8 @@ fn mcp_context_saves_follow_the_write_policy() -> TestResult {
     Ok(())
 }
 
-fn mcp_tool(
+/// The raw reply to one `tools/call` in a fresh, initialized session.
+fn mcp_call(
     fixture: &Fixture,
     name: &str,
     arguments: &Value,
@@ -1039,12 +983,7 @@ fn mcp_tool(
     let responses = mcp_session(
         fixture,
         &[
-            rpc(
-                1,
-                "initialize",
-                &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                    "clientInfo": { "name": "claude-code", "version": "1" } }),
-            ),
+            mcp_initialize(),
             rpc(
                 2,
                 "tools/call",
@@ -1052,7 +991,15 @@ fn mcp_tool(
             ),
         ],
     )?;
-    let result = tool_result(&reply(&responses, 2))?;
+    Ok(reply(&responses, 2))
+}
+
+fn mcp_tool(
+    fixture: &Fixture,
+    name: &str,
+    arguments: &Value,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    let result = tool_result(&mcp_call(fixture, name, arguments)?)?;
     assert!(result["error"].is_null(), "{name} failed: {result}");
     Ok(result)
 }
@@ -1468,23 +1415,7 @@ fn mcp_tool_envelope(
     name: &str,
     arguments: &Value,
 ) -> Result<Value, Box<dyn std::error::Error>> {
-    let responses = mcp_session(
-        fixture,
-        &[
-            rpc(
-                1,
-                "initialize",
-                &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                    "clientInfo": { "name": "claude-code", "version": "1" } }),
-            ),
-            rpc(
-                2,
-                "tools/call",
-                &json!({ "name": name, "arguments": arguments }),
-            ),
-        ],
-    )?;
-    tool_result(&reply(&responses, 2))
+    tool_result(&mcp_call(fixture, name, arguments)?)
 }
 
 #[test]
@@ -1835,19 +1766,11 @@ fn mcp_is_an_agent_from_the_first_message_and_negotiates_its_version() -> TestRe
 #[test]
 fn a_second_mcp_initialize_is_refused() -> TestResult {
     let fixture = Fixture::new()?;
-    let initialize = |id, name: &str| {
-        rpc(
-            id,
-            "initialize",
-            &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                "clientInfo": { "name": name, "version": "1" } }),
-        )
-    };
     let responses = mcp_session(
         &fixture,
         &[
-            initialize(1, "first"),
-            initialize(2, "second"),
+            mcp_initialize(),
+            mcp_initialize_with(2),
             rpc(
                 3,
                 "tools/call",
@@ -2123,12 +2046,7 @@ fn an_mcp_session_keeps_its_runtime_between_calls() -> TestResult {
     let mut stdout = BufReader::new(child.stdout.take().ok_or("stdout")?);
     let mut line = String::new();
     for message in [
-        rpc(
-            1,
-            "initialize",
-            &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                "clientInfo": { "name": "claude-code", "version": "1" } }),
-        ),
+        mcp_initialize(),
         rpc(
             2,
             "tools/call",
@@ -2151,8 +2069,8 @@ fn an_mcp_session_keeps_its_runtime_between_calls() -> TestResult {
 #[test]
 fn install_discovers_the_harness_target_and_lists_ambiguous_candidates() -> TestResult {
     let fixture = Fixture::new()?;
-    std::fs::create_dir_all(fixture.root().join("home").join(".claude"))?;
-    let project = fixture.root().join("app");
+    std::fs::create_dir_all(fixture.home.home().join(".claude"))?;
+    let project = fixture.home.root().join("app");
     std::fs::create_dir_all(&project)?;
     let body = fixture.file("review.md", "# Review\n")?;
     let created = fixture.run(&[
@@ -2236,7 +2154,7 @@ fn plan_out_is_written_locally_and_never_overwrites_by_default() -> TestResult {
         &body.to_string_lossy(),
     ])?;
     assert_eq!(created.status.code(), Some(0), "{created:?}");
-    let plan = fixture.root().join("plan.json");
+    let plan = fixture.home.root().join("plan.json");
     let plan_arg = plan.to_string_lossy().into_owned();
     let install = |extra: &[&str]| {
         let mut args = vec![
@@ -2420,7 +2338,7 @@ fn the_socket_refuses_a_client_without_a_common_protocol_version() -> TestResult
     };
     let fixture = Fixture::new()?;
     let server = IpcServer::start(
-        ServerConfig::new(fixture.socket()),
+        ServerConfig::new(fixture.home.socket()),
         Arc::new(HostDirectory::default()),
     )?;
     let hello = Hello {
@@ -2430,7 +2348,7 @@ fn the_socket_refuses_a_client_without_a_common_protocol_version() -> TestResult
         },
         ..Hello::new(Some("cli:test".to_owned()))
     };
-    let connected = IpcClient::connect(&fixture.socket(), &hello);
+    let connected = IpcClient::connect(&fixture.home.socket(), &hello);
     server.shutdown(Duration::from_secs(2));
     let refused = match connected {
         Err(ClientError::Refused(refused)) => refused,
@@ -2450,7 +2368,7 @@ fn the_socket_refuses_a_client_without_a_common_protocol_version() -> TestResult
 #[test]
 fn a_skill_folder_previews_with_dry_run_and_imports_bound_to_its_digest() -> TestResult {
     let fixture = Fixture::new()?;
-    let folder = fixture.root().join("release-notes");
+    let folder = fixture.home.root().join("release-notes");
     std::fs::create_dir_all(folder.join("scripts"))?;
     std::fs::write(
         folder.join("SKILL.md"),
@@ -2567,8 +2485,12 @@ fn source_add_asks_the_user_and_refuses_hostile_urls_before_fetching() -> TestRe
 }
 
 fn mcp_initialize() -> String {
+    mcp_initialize_with(1)
+}
+
+fn mcp_initialize_with(id: u64) -> String {
     rpc(
-        1,
+        id,
         "initialize",
         &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": { "name": "claude-code", "version": "1" } }),
@@ -2645,18 +2567,7 @@ fn mcp_result(
     name: &str,
     arguments: &Value,
 ) -> Result<Value, Box<dyn std::error::Error>> {
-    let responses = mcp_session(
-        fixture,
-        &[
-            mcp_initialize(),
-            rpc(
-                2,
-                "tools/call",
-                &json!({ "name": name, "arguments": arguments }),
-            ),
-        ],
-    )?;
-    let response = reply(&responses, 2);
+    let response = mcp_call(fixture, name, arguments)?;
     tool_result(&response)?;
     Ok(response["result"].clone())
 }
@@ -2765,7 +2676,7 @@ fn every_tool_result_conforms_to_its_output_schema() -> TestResult {
         "delete",
         json!({ "kind": "prompt", "slug_or_id": "standup", "if_match": standup["etag"] }),
     )?;
-    let project = fixture.root().join("project");
+    let project = fixture.home.root().join("project");
     std::fs::create_dir_all(&project)?;
     call(
         "project_add",
@@ -2814,12 +2725,12 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
     };
     use std::os::unix::fs::PermissionsExt as _;
     let fixture = Fixture::new()?;
-    let location = storage::library_location::resolve_library_location(&fixture.library())?;
+    let location = storage::library_location::resolve_library_location(&fixture.home.library())?;
     let _owner = RuntimeOwner::acquire(&location)?;
     let runtime = Arc::new(LibraryRuntime::open(
         location,
         harnesses::configuration::HarnessConfiguration::default(),
-        harnesses::inventory::HarnessEnvironment::for_home(fixture.root().join("home")),
+        harnesses::inventory::HarnessEnvironment::for_home(fixture.home.home()),
     )?);
     let execute = |command| runtime.execute(command).map_err(|failure| failure.detail);
     let generation = || runtime.coordinator().current_generation();
@@ -2873,7 +2784,7 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
     })?;
 
     // A stand-in `claude`: trials never load the skill; a drafting question gets cases.
-    let script = fixture.root().join("fake-claude");
+    let script = fixture.home.root().join("fake-claude");
     std::fs::write(
         &script,
         concat!(
@@ -2923,10 +2834,10 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
             })
             .with_eval_environment(runtime::evals::EvalEnvironment::with_harnesses(
                 vec![setup],
-                fixture.root().join("scratch"),
+                fixture.home.root().join("scratch"),
             )),
     ));
-    let server = IpcServer::start(ServerConfig::new(fixture.socket()), hosts)?;
+    let server = IpcServer::start(ServerConfig::new(fixture.home.socket()), hosts)?;
 
     let tools = mcp_tools(&fixture)?;
     let mut checked = std::collections::BTreeSet::new();

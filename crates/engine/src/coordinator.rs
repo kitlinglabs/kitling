@@ -677,9 +677,25 @@ mod tests {
         LibraryCoordinator::new(LibraryId::from_u128(1), backend, config)
     }
 
-    struct WrongResultBackend;
+    fn generation<B: commands::LibraryCommandExecutor>(
+        coordinator: &LibraryCoordinator<B>,
+    ) -> Generation {
+        coordinator
+            .current_generation()
+            .unwrap_or_else(|error| panic!("current generation: {error}"))
+    }
 
-    impl commands::LibraryCommandExecutor for WrongResultBackend {
+    type Execution = Result<commands::ExecutionResult, commands::ExecutionError<TestError>>;
+
+    /// A stateless backend that answers every command with its closure.
+    struct FnBackend<F>(F)
+    where
+        F: Fn(&LibraryId) -> Execution + Send;
+
+    impl<F> commands::LibraryCommandExecutor for FnBackend<F>
+    where
+        F: Fn(&LibraryId) -> Execution + Send,
+    {
         type Error = TestError;
 
         fn execute_library_command(
@@ -687,20 +703,23 @@ mod tests {
             library: &LibraryId,
             _command: LibraryCommand,
             _operation: &OperationContext,
-        ) -> Result<commands::ExecutionResult, commands::ExecutionError<Self::Error>> {
-            Ok(commands::ExecutionResult::Mutation {
-                read_model: LibraryStatusReadModel::empty(library.clone()),
-                outcome: MutationOutcome::Completed,
-            })
+        ) -> Execution {
+            (self.0)(library)
         }
     }
 
     #[test]
     fn coordinator_rejects_a_focused_executor_success_for_the_wrong_command() {
-        let coordinator = coordinator(WrongResultBackend, 1);
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let coordinator = coordinator(
+            FnBackend(|library| {
+                Ok(commands::ExecutionResult::Mutation {
+                    read_model: LibraryStatusReadModel::empty(library.clone()),
+                    outcome: MutationOutcome::Completed,
+                })
+            }),
+            1,
+        );
+        let generation = generation(&coordinator);
 
         let result = coordinator.execute(LibraryCommand::Refresh { generation });
 
@@ -768,9 +787,7 @@ mod tests {
     #[test]
     fn draft_commands_preserve_typed_results_without_publishing_resource_mutations() {
         let coordinator = coordinator(DraftBackend::default(), 1);
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let generation = generation(&coordinator);
         let draft = resource_draft(7);
 
         let persisted = coordinator.execute(LibraryCommand::PersistResourceDraft {
@@ -823,9 +840,7 @@ mod tests {
             assert!(poisoned.is_err());
         });
         assert!(coordinator.mutation_lane.is_poisoned());
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let generation = generation(&coordinator);
 
         let persisted = coordinator.execute(LibraryCommand::PersistResourceDraft {
             generation,
@@ -838,27 +853,10 @@ mod tests {
         );
     }
 
-    struct PanickingBackend;
-
-    impl commands::LibraryCommandExecutor for PanickingBackend {
-        type Error = TestError;
-
-        fn execute_library_command(
-            &mut self,
-            _library: &LibraryId,
-            _command: LibraryCommand,
-            _operation: &OperationContext,
-        ) -> Result<commands::ExecutionResult, commands::ExecutionError<Self::Error>> {
-            panic!("injected backend panic");
-        }
-    }
-
     #[test]
     fn a_backend_panic_releases_its_job_slot() {
-        let coordinator = coordinator(PanickingBackend, 1);
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let coordinator = coordinator(FnBackend(|_| panic!("injected backend panic")), 1);
+        let generation = generation(&coordinator);
 
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             coordinator.execute(LibraryCommand::Refresh { generation })
@@ -911,9 +909,7 @@ mod tests {
     fn persist_after_panic(
         coordinator: &LibraryCoordinator<ReopenedBackend>,
     ) -> Result<CommandResult, CoordinatorError<TestError>> {
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let generation = generation(coordinator);
         let save = || LibraryCommand::PersistResourceDraft {
             generation,
             draft: Box::new(resource_draft(1)),
@@ -970,9 +966,7 @@ mod tests {
     #[test]
     fn no_operation_is_admitted_after_close() {
         let coordinator = coordinator(DraftBackend::default(), 1);
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let generation = generation(&coordinator);
         coordinator.close();
 
         let read = coordinator.execute(LibraryCommand::ReadResourceDraft {
@@ -989,29 +983,17 @@ mod tests {
         );
     }
 
-    struct RefusingInput;
-
-    impl commands::LibraryCommandExecutor for RefusingInput {
-        type Error = TestError;
-
-        fn execute_library_command(
-            &mut self,
-            _library: &LibraryId,
-            _command: LibraryCommand,
-            _operation: &OperationContext,
-        ) -> Result<commands::ExecutionResult, commands::ExecutionError<Self::Error>> {
-            Err(commands::ExecutionError::Invalid(
-                "the run's times are out of order".to_owned(),
-            ))
-        }
-    }
-
     #[test]
     fn a_refused_input_fails_as_invalid_with_its_reason() {
-        let coordinator = coordinator(RefusingInput, 1);
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let coordinator = coordinator(
+            FnBackend(|_| {
+                Err(commands::ExecutionError::Invalid(
+                    "the run's times are out of order".to_owned(),
+                ))
+            }),
+            1,
+        );
+        let generation = generation(&coordinator);
         let Err(error) = coordinator.execute(LibraryCommand::ReadEvalSkills { generation }) else {
             panic!("the input is refused");
         };
@@ -1026,9 +1008,7 @@ mod tests {
     #[test]
     fn direct_revision_commands_reject_unbounded_page_limits() {
         let coordinator = coordinator(DraftBackend::default(), 1);
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let generation = generation(&coordinator);
         let result = coordinator.execute(LibraryCommand::ReadResourceRevisions {
             generation,
             resource_id: crate::test_support::test_id::<ResourceId>("resource"),
@@ -1319,9 +1299,7 @@ mod tests {
             ),
             config,
         ));
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let generation = generation(&coordinator);
 
         let mutation_coordinator = Arc::clone(&coordinator);
         let mutation = thread::spawn(move || {
@@ -1369,9 +1347,7 @@ mod tests {
             },
             2,
         ));
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let generation = generation(&coordinator);
         let mutation = || LibraryCommand::Mutate {
             generation,
             mutation: LibraryMutation::ExportPortablePackage {
@@ -1484,10 +1460,7 @@ mod tests {
             },
             2,
         ));
-        let generation = match coordinator.current_generation() {
-            Ok(generation) => generation,
-            Err(error) => panic!("coordinator state: {error}"),
-        };
+        let generation = generation(&coordinator);
         let mutation = || LibraryCommand::Mutate {
             generation,
             mutation: LibraryMutation::CreateResource {
@@ -1608,9 +1581,7 @@ mod tests {
     #[test]
     fn in_flight_page_result_survives_maintenance_generation_changes() {
         let (coordinator, started, release) = cooperative_page_coordinator();
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let generation = generation(&coordinator);
         let task = spawn_blocked_page_read(&coordinator, generation);
 
         started.wait();
@@ -1630,9 +1601,7 @@ mod tests {
     #[test]
     fn in_flight_page_cancellation_is_acknowledged_before_publication() {
         let (coordinator, started, release) = cooperative_page_coordinator();
-        let generation = coordinator
-            .current_generation()
-            .unwrap_or_else(|error| panic!("current generation: {error}"));
+        let generation = generation(&coordinator);
         let task = spawn_blocked_page_read(&coordinator, generation);
 
         started.wait();

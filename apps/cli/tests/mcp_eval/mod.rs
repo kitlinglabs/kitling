@@ -62,16 +62,14 @@ fn write_fake_claude(bin: &Path, record: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(bin)?;
     std::fs::create_dir_all(record)?;
     let rpc = [
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "claude-code", "version": "1"}}}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-            "name": "search", "arguments": {"kinds": ["agent"]}}}),
+        super::mcp_initialize(),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+        super::rpc(
+            2,
+            "tools/call",
+            &json!({"name": "search", "arguments": {"kinds": ["agent"]}}),
+        ),
     ]
-    .iter()
-    .map(Value::to_string)
-    .collect::<Vec<_>>()
     .join("\n");
     let script = format!(
         r#"#!/bin/sh
