@@ -7,7 +7,9 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _,
 };
 use gpui_base::TestSupportExt as _;
-use gpui_component::{ActiveTheme as _, AxisExt as _, StyledExt as _, label::Label, v_flex};
+use gpui_component::{
+    ActiveTheme as _, AxisExt as _, StyledExt as _, h_flex, label::Label, v_flex,
+};
 
 /// A setting row: a title and optional description beside (or above) a
 /// control, drawn the way Kit's `Settings` draws a `SettingItem`.
@@ -23,6 +25,8 @@ pub struct SettingRow {
     layout: Axis,
     wide_description: bool,
     disabled: bool,
+    leading: Option<AnyElement>,
+    accessibility_label: Option<SharedString>,
     field: Option<AnyElement>,
 }
 
@@ -37,6 +41,8 @@ impl SettingRow {
             layout: Axis::Horizontal,
             wide_description: false,
             disabled: false,
+            leading: None,
+            accessibility_label: None,
             field: None,
         }
     }
@@ -77,6 +83,21 @@ impl SettingRow {
         self
     }
 
+    /// A picture before the title (a harness mark, an icon), vertically centred on the text.
+    #[must_use]
+    pub fn leading(mut self, leading: impl IntoElement) -> Self {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    /// The row's accessible name when the title alone would mislead, as a title with a status
+    /// mark does; default is the title.
+    #[must_use]
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
+
     #[must_use]
     pub fn field(mut self, field: impl IntoElement) -> Self {
         self.field = Some(field.into_any_element());
@@ -99,7 +120,10 @@ impl RenderOnce for SettingRow {
             .id(self.id)
             .test_support()
             .role(Role::Group)
-            .aria_label(self.title.clone())
+            .aria_label(
+                self.accessibility_label
+                    .unwrap_or_else(|| self.title.clone()),
+            )
             .when_some(self.accessibility_description, |this, description| {
                 this.aria_description(description)
             })
@@ -114,15 +138,17 @@ impl RenderOnce for SettingRow {
             })
             .gap_3()
             .refine_style(&self.style)
-            .child(
-                v_flex()
+            .child({
+                // With a picture leading the row, the text takes the width the field leaves.
+                let capped = !wide_description && self.leading.is_none();
+                let text = v_flex()
                     .map(|this| {
                         if layout.is_horizontal() {
                             // `min_w_0` lets the description shrink and wrap instead of
                             // pushing the field past the row's right edge.
                             this.flex_1()
                                 .min_w_0()
-                                .when(!wide_description, gpui::Styled::max_w_3_5)
+                                .when(capped, gpui::Styled::max_w_3_5)
                         } else {
                             this.w_full()
                         }
@@ -136,10 +162,82 @@ impl RenderOnce for SettingRow {
                                 .text_color(cx.theme().muted_foreground)
                                 .child(description),
                         )
-                    }),
-            )
+                    });
+                match self.leading {
+                    Some(leading) => h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap_3()
+                        .child(div().flex_none().child(leading))
+                        .child(text)
+                        .into_any_element(),
+                    None => text.into_any_element(),
+                }
+            })
             .when_some(self.field, |this, field| {
                 this.child(div().id("field").flex_shrink_0().child(field))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{press, rendered_node};
+    use gpui::{Context, Render, TestAppContext};
+    use gpui_component::{IconName, button::Button};
+    use std::{cell::Cell, rc::Rc};
+
+    struct Harness {
+        clicks: Rc<Cell<usize>>,
+    }
+
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let clicks = self.clicks.clone();
+            div().tab_group().child(
+                SettingRow::new("source-row", "✓ anthropics/skills")
+                    .leading(gpui_component::Icon::new(IconName::Globe))
+                    .accessibility_label("anthropics/skills, up to date")
+                    .description("Checked 5m ago")
+                    .accessibility_description("Checked 5m ago")
+                    .field(
+                        Button::new("source-check")
+                            .label("Check")
+                            .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                    ),
+            )
+        }
+    }
+
+    /// A row led by a picture is still one group, named by its accessible label rather than a
+    /// title carrying a mark, and its field stays the next Tab stop, activated by Enter.
+    #[gpui::test]
+    fn a_led_row_is_a_named_group_whose_field_takes_the_keyboard(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let clicks = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let clicks = clicks.clone();
+            move |_, _| Harness { clicks }
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        let (row, field) = cx.update(|window, _| {
+            (
+                rendered_node(window, "source-row"),
+                rendered_node(window, "source-check"),
+            )
+        });
+        assert_eq!(row.role(), Some(Role::Group));
+        assert_eq!(row.label(), Some("anthropics/skills, up to date"));
+        assert_eq!(row.description(), Some("Checked 5m ago"));
+        assert_eq!(field.role(), Some(Role::Button));
+        assert_eq!(field.focused(), Some(true));
+        press(cx, "enter");
+        assert_eq!(clicks.get(), 1);
     }
 }
