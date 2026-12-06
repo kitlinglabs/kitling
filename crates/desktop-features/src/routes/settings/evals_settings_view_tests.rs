@@ -8,16 +8,13 @@ use desktop_app::eval_harnesses::EvalHarnesses;
 use desktop_app::preference_writer;
 use domain::harness::HarnessId;
 use gpui::{AppContext as _, Entity, VisualTestContext};
-use runtime::preferences::eval_setup::{EvalModel, EvalSetup, TrialsAtOnce};
+use runtime::preferences::eval_setup::{EvalSetup, TrialsAtOnce};
 
 use super::EvalsSettingsView;
 use crate::routes::evals::eval_setup::{ModelPick, ModelSlot};
+use crate::routes::evals::evals_presenters::tests::model;
 use crate::routes::evals::model_picker::ModelValue;
 use crate::routes::settings::evals_settings::BUDGET_PROBLEM;
-
-fn model(name: &str) -> EvalModel {
-    EvalModel::new(name).unwrap_or_else(|error| panic!("{error}"))
-}
 
 fn setup(models: &[(HarnessId, &str)]) -> EvalSetup {
     EvalSetup::new(

@@ -5,7 +5,9 @@
 use crate::actions::{ShowContexts, ShowPrompts, ShowSettings, ToggleSidebar};
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::shell::navigation::SettingsPage;
-use crate::test_harness::{ShellFrame, TempLibrary, mount, open_library, settle, settle_library};
+use crate::test_harness::{
+    ShellFrame, TempLibrary, click, mount, open_library, redraw, settle, settle_library,
+};
 use desktop_app::navigation::Route;
 use desktop_ui::rendered_node;
 use domain::content_proposal::ContextSave;
@@ -34,28 +36,15 @@ fn toggle_sidebar(cx: &mut VisualTestContext) {
 
 fn painted(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) -> bool {
     let id = id.into();
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         gpui_base::test_support::find(window, &[], &id).is_some_and(|node| node.visible())
     })
 }
 
-fn click(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) {
-    let id = id.into();
-    let bounds = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        rendered_node(window, id.clone()).bounds()
-    });
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    settle_library(cx);
-}
-
 fn frame_rule_failures(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         let viewport = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
         rule_failures(&frame_nodes(window), viewport)
             .into_iter()
@@ -101,9 +90,8 @@ fn the_library_toolbar_is_one_row_at_720_px(cx: &mut gpui::TestAppContext) {
     let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
     settle(cx);
     resize(cx, COMPACT);
-    let rows = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    let rows = cx.update(|window, _| {
         [
             "add-resource-filter",
             "resource-search-control",
@@ -127,9 +115,8 @@ fn grid_view_is_available_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
     let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
     settle(cx);
     resize(cx, COMPACT);
-    let grid = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    let grid = cx.update(|window, _| {
         gpui_base::test_support::snapshots(window)
             .into_iter()
             .find(|node| {
@@ -187,9 +174,8 @@ fn tab_reaches_filters_before_the_search_field(cx: &mut gpui::TestAppContext) {
 fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppContext) {
     let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
     settle(cx);
-    let item = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    let item = cx.update(|window, _| {
         gpui_base::test_support::snapshots(window)
             .into_iter()
             .find(|node| {
@@ -211,10 +197,7 @@ fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppCon
             break;
         }
     }
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-    });
+    redraw(cx);
     let ring = cx
         .debug_bounds("sidebar-item-focus-ring")
         .unwrap_or_else(|| panic!("the focused item draws no ring"));
@@ -243,9 +226,8 @@ fn the_plugin_name_save_button_fits_a_narrow_window(cx: &mut gpui::TestAppContex
     });
     settle(cx);
     resize(cx, COMPACT);
-    let (save, viewport) = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    let (save, viewport) = cx.update(|window, _| {
         (
             rendered_node(window, "plugin-name-save").bounds(),
             window.viewport_size(),
@@ -287,6 +269,7 @@ fn a_narrow_prompts_window_shows_the_list_or_the_editor(cx: &mut gpui::TestAppCo
         crate::test_harness::nth_keyed("prompt-row-item", 0, window)
     });
     click(first, cx);
+    settle_library(cx);
     assert!(!painted("prompt-list", cx), "the editor replaces the list");
     assert!(painted("back-to-prompts", cx));
     assert!(
@@ -296,6 +279,7 @@ fn a_narrow_prompts_window_shows_the_list_or_the_editor(cx: &mut gpui::TestAppCo
     );
 
     click("back-to-prompts", cx);
+    settle_library(cx);
     assert!(painted("prompt-list", cx), "Back shows the list");
 }
 
@@ -304,6 +288,7 @@ fn a_narrow_window_fits_a_new_prompt(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
     let (_, cx) = narrow_prompts(cx, &library);
     click("create-first-prompt", cx);
+    settle_library(cx);
     assert!(
         frame_rule_failures(cx).is_empty(),
         "{:?}",
@@ -320,6 +305,7 @@ fn a_narrow_prompt_editor_goes_back_from_the_keyboard(cx: &mut gpui::TestAppCont
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
     let (_, cx) = narrow_prompts(cx, &library);
     click("create-first-prompt", cx);
+    settle_library(cx);
     let activated = gpui_verify::execute::apply(
         &Act::Activate(Query::role(RoleName::Button).named("Back to prompts")),
         |input| {
@@ -340,10 +326,10 @@ fn a_new_prompt_is_the_lists_selected_row(cx: &mut gpui::TestAppContext) {
     let (_, cx) = narrow_prompts(cx, &library);
     resize(cx, REGULAR);
     click("create-first-prompt", cx);
+    settle_library(cx);
     let row = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
+        redraw(cx);
+        cx.update(|window, _| {
             let row = rendered_node(window, "prompt-draft-row");
             (row.label().map(str::to_owned), row.selected())
         })
@@ -360,6 +346,7 @@ fn a_new_prompt_is_the_lists_selected_row(cx: &mut gpui::TestAppContext) {
     );
     resize(cx, COMPACT);
     click("back-to-prompts", cx);
+    settle_library(cx);
     assert_eq!(
         row(cx),
         (
@@ -392,6 +379,7 @@ fn a_narrow_contexts_window_shows_the_list_or_the_context(cx: &mut gpui::TestApp
         crate::test_harness::nth_keyed("context-row-item", 0, window)
     });
     click(first, cx);
+    settle_library(cx);
     assert!(
         !painted("context-list", cx),
         "the context replaces the list"
@@ -404,6 +392,7 @@ fn a_narrow_contexts_window_shows_the_list_or_the_context(cx: &mut gpui::TestApp
     );
 
     click("back-to-contexts", cx);
+    settle_library(cx);
     assert!(painted("context-list", cx), "Back shows the list");
 }
 
@@ -434,9 +423,8 @@ fn collection_toolbars_take_the_top_row(cx: &mut gpui::TestAppContext) {
         for (action, search) in &routes {
             cx.update(|window, cx| window.dispatch_action(action.boxed_clone(), cx));
             settle_library(cx);
-            let bounds = cx.update(|window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
+            redraw(cx);
+            let bounds = cx.update(|window, _| {
                 gpui_base::test_support::snapshots(window)
                     .into_iter()
                     .find(|node| node.visible() && node.label() == Some(*search))

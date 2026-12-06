@@ -515,7 +515,7 @@ fn previewed_project(
 #[gpui::test]
 fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
     use super::super::super::install_sheet::InstallPlace;
-    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    use crate::test_harness::{TempLibrary, open_library, redraw, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     // Projects are added to an initialized Library, as after setup.
     library
@@ -571,9 +571,8 @@ fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
     });
     settle_library(cx);
     assert_eq!(previewed_project(&view, cx), None);
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         assert_eq!(
             desktop_ui::rendered_node(window, "install-place").label(),
             Some("Installs to All projects. Change where it goes")

@@ -1,6 +1,8 @@
 //! Tests for `resource_presenters.rs`.
 
 use super::*;
+use desktop_app::resource_test_support::{test_receipt, test_target};
+use domain::installation::InstallationReceipt;
 
 #[test]
 fn resource_row_summaries_are_single_line_for_uniform_list_layout() {
@@ -94,25 +96,33 @@ fn detail_with_copies(
         .unwrap_or_else(|error| panic!("test resource should be valid: {error}"));
     detail.installation_receipts = receipts
         .iter()
-        .map(
-            |(harness, status)| domain::installation::InstallationReceipt {
+        .map(|(harness, status)| {
+            let root = format!("/installed/{harness:?}/skills/review");
+            domain::installation::InstallationReceipt {
                 id: desktop_app::test_id(format!("installation-{harness:?}")),
-                resource_id: desktop_app::test_id("resource-1"),
-                target_id: desktop_app::test_id(format!("target-{harness:?}")),
-                harness: *harness,
-                scope: domain::resource::Scope::User,
-                target_label: "User".into(),
-                absolute_path: format!("/installed/{harness:?}/skills/review"),
-                artifact_root: format!("/installed/{harness:?}/skills/review"),
-                digest: "digest".into(),
-                files: Vec::new(),
-                installed_at: "2026-09-10T00:00:00.000Z".into(),
-                status: *status,
-                shared_skill_harnesses: Vec::new(),
-                linked_alias: None,
-            },
-        )
+                absolute_path: root.clone(),
+                ..test_receipt(&format!("{harness:?}"), *harness, &root, *status)
+            }
+        })
         .collect();
+    detail
+}
+
+/// `detail` with the plugin acme-tools providing Target `target_id`, and Kitling's copy there
+/// removable on its own when `removable`.
+pub(crate) fn provided_by_acme(
+    mut detail: engine::read_models::ResourceDetail,
+    target_id: &str,
+    removable: bool,
+) -> engine::read_models::ResourceDetail {
+    detail.plugin_provided = vec![engine::read_models::PluginProvidedTarget {
+        target_id: target_id.into(),
+        plugin: "acme-tools".into(),
+        marketplace_repository: None,
+    }];
+    if removable {
+        detail.removable_copies = vec![target_id.into()];
+    }
     detail
 }
 
@@ -127,24 +137,9 @@ fn provided_detail(
         domain::harness::HarnessId::Codex,
     ]
     .into_iter()
-    .map(|harness| domain::installation::HarnessTarget {
-        id: desktop_app::test_id(format!("target-{harness:?}")),
-        harness,
-        scope: domain::resource::Scope::User,
-        label: "User".into(),
-        root_path: "/installed".into(),
-        install_roots: domain::installation::ResourceInstallRoots::default(),
-        project_id: None,
-        available: true,
-    })
+    .map(|harness| test_target(&format!("target-{harness:?}"), harness))
     .collect();
-    detail.plugin_provided = vec![engine::read_models::PluginProvidedTarget {
-        target_id: "target-ClaudeCode".into(),
-        plugin: "acme-tools".into(),
-        marketplace_repository: None,
-    }];
-    detail.removable_copies = vec!["target-ClaudeCode".into()];
-    detail
+    provided_by_acme(detail, "target-ClaudeCode", true)
 }
 
 /// The state of the detail's one plugin line.
@@ -808,23 +803,12 @@ fn a_target_reading_another_harness_folder_says_so() {
         "revision",
         "Read me",
     );
-    let receipt =
-        |id: &str, harness, label: &str, path: &str| domain::installation::InstallationReceipt {
-            id: desktop_app::test_id(id),
-            resource_id: detail.resource.id.clone(),
-            target_id: desktop_app::test_id(format!("target-{id}")),
-            harness,
-            scope: Scope::Project,
-            target_label: label.into(),
-            absolute_path: format!("{path}/SKILL.md"),
-            artifact_root: path.into(),
-            digest: "digest".into(),
-            files: Vec::new(),
-            installed_at: String::new(),
-            status: InstallationStatus::InSync,
-            shared_skill_harnesses: Vec::new(),
-            linked_alias: None,
-        };
+    let receipt = |id: &str, harness, label: &str, path: &str| InstallationReceipt {
+        scope: Scope::Project,
+        target_label: label.into(),
+        installed_at: String::new(),
+        ..test_receipt(id, harness, path, InstallationStatus::InSync)
+    };
     let owner = receipt(
         "owner",
         HarnessId::Codex,
@@ -1268,7 +1252,7 @@ fn a_failed_delivery_choice_says_what_and_why() {
 /// a copy Turn off left (a changed copy Kitling wrote, or the user's own). On says nothing.
 #[test]
 fn the_off_fact_says_where_a_copy_was_left() {
-    use domain::{harness::HarnessId, resource::Scope};
+    use domain::harness::HarnessId;
     let mut detail = desktop_app::resource_test_support::test_resource_detail(
         "resource-1",
         "revision",
@@ -1285,21 +1269,15 @@ fn the_off_fact_says_where_a_copy_was_left() {
         Some("Off · in your Library only")
     );
 
-    let changed = domain::installation::InstallationReceipt {
-        id: desktop_app::test_id("installation-1"),
-        resource_id: detail.resource.id.clone(),
+    let changed = InstallationReceipt {
         target_id: desktop_app::test_id("cursor:user:user"),
-        harness: HarnessId::Cursor,
-        scope: Scope::User,
-        target_label: "User".into(),
-        absolute_path: "/native/.cursor/skills/review/SKILL.md".into(),
-        artifact_root: "/native/.cursor/skills/review".into(),
-        digest: "digest".into(),
-        files: Vec::new(),
         installed_at: String::new(),
-        status: InstallationStatus::Modified,
-        shared_skill_harnesses: Vec::new(),
-        linked_alias: None,
+        ..test_receipt(
+            "installation-1",
+            HarnessId::Cursor,
+            "/native/.cursor/skills/review",
+            InstallationStatus::Modified,
+        )
     };
     detail.installation_receipts = vec![changed.clone()];
     assert_eq!(

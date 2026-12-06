@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::routes::discover::discover_search::tests::repository;
+use crate::test_harness::{click, label_of};
 use gpui::TestAppContext;
 use runtime::discovery::DirectoryEntry;
 
@@ -71,31 +72,6 @@ fn typing_a_suggestion_being_read_keeps_it_when_the_read_fails(cx: &mut TestAppC
     });
 }
 
-fn draw(cx: &mut gpui::VisualTestContext) {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-    });
-}
-
-fn click(cx: &mut gpui::VisualTestContext, id: impl Into<gpui::ElementId>) {
-    let id = id.into();
-    draw(cx);
-    let bounds = cx.update(|window, _| desktop_ui::rendered_node(window, id).bounds());
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
-}
-
-fn label(cx: &mut gpui::VisualTestContext, id: impl Into<gpui::ElementId>) -> Option<String> {
-    let id = id.into();
-    draw(cx);
-    cx.update(|window, _| {
-        desktop_ui::rendered_node(window, id)
-            .label()
-            .map(str::to_owned)
-    })
-}
-
 #[gpui::test]
 fn a_failed_row_can_be_removed(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
@@ -114,10 +90,11 @@ fn a_failed_row_can_be_removed(cx: &mut TestAppContext) {
     });
     let name = view.read_with(cx, |view, _| visible_text(&view.rows[0].name()));
     assert_eq!(
-        label(cx, ("setup-source-remove", 0usize)),
+        label_of(("setup-source-remove", 0usize), cx),
         Some(remove_label(&name))
     );
-    click(cx, ("setup-source-remove", 0usize));
+    click(("setup-source-remove", 0usize), cx);
+    cx.run_until_parked();
     assert!(
         view.read_with(cx, |view, _| view.rows.is_empty()),
         "the failed row left the list"

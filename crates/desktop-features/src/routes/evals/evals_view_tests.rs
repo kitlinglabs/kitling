@@ -1,12 +1,13 @@
 use super::*;
 use crate::actions::ShowEvals;
-use crate::routes::evals::evals_presenters::tests::{card, case, summary};
+use crate::routes::evals::evals_presenters::tests::{
+    card, case, case_id, model, named, overview_of, resource, revision, summary,
+};
 use crate::routes::evals::evals_presenters::{EvalsPage, evals_page};
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{notification_counter, settle, shell_window};
+use crate::test_harness::{click, notification_counter, settle, shell_window};
 use desktop_ui::rendered_node;
 use domain::eval_result::{GraderFailure, TrialOutcome};
-use domain::eval_suite::CaseId;
 use domain::harness::HarnessId;
 use engine::eval_overview::{EvalFailure, EvalRanOn, TryComparison, TryView};
 use engine::eval_statistics::{CaseChange, ChangeVerdict};
@@ -27,10 +28,6 @@ fn show_evals(shell: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) -> Ent
     });
     settle(cx);
     evals_view(shell, cx)
-}
-
-fn case_id(id: &str) -> CaseId {
-    CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}: valid"))
 }
 
 fn failed_try() -> TryView {
@@ -88,28 +85,6 @@ fn two_harness_skill() -> EvalSkillCard {
         tries("asks", HarnessId::Codex),
     ];
     card
-}
-
-fn overview_of(cards: Vec<EvalSkillCard>) -> EvalOverview {
-    EvalOverview {
-        skills: cards,
-        untested: Vec::new(),
-        loads: std::collections::BTreeMap::new(),
-        trial_stats: engine::eval_estimate::TrialStats::default(),
-        context: engine::eval_reuse::RunContext::default(),
-    }
-}
-
-fn named(name: &str, card: EvalSkillCard) -> EvalSkillCard {
-    EvalSkillCard {
-        resource_id: resource(name),
-        name: name.to_owned(),
-        ..card
-    }
-}
-
-fn resource(name: &str) -> ResourceId {
-    ResourceId::try_new(name).unwrap_or_else(|error| panic!("{error:?}: valid"))
 }
 
 fn three_skills() -> EvalOverview {
@@ -247,7 +222,7 @@ fn add_eval_from_the_library_selects_its_skill(cx: &mut gpui::TestAppContext) {
 
 fn set_up(cx: &mut VisualTestContext) {
     use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
-    let sonnet = EvalModel::new("sonnet").unwrap_or_else(|error| panic!("{error}"));
+    let sonnet = model("sonnet");
     let setup = EvalSetup::new(
         BTreeMap::from([(HarnessId::ClaudeCode, sonnet)]),
         EvalModel::default_drafting(),
@@ -562,12 +537,6 @@ fn recording_view(
     (view, started, cx)
 }
 
-fn click(id: &'static str, cx: &mut VisualTestContext) {
-    let node = cx.update(|window, _| rendered_node(window, id));
-    cx.simulate_click(node.bounds().center(), gpui::Modifiers::none());
-    settle(cx);
-}
-
 fn popover_open(view: &Entity<EvalsView>, cx: &VisualTestContext) -> bool {
     view.read_with(cx, |view, _| view.run_popover.is_some())
 }
@@ -593,6 +562,7 @@ fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(finish.label(), Some("Finish run · 6 trials"));
     click("evals-finish-run", cx);
+    settle(cx);
     assert!(
         started.borrow().is_empty(),
         "the popover opens; nothing starts yet"
@@ -608,6 +578,7 @@ fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
         );
     });
     click("evals-run-popover-start", cx);
+    settle(cx);
     let started = started.borrow();
     assert_eq!(started.len(), 1, "one run starts");
     assert_eq!(
@@ -631,6 +602,7 @@ fn run_standard_opens_the_popover_set_to_standard(cx: &mut gpui::TestAppContext)
         .unwrap_or_else(|error| panic!("{error:?}"));
     let (view, started, cx) = recording_view(overview_of(vec![checked]), cx);
     click("evals-run-standard", cx);
+    settle(cx);
     assert_eq!(
         view.read_with(cx, |view, _| view
             .run_popover
@@ -646,6 +618,7 @@ fn run_eval_opens_the_popover_and_starts_nothing_alone(cx: &mut gpui::TestAppCon
     let tested = card(summary(Some(86), None, Vec::new()), true);
     let (view, started, cx) = recording_view(overview_of(vec![tested]), cx);
     click("evals-run", cx);
+    settle(cx);
     assert!(popover_open(&view, cx));
     cx.update(|window, _| {
         assert_eq!(
@@ -667,6 +640,7 @@ fn run_eval_opens_the_popover_and_starts_nothing_alone(cx: &mut gpui::TestAppCon
         );
     });
     click("evals-run-popover-cancel", cx);
+    settle(cx);
     assert!(!popover_open(&view, cx));
 
     view.update_in(cx, |view, window, cx| {
@@ -688,6 +662,7 @@ fn run_n_trials_starts_the_chosen_run(cx: &mut gpui::TestAppContext) {
     tested.failed_cases = vec![case_id("task-1")];
     let (view, started, cx) = recording_view(overview_of(vec![tested]), cx);
     click("evals-run", cx);
+    settle(cx);
     view.update(cx, |view, cx| {
         view.change_run_choices(
             |choices| {
@@ -917,11 +892,7 @@ fn untested(name: &str) -> engine::eval_overview::UntestedSkill {
     engine::eval_overview::UntestedSkill {
         resource_id: resource(name),
         name: name.to_owned(),
-        head: Some((
-            domain::identifiers::RevisionId::try_new(format!("sha256:{}", "c".repeat(64)))
-                .unwrap_or_else(|error| panic!("{error:?}")),
-            1,
-        )),
+        head: Some((revision('c'), 1)),
         quality: Vec::new(),
     }
 }

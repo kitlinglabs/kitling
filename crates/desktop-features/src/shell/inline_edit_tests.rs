@@ -3,16 +3,8 @@
 
 use super::*;
 use crate::routes::resources::resource_route::{InlineEditStatus, ResourceRoute};
+use crate::test_harness::{notice_count, reopen_shell};
 use desktop_app::resource_edit_session::ResourceEditStatus;
-
-fn reopen(view: &mut KitlingDesktop, window: &mut Window, cx: &mut Context<KitlingDesktop>) {
-    view.library
-        .update(cx, |library, cx| library.open_library(window, cx));
-}
-
-fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
-}
 
 fn leave_and_return(
     view: &Entity<KitlingDesktop>,
@@ -60,7 +52,7 @@ fn a_failed_save_after_moving_on_raises_a_notice(cx: &mut gpui::TestAppContext) 
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
         let other = library.create_skill("Deploy", "# Deploy")?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         let head = library.head(&resource_id)?;
         library.update_skill(&resource_id, "Review", "# Theirs", &head)?;
         let before = notice_count(cx);
@@ -90,7 +82,7 @@ fn moving_on_writes_the_recovery_draft_of_unsaved_text(cx: &mut gpui::TestAppCon
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
         let other = library.create_skill("Deploy", "# Deploy")?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         let head = library.head(&resource_id)?;
         library.update_skill(&resource_id, "Review", "# Theirs", &head)?;
 
@@ -115,7 +107,7 @@ fn a_save_answered_after_reselecting_clears_its_draft(cx: &mut gpui::TestAppCont
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
         let other = library.create_skill("Deploy", "# Deploy")?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         write_draft(cx);
         assert!(stored_draft(&view, &resource_id, cx)?.is_some());
 
@@ -161,7 +153,7 @@ fn a_rename_confirmed_after_moving_on_is_saved(cx: &mut gpui::TestAppContext) {
 
         select(&view, &resource_id, cx);
         assert!(!cx.has_pending_prompt(), "the saved rename left a draft");
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         view.update(cx, |view, cx| {
             view.resource_route
                 .update(cx, ResourceRoute::commit_resource_edit)
@@ -182,7 +174,7 @@ fn an_edit_typed_during_a_save_is_saved_after_moving_on(cx: &mut gpui::TestAppCo
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
         let other = library.create_skill("Deploy", "# Deploy")?;
-        type_into_inspector(&view, "Saved ", cx);
+        type_into(&view, Field::Content, "Saved ", cx);
 
         view.update_in(cx, |view, window, cx| {
             view.resource_route
@@ -221,7 +213,7 @@ fn moving_on_during_discard_and_use_does_not_save_the_discarded_edit(
         let (library, resource_id, view, cx) = open_with_two_versions(cx)?;
         let other = library.create_skill("Deploy", "# Deploy")?;
         let original = library.revision_digests(&resource_id)?;
-        type_into_inspector(&view, "Unsaved ", cx);
+        type_into(&view, Field::Content, "Unsaved ", cx);
         write_draft(cx);
         open_version_history(&view, cx);
         settle_library(cx);
@@ -257,7 +249,7 @@ fn use_this_version_on_a_busy_library_keeps_the_edit_it_did_not_discard(
 ) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_two_versions(cx)?;
-        type_into_inspector(&view, "Unsaved ", cx);
+        type_into(&view, Field::Content, "Unsaved ", cx);
         write_draft(cx);
         assert!(stored_draft(&view, &resource_id, cx)?.is_some());
         open_version_history(&view, cx);
@@ -273,7 +265,7 @@ fn use_this_version_on_a_busy_library_keeps_the_edit_it_did_not_discard(
             cx.has_pending_prompt(),
             "unsaved edits are not dropped silently"
         );
-        view.update_in(cx, reopen);
+        view.update_in(cx, reopen_shell);
         cx.simulate_prompt_answer("Discard and use");
         cx.run_until_parked();
 
@@ -283,7 +275,7 @@ fn use_this_version_on_a_busy_library_keeps_the_edit_it_did_not_discard(
             Some(ResourceEditStatus::Dirty),
             "the notice says the edits were kept, but the inspector dropped them"
         );
-        assert!(inspector_content(&view, cx).starts_with("Unsaved "));
+        assert!(inspector_text(&view, Field::Content, cx).starts_with("Unsaved "));
         settle_library(cx);
         assert_eq!(library.revision_count(&resource_id)?, 2);
         assert!(stored_draft(&view, &resource_id, cx)?.is_some());

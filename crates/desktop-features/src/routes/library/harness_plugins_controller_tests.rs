@@ -1,8 +1,9 @@
 use super::{InstallEnd, PluginQueue};
 use crate::routes::discover::discover_presenters::{PLUGIN_UNAVAILABLE, PluginOffer};
 use crate::routes::library::install_questions_view::ReviewSheet;
-
-use crate::test_harness::{TempLibrary, open_library, settle_library};
+use crate::test_harness::{
+    TempLibrary, click, drawn, label_of, notice_count, open_library, redraw, settle_library,
+};
 use domain::harness::HarnessId;
 
 fn offer(plugin: &str) -> PluginOffer {
@@ -131,7 +132,7 @@ fn a_marketplace_read_once_serves_each_of_its_plugins(cx: &mut gpui::TestAppCont
     settle_library(cx);
     // Nothing came over, so the one summary sheet names each and why.
     let failed = (0..4usize)
-        .map(|index| label(cx, ("queue-summary-failure", index)))
+        .map(|index| label_of(("queue-summary-failure", index), cx))
         .collect::<Vec<_>>();
     let needs_git = crate::routes::library::install_sheet_presenters::NEEDS_GIT;
     assert_eq!(
@@ -163,7 +164,7 @@ fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
     // Before the read answers: the sheet is open, reading the first plugin.
     assert_eq!(dialog_layers(cx), 1, "the review sheet opened at once");
     assert_eq!(
-        label(cx, "review-sheet-reading").as_deref(),
+        label_of("review-sheet-reading", cx).as_deref(),
         Some("Reading 1 of 2 plugins…")
     );
     let sheet = view.read_with(cx, |view, cx| {
@@ -177,7 +178,7 @@ fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
     cx.update(|window, cx| ReviewSheet::cancel(&sheet, window, cx));
     settle_library(cx);
     assert_eq!(dialog_layers(cx), 0, "Cancel closed the sheet");
-    assert_eq!(notices(cx), 0, "a cancelled queue says nothing");
+    assert_eq!(notice_count(cx), 0, "a cancelled queue says nothing");
     assert!(
         view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
         "the queue stopped"
@@ -200,14 +201,9 @@ fn the_reading_sheet_asks_in_place(cx: &mut gpui::TestAppContext) {
     queue_from(&view, previews, vec![offer("review-kit")], true, cx);
     assert_eq!(dialog_layers(cx), 1, "one sheet, reading then asking");
     assert!(asking(&view, cx), "the questions ask");
-    let reading = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        gpui_base::test_support::find(window, &[], &"review-sheet-reading".into()).is_some()
-    });
-    assert!(!reading, "no longer reading");
+    assert!(!drawn("review-sheet-reading", cx), "no longer reading");
     assert!(
-        label(cx, "install-questions-add").is_some(),
+        label_of("install-questions-add", cx).is_some(),
         "the questions' own Add shows"
     );
     cx.simulate_keystrokes("enter");
@@ -344,32 +340,6 @@ fn queue_from(
     settle_library(cx);
 }
 
-fn notices(cx: &mut gpui::VisualTestContext) -> usize {
-    cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
-}
-
-fn click(cx: &mut gpui::VisualTestContext, id: impl Into<gpui::ElementId>) {
-    let id = id.into();
-    let bounds = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, id).bounds()
-    });
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    settle_library(cx);
-}
-
-fn label(cx: &mut gpui::VisualTestContext, id: impl Into<gpui::ElementId>) -> Option<String> {
-    let id = id.into();
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, id)
-            .label()
-            .map(str::to_owned)
-    })
-}
-
 /// A queue asks about a plugin's permission once, in the dialog adding opens, and waits
 /// for it; Return adds with Allow off, so the field is declined rather than left waiting on
 /// the skill. Once the queue ends it says so once, in one notification.
@@ -407,7 +377,7 @@ fn the_queue_asks_once_then_says_how_it_went(cx: &mut gpui::TestAppContext) {
         !waiting,
         "the plugin's permission field is declined, so nothing waits on it"
     );
-    assert_eq!(notices(cx), 1, "the queue says how it went once");
+    assert_eq!(notice_count(cx), 1, "the queue says how it went once");
     assert!(!cx.has_pending_prompt(), "nothing asks to uninstall");
 }
 
@@ -433,7 +403,7 @@ fn a_failed_plugin_is_said_once_in_the_summary_and_tried_again_alone(
         view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
         "the queue ended"
     );
-    assert_eq!(notices(cx), 0, "no notification per plugin");
+    assert_eq!(notice_count(cx), 0, "no notification per plugin");
     assert!(
         view.read_with(cx, |view, cx| view
             .library
@@ -446,26 +416,28 @@ fn a_failed_plugin_is_said_once_in_the_summary_and_tried_again_alone(
     );
     assert!(!cx.has_pending_prompt(), "nothing asks to uninstall");
     assert_eq!(
-        label(cx, "queue-summary-line").as_deref(),
+        label_of("queue-summary-line", cx).as_deref(),
         Some("Added 1 of 2 · 1 couldn't be added")
     );
     assert_eq!(
-        label(cx, ("queue-summary-failure", 0usize)).as_deref(),
+        label_of(("queue-summary-failure", 0usize), cx).as_deref(),
         Some("missing: Couldn't find this plugin")
     );
-    click(cx, "queue-summary-retry");
+    click("queue-summary-retry", cx);
+    settle_library(cx);
     // Only the failed plugin is tried again; it fails again at once, and the summary still
     // counts the one that came over before.
     assert_eq!(
-        label(cx, "queue-summary-line").as_deref(),
+        label_of("queue-summary-line", cx).as_deref(),
         Some("Added 1 of 2 · 1 couldn't be added")
     );
     assert_eq!(
-        label(cx, ("queue-summary-added-plugin", 0usize)).as_deref(),
+        label_of(("queue-summary-added-plugin", 0usize), cx).as_deref(),
         Some("release-tools: Added")
     );
-    assert_eq!(notices(cx), 0);
-    click(cx, "queue-summary-close");
+    assert_eq!(notice_count(cx), 0);
+    click("queue-summary-close", cx);
+    settle_library(cx);
     assert!(
         view.read_with(cx, |view, cx| !view.library.read(cx).sheet_open(cx)),
         "Close closes the summary"
@@ -501,8 +473,10 @@ fn queue_replacing_mine<'a>(
         false,
         cx,
     );
-    click(cx, ("install-questions-clash-option", 1usize));
-    click(cx, "install-questions-add");
+    click(("install-questions-clash-option", 1usize), cx);
+    settle_library(cx);
+    click("install-questions-add", cx);
+    settle_library(cx);
     assert!(
         view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
         "the queue ended"
@@ -577,18 +551,21 @@ fn a_queue_asks_every_plugins_questions_in_one_sheet(cx: &mut gpui::TestAppConte
     assert!(asking(&view, cx), "the questions ask");
     assert_eq!(dialog_layers(cx), 1, "one sheet asks for both plugins");
     assert_eq!(
-        label(cx, ("install-questions-plugin-heading", 0usize)).as_deref(),
+        label_of(("install-questions-plugin-heading", 0usize), cx).as_deref(),
         Some("review-kit")
     );
     assert_eq!(
-        label(cx, ("install-questions-plugin-heading", 1usize)).as_deref(),
+        label_of(("install-questions-plugin-heading", 1usize), cx).as_deref(),
         Some("notes-kit")
     );
     assert!(content_of(&library, "review").is_some_and(|content| content.contains("Mine")));
     // Replace on review-kit's review and on notes-kit's notes.
-    click(cx, ("install-questions-clash-option", 1usize));
-    click(cx, ("install-questions-clash-option", 3usize));
-    click(cx, "install-questions-add");
+    click(("install-questions-clash-option", 1usize), cx);
+    settle_library(cx);
+    click(("install-questions-clash-option", 3usize), cx);
+    settle_library(cx);
+    click("install-questions-add", cx);
+    settle_library(cx);
     assert!(!asking(&view, cx), "Add closes the sheet");
     assert_eq!(dialog_layers(cx), 0, "nothing else asks");
     assert!(
@@ -599,7 +576,7 @@ fn a_queue_asks_every_plugins_questions_in_one_sheet(cx: &mut gpui::TestAppConte
         let content = content_of(&library, name).unwrap_or_default();
         assert!(content.contains("Theirs"), "{name}: {content}");
     }
-    assert_eq!(notices(cx), 1, "the queue says how it went once");
+    assert_eq!(notice_count(cx), 1, "the queue says how it went once");
 }
 
 #[gpui::test]
@@ -635,38 +612,33 @@ fn a_clash_between_two_plugins_in_a_batch_is_asked_once(cx: &mut gpui::TestAppCo
     );
     assert_eq!(dialog_layers(cx), 1, "one sheet asks");
     assert_eq!(
-        label(cx, ("install-questions-shared", 0usize)).as_deref(),
+        label_of(("install-questions-shared", 0usize), cx).as_deref(),
         Some("review"),
         "review is asked once"
     );
     assert_eq!(
-        label(cx, ("install-questions-shared-option", 1usize)).as_deref(),
+        label_of(("install-questions-shared-option", 1usize), cx).as_deref(),
         Some("From review-tools")
     );
-    let drawn = |cx: &mut gpui::VisualTestContext, id: gpui::ElementId| {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            gpui_base::test_support::find(window, &[], &id).is_some()
-        })
-    };
     assert!(
-        !drawn(cx, ("install-questions-shared", 1usize).into()),
+        !drawn(("install-questions-shared", 1usize), cx),
         "one question for one name"
     );
     assert!(
-        !drawn(cx, ("install-questions-plugin", 0usize).into()),
+        !drawn(("install-questions-plugin", 0usize), cx),
         "neither plugin asks anything of its own"
     );
-    click(cx, ("install-questions-shared-option", 1usize));
-    click(cx, "install-questions-add");
+    click(("install-questions-shared-option", 1usize), cx);
+    settle_library(cx);
+    click("install-questions-add", cx);
+    settle_library(cx);
     assert!(!asking(&view, cx), "Add closes the sheet");
     assert!(content_of(&library, "review").is_some_and(|content| content.contains("Tools'")));
     assert!(
         content_of(&library, "lint").is_some(),
         "review-tools adds the rest"
     );
-    assert_eq!(notices(cx), 1, "the queue says how it went once");
+    assert_eq!(notice_count(cx), 1, "the queue says how it went once");
 }
 
 #[gpui::test]
@@ -674,8 +646,10 @@ fn cancel_in_the_batch_sheet_installs_nothing(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = queue_of_two_clashing(&library, cx);
     assert!(asking(&view, cx), "the questions ask");
-    click(cx, ("install-questions-clash-option", 1usize));
-    click(cx, "install-questions-cancel");
+    click(("install-questions-clash-option", 1usize), cx);
+    settle_library(cx);
+    click("install-questions-cancel", cx);
+    settle_library(cx);
     assert!(!asking(&view, cx), "Cancel closes the sheet");
     assert!(
         view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
@@ -695,7 +669,7 @@ fn cancel_in_the_batch_sheet_installs_nothing(cx: &mut gpui::TestAppContext) {
             .is_empty()),
         "no plugin was added"
     );
-    assert_eq!(notices(cx), 0);
+    assert_eq!(notice_count(cx), 0);
 }
 
 fn assert_mine_is_back(
@@ -737,22 +711,22 @@ fn the_summary_sheet_offers_undo_replace(cx: &mut gpui::TestAppContext) {
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (mine, view, cx) = queue_replacing_mine(&library, cx);
     assert_eq!(
-        label(cx, "queue-summary-line").as_deref(),
+        label_of("queue-summary-line", cx).as_deref(),
         Some("Added 1 of 2 · 1 couldn't be added · review replaced")
     );
     assert_eq!(
-        label(cx, "queue-summary-undo-replace").as_deref(),
+        label_of("queue-summary-undo-replace", cx).as_deref(),
         Some(super::super::one_click::UNDO_REPLACE)
     );
-    click(cx, "queue-summary-undo-replace");
+    click("queue-summary-undo-replace", cx);
+    settle_library(cx);
     assert_mine_is_back(&library, &mine, &view, cx);
     assert_eq!(
-        label(cx, "queue-summary-undo-state").as_deref(),
+        label_of("queue-summary-undo-state", cx).as_deref(),
         Some("your review is back")
     );
-    let still_offered = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    let still_offered = cx.update(|window, _| {
         gpui_base::test_support::find(
             window,
             &[],

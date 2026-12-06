@@ -673,7 +673,7 @@ impl PrimarySidebarView {
 #[cfg(test)]
 mod tests {
     use crate::shell::navigation::SettingsPage;
-    use crate::test_harness::{settle, shell_window};
+    use crate::test_harness::{redraw, settle, shell_window};
     use desktop_app::account_session::AccountRuntime;
     use gpui_updater::UpdateStatus;
 
@@ -681,9 +681,8 @@ mod tests {
         id: &'static str,
         cx: &mut gpui::VisualTestContext,
     ) -> gpui_base::test_support::ElementSnapshot {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
+        redraw(cx);
+        cx.update(|window, _| {
             let id = gpui::ElementId::from(id);
             gpui_base::test_support::snapshots(window)
                 .into_iter()
@@ -786,9 +785,8 @@ mod tests {
         let (view, cx) = shell_window(cx);
         settle(cx);
         let items = |cx: &mut gpui::VisualTestContext| {
-            cx.update(|window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
+            redraw(cx);
+            cx.update(|window, _| {
                 let snapshots = gpui_base::test_support::snapshots(window);
                 ITEMS.map(|id| {
                     snapshots
@@ -840,9 +838,8 @@ mod tests {
     }
 
     fn suggested_group_drawn(cx: &mut gpui::VisualTestContext) -> bool {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
+        redraw(cx);
+        cx.update(|window, _| {
             gpui_base::test_support::snapshots(window)
                 .into_iter()
                 .any(|node| {
@@ -858,9 +855,8 @@ mod tests {
         cx: &mut gpui::VisualTestContext,
     ) -> Option<gpui_base::test_support::ElementSnapshot> {
         let keyed = gpui::ElementId::from(name);
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
+        redraw(cx);
+        cx.update(|window, _| {
             gpui_base::test_support::snapshots(window)
                 .into_iter()
                 .find(|node| {

@@ -5,17 +5,53 @@ use engine::eval_overview::{EvalRanOn, EvalSkillCard};
 use engine::eval_scoring::QualityResult;
 use engine::eval_summary::{CaseSummary, Comparison, EvalSummary, Scored};
 
+// Test ids and fixtures shared by the Evals and evals-settings tests.
+
+pub(crate) fn case_id(id: &str) -> CaseId {
+    CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}: valid"))
+}
+
+pub(crate) fn resource(name: &str) -> ResourceId {
+    ResourceId::try_new(name).unwrap_or_else(|error| panic!("{error:?}: valid"))
+}
+
+/// The revision whose digest is `letter` 64 times.
+pub(crate) fn revision(letter: char) -> RevisionId {
+    RevisionId::try_new(format!("sha256:{}", letter.to_string().repeat(64)))
+        .unwrap_or_else(|error| panic!("{error:?}: valid"))
+}
+
+pub(crate) fn model(name: &str) -> runtime::preferences::eval_setup::EvalModel {
+    runtime::preferences::eval_setup::EvalModel::new(name)
+        .unwrap_or_else(|error| panic!("model {name}: {error}"))
+}
+
+pub(crate) fn utc() -> chrono::FixedOffset {
+    use chrono::Offset as _;
+    chrono::Utc.fix()
+}
+
+/// `card` as the Skill `name`.
+pub(crate) fn named(name: &str, card: EvalSkillCard) -> EvalSkillCard {
+    EvalSkillCard {
+        resource_id: resource(name),
+        name: name.to_owned(),
+        ..card
+    }
+}
+
+pub(crate) fn overview_of(cards: Vec<EvalSkillCard>) -> EvalOverview {
+    EvalOverview {
+        skills: cards,
+        ..EvalOverview::default()
+    }
+}
+
 pub(in crate::routes::evals) fn setup(harnesses: &[(HarnessId, &str)]) -> RunSetup {
     RunSetup {
         models: harnesses
             .iter()
-            .map(|(harness, model)| {
-                (
-                    *harness,
-                    runtime::preferences::eval_setup::EvalModel::new(model)
-                        .unwrap_or_else(|error| panic!("{error}")),
-                )
-            })
+            .map(|(harness, name)| (*harness, model(name)))
             .collect(),
         ..RunSetup::default()
     }
@@ -28,8 +64,7 @@ fn texts(lines: &[FooterLine]) -> Vec<&str> {
 pub(in crate::routes::evals) fn tasks(count: usize) -> Vec<engine::eval_estimate::CaseShape> {
     (0..count)
         .map(|index| engine::eval_estimate::CaseShape {
-            id: CaseId::try_new(format!("task-{index}"))
-                .unwrap_or_else(|error| panic!("{error:?}")),
+            id: case_id(&format!("task-{index}")),
             kind: domain::eval_suite::TrialKind::Task,
             judge_calls: 0,
         })
@@ -88,7 +123,7 @@ pub(in crate::routes::evals) fn case(
     change: CaseChange,
 ) -> CaseSummary {
     CaseSummary {
-        case_id: CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}: {}", "valid")),
+        case_id: case_id(id),
         harness: HarnessId::ClaudeCode,
         counts: counts(passes, 3),
         baseline: before.map(|passes| counts(passes, 3)),
@@ -98,13 +133,8 @@ pub(in crate::routes::evals) fn case(
 }
 
 pub(in crate::routes::evals) fn card(summary: EvalSummary, previous: bool) -> EvalSkillCard {
-    let revision = |letter: char| {
-        RevisionId::try_new(format!("sha256:{}", letter.to_string().repeat(64)))
-            .unwrap_or_else(|error| panic!("{error:?}: {}", "valid"))
-    };
     EvalSkillCard {
-        resource_id: ResourceId::try_new("frontend-design")
-            .unwrap_or_else(|error| panic!("{error:?}: {}", "valid")),
+        resource_id: resource("frontend-design"),
         name: "frontend-design".to_owned(),
         head: Some((revision('b'), 6)),
         previous: previous.then(|| (revision('a'), 5)),
@@ -155,12 +185,9 @@ pub(in crate::routes::evals) fn card(summary: EvalSummary, previous: bool) -> Ev
 /// v5's one on `task-0`, all in Claude Code.
 pub(in crate::routes::evals) fn stopped_cells() -> Vec<engine::eval_run::EvalCell> {
     let cell = |letter: char, case: &str, trial_no| engine::eval_run::EvalCell {
-        arm: domain::eval_result::Arm::Revision(
-            RevisionId::try_new(format!("sha256:{}", letter.to_string().repeat(64)))
-                .unwrap_or_else(|error| panic!("{error:?}")),
-        ),
+        arm: domain::eval_result::Arm::Revision(revision(letter)),
         harness: HarnessId::ClaudeCode,
-        case_id: CaseId::try_new(case).unwrap_or_else(|error| panic!("{error:?}")),
+        case_id: case_id(case),
         trial_no,
     };
     let mut cells = vec![cell('a', "task-0", 1)];
@@ -272,7 +299,7 @@ fn a_stopped_run_offers_to_finish_and_shows_no_score() {
 fn a_quick_check_shows_its_counts_and_no_score() {
     use domain::eval_suite::TrialKind;
     let one = |id: &str, passes| CaseSummary {
-        case_id: CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}")),
+        case_id: case_id(id),
         harness: HarnessId::ClaudeCode,
         counts: counts(passes, 1),
         baseline: None,
@@ -290,7 +317,7 @@ fn a_quick_check_shows_its_counts_and_no_score() {
     ]
     .into_iter()
     .map(|(id, kind)| engine::eval_estimate::CaseShape {
-        id: CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}")),
+        id: case_id(id),
         kind,
         judge_calls: 0,
     })
@@ -348,9 +375,8 @@ pub(in crate::routes::evals) fn unreadable_suite() -> engine::eval_overview::Sui
 fn what_failed_groups_cases_by_reason_with_their_prompts() {
     use domain::eval_result::{GraderFailure, TrialOutcome};
     use engine::eval_overview::EvalFailure;
-    let id = |id: &str| CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}"));
     let shape = |name: &str, kind| engine::eval_estimate::CaseShape {
-        id: id(name),
+        id: case_id(name),
         kind,
         judge_calls: 0,
     };
@@ -379,20 +405,20 @@ fn what_failed_groups_cases_by_reason_with_their_prompts() {
     ];
     card.prompts = vec![
         (
-            id("dont-rush"),
+            case_id("dont-rush"),
             "Don't give me a quick answer,\n think really hard about it".to_owned(),
         ),
-        (id("plan-a-trip"), "Plan a trip to Lisbon".to_owned()),
+        (case_id("plan-a-trip"), "Plan a trip to Lisbon".to_owned()),
     ];
     card.failures = ["dont-rush", "reason-deeply"]
         .into_iter()
         .map(|case| EvalFailure {
-            case_id: id(case),
+            case_id: case_id(case),
             harness: HarnessId::ClaudeCode,
             outcome: fail("the skill didn't load"),
         })
         .chain(std::iter::once(EvalFailure {
-            case_id: id("plan-a-trip"),
+            case_id: case_id("plan-a-trip"),
             harness: HarnessId::ClaudeCode,
             outcome: fail("it named no dates"),
         }))
@@ -475,7 +501,7 @@ fn failures_read_as_sentences_and_name_the_harness_when_several_ran() {
     use engine::eval_overview::EvalFailure;
     let mut card = card(summary(Some(86), None, Vec::new()), true);
     let failure = |id: &str, harness, outcome| EvalFailure {
-        case_id: CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}: valid")),
+        case_id: case_id(id),
         harness,
         outcome,
     };
@@ -507,14 +533,9 @@ fn failures_read_as_sentences_and_name_the_harness_when_several_ran() {
     assert_eq!(
         failure_groups(&card),
         [FailureGroup {
-            case_id: CaseId::try_new("asks-for-a-haiku")
-                .unwrap_or_else(|error| panic!("{error:?}: valid")),
+            case_id: case_id("asks-for-a-haiku"),
             name: "asks for a haiku".to_owned(),
-            tag: case_tag(
-                &card,
-                &CaseId::try_new("asks-for-a-haiku")
-                    .unwrap_or_else(|error| panic!("{error:?}: valid"))
-            ),
+            tag: case_tag(&card, &case_id("asks-for-a-haiku")),
             reasons: vec![
                 "The skill didn't load. It wrote four lines.".to_owned(),
                 "Couldn't finish: the harness isn't logged in.".to_owned(),
@@ -599,12 +620,12 @@ fn same_as_before() -> EvalSkillCard {
     );
     same.cases = vec![
         engine::eval_estimate::CaseShape {
-            id: CaseId::try_new("loads").unwrap_or_else(|error| panic!("{error:?}")),
+            id: case_id("loads"),
             kind: TrialKind::ShouldLoad,
             judge_calls: 0,
         },
         engine::eval_estimate::CaseShape {
-            id: CaseId::try_new("ignores").unwrap_or_else(|error| panic!("{error:?}")),
+            id: case_id("ignores"),
             kind: TrialKind::ShouldNotLoad,
             judge_calls: 0,
         },
@@ -782,7 +803,7 @@ fn a_task_reads_where_the_skill_loaded_and_the_judge_undecided_count() {
     card.cases = [("asks", TrialKind::ShouldLoad), ("writes", TrialKind::Task)]
         .into_iter()
         .map(|(id, kind)| engine::eval_estimate::CaseShape {
-            id: CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}")),
+            id: case_id(id),
             kind,
             judge_calls: 0,
         })
@@ -884,8 +905,7 @@ fn a_run_reads_its_age_and_progress() {
             number: 7,
             total: 20,
             harness: HarnessId::Codex,
-            case_id: CaseId::try_new("writes-a-poem")
-                .unwrap_or_else(|error| panic!("{error:?}: {}", "valid")),
+            case_id: case_id("writes-a-poem"),
         }),
         "Trial 7 of 20 · Codex · writes a poem"
     );
@@ -907,13 +927,6 @@ fn compare_grid_repository_and_notification_read_as_words() {
         ),
         true,
     );
-    let revision = |letter: char| {
-        domain::identifiers::RevisionId::try_new(format!(
-            "sha256:{}",
-            letter.to_string().repeat(64)
-        ))
-        .unwrap_or_else(|error| panic!("{error}"))
-    };
     worse.versions = vec![(revision('b'), 6), (revision('a'), 5)];
     assert_eq!(compare_label(&worse).as_deref(), Some("Compared with v5"));
     assert_eq!(compare_options(&worse)[0].1, "v5 · 97");
@@ -1100,10 +1113,6 @@ fn a_try_reads_step_by_step() {
         "Failed: the skill didn't load"
     );
     assert_eq!(try_position(1, 3), "Trial 2 of 3");
-}
-
-fn case_id(id: &str) -> CaseId {
-    CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}: valid"))
 }
 
 fn comparison(id: &str, harness: HarnessId, tries: usize) -> TryComparison {
@@ -1422,11 +1431,6 @@ fn an_unreadable_eval_disables_its_checks() {
 
 #[test]
 fn the_page_orders_its_groups_and_inspects_the_selection() {
-    let named = |name: &str, card: EvalSkillCard| EvalSkillCard {
-        resource_id: ResourceId::try_new(name).unwrap_or_else(|error| panic!("{error:?}")),
-        name: name.to_owned(),
-        ..card
-    };
     let tested = summary(
         Some(92),
         None,
@@ -1438,7 +1442,16 @@ fn the_page_orders_its_groups_and_inspects_the_selection() {
         vec![case("asks", 0, Some(3), CaseChange::Regressed)],
     );
     let overview = EvalOverview {
-        skills: vec![
+        untested: ["seo-audit", "Docx", "pdf", "no-head"]
+            .iter()
+            .map(|name| engine::eval_overview::UntestedSkill {
+                resource_id: resource(name),
+                name: (*name).to_owned(),
+                head: (*name != "no-head").then(|| (revision('c'), 1)),
+                quality: Vec::new(),
+            })
+            .collect(),
+        ..overview_of(vec![
             named(
                 "zeta",
                 EvalSkillCard {
@@ -1449,25 +1462,7 @@ fn the_page_orders_its_groups_and_inspects_the_selection() {
             named("beta", card(tested.clone(), false)),
             named("Alpha", card(tested, false)),
             named("gamma", card(worse, true)),
-        ],
-        untested: ["seo-audit", "Docx", "pdf", "no-head"]
-            .iter()
-            .map(|name| engine::eval_overview::UntestedSkill {
-                resource_id: ResourceId::try_new(*name).unwrap_or_else(|error| panic!("{error:?}")),
-                name: (*name).to_owned(),
-                head: (*name != "no-head").then(|| {
-                    (
-                        RevisionId::try_new(format!("sha256:{}", "c".repeat(64)))
-                            .unwrap_or_else(|error| panic!("{error:?}")),
-                        1,
-                    )
-                }),
-                quality: Vec::new(),
-            })
-            .collect(),
-        loads: BTreeMap::new(),
-        trial_stats: TrialStats::default(),
-        context: engine::eval_reuse::RunContext::default(),
+        ])
     };
     let claude = setup(&[(HarnessId::ClaudeCode, "haiku")]);
     let page = evals_page(&overview, None, 0, &claude, &PageRuns::idle());
@@ -1493,10 +1488,10 @@ fn the_page_orders_its_groups_and_inspects_the_selection() {
         "by name, ignoring case; a listed skill whose version has no cases is offered too; a \
          skill with no version has nothing to build on"
     );
-    let beta = ResourceId::try_new("beta").unwrap_or_else(|error| panic!("{error:?}"));
+    let beta = resource("beta");
     let page = evals_page(&overview, Some(&beta), 0, &claude, &PageRuns::idle());
     assert_eq!(page.selected(), Some(&beta));
-    let gone = ResourceId::try_new("gone").unwrap_or_else(|error| panic!("{error:?}"));
+    let gone = resource("gone");
     let page = evals_page(&overview, Some(&gone), 0, &claude, &PageRuns::idle());
     assert_eq!(page.selected().map(ResourceId::as_str), Some("gamma"));
     assert_eq!(
@@ -1513,13 +1508,9 @@ fn the_page_orders_its_groups_and_inspects_the_selection() {
 
 fn untested_skill(name: &str, failing: &[QualityCheck]) -> engine::eval_overview::UntestedSkill {
     engine::eval_overview::UntestedSkill {
-        resource_id: ResourceId::try_new(name).unwrap_or_else(|error| panic!("{error:?}")),
+        resource_id: resource(name),
         name: name.to_owned(),
-        head: Some((
-            RevisionId::try_new(format!("sha256:{}", "c".repeat(64)))
-                .unwrap_or_else(|error| panic!("{error:?}")),
-            1,
-        )),
+        head: Some((revision('c'), 1)),
         quality: QualityCheck::ALL
             .into_iter()
             .map(|check| QualityResult {
@@ -1541,7 +1532,7 @@ fn picker_for(skills: &[(&str, (u32, u32), &[QualityCheck])]) -> Picker {
             .filter(|(_, (_, month), _)| *month > 0)
             .map(|(name, (week, month), _)| {
                 (
-                    ResourceId::try_new(*name).unwrap_or_else(|error| panic!("{error:?}")),
+                    resource(name),
                     RecentLoads {
                         week: *week,
                         month: *month,
@@ -1563,7 +1554,7 @@ fn lines(rows: &[PickerRow]) -> Vec<(&str, &str)> {
 
 #[test]
 fn the_picker_lead_says_how_long_a_first_quick_check_takes() {
-    let skill = ResourceId::try_new("haiku").unwrap_or_else(|error| panic!("{error:?}"));
+    let skill = resource("haiku");
     let claude = setup(&[(HarnessId::ClaudeCode, "haiku")]);
     let none = TrialStats::default();
     // Defaults: 580 s to 847.5 s, about 12 min in the middle.
@@ -1596,7 +1587,7 @@ fn the_picker_lead_says_how_long_a_first_quick_check_takes() {
         ]
         .into_iter()
         .map(|kind| engine::eval_estimate::TrialStatsRow {
-            resource_id: ResourceId::try_new("other").unwrap_or_else(|error| panic!("{error:?}")),
+            resource_id: resource("other"),
             harness: HarnessId::ClaudeCode,
             model: "haiku".to_owned(),
             kind,

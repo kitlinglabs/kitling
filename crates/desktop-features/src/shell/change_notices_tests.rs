@@ -5,19 +5,12 @@
 
 use super::*;
 use crate::routes::library::library_changes::AGENT_CHANGE_WINDOW;
-use crate::test_harness::{TempLibrary, open_library, settle_library};
+use crate::test_harness::{
+    TempLibrary, check, click, label_of, notice_count, open_library, settle_library,
+};
 use desktop_app::navigation::Route;
 use domain::identifiers::{ResourceId, RevisionId};
-use gpui::{SharedString, VisualTestContext};
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-/// `#[gpui::test]` functions return `()`: each scenario returns a `Result` and fails here.
-fn check(result: TestResult) {
-    if let Err(error) = result {
-        panic!("{error}");
-    }
-}
+use gpui::VisualTestContext;
 
 struct Changed {
     library: TempLibrary,
@@ -76,32 +69,6 @@ fn report(
     settle_library(cx);
 }
 
-fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, SharedString::from(id.to_owned()))
-            .label()
-            .map(str::to_owned)
-    })
-}
-
-/// Clicks `id` on a freshly drawn frame. Notifications don't slide in during tests: the harness
-/// turns on reduced motion.
-fn click(cx: &mut VisualTestContext, id: &str) {
-    let bounds = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, SharedString::from(id.to_owned())).bounds()
-    });
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    settle_library(cx);
-}
-
-fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
-}
-
 #[gpui::test]
 fn an_agent_change_offers_undo_which_restores_the_version_before(cx: &mut gpui::TestAppContext) {
     check((|| {
@@ -110,14 +77,15 @@ fn an_agent_change_offers_undo_which_restores_the_version_before(cx: &mut gpui::
         report(&view, changed.change(), cx);
         assert_eq!(notice_count(cx), 1);
         assert_eq!(
-            label_of(cx, "change-notice-undo").as_deref(),
+            label_of("change-notice-undo", cx).as_deref(),
             Some("Undo: Claude changed backend")
         );
         assert_eq!(
-            label_of(cx, "change-notice-what-changed").as_deref(),
+            label_of("change-notice-what-changed", cx).as_deref(),
             Some("What changed: Claude changed backend")
         );
-        click(cx, "change-notice-undo");
+        click("change-notice-undo", cx);
+        settle_library(cx);
         let back = changed.content()?;
         assert!(back.contains("Mine") && !back.contains("Claude"), "{back}");
         assert_eq!(
@@ -141,7 +109,8 @@ fn undo_after_a_newer_change_leaves_it_and_opens_the_history(cx: &mut gpui::Test
             "# Mine, edited again\n",
             &changed.after,
         )?;
-        click(cx, "change-notice-undo");
+        click("change-notice-undo", cx);
+        settle_library(cx);
         let now = changed.content()?;
         assert!(
             now.contains("edited again"),
@@ -169,7 +138,8 @@ fn what_changed_opens_the_history_on_the_version_before(cx: &mut gpui::TestAppCo
         let changed = Changed::new()?;
         let (view, cx) = open_library(cx, &changed.library);
         report(&view, changed.change(), cx);
-        click(cx, "change-notice-what-changed");
+        click("change-notice-what-changed", cx);
+        settle_library(cx);
         let (selected, history) = view.read_with(cx, |view, cx| {
             let route = view.resource_route.read(cx);
             let history = route.version_history().read(cx);

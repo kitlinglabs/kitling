@@ -2,42 +2,21 @@
 
 use super::page_transitions::{PageRequest, next_resource_page_request};
 use super::*;
-use engine::{
-    ids::{Generation, LibraryId},
-    insights::activity::ResourceInsightSummary,
-    read_models::ResourceListEntry,
-};
-
-fn entry(id: &str, window: ActivityWindow) -> ResourceListEntry {
-    ResourceListEntry {
-        id: desktop_app::test_id(id.to_owned()),
-        slug: desktop_app::test_id(id.to_owned()),
-        name: id.to_owned(),
-        description: String::new(),
-        kind: domain::resource::ResourceKind::Skill,
-        file_count: 1,
-        source_count: 0,
-        tags: Vec::new(),
-        available_harnesses: Vec::new(),
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(window),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
-    }
-}
+use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
+use engine::{insights::activity::ResourceInsightSummary, read_models::ResourceListEntry};
 
 fn page(request: &ResourcePageRequest, entry_ids: &[&str], total_count: usize) -> ResourcePage {
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), request);
-    page.entries = entry_ids
+    let entries = entry_ids
         .iter()
-        .map(|id| entry(id, request.activity_window))
+        .map(|id| ResourceListEntry {
+            insights: ResourceInsightSummary::empty(request.activity_window),
+            ..test_list_entry(id)
+        })
         .collect();
-    page.total_count = total_count;
-    page
+    ResourcePage {
+        total_count,
+        ..test_resource_page(request, entries)
+    }
 }
 
 #[gpui::test]

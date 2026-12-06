@@ -4,7 +4,8 @@ use crate::busy_backoff::BUSY_BACKOFF;
 use crate::routes::usage::usage_presenters::tests::overview;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{
-    TempLibrary, nth_keyed as nth, open_library, settle, settle_library, shell_window,
+    TempLibrary, drawn, notice_count, nth_keyed as nth, open_library, redraw, settle,
+    settle_library, shell_window,
 };
 use desktop_ui::rendered_node;
 use engine::errors::FailureClass;
@@ -26,16 +27,6 @@ fn show_usage(shell: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
         shell.show_usage(&ShowUsage, window, cx);
     });
     settle(cx);
-}
-
-fn drawn(id: &'static str, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        gpui_base::test_support::snapshots(window)
-            .iter()
-            .any(|node| node.path().last() == Some(&gpui::ElementId::from(id)))
-    })
 }
 
 #[gpui::test]
@@ -187,9 +178,8 @@ fn the_trim_columns_keep_their_widths(cx: &mut gpui::TestAppContext) {
         view.show_overview_for_test(overview_with_candidates(), 0, cx);
     });
     settle(cx);
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         let every = rendered_node(window, "usage-trim-sort-every-session").bounds();
         let each = rendered_node(window, "usage-trim-sort-each-use").bounds();
         let name = rendered_node(window, nth("usage-trim-row", 0, window)).bounds();
@@ -408,10 +398,6 @@ fn candidate_ids(view: &Entity<UsageView>, cx: &VisualTestContext) -> Vec<Resour
     })
 }
 
-fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
-}
-
 fn real_candidate(library: &TempLibrary, resource_id: &ResourceId, name: &str) -> UsageRow {
     let mut row = candidate(name, 500, DeletionCandidate::NeverUsed);
     row.resource_id = resource_id.clone();
@@ -569,11 +555,8 @@ fn the_trim_list_shows_eight_rows_until_asked_for_all(cx: &mut gpui::TestAppCont
         let _ = rendered_node(window, nth("usage-trim-row", 7, window));
     });
     let has_ninth = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            crate::test_harness::keyed_rows("usage-trim-row", window).len() > 8
-        })
+        redraw(cx);
+        cx.update(|window, _| crate::test_harness::keyed_rows("usage-trim-row", window).len() > 8)
     };
     assert!(!has_ninth(cx), "the ninth row waits for Show all");
 
@@ -707,9 +690,8 @@ fn a_long_reading_status_wraps_inside_the_trim_panel(cx: &mut gpui::TestAppConte
         });
     });
     settle(cx);
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         let panel = rendered_node(window, "usage-trim-panel").bounds();
         let text = rendered_node(window, "usage-trim-status-text").bounds();
         assert!(
@@ -802,11 +784,8 @@ fn deleting_a_row_removes_it_and_reads_usage_again(cx: &mut gpui::TestAppContext
 }
 
 fn drawn_usage_rows(cx: &mut VisualTestContext) -> Vec<gpui::ElementId> {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        crate::test_harness::keyed_rows("usage-trim-more", window)
-    })
+    redraw(cx);
+    cx.update(|window, _| crate::test_harness::keyed_rows("usage-trim-more", window))
 }
 
 #[gpui::test]

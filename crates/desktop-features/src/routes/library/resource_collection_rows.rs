@@ -1099,7 +1099,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use crate::routes::resources::resource_presenters::{COPY_INVOCATION, SHOW_IN_FINDER};
-        use crate::test_harness::{TempLibrary, open_library, settle_library};
+        use crate::test_harness::{TempLibrary, open_library, redraw, settle_library};
 
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
         let alpha = library
@@ -1125,11 +1125,8 @@ mod tests {
         settle_library(cx);
 
         let snapshots = |cx: &mut gpui::VisualTestContext| {
-            cx.update(|window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
-                gpui_base::test_support::snapshots(window)
-            })
+            redraw(cx);
+            cx.update(|window, _| gpui_base::test_support::snapshots(window))
         };
         let all_nodes = snapshots(cx);
         let beta_row = all_nodes

@@ -2,13 +2,10 @@ use std::collections::BTreeMap;
 
 use domain::harness::HarnessId::{self, ClaudeCode, Codex};
 use runtime::evals::EvalHarness;
-use runtime::preferences::eval_setup::{EvalModel, EvalModelError};
+use runtime::preferences::eval_setup::EvalModelError;
 
 use super::*;
-
-fn model(name: &str) -> EvalModel {
-    EvalModel::new(name).unwrap_or_else(|error| panic!("model {name}: {error}"))
-}
+use crate::routes::evals::evals_presenters::tests::model;
 
 fn installed(harnesses: &[(HarnessId, &'static str)]) -> Vec<EvalHarness> {
     desktop_app::eval_harnesses::fixed_harnesses(harnesses)

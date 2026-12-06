@@ -1,12 +1,8 @@
 use super::*;
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{TempLibrary, open_library, settle_library};
+use crate::test_harness::{TempLibrary, notice_count, open_library, settle_library};
 
 const MANY: usize = 40;
-
-fn notice_count(cx: &mut gpui::VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
-}
 
 fn off_count(library: &TempLibrary, targets: &[TurnOffTarget]) -> usize {
     let store = storage::library_store::LibraryStore::open(library.path())

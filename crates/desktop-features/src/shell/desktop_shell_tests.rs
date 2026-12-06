@@ -8,8 +8,8 @@ use crate::routes::library::library_projection::KindFilter;
 use crate::shell::navigation::SettingsPage;
 use crate::shell::primary_sidebar::PrimarySidebarEvent;
 use crate::test_harness::{
-    ShellFrame, collection_pane, frame_harness, inspector, mount, notification_counter,
-    select_resource, settle, shell_window,
+    ShellFrame, collection_pane, drawn, frame_harness, inspector, mount, notification_counter,
+    redraw, rendered, select_resource, settle, shell_window,
 };
 use crate::verify::mount::{seed_resource_page, seed_resource_page_with};
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
@@ -663,11 +663,6 @@ fn the_result_count_follows_the_harness_filter(cx: &mut gpui::TestAppContext) {
     assert_eq!(count(cx).as_deref(), Some("12 resources"));
 }
 
-/// Whether the last frame rendered an element with `id`.
-fn rendered(id: &'static str, cx: &mut gpui::VisualTestContext) -> bool {
-    cx.update(|window, _| gpui_base::test_support::find(window, &[], &id.into()).is_some())
-}
-
 /// At the default window size with the details closed, the list shows at least 15 rows (12
 /// with the previous 68 px rows).
 #[gpui::test]
@@ -1098,9 +1093,8 @@ fn primary_sidebar_items_are_keyboard_reachable_and_announce_the_route(
 fn click_rendered(path_suffix: &[&'static str], cx: &mut gpui::VisualTestContext) {
     let suffix: Vec<gpui::ElementId> = path_suffix.iter().map(|id| (*id).into()).collect();
     cx.run_until_parked();
-    let bounds = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    let bounds = cx.update(|window, _| {
         gpui_base::test_support::snapshots(window)
             .into_iter()
             .find(|node| node.path().ends_with(&suffix))
@@ -1115,10 +1109,7 @@ fn click_rendered(path_suffix: &[&'static str], cx: &mut gpui::VisualTestContext
 /// refresh because cached panes that reuse their last paint do not record debug bounds.
 fn click_debug_element(selector: &'static str, cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-    });
+    redraw(cx);
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not rendered"));
@@ -1410,9 +1401,8 @@ fn the_ready_steps_progress_bar_spans_the_step(cx: &mut gpui::TestAppContext) {
         view.set_route(Route::Setup, window, cx);
     });
     settle(cx);
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         let content = desktop_ui::rendered_node(window, "setup-step-content").bounds();
         let bar = desktop_ui::rendered_node(window, "setup-progress-bar").bounds();
         assert_eq!(
@@ -1782,49 +1772,26 @@ fn provided_detail(
     copy: Option<domain::installation::InstallationStatus>,
     removable: bool,
 ) -> engine::read_models::ResourceDetail {
+    use desktop_app::resource_test_support::{test_receipt, test_target};
+    const ROOT: &str = "/installed/.claude/skills/review";
     let mut detail = detail_with_sources(&[domain::resource::SourceStatus::Missing]);
-    detail.targets = vec![domain::installation::HarnessTarget {
-        id: desktop_app::test_id("target-cc"),
-        harness: domain::harness::HarnessId::ClaudeCode,
-        scope: domain::resource::Scope::User,
-        label: "User".into(),
-        root_path: "/installed".into(),
-        install_roots: domain::installation::ResourceInstallRoots::default(),
-        project_id: None,
-        available: true,
-    }];
+    detail.targets = vec![test_target(
+        "target-cc",
+        domain::harness::HarnessId::ClaudeCode,
+    )];
     detail.installation_receipts = copy
         .map(|status| domain::installation::InstallationReceipt {
             id: desktop_app::test_id("installation-cc"),
-            resource_id: desktop_app::test_id("resource-1"),
-            target_id: desktop_app::test_id("target-cc"),
-            harness: domain::harness::HarnessId::ClaudeCode,
-            scope: domain::resource::Scope::User,
-            target_label: "User".into(),
-            absolute_path: "/installed/.claude/skills/review".into(),
-            artifact_root: "/installed/.claude/skills/review".into(),
-            digest: "digest".into(),
-            files: Vec::new(),
-            installed_at: "2026-09-10T00:00:00.000Z".into(),
-            status,
-            shared_skill_harnesses: Vec::new(),
-            linked_alias: None,
+            absolute_path: ROOT.into(),
+            ..test_receipt("cc", domain::harness::HarnessId::ClaudeCode, ROOT, status)
         })
         .into_iter()
         .collect();
-    detail.plugin_provided = vec![engine::read_models::PluginProvidedTarget {
-        target_id: "target-cc".into(),
-        plugin: "acme-tools".into(),
-        marketplace_repository: None,
-    }];
-    if removable {
-        detail.removable_copies = vec!["target-cc".into()];
-    }
-    detail
-}
-
-fn is_rendered(id: &'static str, cx: &mut gpui::VisualTestContext) -> bool {
-    cx.update(|window, _| gpui_base::test_support::find(window, &[], &id.into()).is_some())
+    crate::routes::resources::resource_presenters::tests::provided_by_acme(
+        detail,
+        "target-cc",
+        removable,
+    )
 }
 
 /// A detail whose Claude Code user Target's `CLAUDE.md` holds content Kitling did not write
@@ -1939,11 +1906,9 @@ fn replace_and_keep_send_their_own_intent(cx: &mut gpui::TestAppContext) {
     });
     for id in ["resource-taken-file-replace", "resource-taken-file-keep"] {
         cx.run_until_parked();
-        let bounds = cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            desktop_ui::rendered_node(window, (id, 0_usize)).bounds()
-        });
+        redraw(cx);
+        let bounds =
+            cx.update(|window, _| desktop_ui::rendered_node(window, (id, 0_usize)).bounds());
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
         settle(cx);
     }
@@ -1989,9 +1954,8 @@ fn saved_copy_note_under_versions_opens_version_history_on_that_revision(
             .detach();
         }
     });
-    let bounds = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    let bounds = cx.update(|window, _| {
         let note = desktop_ui::rendered_node(window, ("resource-saved-copy", 0_usize));
         assert_eq!(note.role(), Some(gpui::Role::Status));
         assert_eq!(
@@ -2031,9 +1995,8 @@ fn auto_sync_notice_dismisses_and_clears_counter(cx: &mut gpui::TestAppContext) 
             .unwrap_or_else(|error| panic!("{error}"));
     }
     let (_view, cx) = open_library(cx, &library);
-    let bounds = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    let bounds = cx.update(|window, _| {
         let notice = desktop_ui::rendered_node(window, "library-auto-sync-notice");
         assert_eq!(notice.role(), Some(gpui::Role::Status));
         assert_eq!(
@@ -2048,7 +2011,7 @@ fn auto_sync_notice_dismisses_and_clears_counter(cx: &mut gpui::TestAppContext) 
     cx.simulate_click(bounds.center(), gpui::Modifiers::default());
     settle_library(cx);
     assert!(
-        !is_rendered("library-auto-sync-notice", cx),
+        !rendered("library-auto-sync-notice", cx),
         "dismissing clears the notice"
     );
     let remaining = storage::library_store::LibraryStore::open(library.path())
@@ -2075,11 +2038,11 @@ fn a_provided_target_reads_as_installed_without_a_line(cx: &mut gpui::TestAppCon
         "nothing to say beyond where it is from"
     );
     assert!(
-        !is_rendered("resource-installed-in-none", cx),
+        !rendered("resource-installed-in-none", cx),
         "a plugin provides it, so it is installed somewhere"
     );
     assert!(
-        !is_rendered("resource-installed-nowhere-badge", cx),
+        !rendered("resource-installed-nowhere-badge", cx),
         "no Not installed anywhere badge while a plugin provides it"
     );
     assert!(
@@ -2183,8 +2146,8 @@ fn remove_copy_steps_replace_the_action_and_keep_focus(cx: &mut gpui::TestAppCon
         node(("resource-plugin-provided-status", 0_usize), cx).label(),
         Some("Copy removed")
     );
-    assert!(!is_rendered("resource-installed-in-none", cx));
-    assert!(!is_rendered("resource-installed-nowhere-badge", cx));
+    assert!(!rendered("resource-installed-in-none", cx));
+    assert!(!rendered("resource-installed-nowhere-badge", cx));
 }
 
 /// Remove copy finds its Target among the provided ones and, when no Library can take the
@@ -2253,7 +2216,7 @@ fn an_edited_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui::TestAppC
     detail.installation_receipts.push(missing);
     let (_, cx) = show_detail_pane(detail, cx);
     assert!(
-        is_rendered("resource-attention", cx),
+        rendered("resource-attention", cx),
         "the Missing Codex copy still needs attention"
     );
 }
@@ -2271,9 +2234,8 @@ fn an_edited_provided_copy_offers_show_in_finder_and_never_review(cx: &mut gpui:
         )),
         cx,
     );
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         let node = |id: &'static str| desktop_ui::rendered_node(window, (id, 0_usize));
         let status = node("resource-plugin-provided-status");
         assert_eq!(status.role(), Some(gpui::Role::Status));
@@ -2301,11 +2263,11 @@ fn an_edited_provided_copy_offers_show_in_finder_and_never_review(cx: &mut gpui:
         );
     });
     assert!(
-        !is_rendered("resource-delivery-exception", cx),
+        !rendered("resource-delivery-exception", cx),
         "said once, on the copy's own lines"
     );
     assert!(
-        !is_rendered("resource-attention", cx),
+        !rendered("resource-attention", cx),
         "nor given an attention line"
     );
 }
@@ -2706,17 +2668,10 @@ fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::Te
         gpui::ElementId::from("primary-nav-contexts"),
         gpui::ElementId::from("sidebar-item"),
     ];
-    let drawn = |cx: &mut gpui::VisualTestContext, id: &'static str| {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            gpui_base::test_support::find(window, &[], &id.into()).is_some()
-        })
-    };
     for route in [Route::Resources, Route::Prompts, Route::Setup] {
         view.update_in(cx, |view, window, cx| view.set_route(route, window, cx));
         settle(cx);
-        assert!(drawn(cx, "library-unavailable-heading"), "{route:?}");
+        assert!(drawn("library-unavailable-heading", cx), "{route:?}");
         cx.update(|window, _| {
             assert_eq!(
                 rendered_node(window, "library-unavailable-heading").label(),
@@ -2745,7 +2700,7 @@ fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::Te
     });
     settle(cx);
     assert!(
-        !drawn(cx, "library-unavailable-heading"),
+        !drawn("library-unavailable-heading", cx),
         "Settings shows over the screen"
     );
 }

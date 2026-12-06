@@ -6,20 +6,14 @@
 //! whole shell runs on a temporary Library through the real supervisor, lanes and storage.
 
 use super::*;
-use crate::test_harness::{TempLibrary, open_library, open_library_with, settle_library};
+use crate::test_harness::{
+    TempLibrary, check, click, drawn, label_of, notice_count, open_library, open_library_with,
+    redraw, select, settle_library,
+};
 use domain::identifiers::ResourceId;
-use gpui::{SharedString, VisualTestContext};
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use gpui::VisualTestContext;
 
 const SKILL: &str = "---\nname: release-tools\ndescription: Publishes releases.\nallowed-tools: Bash(git push:*)\n---\n# Release tools\n\nRun scripts/publish.sh.\n";
-
-/// `#[gpui::test]` functions return `()`: each scenario returns a `Result` and fails here.
-fn check(result: TestResult) {
-    if let Err(error) = result {
-        panic!("{error}");
-    }
-}
 
 /// A Library holding `release-tools` (an executable script and an `allowed-tools` field),
 /// installed from the command line so the field waits (the script never does), and delivered
@@ -184,53 +178,6 @@ fn deliver_to_cursor(
         .ok_or_else(|| "the skill was not delivered".into())
 }
 
-fn drawn(cx: &mut VisualTestContext, id: &str) -> bool {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        let id = gpui::ElementId::from(SharedString::from(id.to_owned()));
-        gpui_base::test_support::snapshots(window)
-            .iter()
-            .any(|node| node.path().contains(&id))
-    })
-}
-
-fn select(view: &Entity<KitlingDesktop>, resource_id: &ResourceId, cx: &mut VisualTestContext) {
-    let collection = view.read_with(cx, crate::test_harness::collection_pane);
-    collection.update(cx, |_, cx| {
-        cx.emit(
-            crate::routes::library::library_collection_view::ResourceCollectionEvent::Select {
-                resource_id: resource_id.clone(),
-            },
-        );
-    });
-    settle_library(cx);
-}
-
-fn click(cx: &mut VisualTestContext, id: &SharedString) {
-    let bounds = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, id.clone()).bounds()
-    });
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    settle_library(cx);
-}
-
-fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, SharedString::from(id.to_owned()))
-            .label()
-            .map(str::to_owned)
-    })
-}
-
-fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
-}
-
 /// Permissions left waiting (the command line answered Don't allow for the user) show on the
 /// Resource: "Wants more tools" on its row, and a banner in its details naming what waits. Allow
 /// delivers the field; the marker and the banner go.
@@ -241,23 +188,24 @@ fn waiting_permissions_show_on_the_resource_and_allow_delivers_them(cx: &mut gpu
         let (view, cx) = scratch.open(cx);
         let resource_id = scratch.resource_id.clone();
         assert_eq!(
-            label_of(cx, "resource-request-marker").as_deref(),
+            label_of("resource-request-marker", cx).as_deref(),
             Some("Wants more tools")
         );
         select(&view, &resource_id, cx);
         assert_eq!(
-            label_of(cx, "resource-request-title").as_deref(),
+            label_of("resource-request-title", cx).as_deref(),
             Some("release-tools wants to do more without asking")
         );
         assert_eq!(
-            label_of(cx, "resource-request-asks").as_deref(),
+            label_of("resource-request-asks", cx).as_deref(),
             Some("SKILL.md · Runs Bash(git push:*) without asking")
         );
         assert!(
-            !drawn(cx, "resource-awaiting-approval"),
+            !drawn("resource-awaiting-approval", cx),
             "no line pointing elsewhere"
         );
-        click(cx, &SharedString::from("resource-request-allow"));
+        click("resource-request-allow", cx);
+        settle_library(cx);
 
         let approvals = storage::library_store::LibraryStore::open(scratch.library.path())?
             .file_approvals(resource_id.as_str())?;
@@ -267,8 +215,8 @@ fn waiting_permissions_show_on_the_resource_and_allow_delivers_them(cx: &mut gpu
                 .contains("allowed-tools: Bash(git push:*)"),
             "the permission field is delivered"
         );
-        assert!(!drawn(cx, "resource-request-banner"), "the banner goes");
-        assert!(!drawn(cx, "resource-request-marker"), "the marker goes");
+        assert!(!drawn("resource-request-banner", cx), "the banner goes");
+        assert!(!drawn("resource-request-marker", cx), "the marker goes");
         Ok(())
     })());
 }
@@ -281,9 +229,10 @@ fn dont_allow_on_waiting_permissions_records_a_decline(cx: &mut gpui::TestAppCon
         let (view, cx) = scratch.open(cx);
         let resource_id = scratch.resource_id.clone();
         select(&view, &resource_id, cx);
-        click(cx, &SharedString::from("resource-request-dont-allow"));
+        click("resource-request-dont-allow", cx);
+        settle_library(cx);
 
-        assert!(!drawn(cx, "resource-request-banner"));
+        assert!(!drawn("resource-request-banner", cx));
         assert!(!std::fs::read_to_string(scratch.delivered("SKILL.md"))?.contains("allowed-tools"));
         let declines = storage::library_store::LibraryStore::open(scratch.library.path())?
             .file_declines(resource_id.as_str())?;
@@ -377,40 +326,40 @@ fn tools_an_agent_added_wait_on_the_skill_and_allow_applies_them(cx: &mut gpui::
         assert!(!content(&library, &resource_id)?.contains("allowed-tools"));
         let (view, cx) = open_library(cx, &library);
         assert_eq!(
-            label_of(cx, "resource-request-marker").as_deref(),
+            label_of("resource-request-marker", cx).as_deref(),
             Some("Wants more tools")
         );
         select(&view, &resource_id, cx);
         assert_eq!(
-            label_of(cx, "resource-request-title").as_deref(),
+            label_of("resource-request-title", cx).as_deref(),
             Some("Claude wants release-notes to run 2 tools without asking")
         );
         assert_eq!(
-            label_of(cx, "resource-request-asks").as_deref(),
+            label_of("resource-request-asks", cx).as_deref(),
             Some("Bash(git push:*), WebFetch")
         );
         assert_eq!(
-            label_of(cx, "resource-request-note").as_deref(),
+            label_of("resource-request-note", cx).as_deref(),
             Some(
                 "Only these tools wait for you. Anything else Claude changed is already applied, and Version history can undo it."
             )
         );
-        click(cx, &SharedString::from("resource-request-allow"));
+        click("resource-request-allow", cx);
+        settle_library(cx);
         assert!(
             content(&library, &resource_id)?.contains("allowed-tools: Bash(git push:*), WebFetch")
         );
         assert_eq!(permission_requests(&library)?, 0);
-        assert!(!drawn(cx, "resource-request-banner"));
-        assert!(!drawn(cx, "resource-request-marker"));
+        assert!(!drawn("resource-request-banner", cx));
+        assert!(!drawn("resource-request-marker", cx));
         assert!(heading_focused(cx), "focus moves to the details heading");
         Ok(())
     })());
 }
 
 fn heading_focused(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         desktop_ui::rendered_node(window, "resource-name").focused() == Some(true)
     })
 }
@@ -422,13 +371,14 @@ fn dont_allow_drops_the_tools_an_agent_added(cx: &mut gpui::TestAppContext) {
         let (library, resource_id) = agent_widened()?;
         let (view, cx) = open_library(cx, &library);
         select(&view, &resource_id, cx);
-        click(cx, &SharedString::from("resource-request-dont-allow"));
+        click("resource-request-dont-allow", cx);
+        settle_library(cx);
         assert_eq!(permission_requests(&library)?, 0);
         let kept = content(&library, &resource_id)?;
         assert!(kept.contains("then push."), "{kept}");
         assert!(!kept.contains("allowed-tools"), "{kept}");
-        assert!(!drawn(cx, "resource-request-banner"));
-        assert!(!drawn(cx, "resource-request-marker"));
+        assert!(!drawn("resource-request-banner", cx));
+        assert!(!drawn("resource-request-marker", cx));
         assert!(heading_focused(cx), "focus moves to the details heading");
         Ok(())
     })());
@@ -451,7 +401,7 @@ fn a_proposed_source_is_announced_and_listed_in_settings(cx: &mut gpui::TestAppC
         let (view, cx) = open_library(cx, &library);
         assert_eq!(notice_count(cx), 1, "one notice");
         assert_eq!(
-            label_of(cx, "request-notice-review").as_deref(),
+            label_of("request-notice-review", cx).as_deref(),
             Some("Review acme/skills"),
             "the notice offers Review"
         );
@@ -460,19 +410,20 @@ fn a_proposed_source_is_announced_and_listed_in_settings(cx: &mut gpui::TestAppC
         });
         settle_library(cx);
         assert_eq!(
-            label_of(cx, "source-request-0").as_deref(),
+            label_of("source-request-0", cx).as_deref(),
             Some("Claude wants to add acme/skills as a source")
         );
         assert_eq!(
-            label_of(cx, "source-request-review-0").as_deref(),
+            label_of("source-request-review-0", cx).as_deref(),
             Some("Review acme/skills")
         );
-        click(cx, &SharedString::from("source-request-dismiss-0"));
+        click("source-request-dismiss-0", cx);
+        settle_library(cx);
         assert!(
             requests(&library)?.is_empty(),
             "Dismiss removes the request"
         );
-        assert!(!drawn(cx, "source-request-0"));
+        assert!(!drawn("source-request-0", cx));
         Ok(())
     })());
 }
@@ -508,15 +459,15 @@ fn a_trust_request_is_listed_in_agent_settings(cx: &mut gpui::TestAppContext) {
     });
     settle_library(cx);
     assert_eq!(
-        label_of(cx, "trust-request-0").as_deref(),
+        label_of("trust-request-0", cx).as_deref(),
         Some("Terminal asks to trust release-tools")
     );
     assert_eq!(
-        label_of(cx, "trust-request-review-0").as_deref(),
+        label_of("trust-request-review-0", cx).as_deref(),
         Some("Review release-tools")
     );
     assert_eq!(
-        label_of(cx, "trust-request-dismiss-0").as_deref(),
+        label_of("trust-request-dismiss-0", cx).as_deref(),
         Some("Don't allow release-tools")
     );
 }
@@ -561,10 +512,10 @@ fn an_approval_link_opens_the_skill_whose_tools_wait(cx: &mut gpui::TestAppConte
         assert_eq!(shown.route, desktop_app::navigation::Route::Resources);
         assert_eq!(shown.resource_id.as_ref(), Some(&resource_id));
         assert_eq!(
-            label_of(cx, "resource-request-title").as_deref(),
+            label_of("resource-request-title", cx).as_deref(),
             Some("Claude wants release-notes to run 2 tools without asking")
         );
-        assert!(drawn(cx, "resource-request-allow"));
+        assert!(drawn("resource-request-allow", cx));
         assert_eq!(
             permission_requests(&library)?,
             1,
@@ -610,7 +561,8 @@ fn an_approval_link_to_a_request_answered_here_opens_its_skill(cx: &mut gpui::Te
         let (view, cx) = open_library(cx, &library);
         let link = domain::approval_link::ApprovalLink::Permissions(request.id);
         open_link(&view, link.clone(), cx);
-        click(cx, &SharedString::from("resource-request-allow"));
+        click("resource-request-allow", cx);
+        settle_library(cx);
         settle_library(cx);
         assert_eq!(permission_requests(&library)?, 0);
         view.update_in(cx, |view, window, cx| {

@@ -7,6 +7,7 @@ use crate::actions::{NavigateBack, ShowResources, ShowSettings};
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::state::{EditorDraft, ResourceEditorState};
 use crate::shell::navigation::SettingsPage;
+use crate::test_harness::notice_count;
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
 
@@ -80,10 +81,6 @@ fn open_dirty_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestCont
     settle_library(cx);
     assert!(instruction_target(view, cx).is_some());
     assert!(editor_open(view, cx));
-}
-
-fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 fn leave_and_answer(

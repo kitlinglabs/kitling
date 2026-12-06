@@ -1,6 +1,6 @@
 use super::*;
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{TempLibrary, open_library, settle_library};
+use crate::test_harness::{TempLibrary, open_library, redraw, settle_library};
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
 
@@ -8,9 +8,8 @@ fn drawn(
     suffix: &[gpui::ElementId],
     cx: &mut gpui::VisualTestContext,
 ) -> Option<gpui_base::test_support::ElementSnapshot> {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         gpui_base::test_support::snapshots(window)
             .into_iter()
             .find(|node| node.path().ends_with(suffix))
@@ -327,9 +326,8 @@ fn detail_more_actions_offers_show_in_finder_and_open_in_editor(cx: &mut gpui::T
     settle_library(cx);
 
     click(&["resource-more-actions".into()], cx);
-    let labels = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    let labels = cx.update(|window, _| {
         gpui_base::test_support::snapshots(window)
             .into_iter()
             .filter_map(|node| node.label().map(str::to_owned))

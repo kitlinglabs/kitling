@@ -1,6 +1,10 @@
 //! Tests for `context_view.rs`.
 
 use super::*;
+use crate::test_harness::{
+    HistoryStep, advance_past_every_retry, any_keyed_row, click, drawn, fault, fault_in,
+    reopen_shell, step_history,
+};
 use domain::content_proposal::{ContextSave, NoteChange};
 use domain::identifiers::{ContextCollectionId, ContextFileId, ProjectId};
 use domain::prompt_context::{
@@ -453,16 +457,6 @@ fn type_note(text: &str, view: &Entity<ContextView>, cx: &mut VisualTestContext)
     cx.run_until_parked();
 }
 
-fn reopen_shell(
-    shell: &crate::shell::desktop_shell::KitlingDesktop,
-    window: &Window,
-    cx: &mut Context<crate::shell::desktop_shell::KitlingDesktop>,
-) {
-    shell
-        .library
-        .update(cx, |library, cx| library.open_library(window, cx));
-}
-
 #[gpui::test]
 fn a_note_save_answered_after_a_reopen_moves_the_baseline(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
@@ -856,8 +850,8 @@ fn history_never_reopens_a_deleted_context(cx: &mut TestAppContext) {
     });
     crate::test_harness::settle_library(cx);
 
-    step_history(&shell, true, cx);
-    step_history(&shell, true, cx);
+    step_history(&shell, HistoryStep::Back, cx);
+    step_history(&shell, HistoryStep::Back, cx);
     crate::test_harness::settle_library(cx);
 
     assert_eq!(
@@ -927,7 +921,7 @@ fn history_never_reopens_a_context_deleted_elsewhere(cx: &mut TestAppContext) {
         )
         .unwrap_or_else(|error| panic!("delete the Work context: {error}"));
 
-    step_history(&shell, true, cx);
+    step_history(&shell, HistoryStep::Back, cx);
     crate::test_harness::settle_library(cx);
 
     assert_eq!(
@@ -957,21 +951,6 @@ fn history_never_reopens_a_context_deleted_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(entry, shown, "the history and the view disagree");
 }
 
-fn step_history(
-    shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
-    back: bool,
-    cx: &mut VisualTestContext,
-) {
-    shell.update_in(cx, |shell, window, cx| {
-        if back {
-            shell.navigate_back(&crate::actions::NavigateBack, window, cx);
-        } else {
-            shell.navigate_forward(&crate::actions::NavigateForward, window, cx);
-        }
-    });
-    cx.run_until_parked();
-}
-
 fn history_and_view_context(
     shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
     view: &Entity<ContextView>,
@@ -996,7 +975,7 @@ fn back_from_an_edited_note_keeps_the_draft(cx: &mut TestAppContext) {
     use crate::test_harness::TempLibrary;
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
     let (shell, view, cx) = open_edited_note(cx, &library);
-    step_history(&shell, true, cx);
+    step_history(&shell, HistoryStep::Back, cx);
     assert!(!cx.has_pending_prompt(), "Back asks nothing");
     assert_eq!(
         shell.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
@@ -1009,7 +988,7 @@ fn back_from_an_edited_note_keeps_the_draft(cx: &mut TestAppContext) {
     let [entry, shown] = history_and_view_context(&shell, &view, cx);
     assert_eq!(entry, shown, "the history and the view disagree");
 
-    step_history(&shell, false, cx);
+    step_history(&shell, HistoryStep::Forward, cx);
     assert_eq!(
         shell.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
         desktop_app::navigation::Route::Contexts
@@ -1151,7 +1130,7 @@ fn a_context_change_refused_while_detached_says_so(cx: &mut TestAppContext) {
     use crate::test_harness::{TempLibrary, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
     let (shell, view, cx) = open_edited_note(cx, &library);
-    shell.update_in(cx, |shell, window, cx| reopen_shell(shell, window, cx));
+    shell.update_in(cx, reopen_shell);
     view.update_in(cx, |view, window, cx| {
         assert!(
             view.collections.request_handle().is_none(),
@@ -1299,46 +1278,11 @@ fn tab_leaves_the_note_editor_without_editing_it(cx: &mut TestAppContext) {
 // The page's read states (docs/testing.md, "Routes that read data"), with the Library's reads
 // faulted as a verify scenario faults them.
 
-use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault, VerifyFaults};
+use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault};
 use std::time::Duration;
-
-fn any_context_row(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        !crate::test_harness::keyed_rows("context-row-item", window).is_empty()
-    })
-}
-
-fn drawn(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) -> bool {
-    let id = id.into();
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        gpui_base::test_support::snapshots(window)
-            .iter()
-            .any(|node| node.path().last() == Some(&id))
-    })
-}
-
-fn fault(faults: &[ReadFault], cx: &TestAppContext) {
-    cx.update(|cx| VerifyFaults::install(cx, faults));
-}
-
-fn fault_in(faults: &[ReadFault], cx: &mut VisualTestContext) {
-    cx.update(|_, cx| VerifyFaults::install(cx, faults));
-}
 
 fn page_fault(answer: FaultAnswer) -> ReadFault {
     ReadFault::content(ContentRead::ContextCollections, answer)
-}
-
-fn click(id: &'static str, cx: &mut VisualTestContext) {
-    let center = cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, id).bounds().center()
-    });
-    cx.simulate_click(center, gpui::Modifiers::default());
 }
 
 #[gpui::test]
@@ -1399,7 +1343,7 @@ fn a_failed_refresh_keeps_the_contexts(cx: &mut TestAppContext) {
         shell.show_contexts(&crate::actions::ShowContexts, window, cx);
     });
     crate::test_harness::settle_library(cx);
-    assert!(any_context_row(cx));
+    assert!(any_keyed_row("context-row-item", cx));
     fault_in(&[page_fault(FaultAnswer::Fail)], cx);
     cx.update(|_, cx| {
         let library = shell
@@ -1417,7 +1361,7 @@ fn a_failed_refresh_keeps_the_contexts(cx: &mut TestAppContext) {
             .invalidate_context_queries_for_test(&library);
     });
     crate::test_harness::settle_library(cx);
-    assert!(any_context_row(cx), "the Contexts stay");
+    assert!(any_keyed_row("context-row-item", cx), "the Contexts stay");
     assert!(!drawn("contexts-load-error", cx), "no full-page error");
     assert!(!drawn("context-list-error", cx), "no alert over the list");
     cx.update(|window, _| {
@@ -1454,7 +1398,7 @@ fn busy_contexts_are_retried_quietly_until_they_load(cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_millis(100));
         crate::test_harness::settle_library(cx);
     }
-    assert!(any_context_row(cx), "the Contexts load");
+    assert!(any_keyed_row("context-row-item", cx), "the Contexts load");
 }
 
 #[gpui::test]
@@ -1509,24 +1453,15 @@ fn a_context_that_fails_to_open_offers_a_retry(cx: &mut TestAppContext) {
 }
 
 fn advance_quietly(steps: usize, cx: &mut VisualTestContext) {
-    for step in 0..steps {
-        for id in [
+    crate::test_harness::advance_quietly(
+        &[
             "context-load-error",
             "context-refresh-failed",
             "context-error",
-        ] {
-            assert!(!drawn(id, cx), "{id} drawn at step {step}");
-        }
-        cx.executor().advance_clock(Duration::from_millis(100));
-        crate::test_harness::settle_library(cx);
-    }
-}
-
-fn advance_past_every_retry(cx: &mut VisualTestContext) {
-    for pause in crate::busy_backoff::BUSY_BACKOFF {
-        cx.executor().advance_clock(pause);
-        crate::test_harness::settle_library(cx);
-    }
+        ],
+        steps,
+        cx,
+    );
 }
 
 fn invalidate_contexts(view: &Entity<ContextView>, cx: &mut VisualTestContext) {

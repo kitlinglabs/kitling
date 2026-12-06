@@ -1,14 +1,13 @@
 //! A notification macOS delivers is only posted; one it won't deliver shows as a toast in the
 //! open window, whose click and action button route like Notification Center's.
 
-use gpui_component::WindowExt as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use domain::identifiers::UpstreamSourceId;
 use engine::read_models::LibraryStatusReadModel;
 use gpui::{
-    AppContext as _, Context, IntoElement, Render, SharedString, Styled as _, SystemNotification,
+    AppContext as _, Context, IntoElement, Render, Styled as _, SystemNotification,
     SystemNotificationAction, TestAppContext, VisualTestContext, Window, div,
 };
 use runtime::outcomes::LibraryStatusUpdate;
@@ -17,7 +16,9 @@ use crate::actions::ShowUpdatedSource;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::shell::menu_bar::status_notification;
 use crate::shell::source_notifications::SHOW_UPDATE_ACTION;
-use crate::test_harness::{TempLibrary, open_library, settle_library};
+use crate::test_harness::{
+    TempLibrary, label_of, notice_count, open_library, redraw, settle_library,
+};
 use desktop_app::navigation::Route;
 
 struct Blank;
@@ -47,41 +48,17 @@ fn dispatched<A: gpui::Action + Clone>(cx: &mut VisualTestContext) -> Rc<RefCell
     seen
 }
 
-fn toast_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
-}
-
-fn draw(cx: &mut VisualTestContext) {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-    });
-}
-
 /// Clicks `id` on a freshly drawn frame. Toasts don't slide in during tests: `init` turns on
 /// reduced motion.
-fn click(cx: &mut VisualTestContext, id: &str) {
-    draw(cx);
-    let bounds = cx.update(|window, _| {
-        desktop_ui::rendered_node(window, SharedString::from(id.to_owned())).bounds()
-    });
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+fn click(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) {
+    crate::test_harness::click(id, cx);
     cx.run_until_parked();
     // A closing toast leaves the list once its exit has drawn.
-    draw(cx);
+    redraw(cx);
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     cx.run_until_parked();
-    draw(cx);
-}
-
-fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
-    draw(cx);
-    cx.update(|window, _| {
-        desktop_ui::rendered_node(window, SharedString::from(id.to_owned()))
-            .label()
-            .map(str::to_owned)
-    })
+    redraw(cx);
 }
 
 fn update_notification(source: &UpstreamSourceId) -> SystemNotification {
@@ -109,7 +86,7 @@ fn a_deliverable_notification_is_only_posted(cx: &mut TestAppContext) {
         cx.shown_system_notifications(),
         [update_notification(&source)]
     );
-    assert_eq!(toast_count(cx), 0);
+    assert_eq!(notice_count(cx), 0);
 }
 
 #[gpui::test]
@@ -120,15 +97,15 @@ fn an_undeliverable_update_shows_a_toast_whose_show_opens_its_skill(cx: &mut Tes
     cx.update(|_, cx| super::show(update_notification(&source), cx));
     cx.run_until_parked();
     assert!(cx.shown_system_notifications().is_empty());
-    assert_eq!(toast_count(cx), 1);
+    assert_eq!(notice_count(cx), 1);
     assert_eq!(
-        label_of(cx, SHOW_UPDATE_ACTION).as_deref(),
+        label_of(SHOW_UPDATE_ACTION, cx).as_deref(),
         Some("Show: backend has an update")
     );
 
-    click(cx, SHOW_UPDATE_ACTION);
+    click(SHOW_UPDATE_ACTION, cx);
     assert_eq!(*shown.borrow(), [ShowUpdatedSource(source)]);
-    assert_eq!(toast_count(cx), 0, "Show closes the toast");
+    assert_eq!(notice_count(cx), 0, "Show closes the toast");
 }
 
 fn attention_notification() -> SystemNotification {
@@ -177,8 +154,8 @@ fn an_undeliverable_status_notification_shows_a_toast_whose_open_shows_resources
     let open = notification.actions[0].id.to_string();
     cx.update(|_, cx| super::show(notification, cx));
     settle_library(cx);
-    assert_eq!(toast_count(cx), 1);
-    draw(cx);
+    assert_eq!(notice_count(cx), 1);
+    redraw(cx);
     let alerts = cx.update(|window, _| {
         gpui_base::test_support::snapshots(window)
             .iter()
@@ -187,9 +164,9 @@ fn an_undeliverable_status_notification_shows_a_toast_whose_open_shows_resources
     });
     assert!(alerts >= 1, "the toast is an alert");
 
-    click(cx, &open);
+    click(open, cx);
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
-    assert_eq!(toast_count(cx), 0, "Open closes the toast");
+    assert_eq!(notice_count(cx), 0, "Open closes the toast");
 }
 
 #[gpui::test]
@@ -203,14 +180,14 @@ fn a_status_notification_waits_while_setup_shows(cx: &mut TestAppContext) {
         crate::shell::editor_lifecycle::announce_unless_setup(attention_notification(), cx);
     });
     settle_library(cx);
-    assert_eq!(toast_count(cx), 0, "nothing points away from Setup");
+    assert_eq!(notice_count(cx), 0, "nothing points away from Setup");
 
     view.update_in(cx, |view, window, cx| {
         view.set_route(Route::Resources, window, cx);
     });
     settle_library(cx);
     assert_eq!(
-        toast_count(cx),
+        notice_count(cx),
         1,
         "the held notification shows once Setup ends"
     );

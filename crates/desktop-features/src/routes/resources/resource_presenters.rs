@@ -1657,4 +1657,4 @@ pub(crate) fn render_resource_edit_status(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

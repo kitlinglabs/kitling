@@ -3,62 +3,63 @@
 //! delivers the watcher batch a disk change would produce.
 
 use super::*;
-use crate::test_harness::{TempLibrary, collection_pane, inspector, open_library, settle_library};
+use crate::routes::resources::resource_inspector::ResourceInspectorView;
+use crate::test_harness::{
+    TempLibrary, TestResult, check, inspector, open_library, redraw, rendered, select,
+    settle_library,
+};
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use domain::identifiers::ResourceId;
 use engine::commands::OperationKind;
 use gpui::VisualTestContext;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+/// One of the inspector's text fields.
+#[derive(Clone, Copy)]
+enum Field {
+    Name,
+    Description,
+    Content,
+}
 
-/// `#[gpui::test]` functions return `()`: each scenario returns a `Result` and fails here.
-fn check(result: TestResult) {
-    if let Err(error) = result {
-        panic!("{error}");
+impl Field {
+    fn focus_handle(self, inspector: &ResourceInspectorView, cx: &gpui::App) -> gpui::FocusHandle {
+        match self {
+            Self::Name => inspector.name().read(cx).focus_handle(cx),
+            Self::Description => inspector.description().read(cx).focus_handle(cx),
+            Self::Content => inspector.content().read(cx).focus_handle(cx),
+        }
+    }
+
+    fn text(self, inspector: &ResourceInspectorView, cx: &gpui::App) -> String {
+        match self {
+            Self::Name => inspector.name().read(cx).value(),
+            Self::Description => inspector.description().read(cx).value(),
+            Self::Content => inspector.content().read(cx).value(),
+        }
+        .to_string()
     }
 }
 
-fn select(view: &Entity<KitlingDesktop>, resource_id: &ResourceId, cx: &mut VisualTestContext) {
-    let collection = view.read_with(cx, collection_pane);
-    collection.update(cx, |_, cx| {
-        cx.emit(
-            crate::routes::library::library_collection_view::ResourceCollectionEvent::Select {
-                resource_id: resource_id.clone(),
-            },
-        );
-    });
-    settle_library(cx);
+fn inspector_text(view: &Entity<KitlingDesktop>, field: Field, cx: &VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| field.text(inspector(view, cx).read(cx), cx))
 }
 
-fn type_into_inspector(view: &Entity<KitlingDesktop>, text: &str, cx: &mut VisualTestContext) {
+/// Starts editing and focuses `field`.
+fn edit_field(view: &Entity<KitlingDesktop>, field: Field, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, window, cx| {
-        inspector(view, cx).update(cx, |inspector, cx| {
-            inspector.start_editing(window, cx);
-        });
-    });
-    settle_library(cx);
-    view.update_in(cx, |view, window, cx| {
-        let focus = inspector(view, cx)
-            .read(cx)
-            .content()
-            .read(cx)
-            .focus_handle(cx);
+        let inspector = inspector(view, cx);
+        inspector.update(cx, |inspector, cx| inspector.start_editing(window, cx));
+        let focus = field.focus_handle(inspector.read(cx), cx);
         focus.focus(window, cx);
     });
     settle_library(cx);
-    cx.simulate_input(text);
-    settle_library(cx);
 }
 
-fn inspector_content(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> String {
-    view.read_with(cx, |view, cx| {
-        inspector(view, cx)
-            .read(cx)
-            .content()
-            .read(cx)
-            .value()
-            .to_string()
-    })
+/// Types `text` at the start of `field`.
+fn type_into(view: &Entity<KitlingDesktop>, field: Field, text: &str, cx: &mut VisualTestContext) {
+    edit_field(view, field, cx);
+    cx.simulate_input(text);
+    settle_library(cx);
 }
 
 fn edit_status(
@@ -121,9 +122,9 @@ fn open_with_drafted_edit(
     let head = library.head(&resource_id)?;
     let (view, cx) = open_library(cx, &library);
     select(&view, &resource_id, cx);
-    assert_eq!(inspector_content(&view, cx), "# Review");
-    type_into_inspector(&view, "Draft ", cx);
-    assert_eq!(inspector_content(&view, cx), "Draft # Review");
+    assert_eq!(inspector_text(&view, Field::Content, cx), "# Review");
+    type_into(&view, Field::Content, "Draft ", cx);
+    assert_eq!(inspector_text(&view, Field::Content, cx), "Draft # Review");
     write_draft(cx);
     let draft = stored_draft(&view, &resource_id, cx)?.ok_or("the edit stores no draft")?;
     assert_eq!(draft.content(), "Draft # Review");
@@ -242,14 +243,17 @@ fn another_writers_commit_refreshes_the_list_and_the_inspector(cx: &mut gpui::Te
         library.update_skill(&resource_id, "Renamed", "# Changed elsewhere", &head)?;
         settle_library(cx);
         assert_eq!(
-            inspector_content(&view, cx),
+            inspector_text(&view, Field::Content, cx),
             "# Review",
             "nothing refreshes before the watcher reports the change"
         );
 
         deliver_canonical_change(&view, &resource_id, cx)?;
         assert_eq!(listed_names(&view, cx), ["Renamed"]);
-        assert_eq!(inspector_content(&view, cx), "# Changed elsewhere");
+        assert_eq!(
+            inspector_text(&view, Field::Content, cx),
+            "# Changed elsewhere"
+        );
         assert_eq!(
             edit_status(&view, cx),
             Some(desktop_app::resource_edit_session::ResourceEditStatus::Clean)
@@ -268,12 +272,12 @@ fn another_writers_commit_keeps_an_unsaved_local_edit(cx: &mut gpui::TestAppCont
         let head = library.head(&resource_id)?;
         let (view, cx) = open_library(cx, &library);
         select(&view, &resource_id, cx);
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
 
         library.update_skill(&resource_id, "Renamed", "# Changed elsewhere", &head)?;
         deliver_canonical_change(&view, &resource_id, cx)?;
         assert_eq!(listed_names(&view, cx), ["Renamed"]);
-        assert_eq!(inspector_content(&view, cx), "Local # Review");
+        assert_eq!(inspector_text(&view, Field::Content, cx), "Local # Review");
         assert_eq!(
             edit_status(&view, cx),
             Some(desktop_app::resource_edit_session::ResourceEditStatus::Conflict)
@@ -306,7 +310,7 @@ fn saving_over_a_stale_head_shows_the_conflict_and_keeps_the_edit(cx: &mut gpui:
         let head = library.head(&resource_id)?;
         let (view, cx) = open_library(cx, &library);
         select(&view, &resource_id, cx);
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         library.update_skill(&resource_id, "Review", "# Changed elsewhere", &head)?;
         let competing = library.head(&resource_id)?;
         assert_eq!(
@@ -326,70 +330,17 @@ fn saving_over_a_stale_head_shows_the_conflict_and_keeps_the_edit(cx: &mut gpui:
             cx.debug_bounds("resource-edit-status").is_some(),
             "the inspector shows the edit's status"
         );
-        assert_eq!(inspector_content(&view, cx), "Local # Review");
+        assert_eq!(inspector_text(&view, Field::Content, cx), "Local # Review");
         assert_eq!(library.head(&resource_id)?, competing);
         Ok(())
     })());
 }
 
-fn edit_field(
-    view: &Entity<KitlingDesktop>,
-    focus: fn(
-        &crate::routes::resources::resource_inspector::ResourceInspectorView,
-        &gpui::App,
-    ) -> gpui::FocusHandle,
-    cx: &mut VisualTestContext,
-) {
-    view.update_in(cx, |view, window, cx| {
-        let inspector = inspector(view, cx);
-        inspector.update(cx, |inspector, cx| inspector.start_editing(window, cx));
-        let focus = focus(inspector.read(cx), cx);
-        focus.focus(window, cx);
-    });
-    settle_library(cx);
-}
-
-fn type_into_description(view: &Entity<KitlingDesktop>, text: &str, cx: &mut VisualTestContext) {
-    edit_field(
-        view,
-        |inspector, cx| inspector.description().read(cx).focus_handle(cx),
-        cx,
-    );
-    cx.simulate_input(text);
-    settle_library(cx);
-}
-
 fn retype_name(view: &Entity<KitlingDesktop>, text: &str, cx: &mut VisualTestContext) {
-    edit_field(
-        view,
-        |inspector, cx| inspector.name().read(cx).focus_handle(cx),
-        cx,
-    );
+    edit_field(view, Field::Name, cx);
     cx.simulate_keystrokes("cmd-a");
     cx.simulate_input(text);
     settle_library(cx);
-}
-
-fn inspector_description(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> String {
-    view.read_with(cx, |view, cx| {
-        inspector(view, cx)
-            .read(cx)
-            .description()
-            .read(cx)
-            .value()
-            .to_string()
-    })
-}
-
-fn inspector_name(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> String {
-    view.read_with(cx, |view, cx| {
-        inspector(view, cx)
-            .read(cx)
-            .name()
-            .read(cx)
-            .value()
-            .to_string()
-    })
 }
 
 fn pause(cx: &mut VisualTestContext) {
@@ -431,7 +382,7 @@ fn open_with_selected_skill(
 fn typing_with_pauses_creates_no_version(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_description(&view, "Checks ", cx);
+        type_into(&view, Field::Description, "Checks ", cx);
         pause(cx);
         cx.simulate_input("diffs");
         pause(cx);
@@ -458,26 +409,25 @@ fn press_done(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
 fn done_commits_every_field_as_one_version(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_description(&view, "Checks ", cx);
+        type_into(&view, Field::Description, "Checks ", cx);
         pause(cx);
         cx.simulate_input("diffs");
         pause(cx);
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         pause(cx);
         assert_eq!(library.revision_count(&resource_id)?, 1);
         press_done(&view, cx);
         assert_eq!(library.revision_count(&resource_id)?, 2);
-        assert_eq!(inspector_description(&view, cx), "Checks diffs");
-        assert_eq!(inspector_content(&view, cx), "Local # Review");
+        assert_eq!(
+            inspector_text(&view, Field::Description, cx),
+            "Checks diffs"
+        );
+        assert_eq!(inspector_text(&view, Field::Content, cx), "Local # Review");
         assert_eq!(
             edit_status(&view, cx),
             Some(desktop_app::resource_edit_session::ResourceEditStatus::Clean)
         );
-        edit_field(
-            &view,
-            |inspector, cx| inspector.content().read(cx).focus_handle(cx),
-            cx,
-        );
+        edit_field(&view, Field::Content, cx);
         press_done(&view, cx);
         assert_eq!(
             library.revision_count(&resource_id)?,
@@ -500,7 +450,7 @@ fn focus_list(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
 fn leaving_a_field_creates_no_version(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_description(&view, "Checks diffs", cx);
+        type_into(&view, Field::Description, "Checks diffs", cx);
         retype_name(&view, "review", cx);
         focus_list(&view, cx);
         assert_eq!(library.revision_count(&resource_id)?, 1);
@@ -548,14 +498,14 @@ fn escape_while_editing_cancels(cx: &mut gpui::TestAppContext) {
         cx.simulate_prompt_answer("Keep editing");
         settle_library(cx);
         assert!(editing(&view, cx), "Keep editing stays in Edit");
-        assert_eq!(inspector_name(&view, cx), "Review v2");
+        assert_eq!(inspector_text(&view, Field::Name, cx), "Review v2");
 
         cx.simulate_keystrokes("escape");
         settle_library(cx);
         cx.simulate_prompt_answer("Discard changes");
         settle_library(cx);
         assert!(!editing(&view, cx));
-        assert_eq!(inspector_name(&view, cx), "Review");
+        assert_eq!(inspector_text(&view, Field::Name, cx), "Review");
         assert_eq!(library.revision_count(&resource_id)?, 1);
         assert_eq!(
             edit_status(&view, cx),
@@ -568,11 +518,7 @@ fn escape_while_editing_cancels(cx: &mut gpui::TestAppContext) {
             );
         });
 
-        edit_field(
-            &view,
-            |inspector, cx| inspector.description().read(cx).focus_handle(cx),
-            cx,
-        );
+        edit_field(&view, Field::Description, cx);
         cx.simulate_keystrokes("escape");
         settle_library(cx);
         assert!(
@@ -592,13 +538,9 @@ fn escape_while_editing_cancels(cx: &mut gpui::TestAppContext) {
 fn escape_while_editing_cancels_typing_in_description_and_body(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        let description = inspector_description(&view, cx);
-        let body = inspector_content(&view, cx);
-        edit_field(
-            &view,
-            |inspector, cx| inspector.description().read(cx).focus_handle(cx),
-            cx,
-        );
+        let description = inspector_text(&view, Field::Description, cx);
+        let body = inspector_text(&view, Field::Content, cx);
+        edit_field(&view, Field::Description, cx);
         cx.simulate_keystrokes("x y z escape");
         assert!(
             cx.has_pending_prompt(),
@@ -607,13 +549,9 @@ fn escape_while_editing_cancels_typing_in_description_and_body(cx: &mut gpui::Te
         cx.simulate_prompt_answer("Discard changes");
         settle_library(cx);
         assert!(!editing(&view, cx));
-        assert_eq!(inspector_description(&view, cx), description);
+        assert_eq!(inspector_text(&view, Field::Description, cx), description);
 
-        edit_field(
-            &view,
-            |inspector, cx| inspector.content().read(cx).focus_handle(cx),
-            cx,
-        );
+        edit_field(&view, Field::Content, cx);
         cx.simulate_keystrokes("x y z escape");
         assert!(
             cx.has_pending_prompt(),
@@ -622,15 +560,11 @@ fn escape_while_editing_cancels_typing_in_description_and_body(cx: &mut gpui::Te
         cx.simulate_prompt_answer("Discard changes");
         settle_library(cx);
         assert!(!editing(&view, cx));
-        assert_eq!(inspector_content(&view, cx), body);
+        assert_eq!(inspector_text(&view, Field::Content, cx), body);
 
         // Text in the field the edit has not been told about (an input that set its value
         // without a change event) is still unsaved.
-        edit_field(
-            &view,
-            |inspector, cx| inspector.description().read(cx).focus_handle(cx),
-            cx,
-        );
+        edit_field(&view, Field::Description, cx);
         view.update_in(cx, |view, window, cx| {
             let field = inspector(view, cx).read(cx).description().clone();
             field.update(cx, |input, cx| input.set_value("Unrecorded", window, cx));
@@ -643,7 +577,7 @@ fn escape_while_editing_cancels_typing_in_description_and_body(cx: &mut gpui::Te
         cx.simulate_prompt_answer("Discard changes");
         settle_library(cx);
         assert!(!editing(&view, cx));
-        assert_eq!(inspector_description(&view, cx), description);
+        assert_eq!(inspector_text(&view, Field::Description, cx), description);
         assert_eq!(library.revision_count(&resource_id)?, 1);
         Ok(())
     })());
@@ -655,7 +589,7 @@ fn escape_while_editing_cancels_typing_in_description_and_body(cx: &mut gpui::Te
 fn an_unfinished_edit_is_kept_as_a_recoverable_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_description(&view, "Checks diffs", cx);
+        type_into(&view, Field::Description, "Checks diffs", cx);
         pause(cx);
         assert!(stored_draft(&view, &resource_id, cx)?.is_some());
 
@@ -675,7 +609,10 @@ fn an_unfinished_edit_is_kept_as_a_recoverable_draft(cx: &mut gpui::TestAppConte
         );
         cx.simulate_prompt_answer("Restore draft");
         settle_library(cx);
-        assert_eq!(inspector_description(&view, cx), "Checks diffs");
+        assert_eq!(
+            inspector_text(&view, Field::Description, cx),
+            "Checks diffs"
+        );
         assert_eq!(library.revision_count(&resource_id)?, 1);
         Ok(())
     })());
@@ -686,7 +623,7 @@ fn choosing_another_resource_commits_the_edit(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
         let other = library.create_skill("Deploy", "# Deploy")?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         pause(cx);
         select(&view, &other, cx);
         assert_eq!(library.revision_count(&resource_id)?, 2);
@@ -705,7 +642,7 @@ fn renaming_asks_before_changing_the_invocation_name(cx: &mut gpui::TestAppConte
         assert!(cx.has_pending_prompt(), "the rename asks first");
         cx.simulate_prompt_answer("Cancel");
         settle_library(cx);
-        assert_eq!(inspector_name(&view, cx), "Review");
+        assert_eq!(inspector_text(&view, Field::Name, cx), "Review");
         assert_eq!(library.revision_count(&resource_id)?, 1);
 
         retype_name(&view, "Code review", cx);
@@ -749,7 +686,7 @@ fn saving_on_close_asks_before_a_rename(cx: &mut gpui::TestAppContext) {
             Some(false),
             "declining the rename cancels the close"
         );
-        assert_eq!(inspector_name(&view, cx), "Review");
+        assert_eq!(inspector_text(&view, Field::Name, cx), "Review");
         assert_eq!(library.revision_count(&resource_id)?, 1);
 
         retype_name(&view, "Code review", cx);
@@ -777,10 +714,6 @@ fn a_rename_that_keeps_the_invocation_name_commits_without_asking(cx: &mut gpui:
 
 fn editing(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> bool {
     view.read_with(cx, |view, cx| inspector(view, cx).read(cx).editing())
-}
-
-fn rendered(id: &'static str, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, _| gpui_base::test_support::find(window, &[], &id.into()).is_some())
 }
 
 fn click_selector(selector: &'static str, cx: &mut VisualTestContext) -> TestResult {
@@ -904,7 +837,7 @@ fn the_unsaved_row_shows_while_dirty_and_save_clears_it(cx: &mut gpui::TestAppCo
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
         assert!(!rendered("resource-unsaved-row", cx));
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         cx.update(|window, _| {
             let row = desktop_ui::rendered_node(window, "resource-unsaved-row");
             assert_eq!(row.role(), Some(gpui::Role::Status));
@@ -934,14 +867,14 @@ fn the_unsaved_row_shows_while_dirty_and_save_clears_it(cx: &mut gpui::TestAppCo
 fn cancel_clears_the_unsaved_row_and_the_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         write_draft(cx);
         assert!(stored_draft(&view, &resource_id, cx)?.is_some());
         click_control("cancel-resource-edit", cx);
         assert!(!cx.has_pending_prompt(), "Cancel was the answer");
         assert!(!rendered("resource-unsaved-row", cx));
         assert!(!editing(&view, cx));
-        assert_eq!(inspector_content(&view, cx), "# Review");
+        assert_eq!(inspector_text(&view, Field::Content, cx), "# Review");
         assert_eq!(stored_draft(&view, &resource_id, cx)?, None);
         assert_eq!(library.revision_count(&resource_id)?, 1);
         Ok(())
@@ -979,7 +912,7 @@ fn a_narrow_details_pane_keeps_one_column(cx: &mut gpui::TestAppContext) {
                 "{id} starts on the column's edge: {reading:?}"
             );
         }
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         let editing = edges(
             cx,
             &[
@@ -1636,7 +1569,7 @@ fn use_this_version_creates_a_new_head_with_the_old_digest(cx: &mut gpui::TestAp
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
         let original = library.revision_digests(&resource_id)?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         cx.simulate_keystrokes("cmd-s");
         settle_library(cx);
         assert_eq!(library.revision_count(&resource_id)?, 2);
@@ -1679,10 +1612,7 @@ fn use_this_version_creates_a_new_head_with_the_old_digest(cx: &mut gpui::TestAp
 /// Draws a fresh frame so a new notification's buttons can be found. Notifications don't slide in
 /// during tests: the harness turns on reduced motion.
 fn settle_notifications(cx: &mut VisualTestContext) {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-    });
+    redraw(cx);
 }
 
 #[gpui::test]
@@ -1868,10 +1798,10 @@ fn use_this_version_with_unsaved_edits_asks_and_discards_them(cx: &mut gpui::Tes
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
         let original = library.revision_digests(&resource_id)?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         cx.simulate_keystrokes("cmd-s");
         settle_library(cx);
-        type_into_inspector(&view, "Unsaved ", cx);
+        type_into(&view, Field::Content, "Unsaved ", cx);
         write_draft(cx);
         assert!(stored_draft(&view, &resource_id, cx)?.is_some());
 
@@ -2459,9 +2389,8 @@ fn fault_details(
 
 fn painted(id: &'static str, cx: &mut VisualTestContext) -> bool {
     let id = gpui::ElementId::from(id);
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         gpui_base::test_support::snapshots(window)
             .iter()
             .any(|node| node.path().last() == Some(&id))
@@ -2788,8 +2717,8 @@ fn a_refused_discard_leaves_inspector_autosave_on(cx: &mut gpui::TestAppContext)
             cx,
             ..
         } = open_with_drafted_edit(cx)?;
-        type_into_inspector(&view, "More ", cx);
-        let latest = inspector_content(&view, cx);
+        type_into(&view, Field::Content, "More ", cx);
+        let latest = inspector_text(&view, Field::Content, cx);
         assert_ne!(latest, "Draft # Review");
         let allowed = Rc::new(Cell::new(None));
         cx.update(|window, cx| {
@@ -2807,7 +2736,7 @@ fn a_refused_discard_leaves_inspector_autosave_on(cx: &mut gpui::TestAppContext)
         cx.simulate_prompt_answer("Discard");
         settle_library(cx);
         assert_eq!(allowed.get(), Some(false), "the discard was not refused");
-        assert_eq!(inspector_content(&view, cx), latest);
+        assert_eq!(inspector_text(&view, Field::Content, cx), latest);
         // The re-open dropped the loaded detail; read it again, as the open inspector does.
         view.update_in(cx, |view, window, cx| {
             view.resource_route
@@ -2930,11 +2859,11 @@ fn description_field_edit_reaches_frontmatter_and_harness_copy(cx: &mut gpui::Te
         let (view, cx) = open_library(cx, &library);
         bind_app_keys(cx);
         select(&view, &resource_id, cx);
-        assert_eq!(inspector_content(&view, cx), "# Review");
-        type_into_description(&view, "Carefully ", cx);
+        assert_eq!(inspector_text(&view, Field::Content, cx), "# Review");
+        type_into(&view, Field::Description, "Carefully ", cx);
         press_done(&view, cx);
         assert_eq!(library.revision_count(&resource_id)?, 2);
-        assert_eq!(inspector_content(&view, cx), "# Review");
+        assert_eq!(inspector_text(&view, Field::Content, cx), "# Review");
         let expected = "---\nname: review\nlicense: MIT\ndescription: Carefully Checks diffs\n---\n\n# Review\n";
         let canonical = library
             .path()

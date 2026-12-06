@@ -1,9 +1,8 @@
 use super::*;
+use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
 use domain::resource::Resource;
-use domain::resource::ResourceKind;
 use engine::insights::activity::ActivityWindow;
 use engine::{
-    ids::{Generation, LibraryId},
     insights::activity::ResourceInsightSummary,
     queries::ResourcePageRequest,
     read_models::{ResourceListEntry, ResourcePage},
@@ -21,14 +20,13 @@ fn navigation_uses_published_order_and_handles_empty_indexed_pages() {
         snapshot.resources.push(hydrated_resource(id, ""));
     }
     let request = ResourcePageRequest::new(0, 3, "", None);
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
-    page.entries = snapshot
+    let entries = snapshot
         .resources
         .iter()
         .rev()
         .map(ResourceListEntry::from)
         .collect();
-    let page = std::sync::Arc::new(page);
+    let page = std::sync::Arc::new(test_resource_page(&request, entries));
     let view = crate::routes::library::library_projection::derive_resource_page_list_view(
         &page,
         crate::routes::library::library_presenters::resource_row_labels(&page, None, 0),
@@ -77,29 +75,18 @@ fn indexed_route_projection_uses_the_page(cx: &mut gpui::TestAppContext) {
                 crate::routes::library::library_projection::LIBRARY_RESOURCE_INSTRUCTION_FILTER,
             );
         let request = route.start_initial_resource_page_request(request);
-        let mut page =
-            ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
-        page.total_count = 1;
-        page.kind_counts = [1, 0, 0, 0];
-        page.entries.push(ResourceListEntry {
-            id: desktop_app::test_id("indexed-resource"),
-            slug: desktop_app::test_id("indexed-resource"),
-            name: "Indexed resource".to_owned(),
-            description: String::new(),
-            kind: ResourceKind::Skill,
-            file_count: 1,
-            source_count: 0,
-            tags: Vec::new(),
-            available_harnesses: Vec::new(),
-            plugin_harnesses: Vec::new(),
-            harness_source_status: None,
-            harness_installation_status: None,
-            insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
-            head: None,
-            off: false,
-            origin_summary: None,
-            edited_in: None,
-        });
+        let page = ResourcePage {
+            total_count: 1,
+            kind_counts: [1, 0, 0, 0],
+            ..test_resource_page(
+                &request,
+                vec![ResourceListEntry {
+                    name: "Indexed resource".to_owned(),
+                    insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
+                    ..test_list_entry("indexed-resource")
+                }],
+            )
+        };
         assert_eq!(
             route.accept_library_page(std::sync::Arc::new(page)),
             crate::routes::library::library_route::ResourcePageAcceptance::Initial

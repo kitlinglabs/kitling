@@ -1,7 +1,9 @@
 use super::*;
 use crate::routes::library::library_route::project_library_route_resources;
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{TempLibrary, open_another_window, open_library, settle_library};
+use crate::test_harness::{
+    TempLibrary, notice_count, open_another_window, open_library, settle_library,
+};
 
 #[test]
 fn deletion_only_clears_the_resource_that_completed() {
@@ -47,10 +49,6 @@ fn pending(
             .read(cx)
             .resource_mutation_pending(resource_id)
     })
-}
-
-fn notice_count(cx: &mut gpui::VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 fn visible_rows(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext) -> usize {

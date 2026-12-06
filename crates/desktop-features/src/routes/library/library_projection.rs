@@ -130,19 +130,13 @@ pub const fn kind_index(kind: ResourceKind) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::{
-        ids::{Generation, LibraryId},
-        queries::ResourcePageRequest,
-    };
+    use desktop_app::resource_test_support::test_resource_page;
+    use engine::queries::ResourcePageRequest;
 
     #[test]
     fn refresh_keeps_published_rows_and_startup_has_no_fallback() {
         let request = ResourcePageRequest::new(0, 32, "", None);
-        let page = Arc::new(ResourcePage::empty(
-            LibraryId::from_u128(1),
-            Generation::default(),
-            &request,
-        ));
+        let page = Arc::new(test_resource_page(&request, Vec::new()));
         let rows = || Some((Arc::clone(&page), Rc::from([])));
         for matches in [true, false] {
             let refreshing = project_resource_list_view(rows(), true, matches);

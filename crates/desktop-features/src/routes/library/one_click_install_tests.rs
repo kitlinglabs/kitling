@@ -413,17 +413,12 @@ mod asking {
     use super::{plugin_preview, plugin_with, preview_of};
     use crate::routes::library::sheet_dialogs::Sheet;
     use crate::shell::desktop_shell::KitlingDesktop;
-    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    use crate::test_harness::{
+        TempLibrary, check, click, drawn, label_of, notice_count, open_library, redraw, select,
+        settle_library,
+    };
     use domain::identifiers::ResourceId;
-    use gpui::{ElementId, Entity, VisualTestContext};
-
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    fn check(result: TestResult) {
-        if let Err(error) = result {
-            panic!("{error}");
-        }
-    }
+    use gpui::{Entity, VisualTestContext};
 
     const THEIRS: &str = "---\nname: review\ndescription: Theirs.\n---\n# Theirs\n";
 
@@ -470,43 +465,6 @@ mod asking {
         })
     }
 
-    fn label(cx: &mut VisualTestContext, id: impl Into<ElementId>) -> Option<String> {
-        let id = id.into();
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            desktop_ui::rendered_node(window, id)
-                .label()
-                .map(str::to_owned)
-        })
-    }
-
-    fn drawn(cx: &mut VisualTestContext, id: &str) -> bool {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let id = ElementId::from(gpui::SharedString::from(id.to_owned()));
-            gpui_base::test_support::snapshots(window)
-                .iter()
-                .any(|node| node.path().contains(&id))
-        })
-    }
-
-    fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
-        let id = id.into();
-        let bounds = cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            desktop_ui::rendered_node(window, id).bounds()
-        });
-        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-        settle_library(cx);
-    }
-
-    fn notices(cx: &mut VisualTestContext) -> usize {
-        cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
-    }
-
     fn resources(
         library: &TempLibrary,
     ) -> Result<Vec<domain::resource::Resource>, Box<dyn std::error::Error>> {
@@ -541,10 +499,7 @@ mod asking {
             let (view, cx) = open_library(cx, &library);
             install(&view, git, cx);
             let surface = |cx: &mut VisualTestContext| {
-                cx.update(|window, cx| {
-                    window.refresh();
-                    window.draw(cx).clear(cx);
-                });
+                redraw(cx);
                 cx.debug_bounds("dialog-0")
             };
             let opened = surface(cx);
@@ -591,28 +546,30 @@ mod asking {
                 "nothing installs before Add"
             );
             assert_eq!(
-                label(cx, "install-questions-subtitle").as_deref(),
+                label_of("install-questions-subtitle", cx).as_deref(),
                 Some("acme/plugins · 1 plugin · 1 item")
             );
             assert_eq!(
-                label(cx, "install-questions-permissions-heading").as_deref(),
+                label_of("install-questions-permissions-heading", cx).as_deref(),
                 Some("Tool access")
             );
             assert_eq!(
-                label(cx, "install-questions-tools").as_deref(),
+                label_of("install-questions-tools", cx).as_deref(),
                 Some("1 tool: Bash(git push:*)")
             );
             assert!(
-                !drawn(cx, "install-questions-show-all"),
+                !drawn("install-questions-show-all", cx),
                 "one tool needs no Show all"
             );
             assert_eq!(
-                label(cx, "install-questions-allow").as_deref(),
+                label_of("install-questions-allow", cx).as_deref(),
                 Some("Let it run without asking"),
                 "the checkbox is named by its label"
             );
-            click(cx, "install-questions-allow");
-            click(cx, "install-questions-add");
+            click("install-questions-allow", cx);
+            settle_library(cx);
+            click("install-questions-add", cx);
+            settle_library(cx);
             assert!(!asking(&view, cx), "Add closes the dialog");
             let resource_id = named(&library, "release-notes")?;
             let store = storage::library_store::LibraryStore::open(library.path())?;
@@ -635,7 +592,8 @@ mod asking {
             let git = plugin_preview(&library, "release-tools");
             let (view, cx) = open_library(cx, &library);
             install(&view, git, cx);
-            click(cx, "install-questions-add");
+            click("install-questions-add", cx);
+            settle_library(cx);
             let resource_id = named(&library, "release-notes")?;
             let store = || storage::library_store::LibraryStore::open(library.path());
             assert_eq!(store()?.file_declines(resource_id.as_str())?.len(), 1);
@@ -658,14 +616,15 @@ mod asking {
             });
             settle_library(cx);
             assert_eq!(
-                label(cx, "resource-declined-permissions").as_deref(),
+                label_of("resource-declined-permissions", cx).as_deref(),
                 Some("Asks before running")
             );
             assert_eq!(
-                label(cx, "resource-declined-permissions-allow").as_deref(),
+                label_of("resource-declined-permissions-allow", cx).as_deref(),
                 Some("Allow its tool permissions")
             );
-            click(cx, "resource-declined-permissions-allow");
+            click("resource-declined-permissions-allow", cx);
+            settle_library(cx);
             assert_eq!(
                 store()?
                     .file_approvals(resource_id.as_str())?
@@ -674,7 +633,7 @@ mod asking {
                 1
             );
             assert!(store()?.file_declines(resource_id.as_str())?.is_empty());
-            assert!(!drawn(cx, "resource-declined-permissions"), "the line goes");
+            assert!(!drawn("resource-declined-permissions", cx), "the line goes");
             Ok(())
         })());
     }
@@ -700,11 +659,11 @@ mod asking {
                 );
                 assert_eq!(*ended.borrow(), None, "the install waits for an answer");
                 if cancel == "click" {
-                    click(cx, "install-questions-cancel");
+                    click("install-questions-cancel", cx);
                 } else {
                     cx.simulate_keystrokes("escape");
-                    settle_library(cx);
                 }
+                settle_library(cx);
                 assert!(!asking(&view, cx), "{cancel} closes the dialog");
                 assert_eq!(
                     *ended.borrow(),
@@ -749,11 +708,8 @@ mod asking {
             install(&view, git, cx);
             assert!(asking(&view, cx), "the taken names ask");
             let bounds = |cx: &mut VisualTestContext, id: &'static str| {
-                cx.update(|window, cx| {
-                    window.refresh();
-                    window.draw(cx).clear(cx);
-                    desktop_ui::rendered_node(window, id).bounds()
-                })
+                redraw(cx);
+                cx.update(|window, _| desktop_ui::rendered_node(window, id).bounds())
             };
             let dialog = cx
                 .debug_bounds("dialog-0")
@@ -773,7 +729,8 @@ mod asking {
                     "{id} is inside the window: {button:?}"
                 );
             }
-            click(cx, "install-questions-add");
+            click("install-questions-add", cx);
+            settle_library(cx);
             assert!(
                 !asking(&view, cx),
                 "Add, in view, is pressed and closes the dialog"
@@ -802,20 +759,22 @@ mod asking {
             install(&view, git, cx);
             assert!(asking(&view, cx), "a taken name asks");
             assert_eq!(
-                label(cx, "install-questions-names-heading").as_deref(),
+                label_of("install-questions-names-heading", cx).as_deref(),
                 Some("You already have a skill with this name")
             );
             assert_eq!(
-                label(cx, ("install-questions-clash", 0usize)).as_deref(),
+                label_of(("install-questions-clash", 0usize), cx).as_deref(),
                 Some("review"),
                 "the Keep yours and Replace pair is named by the skill"
             );
             assert_eq!(
-                label(cx, "install-questions-replace-note").as_deref(),
+                label_of("install-questions-replace-note", cx).as_deref(),
                 Some("Replace keeps your version in the skill's history, so you can go back.")
             );
-            click(cx, ("install-questions-clash-option", 1usize));
-            click(cx, "install-questions-add");
+            click(("install-questions-clash-option", 1usize), cx);
+            settle_library(cx);
+            click("install-questions-add", cx);
+            settle_library(cx);
             let all = resources(&library)?;
             assert_eq!(
                 all.len(),
@@ -830,7 +789,7 @@ mod asking {
             );
             assert!(all[0].entrypoint_content.contains("Theirs"));
             assert!(!waiting(&view, cx));
-            assert_eq!(notices(cx), 1, "one notification");
+            assert_eq!(notice_count(cx), 1, "one notification");
             Ok(())
         })());
     }
@@ -850,8 +809,10 @@ mod asking {
             }),
             cx,
         );
-        click(cx, ("install-questions-clash-option", 1usize));
-        click(cx, "install-questions-add");
+        click(("install-questions-clash-option", 1usize), cx);
+        settle_library(cx);
+        click("install-questions-add", cx);
+        settle_library(cx);
         match heard.borrow_mut().take() {
             Some(InstallEnd::Installed { replaced, .. }) => Ok(replaced),
             other => Err(format!("the install ended as {other:?}").into()),
@@ -888,18 +849,6 @@ mod asking {
             .find(|resource| resource.id == *resource_id)
             .map(|resource| resource.entrypoint_content.clone())
             .ok_or_else(|| "no such Resource".into())
-    }
-
-    fn select(view: &Entity<KitlingDesktop>, resource_id: &ResourceId, cx: &mut VisualTestContext) {
-        let collection = view.read_with(cx, crate::test_harness::collection_pane);
-        collection.update(cx, |_, cx| {
-            cx.emit(
-                crate::routes::library::library_collection_view::ResourceCollectionEvent::Select {
-                    resource_id: resource_id.clone(),
-                },
-            );
-        });
-        settle_library(cx);
     }
 
     fn updates_of(
@@ -939,9 +888,8 @@ mod asking {
     }
 
     fn heading_focused(cx: &mut VisualTestContext) -> bool {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
+        redraw(cx);
+        cx.update(|window, _| {
             desktop_ui::rendered_node(window, "resource-name").focused() == Some(true)
         })
     }
@@ -1007,10 +955,11 @@ mod asking {
             });
             settle_library(cx);
             assert_eq!(
-                label(cx, "change-notice-undo").as_deref(),
+                label_of("change-notice-undo", cx).as_deref(),
                 Some("Undo: review updated from acme/plugins")
             );
-            click(cx, "change-notice-undo");
+            click("change-notice-undo", cx);
+            settle_library(cx);
             assert!(content(&library, &mine)?.contains("Theirs"));
             assert!(!content(&library, &mine)?.contains("newer"));
             assert_eq!(
@@ -1021,7 +970,7 @@ mod asking {
                 "going back pauses the skill's updates"
             );
             assert_eq!(
-                label(cx, "restore-resume-updates").as_deref(),
+                label_of("restore-resume-updates", cx).as_deref(),
                 Some("Resume updates")
             );
             Ok(())
@@ -1043,12 +992,13 @@ mod asking {
                     engine::upstream::PauseReason::WentBack
                 ))
             );
-            click(cx, "resource-follow-banner-resume");
+            click("resource-follow-banner-resume", cx);
+            settle_library(cx);
             assert_eq!(
                 updates_of(&view, &mine, cx),
                 Some(engine::upstream::FollowState::Following)
             );
-            assert!(!drawn(cx, "resource-follow-banner"));
+            assert!(!drawn("resource-follow-banner", cx));
             assert!(heading_focused(cx), "focus moves to the details heading");
             Ok(())
         })());
@@ -1073,13 +1023,14 @@ mod asking {
                 ),
                 cx,
             );
-            click(cx, "resource-follow-banner-use-update");
+            click("resource-follow-banner-use-update", cx);
+            settle_library(cx);
             assert!(content(&library, &mine)?.contains("Theirs"));
             assert_eq!(
                 updates_of(&view, &mine, cx),
                 Some(engine::upstream::FollowState::Following)
             );
-            assert!(!drawn(cx, "resource-follow-banner"));
+            assert!(!drawn("resource-follow-banner", cx));
             assert!(heading_focused(cx), "focus moves to the details heading");
             Ok(())
         })());
@@ -1112,8 +1063,10 @@ mod asking {
                 });
             });
             settle_library(cx);
-            click(cx, ("install-questions-clash-option", 1usize));
-            click(cx, "install-questions-add");
+            click(("install-questions-clash-option", 1usize), cx);
+            settle_library(cx);
+            click("install-questions-add", cx);
+            settle_library(cx);
             let replaced = vec![Replaced {
                 resource_id: mine.clone(),
                 name: "review".to_owned(),
@@ -1128,7 +1081,7 @@ mod asking {
                     replaced: replaced.clone(),
                 }])
             );
-            assert_eq!(notices(cx), 0, "nothing leads out of Setup");
+            assert_eq!(notice_count(cx), 0, "nothing leads out of Setup");
 
             let undone = std::rc::Rc::new(std::cell::RefCell::new(None));
             let result = std::rc::Rc::clone(&undone);
@@ -1152,7 +1105,7 @@ mod asking {
                 "{}",
                 all[0].entrypoint_content
             );
-            assert_eq!(notices(cx), 0);
+            assert_eq!(notice_count(cx), 0);
             Ok(())
         })());
     }
@@ -1183,9 +1136,10 @@ mod asking {
                 });
             });
             settle_library(cx);
-            click(cx, "install-questions-cancel");
+            click("install-questions-cancel", cx);
+            settle_library(cx);
             assert_eq!(heard.borrow_mut().take(), Some(vec![InstallEnd::Cancelled]));
-            assert_eq!(notices(cx), 0);
+            assert_eq!(notice_count(cx), 0);
             Ok(())
         })());
     }
@@ -1235,7 +1189,8 @@ mod asking {
             let (mine, git) = clashing(&library)?;
             let (view, cx) = open_library(cx, &library);
             install(&view, git, cx);
-            click(cx, "install-questions-add");
+            click("install-questions-add", cx);
+            settle_library(cx);
             let all = resources(&library)?;
             assert_eq!(all.len(), 1);
             assert_eq!(all[0].id, mine);

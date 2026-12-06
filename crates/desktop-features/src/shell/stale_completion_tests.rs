@@ -6,12 +6,8 @@ use super::*;
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::state::{EditorDraft, ResourceEditorState};
 use crate::routes::resources::resource_route::ResourceRoute;
+use crate::test_harness::{notice_count, reopen_shell};
 use desktop_app::resource_edit_session::ResourceEditStatus;
-
-fn reopen(view: &mut KitlingDesktop, window: &mut Window, cx: &mut Context<KitlingDesktop>) {
-    view.library
-        .update(cx, |library, cx| library.open_library(window, cx));
-}
 
 fn open_sheet(
     view: &Entity<KitlingDesktop>,
@@ -64,10 +60,6 @@ fn shown_resource_count(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -
     })
 }
 
-fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
-}
-
 fn selected_resource(
     view: &Entity<KitlingDesktop>,
     cx: &VisualTestContext,
@@ -98,7 +90,7 @@ fn a_save_answered_after_a_reopen_commits_and_clears_its_draft(cx: &mut gpui::Te
         view.update_in(cx, |view, window, cx| {
             editor.update(cx, |editor, cx| editor.save_resource(window, cx));
             assert!(state.read(cx).is_saving(), "the save was not submitted");
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
@@ -144,7 +136,7 @@ fn a_save_answered_while_detached_clears_its_draft(cx: &mut gpui::TestAppContext
         settle_library(cx);
         assert!(!state.read_with(cx, |state, _| state.is_saving()));
         assert_eq!(library.revision_count(&resource_id)?, 2);
-        view.update_in(cx, reopen);
+        view.update_in(cx, reopen_shell);
         settle_library(cx);
         assert_eq!(stored_draft(&view, &resource_id, cx)?, None);
         Ok(())
@@ -165,7 +157,7 @@ fn a_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
 
         view.update_in(cx, |view, window, cx| {
             editor.update(cx, |editor, cx| editor.save_resource(window, cx));
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
@@ -197,7 +189,7 @@ fn text_typed_behind_a_save_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppCon
             state.update(cx, |state, cx| {
                 set_sheet_content(state, "# Newer", window, cx);
             });
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
@@ -218,7 +210,7 @@ fn a_dirty_sheet_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
         let (_library, _resource_id, view, cx) = open_with_selected_skill(cx)?;
         let (_editor, state) = open_sheet(&view, cx);
         type_in_sheet(&state, "# Edited", cx);
-        view.update_in(cx, reopen);
+        view.update_in(cx, reopen_shell);
         settle_library(cx);
         assert_eq!(sheet_content(&state, cx), "# Edited");
         assert!(state.read_with(cx, ResourceEditorState::is_dirty));
@@ -341,7 +333,7 @@ fn a_restore_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
                     .restore_pending(),
                 "the restore was not submitted"
             );
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
@@ -473,7 +465,7 @@ fn an_import_answered_after_a_reopen_is_listed(cx: &mut gpui::TestAppContext) {
                 editor.import_resource_from_path(&path, window, cx);
             });
             assert!(view.mutation_state.read(cx).is_busy());
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
@@ -502,7 +494,7 @@ fn an_import_answered_while_detached_stays_selected(cx: &mut gpui::TestAppContex
                 .update(cx, |library, _| library.session_mut().detach_window());
         });
         settle_library(cx);
-        view.update_in(cx, reopen);
+        view.update_in(cx, reopen_shell);
         settle_library(cx);
 
         assert_eq!(listed_names(&view, cx), ["imported"]);
@@ -525,7 +517,7 @@ fn an_import_refused_after_a_reopen_says_so(cx: &mut gpui::TestAppContext) {
             editor.update(cx, |editor, cx| {
                 editor.import_resource_from_path(&missing, window, cx);
             });
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
@@ -602,7 +594,7 @@ fn a_project_added_before_a_reopen_answers_is_listed(cx: &mut gpui::TestAppConte
                 view.mutation_state.read(cx).is_busy(),
                 "the add was not submitted"
             );
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
@@ -631,7 +623,7 @@ fn a_project_added_before_a_reopen_is_still_shown_and_scanned(cx: &mut gpui::Tes
             view.library.update(cx, |library, cx| {
                 library.add_project_from_path(&project, window, cx);
             });
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
         pause(cx);
@@ -660,7 +652,7 @@ fn a_project_added_while_detached_is_still_shown_and_scanned(cx: &mut gpui::Test
         });
         settle_library(cx);
         pause(cx);
-        view.update_in(cx, reopen);
+        view.update_in(cx, reopen_shell);
         settle_library(cx);
         pause(cx);
 
@@ -690,7 +682,7 @@ fn a_project_added_just_before_a_reopen_is_still_shown_and_scanned(cx: &mut gpui
             before,
             "the add answered and its scan already ran, so the re-open drops nothing"
         );
-        view.update_in(cx, reopen);
+        view.update_in(cx, reopen_shell);
         settle_library(cx);
         pause(cx);
 
@@ -707,7 +699,7 @@ fn an_inline_save_answered_after_a_reopen_commits_and_clears_its_draft(
 ) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         write_draft(cx);
         assert!(stored_draft(&view, &resource_id, cx)?.is_some());
 
@@ -723,7 +715,7 @@ fn an_inline_save_answered_after_a_reopen_commits_and_clears_its_draft(
                 Some(ResourceEditStatus::Saving),
                 "the save was not submitted"
             );
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
@@ -742,7 +734,7 @@ fn an_inline_save_answered_after_a_reopen_commits_and_clears_its_draft(
 fn an_inline_save_answered_while_detached_clears_its_draft(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         write_draft(cx);
         view.update_in(cx, |view, _, cx| {
             view.resource_route
@@ -754,7 +746,7 @@ fn an_inline_save_answered_while_detached_clears_its_draft(cx: &mut gpui::TestAp
         settle_library(cx);
         assert_ne!(edit_status(&view, cx), Some(ResourceEditStatus::Saving));
         assert_eq!(library.revision_count(&resource_id)?, 2);
-        view.update_in(cx, reopen);
+        view.update_in(cx, reopen_shell);
         settle_library(cx);
         assert_eq!(stored_draft(&view, &resource_id, cx)?, None);
         Ok(())
@@ -767,7 +759,7 @@ fn an_inline_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
 ) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
         let head = library.head(&resource_id)?;
         library.update_skill(&resource_id, "Review", "# Theirs", &head)?;
 
@@ -775,7 +767,7 @@ fn an_inline_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
             view.resource_route
                 .update(cx, ResourceRoute::commit_resource_edit)
                 .detach();
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
@@ -785,7 +777,7 @@ fn an_inline_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
             "the inspector did not report the refused save"
         );
         assert_eq!(library.revision_count(&resource_id)?, 2);
-        assert!(inspector_content(&view, cx).starts_with("Local "));
+        assert!(inspector_text(&view, Field::Content, cx).starts_with("Local "));
         Ok(())
     })());
 }
@@ -794,7 +786,7 @@ fn an_inline_save_refused_after_a_reopen_ends_in_conflict_and_keeps_the_text(
 fn text_typed_behind_an_inline_save_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (library, resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_inspector(&view, "Saved ", cx);
+        type_into(&view, Field::Content, "Saved ", cx);
 
         view.update_in(cx, |view, window, cx| {
             view.resource_route
@@ -817,13 +809,13 @@ fn text_typed_behind_an_inline_save_stays_dirty_after_a_reopen(cx: &mut gpui::Te
                 Some(true),
                 "the typing did not reach the edit session"
             );
-            reopen(view, window, cx);
+            reopen_shell(view, window, cx);
         });
         settle_library(cx);
 
         assert_eq!(library.revision_count(&resource_id)?, 2);
         assert_eq!(edit_status(&view, cx), Some(ResourceEditStatus::Dirty));
-        assert!(inspector_content(&view, cx).contains("Newer "));
+        assert!(inspector_text(&view, Field::Content, cx).contains("Newer "));
         Ok(())
     })());
 }
@@ -832,11 +824,11 @@ fn text_typed_behind_an_inline_save_stays_dirty_after_a_reopen(cx: &mut gpui::Te
 fn a_dirty_inspector_stays_dirty_after_a_reopen(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (_library, _resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_inspector(&view, "Local ", cx);
-        view.update_in(cx, reopen);
+        type_into(&view, Field::Content, "Local ", cx);
+        view.update_in(cx, reopen_shell);
         settle_library(cx);
         assert_eq!(edit_status(&view, cx), Some(ResourceEditStatus::Dirty));
-        assert!(inspector_content(&view, cx).starts_with("Local "));
+        assert!(inspector_text(&view, Field::Content, cx).starts_with("Local "));
         Ok(())
     })());
 }
@@ -848,7 +840,7 @@ fn an_inline_save_answered_after_a_switch_does_not_reach_the_new_library(
     check((|| {
         let other = TempLibrary::new()?;
         let (_library, _resource_id, view, cx) = open_with_selected_skill(cx)?;
-        type_into_inspector(&view, "Local ", cx);
+        type_into(&view, Field::Content, "Local ", cx);
 
         view.update_in(cx, |view, window, cx| {
             view.resource_route
@@ -887,7 +879,7 @@ fn a_refused_discard_leaves_sheet_autosave_on(cx: &mut gpui::TestAppContext) {
         });
         cx.run_until_parked();
         assert!(cx.has_pending_prompt(), "closing asks about the edit");
-        view.update_in(cx, reopen);
+        view.update_in(cx, reopen_shell);
         cx.simulate_prompt_answer("Discard");
         settle_library(cx);
         assert_eq!(allowed.get(), Some(false), "the discard was not refused");

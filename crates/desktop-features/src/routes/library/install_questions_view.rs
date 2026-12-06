@@ -789,6 +789,7 @@ impl Render for ReviewSheetFooter {
 mod tests {
     use super::*;
     use crate::routes::library::install_questions_presenters::ToolAccess;
+    use crate::test_harness::{click, drawn};
     use desktop_ui::rendered_node;
     use domain::harness::HarnessId;
     use domain::resource::ResourceKind;
@@ -804,25 +805,6 @@ mod tests {
             kind,
             options,
         }
-    }
-
-    fn drawn(cx: &mut VisualTestContext, id: impl Into<ElementId>) -> bool {
-        let id = id.into();
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            gpui_base::test_support::find(window, &[], &id).is_some()
-        })
-    }
-
-    fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
-        let id = id.into();
-        let bounds = cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            rendered_node(window, id).bounds()
-        });
-        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
     }
 
     fn section(name: &str, questions: InstallQuestions) -> BatchSection {
@@ -880,14 +862,14 @@ mod tests {
             },
             cx,
         );
-        assert!(drawn(cx, ("install-questions-clash-option", 0usize)));
-        assert!(drawn(cx, ("install-questions-clash-option", 1usize)));
+        assert!(drawn(("install-questions-clash-option", 0usize), cx));
+        assert!(drawn(("install-questions-clash-option", 1usize), cx));
         assert!(
-            !drawn(cx, ("install-questions-clash", 1usize)),
+            !drawn(("install-questions-clash", 1usize), cx),
             "no choice for a name that can't be replaced"
         );
-        assert!(!drawn(cx, ("install-questions-clash-option", 2usize)));
-        assert!(!drawn(cx, ("install-questions-clash-option", 3usize)));
+        assert!(!drawn(("install-questions-clash-option", 2usize), cx));
+        assert!(!drawn(("install-questions-clash-option", 3usize), cx));
         cx.update(|window, _| {
             assert_eq!(
                 rendered_node(window, ("install-questions-keeping", 1usize)).label(),
@@ -902,9 +884,9 @@ mod tests {
                 Some(false)
             );
         });
-        assert!(!drawn(cx, "install-questions-all-tools"));
-        click(cx, "install-questions-show-all");
-        assert!(drawn(cx, "install-questions-all-tools"));
+        assert!(!drawn("install-questions-all-tools", cx));
+        click("install-questions-show-all", cx);
+        assert!(drawn("install-questions-all-tools", cx));
         cx.update(|window, _| {
             assert_eq!(
                 rendered_node(window, "install-questions-all-tools").label(),
@@ -914,8 +896,8 @@ mod tests {
             assert_eq!(toggle.expanded(), Some(true));
             assert_eq!(toggle.label(), Some(SHOW_FEWER));
         });
-        click(cx, "install-questions-show-all");
-        assert!(!drawn(cx, "install-questions-all-tools"));
+        click("install-questions-show-all", cx);
+        assert!(!drawn("install-questions-all-tools", cx));
     }
 
     #[gpui::test]
@@ -958,22 +940,22 @@ mod tests {
                 Some("2 more plugins ask nothing")
             );
         });
-        assert!(drawn(cx, ("install-questions-plugin", 2usize)));
-        assert!(!drawn(cx, ("install-questions-plugin", 1usize)));
+        assert!(drawn(("install-questions-plugin", 2usize), cx));
+        assert!(!drawn(("install-questions-plugin", 1usize), cx));
         assert!(
-            !drawn(cx, ("install-questions-replace-all", 2usize)),
+            !drawn(("install-questions-replace-all", 2usize), cx),
             "one name needs no Replace all"
         );
         // notes' row follows review-kit's two.
-        assert!(drawn(cx, ("install-questions-clash-option", 5usize)));
-        click(cx, ("install-questions-replace-all", 0usize));
+        assert!(drawn(("install-questions-clash-option", 5usize), cx));
+        click(("install-questions-replace-all", 0usize), cx);
         let replaced = view.read_with(cx, |view, _| view.answers().sections[0].replace.len());
         assert_eq!(replaced, 2);
-        click(cx, ("install-questions-keep-all", 0usize));
+        click(("install-questions-keep-all", 0usize), cx);
         let replaced = view.read_with(cx, |view, _| view.answers().sections[0].replace.len());
         assert_eq!(replaced, 0);
-        assert!(!drawn(cx, "install-questions-quiet-names"));
-        click(cx, "install-questions-quiet-toggle");
+        assert!(!drawn("install-questions-quiet-names", cx));
+        click("install-questions-quiet-toggle", cx);
         cx.update(|window, _| {
             assert_eq!(
                 rendered_node(window, "install-questions-quiet-names").label(),

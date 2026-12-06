@@ -262,38 +262,15 @@ fn a_typed_query_searches_until_both_sources_settle_and_a_cleared_query_does_not
 }
 
 fn resource_page(id: &str) -> engine::read_models::ResourcePage {
-    use engine::{
-        ids::{Generation, LibraryId},
-        insights::activity::ResourceInsightSummary,
-        read_models::ResourceListEntry,
-    };
-
+    use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
     let request = ResourcePageRequest::new(0, 128, "", None);
-    let mut page = engine::read_models::ResourcePage::empty(
-        LibraryId::from_u128(1),
-        Generation::default(),
+    test_resource_page(
         &request,
-    );
-    page.entries.push(ResourceListEntry {
-        id: desktop_app::test_id(id.to_owned()),
-        slug: desktop_app::test_id(id.to_owned()),
-        name: format!("Resource {id}"),
-        description: String::new(),
-        kind: domain::resource::ResourceKind::Skill,
-        file_count: 1,
-        source_count: 0,
-        tags: Vec::new(),
-        available_harnesses: Vec::new(),
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
-    });
-    page
+        vec![engine::read_models::ResourceListEntry {
+            name: format!("Resource {id}"),
+            ..test_list_entry(id)
+        }],
+    )
 }
 
 fn prompt_page(id: &str) -> engine::prompts::PromptPage {

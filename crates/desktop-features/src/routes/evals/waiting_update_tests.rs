@@ -6,13 +6,8 @@ use engine::eval_run::RunPause;
 use engine::upstream::PauseReason;
 
 use super::*;
-use crate::routes::evals::evals_presenters::tests::{card, summary};
+use crate::routes::evals::evals_presenters::tests::{card, summary, utc};
 use crate::routes::evals::run_strip::tests::{live_run, shown};
-
-fn utc() -> chrono::FixedOffset {
-    use chrono::Offset as _;
-    chrono::Utc.fix()
-}
 
 fn waiting(because: PauseReason) -> WaitingUpdate {
     WaitingUpdate {

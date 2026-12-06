@@ -6,24 +6,10 @@ use super::state::{
     invocation_line,
 };
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{TempLibrary, open_library, settle_library};
+use crate::test_harness::{TempLibrary, check, notice_count, open_library, settle_library};
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use domain::resource::ResourceKind;
 use gpui::{Entity, VisualTestContext};
-use gpui_component::WindowExt as _;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-/// `#[gpui::test]` functions return `()`: each scenario returns a `Result` and fails here.
-fn check(result: TestResult) {
-    if let Err(error) = result {
-        panic!("{error}");
-    }
-}
-
-fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| window.notifications(cx).len())
-}
 
 fn editor(
     view: &Entity<KitlingDesktop>,

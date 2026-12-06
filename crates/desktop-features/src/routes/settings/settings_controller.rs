@@ -136,7 +136,7 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::USAGE_HISTORY_CLEAR_CONFIRMATION;
-    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    use crate::test_harness::{TempLibrary, notice_count, open_library, settle_library};
 
     #[test]
     fn clearing_activity_explicitly_preserves_resource_and_harness_files() {
@@ -169,10 +169,6 @@ mod tests {
                 "the shell stayed busy after the mutation answered"
             );
         });
-    }
-
-    fn notice_count(cx: &mut gpui::VisualTestContext) -> usize {
-        cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
     }
 
     fn clear_activity(

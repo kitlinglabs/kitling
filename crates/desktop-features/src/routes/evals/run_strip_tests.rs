@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::routes::evals::evals_presenters::tests::{case_id, utc};
 
 #[test]
 fn time_left_reads_in_whole_minutes_rounded_up() {
@@ -69,11 +70,6 @@ fn limit() -> RunPause {
     }
 }
 
-fn utc() -> chrono::FixedOffset {
-    use chrono::Offset as _;
-    chrono::Utc.fix()
-}
-
 pub(in crate::routes::evals) fn live_run(codex: bool) -> desktop_app::eval_runs::LiveRun {
     use domain::eval_result::{Arm, GraderFailure, TrialOutcome};
     use domain::eval_run::TryStepKind;
@@ -88,7 +84,7 @@ pub(in crate::routes::evals) fn live_run(codex: bool) -> desktop_app::eval_runs:
     let ended = |harness, case: &str, kind, outcome, tokens| FinishedTrial {
         arm: Arm::NoSkill,
         harness,
-        case_id: CaseId::try_new(case).unwrap_or_else(|error| panic!("{error:?}")),
+        case_id: case_id(case),
         trial_no: 1,
         kind,
         outcome,
@@ -231,8 +227,7 @@ fn the_run_strip_counts_once_and_lists_each_failure_as_it_lands(cx: &mut gpui::T
             so_far: None,
             harnesses: None,
             failures: vec![FailureGroup {
-                case_id: CaseId::try_new("follows-conventional-commits")
-                    .unwrap_or_else(|error| panic!("{error:?}")),
+                case_id: case_id("follows-conventional-commits"),
                 name: "follows conventional commits".to_owned(),
                 tag: "",
                 reasons: vec!["The subject has no type prefix.".to_owned()],

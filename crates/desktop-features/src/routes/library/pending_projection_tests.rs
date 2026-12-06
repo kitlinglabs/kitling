@@ -1,7 +1,7 @@
 use super::*;
 use desktop_app::pending_changes::PendingChanges;
+use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
 use engine::{
-    ids::{Generation, LibraryId},
     queries::ResourcePageRequest,
     read_models::{ResourceListEntry, TagMember},
 };
@@ -13,38 +13,23 @@ fn id(name: &str) -> ResourceId {
 
 fn entry(name: &str, kind: domain::resource::ResourceKind) -> ResourceListEntry {
     ResourceListEntry {
-        id: id(name),
-        slug: desktop_app::test_id(name),
-        name: name.to_owned(),
-        description: String::new(),
         kind,
-        file_count: 1,
-        source_count: 0,
         tags: vec!["imported".to_owned()],
-        available_harnesses: Vec::new(),
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: engine::insights::activity::ResourceInsightSummary::empty(
-            engine::insights::activity::ActivityWindow::default(),
-        ),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
+        ..test_list_entry(name)
     }
 }
 
 fn page(names: &[&str]) -> ResourcePage {
     let request = ResourcePageRequest::new(0, 10, "", None);
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
-    page.entries = names
+    let entries = names
         .iter()
         .map(|name| entry(name, domain::resource::ResourceKind::Skill))
         .collect();
-    page.total_count = names.len();
-    page.kind_counts = [names.len(), 0, 0, 0];
-    page
+    ResourcePage {
+        total_count: names.len(),
+        kind_counts: [names.len(), 0, 0, 0],
+        ..test_resource_page(&request, entries)
+    }
 }
 
 fn pending(

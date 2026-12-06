@@ -14,6 +14,7 @@ use super::eval_sheet::{
     save_failed, save_label, saving_makes, title,
 };
 use super::eval_sheet_view::SheetSource;
+use super::evals_presenters::tests::{case_id, model, resource, revision};
 use super::evals_view::EvalsView;
 use super::model_picker::ModelCatalogs;
 use crate::actions::ShowEvals;
@@ -22,7 +23,7 @@ use crate::test_harness::{root_shell_window, settle};
 use desktop_app::eval_drafts::{DraftResult, EvalDrafter, EvalDrafts};
 use desktop_ui::rendered_node;
 use domain::eval_drafting::{DraftSource, SkillInvocation};
-use domain::eval_suite::{CaseFixture, CaseId, EvalSuite, WorkspacePath};
+use domain::eval_suite::{CaseFixture, EvalSuite, WorkspacePath};
 use domain::eval_suite_reader::{DraftCase, DraftKind, SuiteFile, read_suite, suite_files};
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::eval_overview::{EvalOverview, UntestedSkill};
@@ -69,10 +70,6 @@ fn drafted_sheet() -> SheetModel {
     sheet.draft_again();
     sheet.drafted(Ok(drafted()));
     sheet
-}
-
-fn case_id(id: &str) -> CaseId {
-    CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}: valid"))
 }
 
 fn suite_files_of(drafts: &[DraftCase]) -> Vec<(String, Vec<u8>)> {
@@ -577,26 +574,15 @@ fn install_drafter(
     asked
 }
 
-fn resource(name: &str) -> ResourceId {
-    ResourceId::try_new(name).unwrap_or_else(|error| panic!("{error:?}: valid"))
-}
-
 fn untested_overview() -> EvalOverview {
     EvalOverview {
-        skills: Vec::new(),
         untested: vec![UntestedSkill {
             resource_id: resource("code-review"),
             name: "code-review".to_owned(),
-            head: Some((
-                RevisionId::try_new(format!("sha256:{}", "a".repeat(64)))
-                    .unwrap_or_else(|error| panic!("{error:?}")),
-                1,
-            )),
+            head: Some((revision('a'), 1)),
             quality: Vec::new(),
         }],
-        loads: std::collections::BTreeMap::new(),
-        trial_stats: engine::eval_estimate::TrialStats::default(),
-        context: engine::eval_reuse::RunContext::default(),
+        ..EvalOverview::default()
     }
 }
 
@@ -864,8 +850,7 @@ fn a_save_that_can_t_start_keeps_the_sheet_and_its_edits(cx: &mut gpui::TestAppC
 fn eval_setup(
     models: &[(domain::harness::HarnessId, &str)],
 ) -> runtime::preferences::eval_setup::EvalSetup {
-    use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
-    let model = |name: &str| EvalModel::new(name).unwrap_or_else(|error| panic!("{error}"));
+    use runtime::preferences::eval_setup::EvalSetup;
     EvalSetup::new(
         models
             .iter()

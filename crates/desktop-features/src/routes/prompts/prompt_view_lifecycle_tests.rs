@@ -1,6 +1,10 @@
 //! Tests for `prompt_view.rs`.
 
 use super::*;
+use crate::test_harness::{
+    HistoryStep, advance_past_every_retry, any_keyed_row, click, drawn, fault, fault_in,
+    reopen_shell, step_history,
+};
 
 #[gpui::test]
 fn prompt_input_events_preserve_clean_hydration_and_reverted_edits(cx: &mut gpui::TestAppContext) {
@@ -531,16 +535,6 @@ fn type_prompt(text: &str, view: &Entity<PromptView>, cx: &mut gpui::VisualTestC
     cx.run_until_parked();
 }
 
-fn reopen_shell(
-    shell: &mut crate::shell::desktop_shell::KitlingDesktop,
-    window: &mut Window,
-    cx: &mut Context<crate::shell::desktop_shell::KitlingDesktop>,
-) {
-    shell
-        .library
-        .update(cx, |library, cx| library.open_library(window, cx));
-}
-
 #[gpui::test]
 fn a_prompt_save_answered_after_a_reopen_moves_the_baseline(cx: &mut gpui::TestAppContext) {
     use crate::test_harness::settle_library;
@@ -818,21 +812,6 @@ fn a_row_copy_waiting_at_a_reopen_still_copies(cx: &mut gpui::TestAppContext) {
     assert!(view.read_with(cx, |view, _| view.pending_copy.is_none()));
 }
 
-fn step_history(
-    shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
-    back: bool,
-    cx: &mut gpui::VisualTestContext,
-) {
-    shell.update_in(cx, |shell, window, cx| {
-        if back {
-            shell.navigate_back(&crate::actions::NavigateBack, window, cx);
-        } else {
-            shell.navigate_forward(&crate::actions::NavigateForward, window, cx);
-        }
-    });
-    cx.run_until_parked();
-}
-
 fn history_and_view_prompt(
     shell: &Entity<crate::shell::desktop_shell::KitlingDesktop>,
     view: &Entity<PromptView>,
@@ -856,7 +835,7 @@ fn history_and_view_prompt(
 fn back_from_an_edited_prompt_keeps_the_draft(cx: &mut gpui::TestAppContext) {
     use desktop_app::navigation::Route;
     let (_library, prompt, shell, view, cx) = open_edited_prompt(cx);
-    step_history(&shell, true, cx);
+    step_history(&shell, HistoryStep::Back, cx);
     assert!(!cx.has_pending_prompt(), "Back asks nothing");
     assert_eq!(
         shell.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
@@ -870,7 +849,7 @@ fn back_from_an_edited_prompt_keeps_the_draft(cx: &mut gpui::TestAppContext) {
     let (entry, shown) = history_and_view_prompt(&shell, &view, cx);
     assert_eq!(entry, shown, "the history and the view disagree");
 
-    step_history(&shell, false, cx);
+    step_history(&shell, HistoryStep::Forward, cx);
     assert_eq!(
         shell.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
         Route::Prompts
@@ -933,7 +912,7 @@ fn back_to_another_prompt_over_a_draft_keeps_history_and_view_together(
     });
     crate::test_harness::settle_library(cx);
     type_prompt("Edited", &view, cx);
-    step_history(&shell, true, cx);
+    step_history(&shell, HistoryStep::Back, cx);
     let (entry, shown) = history_and_view_prompt(&shell, &view, cx);
     assert_eq!(entry, shown, "the history and the view disagree");
     view.read_with(cx, |view, cx| {
@@ -984,7 +963,7 @@ fn history_never_reopens_a_prompt_deleted_elsewhere(cx: &mut gpui::TestAppContex
         "{deleted:?}"
     );
 
-    step_history(&shell, true, cx);
+    step_history(&shell, HistoryStep::Back, cx);
     crate::test_harness::settle_library(cx);
 
     assert_eq!(
@@ -1016,46 +995,11 @@ fn history_never_reopens_a_prompt_deleted_elsewhere(cx: &mut gpui::TestAppContex
 // The page's read states (docs/testing.md, "Routes that read data"), with the Library's reads
 // faulted as a verify scenario faults them.
 
-use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault, VerifyFaults};
+use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault};
 use std::time::Duration;
-
-fn any_prompt_row(cx: &mut gpui::VisualTestContext) -> bool {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        !crate::test_harness::keyed_rows("prompt-row-item", window).is_empty()
-    })
-}
-
-fn drawn(id: impl Into<gpui::ElementId>, cx: &mut gpui::VisualTestContext) -> bool {
-    let id = id.into();
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        gpui_base::test_support::snapshots(window)
-            .iter()
-            .any(|node| node.path().last() == Some(&id))
-    })
-}
-
-fn fault(faults: &[ReadFault], cx: &gpui::TestAppContext) {
-    cx.update(|cx| VerifyFaults::install(cx, faults));
-}
-
-fn fault_in(faults: &[ReadFault], cx: &mut gpui::VisualTestContext) {
-    cx.update(|_, cx| VerifyFaults::install(cx, faults));
-}
 
 fn page_fault(answer: FaultAnswer) -> ReadFault {
     ReadFault::content(ContentRead::PromptPage, answer)
-}
-
-fn click(id: &'static str, cx: &mut gpui::VisualTestContext) {
-    let center = cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, id).bounds().center()
-    });
-    cx.simulate_click(center, gpui::Modifiers::default());
 }
 
 #[gpui::test]
@@ -1099,7 +1043,7 @@ fn retrying_the_prompts_clears_the_error(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_failed_refresh_keeps_the_prompts(cx: &mut gpui::TestAppContext) {
     let (_library, _, shell, _view, cx) = open_prompts_in_shell(cx);
-    assert!(any_prompt_row(cx));
+    assert!(any_keyed_row("prompt-row-item", cx));
     fault_in(&[page_fault(FaultAnswer::Fail)], cx);
     let library = shell.read_with(cx, |shell, cx| {
         shell.library.read(cx).session().subscription().map_or_else(
@@ -1113,7 +1057,7 @@ fn a_failed_refresh_keeps_the_prompts(cx: &mut gpui::TestAppContext) {
             .invalidate_prompt_queries_for_test(&library);
     });
     crate::test_harness::settle_library(cx);
-    assert!(any_prompt_row(cx), "the prompts stay");
+    assert!(any_keyed_row("prompt-row-item", cx), "the prompts stay");
     assert!(!drawn("prompts-load-error", cx), "no full-page error");
     assert!(!drawn("prompt-list-error", cx), "no alert over the list");
     cx.update(|window, _| {
@@ -1147,7 +1091,7 @@ fn busy_prompts_are_retried_quietly_until_they_load(cx: &mut gpui::TestAppContex
         cx.executor().advance_clock(Duration::from_millis(100));
         crate::test_harness::settle_library(cx);
     }
-    assert!(any_prompt_row(cx), "the prompts load");
+    assert!(any_keyed_row("prompt-row-item", cx), "the prompts load");
 }
 
 #[gpui::test]
@@ -1227,20 +1171,7 @@ fn a_prompt_that_fails_to_open_offers_a_retry(cx: &mut gpui::TestAppContext) {
 }
 
 fn advance_quietly(steps: usize, cx: &mut gpui::VisualTestContext) {
-    for step in 0..steps {
-        for id in ["prompt-load-error", "prompt-error"] {
-            assert!(!drawn(id, cx), "{id} drawn at step {step}");
-        }
-        cx.executor().advance_clock(Duration::from_millis(100));
-        crate::test_harness::settle_library(cx);
-    }
-}
-
-fn advance_past_every_retry(cx: &mut gpui::VisualTestContext) {
-    for pause in crate::busy_backoff::BUSY_BACKOFF {
-        cx.executor().advance_clock(pause);
-        crate::test_harness::settle_library(cx);
-    }
+    crate::test_harness::advance_quietly(&["prompt-load-error", "prompt-error"], steps, cx);
 }
 
 fn prompt_fault(answer: FaultAnswer) -> ReadFault {

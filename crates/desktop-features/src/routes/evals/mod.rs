@@ -7,7 +7,7 @@ mod eval_sheet;
 #[path = "eval_sheet_tests.rs"]
 mod eval_sheet_tests;
 mod eval_sheet_view;
-mod evals_presenters;
+pub(crate) mod evals_presenters;
 mod evals_render;
 mod evals_render_parts;
 pub(crate) mod evals_view;

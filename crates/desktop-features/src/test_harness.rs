@@ -8,8 +8,10 @@ use crate::shell::desktop_shell::KitlingDesktop;
 use crate::verify::mount::{init, seed_resource_page, test_shell};
 use desktop_app::navigation::Route;
 use desktop_app::preferences::ThemePreference;
+use desktop_app::verify_faults::{ReadFault, VerifyFaults};
+use domain::identifiers::ResourceId;
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
     StyleRefinement, Styled as _, Subscription, TestAppContext, VisualTestContext, Window,
     WindowOptions, div,
 };
@@ -173,6 +175,143 @@ pub(crate) fn settle(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
+/// Re-renders every view and draws a fresh frame.
+pub(crate) fn redraw(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+}
+
+/// Whether the last drawn frame has an element with `id`; nothing is redrawn.
+pub(crate) fn rendered(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> bool {
+    let id = id.into();
+    cx.update(|window, _| gpui_base::test_support::find(window, &[], &id).is_some())
+}
+
+/// Whether a freshly drawn frame has an element with `id`.
+pub(crate) fn drawn(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> bool {
+    redraw(cx);
+    rendered(id, cx)
+}
+
+/// The accessible label of `id` on a freshly drawn frame; panics when `id` is not drawn.
+pub(crate) fn label_of(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> Option<String> {
+    redraw(cx);
+    let id = id.into();
+    cx.update(|window, _| {
+        desktop_ui::rendered_node(window, id)
+            .label()
+            .map(str::to_owned)
+    })
+}
+
+/// Clicks the centre of `id` on a freshly drawn frame, without settling afterwards.
+pub(crate) fn click(id: impl Into<ElementId>, cx: &mut VisualTestContext) {
+    redraw(cx);
+    let id = id.into();
+    let center = cx.update(|window, _| desktop_ui::rendered_node(window, id).bounds().center());
+    cx.simulate_click(center, gpui::Modifiers::default());
+}
+
+/// How many notifications the window shows.
+pub(crate) fn notice_count(cx: &mut VisualTestContext) -> usize {
+    cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
+}
+
+pub(crate) type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// `#[gpui::test]` functions return `()`: each scenario returns a `Result` and fails here.
+pub(crate) fn check(result: TestResult) {
+    if let Err(error) = result {
+        panic!("{error}");
+    }
+}
+
+/// Selects `resource_id` as a click on its row in the collection would, then settles.
+pub(crate) fn select(
+    view: &Entity<KitlingDesktop>,
+    resource_id: &ResourceId,
+    cx: &mut VisualTestContext,
+) {
+    let collection = view.read_with(cx, collection_pane);
+    collection.update(cx, |_, cx| {
+        cx.emit(
+            crate::routes::library::library_collection_view::ResourceCollectionEvent::Select {
+                resource_id: resource_id.clone(),
+            },
+        );
+    });
+    settle_library(cx);
+}
+
+/// Advances the test clock through every busy retry, settling after each.
+pub(crate) fn advance_past_every_retry(cx: &mut VisualTestContext) {
+    for pause in crate::busy_backoff::BUSY_BACKOFF {
+        cx.executor().advance_clock(pause);
+        settle_library(cx);
+    }
+}
+
+/// Advances the test clock `steps` times by 100 ms, asserting before each step that none of
+/// `errors` is drawn.
+pub(crate) fn advance_quietly(errors: &[&'static str], steps: usize, cx: &mut VisualTestContext) {
+    for step in 0..steps {
+        for &id in errors {
+            assert!(!drawn(id, cx), "{id} drawn at step {step}");
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        settle_library(cx);
+    }
+}
+
+pub(crate) fn fault(faults: &[ReadFault], cx: &TestAppContext) {
+    cx.update(|cx| VerifyFaults::install(cx, faults));
+}
+
+pub(crate) fn fault_in(faults: &[ReadFault], cx: &mut VisualTestContext) {
+    cx.update(|_, cx| VerifyFaults::install(cx, faults));
+}
+
+/// Whether a freshly drawn frame has any row keyed under `name`.
+pub(crate) fn any_keyed_row(name: &'static str, cx: &mut VisualTestContext) -> bool {
+    redraw(cx);
+    cx.update(|window, _| !keyed_rows(name, window).is_empty())
+}
+
+/// A step through the window's navigation history.
+#[derive(Clone, Copy)]
+pub(crate) enum HistoryStep {
+    Back,
+    Forward,
+}
+
+pub(crate) fn step_history(
+    shell: &Entity<KitlingDesktop>,
+    step: HistoryStep,
+    cx: &mut VisualTestContext,
+) {
+    shell.update_in(cx, |shell, window, cx| match step {
+        HistoryStep::Back => shell.navigate_back(&crate::actions::NavigateBack, window, cx),
+        HistoryStep::Forward => {
+            shell.navigate_forward(&crate::actions::NavigateForward, window, cx);
+        }
+    });
+    cx.run_until_parked();
+}
+
+/// Opens the shell's Library again, as a re-open from the menu does.
+pub(crate) fn reopen_shell(
+    shell: &mut KitlingDesktop,
+    window: &mut Window,
+    cx: &mut Context<KitlingDesktop>,
+) {
+    shell
+        .library
+        .update(cx, |library, cx| library.open_library(window, cx));
+}
+
 pub(crate) fn keyed_rows(name: &'static str, window: &gpui::Window) -> Vec<gpui::ElementId> {
     let parent = gpui::ElementId::from(name);
     let mut rows = gpui_base::test_support::snapshots(window)
@@ -198,9 +337,8 @@ pub(crate) fn nth_keyed(name: &'static str, n: usize, window: &gpui::Window) -> 
 }
 
 pub(crate) fn drawn_option_labels(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
+    redraw(cx);
+    cx.update(|window, _| {
         let mut options = gpui_base::test_support::snapshots(window)
             .iter()
             .filter(|node| node.role() == Some(gpui::Role::ListBoxOption))

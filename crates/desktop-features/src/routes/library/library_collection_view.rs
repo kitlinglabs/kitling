@@ -1597,19 +1597,13 @@ mod tests {
         ));
     }
 
-    use crate::test_harness::{TempLibrary, open_library, settle_library};
-    use desktop_app::verify_faults::{FaultAnswer, ReadFault, VerifyFaults};
+    use crate::test_harness::{
+        TempLibrary, advance_quietly, click, drawn, fault, fault_in, open_library, redraw,
+        settle_library,
+    };
+    use desktop_app::verify_faults::{FaultAnswer, ReadFault};
     use engine::commands::OperationKind;
     use std::time::Duration;
-
-    fn fault_pages(answer: FaultAnswer, times: Option<u32>, cx: &mut gpui::VisualTestContext) {
-        let fault = ReadFault::new(OperationKind::ReadResourcePage, answer);
-        let fault = match times {
-            Some(times) => fault.times(times),
-            None => fault,
-        };
-        cx.update(|_, cx| VerifyFaults::install(cx, &[fault]));
-    }
 
     fn open_resources<'a>(
         faults: &[ReadFault],
@@ -1623,7 +1617,7 @@ mod tests {
         library
             .create_skill("Review", "# Review")
             .unwrap_or_else(|error| panic!("skill: {error}"));
-        cx.update(|cx| VerifyFaults::install(cx, faults));
+        fault(faults, cx);
         let (shell, cx) = open_library(cx, &library);
         (library, shell, cx)
     }
@@ -1632,21 +1626,9 @@ mod tests {
         ReadFault::new(OperationKind::ReadResourcePage, answer)
     }
 
-    fn drawn(id: &'static str, cx: &mut gpui::VisualTestContext) -> bool {
-        let id = gpui::ElementId::from(id);
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            gpui_base::test_support::snapshots(window)
-                .iter()
-                .any(|node| node.path().last() == Some(&id))
-        })
-    }
-
     fn review_drawn(cx: &mut gpui::VisualTestContext) -> bool {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
+        redraw(cx);
+        cx.update(|window, _| {
             gpui_base::test_support::snapshots(window)
                 .iter()
                 .any(|node| {
@@ -1654,14 +1636,6 @@ mod tests {
                         .is_some_and(|label| label.starts_with("Review, Skill"))
                 })
         })
-    }
-
-    fn click(id: &'static str, cx: &mut gpui::VisualTestContext) {
-        let center = cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            desktop_ui::rendered_node(window, id).bounds().center()
-        });
-        cx.simulate_click(center, gpui::Modifiers::default());
     }
 
     fn invalidate_pages(
@@ -1708,7 +1682,7 @@ mod tests {
     fn retrying_the_resources_clears_the_error(cx: &mut gpui::TestAppContext) {
         let (_library, _, cx) = open_resources(&[page_fault(FaultAnswer::Fail)], cx);
         assert!(drawn("resources-load-error", cx));
-        fault_pages(FaultAnswer::Hold, None, cx);
+        fault_in(&[page_fault(FaultAnswer::Hold)], cx);
         click("resources-retry", cx);
         settle_library(cx);
         assert!(
@@ -1725,7 +1699,7 @@ mod tests {
     fn a_failed_refresh_keeps_the_resources(cx: &mut gpui::TestAppContext) {
         let (_library, shell, cx) = open_resources(&[], cx);
         assert!(review_drawn(cx));
-        fault_pages(FaultAnswer::Fail, None, cx);
+        fault_in(&[page_fault(FaultAnswer::Fail)], cx);
         invalidate_pages(&shell, cx);
         assert!(review_drawn(cx), "the rows stay");
         assert!(!drawn("resources-load-error", cx), "no full-page error");
@@ -1740,25 +1714,19 @@ mod tests {
         });
     }
 
-    fn assert_quiet(cx: &mut gpui::VisualTestContext, step: usize) {
-        for id in [
-            "resources-load-error",
-            "resources-refresh-failed",
-            "library-data-error",
-            "resource-empty-state",
-        ] {
-            assert!(!drawn(id, cx), "{id} drawn at step {step}");
-        }
-    }
-
     #[gpui::test]
     fn busy_resources_are_retried_quietly_until_they_load(cx: &mut gpui::TestAppContext) {
         let (_library, _, cx) = open_resources(&[page_fault(FaultAnswer::Busy).times(2)], cx);
-        for step in 0..20 {
-            assert_quiet(cx, step);
-            cx.executor().advance_clock(Duration::from_millis(100));
-            settle_library(cx);
-        }
+        advance_quietly(
+            &[
+                "resources-load-error",
+                "resources-refresh-failed",
+                "library-data-error",
+                "resource-empty-state",
+            ],
+            20,
+            cx,
+        );
         assert!(review_drawn(cx), "the page loads");
     }
 

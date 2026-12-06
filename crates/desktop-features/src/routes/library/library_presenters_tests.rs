@@ -132,38 +132,24 @@ fn empty_usage_only_claims_no_uses_when_coverage_is_complete() {
 
 #[test]
 fn row_labels_carry_the_badge_and_one_line_description() {
-    use engine::{
-        ids::{Generation, LibraryId},
-        queries::ResourcePageRequest,
-        read_models::{ResourceListEntry, ResourcePage},
-    };
+    use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
+    use engine::{queries::ResourcePageRequest, read_models::ResourceListEntry};
     let row = |id: &str, available_harnesses| ResourceListEntry {
-        id: desktop_app::test_id(id.to_owned()),
-        slug: desktop_app::test_id(id.to_owned()),
-        name: id.to_owned(),
         description: "Review\n  changes".to_owned(),
-        kind: domain::resource::ResourceKind::Skill,
-        file_count: 1,
         source_count: 1,
-        tags: Vec::new(),
         available_harnesses,
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
+        ..test_list_entry(id)
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
+    let mut page = test_resource_page(
+        &request,
+        vec![
+            row("gone", Vec::new()),
+            row("present", vec![HarnessId::Codex]),
+            row("everywhere", vec![HarnessId::ClaudeCode, HarnessId::Codex]),
+        ],
+    );
     page.harness_counts = vec![(HarnessId::ClaudeCode, 2), (HarnessId::Codex, 2)];
-    page.entries = vec![
-        row("gone", Vec::new()),
-        row("present", vec![HarnessId::Codex]),
-        row("everywhere", vec![HarnessId::ClaudeCode, HarnessId::Codex]),
-    ];
 
     let labels = super::resource_row_labels(&page, None, 0);
     let [gone, present, everywhere] = &*labels else {
@@ -187,33 +173,18 @@ fn row_labels_carry_the_badge_and_one_line_description() {
 
 #[test]
 fn an_off_row_leads_its_description_with_off() {
-    use engine::{
-        ids::{Generation, LibraryId},
-        queries::ResourcePageRequest,
-        read_models::{ResourceListEntry, ResourcePage},
-    };
+    use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
+    use engine::{queries::ResourcePageRequest, read_models::ResourceListEntry};
     let row = ResourceListEntry {
-        id: desktop_app::test_id("docs"),
-        slug: desktop_app::test_id("docs"),
         name: "Docs Writer".to_owned(),
         description: "Drafts documentation.".to_owned(),
         kind: domain::resource::ResourceKind::Agent,
-        file_count: 1,
         source_count: 1,
-        tags: Vec::new(),
-        available_harnesses: Vec::new(),
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
-        head: None,
         off: true,
-        origin_summary: None,
-        edited_in: None,
+        ..test_list_entry("docs")
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
-    page.entries = vec![row];
+    let page = test_resource_page(&request, vec![row]);
 
     let labels = super::resource_row_labels(&page, None, 0);
     let [off] = &*labels else {
@@ -234,50 +205,40 @@ fn an_off_row_leads_its_description_with_off() {
 
 #[test]
 fn an_edited_row_says_where_it_was_edited() {
+    use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
     use engine::{
-        ids::{Generation, LibraryId},
         queries::ResourcePageRequest,
-        read_models::{EditedIn, ResourceListEntry, ResourcePage},
+        read_models::{EditedIn, ResourceListEntry},
     };
     const NOW: i64 = 1_000_000_000;
     let row = |id: &str, edited_in| ResourceListEntry {
-        id: desktop_app::test_id(id.to_owned()),
-        slug: desktop_app::test_id(id.to_owned()),
-        name: id.to_owned(),
         description: "Reviews code.".to_owned(),
-        kind: domain::resource::ResourceKind::Skill,
-        file_count: 1,
         source_count: 1,
-        tags: Vec::new(),
         available_harnesses: vec![HarnessId::ClaudeCode],
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
-        head: None,
-        off: false,
-        origin_summary: None,
         edited_in,
+        ..test_list_entry(id)
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
-    page.entries = vec![
-        row(
-            "edited",
-            Some(EditedIn {
-                harness: HarnessId::ClaudeCode,
-                at_ms: NOW - 10_000,
-            }),
-        ),
-        row(
-            "later",
-            Some(EditedIn {
-                harness: HarnessId::Codex,
-                at_ms: NOW - 3 * 60 * 60_000,
-            }),
-        ),
-        row("plain", None),
-    ];
+    let page = test_resource_page(
+        &request,
+        vec![
+            row(
+                "edited",
+                Some(EditedIn {
+                    harness: HarnessId::ClaudeCode,
+                    at_ms: NOW - 10_000,
+                }),
+            ),
+            row(
+                "later",
+                Some(EditedIn {
+                    harness: HarnessId::Codex,
+                    at_ms: NOW - 3 * 60 * 60_000,
+                }),
+            ),
+            row("plain", None),
+        ],
+    );
 
     let labels = super::resource_row_labels(&page, None, NOW);
     let [edited, later, plain] = &*labels else {
@@ -305,37 +266,25 @@ fn an_edited_row_says_where_it_was_edited() {
 
 #[test]
 fn rows_sharing_a_name_say_where_each_came_from() {
-    use engine::{
-        ids::{Generation, LibraryId},
-        queries::ResourcePageRequest,
-        read_models::{ResourceListEntry, ResourcePage},
-    };
+    use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
+    use engine::{queries::ResourcePageRequest, read_models::ResourceListEntry};
     let row = |id: &str, name: &str, origin: Option<&str>| ResourceListEntry {
-        id: desktop_app::test_id(id.to_owned()),
-        slug: desktop_app::test_id(id.to_owned()),
         name: name.to_owned(),
         description: "Drive a browser".to_owned(),
-        kind: domain::resource::ResourceKind::Skill,
-        file_count: 1,
         source_count: 1,
-        tags: Vec::new(),
         available_harnesses: vec![HarnessId::ClaudeCode],
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
-        head: None,
-        off: false,
         origin_summary: origin.map(str::to_owned),
-        edited_in: None,
+        ..test_list_entry(id)
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
-    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
-    page.entries = vec![
-        row("a", "agent-browser", Some("/work/one/skills")),
-        row("b", "Agent-Browser", Some("/work/two/skills")),
-        row("c", "unique", Some("/work/one/skills")),
-    ];
+    let page = test_resource_page(
+        &request,
+        vec![
+            row("a", "agent-browser", Some("/work/one/skills")),
+            row("b", "Agent-Browser", Some("/work/two/skills")),
+            row("c", "unique", Some("/work/one/skills")),
+        ],
+    );
 
     let labels = super::resource_row_labels(&page, None, 0);
     let [first, second, unique] = &*labels else {
@@ -361,23 +310,10 @@ fn rows_sharing_a_name_say_where_each_came_from() {
 fn rows_whose_every_copy_is_gone_are_installed_nowhere_in_the_library_lens() {
     use engine::queries::ResourceScope;
     let row = |source_count, available_harnesses| engine::read_models::ResourceListEntry {
-        id: desktop_app::test_id("resource"),
-        slug: desktop_app::test_id("resource"),
         name: "Resource".into(),
-        description: String::new(),
-        kind: domain::resource::ResourceKind::Skill,
-        file_count: 1,
         source_count,
-        tags: Vec::new(),
         available_harnesses,
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
+        ..desktop_app::resource_test_support::test_list_entry("resource")
     };
     let library = ResourceScope::User;
     assert!(super::resource_row_not_installed_anywhere(
@@ -404,23 +340,10 @@ fn rows_whose_every_copy_is_gone_are_installed_nowhere_in_the_library_lens() {
 #[test]
 fn a_plugin_only_resource_is_not_installed_nowhere() {
     let row = engine::read_models::ResourceListEntry {
-        id: desktop_app::test_id("resource"),
-        slug: desktop_app::test_id("resource"),
         name: "Resource".into(),
-        description: String::new(),
-        kind: domain::resource::ResourceKind::Skill,
-        file_count: 1,
         source_count: 1,
-        tags: Vec::new(),
-        available_harnesses: Vec::new(),
         plugin_harnesses: vec![HarnessId::ClaudeCode],
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
+        ..desktop_app::resource_test_support::test_list_entry("resource")
     };
     assert!(!super::resource_row_not_installed_anywhere(
         &row,

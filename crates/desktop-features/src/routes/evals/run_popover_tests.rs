@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use domain::eval_result::{Arm, TrialMetrics, TrialOutcome};
 use domain::eval_run::EvalRunId;
 use domain::eval_suite::{
-    CaseId, CaseKind, CaseSplit, DeliveredDigest, EvalCase, EvalEffort, Grader, ModelChoice,
-    SuiteDigest, TrialKind, TriggerExpectation,
+    CaseKind, CaseSplit, DeliveredDigest, EvalCase, EvalEffort, Grader, ModelChoice, SuiteDigest,
+    TrialKind, TriggerExpectation,
 };
 use domain::harness::HarnessId;
 use engine::eval_checks::StoredResults;
@@ -19,17 +19,13 @@ use engine::eval_statistics::{CaseChange, RunOn};
 use gpui::SharedString;
 
 use super::eval_setup::ModelPick;
-use super::evals_presenters::tests::{card, case, setup, summary};
+use super::evals_presenters::tests::{card, case, case_id, setup, summary};
 use super::model_picker::ModelValue;
 use super::run_popover::{
     CaseChoice, Depth, PopoverAction, QueueAhead, RunChoices, model_refused, run_popover, stale,
 };
 
 const VERSION: &str = "2.1.330";
-
-fn case_id(id: &str) -> CaseId {
-    CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}"))
-}
 
 fn delivered() -> DeliveredDigest {
     DeliveredDigest::try_new(format!("sha256:{}", "e".repeat(64)))

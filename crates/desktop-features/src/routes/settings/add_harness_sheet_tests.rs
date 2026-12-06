@@ -14,6 +14,7 @@ use gpui_component::v_flex;
 use runtime::custom_harness::CustomHarness;
 
 use super::{AddHarnessEvent, AddHarnessSheet, FOLDER_CHECK_PAUSE};
+use crate::test_harness::settle;
 
 struct Dialog {
     sheet: Entity<AddHarnessSheet>,
@@ -73,13 +74,8 @@ fn open<'a>(
     let home = home.to_path_buf();
     let (sheet, cx) =
         cx.add_window_view(move |window, cx| Dialog::new(&home, &directory, window, cx));
-    draw(cx);
+    settle(cx);
     (sheet, cx)
-}
-
-fn draw(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 fn type_into(
@@ -108,7 +104,7 @@ fn press_add(sheet: &Entity<Dialog>, cx: &mut VisualTestContext) {
         let sheet = sheet.read(cx).sheet.clone();
         sheet.update(cx, AddHarnessSheet::save);
     });
-    draw(cx);
+    settle(cx);
 }
 
 #[gpui::test]
@@ -120,7 +116,7 @@ fn the_folder_is_read_once_typing_pauses(cx: &mut TestAppContext) {
     assert_eq!(label("add-harness-folder-status", cx), None, "still typing");
 
     cx.executor().advance_clock(FOLDER_CHECK_PAUSE);
-    draw(cx);
+    settle(cx);
     assert_eq!(
         label("add-harness-folder-status", cx).as_deref(),
         Some(
@@ -159,7 +155,7 @@ fn another_harnesss_folder_is_refused(cx: &mut TestAppContext) {
     type_into(&sheet, |sheet| &sheet.name, "Hermes", cx);
     type_into(&sheet, |sheet| &sheet.folder, "~/.agents/skills", cx);
     cx.executor().advance_clock(FOLDER_CHECK_PAUSE);
-    draw(cx);
+    settle(cx);
     assert_eq!(
         label("add-harness-folder-status", cx).as_deref(),
         Some("Codex already uses ~/.agents/skills, so this app gets your skills through Codex.")
@@ -175,7 +171,7 @@ fn add_harness_saves_a_spec_the_registry_loads(cx: &mut TestAppContext) {
     type_into(&sheet, |sheet| &sheet.name, "Hermes", cx);
     type_into(&sheet, |sheet| &sheet.folder, "~/.hermes/skills", cx);
     type_into(&sheet, |sheet| &sheet.project, ".hermes/skills", cx);
-    draw(cx);
+    settle(cx);
     let saved_as = cx.update(|_, cx| {
         let sheet = sheet.read(cx).sheet.clone();
         sheet.read(cx).saved_as(cx)

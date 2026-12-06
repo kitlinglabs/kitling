@@ -4,34 +4,25 @@ use crate::routes::library::library_presenters::{
     resource_row_accessible_label, resource_row_metadata_label,
 };
 use crate::routes::library::library_route::LibraryCollectionView;
+use desktop_app::resource_test_support::test_list_entry;
 use desktop_ui::tokens::RESOURCE_ROW_HEIGHT;
 use domain::installation::InstallationStatus;
-use domain::resource::ResourceKind;
 use engine::insights::activity::ActivityWindow;
 use engine::insights::activity::ResourceInsightSummary;
 use engine::read_models::ResourceListEntry;
 
-#[test]
-fn library_row_accessibility_names_each_available_harness() {
-    let row = ResourceListEntry {
-        id: desktop_app::test_id("review"),
-        slug: desktop_app::test_id("review"),
+fn review(available_harnesses: Vec<HarnessId>) -> ResourceListEntry {
+    ResourceListEntry {
         name: "Review".into(),
         description: "Review changes".into(),
-        kind: ResourceKind::Skill,
-        available_harnesses: vec![HarnessId::ClaudeCode, HarnessId::Codex],
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
-        harness_installation_status: None,
-        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
-        file_count: 1,
-        source_count: 0,
-        tags: Vec::new(),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
-    };
+        available_harnesses,
+        ..test_list_entry("review")
+    }
+}
+
+#[test]
+fn library_row_accessibility_names_each_available_harness() {
+    let row = review(vec![HarnessId::ClaudeCode, HarnessId::Codex]);
 
     assert_eq!(
         resource_row_accessible_label(None, &row, "Skill"),
@@ -98,23 +89,9 @@ fn row_metadata_keeps_harness_status_when_badges_are_present() {
     insights.load_count = 4;
     insights.last_observed_at_ms = Some(i64::MAX);
     let row = ResourceListEntry {
-        id: desktop_app::test_id("review"),
-        slug: desktop_app::test_id("review"),
-        name: "Review".into(),
-        description: "Review changes".into(),
-        kind: ResourceKind::Skill,
-        available_harnesses: vec![HarnessId::Codex],
-        plugin_harnesses: Vec::new(),
-        harness_source_status: None,
         harness_installation_status: Some(InstallationStatus::Outdated),
         insights,
-        file_count: 1,
-        source_count: 0,
-        tags: Vec::new(),
-        head: None,
-        off: false,
-        origin_summary: None,
-        edited_in: None,
+        ..review(vec![HarnessId::Codex])
     };
 
     assert_eq!(
