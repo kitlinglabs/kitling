@@ -7,7 +7,8 @@
 //! update, and how many of those land before the first frame settles depends on task order. So
 //! a fault never names one of the opening reads by its position: it covers them all, or none.
 
-use super::usage_presenters::{LOADING, REFRESH_FAILED, TRY_AGAIN};
+use super::usage_presenters::{LOADING, REFRESH_FAILED};
+use crate::presenters::TRY_AGAIN;
 use crate::verify::scenario::{Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
 use engine::commands::OperationKind;
