@@ -144,10 +144,7 @@ fn a_stale_plan_is_read_again_before_delete(cx: &mut gpui::TestAppContext) {
         "the Resource was held while its plan was read again"
     );
     settle_library(cx);
-    assert!(
-        library.head(&resource_id).is_err(),
-        "the delete did not run"
-    );
+    library.assert_deleted(&resource_id, "the delete did not run");
     assert!(!sheet_state(&view, cx, sheet::DeleteSheet::is_open));
 }
 
@@ -457,7 +454,8 @@ fn a_bulk_delete_skips_a_member_that_changed_and_deletes_the_rest(cx: &mut gpui:
     press_delete_aged(&view, 0, cx);
     settle_library(cx);
 
-    assert!(library.head(&ids[0]).is_err() && library.head(&ids[2]).is_err());
+    library.assert_deleted(&ids[0], "the first selected Resource was not deleted");
+    library.assert_deleted(&ids[2], "the last selected Resource was not deleted");
     assert!(
         library.head(&ids[1]).is_ok(),
         "the changed member was deleted"
@@ -508,10 +506,7 @@ fn a_plan_that_changed_waits_for_a_second_delete(cx: &mut gpui::TestAppContext) 
 
     press_delete_aged(&view, 0, cx);
     settle_library(cx);
-    assert!(
-        library.head(&resource_id).is_err(),
-        "the second press did not delete"
-    );
+    library.assert_deleted(&resource_id, "the second press did not delete");
 }
 
 #[gpui::test]
@@ -559,10 +554,7 @@ fn a_usage_row_that_changed_shows_the_current_plan(cx: &mut gpui::TestAppContext
 
     press_delete_aged(&view, 0, cx);
     settle_library(cx);
-    assert!(
-        library.head(&resource_id).is_err(),
-        "the second press did not delete"
-    );
+    library.assert_deleted(&resource_id, "the second press did not delete");
 }
 
 #[gpui::test]
@@ -677,7 +669,7 @@ fn a_delete_in_flight_keeps_its_row_hidden_across_a_reopen(cx: &mut gpui::TestAp
     settle_library(cx);
 
     assert!(!listed.get(), "the row came back while its delete ran");
-    assert!(library.head(&resource_id).is_err());
+    library.assert_deleted(&resource_id, "the Resource was not deleted");
     assert!(!pending(&view, &resource_id, cx));
     assert_eq!(visible_rows(&view, cx), 0);
 }
@@ -694,7 +686,7 @@ fn a_delete_answered_while_detached_settles_on_the_next_page(cx: &mut gpui::Test
             .update(cx, |library, _| library.session_mut().detach_window());
     });
     settle_library(cx);
-    assert!(library.head(&resource_id).is_err());
+    library.assert_deleted(&resource_id, "the Resource was not deleted");
     assert!(
         pending(&view, &resource_id, cx),
         "a committed delete ended before a page showed the row gone"
@@ -766,10 +758,7 @@ fn a_delete_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
         "the Resource stayed pending after its delete answered"
     );
     assert_eq!(visible_rows(&view, cx), 0, "the deleted Resource is listed");
-    assert!(
-        library.head(&resource_id).is_err(),
-        "the delete did not commit"
-    );
+    library.assert_deleted(&resource_id, "the delete did not commit");
     assert_eq!(notice_count(cx), 1, "the delete's notice was dropped");
     assert!(
         view.read_with(cx, |view, cx| view
@@ -879,7 +868,7 @@ fn the_list_hides_a_deleted_row_before_the_write_commits(cx: &mut gpui::TestAppC
         })
     });
     settle_library(cx);
-    assert!(library.head(&resource_id).is_err(), "the delete committed");
+    library.assert_deleted(&resource_id, "the delete committed");
     assert!(
         !shown.get(),
         "the row came back between the commit and the re-read"

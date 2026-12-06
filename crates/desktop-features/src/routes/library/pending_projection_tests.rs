@@ -1,5 +1,5 @@
 use super::*;
-use desktop_app::pending_changes::PendingChanges;
+use desktop_app::pending_changes::{ChangeEnd, PendingChanges};
 use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
 use engine::{
     queries::ResourcePageRequest,
@@ -71,7 +71,7 @@ fn the_list_marks_a_turn_off_from_the_click() {
 #[test]
 fn a_failed_change_restores_its_rows() {
     let (mut changes, change) = pending(&["a"], Expected::Deleted);
-    assert!(changes.failed(change).is_ok());
+    assert_eq!(changes.failed(change), Ok(ChangeEnd::Failed));
     let page = page(&["a", "b"]);
     assert!(matches!(
         project_page(Cow::Borrowed(&page), &changes.snapshot()),

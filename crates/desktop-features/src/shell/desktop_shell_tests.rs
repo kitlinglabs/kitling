@@ -981,25 +981,84 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
         assert_eq!(view.settings_route.read(cx).page(), SettingsPage::About);
     });
 
-    // State-only actions run without a Library and leave the shell consistent.
+    // State-only actions run without a Library. Refresh Status and Retry Setup have no Library
+    // to reach here, so they leave the window as it was; the open-Library test below sees them
+    // arrive.
     let collapsed = |cx: &mut gpui::VisualTestContext| {
         view.read_with(cx, |view, cx| {
             view.shell_state().read(cx).sidebar_collapsed()
         })
     };
     let collapsed_before = collapsed(cx);
+    cx.update(|window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx));
+    settle(cx);
+    assert_ne!(collapsed(cx), collapsed_before, "Toggle Sidebar");
+
+    cx.update(|window, cx| window.dispatch_action(Box::new(ToggleFps), cx));
+    settle(cx);
+    // The monitor exists only in `dev-fps` builds; elsewhere the action is handled and ignored.
+    #[cfg(feature = "dev-fps")]
+    view.read_with(cx, |view, _| {
+        assert!(view.fps_monitor.is_some(), "Toggle FPS showed no monitor");
+    });
+
+    let route_before = route(cx);
     for action in [
-        Box::new(ToggleSidebar) as Box<dyn gpui::Action>,
-        Box::new(ToggleFps),
-        Box::new(RefreshStatus),
+        Box::new(RefreshStatus) as Box<dyn gpui::Action>,
         Box::new(RetrySetup),
-        Box::new(ClearLibraryFilters),
-        Box::new(CloseResourceDetails),
     ] {
+        let name = action.name();
         cx.update(|window, cx| window.dispatch_action(action, cx));
         settle(cx);
+        assert_eq!(route(cx), route_before, "{name} moved the window");
+        view.read_with(cx, |view, cx| {
+            assert!(
+                view.library.read(cx).session().subscription().is_none(),
+                "{name} opened a Library"
+            );
+        });
     }
-    assert_ne!(collapsed(cx), collapsed_before);
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.activate_filter(KindFilter::Skill, window, cx);
+        });
+    });
+    cx.update(|window, cx| window.dispatch_action(Box::new(ClearLibraryFilters), cx));
+    settle(cx);
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.library_route.read(cx).model().kind_filter,
+            KindFilter::All,
+            "Clear Filters"
+        );
+    });
+
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            seed_resource_page(view, 1, cx)
+                .unwrap_or_else(|error| panic!("seeding failed: {error}"));
+            select_resource(view, "resource-0", Some(true), cx);
+        });
+    });
+    let inspecting = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let route = view.resource_route.read(cx);
+            let selection = route.selection().read(cx);
+            (
+                selection.selected_id().is_some(),
+                selection.inspector_visible(),
+            )
+        })
+    };
+    assert_eq!(
+        inspecting(cx),
+        (true, true),
+        "a Resource's details are open"
+    );
+    cx.update(|window, cx| window.dispatch_action(Box::new(CloseResourceDetails), cx));
+    settle(cx);
+    assert!(!inspecting(cx).0, "Close Details kept the selection");
 
     // The shipped shortcuts resolve to the same handlers.
     cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));

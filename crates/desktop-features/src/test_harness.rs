@@ -590,6 +590,14 @@ impl TempLibrary {
             .revision_id)
     }
 
+    /// Asserts the Resource has no head any more: deleted, not merely unreadable.
+    #[track_caller]
+    pub(crate) fn assert_deleted(&self, resource_id: &domain::identifiers::ResourceId, why: &str) {
+        let head = storage::library_store::LibraryStore::open(self.path())
+            .and_then(|store| store.resource_head(resource_id));
+        assert!(matches!(head, Ok(None)), "{why}: {head:?}");
+    }
+
     pub(crate) fn revision_digests(
         &self,
         resource_id: &domain::identifiers::ResourceId,

@@ -74,8 +74,14 @@ fn shown_page_is_shared_without_deletions_and_memoized_until_they_change(
             "unchanged pending changes reuse the memo"
         );
 
-        assert!(changes.failed(deletion).is_ok());
-        assert!(changes.failed(absent).is_ok());
+        assert_eq!(
+            changes.failed(deletion),
+            Ok(desktop_app::pending_changes::ChangeEnd::Failed)
+        );
+        assert_eq!(
+            changes.failed(absent),
+            Ok(desktop_app::pending_changes::ChangeEnd::Failed)
+        );
         route.accept_pending_changes(changes.snapshot());
         let restored = route
             .projected_resource_page()

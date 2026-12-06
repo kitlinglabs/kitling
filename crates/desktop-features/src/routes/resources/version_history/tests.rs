@@ -910,7 +910,8 @@ fn use_this_version_restores_against_the_listed_head_until_the_history_closes(
                 }
             );
             // While pending, a second restore and a new selection are refused.
-            assert!(history.begin_restore().is_err());
+            let second = history.begin_restore();
+            assert!(matches!(second, Err(RESTORE_FAILED)), "{second:?}");
             assert_eq!(history.begin_selection(revision("sha256:head")), None);
             assert!(history.fail_restore(&request, RESTORE_STALE, true));
             assert_eq!(

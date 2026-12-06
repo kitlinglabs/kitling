@@ -2180,6 +2180,46 @@ fn an_invalid_library_database_shows_the_error_page(cx: &mut gpui::TestAppContex
     })());
 }
 
+/// Refresh Status and Retry Setup reach the open Library: one asks it for a refresh, the other
+/// opens it again over a new subscription.
+#[gpui::test]
+fn refresh_status_and_retry_setup_reach_the_open_library(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        cx.update(|window, cx| view.focus_handle(cx).focus(window, cx));
+        let session = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                let session = view.library.read(cx).session();
+                (session.generation(), session.current_epoch())
+            })
+        };
+        let (generation, epoch) = session(cx);
+
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::actions::RefreshStatus), cx);
+        });
+        settle_library(cx);
+        let (refreshed, refreshed_epoch) = session(cx);
+        assert_ne!(refreshed, generation, "Refresh Status asked for no refresh");
+        assert_eq!(
+            refreshed_epoch, epoch,
+            "Refresh Status opened the Library again"
+        );
+
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::actions::RetrySetup), cx);
+        });
+        settle_library(cx);
+        assert_ne!(
+            session(cx).1,
+            epoch,
+            "Retry Setup did not open the Library again"
+        );
+        Ok(())
+    })());
+}
+
 /// Refresh after a failed registration opens the Library again rather than refreshing a
 /// subscription that does not exist.
 #[gpui::test]
@@ -2191,7 +2231,13 @@ fn refresh_after_a_failed_registration_opens_the_library(cx: &mut gpui::TestAppC
         let owner = runtime::owner::RuntimeOwner::acquire(&location)
             .map_err(|error| format!("owner lock: {error}"))?;
         let (view, cx) = open_library(cx, &library);
-        assert!(library_error(&view, cx).is_some());
+        assert_eq!(
+            library_error(&view, cx),
+            Some(crate::presenters::supervisor_error_message(
+                &runtime::errors::SupervisorError::LibraryInUse(String::new())
+            )),
+            "the owned Library opened"
+        );
 
         drop(owner);
         view.update_in(cx, |view, window, cx| {

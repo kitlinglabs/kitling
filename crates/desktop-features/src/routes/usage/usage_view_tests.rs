@@ -775,7 +775,7 @@ fn deleting_a_row_removes_it_and_reads_usage_again(cx: &mut gpui::TestAppContext
     press_delete(&shell, cx);
     settle_library(cx);
 
-    assert!(library.head(&ids[0]).is_err(), "the Resource was deleted");
+    library.assert_deleted(&ids[0], "the Resource was deleted");
     assert!(
         candidate_ids(&view, cx).is_empty(),
         "Usage was read again after the delete"
@@ -809,7 +809,7 @@ fn a_deleted_row_leaves_usage_before_the_write_commits(cx: &mut gpui::TestAppCon
         "the write ran before the frame"
     );
     settle_library(cx);
-    assert!(library.head(&ids[1]).is_err(), "the delete committed");
+    library.assert_deleted(&ids[1], "the delete committed");
     assert!(!drawn_usage_rows(cx).contains(&row(&ids[1])));
 }
 
@@ -846,7 +846,7 @@ fn a_stale_row_shows_its_current_plan(cx: &mut gpui::TestAppContext) {
     );
     press_delete(&shell, cx);
     settle_library(cx);
-    assert!(library.head(&ids[0]).is_err(), "the press deleted it");
+    library.assert_deleted(&ids[0], "the press deleted it");
 }
 
 #[gpui::test]
@@ -881,12 +881,9 @@ fn a_bulk_delete_follows_the_one_that_changed(cx: &mut gpui::TestAppContext) {
     press_delete(&shell, cx);
     settle_library(cx);
 
-    assert!(library.head(&ids[0]).is_err(), "Alpha went");
-    assert!(
-        library.head(&ids[1]).is_err(),
-        "Beta went at its current version"
-    );
-    assert!(library.head(&ids[2]).is_err(), "Gamma went");
+    library.assert_deleted(&ids[0], "Alpha went");
+    library.assert_deleted(&ids[1], "Beta went at its current version");
+    library.assert_deleted(&ids[2], "Gamma went");
     assert!(!delete_sheet_open(&shell, cx));
     assert_eq!(notice_count(cx), 1, "one report of the run");
     assert!(

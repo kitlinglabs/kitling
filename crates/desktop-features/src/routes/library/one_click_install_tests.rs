@@ -492,20 +492,27 @@ mod asking {
     }
 
     #[gpui::test]
-    fn the_dialog_that_asks_stands_still_while_it_is_clicked(cx: &mut gpui::TestAppContext) {
+    fn the_dialog_that_asks_keeps_its_place_when_its_checkbox_is_clicked(
+        cx: &mut gpui::TestAppContext,
+    ) {
         check((|| {
             let library = TempLibrary::new()?;
             let git = plugin_preview(&library, "release-tools");
             let (view, cx) = open_library(cx, &library);
             install(&view, git, cx);
-            let surface = |cx: &mut VisualTestContext| {
+            let settled = |cx: &mut VisualTestContext| {
+                cx.executor().advance_clock(
+                    *gpui_component::dialog::ANIMATION_DURATION
+                        + std::time::Duration::from_millis(1),
+                );
                 redraw(cx);
                 cx.debug_bounds("dialog-0")
             };
-            let opened = surface(cx);
+            let opened = settled(cx);
             assert!(opened.is_some(), "the dialog that asks is open");
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            assert_eq!(surface(cx), opened, "the dialog moved while open");
+            click("install-questions-allow", cx);
+            assert!(asking(&view, cx), "the checkbox closed the dialog");
+            assert_eq!(settled(cx), opened, "the dialog moved when clicked");
             Ok(())
         })());
     }
