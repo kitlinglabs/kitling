@@ -30,25 +30,18 @@ fn shared_folder(name: &str) -> Result<SharedFolder, Box<dyn Error>> {
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Library seed", "# Seed\n"))?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::with_harness_configuration(
-            library.path(),
-            environment.clone(),
-            HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        environment.clone(),
+        HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]),
+    ));
     let CommandResult::Mutation {
         outcome: MutationOutcome::Project { project_id, .. },
         ..
-    } = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: domain::inputs::AddProjectInput {
-                name: "Shared".into(),
-                path: project.path().to_string_lossy().into_owned(),
-            },
+    } = coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "Shared".into(),
+            path: project.path().to_string_lossy().into_owned(),
         },
     })?
     else {
@@ -58,13 +51,10 @@ fn shared_folder(name: &str) -> Result<SharedFolder, Box<dyn Error>> {
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
         ..
-    } = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::CreateResource {
-            input,
-            project_id: Some(project_id.clone()),
-            idempotency_key: None,
-        },
+    } = coordinator.mutate(LibraryMutation::CreateResource {
+        input,
+        project_id: Some(project_id.clone()),
+        idempotency_key: None,
     })?
     else {
         return Err("project Skill was not created".into());
@@ -125,11 +115,8 @@ impl SharedFolder {
 
     fn install(&self, target: &HarnessTarget) -> Result<(), Box<dyn Error>> {
         let plan = self.plan(target)?;
-        self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation: LibraryMutation::Install {
-                plan: Box::new(plan.plan),
-            },
+        self.coordinator.mutate(LibraryMutation::Install {
+            plan: Box::new(plan.plan),
         })?;
         Ok(())
     }
@@ -265,12 +252,11 @@ fn removing_the_reader_keeps_the_owner_copy_and_the_owner_copy_is_kept_while_rea
         .receipt_removal(alias.id.as_str())
         .filter(engine::insights::deletion::AvailabilityRemovalPlan::is_executable)
         .ok_or("the reader's Target is removable")?;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::RemoveAvailability {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::RemoveAvailability {
             plan: Box::new(removal),
-        },
-    })?;
+        })?;
 
     assert_eq!(
         fixture.shared_bytes()?,
@@ -299,12 +285,11 @@ fn deleting_the_resource_removes_the_shared_copy_once() -> Result<(), Box<dyn Er
     assert_eq!(plan.artifacts.len(), 1, "one copy: {:?}", plan.artifacts);
     assert_eq!(plan.artifacts[0].installation_ids.len(), 2);
     assert!(plan.is_executable(), "{:?}", plan.artifacts);
-    let deleted = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
+    let deleted = fixture
+        .coordinator
+        .mutate(LibraryMutation::DeleteResource {
             plan: Box::new(plan),
-        },
-    })?;
+        })?;
     assert!(
         matches!(
             deleted,
@@ -371,11 +356,8 @@ fn a_reader_that_needs_a_different_format_is_refused_with_its_reason() -> Result
         .ok_or("resource missing")?;
     let files = load_resource_files(fixture.library.path(), &resource)?;
     let plan = plan_install(&resource, &files, &fixture.codex, None)?;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan),
-        },
+    fixture.coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan),
     })?;
     let before = fixture.shared_bytes()?;
     let Err(error) = fixture.plan(&fixture.claude) else {

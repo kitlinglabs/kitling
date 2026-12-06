@@ -22,7 +22,7 @@ use engine::{
     library_runtime::SourceRefreshRequest,
     mutations::{LibraryMutation, MutationOutcome},
     queries::ResourcePageRequest,
-    read_models::MissingTrackedSource,
+    read_models::{LibraryStatusReadModel, MissingTrackedSource, SourceRefreshResult},
     recovery::{RecoveryRecommendation, RecoveryTargetObservation},
     target_application::{TargetApplication, TargetPresence},
 };
@@ -87,6 +87,99 @@ mod turn_off;
 mod upstream;
 mod usage_footprints;
 
+type TestCoordinatorResult = Result<CommandResult, CoordinatorError<SqliteLibraryBackendError>>;
+
+/// Commands at the coordinator's current generation, as most tests issue them.
+trait TestCoordinator {
+    fn mutate(&self, mutation: LibraryMutation) -> TestCoordinatorResult;
+    fn mutate_as(
+        &self,
+        mutation: LibraryMutation,
+        actor: engine::operation::Actor,
+    ) -> TestCoordinatorResult;
+    /// A full source scan's read model and result.
+    fn observe_sources(
+        &self,
+    ) -> Result<(LibraryStatusReadModel, SourceRefreshResult), Box<dyn Error>>;
+    /// The Resource's detail as the review surface reads it.
+    fn review(
+        &self,
+        resource_id: &ResourceId,
+    ) -> Result<engine::read_models::ResourceDetail, Box<dyn Error>>;
+}
+
+impl TestCoordinator for LibraryCoordinator<SqliteLibraryBackend> {
+    fn mutate(&self, mutation: LibraryMutation) -> TestCoordinatorResult {
+        self.mutate_as(mutation, engine::operation::Actor::app())
+    }
+
+    fn mutate_as(
+        &self,
+        mutation: LibraryMutation,
+        actor: engine::operation::Actor,
+    ) -> TestCoordinatorResult {
+        let generation = self
+            .current_generation()
+            .map_err(|_| CoordinatorError::Poisoned)?;
+        self.execute_as(
+            LibraryCommand::Mutate {
+                generation,
+                mutation,
+            },
+            actor,
+        )
+    }
+
+    fn observe_sources(
+        &self,
+    ) -> Result<(LibraryStatusReadModel, SourceRefreshResult), Box<dyn Error>> {
+        let CommandResult::SourceRefresh { read_model, result } =
+            self.execute(LibraryCommand::ObserveSources {
+                generation: self.current_generation()?,
+                request: SourceRefreshRequest::full_scan(),
+            })?
+        else {
+            return Err("source observation did not complete".into());
+        };
+        Ok((read_model, result))
+    }
+
+    fn review(
+        &self,
+        resource_id: &ResourceId,
+    ) -> Result<engine::read_models::ResourceDetail, Box<dyn Error>> {
+        let CommandResult::Resource { detail, .. } =
+            self.execute(LibraryCommand::ReadResourceReview {
+                generation: self.current_generation()?,
+                resource_id: resource_id.clone(),
+            })?
+        else {
+            return Err("Resource detail read did not complete".into());
+        };
+        Ok(*detail)
+    }
+}
+
+fn test_coordinator(backend: SqliteLibraryBackend) -> LibraryCoordinator<SqliteLibraryBackend> {
+    LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        backend,
+        CoordinatorConfig::default(),
+    )
+}
+
+/// The user-scope target of `harness`.
+fn user_target(
+    targets: &[HarnessTarget],
+    harness: HarnessId,
+) -> Result<HarnessTarget, Box<dyn Error>> {
+    targets
+        .iter()
+        .find(|target| target.harness == harness && target.scope == Scope::User)
+        .cloned()
+        .ok_or_else(|| format!("no {harness:?} user target").into())
+}
+
 fn library_file_texts(file: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
     let entries = harnesses::upstream_archive::read_library_archive(fs::File::open(file)?)?;
     Ok(entries
@@ -121,12 +214,7 @@ fn setup_installed_cursor_resource() -> Result<InstalledCursorFixture, Box<dyn E
     )?;
     let mut snapshot = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut snapshot, &environment);
-    let target = snapshot
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .cloned()
-        .ok_or("cursor target was not discovered")?;
+    let target = user_target(&snapshot.targets, HarnessId::Cursor)?;
     LibraryStore::open(library.path())?
         .publish_authoritative_snapshot(&snapshot, "delete-resource-preconditions")?;
     let files = load_resource_files(library.path(), &resource)?;
@@ -136,11 +224,8 @@ fn setup_installed_cursor_resource() -> Result<InstalledCursorFixture, Box<dyn E
         SqliteLibraryBackend::new(library.path(), environment),
         CoordinatorConfig::default(),
     );
-    let installed = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(install_plan),
-        },
+    let installed = coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(install_plan),
     })?;
     assert!(matches!(
         installed,
@@ -175,12 +260,7 @@ fn setup_cursor_preview_fixture(
     )?;
     let mut snapshot = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut snapshot, &environment);
-    let target = snapshot
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .cloned()
-        .ok_or("cursor preview target was not discovered")?;
+    let target = user_target(&snapshot.targets, HarnessId::Cursor)?;
     let artifact_root = target
         .install_root(ResourceKind::Skill)
         .join("skills")
@@ -229,13 +309,10 @@ fn resolve_recovery_with_mutation(
                 resolution: RecoveryResolution::Failed,
             },
         ..
-    } = resolver.execute(LibraryCommand::Mutate {
-        generation: resolver.current_generation()?,
-        mutation: LibraryMutation::ResolveRecovery {
-            operation_id: operation_id.to_owned(),
-            resolution: RecoveryResolution::Failed,
-            reason: "verified the target was not safely committed".into(),
-        },
+    } = resolver.mutate(LibraryMutation::ResolveRecovery {
+        operation_id: operation_id.to_owned(),
+        resolution: RecoveryResolution::Failed,
+        reason: "verified the target was not safely committed".into(),
     })?
     else {
         return Err("recovery resolution mutation did not complete".into());

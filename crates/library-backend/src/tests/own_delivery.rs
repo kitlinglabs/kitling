@@ -32,11 +32,10 @@ fn fixture_in(home: tempfile::TempDir) -> Result<Fixture, Box<dyn Error>> {
     let library = tempdir()?;
     // Resolved, as a harness's paths are, so a link's target compares with its plugin folder.
     let environment = HarnessEnvironment::for_home(&home.path().canonicalize()?);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
     // No harness has a plugin here: delivery need not wait for the first check.
     coordinator.execute(LibraryCommand::ObservePlugins {
         generation: coordinator.current_generation()?,
@@ -94,11 +93,8 @@ fn deliver(
         !plan.changes.is_empty(),
         "{harness:?} had nothing to install"
     );
-    let installed = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan),
-        },
+    let installed = fixture.coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan),
     })?;
     assert!(
         matches!(
@@ -114,16 +110,7 @@ fn deliver(
 }
 
 fn observe(fixture: &Fixture) -> Result<Vec<DiscoveryCandidate>, Box<dyn Error>> {
-    let CommandResult::SourceRefresh { result, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-    else {
-        return Err("observation did not complete".into());
-    };
+    let (_, result) = fixture.coordinator.observe_sources()?;
     Ok(result
         .candidates
         .into_iter()
@@ -132,12 +119,11 @@ fn observe(fixture: &Fixture) -> Result<Vec<DiscoveryCandidate>, Box<dyn Error>>
 }
 
 fn adopt(fixture: &Fixture, candidates: Vec<DiscoveryCandidate>) -> Result<(), Box<dyn Error>> {
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::AdoptNativeResources {
             candidates: candidates.into_boxed_slice(),
-        },
-    })?;
+        })?;
     Ok(())
 }
 
@@ -431,12 +417,11 @@ fn deleting_through_a_link_outside_kitlings_folders_removes_only_the_link()
         plan.artifacts
     );
     assert!(plan.is_executable(), "{:#?}", plan.artifacts);
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::DeleteResource {
             plan: Box::new(plan),
-        },
-    })?;
+        })?;
 
     assert!(fs::symlink_metadata(&link).is_err(), "the link stayed");
     assert_eq!(tree(&target)?, target_bytes);

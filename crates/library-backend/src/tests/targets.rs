@@ -121,12 +121,7 @@ fn target_preview_loads_files_when_source_matches_the_exact_artifact_location()
     )?;
     let mut snapshot = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut snapshot, &environment);
-    let target = snapshot
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .cloned()
-        .ok_or("cursor preview target was not discovered")?;
+    let target = user_target(&snapshot.targets, HarnessId::Cursor)?;
     let artifact_root = target
         .install_root(ResourceKind::Skill)
         .join("skills")

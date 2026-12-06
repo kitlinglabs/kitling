@@ -47,26 +47,16 @@ fn write_home(fixture: &Fixture, files: &[(&str, &str)]) -> Result<(), Box<dyn E
 }
 
 fn adopt_harness_copies(fixture: &Fixture) -> Result<(), Box<dyn Error>> {
-    let CommandResult::SourceRefresh { result, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-    else {
-        return Err("source observation did not complete".into());
-    };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
+    let (_, result) = fixture.coordinator.observe_sources()?;
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::AdoptNativeResources {
             candidates: result
                 .candidates
                 .into_iter()
                 .map(|candidate| candidate.candidate)
                 .collect(),
-        },
-    })?;
+        })?;
     Ok(())
 }
 
@@ -142,11 +132,8 @@ fn deliver(fixture: &Fixture, resource_id: &ResourceId) -> Result<(), Box<dyn Er
         if !plan.needs_automatic_delivery(&resource) {
             continue;
         }
-        fixture.coordinator.execute(LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::Install {
-                plan: Box::new(plan.into_plan()),
-            },
+        fixture.coordinator.mutate(LibraryMutation::Install {
+            plan: Box::new(plan.into_plan()),
         })?;
     }
     Ok(())
@@ -380,14 +367,13 @@ fn restore(
         .resource_head(resource_id)?
         .ok_or("a head")?
         .revision_id;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::RestoreRevision {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::RestoreRevision {
             resource_id: resource_id.clone(),
             revision_id: revision_id.clone(),
             expected_head_revision_id: head,
-        },
-    })?;
+        })?;
     Ok(())
 }
 

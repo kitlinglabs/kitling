@@ -64,19 +64,12 @@ fn clear_activity_history_uses_metadata_only_mutation_ledger() -> Result<(), Box
             "harnesses": []
         }))?,
     )?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        HarnessEnvironment::for_home(root.path().join("home")),
+    ));
     let effective_at_ms = 1_735_689_600_000;
-    let result = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::ClearActivityHistory { effective_at_ms },
-    })?;
+    let result = coordinator.mutate(LibraryMutation::ClearActivityHistory { effective_at_ms })?;
     assert!(matches!(
         result,
         CommandResult::Mutation {
@@ -99,11 +92,8 @@ fn clear_activity_history_uses_metadata_only_mutation_ledger() -> Result<(), Box
             .and_then(serde_json::Value::as_i64),
         Some(effective_at_ms)
     );
-    let invalid = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::ClearActivityHistory {
-            effective_at_ms: -1,
-        },
+    let invalid = coordinator.mutate(LibraryMutation::ClearActivityHistory {
+        effective_at_ms: -1,
     });
     assert!(matches!(
         invalid,
@@ -132,21 +122,14 @@ fn resource_mutation_populates_current_footprint_without_activity_samples()
         }))?,
     )?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    let created = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::CreateResource {
-            input: skill_input(
-                "Footprint without activity",
-                "# Footprint\n\nUse this skill.",
-            ),
-            project_id: None,
-            idempotency_key: None,
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    let created = coordinator.mutate(LibraryMutation::CreateResource {
+        input: skill_input(
+            "Footprint without activity",
+            "# Footprint\n\nUse this skill.",
+        ),
+        project_id: None,
+        idempotency_key: None,
     })?;
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
@@ -214,11 +197,10 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
     assert!(store.has_missing_current_token_footprints()?);
     drop(store);
 
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path())),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path(),
+        HarnessEnvironment::for_home(home.path()),
+    ));
     let generation = coordinator.request_refresh()?;
     assert!(matches!(
         coordinator.execute(LibraryCommand::Refresh { generation })?,
@@ -889,11 +871,7 @@ fn usage_overview_command_classifies_library_evidence() -> Result<(), Box<dyn Er
         "used-load",
         now - DAY_MS,
     )])?)?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend);
 
     let result = coordinator.execute(LibraryCommand::ReadUsageOverview {
         generation: coordinator.current_generation()?,
@@ -977,11 +955,10 @@ fn a_skill_loaded_through_a_claude_plugin_is_used() -> Result<(), Box<dyn Error>
             .map(|record| record.to_string() + "\n")
             .collect::<String>(),
     )?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path())),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path(),
+        HarnessEnvironment::for_home(home.path()),
+    ));
     coordinator.execute(LibraryCommand::ObserveActivity {
         generation: coordinator.current_generation()?,
         request: ActivityScanRequest::full_scan(),
@@ -1237,11 +1214,10 @@ fn activity_observation_records_todays_context_snapshot() -> Result<(), Box<dyn 
     fs::create_dir_all(home.path().join(".claude/skills"))?;
     fs::create_dir_all(home.path().join(".codex"))?;
     drop(LibraryStore::open(root.path())?);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path())),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path(),
+        HarnessEnvironment::for_home(home.path()),
+    ));
     let count = || -> Result<(i64, i64), Box<dyn Error>> {
         Ok(
             rusqlite::Connection::open(LibraryStore::database_path(root.path()))?.query_row(
@@ -1302,11 +1278,10 @@ fn activity_observation_prunes_history_past_retention() -> Result<(), Box<dyn Er
             rusqlite::params![id, at],
         )?;
     }
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(home.path())),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path(),
+        HarnessEnvironment::for_home(home.path()),
+    ));
     coordinator.execute(LibraryCommand::ObserveActivity {
         generation: coordinator.current_generation()?,
         request: ActivityScanRequest::full_scan(),

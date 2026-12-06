@@ -30,21 +30,14 @@ impl MoveFixture {
         fs::create_dir_all(&own_folder)?;
         fs::write(own_folder.join("SKILL.md"), SKILL)?;
         let environment = HarnessEnvironment::for_home(home.path());
-        let coordinator = LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            SqliteLibraryBackend::with_harness_configuration(
-                library.path(),
-                environment.clone(),
-                HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
-            ),
-            CoordinatorConfig::default(),
-        );
+        let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+            library.path(),
+            environment.clone(),
+            HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
+        ));
         let scan = harnesses::discovery::discover_native_resources(&environment, &[])?;
-        coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::AdoptNativeResources {
-                candidates: scan.candidates.into_boxed_slice(),
-            },
+        coordinator.mutate(LibraryMutation::AdoptNativeResources {
+            candidates: scan.candidates.into_boxed_slice(),
         })?;
         coordinator.execute(LibraryCommand::ObservePlugins {
             generation: coordinator.current_generation()?,
@@ -106,11 +99,8 @@ impl MoveFixture {
         else {
             return Err("expected an install plan".into());
         };
-        self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation: LibraryMutation::Install {
-                plan: Box::new(plan.into_plan()),
-            },
+        self.coordinator.mutate(LibraryMutation::Install {
+            plan: Box::new(plan.into_plan()),
         })?;
         Ok(())
     }
@@ -368,11 +358,7 @@ impl MoveFixture {
     fn claude_target(&self) -> Result<String, Box<dyn Error>> {
         let mut snapshot = load_test_snapshot(self.library.path())?;
         apply_harness_inventory(&mut snapshot, &self.environment);
-        Ok(snapshot
-            .targets
-            .iter()
-            .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
-            .ok_or("no Claude Code target")?
+        Ok(user_target(&snapshot.targets, HarnessId::ClaudeCode)?
             .id
             .to_string())
     }
@@ -455,20 +441,15 @@ impl MoveFixture {
             location.real_path = location.real_path.replace(&scratch, &synced);
         }
         fs::remove_dir_all(home.join(&scratch))?;
-        self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation: LibraryMutation::AdoptNativeResources {
+        self.coordinator
+            .mutate(LibraryMutation::AdoptNativeResources {
                 candidates: candidates.into_boxed_slice(),
-            },
-        })?;
+            })?;
         Ok(())
     }
 
     fn observe(&self) -> Result<(), Box<dyn Error>> {
-        self.coordinator.execute(LibraryCommand::ObserveSources {
-            generation: self.coordinator.current_generation()?,
-            request: SourceRefreshRequest::full_scan(),
-        })?;
+        self.coordinator.observe_sources()?;
         Ok(())
     }
 

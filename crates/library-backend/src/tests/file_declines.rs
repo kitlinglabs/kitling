@@ -87,20 +87,17 @@ fn question(
 
 fn agent_edit(fixture: &Fixture, resource_id: &ResourceId) -> Result<(), Box<dyn Error>> {
     let current = detail(fixture, resource_id)?;
-    fixture.coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::UpdateResource {
-                input: UpdateResourceInput {
-                    id: resource_id.clone(),
-                    name: current.resource.name.clone(),
-                    description: current.resource.description.clone(),
-                    content: format!("{}\nOne more line.\n", current.resource.entrypoint_content),
-                    tags: current.resource.tags.clone(),
-                    invocation_policy: current.resource.invocation_policy,
-                },
-                precondition: current.precondition(),
+    fixture.coordinator.mutate_as(
+        LibraryMutation::UpdateResource {
+            input: UpdateResourceInput {
+                id: resource_id.clone(),
+                name: current.resource.name.clone(),
+                description: current.resource.description.clone(),
+                content: format!("{}\nOne more line.\n", current.resource.entrypoint_content),
+                tags: current.resource.tags.clone(),
+                invocation_policy: current.resource.invocation_policy,
             },
+            precondition: current.precondition(),
         },
         Actor::agent("claude-code")?,
     )?;

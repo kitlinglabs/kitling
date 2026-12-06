@@ -10,7 +10,6 @@ use domain::{
 };
 use engine::{
     commands::{CommandResult, LibraryCommand},
-    config::CoordinatorConfig,
     coordinator::LibraryCoordinator,
 };
 use std::error::Error;
@@ -42,16 +41,12 @@ impl SharedFixture {
         }
         let environment = HarnessEnvironment::for_home(home.path());
         let scan = harnesses::discovery::discover_native_resources(&environment, &[])?;
-        let coordinator = LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            SqliteLibraryBackend::new(library.path(), environment.clone()),
-            CoordinatorConfig::default(),
-        );
-        coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::AdoptNativeResources {
-                candidates: scan.candidates.into_boxed_slice(),
-            },
+        let coordinator = test_coordinator(SqliteLibraryBackend::new(
+            library.path(),
+            environment.clone(),
+        ));
+        coordinator.mutate(LibraryMutation::AdoptNativeResources {
+            candidates: scan.candidates.into_boxed_slice(),
         })?;
         Ok(Self {
             library,
@@ -120,11 +115,10 @@ impl SharedFixture {
     }
 
     fn coordinator(&self) -> LibraryCoordinator<SqliteLibraryBackend> {
-        LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            SqliteLibraryBackend::new(self.library.path(), self.environment.clone()),
-            CoordinatorConfig::default(),
-        )
+        test_coordinator(SqliteLibraryBackend::new(
+            self.library.path(),
+            self.environment.clone(),
+        ))
     }
 }
 
@@ -137,11 +131,8 @@ fn shared_delivery_updates_once_and_advances_every_source_baseline() -> Result<(
     let plan = fixture.plan(&coordinator, HarnessId::Cursor)?;
     assert!(plan.shared_source.is_some());
     assert_ne!(plan.changes, [] as [domain::installation::FileChange; 0]);
-    let outcome = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan),
-        },
+    let outcome = coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan),
     })?;
     assert!(matches!(
         outcome,
@@ -188,13 +179,7 @@ fn shared_delivery_updates_once_and_advances_every_source_baseline() -> Result<(
             .installation_receipts,
         [] as [domain::installation::InstallationReceipt; 0]
     );
-    let result = coordinator.execute(LibraryCommand::ObserveSources {
-        generation: coordinator.current_generation()?,
-        request: SourceRefreshRequest::full_scan(),
-    })?;
-    let CommandResult::SourceRefresh { result, .. } = result else {
-        return Err("missing source refresh".into());
-    };
+    let (_, result) = coordinator.observe_sources()?;
     assert!(result.candidates.iter().all(|candidate| !matches!(
         candidate.candidate.item.status,
         DiscoveryStatus::Conflict | DiscoveryStatus::Blocked
@@ -229,11 +214,8 @@ fn shared_invocation_policy_delivery_converges_without_readoption() -> Result<()
     )?;
     let coordinator = fixture.coordinator();
     let plan = fixture.plan(&coordinator, HarnessId::Cursor)?;
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan),
-        },
+    coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan),
     })?;
     for harness in [HarnessId::Codex, HarnessId::Cursor, HarnessId::OpenCode] {
         assert_eq!(
@@ -256,13 +238,7 @@ fn shared_invocation_policy_delivery_converges_without_readoption() -> Result<()
         fs::read_to_string(physical.join("agents/openai.yaml"))?
             .contains("allow_implicit_invocation: false")
     );
-    let result = coordinator.execute(LibraryCommand::ObserveSources {
-        generation: coordinator.current_generation()?,
-        request: SourceRefreshRequest::full_scan(),
-    })?;
-    let CommandResult::SourceRefresh { result, .. } = result else {
-        return Err("missing source refresh".into());
-    };
+    let (_, result) = coordinator.observe_sources()?;
     assert!(
         result.candidates.iter().all(|candidate| !matches!(
             candidate.candidate.item.status,
@@ -283,11 +259,7 @@ fn shared_delivery_recovers_committed_bytes_before_baseline_publication()
     fixture.update()?;
     let backend = SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone());
     backend.inject_failure(FailurePoint::TargetWritten);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend);
     let plan = fixture.plan(&coordinator, HarnessId::Cursor)?;
     assert!(
         coordinator
@@ -306,13 +278,10 @@ fn shared_delivery_recovers_committed_bytes_before_baseline_publication()
         .into_iter()
         .find(|operation| operation.kind == "install")
         .ok_or("missing recovery")?;
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::ResolveRecovery {
-            operation_id: operation.operation_id,
-            resolution: RecoveryResolution::Complete,
-            reason: "Recover shared source baselines after committed write".into(),
-        },
+    coordinator.mutate(LibraryMutation::ResolveRecovery {
+        operation_id: operation.operation_id,
+        resolution: RecoveryResolution::Complete,
+        reason: "Recover shared source baselines after committed write".into(),
     })?;
     assert_eq!(
         fixture.plan(&coordinator, HarnessId::Cursor)?.changes,
@@ -386,14 +355,7 @@ fn prepare_plan(
 fn observe_all(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
 ) -> Result<engine::read_models::SourceRefreshResult, Box<dyn Error>> {
-    let CommandResult::SourceRefresh { result, .. } =
-        coordinator.execute(LibraryCommand::ObserveSources {
-            generation: coordinator.current_generation()?,
-            request: SourceRefreshRequest::full_scan(),
-        })?
-    else {
-        return Err("missing source refresh".into());
-    };
+    let (_, result) = coordinator.observe_sources()?;
     Ok(result)
 }
 
@@ -405,11 +367,8 @@ fn install_each(
     for target in targets {
         let plan = prepare_plan(coordinator, resource, target)?;
         assert!(!plan.changes.is_empty(), "{}", target.id);
-        coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::Install {
-                plan: Box::new(plan),
-            },
+        coordinator.mutate(LibraryMutation::Install {
+            plan: Box::new(plan),
         })?;
     }
     Ok(())
@@ -445,11 +404,10 @@ fn codex_folder_delivery_converges_beside_deepseek() -> Result<(), Box<dyn Error
         skill_input("Careful review", "# Careful review\n"),
     )?;
     assert!(!resource.invocation_policy.allow_model_invocation);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
     // Neither harness has a plugin here: delivery need not wait for the first check.
     coordinator.execute(LibraryCommand::ObservePlugins {
         generation: coordinator.current_generation()?,

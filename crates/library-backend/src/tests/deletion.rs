@@ -15,16 +15,12 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
     )?;
     let environment = HarnessEnvironment::for_home(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
-    let adopted = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discovery.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
+    let adopted = coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discovery.candidates.into_boxed_slice(),
     })?;
     assert!(matches!(
         adopted,
@@ -43,21 +39,13 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
         .ok_or("adopted resource missing")?;
     let mut with_targets = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut with_targets, &environment);
-    let target = with_targets
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .cloned()
-        .ok_or("cursor deletion target missing")?;
+    let target = user_target(&with_targets.targets, HarnessId::Cursor)?;
     LibraryStore::open(library.path())?
         .publish_authoritative_snapshot(&with_targets, "delete-resource-targets")?;
     let files = load_resource_files(library.path(), &resource)?;
     let install_plan = plan_install(&resource, &files, &target, None)?;
-    let installed = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(install_plan),
-        },
+    let installed = coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(install_plan),
     })?;
     assert!(matches!(
         installed,
@@ -94,11 +82,8 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
     );
     assert_eq!(current.resources.len(), 1);
 
-    let deleted = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    let deleted = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     })?;
     assert!(matches!(
         deleted,
@@ -151,16 +136,9 @@ fn a_copy_that_differs_only_by_invocation_keys_is_deleted() -> Result<(), Box<dy
     )?;
     let environment = HarnessEnvironment::for_home(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discovery.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discovery.candidates.into_boxed_slice(),
     })?;
     let snapshot = load_test_snapshot(library.path())?;
     let [resource] = snapshot.resources.as_slice() else {
@@ -181,11 +159,8 @@ fn a_copy_that_differs_only_by_invocation_keys_is_deleted() -> Result<(), Box<dy
         "deletion plan blocked: {:?}",
         plan.artifacts
     );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     })?;
     assert!(!shared.exists(), "the shared copy is removed");
     assert!(!cursor.exists(), "Cursor's copy is removed");
@@ -215,19 +190,14 @@ fn a_confirmed_changed_copy_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
     fs::write(shared.join("SKILL.md"), library_text)?;
     fs::write(opencode.join("SKILL.md"), library_text)?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
+    let coordinator = test_coordinator(
         SqliteLibraryBackend::new(library.path(), environment.clone())
             .with_trash_folder(trash.path()),
-        CoordinatorConfig::default(),
     );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discover_native_resources(&environment, &[])?
-                .candidates
-                .into_boxed_slice(),
-        },
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discover_native_resources(&environment, &[])?
+            .candidates
+            .into_boxed_slice(),
     })?;
     // OpenCode's copy changes after adoption, as an older install or an edit would leave it.
     fs::write(opencode.join("SKILL.md"), changed_text)?;
@@ -256,11 +226,8 @@ fn a_confirmed_changed_copy_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
         "confirmed plan still blocked: {:?}",
         plan.artifacts
     );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     })?;
 
     assert!(!shared.exists(), "the matching copy is removed");
@@ -292,19 +259,14 @@ fn a_confirmed_copy_that_changed_again_stops_the_deletion() -> Result<(), Box<dy
     fs::write(shared.join("SKILL.md"), library_text)?;
     fs::write(opencode.join("SKILL.md"), library_text)?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
+    let coordinator = test_coordinator(
         SqliteLibraryBackend::new(library.path(), environment.clone())
             .with_trash_folder(trash.path()),
-        CoordinatorConfig::default(),
     );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discover_native_resources(&environment, &[])?
-                .candidates
-                .into_boxed_slice(),
-        },
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discover_native_resources(&environment, &[])?
+            .candidates
+            .into_boxed_slice(),
     })?;
     fs::write(
         opencode.join("SKILL.md"),
@@ -327,11 +289,8 @@ fn a_confirmed_copy_that_changed_again_stops_the_deletion() -> Result<(), Box<dy
     let edited_again = format!("{library_text}\nAn edit, and another.\n");
     fs::write(opencode.join("SKILL.md"), &edited_again)?;
 
-    let rejected = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    let rejected = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     });
     assert!(
         matches!(
@@ -395,11 +354,8 @@ fn a_confirmed_edited_delivery_goes_to_the_trash() -> Result<(), Box<dyn Error>>
     let (library, home, resource, _, coordinator) = setup_installed_cursor_resource()?;
     let edited = "---\nname: edited\n---\n\nThe person's note.\n";
     let (plan, delivered) = confirmed_edited_delivery(&coordinator, &resource, edited)?;
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     })?;
 
     assert!(!delivered.exists(), "the edited copy leaves Cursor");
@@ -439,16 +395,9 @@ fn removal_recovery_counts_a_trashed_copy_as_removed() -> Result<(), Box<dyn Err
         let backend =
             SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
         backend.inject_failure(point);
-        let failed = LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            backend,
-            CoordinatorConfig::default(),
-        );
-        let result = failed.execute(LibraryCommand::Mutate {
-            generation: failed.current_generation()?,
-            mutation: LibraryMutation::DeleteResource {
-                plan: Box::new(plan),
-            },
+        let failed = test_coordinator(backend);
+        let result = failed.mutate(LibraryMutation::DeleteResource {
+            plan: Box::new(plan),
         });
         assert!(
             matches!(result, Err(CoordinatorError::Backend { .. })),
@@ -491,16 +440,12 @@ fn shared_symlink_availability_removal_keeps_the_library_resource() -> Result<()
     std::os::unix::fs::symlink(&shared_skill, claude_skills.join("shared-skill"))?;
     let environment = HarnessEnvironment::for_home(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discovery.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discovery.candidates.into_boxed_slice(),
     })?;
     let mut snapshot = load_test_snapshot(library.path())?;
     assert_eq!(snapshot.resources.len(), 1);
@@ -535,11 +480,8 @@ fn shared_symlink_availability_removal_keeps_the_library_resource() -> Result<()
         .availability_removal(&artifact.artifact_id)
         .ok_or("shared availability was not selectable")?;
 
-    let removed = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::RemoveAvailability {
-            plan: Box::new(removal),
-        },
+    let removed = coordinator.mutate(LibraryMutation::RemoveAvailability {
+        plan: Box::new(removal),
     })?;
     assert!(matches!(
         removed,
@@ -623,16 +565,9 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
         "both Claude and Cursor aliases should be retained"
     );
 
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discovery.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discovery.candidates.into_boxed_slice(),
     })?;
     let resource = load_test_snapshot(library.path())?
         .resources
@@ -661,11 +596,8 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
     fs::create_dir_all(&retargeted)?;
     fs::remove_file(&claude_alias)?;
     symlink(&retargeted, &claude_alias)?;
-    let rejected = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan.clone()),
-        },
+    let rejected = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan.clone()),
     });
     assert!(
         matches!(
@@ -686,11 +618,8 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
 
     fs::remove_file(&claude_alias)?;
     fs::write(&claude_alias, "user replacement")?;
-    let replaced = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan.clone()),
-        },
+    let replaced = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan.clone()),
     });
     assert!(
         matches!(
@@ -708,11 +637,8 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
     fs::remove_file(&claude_alias)?;
     symlink("../../.agents/skills/delete-shared", &claude_alias)?;
 
-    let deleted = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    let deleted = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     })?;
     assert!(matches!(
         deleted,
@@ -778,11 +704,7 @@ fn check_removal_recovery(availability: bool, point: FailurePoint) -> Result<(),
     let backend =
         SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
     backend.inject_failure(point);
-    let failed = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let failed = test_coordinator(backend);
     assert!(
         failed
             .execute(LibraryCommand::Mutate {
@@ -953,11 +875,8 @@ fn delete_resource_records_recovery_after_a_later_native_root_fails() -> Result<
         .publish_authoritative_snapshot(&with_second_target, "delete-resource-second-target")?;
     let files = load_resource_files(library.path(), &resource)?;
     let second_install_plan = plan_install(&resource, &files, &second_target, None)?;
-    let installed = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(second_install_plan),
-        },
+    let installed = coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(second_install_plan),
     })?;
     assert!(matches!(
         installed,
@@ -986,16 +905,9 @@ fn delete_resource_records_recovery_after_a_later_native_root_fails() -> Result<
     let failing_backend =
         SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
     failing_backend.inject_failure(FailurePoint::NativeArtifactRemoved);
-    let failing_coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        failing_backend,
-        CoordinatorConfig::default(),
-    );
-    let failed = failing_coordinator.execute(LibraryCommand::Mutate {
-        generation: failing_coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    let failing_coordinator = test_coordinator(failing_backend);
+    let failed = failing_coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     });
     assert!(matches!(failed, Err(CoordinatorError::Backend { .. })));
     assert!(
@@ -1068,11 +980,8 @@ fn delete_resource_blocks_stale_or_modified_plans_and_tolerates_missing_artifact
         - i64::try_from(engine::insights::deletion::DEFAULT_DELETION_PLAN_MAX_AGE_MS)
             .unwrap_or(i64::MAX)
         - 1;
-    let stale_result = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(stale),
-        },
+    let stale_result = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(stale),
     });
     assert!(matches!(
         stale_result,
@@ -1094,11 +1003,8 @@ fn delete_resource_blocks_stale_or_modified_plans_and_tolerates_missing_artifact
     )
     .to_path_buf();
     fs::write(&native_file, "modified outside Kitling")?;
-    let modified_result = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan.clone()),
-        },
+    let modified_result = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan.clone()),
     });
     assert!(matches!(
         modified_result,
@@ -1108,11 +1014,8 @@ fn delete_resource_blocks_stale_or_modified_plans_and_tolerates_missing_artifact
     assert_eq!(load_test_snapshot(library.path())?.resources.len(), 1);
 
     fs::remove_dir_all(&installed.artifact_root)?;
-    let missing_result = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    let missing_result = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     })?;
     assert!(matches!(
         missing_result,
@@ -1143,26 +1046,20 @@ fn delete_resource_reports_a_plan_for_a_changed_resource_as_a_conflict()
     let CommandResult::ResourceDeletionPlan { plan, .. } = plan_result else {
         return Err("deletion precondition plan did not complete".into());
     };
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                invocation_policy: resource.invocation_policy,
-                id: resource.id.clone(),
-                name: resource.name.clone(),
-                description: resource.description.clone(),
-                content: "# Changed after the deletion plan\n".into(),
-                tags: resource.tags.clone(),
-            },
-            precondition: current_precondition(&coordinator, &resource.id)?,
+    coordinator.mutate(LibraryMutation::UpdateResource {
+        input: UpdateResourceInput {
+            invocation_policy: resource.invocation_policy,
+            id: resource.id.clone(),
+            name: resource.name.clone(),
+            description: resource.description.clone(),
+            content: "# Changed after the deletion plan\n".into(),
+            tags: resource.tags.clone(),
         },
+        precondition: current_precondition(&coordinator, &resource.id)?,
     })?;
 
-    let result = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    let result = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     });
 
     assert!(
@@ -1197,27 +1094,20 @@ fn deleting_a_project_source_never_follows_a_link_out_of_the_project() -> Result
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: domain::inputs::AddProjectInput {
-                name: "project".into(),
-                path: project.display().to_string(),
-            },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
+    coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "project".into(),
+            path: project.display().to_string(),
         },
     })?;
     let projects = load_test_snapshot(library.path())?.projects;
     let discovery = discover_native_resources(&environment, &projects)?;
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discovery.candidates.into_boxed_slice(),
-        },
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discovery.candidates.into_boxed_slice(),
     })?;
     let resource = load_test_snapshot(library.path())?
         .resources
@@ -1248,11 +1138,8 @@ fn deleting_a_project_source_never_follows_a_link_out_of_the_project() -> Result
         "{:?}",
         plan.artifacts
     );
-    let _ = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    let _ = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     });
     assert!(outside.join("skills/delete-me/SKILL.md").is_file());
     Ok(())
@@ -1288,16 +1175,9 @@ fn delete_resource_removes_an_adopted_shared_skill_with_codex_openai_yaml()
     )?;
     let environment = HarnessEnvironment::for_home(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discovery.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discovery.candidates.into_boxed_slice(),
     })?;
     let resource = load_test_snapshot(library.path())?
         .resources
@@ -1343,11 +1223,8 @@ fn delete_resource_removes_an_adopted_shared_skill_with_codex_openai_yaml()
     assert!(!blocked.is_executable(), "{:#?}", blocked.artifacts);
     fs::remove_dir_all(cursor_skill.join("agents"))?;
 
-    let deleted = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
-            plan: Box::new(plan),
-        },
+    let deleted = coordinator.mutate(LibraryMutation::DeleteResource {
+        plan: Box::new(plan),
     })?;
     assert!(matches!(
         deleted,
@@ -1494,19 +1371,16 @@ fn a_plan_names_a_changed_copy_and_no_project_for_a_user_copy() -> Result<(), Bo
 fn a_deletion_plan_for_a_changed_resource_is_stale() -> Result<(), Box<dyn Error>> {
     let (_library, _home, resource, _target, coordinator) = setup_installed_cursor_resource()?;
     let seen = current_precondition(&coordinator, &resource.id)?;
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                invocation_policy: resource.invocation_policy,
-                id: resource.id.clone(),
-                name: resource.name.clone(),
-                description: resource.description.clone(),
-                content: "# Changed after Usage read it\n".into(),
-                tags: resource.tags.clone(),
-            },
-            precondition: seen.clone(),
+    coordinator.mutate(LibraryMutation::UpdateResource {
+        input: UpdateResourceInput {
+            invocation_policy: resource.invocation_policy,
+            id: resource.id.clone(),
+            name: resource.name.clone(),
+            description: resource.description.clone(),
+            content: "# Changed after Usage read it\n".into(),
+            tags: resource.tags.clone(),
         },
+        precondition: seen.clone(),
     })?;
 
     let result = engine::errors::command_value(

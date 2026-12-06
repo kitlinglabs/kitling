@@ -18,14 +18,10 @@ fn refresh_maps_current_schema_to_a_compact_read_model() -> Result<(), Box<dyn E
             "harnesses": []
         }))?,
     )?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        HarnessEnvironment::for_home(root.path().join("home")),
+    ));
     let generation = coordinator.request_refresh()?;
     let result = coordinator.execute(LibraryCommand::Refresh { generation })?;
     let CommandResult::Completed { read_model, .. } = result else {
@@ -66,14 +62,10 @@ fn refresh_uses_indexed_metadata_without_hydrating_canonical_bundles() -> Result
     )?;
     fs::remove_dir_all(root.path().join("resources"))?;
 
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        HarnessEnvironment::for_home(root.path().join("home")),
+    ));
     let generation = coordinator.request_refresh()?;
     let result = coordinator.execute(LibraryCommand::Refresh { generation })?;
     let CommandResult::Completed { read_model, .. } = result else {
@@ -118,18 +110,11 @@ fn injected_commit_phase_failures_preserve_recovery_attention_without_success()
             HarnessEnvironment::for_home(root.path().join("home")),
         );
         backend.inject_failure(failure_point);
-        let coordinator = LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            backend,
-            CoordinatorConfig::default(),
-        );
-        let result = coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::CreateResource {
-                input: skill_input("Injected failure resource", "# Failure"),
-                project_id: None,
-                idempotency_key: None,
-            },
+        let coordinator = test_coordinator(backend);
+        let result = coordinator.mutate(LibraryMutation::CreateResource {
+            input: skill_input("Injected failure resource", "# Failure"),
+            project_id: None,
+            idempotency_key: None,
         });
         if expected_state == OperationLedgerState::RecoveryRequired {
             assert!(matches!(
@@ -213,11 +198,7 @@ fn refresh_does_not_recover_a_live_operation_in_another_backend_clone() -> Resul
         store.begin_operation("live-adoption", "adopt-native-resources", 1, "{}")?;
         store.update_operation("live-adoption", OperationLedgerState::Applying, None)
     })?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend.fork_execution_lane(),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend.fork_execution_lane());
     for _ in 0..2 {
         let result = coordinator.execute(LibraryCommand::Refresh {
             generation: coordinator.request_refresh()?,
@@ -259,14 +240,10 @@ fn refresh_projects_recovery_attention_and_repeated_startup_is_stable() -> Resul
     store.update_operation("interrupted", OperationLedgerState::Applying, None)?;
     drop(store);
 
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        HarnessEnvironment::for_home(root.path().join("home")),
+    ));
 
     let refresh = |coordinator: &LibraryCoordinator<SqliteLibraryBackend>, generation| {
         coordinator.execute(LibraryCommand::Refresh { generation })
@@ -372,22 +349,15 @@ fn a_resource_missing_its_files_does_not_fail_the_resource_page() -> Result<(), 
         home.path().join(".claude/settings.json"),
         r#"{"enabledPlugins": {"acme-tools@acme": true}}"#,
     )?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            library.path().to_path_buf(),
-            HarnessEnvironment::for_home(home.path()),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path().to_path_buf(),
+        HarnessEnvironment::for_home(home.path()),
+    ));
     for name in ["Intact skill", "Emptied skill"] {
-        coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::CreateResource {
-                input: skill_input(name, "# Body\n"),
-                project_id: None,
-                idempotency_key: None,
-            },
+        coordinator.mutate(LibraryMutation::CreateResource {
+            input: skill_input(name, "# Body\n"),
+            project_id: None,
+            idempotency_key: None,
         })?;
     }
     let emptied = load_test_snapshot(library.path())?

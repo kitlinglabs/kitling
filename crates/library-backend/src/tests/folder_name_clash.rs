@@ -33,12 +33,7 @@ fn preview(fixture: &Fixture, path: &str) -> Result<InstallPreview, Box<dyn Erro
 }
 
 fn mutate(fixture: &Fixture, mutation: LibraryMutation) -> Result<MutationOutcome, Box<dyn Error>> {
-    let CommandResult::Mutation { outcome, .. } =
-        fixture.coordinator.execute(LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation,
-        })?
-    else {
+    let CommandResult::Mutation { outcome, .. } = fixture.coordinator.mutate(mutation)? else {
         return Err("the mutation answered another result".into());
     };
     Ok(outcome)
@@ -143,14 +138,13 @@ fn replace_yours_of_another_resource_is_refused() -> Result<(), Box<dyn Error>> 
     let preview = preview(&fixture, &path)?;
     let own = own_skill_id(&fixture)?;
     let before = resource(&fixture, &own)?.bundle_digest.clone();
-    let result = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::ReplaceWithFolder {
+    let result = fixture
+        .coordinator
+        .mutate(LibraryMutation::ReplaceWithFolder {
             path,
             resource_id: own.clone(),
             reviewed: reviewed(&preview),
-        },
-    });
+        });
     assert!(
         matches!(&result, Err(error) if error.to_string().contains("Source changed")),
         "{result:?}"

@@ -125,11 +125,10 @@ fn source_observation_runs_without_a_window_and_ignores_safe_new_resources()
             "harnesses": []
         }))?,
     )?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(root.path(), HarnessEnvironment::for_home(&home)),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path(),
+        HarnessEnvironment::for_home(&home),
+    ));
     let generation = coordinator.request_refresh()?;
     let _ = coordinator.execute(LibraryCommand::Refresh { generation })?;
     let result = coordinator.execute(LibraryCommand::ObserveSources {
@@ -173,15 +172,11 @@ fn disabled_harnesses_are_detected_without_deeper_source_discovery() -> Result<(
         }))?,
     )?;
     let environment = HarnessEnvironment::for_home(&home);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::with_harness_configuration(
-            root.path(),
-            environment,
-            HarnessConfiguration::new(true, [HarnessId::Codex]),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        root.path(),
+        environment,
+        HarnessConfiguration::new(true, [HarnessId::Codex]),
+    ));
     let generation = coordinator.request_refresh()?;
     coordinator.execute(LibraryCommand::Refresh { generation })?;
     let result = coordinator.execute(LibraryCommand::ObserveSources {
@@ -231,11 +226,7 @@ fn catalog_runtime_observation_publishes_bounded_evidence() -> Result<(), Box<dy
         }))?,
     )?;
     let environment = HarnessEnvironment::for_home(&home);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(root.path(), environment),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(root.path(), environment));
     let generation = coordinator.request_refresh()?;
     coordinator.execute(LibraryCommand::Refresh { generation })?;
     let result = coordinator.execute(LibraryCommand::ProbeHarnessRuntime {
@@ -302,16 +293,9 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
             .any(|location| location.harness == HarnessId::DeepSeek)
     );
 
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: initial.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: initial.candidates.into_boxed_slice(),
     })?;
     let first_snapshot = load_test_snapshot(library.path())?;
     assert_eq!(first_snapshot.resources[0].sources.len(), 3);
@@ -321,13 +305,7 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
     let claude_alias = claude_skills.join("agents-sdk");
     symlink("../../.agents/skills/agents-sdk", &claude_alias)?;
 
-    let observation = coordinator.execute(LibraryCommand::ObserveSources {
-        generation: coordinator.current_generation()?,
-        request: SourceRefreshRequest::full_scan(),
-    })?;
-    let CommandResult::SourceRefresh { result, .. } = observation else {
-        return Err("source observation did not complete".into());
-    };
+    let (_, result) = coordinator.observe_sources()?;
     let candidate = result
         .candidates
         .into_iter()
@@ -347,11 +325,8 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
         &candidate.item.files,
     ));
 
-    let mutation = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: vec![candidate].into_boxed_slice(),
-        },
+    let mutation = coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: vec![candidate].into_boxed_slice(),
     })?;
     assert!(matches!(
         mutation,
@@ -398,16 +373,9 @@ fn observe_sources_adopts_a_native_edit_to_a_copy_holding_the_head() -> Result<(
     )?;
     let environment = HarnessEnvironment::for_home(home.path());
     let initial = discover_native_resources(&environment, &[])?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: initial.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: initial.candidates.into_boxed_slice(),
     })?;
     let adopted = load_test_snapshot(library.path())?.resources[0].clone();
     assert_eq!(
@@ -424,16 +392,7 @@ fn observe_sources_adopts_a_native_edit_to_a_copy_holding_the_head() -> Result<(
         native_skill.join("SKILL.md"),
         "---\nname: baseline\ndescription: Baseline\n---\n\n# Changed in tool\n",
     )?;
-    let observation = coordinator.execute(LibraryCommand::ObserveSources {
-        generation: coordinator.current_generation()?,
-        request: SourceRefreshRequest::full_scan(),
-    })?;
-    let CommandResult::SourceRefresh {
-        result, read_model, ..
-    } = observation
-    else {
-        return Err("native-edit source observation did not complete".into());
-    };
+    let (read_model, result) = coordinator.observe_sources()?;
     assert_eq!(
         read_model.attention_count, 0,
         "a native edit raises no review notification"
@@ -484,26 +443,13 @@ fn detection_loss_pauses_deepseek_source_observation_without_marking_it_missing(
     let environment = HarnessEnvironment::for_home(home.path());
     let initial = discover_native_resources_for_harness(&environment, &[], HarnessId::DeepSeek)?;
     assert_eq!(initial.candidates.len(), 1);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: initial.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: initial.candidates.into_boxed_slice(),
     })?;
 
     fs::remove_dir_all(home.path().join(".dsh"))?;
-    let observation = coordinator.execute(LibraryCommand::ObserveSources {
-        generation: coordinator.current_generation()?,
-        request: SourceRefreshRequest::full_scan(),
-    })?;
-    let CommandResult::SourceRefresh { result, .. } = observation else {
-        return Err("DeepSeek source observation did not complete".into());
-    };
+    let (_, result) = coordinator.observe_sources()?;
     assert_eq!(
         result.missing_sources,
         [] as [engine::read_models::MissingTrackedSource; 0]
@@ -534,16 +480,9 @@ fn observe_sources_does_not_replace_canonical_edit_with_unchanged_native_baselin
     )?;
     let environment = HarnessEnvironment::for_home(home.path());
     let initial = discover_native_resources(&environment, &[])?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: initial.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: initial.candidates.into_boxed_slice(),
     })?;
     let adopted = load_test_snapshot(library.path())?.resources[0].clone();
 
@@ -560,13 +499,7 @@ fn observe_sources_does_not_replace_canonical_edit_with_unchanged_native_baselin
         },
     )?;
 
-    let observation = coordinator.execute(LibraryCommand::ObserveSources {
-        generation: coordinator.current_generation()?,
-        request: SourceRefreshRequest::full_scan(),
-    })?;
-    let CommandResult::SourceRefresh { result, .. } = observation else {
-        return Err("canonical-only source observation did not complete".into());
-    };
+    let (_, result) = coordinator.observe_sources()?;
     let candidate = result
         .candidates
         .into_iter()
@@ -582,14 +515,7 @@ fn observe_sources_does_not_replace_canonical_edit_with_unchanged_native_baselin
     let later_content =
         "---\nname: canonical\ndescription: Later copy\n---\n\n# Later Harness variant\n";
     fs::write(later_source.join("SKILL.md"), later_content)?;
-    let CommandResult::SourceRefresh { result, .. } =
-        coordinator.execute(LibraryCommand::ObserveSources {
-            generation: coordinator.current_generation()?,
-            request: SourceRefreshRequest::full_scan(),
-        })?
-    else {
-        return Err("later source observation did not complete".into());
-    };
+    let (_, result) = coordinator.observe_sources()?;
     let candidate = result
         .candidates
         .into_iter()
@@ -600,11 +526,8 @@ fn observe_sources_does_not_replace_canonical_edit_with_unchanged_native_baselin
         candidate.item.linked_resource_id.as_deref(),
         Some(current.id.as_str())
     );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: vec![candidate].into_boxed_slice(),
-        },
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: vec![candidate].into_boxed_slice(),
     })?;
     let linked = load_test_snapshot(library.path())?.resources[0].clone();
     assert_eq!(linked.bundle_digest, current.bundle_digest);
@@ -642,11 +565,10 @@ fn newly_discovered_harness_location_does_not_collide_with_legacy_source_ids()
     let shared = home.path().join(".agents/skills/shared");
     fs::create_dir_all(&shared)?;
     fs::write(shared.join("SKILL.md"), content)?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
     let scan = refresh_snapshot_resources(
         &load_test_snapshot(library.path())?,
         &environment,
@@ -668,11 +590,8 @@ fn newly_discovered_harness_location_does_not_collide_with_legacy_source_ids()
             "source identity must ignore discovery order and candidate identity"
         );
     }
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: vec![candidate].into_boxed_slice(),
-        },
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: vec![candidate].into_boxed_slice(),
     })?;
     let current = load_test_snapshot(library.path())?;
     assert_eq!(
@@ -723,19 +642,11 @@ fn divergent_same_name_copies_load_automatically_and_survive_cold_start()
         fs::create_dir_all(&root)?;
         fs::write(root.join("SKILL.md"), content)?;
     }
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path())),
-        CoordinatorConfig::default(),
-    );
-    let CommandResult::SourceRefresh { result, .. } =
-        coordinator.execute(LibraryCommand::ObserveSources {
-            generation: coordinator.current_generation()?,
-            request: SourceRefreshRequest::full_scan(),
-        })?
-    else {
-        return Err("source observation did not complete".into());
-    };
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        HarnessEnvironment::for_home(home.path()),
+    ));
+    let (_, result) = coordinator.observe_sources()?;
     assert_eq!(result.candidates.len(), 2);
     assert!(
         result
@@ -755,11 +666,8 @@ fn divergent_same_name_copies_load_automatically_and_survive_cold_start()
                     ..
                 },
             ..
-        } = coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::AdoptNativeResources {
-                candidates: vec![candidate.candidate].into_boxed_slice(),
-            },
+        } = coordinator.mutate(LibraryMutation::AdoptNativeResources {
+            candidates: vec![candidate.candidate].into_boxed_slice(),
         })?
         else {
             return Err("native adoption did not complete".into());
@@ -778,19 +686,11 @@ fn divergent_same_name_copies_load_automatically_and_survive_cold_start()
             && source.adopted_digest == resource.bundle_digest.as_str()
     }));
     drop(coordinator);
-    let reopened = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path())),
-        CoordinatorConfig::default(),
-    );
-    let CommandResult::SourceRefresh { result, .. } =
-        reopened.execute(LibraryCommand::ObserveSources {
-            generation: reopened.current_generation()?,
-            request: SourceRefreshRequest::full_scan(),
-        })?
-    else {
-        return Err("cold-start observation did not complete".into());
-    };
+    let reopened = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        HarnessEnvironment::for_home(home.path()),
+    ));
+    let (_, result) = reopened.observe_sources()?;
     assert_eq!(result.candidates.len(), 2);
     let mut statuses = result
         .candidates
@@ -824,11 +724,10 @@ fn indexed_refresh_preserves_unaffected_source_bytes() -> Result<(), Box<dyn Err
             format!("---\nname: {name}\ndescription: fixture\n---\n# Original\n"),
         )?;
     }
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path())),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        HarnessEnvironment::for_home(home.path()),
+    ));
     let generation = coordinator.request_refresh()?;
     coordinator.execute(LibraryCommand::Refresh { generation })?;
     let observe = |generation, request| -> Result<_, Box<dyn Error>> {
@@ -1191,16 +1090,9 @@ fn observe_sources_restores_emptied_library_files_from_a_matching_harness_copy()
     fs::write(native_skill.join("references/notes.md"), "# Notes\n")?;
     let environment = HarnessEnvironment::for_home(home.path());
     let initial = discover_native_resources(&environment, &[])?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: initial.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: initial.candidates.into_boxed_slice(),
     })?;
     let adopted = load_test_snapshot(library.path())?.resources[0].clone();
 
@@ -1211,13 +1103,7 @@ fn observe_sources_restores_emptied_library_files_from_a_matching_harness_copy()
             .is_err()
     );
 
-    let observation = coordinator.execute(LibraryCommand::ObserveSources {
-        generation: coordinator.current_generation()?,
-        request: SourceRefreshRequest::full_scan(),
-    })?;
-    let CommandResult::SourceRefresh { read_model, .. } = observation else {
-        return Err("source observation did not complete".into());
-    };
+    let (read_model, _) = coordinator.observe_sources()?;
     assert_eq!(read_model.attention_count, 0, "repair must stay silent");
 
     let restored = LibraryStore::open(library.path())?
@@ -1258,16 +1144,9 @@ fn observe_sources_does_not_restore_emptied_library_files_from_a_differing_harne
     fs::write(native_skill.join("references/notes.md"), "# Notes\n")?;
     let environment = HarnessEnvironment::for_home(home.path());
     let initial = discover_native_resources(&environment, &[])?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: initial.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: initial.candidates.into_boxed_slice(),
     })?;
     let adopted = load_test_snapshot(library.path())?.resources[0].clone();
     empty_library_files(library.path(), adopted.id.as_str())?;
@@ -1276,12 +1155,7 @@ fn observe_sources_does_not_restore_emptied_library_files_from_a_differing_harne
         "---\nname: emptied\ndescription: Emptied\n---\n\n# Changed\n",
     )?;
 
-    let observation = coordinator.execute(LibraryCommand::ObserveSources {
-        generation: coordinator.current_generation()?,
-        request: SourceRefreshRequest::full_scan(),
-    })?;
-
-    assert!(matches!(observation, CommandResult::SourceRefresh { .. }));
+    coordinator.observe_sources()?;
     let canonical = library
         .path()
         .join("resources")

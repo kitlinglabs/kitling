@@ -38,11 +38,7 @@ fn empty_library() -> Result<(tempfile::TempDir, Coordinator), Box<dyn Error>> {
             "harnesses": []
         }))?,
     )?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend(root.path()),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend(root.path()));
     Ok((root, coordinator))
 }
 
@@ -60,14 +56,11 @@ fn create(
     actor: Actor,
 ) -> Result<CommandOutcome, Box<dyn Error>> {
     let idempotency_key = idempotency_key.map(IdempotencyKey::new).transpose()?;
-    Ok(coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::CreateResource {
-                input,
-                project_id: None,
-                idempotency_key,
-            },
+    Ok(coordinator.mutate_as(
+        LibraryMutation::CreateResource {
+            input,
+            project_id: None,
+            idempotency_key,
         },
         actor,
     ))

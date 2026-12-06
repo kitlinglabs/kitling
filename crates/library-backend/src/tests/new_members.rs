@@ -110,23 +110,24 @@ fn install(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    committed(fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::InstallFromUpstream {
-            kind: kind.clone(),
-            snapshot: Box::new(snapshot.clone()),
-            reviewed: Box::new(ReviewedUpstream {
+    committed(
+        fixture
+            .coordinator
+            .mutate(LibraryMutation::InstallFromUpstream {
                 kind: kind.clone(),
-                base_pin: None,
-                commit: snapshot.commit.clone(),
-                upstream_digest: snapshot.upstream_digest.clone(),
-                members,
-                request_id: None,
-                project_id: None,
-                origin: engine::upstream::InstallOrigin::Reviewed,
-            }),
-        },
-    })?)
+                snapshot: Box::new(snapshot.clone()),
+                reviewed: Box::new(ReviewedUpstream {
+                    kind: kind.clone(),
+                    base_pin: None,
+                    commit: snapshot.commit.clone(),
+                    upstream_digest: snapshot.upstream_digest.clone(),
+                    members,
+                    request_id: None,
+                    project_id: None,
+                    origin: engine::upstream::InstallOrigin::Reviewed,
+                }),
+            })?,
+    )
 }
 
 fn status(
@@ -194,9 +195,9 @@ fn resolve(
     incoming: &UpstreamSnapshot,
 ) -> Result<(), Box<dyn Error>> {
     let plan = plan(fixture, source_id, incoming)?;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::ResolveUpstream {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::ResolveUpstream {
             source_id: source_id.clone(),
             snapshot: Box::new(incoming.clone()),
             members: defaults(&plan),
@@ -211,8 +212,7 @@ fn resolve(
                 project_id: None,
                 origin: engine::upstream::InstallOrigin::Reviewed,
             }),
-        },
-    })?;
+        })?;
     Ok(())
 }
 
@@ -290,12 +290,11 @@ fn only_a_folder_never_answered_is_new() -> Result<(), Box<dyn Error>> {
     );
 
     delete(&fixture, &ids[0])?;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::StopUpstreamUpdates {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::StopUpstreamUpdates {
             resource_id: ids[1].clone(),
-        },
-    })?;
+        })?;
     assert_eq!(
         status(&fixture, &source_id)?.members.len(),
         1,

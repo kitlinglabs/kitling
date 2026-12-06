@@ -34,16 +34,9 @@ fn adopted_skills(count: usize) -> Result<AdoptedSkills, Box<dyn Error>> {
     }
     let environment = HarnessEnvironment::for_home(home.path());
     let discovery = discover_native_resources(&environment, &[])?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discovery.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discovery.candidates.into_boxed_slice(),
     })?;
     let mut resources = load_test_snapshot(library.path())?
         .resources
@@ -89,15 +82,8 @@ fn run_deletion(
 ) -> Result<CommandResult, Box<dyn Error>> {
     let backend = SqliteLibraryBackend::new(library, HarnessEnvironment::for_home(home));
     arm(&backend);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
-    Ok(coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResources { plans },
-    })?)
+    let coordinator = test_coordinator(backend);
+    Ok(coordinator.mutate(LibraryMutation::DeleteResources { plans })?)
 }
 
 fn completed_run(
@@ -248,19 +234,16 @@ fn a_deletion_run_skips_a_resource_that_changed_after_its_plan() -> Result<(), B
     let (library, home, coordinator, resources) = adopted_skills(3)?;
     let plans = plans_of(&coordinator, &resources)?;
     let (changed, _) = &resources[1];
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                invocation_policy: changed.invocation_policy,
-                id: changed.id.clone(),
-                name: changed.name.clone(),
-                description: changed.description.clone(),
-                content: "# Changed after its plan was read\n".into(),
-                tags: changed.tags.clone(),
-            },
-            precondition: plans[1].precondition.clone(),
+    coordinator.mutate(LibraryMutation::UpdateResource {
+        input: UpdateResourceInput {
+            invocation_policy: changed.invocation_policy,
+            id: changed.id.clone(),
+            name: changed.name.clone(),
+            description: changed.description.clone(),
+            content: "# Changed after its plan was read\n".into(),
+            tags: changed.tags.clone(),
         },
+        precondition: plans[1].precondition.clone(),
     })?;
 
     let (deleted, skipped, stopped) =

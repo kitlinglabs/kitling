@@ -40,11 +40,10 @@ pub(super) fn fixture() -> Result<Fixture, Box<dyn Error>> {
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
     Ok(Fixture {
         library,
         home,
@@ -699,26 +698,16 @@ fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box
     let native = fixture.home.path().join(".cursor/skills/release-notes");
     fs::create_dir_all(&native)?;
     fs::write(native.join("SKILL.md"), &newer_notes)?;
-    let CommandResult::SourceRefresh { result, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-    else {
-        return Err("observation did not complete".into());
-    };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
+    let (_, result) = fixture.coordinator.observe_sources()?;
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::AdoptNativeResources {
             candidates: result
                 .candidates
                 .into_iter()
                 .map(|candidate| candidate.candidate)
                 .collect(),
-        },
-    })?;
+        })?;
     // Observation and adoption never touch the member: no auto-adoption of upstream changes.
     let unchanged = resource(&fixture, &member)?;
     assert_eq!(unchanged.bundle_digest, installed.bundle_digest);
@@ -785,9 +774,9 @@ fn locally_modified_derives_from_the_plan_and_a_merge_keeps_both_sides()
     )?;
     let (source_id, resource_ids) = install(&fixture, &first, &[])?;
     let member = resource_ids[0].clone();
-    let edited = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
+    let edited = fixture
+        .coordinator
+        .mutate(LibraryMutation::UpdateResource {
             input: UpdateResourceInput {
                 id: member.clone(),
                 name: "release-notes".into(),
@@ -797,8 +786,7 @@ fn locally_modified_derives_from_the_plan_and_a_merge_keeps_both_sides()
                 invocation_policy: domain::resource::InvocationPolicy::default(),
             },
             precondition: current_precondition(&fixture.coordinator, &member)?,
-        },
-    })?;
+        })?;
     assert!(matches!(edited, CommandResult::Mutation { .. }));
     assert_eq!(
         status(&fixture, &source_id)?.members[0].locally_modified,
@@ -909,9 +897,9 @@ fn a_resolve_needs_head_and_bundle_and_a_decision_for_every_row() -> Result<(), 
     assert!(message.contains("not part of the plan"), "{message}");
 
     // The Library copy changes after the review: the reviewed head and bundle no longer hold.
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::UpdateResource {
             input: UpdateResourceInput {
                 id: member.clone(),
                 name: "release-notes".into(),
@@ -921,8 +909,7 @@ fn a_resolve_needs_head_and_bundle_and_a_decision_for_every_row() -> Result<(), 
                 invocation_policy: domain::resource::InvocationPolicy::default(),
             },
             precondition: current_precondition(&fixture.coordinator, &member)?,
-        },
-    })?;
+        })?;
     let message = refusal(resolve_as(
         &fixture,
         &source_id,
@@ -968,12 +955,11 @@ pub(super) fn delete(fixture: &Fixture, resource_id: &ResourceId) -> Result<(), 
     else {
         return Err("deletion plan did not complete".into());
     };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::DeleteResource {
             plan: Box::new(plan),
-        },
-    })?;
+        })?;
     Ok(())
 }
 
@@ -995,12 +981,11 @@ fn deleting_members_and_stopping_updates_shrink_and_remove_the_source() -> Resul
 
     // Stop updates: the member row goes, and with the last member the source and its baseline.
     let last = resource_ids[1].clone();
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::StopUpstreamUpdates {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::StopUpstreamUpdates {
             resource_id: last.clone(),
-        },
-    })?;
+        })?;
     assert_eq!(source_rows(&fixture)?, 0);
     assert_eq!(capsules(&fixture)?, 0);
     let kept = resource(&fixture, &last)?;
@@ -1151,12 +1136,11 @@ fn a_library_file_carries_sources_at_their_pins_but_never_update_checks()
 
     let export_root = tempdir()?;
     let file = export_root.path().join("moved.kitling-library");
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::ExportPortablePackage {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::ExportPortablePackage {
             destination: file.clone(),
-        },
-    })?;
+        })?;
     let texts = library_file_texts(&file)?;
     let state = texts
         .iter()
@@ -1185,10 +1169,9 @@ fn a_library_file_carries_sources_at_their_pins_but_never_update_checks()
         home: tempdir()?,
         environment: fixture.environment.clone(),
     };
-    let imported = moved.coordinator.execute(LibraryCommand::Mutate {
-        generation: moved.coordinator.current_generation()?,
-        mutation: LibraryMutation::ImportPortablePackage { file },
-    })?;
+    let imported = moved
+        .coordinator
+        .mutate(LibraryMutation::ImportPortablePackage { file })?;
     assert!(
         matches!(
             imported,
@@ -1671,12 +1654,11 @@ fn removing_a_source_keeps_its_skills() -> Result<(), Box<dyn Error>> {
         &source_id,
         UpdateCheckWrite::Paused { paused: true },
     )?;
-    let result = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::RemoveUpstreamSource {
+    let result = fixture
+        .coordinator
+        .mutate(LibraryMutation::RemoveUpstreamSource {
             source_id: source_id.clone(),
-        },
-    })?;
+        })?;
     let CommandResult::Mutation { outcome, .. } = result else {
         return Err(format!("not a mutation: {result:?}").into());
     };
@@ -3047,13 +3029,10 @@ fn a_found_move_survives_a_check_that_does_not_reach_the_catalog() -> Result<(),
 
 fn add_project(fixture: &Fixture) -> Result<(tempfile::TempDir, String), Box<dyn Error>> {
     let (folder, project_id) = add_untrusted_project(fixture)?;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::TrustProject {
-            project_id: project_id.clone(),
-            resources: Vec::new(),
-            scripts: Vec::new(),
-        },
+    fixture.coordinator.mutate(LibraryMutation::TrustProject {
+        project_id: project_id.clone(),
+        resources: Vec::new(),
+        scripts: Vec::new(),
     })?;
     Ok((folder, project_id))
 }
@@ -3063,13 +3042,10 @@ fn add_untrusted_project(fixture: &Fixture) -> Result<(tempfile::TempDir, String
     let CommandResult::Mutation {
         outcome: MutationOutcome::Project { project_id, .. },
         ..
-    } = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: domain::inputs::AddProjectInput {
-                name: "comfy-app".into(),
-                path: folder.path().canonicalize()?.display().to_string(),
-            },
+    } = fixture.coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "comfy-app".into(),
+            path: folder.path().canonicalize()?.display().to_string(),
         },
     })?
     else {
@@ -3310,25 +3286,19 @@ fn a_linked_member_joins_the_project_it_installs_into() -> Result<(), Box<dyn Er
     let CommandResult::Mutation {
         outcome: MutationOutcome::Project { project_id, .. },
         ..
-    } = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: domain::inputs::AddProjectInput {
-                name: "comfy-app".into(),
-                path: folder.path().canonicalize()?.display().to_string(),
-            },
+    } = fixture.coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "comfy-app".into(),
+            path: folder.path().canonicalize()?.display().to_string(),
         },
     })?
     else {
         return Err("project add did not complete".into());
     };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::TrustProject {
-            project_id: project_id.clone(),
-            resources: Vec::new(),
-            scripts: Vec::new(),
-        },
+    fixture.coordinator.mutate(LibraryMutation::TrustProject {
+        project_id: project_id.clone(),
+        resources: Vec::new(),
+        scripts: Vec::new(),
     })?;
     let own = "---\nname: Own skill\ndescription: Collides.\n---\n# Theirs\n";
     let snapshot = snapshot(

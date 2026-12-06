@@ -19,14 +19,10 @@ fn typed_resource_mutations_publish_an_updated_indexed_read_model() -> Result<()
             "harnesses": []
         }))?,
     )?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        HarnessEnvironment::for_home(root.path().join("home")),
+    ));
     let generation = coordinator.current_generation()?;
     let result = coordinator.execute(LibraryCommand::Mutate {
         generation,
@@ -83,19 +79,16 @@ fn typed_resource_mutations_publish_an_updated_indexed_read_model() -> Result<()
         .resource_head(&resource_id)?
         .ok_or("created resource did not have a head")?
         .revision_id;
-    let updated = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                invocation_policy: initial_resource.invocation_policy,
-                id: initial_resource.id.clone(),
-                name: initial_resource.name.clone(),
-                description: "Updated through the coordinator".into(),
-                content: "# Updated engine\n".into(),
-                tags: initial_resource.tags.clone(),
-            },
-            precondition: domain::lineage::Precondition::Head(initial_head.clone()),
+    let updated = coordinator.mutate(LibraryMutation::UpdateResource {
+        input: UpdateResourceInput {
+            invocation_policy: initial_resource.invocation_policy,
+            id: initial_resource.id.clone(),
+            name: initial_resource.name.clone(),
+            description: "Updated through the coordinator".into(),
+            content: "# Updated engine\n".into(),
+            tags: initial_resource.tags.clone(),
         },
+        precondition: domain::lineage::Precondition::Head(initial_head.clone()),
     })?;
     let CommandResult::Mutation {
         outcome:
@@ -126,19 +119,16 @@ fn typed_resource_mutations_publish_an_updated_indexed_read_model() -> Result<()
     assert_eq!(bundle_digest.as_ref(), &updated_resource.bundle_digest);
     assert_eq!(updated_at.as_ref(), &updated_resource.updated_at);
 
-    let stale = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                invocation_policy: updated_resource.invocation_policy,
-                id: updated_resource.id.clone(),
-                name: updated_resource.name.clone(),
-                description: "Stale update must not commit".into(),
-                content: updated_resource.entrypoint_content.clone(),
-                tags: updated_resource.tags.clone(),
-            },
-            precondition: domain::lineage::Precondition::Head(initial_head),
+    let stale = coordinator.mutate(LibraryMutation::UpdateResource {
+        input: UpdateResourceInput {
+            invocation_policy: updated_resource.invocation_policy,
+            id: updated_resource.id.clone(),
+            name: updated_resource.name.clone(),
+            description: "Stale update must not commit".into(),
+            content: updated_resource.entrypoint_content.clone(),
+            tags: updated_resource.tags.clone(),
         },
+        precondition: domain::lineage::Precondition::Head(initial_head),
     });
     assert!(
         matches!(
@@ -175,21 +165,14 @@ fn project_mutation_publishes_bounded_catalogue_entry_and_refresh_tracks_availab
         root.path(),
         skill_input("Project catalogue fixture", "# Project catalogue fixture"),
     )?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
-    let result = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: domain::inputs::AddProjectInput {
-                name: "Project".into(),
-                path: project_path.clone(),
-            },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        HarnessEnvironment::for_home(root.path().join("home")),
+    ));
+    let result = coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "Project".into(),
+            path: project_path.clone(),
         },
     })?;
     let CommandResult::Mutation {
@@ -255,14 +238,10 @@ fn library_file_commands_cross_the_typed_engine_boundary() -> Result<(), Box<dyn
     fs::create_dir(&imported)?;
     let file = parent.path().join("moved.kitling-library");
     let coordinator = |root: &Path| {
-        LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            SqliteLibraryBackend::new(
-                root.to_path_buf(),
-                HarnessEnvironment::for_home(parent.path().join("home")),
-            ),
-            CoordinatorConfig::default(),
-        )
+        test_coordinator(SqliteLibraryBackend::new(
+            root.to_path_buf(),
+            HarnessEnvironment::for_home(parent.path().join("home")),
+        ))
     };
     let exporting = coordinator(&source);
     let generation = exporting.current_generation()?;
@@ -275,11 +254,8 @@ fn library_file_commands_cross_the_typed_engine_boundary() -> Result<(), Box<dyn
         },
     })?;
 
-    let exported = exporting.execute(LibraryCommand::Mutate {
-        generation: exporting.current_generation()?,
-        mutation: LibraryMutation::ExportPortablePackage {
-            destination: file.clone(),
-        },
+    let exported = exporting.mutate(LibraryMutation::ExportPortablePackage {
+        destination: file.clone(),
     })?;
     assert!(matches!(
         exported,
@@ -291,10 +267,7 @@ fn library_file_commands_cross_the_typed_engine_boundary() -> Result<(), Box<dyn
     assert!(file.is_file());
 
     let importing = coordinator(&imported);
-    let imported_result = importing.execute(LibraryCommand::Mutate {
-        generation: importing.current_generation()?,
-        mutation: LibraryMutation::ImportPortablePackage { file },
-    })?;
+    let imported_result = importing.mutate(LibraryMutation::ImportPortablePackage { file })?;
     assert!(
         matches!(
             imported_result,
@@ -336,14 +309,10 @@ fn resource_page_filters_and_bounds_lightweight_entries() -> Result<(), Box<dyn 
         },
     )?;
 
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        HarnessEnvironment::for_home(root.path().join("home")),
+    ));
     let result = coordinator.execute(LibraryCommand::ReadResourcePage {
         generation: coordinator.current_generation()?,
         request: ResourcePageRequest::new(0, 1, "review", Some(ResourceKind::Skill)),
@@ -373,14 +342,10 @@ fn detail_read_hydrates_only_the_requested_resource() -> Result<(), Box<dyn Erro
     )?;
     fs::remove_dir_all(root.path().join("resources").join(&second.id))?;
 
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        HarnessEnvironment::for_home(root.path().join("home")),
+    ));
     let result = coordinator.execute(LibraryCommand::ReadResource {
         generation: coordinator.current_generation()?,
         resource_id: storage::test_support::test_id::<ResourceId>(first.id.clone()),
@@ -414,19 +379,12 @@ fn a_tag_change_is_one_operation_with_a_version_for_each_resource_it_changes()
         },
     )?;
     let third = authoring.create_resource(root.path(), skill_input("Third", "# Third"))?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            root.path().to_path_buf(),
-            HarnessEnvironment::for_home(root.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        root.path().to_path_buf(),
+        HarnessEnvironment::for_home(root.path().join("home")),
+    ));
     let change = |change: TagChange| -> Result<_, Box<dyn Error>> {
-        let result = coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::ChangeTags { change },
-        })?;
+        let result = coordinator.mutate(LibraryMutation::ChangeTags { change })?;
         let CommandResult::Mutation {
             read_model,
             outcome: MutationOutcome::Retagged { resource_ids },
@@ -521,13 +479,10 @@ fn a_tag_change_is_one_operation_with_a_version_for_each_resource_it_changes()
         4
     );
 
-    let refused = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::ChangeTags {
-            change: TagChange::Add {
-                tag: " - ".into(),
-                resource_ids: vec![first.id.clone()],
-            },
+    let refused = coordinator.mutate(LibraryMutation::ChangeTags {
+        change: TagChange::Add {
+            tag: " - ".into(),
+            resource_ids: vec![first.id.clone()],
         },
     });
     assert!(

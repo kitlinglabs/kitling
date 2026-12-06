@@ -18,16 +18,9 @@ fn adoption_mutation_preserves_native_bytes_and_publishes_indexed_state()
     assert_eq!(scan.report.items.len(), 1);
     assert_eq!(scan.report.items[0].status, DiscoveryStatus::New);
 
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    let result = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: scan.candidates.into_boxed_slice(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    let result = coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: scan.candidates.into_boxed_slice(),
     })?;
     let CommandResult::Mutation {
         read_model,
@@ -84,14 +77,7 @@ fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
     // Kitling's delivered copy, not the user's own: nothing asks the user about it, and
     // automatic delivery takes it over as Kitling's.
     let command = &adopted[0];
-    let CommandResult::Resource { detail, .. } =
-        fresh_coordinator.execute(LibraryCommand::ReadResourceReview {
-            generation: fresh_coordinator.current_generation()?,
-            resource_id: command.id.clone(),
-        })?
-    else {
-        return Err("Resource detail read did not complete".into());
-    };
+    let detail = fresh_coordinator.review(&command.id)?;
     assert!(
         detail.own_copy_targets.is_empty() && detail.taken_copies.is_empty(),
         "own copies {:?}, taken copies {:?}",
@@ -209,11 +195,8 @@ fn deliver_command_to_claude_code(
     else {
         return Err("expected an install plan".into());
     };
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan.into_plan()),
-        },
+    coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan.into_plan()),
     })?;
     let plugin_copy = home.join(".claude/skills/kitling/skills/explain-error");
     assert!(
@@ -227,21 +210,14 @@ fn adopt_home(
     library: &Path,
     environment: &HarnessEnvironment,
 ) -> Result<LibraryCoordinator<SqliteLibraryBackend>, Box<dyn Error>> {
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::with_harness_configuration(
-            library,
-            environment.clone(),
-            HarnessConfiguration::new(true, [HarnessId::ClaudeCode, HarnessId::Codex]),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library,
+        environment.clone(),
+        HarnessConfiguration::new(true, [HarnessId::ClaudeCode, HarnessId::Codex]),
+    ));
     let scan = discover_native_resources(environment, &[])?;
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: scan.candidates.into_boxed_slice(),
-        },
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: scan.candidates.into_boxed_slice(),
     })?;
     Ok(coordinator)
 }
@@ -292,11 +268,10 @@ fn real_home_automatic_adoption_smoke() -> Result<(), Box<dyn Error>> {
         !importable.is_empty(),
         "real-home smoke must discover resources"
     );
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
     let mut adopted_total = 0;
     let batch_size = std::env::var("KITLING_ADOPTION_PROBE_BATCH_SIZE")
         .ok()
@@ -328,11 +303,8 @@ fn real_home_automatic_adoption_smoke() -> Result<(), Box<dyn Error>> {
                     ..
                 },
             ..
-        } = coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::AdoptNativeResources {
-                candidates: batch.to_vec().into_boxed_slice(),
-            },
+        } = coordinator.mutate(LibraryMutation::AdoptNativeResources {
+            candidates: batch.to_vec().into_boxed_slice(),
         })?
         else {
             return Err("real-home adoption did not complete".into());
@@ -363,11 +335,10 @@ fn real_home_automatic_adoption_smoke() -> Result<(), Box<dyn Error>> {
         );
     }
     drop(coordinator);
-    let reopened = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let reopened = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
     reopened.execute(LibraryCommand::Refresh {
         generation: reopened.current_generation()?,
     })?;

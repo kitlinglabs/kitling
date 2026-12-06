@@ -20,20 +20,17 @@ fn update_as(
     actor: Actor,
 ) -> Result<CommandResult, Box<dyn Error>> {
     let current = detail(fixture, resource_id)?;
-    Ok(fixture.coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::UpdateResource {
-                input: UpdateResourceInput {
-                    id: resource_id.clone(),
-                    name: current.resource.name.clone(),
-                    description: current.resource.description.clone(),
-                    content: content.to_owned(),
-                    tags: current.resource.tags.clone(),
-                    invocation_policy: current.resource.invocation_policy,
-                },
-                precondition: current.precondition(),
+    Ok(fixture.coordinator.mutate_as(
+        LibraryMutation::UpdateResource {
+            input: UpdateResourceInput {
+                id: resource_id.clone(),
+                name: current.resource.name.clone(),
+                description: current.resource.description.clone(),
+                content: content.to_owned(),
+                tags: current.resource.tags.clone(),
+                invocation_policy: current.resource.invocation_policy,
             },
+            precondition: current.precondition(),
         },
         actor,
     )?)
@@ -159,20 +156,17 @@ fn an_agent_update_is_refused_when_its_permissions_cannot_be_compared() -> Resul
         .join(resource_id.as_str())
         .join("canonical/SKILL.md");
     fs::write(&canonical, "tampered\n")?;
-    let result = fixture.coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::UpdateResource {
-                input: UpdateResourceInput {
-                    id: resource_id.clone(),
-                    name: current.resource.name.clone(),
-                    description: current.resource.description.clone(),
-                    content: SKILL_ADDING_TOOLS.to_owned(),
-                    tags: current.resource.tags.clone(),
-                    invocation_policy: current.resource.invocation_policy,
-                },
-                precondition: current.precondition(),
+    let result = fixture.coordinator.mutate_as(
+        LibraryMutation::UpdateResource {
+            input: UpdateResourceInput {
+                id: resource_id.clone(),
+                name: current.resource.name.clone(),
+                description: current.resource.description.clone(),
+                content: SKILL_ADDING_TOOLS.to_owned(),
+                tags: current.resource.tags.clone(),
+                invocation_policy: current.resource.invocation_policy,
             },
+            precondition: current.precondition(),
         },
         Actor::agent("claude-code")?,
     );
@@ -400,14 +394,11 @@ fn undoing_the_agent_change_drops_its_request() -> Result<(), Box<dyn Error>> {
     )?;
     assert_eq!(waiting(&fixture, &resource_id)?.len(), 1);
     let history = revisions(&fixture, &resource_id)?;
-    fixture.coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::RestoreRevision {
-                resource_id: resource_id.clone(),
-                revision_id: history[1].revision_id().clone(),
-                expected_head_revision_id: history[0].revision_id().clone(),
-            },
+    fixture.coordinator.mutate_as(
+        LibraryMutation::RestoreRevision {
+            resource_id: resource_id.clone(),
+            revision_id: history[1].revision_id().clone(),
+            expected_head_revision_id: history[0].revision_id().clone(),
         },
         Actor::app(),
     )?;

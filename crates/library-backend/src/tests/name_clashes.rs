@@ -381,26 +381,16 @@ fn replace_keeps_an_edited_harness_copy_as_a_version() -> Result<(), Box<dyn Err
         copy.join("SKILL.md"),
         "---\nname: Own skill\ndescription: Mine.\n---\n# Edited in my harness\n",
     )?;
-    let CommandResult::SourceRefresh { result, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-    else {
-        return Err("source observation did not complete".into());
-    };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
+    let (_, result) = fixture.coordinator.observe_sources()?;
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::AdoptNativeResources {
             candidates: result
                 .candidates
                 .into_iter()
                 .map(|candidate| candidate.candidate)
                 .collect(),
-        },
-    })?;
+        })?;
     let joined = resource(&fixture, &existing)?;
     assert!(
         !joined.sources.is_empty(),
@@ -469,16 +459,13 @@ fn import_skill(fixture: &Fixture, skill: &str) -> Result<ResourceId, Box<dyn Er
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
         ..
-    } = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::ImportFolder {
-            path,
-            project_id: None,
-            reviewed: Box::new(ReviewedInstall {
-                bundle_digest: Some(preview.bundle_digest),
-                ..ReviewedInstall::default()
-            }),
-        },
+    } = fixture.coordinator.mutate(LibraryMutation::ImportFolder {
+        path,
+        project_id: None,
+        reviewed: Box::new(ReviewedInstall {
+            bundle_digest: Some(preview.bundle_digest),
+            ..ReviewedInstall::default()
+        }),
     })?
     else {
         return Err("the folder was not imported".into());
@@ -542,26 +529,16 @@ fn snapshot_of_own() -> Result<UpstreamSnapshot, Box<dyn Error>> {
 const REVIEWER: &str = "---\nname: reviewer\ndescription: Reviews changes.\n---\nReview.\n";
 
 fn adopt_harness_copies(fixture: &Fixture) -> Result<(), Box<dyn Error>> {
-    let CommandResult::SourceRefresh { result, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-    else {
-        return Err("source observation did not complete".into());
-    };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
+    let (_, result) = fixture.coordinator.observe_sources()?;
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::AdoptNativeResources {
             candidates: result
                 .candidates
                 .into_iter()
                 .map(|candidate| candidate.candidate)
                 .collect(),
-        },
-    })?;
+        })?;
     Ok(())
 }
 
@@ -669,19 +646,12 @@ fn a_replace_that_does_not_install_puts_the_copies_back() -> Result<(), Box<dyn 
     let reviewed = one_click_with(&fixture, &kind, &snapshot, &choices)?;
     let backend = SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone());
     backend.inject_failure(FailurePoint::CopiesRetired);
-    let failing = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
-    let failed = failing.execute_as(
-        LibraryCommand::Mutate {
-            generation: failing.current_generation()?,
-            mutation: LibraryMutation::InstallFromUpstream {
-                kind,
-                snapshot: Box::new(snapshot),
-                reviewed: Box::new(reviewed),
-            },
+    let failing = test_coordinator(backend);
+    let failed = failing.mutate_as(
+        LibraryMutation::InstallFromUpstream {
+            kind,
+            snapshot: Box::new(snapshot),
+            reviewed: Box::new(reviewed),
         },
         engine::operation::Actor::app(),
     );
@@ -733,11 +703,8 @@ fn skill_kitling_also_delivered(
     else {
         return Err("expected an install plan".into());
     };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan.into_plan()),
-        },
+    fixture.coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan.into_plan()),
     })?;
     let receipts = receipts_of(fixture, &existing)?;
     assert!(
@@ -799,19 +766,12 @@ fn a_replace_that_does_not_install_puts_a_delivered_copy_and_its_receipt_back()
     let reviewed = one_click_with(&fixture, &kind, &snapshot, &choices)?;
     let backend = SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone());
     backend.inject_failure(FailurePoint::CopiesRetired);
-    let failing = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
-    let failed = failing.execute_as(
-        LibraryCommand::Mutate {
-            generation: failing.current_generation()?,
-            mutation: LibraryMutation::InstallFromUpstream {
-                kind,
-                snapshot: Box::new(snapshot),
-                reviewed: Box::new(reviewed),
-            },
+    let failing = test_coordinator(backend);
+    let failed = failing.mutate_as(
+        LibraryMutation::InstallFromUpstream {
+            kind,
+            snapshot: Box::new(snapshot),
+            reviewed: Box::new(reviewed),
         },
         engine::operation::Actor::app(),
     );

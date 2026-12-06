@@ -40,15 +40,11 @@ impl AdoptionFixture {
         let library = tempdir()?;
         let home = tempdir()?;
         fs::create_dir_all(home.path().join(".claude"))?;
-        let coordinator = LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            SqliteLibraryBackend::with_harness_configuration(
-                library.path(),
-                HarnessEnvironment::for_home(home.path()),
-                HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
-            ),
-            CoordinatorConfig::default(),
-        );
+        let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+            library.path(),
+            HarnessEnvironment::for_home(home.path()),
+            HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
+        ));
         Ok(Self {
             library,
             home,
@@ -225,19 +221,16 @@ impl AdoptionFixture {
     }
 
     fn edit_reviewer(&self, id: &ResourceId, content: &str) -> Result<(), Box<dyn Error>> {
-        self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation: LibraryMutation::UpdateResource {
-                input: UpdateResourceInput {
-                    id: id.clone(),
-                    name: "reviewer".into(),
-                    description: "Reviews code".into(),
-                    content: content.into(),
-                    tags: Vec::new(),
-                    invocation_policy: domain::resource::InvocationPolicy::default(),
-                },
-                precondition: current_precondition(&self.coordinator, id)?,
+        self.coordinator.mutate(LibraryMutation::UpdateResource {
+            input: UpdateResourceInput {
+                id: id.clone(),
+                name: "reviewer".into(),
+                description: "Reviews code".into(),
+                content: content.into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
             },
+            precondition: current_precondition(&self.coordinator, id)?,
         })?;
         Ok(())
     }
@@ -276,24 +269,21 @@ impl AdoptionFixture {
         else {
             return Err("no plan".into());
         };
-        self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation: LibraryMutation::ResolveUpstream {
-                source_id: source.id,
-                snapshot: Box::new(snapshot.clone()),
-                members: engine::source_review::update_answers(&plan).resolutions,
-                reviewed: Box::new(engine::upstream::ReviewedUpstream {
-                    kind,
-                    base_pin: Some(plan.pin.clone()),
-                    commit: snapshot.commit.clone(),
-                    upstream_digest: snapshot.upstream_digest,
-                    members: engine::upstream::declined_reviews(&plan)
-                        .map_err(|refusal| refusal.to_string())?,
-                    request_id: None,
-                    project_id: None,
-                    origin: engine::upstream::InstallOrigin::Reviewed,
-                }),
-            },
+        self.coordinator.mutate(LibraryMutation::ResolveUpstream {
+            source_id: source.id,
+            snapshot: Box::new(snapshot.clone()),
+            members: engine::source_review::update_answers(&plan).resolutions,
+            reviewed: Box::new(engine::upstream::ReviewedUpstream {
+                kind,
+                base_pin: Some(plan.pin.clone()),
+                commit: snapshot.commit.clone(),
+                upstream_digest: snapshot.upstream_digest,
+                members: engine::upstream::declined_reviews(&plan)
+                    .map_err(|refusal| refusal.to_string())?,
+                request_id: None,
+                project_id: None,
+                origin: engine::upstream::InstallOrigin::Reviewed,
+            }),
         })?;
         Ok(())
     }
@@ -358,16 +348,13 @@ impl AdoptionFixture {
         let CommandResult::Mutation {
             outcome: MutationOutcome::Resource { resource_id },
             ..
-        } = self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation: LibraryMutation::ImportFolder {
-                path: folder.display().to_string(),
-                project_id: None,
-                reviewed: Box::new(engine::install_preview::ReviewedInstall {
-                    bundle_digest: Some(preview.bundle_digest),
-                    ..engine::install_preview::ReviewedInstall::default()
-                }),
-            },
+        } = self.coordinator.mutate(LibraryMutation::ImportFolder {
+            path: folder.display().to_string(),
+            project_id: None,
+            reviewed: Box::new(engine::install_preview::ReviewedInstall {
+                bundle_digest: Some(preview.bundle_digest),
+                ..engine::install_preview::ReviewedInstall::default()
+            }),
         })?
         else {
             return Err("the folder was not imported".into());
@@ -527,10 +514,9 @@ fn a_removed_source_declines_the_plugin_and_runs_repeat_nothing() -> Result<(), 
     assert_eq!(fixture.sources()?.len(), 1);
 
     let source_id = fixture.sources()?[0].id.clone();
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::RemoveUpstreamSource { source_id },
-    })?;
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::RemoveUpstreamSource { source_id })?;
     // Claude Code touches its records again: the next observation reads them anew.
     fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
 
@@ -578,9 +564,9 @@ fn a_plugin_already_followed_is_recorded_without_a_change() -> Result<(), Box<dy
     let engine::upstream::UpstreamAnswer::PreviewInstall(preview) = *answer else {
         return Err("no preview".into());
     };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::InstallFromUpstream {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::InstallFromUpstream {
             kind: kind.clone(),
             snapshot: Box::new(snapshot.clone()),
             reviewed: Box::new(engine::upstream::ReviewedUpstream {
@@ -596,8 +582,7 @@ fn a_plugin_already_followed_is_recorded_without_a_change() -> Result<(), Box<dy
                 project_id: None,
                 origin: engine::upstream::InstallOrigin::Reviewed,
             }),
-        },
-    })?;
+        })?;
     let before = load_test_snapshot(fixture.library.path())?;
     let [moved] = fixture.sources()?.try_into().map_err(|_| "one source")?;
 
@@ -814,16 +799,13 @@ fn manual_declines_survive_local_harness_plugin_updates() -> Result<(), Box<dyn 
         .ok_or("SKILL.md manifest")?
         .digest
         .clone();
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::DeclineFiles {
-            resource_id: notes_id.clone(),
-            declines: vec![domain::trust::FileApproval {
-                path: "SKILL.md".into(),
-                digest,
-                kind: domain::trust::ApprovalKind::Permissions,
-            }],
-        },
+    fixture.coordinator.mutate(LibraryMutation::DeclineFiles {
+        resource_id: notes_id.clone(),
+        declines: vec![domain::trust::FileApproval {
+            path: "SKILL.md".into(),
+            digest,
+            kind: domain::trust::ApprovalKind::Permissions,
+        }],
     })?;
 
     let next = release_tools_with(NOTES_2, REVIEWER);
@@ -892,9 +874,9 @@ fn remote_discover_installs_still_gate_unapproved_permissions() -> Result<(), Bo
     else {
         return Err("no preview".into());
     };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::InstallFromUpstream {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::InstallFromUpstream {
             kind: kind.clone(),
             snapshot: Box::new(snapshot.clone()),
             reviewed: Box::new(engine::upstream::ReviewedUpstream {
@@ -910,8 +892,7 @@ fn remote_discover_installs_still_gate_unapproved_permissions() -> Result<(), Bo
                 project_id: None,
                 origin: engine::upstream::InstallOrigin::Reviewed,
             }),
-        },
-    })?;
+        })?;
     let remote_id = load_test_snapshot(fixture.library.path())?
         .resources
         .into_iter()

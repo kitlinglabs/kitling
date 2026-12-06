@@ -34,20 +34,13 @@ fn delivered_skills() -> Result<DeliveredSkills, Box<dyn Error>> {
         .cloned()
         .collect::<Vec<_>>();
     assert!(targets.len() >= 2, "{targets:?}");
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     for target in &targets {
         fs::create_dir_all(target.install_root(ResourceKind::Skill))?;
         for resource in &resources {
             let files = load_resource_files(library.path(), resource)?;
-            coordinator.execute(LibraryCommand::Mutate {
-                generation: coordinator.current_generation()?,
-                mutation: LibraryMutation::Install {
-                    plan: Box::new(plan_install(resource, &files, target, None)?),
-                },
+            coordinator.mutate(LibraryMutation::Install {
+                plan: Box::new(plan_install(resource, &files, target, None)?),
             })?;
         }
     }
@@ -68,22 +61,15 @@ fn turn_off(
     if let Some(point) = point {
         backend.inject_failure(point);
     }
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend);
     let CommandResult::Mutation {
         outcome: MutationOutcome::TurnedOff {
             turned_off,
             refused,
         },
         ..
-    } = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::TurnOff {
-            resource_ids: resource_ids.to_vec(),
-        },
+    } = coordinator.mutate(LibraryMutation::TurnOff {
+        resource_ids: resource_ids.to_vec(),
     })?
     else {
         return Err("the Turn off was answered with another outcome".into());

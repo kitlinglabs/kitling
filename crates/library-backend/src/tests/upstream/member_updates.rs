@@ -24,16 +24,6 @@ fn review_at(version: &str) -> String {
     REVIEW.replace("# Review", &format!("# Review {version}"))
 }
 
-fn mutate(fixture: &Fixture, mutation: LibraryMutation) -> Result<CommandResult, Box<dyn Error>> {
-    Ok(fixture.coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation,
-        },
-        Actor::app(),
-    )?)
-}
-
 fn apply_update(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -153,14 +143,13 @@ fn going_back_pauses_that_skill_until_updates_resume() -> Result<(), Box<dyn Err
 
     // Use this version: the one first installed.
     let revisions = revision_ids(&fixture, &notes)?;
-    mutate(
-        &fixture,
-        LibraryMutation::RestoreRevision {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::RestoreRevision {
             resource_id: notes.clone(),
             revision_id: revisions[1].clone(),
             expected_head_revision_id: revisions[0].clone(),
-        },
-    )?;
+        })?;
     assert!(content(&fixture, &notes)?.ends_with("# Notes\n"));
     assert_eq!(
         updates_of(&fixture, &source_id, &notes)?,
@@ -187,13 +176,12 @@ fn going_back_pauses_that_skill_until_updates_resume() -> Result<(), Box<dyn Err
         FollowState::Following
     );
 
-    mutate(
-        &fixture,
-        LibraryMutation::SetUpstreamUpdates {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::SetUpstreamUpdates {
             resource_id: notes.clone(),
             updates: FollowUpdates::Following,
-        },
-    )?;
+        })?;
     assert_eq!(
         updates_of(&fixture, &source_id, &notes)?,
         FollowState::Following
@@ -233,11 +221,7 @@ fn clocked_fixture()
         EditFlow::default()
             .with_clock(move || Duration::from_secs(clock_reader.load(Ordering::SeqCst))),
     );
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend);
     Ok((
         Fixture {
             library,
@@ -255,12 +239,7 @@ fn deliver_to_cursor(
 ) -> Result<(HarnessTarget, std::path::PathBuf), Box<dyn Error>> {
     let mut snapshot = load_test_snapshot(fixture.library.path())?;
     apply_harness_inventory(&mut snapshot, &fixture.environment);
-    let cursor = snapshot
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .cloned()
-        .ok_or("Cursor user target missing")?;
+    let cursor = user_target(&snapshot.targets, HarnessId::Cursor)?;
     let CommandResult::TargetInstallPlan { plan, .. } =
         fixture
             .coordinator
@@ -278,12 +257,9 @@ fn deliver_to_cursor(
     else {
         return Err("install plan missing".into());
     };
-    mutate(
-        fixture,
-        LibraryMutation::Install {
-            plan: Box::new(plan.into_plan()),
-        },
-    )?;
+    fixture.coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan.into_plan()),
+    })?;
     let receipt = load_test_snapshot(fixture.library.path())?
         .installation_receipts
         .into_iter()
@@ -379,12 +355,7 @@ fn taking_over_a_harness_copy_does_not_pause_upstream_updates() -> Result<(), Bo
     fs::write(&cursor_copy, notes_at("cursor edit"))?;
     for advance in [0, EDIT_QUIET_PERIOD.as_secs()] {
         clock.fetch_add(advance, Ordering::SeqCst);
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?;
+        fixture.coordinator.observe_sources()?;
     }
 
     assert_eq!(
@@ -430,9 +401,9 @@ fn an_edited_skill_keeps_its_copy_and_can_take_the_update_later() -> Result<(), 
     let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
     let notes = member_named(&fixture, &source_id, "release-notes")?;
     let review = member_named(&fixture, &source_id, "code-review")?;
-    mutate(
-        &fixture,
-        LibraryMutation::UpdateResource {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::UpdateResource {
             input: UpdateResourceInput {
                 id: notes.clone(),
                 name: "release-notes".into(),
@@ -442,8 +413,7 @@ fn an_edited_skill_keeps_its_copy_and_can_take_the_update_later() -> Result<(), 
                 invocation_policy: domain::resource::InvocationPolicy::default(),
             },
             precondition: current_precondition(&fixture.coordinator, &notes)?,
-        },
-    )?;
+        })?;
     assert_eq!(
         updates_of(&fixture, &source_id, &notes)?,
         FollowState::Following
@@ -470,12 +440,11 @@ fn an_edited_skill_keeps_its_copy_and_can_take_the_update_later() -> Result<(), 
         FollowState::UpdateWaiting(WaitingBecause::Edited)
     );
 
-    let used = mutate(
-        &fixture,
-        LibraryMutation::UseSourceVersion {
+    let used = fixture
+        .coordinator
+        .mutate(LibraryMutation::UseSourceVersion {
             resource_id: notes.clone(),
-        },
-    )?;
+        })?;
     assert_eq!(committed(used)?.1, vec![notes.clone()]);
     assert!(content(&fixture, &notes)?.ends_with("# Notes 2\n"));
     assert_eq!(
@@ -501,13 +470,12 @@ fn taking_the_update_resumes_a_paused_skill() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
     let notes = member_named(&fixture, &source_id, "release-notes")?;
-    mutate(
-        &fixture,
-        LibraryMutation::SetUpstreamUpdates {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::SetUpstreamUpdates {
             resource_id: notes.clone(),
             updates: FollowUpdates::Paused,
-        },
-    )?;
+        })?;
     apply_update(
         &fixture,
         &source_id,
@@ -518,12 +486,11 @@ fn taking_the_update_resumes_a_paused_skill() -> Result<(), Box<dyn Error>> {
         updates_of(&fixture, &source_id, &notes)?,
         FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Chosen))
     );
-    mutate(
-        &fixture,
-        LibraryMutation::UseSourceVersion {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::UseSourceVersion {
             resource_id: notes.clone(),
-        },
-    )?;
+        })?;
     assert!(content(&fixture, &notes)?.ends_with("# Notes 2\n"));
     assert_eq!(
         updates_of(&fixture, &source_id, &notes)?,
@@ -542,13 +509,9 @@ fn pausing_one_skill_survives_reopening_the_library() -> Result<(), Box<dyn Erro
         updates,
     };
     for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
-        let refused = fixture.coordinator.execute_as(
-            LibraryCommand::Mutate {
-                generation: fixture.coordinator.current_generation()?,
-                mutation: set(FollowUpdates::Paused),
-            },
-            actor.clone(),
-        );
+        let refused = fixture
+            .coordinator
+            .mutate_as(set(FollowUpdates::Paused), actor.clone());
         assert!(refused.is_err(), "{actor:?} paused a skill");
     }
     assert_eq!(
@@ -556,19 +519,13 @@ fn pausing_one_skill_survives_reopening_the_library() -> Result<(), Box<dyn Erro
         FollowState::Following
     );
 
-    mutate(&fixture, set(FollowUpdates::Paused))?;
+    fixture.coordinator.mutate(set(FollowUpdates::Paused))?;
     let reopened = reopen(&fixture);
     assert_eq!(
         updates_in(&reopened, &source_id, &notes)?,
         FollowState::Paused(PauseReason::Chosen)
     );
-    reopened.execute_as(
-        LibraryCommand::Mutate {
-            generation: reopened.current_generation()?,
-            mutation: set(FollowUpdates::Following),
-        },
-        Actor::app(),
-    )?;
+    reopened.mutate_as(set(FollowUpdates::Following), Actor::app())?;
     assert_eq!(
         updates_in(&reopen(&fixture), &source_id, &notes)?,
         FollowState::Following
@@ -587,13 +544,12 @@ fn a_pause_set_during_the_review_keeps_that_skill() -> Result<(), Box<dyn Error>
     let answers = engine::source_review::update_answers(&plan);
     let reviewed = reviewed_update(&next, &plan, &[])?;
 
-    mutate(
-        &fixture,
-        LibraryMutation::SetUpstreamUpdates {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::SetUpstreamUpdates {
             resource_id: notes.clone(),
             updates: FollowUpdates::Paused,
-        },
-    )?;
+        })?;
     committed(resolve_as(
         &fixture,
         &source_id,
@@ -624,13 +580,12 @@ fn a_held_update_waits_for_its_check_and_a_regressed_one_never_applies()
     let fixture = fixture()?;
     let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
     let notes = member_named(&fixture, &source_id, "release-notes")?;
-    mutate(
-        &fixture,
-        LibraryMutation::SetUpstreamUpdates {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::SetUpstreamUpdates {
             resource_id: notes.clone(),
             updates: FollowUpdates::HeldForCheck,
-        },
-    )?;
+        })?;
     let head = revision_ids(&fixture, &notes)?;
     apply_update(
         &fixture,
@@ -666,13 +621,12 @@ fn a_held_update_waits_for_its_check_and_a_regressed_one_never_applies()
             .any(|file| String::from_utf8_lossy(&file.content).contains("# Notes 2"))
     );
 
-    mutate(
-        &fixture,
-        LibraryMutation::SetUpstreamUpdates {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::SetUpstreamUpdates {
             resource_id: notes.clone(),
             updates: FollowUpdates::Regressed,
-        },
-    )?;
+        })?;
     assert_eq!(
         revision_ids(&fixture, &notes)?,
         head,
@@ -693,13 +647,12 @@ fn a_held_update_waits_for_its_check_and_a_regressed_one_never_applies()
         (FollowUpdates::TooClose, PauseReason::TooClose),
         (FollowUpdates::HeldForCheck, PauseReason::Checking),
     ] {
-        mutate(
-            &fixture,
-            LibraryMutation::SetUpstreamUpdates {
+        fixture
+            .coordinator
+            .mutate(LibraryMutation::SetUpstreamUpdates {
                 resource_id: notes.clone(),
                 updates,
-            },
-        )?;
+            })?;
         assert_eq!(
             updates_of(&fixture, &source_id, &notes)?,
             FollowState::UpdateWaiting(WaitingBecause::Paused(waits)),
@@ -708,12 +661,11 @@ fn a_held_update_waits_for_its_check_and_a_regressed_one_never_applies()
         assert_eq!(revision_ids(&fixture, &notes)?, head, "it never applies");
     }
 
-    mutate(
-        &fixture,
-        LibraryMutation::UseSourceVersion {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::UseSourceVersion {
             resource_id: notes.clone(),
-        },
-    )?;
+        })?;
     assert!(
         content(&fixture, &notes)?.ends_with("# Notes 2\n"),
         "Use the update anyway applies it"
@@ -728,13 +680,12 @@ fn holding_for_a_check_never_replaces_the_persons_own_pause() -> Result<(), Box<
     let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
     let notes = member_named(&fixture, &source_id, "release-notes")?;
     for updates in [FollowUpdates::Paused, FollowUpdates::HeldForCheck] {
-        mutate(
-            &fixture,
-            LibraryMutation::SetUpstreamUpdates {
+        fixture
+            .coordinator
+            .mutate(LibraryMutation::SetUpstreamUpdates {
                 resource_id: notes.clone(),
                 updates,
-            },
-        )?;
+            })?;
     }
     assert_eq!(
         updates_of(&fixture, &source_id, &notes)?,

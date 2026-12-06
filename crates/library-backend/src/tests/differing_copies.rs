@@ -37,11 +37,10 @@ impl CopyFixture {
         fs::create_dir_all(&copy)?;
         fs::write(copy.join("SKILL.md"), content)?;
         let environment = HarnessEnvironment::for_home(home.path());
-        let coordinator = LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            SqliteLibraryBackend::new(library.path(), environment.clone()),
-            CoordinatorConfig::default(),
-        );
+        let coordinator = test_coordinator(SqliteLibraryBackend::new(
+            library.path(),
+            environment.clone(),
+        ));
         Ok(Self {
             library,
             home,
@@ -57,25 +56,16 @@ impl CopyFixture {
     }
 
     fn scan_and_adopt(&self) -> Result<Vec<domain::discovery::DiscoveryCandidate>, Box<dyn Error>> {
-        let CommandResult::SourceRefresh { result, .. } =
-            self.coordinator.execute(LibraryCommand::ObserveSources {
-                generation: self.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-        else {
-            return Err("source observation did not complete".into());
-        };
+        let (_, result) = self.coordinator.observe_sources()?;
         let candidates = result
             .candidates
             .into_iter()
             .map(|candidate| candidate.candidate)
             .collect::<Vec<_>>();
-        self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation: LibraryMutation::AdoptNativeResources {
+        self.coordinator
+            .mutate(LibraryMutation::AdoptNativeResources {
                 candidates: candidates.clone().into_boxed_slice(),
-            },
-        })?;
+            })?;
         Ok(candidates)
     }
 
@@ -107,11 +97,8 @@ impl CopyFixture {
             if !plan.needs_automatic_delivery(&resource) {
                 continue;
             }
-            self.coordinator.execute(LibraryCommand::Mutate {
-                generation: self.coordinator.current_generation()?,
-                mutation: LibraryMutation::Install {
-                    plan: Box::new(plan.into_plan()),
-                },
+            self.coordinator.mutate(LibraryMutation::Install {
+                plan: Box::new(plan.into_plan()),
             })?;
             applied += 1;
         }
@@ -139,11 +126,7 @@ impl CopyFixture {
     fn claude_user_target(&self) -> Result<String, Box<dyn Error>> {
         let mut snapshot = load_test_snapshot(self.library.path())?;
         apply_harness_inventory(&mut snapshot, &self.environment);
-        Ok(snapshot
-            .targets
-            .iter()
-            .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
-            .ok_or("no Claude Code target")?
+        Ok(user_target(&snapshot.targets, HarnessId::ClaudeCode)?
             .id
             .to_string())
     }
@@ -197,44 +180,28 @@ const EDITED_SKILL: &str =
 impl CopyFixture {
     fn edit_library(&self, content: &str) -> Result<(), Box<dyn Error>> {
         let resource = self.resource()?;
-        self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation: LibraryMutation::UpdateResource {
-                input: UpdateResourceInput {
-                    id: resource.id.clone(),
-                    name: resource.name.clone(),
-                    description: resource.description.clone(),
-                    content: content.to_owned(),
-                    tags: resource.tags.clone(),
-                    invocation_policy: resource.invocation_policy,
-                },
-                precondition: current_precondition(&self.coordinator, &resource.id)?,
+        self.coordinator.mutate(LibraryMutation::UpdateResource {
+            input: UpdateResourceInput {
+                id: resource.id.clone(),
+                name: resource.name.clone(),
+                description: resource.description.clone(),
+                content: content.to_owned(),
+                tags: resource.tags.clone(),
+                invocation_policy: resource.invocation_policy,
             },
+            precondition: current_precondition(&self.coordinator, &resource.id)?,
         })?;
         Ok(())
     }
 
     fn detail(&self) -> Result<engine::read_models::ResourceDetail, Box<dyn Error>> {
-        let CommandResult::Resource { detail, .. } =
-            self.coordinator
-                .execute(LibraryCommand::ReadResourceReview {
-                    generation: self.coordinator.current_generation()?,
-                    resource_id: self.resource()?.id.clone(),
-                })?
-        else {
-            return Err("Resource detail read did not complete".into());
-        };
-        Ok(*detail)
+        self.coordinator.review(&self.resource()?.id)
     }
 
     fn codex_user_target(&self) -> Result<String, Box<dyn Error>> {
         let mut snapshot = load_test_snapshot(self.library.path())?;
         apply_harness_inventory(&mut snapshot, &self.environment);
-        Ok(snapshot
-            .targets
-            .iter()
-            .find(|target| target.harness == HarnessId::Codex && target.scope == Scope::User)
-            .ok_or("no Codex target")?
+        Ok(user_target(&snapshot.targets, HarnessId::Codex)?
             .id
             .to_string())
     }
@@ -302,12 +269,9 @@ fn a_copy_with_body_edits_is_saved_and_synced_rather_than_asking() -> Result<(),
     let published_before = LibraryStore::open(fixture.library.path())?
         .resource_revisions(resource_id.as_str(), 10)?
         .len();
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::SyncCopies {
-            resource_id: resource_id.clone(),
-            target_ids: vec![fixture.codex_user_target()?],
-        },
+    fixture.coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: resource_id.clone(),
+        target_ids: vec![fixture.codex_user_target()?],
     })?;
     let delivered = fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?;
     assert!(
@@ -441,12 +405,9 @@ fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result
     let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
     drop(store);
 
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::SyncCopies {
-            resource_id: resource_id.clone(),
-            target_ids,
-        },
+    fixture.coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: resource_id.clone(),
+        target_ids,
     })?;
     assert_eq!(fixture.library_text()?, EDITED_SKILL, "the head stays");
     let delivered = fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?;
@@ -483,12 +444,9 @@ fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
     fixture.scan_and_adopt()?;
     let resource_id = fixture.resource()?.id.clone();
     let codex = fixture.codex_user_target()?;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::ExcludeTarget {
-            resource_id: resource_id.clone(),
-            target_id: codex.clone(),
-        },
+    fixture.coordinator.mutate(LibraryMutation::ExcludeTarget {
+        resource_id: resource_id.clone(),
+        target_id: codex.clone(),
     })?;
     assert_eq!(
         fixture.detail()?.taken_copies,
@@ -534,12 +492,9 @@ fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(),
         .ok_or("head missing before take over")?;
     let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
     drop(store);
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::SyncCopies {
-            resource_id: resource_id.clone(),
-            target_ids: vec![claude],
-        },
+    fixture.coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: resource_id.clone(),
+        target_ids: vec![claude],
     })?;
     assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "the head stays");
     assert!(!fixture.home.path().join(copy).exists(), "their copy moved");
@@ -580,28 +535,14 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
     fs::write(commands.join("fix-lint.md"), USER_COMMAND)?;
     fs::write(commands.join("other.md"), "Another command.\n")?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    let CommandResult::SourceRefresh { result, .. } =
-        coordinator.execute(LibraryCommand::ObserveSources {
-            generation: coordinator.current_generation()?,
-            request: SourceRefreshRequest::full_scan(),
-        })?
-    else {
-        return Err("source observation did not complete".into());
-    };
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: result
-                .candidates
-                .into_iter()
-                .map(|candidate| candidate.candidate)
-                .collect(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    let (_, result) = coordinator.observe_sources()?;
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: result
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.candidate)
+            .collect(),
     })?;
     let snapshot = load_test_snapshot(library.path())?;
     let fix_lint = snapshot
@@ -614,22 +555,8 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
     };
     assert_eq!(resource.kind, ResourceKind::Command);
     let resource_id = resource.id.clone();
-    let detail = || -> Result<engine::read_models::ResourceDetail, Box<dyn Error>> {
-        let CommandResult::Resource { detail, .. } =
-            coordinator.execute(LibraryCommand::ReadResourceReview {
-                generation: coordinator.current_generation()?,
-                resource_id: resource_id.clone(),
-            })?
-        else {
-            return Err("Resource detail read did not complete".into());
-        };
-        Ok(*detail)
-    };
-    let opencode_target = detail()?
-        .targets
-        .into_iter()
-        .find(|target| target.harness == HarnessId::OpenCode && target.scope == Scope::User)
-        .ok_or("no OpenCode user target")?
+    let detail = || coordinator.review(&resource_id);
+    let opencode_target = user_target(&detail()?.targets, HarnessId::OpenCode)?
         .id
         .to_string();
     assert!(
@@ -644,12 +571,9 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
     let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
     drop(store);
 
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::SyncCopies {
-            resource_id: resource_id.clone(),
-            target_ids: vec![opencode_target],
-        },
+    coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: resource_id.clone(),
+        target_ids: vec![opencode_target],
     })?;
 
     let delivered = fs::read_to_string(commands.join("fix-lint.md"))?;
@@ -709,11 +633,8 @@ fn deliver_automatically_to(
     if !plan.needs_automatic_delivery(resource) {
         return Ok(false);
     }
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan.into_plan()),
-        },
+    coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan.into_plan()),
     })?;
     Ok(true)
 }
@@ -745,15 +666,11 @@ fn command_and_skill_of_one_name(skill: &str) -> Result<ClaudeLibrary, Box<dyn E
         },
     )?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::with_harness_configuration(
-            library.path(),
-            environment.clone(),
-            HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        environment.clone(),
+        HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
+    ));
     coordinator.execute(LibraryCommand::ObservePlugins {
         generation: coordinator.current_generation()?,
     })?;
@@ -813,17 +730,7 @@ fn a_folder_held_by_another_resource_of_the_same_name_is_named_and_never_taken_o
     assert!(!deliver(&command_id)?, "the Command never writes over it");
     assert_eq!(fs::read_to_string(&plugin_copy)?, skills_copy);
 
-    let detail = || -> Result<engine::read_models::ResourceDetail, Box<dyn Error>> {
-        let CommandResult::Resource { detail, .. } =
-            coordinator.execute(LibraryCommand::ReadResourceReview {
-                generation: coordinator.current_generation()?,
-                resource_id: command_id.clone(),
-            })?
-        else {
-            return Err("Resource detail read did not complete".into());
-        };
-        Ok(*detail)
-    };
+    let detail = || coordinator.review(&command_id);
     let taken = detail()?.taken_copies;
     let held = taken
         .iter()
@@ -839,12 +746,9 @@ fn a_folder_held_by_another_resource_of_the_same_name_is_named_and_never_taken_o
     );
 
     let command_head = LibraryStore::open(library.path())?.resource_head(&command_id)?;
-    let refused = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::SyncCopies {
-            resource_id: command_id.clone(),
-            target_ids: vec![claude],
-        },
+    let refused = coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: command_id.clone(),
+        target_ids: vec![claude],
     });
     assert!(
         matches!(
@@ -967,40 +871,18 @@ fn adopt_fix_lint_copies(
         ),
     )?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    let CommandResult::SourceRefresh { result, .. } =
-        coordinator.execute(LibraryCommand::ObserveSources {
-            generation: coordinator.current_generation()?,
-            request: SourceRefreshRequest::full_scan(),
-        })?
-    else {
-        return Err("source observation did not complete".into());
-    };
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: result
-                .candidates
-                .into_iter()
-                .map(|candidate| candidate.candidate)
-                .collect(),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    let (_, result) = coordinator.observe_sources()?;
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: result
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.candidate)
+            .collect(),
     })?;
     let snapshot = load_test_snapshot(library.path())?;
     let [command] = snapshot.resources.as_slice() else {
         return Err(format!("expected one Command: {:?}", snapshot.resources).into());
     };
-    let CommandResult::Resource { detail, .. } =
-        coordinator.execute(LibraryCommand::ReadResourceReview {
-            generation: coordinator.current_generation()?,
-            resource_id: command.id.clone(),
-        })?
-    else {
-        return Err("Resource detail read did not complete".into());
-    };
-    Ok((command.clone(), *detail))
+    Ok((command.clone(), coordinator.review(&command.id)?))
 }

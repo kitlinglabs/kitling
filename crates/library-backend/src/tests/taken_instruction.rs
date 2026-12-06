@@ -25,27 +25,7 @@ impl Taken {
     }
 
     fn detail(&self) -> Result<engine::read_models::ResourceDetail, Box<dyn Error>> {
-        let CommandResult::Resource { detail, .. } =
-            self.coordinator
-                .execute(LibraryCommand::ReadResourceReview {
-                    generation: self.coordinator.current_generation()?,
-                    resource_id: self.conventions.id.clone(),
-                })?
-        else {
-            return Err("Resource detail read did not complete".into());
-        };
-        Ok(*detail)
-    }
-
-    fn mutate(
-        &self,
-        mutation: LibraryMutation,
-    ) -> Result<Result<CommandResult, CoordinatorError<SqliteLibraryBackendError>>, Box<dyn Error>>
-    {
-        Ok(self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation,
-        }))
+        self.coordinator.review(&self.conventions.id)
     }
 }
 
@@ -83,11 +63,7 @@ fn taken_fixture(adopt_user_file: bool) -> Result<Taken, Box<dyn Error>> {
         environment.clone(),
         configuration,
     );
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend.clone(),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend.clone());
     if adopt_user_file {
         let scan = discover_native_resources(&environment, &[])?;
         assert_eq!(
@@ -95,20 +71,14 @@ fn taken_fixture(adopt_user_file: bool) -> Result<Taken, Box<dyn Error>> {
             1,
             "only the user's CLAUDE.md is found"
         );
-        coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::AdoptNativeResources {
-                candidates: scan.candidates.into_boxed_slice(),
-            },
+        coordinator.mutate(LibraryMutation::AdoptNativeResources {
+            candidates: scan.candidates.into_boxed_slice(),
         })?;
     }
     let files = load_resource_files(library.path(), &conventions)?;
     let codex_plan = plan_install(&conventions, &files, &codex, None)?;
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(codex_plan),
-        },
+    coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(codex_plan),
     })?;
     Ok(Taken {
         library,
@@ -164,10 +134,10 @@ fn a_taken_global_instruction_file_is_named_in_the_detail_and_left_alone()
 #[test]
 fn keep_excludes_the_taken_target() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
-    taken.mutate(LibraryMutation::ExcludeTarget {
+    taken.coordinator.mutate(LibraryMutation::ExcludeTarget {
         resource_id: taken.conventions.id.clone(),
         target_id: taken.claude.id.to_string(),
-    })??;
+    })?;
     let detail = taken.detail()?;
     assert_eq!(
         detail.excluded_target_ids,
@@ -187,10 +157,12 @@ fn replace_writes_the_instruction_and_keeps_the_previous_content() -> Result<(),
     let head_before = LibraryStore::open(taken.library.path())?
         .resource_head(&taken.conventions.id)?
         .ok_or("head missing before replace")?;
-    let result = taken.mutate(LibraryMutation::ReplaceInstructionFile {
-        resource_id: taken.conventions.id.clone(),
-        target_id: taken.claude.id.to_string(),
-    })??;
+    let result = taken
+        .coordinator
+        .mutate(LibraryMutation::ReplaceInstructionFile {
+            resource_id: taken.conventions.id.clone(),
+            target_id: taken.claude.id.to_string(),
+        })?;
     assert!(
         matches!(
             result,
@@ -258,10 +230,12 @@ fn replace_backs_up_an_unadopted_file_as_a_saved_copy_and_replaces_it() -> Resul
         .len();
     drop(store);
 
-    let result = taken.mutate(LibraryMutation::ReplaceInstructionFile {
-        resource_id: taken.conventions.id.clone(),
-        target_id: taken.claude.id.to_string(),
-    })??;
+    let result = taken
+        .coordinator
+        .mutate(LibraryMutation::ReplaceInstructionFile {
+            resource_id: taken.conventions.id.clone(),
+            target_id: taken.claude.id.to_string(),
+        })?;
     assert!(
         matches!(
             result,
@@ -335,10 +309,12 @@ fn replace_refuses_an_unreadable_file_without_overwriting() -> Result<(), Box<dy
     let taken = taken_fixture(false)?;
     let raw_bytes = [0xff_u8, 0xfe, 0x00, 0x01];
     fs::write(taken.claude_md(), raw_bytes)?;
-    let refused = taken.mutate(LibraryMutation::ReplaceInstructionFile {
-        resource_id: taken.conventions.id.clone(),
-        target_id: taken.claude.id.to_string(),
-    })?;
+    let refused = taken
+        .coordinator
+        .mutate(LibraryMutation::ReplaceInstructionFile {
+            resource_id: taken.conventions.id.clone(),
+            target_id: taken.claude.id.to_string(),
+        });
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(fs::read(taken.claude_md())?, raw_bytes);
     let mut store = LibraryStore::open(taken.library.path())?;
@@ -362,10 +338,12 @@ fn replace_after_backup_is_race_and_crash_safe() -> Result<(), Box<dyn Error>> {
         .on_copy_sync(CopySyncHookPoint::AfterSave, move || {
             let _ = fs::write(&claude_md, newer);
         });
-    let raced = taken.mutate(LibraryMutation::ReplaceInstructionFile {
-        resource_id: taken.conventions.id.clone(),
-        target_id: taken.claude.id.to_string(),
-    })?;
+    let raced = taken
+        .coordinator
+        .mutate(LibraryMutation::ReplaceInstructionFile {
+            resource_id: taken.conventions.id.clone(),
+            target_id: taken.claude.id.to_string(),
+        });
     assert!(raced.is_err(), "install must refuse changed file");
     assert_eq!(
         fs::read_to_string(taken.claude_md())?,
@@ -379,10 +357,12 @@ fn replace_after_backup_is_race_and_crash_safe() -> Result<(), Box<dyn Error>> {
         .resource_head(&taken.conventions.id)?
         .ok_or("head missing")?;
     taken.backend.inject_failure(FailurePoint::Applying);
-    let interrupted = taken.mutate(LibraryMutation::ReplaceInstructionFile {
-        resource_id: taken.conventions.id.clone(),
-        target_id: taken.claude.id.to_string(),
-    })?;
+    let interrupted = taken
+        .coordinator
+        .mutate(LibraryMutation::ReplaceInstructionFile {
+            resource_id: taken.conventions.id.clone(),
+            target_id: taken.claude.id.to_string(),
+        });
     assert!(interrupted.is_err(), "injected failure interrupts install");
     assert_eq!(
         fs::read_to_string(taken.claude_md())?,
@@ -396,10 +376,12 @@ fn replace_after_backup_is_race_and_crash_safe() -> Result<(), Box<dyn Error>> {
             .replace_instruction_plan(&taken.conventions.id, taken.claude.id.as_str())
             .is_ok()
     );
-    taken.mutate(LibraryMutation::ReplaceInstructionFile {
-        resource_id: taken.conventions.id.clone(),
-        target_id: taken.claude.id.to_string(),
-    })??;
+    taken
+        .coordinator
+        .mutate(LibraryMutation::ReplaceInstructionFile {
+            resource_id: taken.conventions.id.clone(),
+            target_id: taken.claude.id.to_string(),
+        })?;
     assert!(fs::read_to_string(taken.claude_md())?.starts_with(CONVENTIONS.trim_end()));
     let mut store = LibraryStore::open(taken.library.path())?;
     assert_eq!(
@@ -423,14 +405,14 @@ fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Resul
 {
     let taken = taken_fixture(false)?;
     fs::remove_file(taken.claude_md())?;
-    taken.mutate(LibraryMutation::CreateResource {
+    taken.coordinator.mutate(LibraryMutation::CreateResource {
         input: CreateResourceInput {
             kind: ResourceKind::Instruction,
             ..skill_input("Other Instruction", "# Other\n")
         },
         project_id: None,
         idempotency_key: None,
-    })??;
+    })?;
     let other = load_test_snapshot(taken.library.path())?
         .resources
         .into_iter()
@@ -438,16 +420,18 @@ fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Resul
         .ok_or("the other Instruction is missing")?;
     let files = load_resource_files(taken.library.path(), &other)?;
     let other_plan = plan_install(&other, &files, &taken.claude, None)?;
-    taken.mutate(LibraryMutation::Install {
+    taken.coordinator.mutate(LibraryMutation::Install {
         plan: Box::new(other_plan),
-    })??;
+    })?;
     let other_copy = fs::read_to_string(taken.claude_md())?;
     assert_eq!(taken.detail()?.taken_instruction_files.len(), 1);
 
-    taken.mutate(LibraryMutation::ReplaceInstructionFile {
-        resource_id: taken.conventions.id.clone(),
-        target_id: taken.claude.id.to_string(),
-    })??;
+    taken
+        .coordinator
+        .mutate(LibraryMutation::ReplaceInstructionFile {
+            resource_id: taken.conventions.id.clone(),
+            target_id: taken.claude.id.to_string(),
+        })?;
     assert_ne!(fs::read_to_string(taken.claude_md())?, other_copy);
     assert_eq!(
         taken.detail()?.taken_instruction_files,
@@ -515,10 +499,12 @@ fn automatic_linked_delivery_leaves_the_taken_file_alone() -> Result<(), Box<dyn
 #[test]
 fn replace_links_to_the_delivered_codex_copy() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
-    taken.mutate(LibraryMutation::ReplaceInstructionFile {
-        resource_id: taken.conventions.id.clone(),
-        target_id: taken.claude.id.to_string(),
-    })??;
+    taken
+        .coordinator
+        .mutate(LibraryMutation::ReplaceInstructionFile {
+            resource_id: taken.conventions.id.clone(),
+            target_id: taken.claude.id.to_string(),
+        })?;
     let codex_md = taken.home.path().join(".codex/AGENTS.md");
     assert!(
         fs::symlink_metadata(taken.claude_md())?
@@ -628,10 +614,10 @@ fn a_codex_override_is_not_named_for_an_instruction_kept_out_of_codex() -> Resul
 {
     let taken = taken_fixture(false)?;
     fs::write(taken.codex_override(), "# Override\n")?;
-    taken.mutate(LibraryMutation::ExcludeTarget {
+    taken.coordinator.mutate(LibraryMutation::ExcludeTarget {
         resource_id: taken.conventions.id.clone(),
         target_id: taken.codex.id.to_string(),
-    })??;
+    })?;
     assert_eq!(
         taken.detail()?.instruction_overrides,
         [] as [engine::read_models::InstructionOverride; 0]
@@ -680,15 +666,11 @@ fn interrupt_replace(
 }
 
 fn reopen_and_refresh(taken: &Taken) -> Result<(), Box<dyn Error>> {
-    let reopened = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::with_harness_configuration(
-            taken.library.path(),
-            HarnessEnvironment::for_home(taken.home.path()),
-            HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let reopened = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        taken.library.path(),
+        HarnessEnvironment::for_home(taken.home.path()),
+        HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]),
+    ));
     reopened.execute(LibraryCommand::Refresh {
         generation: reopened.request_refresh()?,
     })?;
@@ -767,18 +749,11 @@ fn resolve_blocked_replace_as_failed(taken: &Taken) -> Result<(), Box<dyn Error>
     let inspection = backend.inspect_operation(&operation)?;
     assert_eq!(inspection.target, RecoveryTargetObservation::Blocked);
     assert_eq!(inspection.recommendation, RecoveryRecommendation::Review);
-    let resolving = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
-    resolving.execute(LibraryCommand::Mutate {
-        generation: resolving.current_generation()?,
-        mutation: LibraryMutation::ResolveRecovery {
-            operation_id: operation.operation_id,
-            resolution: RecoveryResolution::Failed,
-            reason: "the Codex copy changed".into(),
-        },
+    let resolving = test_coordinator(backend);
+    resolving.mutate(LibraryMutation::ResolveRecovery {
+        operation_id: operation.operation_id,
+        resolution: RecoveryResolution::Failed,
+        reason: "the Codex copy changed".into(),
     })?;
     Ok(())
 }

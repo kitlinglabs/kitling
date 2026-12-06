@@ -26,11 +26,10 @@ pub(super) fn fixture() -> Result<Fixture, Box<dyn Error>> {
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
     let environment = HarnessEnvironment::for_home(home.path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
     Ok(Fixture {
         library,
         home,
@@ -130,11 +129,7 @@ pub(super) fn imported_id(result: CommandResult) -> Result<ResourceId, Box<dyn E
 fn cursor_target(fixture: &Fixture) -> Result<HarnessTarget, Box<dyn Error>> {
     let mut snapshot = load_test_snapshot(fixture.library.path())?;
     apply_harness_inventory(&mut snapshot, &fixture.environment);
-    Ok(snapshot
-        .targets
-        .into_iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .ok_or("cursor target missing")?)
+    user_target(&snapshot.targets, HarnessId::Cursor)
 }
 
 pub(super) fn detail(
@@ -176,11 +171,8 @@ pub(super) fn deliver(
         return Err("plan did not complete".into());
     };
     if !plan.plan.changes.is_empty() {
-        fixture.coordinator.execute(LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::Install {
-                plan: Box::new(plan.clone().into_plan()),
-            },
+        fixture.coordinator.mutate(LibraryMutation::Install {
+            plan: Box::new(plan.clone().into_plan()),
         })?;
     }
     Ok(plan)
@@ -393,13 +385,10 @@ fn capability_fields_left_unanswered_are_dropped_without_approval() -> Result<()
         .iter()
         .find_map(InstallDecision::permissions_approval)
         .ok_or("no permission row")?;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::ApproveFiles {
-            resource_id: resource_id.clone(),
-            approvals: vec![entrypoint],
-            request_id: None,
-        },
+    fixture.coordinator.mutate(LibraryMutation::ApproveFiles {
+        resource_id: resource_id.clone(),
+        approvals: vec![entrypoint],
+        request_id: None,
     })?;
     let plan = deliver(&fixture, &resource_id)?;
     assert_eq!(
@@ -409,20 +398,17 @@ fn capability_fields_left_unanswered_are_dropped_without_approval() -> Result<()
     let delivered = fs::read_to_string(delivered_dir(&fixture, &resource_id)?.join("SKILL.md"))?;
     assert!(delivered.contains("allowed-tools"));
     let current = detail(&fixture, &resource_id)?;
-    fixture.coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::UpdateResource {
-                input: UpdateResourceInput {
-                    id: resource_id.clone(),
-                    name: current.resource.name.clone(),
-                    description: current.resource.description.clone(),
-                    content: format!("{}\nOne more line.\n", current.resource.entrypoint_content),
-                    tags: current.resource.tags.clone(),
-                    invocation_policy: current.resource.invocation_policy,
-                },
-                precondition: current.precondition(),
+    fixture.coordinator.mutate_as(
+        LibraryMutation::UpdateResource {
+            input: UpdateResourceInput {
+                id: resource_id.clone(),
+                name: current.resource.name.clone(),
+                description: current.resource.description.clone(),
+                content: format!("{}\nOne more line.\n", current.resource.entrypoint_content),
+                tags: current.resource.tags.clone(),
+                invocation_policy: current.resource.invocation_policy,
             },
+            precondition: current.precondition(),
         },
         Actor::cli("terminal")?,
     )?;
@@ -482,12 +468,9 @@ fn deselected_targets_are_skipped_by_automatic_delivery() -> Result<(), Box<dyn 
     assert!(!engine::target_application::automatic_target_is_eligible(
         &excluded, &target
     ));
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::IncludeTarget {
-            resource_id: resource_id.clone(),
-            target_id: target.id.to_string(),
-        },
+    fixture.coordinator.mutate(LibraryMutation::IncludeTarget {
+        resource_id: resource_id.clone(),
+        target_id: target.id.to_string(),
     })?;
     let included = detail(&fixture, &resource_id)?;
     assert!(
@@ -515,26 +498,16 @@ fn a_natively_adopted_permission_is_approved() -> Result<(), Box<dyn Error>> {
             fs::Permissions::from_mode(0o755),
         )?;
     }
-    let CommandResult::SourceRefresh { result, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-    else {
-        return Err("observation did not complete".into());
-    };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
+    let (_, result) = fixture.coordinator.observe_sources()?;
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::AdoptNativeResources {
             candidates: result
                 .candidates
                 .into_iter()
                 .map(|candidate| candidate.candidate)
                 .collect(),
-        },
-    })?;
+        })?;
     let adopted = load_test_snapshot(fixture.library.path())?
         .resources
         .into_iter()
@@ -567,12 +540,11 @@ fn approvals_never_reach_a_library_file() -> Result<(), Box<dyn Error>> {
         [] as [domain::trust::FileApproval; 0]
     );
     let file = fixture.folders.path().join("moved.kitling-library");
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::ExportPortablePackage {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::ExportPortablePackage {
             destination: file.clone(),
-        },
-    })?;
+        })?;
     let texts = library_file_texts(&file)?;
     assert!(texts.iter().any(|(path, _)| path == "state.json"));
     for (path, text) in texts {
@@ -750,20 +722,17 @@ fn update_as(
     actor: Actor,
 ) -> Result<(), Box<dyn Error>> {
     let current = detail(fixture, resource_id)?;
-    fixture.coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::UpdateResource {
-                input: UpdateResourceInput {
-                    id: resource_id.clone(),
-                    name: name.to_owned(),
-                    description: current.resource.description.clone(),
-                    content: content.to_owned(),
-                    tags: current.resource.tags.clone(),
-                    invocation_policy: current.resource.invocation_policy,
-                },
-                precondition: current.precondition(),
+    fixture.coordinator.mutate_as(
+        LibraryMutation::UpdateResource {
+            input: UpdateResourceInput {
+                id: resource_id.clone(),
+                name: name.to_owned(),
+                description: current.resource.description.clone(),
+                content: content.to_owned(),
+                tags: current.resource.tags.clone(),
+                invocation_policy: current.resource.invocation_policy,
             },
+            precondition: current.precondition(),
         },
         actor,
     )?;
@@ -776,14 +745,13 @@ fn restore(
     revision_id: domain::identifiers::RevisionId,
 ) -> Result<(), Box<dyn Error>> {
     let current = detail(fixture, resource_id)?;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::RestoreRevision {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::RestoreRevision {
             resource_id: resource_id.clone(),
             revision_id,
             expected_head_revision_id: current.head_revision_id,
-        },
-    })?;
+        })?;
     Ok(())
 }
 
@@ -1019,12 +987,11 @@ fn a_library_file_import_carries_no_approvals() -> Result<(), Box<dyn Error>> {
     )?)?;
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 0);
     let file = fixture.folders.path().join("moved.kitling-library");
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::ExportPortablePackage {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::ExportPortablePackage {
             destination: file.clone(),
-        },
-    })?;
+        })?;
     let imported = fixture.folders.path().join("imported");
     fs::create_dir(&imported)?;
     crate::library_file::import_library_file(&imported, &file)?;
@@ -1077,16 +1044,7 @@ fn adopt_native_skill(
             fs::Permissions::from_mode(0o755),
         )?;
     }
-    let CommandResult::SourceRefresh { result, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-    else {
-        return Err("observation did not complete".into());
-    };
+    let (_, result) = fixture.coordinator.observe_sources()?;
     let candidates = result
         .candidates
         .into_iter()
@@ -1103,12 +1061,11 @@ fn adopt_native_skill(
         })
         .cloned()
         .ok_or("the native Skill was not observed")?;
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::AdoptNativeResources {
             candidates: candidates.into(),
-        },
-    })?;
+        })?;
     let adopted = load_test_snapshot(fixture.library.path())?
         .resources
         .into_iter()
@@ -1216,26 +1173,20 @@ fn folder_project(
     let CommandResult::Mutation {
         outcome: MutationOutcome::Project { project_id, .. },
         ..
-    } = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: domain::inputs::AddProjectInput {
-                name: "comfy-app".into(),
-                path: folder.path().canonicalize()?.display().to_string(),
-            },
+    } = fixture.coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "comfy-app".into(),
+            path: folder.path().canonicalize()?.display().to_string(),
         },
     })?
     else {
         return Err("project add did not complete".into());
     };
     if trusted {
-        fixture.coordinator.execute(LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::TrustProject {
-                project_id: project_id.clone(),
-                resources: Vec::new(),
-                scripts: Vec::new(),
-            },
+        fixture.coordinator.mutate(LibraryMutation::TrustProject {
+            project_id: project_id.clone(),
+            resources: Vec::new(),
+            scripts: Vec::new(),
         })?;
     }
     Ok((folder, project_id))

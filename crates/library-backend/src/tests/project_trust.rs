@@ -36,16 +36,7 @@ fn write_skill(project: &Path, name: &str, script: Option<&str>) -> Result<(), B
 }
 
 fn adopt_project_files(fixture: &ProjectFixture) -> Result<(), Box<dyn Error>> {
-    let CommandResult::SourceRefresh { result, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-    else {
-        return Err("source observation did not complete".into());
-    };
+    let (_, result) = fixture.coordinator.observe_sources()?;
     let candidates = result
         .candidates
         .into_iter()
@@ -53,12 +44,11 @@ fn adopt_project_files(fixture: &ProjectFixture) -> Result<(), Box<dyn Error>> {
         .filter(|candidate| candidate.item.status != DiscoveryStatus::Adopted)
         .collect::<Vec<_>>();
     assert!(!candidates.is_empty(), "nothing to adopt");
-    let result = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
+    let result = fixture
+        .coordinator
+        .mutate(LibraryMutation::AdoptNativeResources {
             candidates: candidates.into_boxed_slice(),
-        },
-    })?;
+        })?;
     let CommandResult::Mutation {
         outcome: MutationOutcome::Adoption { failures, .. },
         ..
@@ -84,21 +74,17 @@ fn project_fixture() -> Result<ProjectFixture, Box<dyn Error>> {
     // Projects are added to an initialized Library, as after setup.
     ResourceAuthoring::default()
         .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path())),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        HarnessEnvironment::for_home(home.path()),
+    ));
     let CommandResult::Mutation {
         outcome: MutationOutcome::Project { project_id, .. },
         ..
-    } = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: AddProjectInput {
-                name: "comfy-app".into(),
-                path: project_root.path().display().to_string(),
-            },
+    } = coordinator.mutate(LibraryMutation::AddProject {
+        input: AddProjectInput {
+            name: "comfy-app".into(),
+            path: project_root.path().display().to_string(),
         },
     })?
     else {
@@ -265,16 +251,7 @@ fn a_projects_native_edit_is_not_adopted() -> Result<(), Box<dyn Error>> {
         "deploy",
         Some("#!/bin/sh\necho changed\n"),
     )?;
-    let CommandResult::SourceRefresh { result, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ObserveSources {
-                generation: fixture.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
-    else {
-        return Err("source observation did not complete".into());
-    };
+    let (_, result) = fixture.coordinator.observe_sources()?;
     let edited = result
         .candidates
         .iter()
@@ -372,12 +349,11 @@ fn deleting_a_resource_drops_its_reviewed_scripts() -> Result<(), Box<dyn Error>
     else {
         return Err("deletion plan did not complete".into());
     };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::DeleteResource {
+    fixture
+        .coordinator
+        .mutate(LibraryMutation::DeleteResource {
             plan: Box::new(plan),
-        },
-    })?;
+        })?;
     let rows = LibraryStore::open(fixture.library.path())?.project_trust_records(None)?;
     assert!(rows.iter().all(|trust| trust.files.is_empty()), "{rows:?}");
     Ok(())
@@ -446,12 +422,9 @@ fn removing_a_project_forgets_it_and_leaves_the_repository_alone() -> Result<(),
         .join(".claude/skills/deploy/SKILL.md");
     let before = fs::read(&skill)?;
 
-    let removed = fixture.coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::RemoveProject {
-                project_id: fixture.project_id.clone(),
-            },
+    let removed = fixture.coordinator.mutate_as(
+        LibraryMutation::RemoveProject {
+            project_id: fixture.project_id.clone(),
         },
         Actor::app(),
     )?;
@@ -529,11 +502,8 @@ fn removing_a_project_with_a_project_receipt() -> Result<(), Box<dyn Error>> {
     else {
         return Err("expected an install plan".into());
     };
-    fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan.into_plan()),
-        },
+    fixture.coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan.into_plan()),
     })?;
     let store = LibraryStore::open(fixture.library.path())?;
     assert!(
@@ -542,12 +512,9 @@ fn removing_a_project_with_a_project_receipt() -> Result<(), Box<dyn Error>> {
     );
     drop(store);
 
-    fixture.coordinator.execute_as(
-        LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::RemoveProject {
-                project_id: fixture.project_id.clone(),
-            },
+    fixture.coordinator.mutate_as(
+        LibraryMutation::RemoveProject {
+            project_id: fixture.project_id.clone(),
         },
         Actor::app(),
     )?;
@@ -569,12 +536,9 @@ fn removing_a_project_with_a_project_receipt() -> Result<(), Box<dyn Error>> {
 fn only_the_app_may_remove_a_project() -> Result<(), Box<dyn Error>> {
     let fixture = project_fixture()?;
     for actor in [Actor::cli("terminal")?, Actor::agent("claude-code")?] {
-        let refused = fixture.coordinator.execute_as(
-            LibraryCommand::Mutate {
-                generation: fixture.coordinator.current_generation()?,
-                mutation: LibraryMutation::RemoveProject {
-                    project_id: fixture.project_id.clone(),
-                },
+        let refused = fixture.coordinator.mutate_as(
+            LibraryMutation::RemoveProject {
+                project_id: fixture.project_id.clone(),
             },
             actor,
         );

@@ -14,25 +14,13 @@ fn install_mutation_revalidates_a_dynamically_observed_target() -> Result<(), Bo
     )?;
     let mut observed = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut observed, &environment);
-    let target = observed
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .cloned()
-        .ok_or("dynamic Cursor target was not discovered")?;
+    let target = user_target(&observed.targets, HarnessId::Cursor)?;
     let files = load_resource_files(library.path(), &resource)?;
     let plan = plan_install(&resource, &files, &target, None)?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
 
-    let result = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan),
-        },
+    let result = coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan),
     })?;
 
     assert!(matches!(
@@ -60,12 +48,7 @@ fn disabled_harness_rejects_native_delivery_before_writing() -> Result<(), Box<d
     )?;
     let mut observed = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut observed, &environment);
-    let target = observed
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .cloned()
-        .ok_or("Cursor target was not discovered")?;
+    let target = user_target(&observed.targets, HarnessId::Cursor)?;
     let files = load_resource_files(library.path(), &resource)?;
     let plan = plan_install(&resource, &files, &target, None)?;
     let artifact_paths = plan
@@ -73,21 +56,14 @@ fn disabled_harness_rejects_native_delivery_before_writing() -> Result<(), Box<d
         .iter()
         .map(|change| change.path.clone())
         .collect::<Vec<_>>();
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::with_harness_configuration(
-            library.path(),
-            environment,
-            HarnessConfiguration::new(true, [HarnessId::Codex]),
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        environment,
+        HarnessConfiguration::new(true, [HarnessId::Codex]),
+    ));
 
-    let Err(error) = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan),
-        },
+    let Err(error) = coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan),
     }) else {
         return Err("disabled Harness delivery should fail".into());
     };
@@ -110,24 +86,12 @@ fn delivered_skill_document(name: &str, content: &str) -> Result<String, Box<dyn
         ResourceAuthoring::default().create_resource(library.path(), skill_input(name, content))?;
     let mut observed = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut observed, &environment);
-    let target = observed
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .cloned()
-        .ok_or("Cursor target was not discovered")?;
+    let target = user_target(&observed.targets, HarnessId::Cursor)?;
     let files = load_resource_files(library.path(), &resource)?;
     let plan = plan_install(&resource, &files, &target, None)?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan),
     })?;
     let receipt = load_test_snapshot(library.path())?
         .installation_receipts
@@ -234,11 +198,7 @@ fn check_linked_group_recovery(
         environment.clone(),
         configuration.clone(),
     );
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend);
     let CommandResult::LinkedInstallGroupPlan { plan, .. } =
         coordinator.execute(LibraryCommand::PrepareLinkedInstallPlan {
             generation: coordinator.current_generation()?,
@@ -256,16 +216,9 @@ fn check_linked_group_recovery(
         configuration.clone(),
     );
     backend.inject_failure(point);
-    let interrupted = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
-    let Err(error) = interrupted.execute(LibraryCommand::Mutate {
-        generation: interrupted.current_generation()?,
-        mutation: LibraryMutation::InstallLinkedGroup {
-            plan: Box::new(plan),
-        },
+    let interrupted = test_coordinator(backend);
+    let Err(error) = interrupted.mutate(LibraryMutation::InstallLinkedGroup {
+        plan: Box::new(plan),
     }) else {
         return Err("injected failure should interrupt publication".into());
     };
@@ -278,11 +231,8 @@ fn check_linked_group_recovery(
             .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
             .ok_or("Cursor target missing")?;
         let files = load_resource_files(library.path(), &resource)?;
-        interrupted.execute(LibraryCommand::Mutate {
-            generation: interrupted.current_generation()?,
-            mutation: LibraryMutation::Install {
-                plan: Box::new(plan_install(&resource, &files, cursor, None)?),
-            },
+        interrupted.mutate(LibraryMutation::Install {
+            plan: Box::new(plan_install(&resource, &files, cursor, None)?),
         })?;
     }
     assert_eq!(
@@ -313,11 +263,7 @@ fn check_linked_group_recovery(
         reopened.inspect_operation(&record)?.recommendation,
         RecoveryRecommendation::Complete
     );
-    let repairing = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        reopened,
-        CoordinatorConfig::default(),
-    );
+    let repairing = test_coordinator(reopened);
     // A status read observes the pending recovery but never completes it or touches the ledger.
     let ledger_before = LibraryStore::open(library.path())?.operations(None)?;
     let CommandResult::Completed { read_model, .. } =
@@ -382,25 +328,18 @@ fn project_instruction_delivers_regular_files_instead_of_links() -> Result<(), B
         .create_resource(library.path(), skill_input("Library seed", "# Seed\n"))?;
     let environment = HarnessEnvironment::for_home(home.path());
     let configuration = HarnessConfiguration::new(true, [HarnessId::Codex, HarnessId::ClaudeCode]);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::with_harness_configuration(
-            library.path(),
-            environment.clone(),
-            configuration,
-        ),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        environment.clone(),
+        configuration,
+    ));
     let CommandResult::Mutation {
         outcome: MutationOutcome::Project { project_id, .. },
         ..
-    } = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: domain::inputs::AddProjectInput {
-                name: "Linked project".into(),
-                path: project.path().to_string_lossy().into_owned(),
-            },
+    } = coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "Linked project".into(),
+            path: project.path().to_string_lossy().into_owned(),
         },
     })?
     else {
@@ -409,16 +348,13 @@ fn project_instruction_delivers_regular_files_instead_of_links() -> Result<(), B
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
         ..
-    } = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::CreateResource {
-            input: CreateResourceInput {
-                kind: ResourceKind::Instruction,
-                ..skill_input("Project instruction", "# Project guidance\n")
-            },
-            project_id: Some(project_id.clone()),
-            idempotency_key: None,
+    } = coordinator.mutate(LibraryMutation::CreateResource {
+        input: CreateResourceInput {
+            kind: ResourceKind::Instruction,
+            ..skill_input("Project instruction", "# Project guidance\n")
         },
+        project_id: Some(project_id.clone()),
+        idempotency_key: None,
     })?
     else {
         return Err("project Instruction was not created".into());
@@ -456,11 +392,8 @@ fn project_instruction_delivers_regular_files_instead_of_links() -> Result<(), B
         else {
             return Err("project install plan missing".into());
         };
-        coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::Install {
-                plan: Box::new(plan.plan),
-            },
+        coordinator.mutate(LibraryMutation::Install {
+            plan: Box::new(plan.plan),
         })?;
     }
     let owner = project.path().join("AGENTS.md");
@@ -497,36 +430,19 @@ fn check_linked_instruction_recovery(
     )?;
     let mut snapshot = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut snapshot, &environment);
-    let codex = snapshot
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Codex && target.scope == Scope::User)
-        .cloned()
-        .ok_or("Codex target missing")?;
-    let claude = snapshot
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
-        .cloned()
-        .ok_or("Claude target missing")?;
+    let codex = user_target(&snapshot.targets, HarnessId::Codex)?;
+    let claude = user_target(&snapshot.targets, HarnessId::ClaudeCode)?;
     LibraryStore::open(library.path())?
         .publish_authoritative_snapshot(&snapshot, "linked-recovery-test")?;
     let files = load_resource_files(library.path(), &resource)?;
     let codex_plan = plan_install(&resource, &files, &codex, None)?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::with_harness_configuration(
-            library.path(),
-            environment.clone(),
-            configuration.clone(),
-        ),
-        CoordinatorConfig::default(),
-    );
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(codex_plan),
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        environment.clone(),
+        configuration.clone(),
+    ));
+    coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(codex_plan),
     })?;
     let CommandResult::TargetInstallPlan { plan, .. } =
         coordinator.execute(LibraryCommand::PrepareInstallPlan {
@@ -550,11 +466,7 @@ fn check_linked_instruction_recovery(
         configuration.clone(),
     );
     backend.inject_failure(FailurePoint::TargetWritten);
-    let interrupted = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let interrupted = test_coordinator(backend);
     assert!(
         interrupted
             .execute(LibraryCommand::Mutate {
@@ -585,11 +497,7 @@ fn check_linked_instruction_recovery(
     );
     let inspection = reopened.inspect_operation(&operation)?;
     assert_eq!(inspection.recommendation, RecoveryRecommendation::Complete);
-    let repairing = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        reopened,
-        CoordinatorConfig::default(),
-    );
+    let repairing = test_coordinator(reopened);
     if remove_alias_before_repair {
         repairing.execute(LibraryCommand::Refresh {
             generation: repairing.request_refresh()?,
@@ -605,13 +513,10 @@ fn check_linked_instruction_recovery(
             [] as [storage::library_store::OperationRecord; 0]
         );
     } else {
-        repairing.execute(LibraryCommand::Mutate {
-            generation: repairing.current_generation()?,
-            mutation: LibraryMutation::ResolveRecovery {
-                operation_id: operation.operation_id,
-                resolution: RecoveryResolution::Complete,
-                reason: "verified the linked native path".into(),
-            },
+        repairing.mutate(LibraryMutation::ResolveRecovery {
+            operation_id: operation.operation_id,
+            resolution: RecoveryResolution::Complete,
+            reason: "verified the linked native path".into(),
         })?;
     }
     let snapshot = load_test_snapshot(library.path())?;
@@ -624,19 +529,16 @@ fn check_linked_instruction_recovery(
             .count(),
         1
     );
-    let update = repairing.execute(LibraryCommand::Mutate {
-        generation: repairing.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                invocation_policy: resource.invocation_policy,
-                id: resource.id.clone(),
-                name: resource.name.clone(),
-                description: resource.description.clone(),
-                content: "# Updated shared content\n".into(),
-                tags: resource.tags.clone(),
-            },
-            precondition: current_precondition(&repairing, &resource.id)?,
+    let update = repairing.mutate(LibraryMutation::UpdateResource {
+        input: UpdateResourceInput {
+            invocation_policy: resource.invocation_policy,
+            id: resource.id.clone(),
+            name: resource.name.clone(),
+            description: resource.description.clone(),
+            content: "# Updated shared content\n".into(),
+            tags: resource.tags.clone(),
         },
+        precondition: current_precondition(&repairing, &resource.id)?,
     })?;
     assert!(matches!(
         update,
@@ -666,11 +568,8 @@ fn check_linked_instruction_recovery(
         else {
             return Err("updated install plan missing".into());
         };
-        repairing.execute(LibraryCommand::Mutate {
-            generation: repairing.current_generation()?,
-            mutation: LibraryMutation::Install {
-                plan: Box::new(plan.plan),
-            },
+        repairing.mutate(LibraryMutation::Install {
+            plan: Box::new(plan.plan),
         })?;
     }
     assert_eq!(
@@ -754,28 +653,16 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
     )?;
     let mut snapshot = load_test_snapshot(library.path())?;
     apply_harness_inventory(&mut snapshot, &environment);
-    let target = snapshot
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
-        .cloned()
-        .ok_or("cursor target was not discovered")?;
+    let target = user_target(&snapshot.targets, HarnessId::Cursor)?;
     LibraryStore::open(library.path())?
         .publish_authoritative_snapshot(&snapshot, "engine-install-test")?;
     let files = load_resource_files(library.path(), &resource)?;
     let plan = plan_install(&resource, &files, &target, None)?;
     let interrupted_backend = SqliteLibraryBackend::new(library.path(), environment.clone());
     interrupted_backend.inject_failure(FailurePoint::TargetWritten);
-    let interrupted_coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        interrupted_backend,
-        CoordinatorConfig::default(),
-    );
-    let interrupted = interrupted_coordinator.execute(LibraryCommand::Mutate {
-        generation: interrupted_coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan),
-        },
+    let interrupted_coordinator = test_coordinator(interrupted_backend);
+    let interrupted = interrupted_coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan),
     });
     assert!(matches!(interrupted, Err(CoordinatorError::Backend { .. })));
     let interrupted_operation = LibraryStore::open(library.path())?
@@ -783,13 +670,10 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
         .into_iter()
         .find(|operation| operation.kind == "install")
         .ok_or("interrupted install was not recorded")?;
-    let repaired = interrupted_coordinator.execute(LibraryCommand::Mutate {
-        generation: interrupted_coordinator.current_generation()?,
-        mutation: LibraryMutation::ResolveRecovery {
-            operation_id: interrupted_operation.operation_id,
-            resolution: RecoveryResolution::Complete,
-            reason: "verified target bytes and repaired the missing receipt".into(),
-        },
+    let repaired = interrupted_coordinator.mutate(LibraryMutation::ResolveRecovery {
+        operation_id: interrupted_operation.operation_id,
+        resolution: RecoveryResolution::Complete,
+        reason: "verified target bytes and repaired the missing receipt".into(),
     })?;
     assert!(matches!(
         repaired,
@@ -810,11 +694,10 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
         .ok_or("repaired receipt was not persisted")?;
     let plan = plan_install(&resource, &files, &target, Some(&repaired_installation))?;
 
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
     let generation = coordinator.current_generation()?;
     let result = coordinator.execute(LibraryCommand::Mutate {
         generation,
@@ -844,16 +727,9 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
     let fingerprints = journal_fingerprints(&retry_plan);
     let failing_backend = SqliteLibraryBackend::new(library.path(), environment.clone());
     failing_backend.inject_failure(FailurePoint::TargetWritten);
-    let failing_coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        failing_backend,
-        CoordinatorConfig::default(),
-    );
-    let failed = failing_coordinator.execute(LibraryCommand::Mutate {
-        generation: failing_coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(retry_plan),
-        },
+    let failing_coordinator = test_coordinator(failing_backend);
+    let failed = failing_coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(retry_plan),
     });
     assert!(matches!(failed, Err(CoordinatorError::Backend { .. })));
     let mut store = LibraryStore::open(library.path())?;
@@ -902,11 +778,10 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
             "fingerprints": fingerprints
         }))?,
     )?;
-    let inspection_coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let inspection_coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
     let refresh_generation = inspection_coordinator.request_refresh()?;
     let CommandResult::Completed { read_model, .. } =
         inspection_coordinator.execute(LibraryCommand::Refresh {
@@ -932,13 +807,10 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
     assert_eq!(inspection.target, RecoveryTargetObservation::InSync);
     assert_eq!(inspection.journal, RecoveryJournalPlan::FinalizeCommitted);
     assert_eq!(inspection.recommendation, RecoveryRecommendation::Review);
-    let rejected = inspection_coordinator.execute(LibraryCommand::Mutate {
-        generation: inspection_coordinator.current_generation()?,
-        mutation: LibraryMutation::ResolveRecovery {
-            operation_id: target_failure.operation_id.clone(),
-            resolution: RecoveryResolution::Complete,
-            reason: "attempted completion before explicit journal finalization".into(),
-        },
+    let rejected = inspection_coordinator.mutate(LibraryMutation::ResolveRecovery {
+        operation_id: target_failure.operation_id.clone(),
+        resolution: RecoveryResolution::Complete,
+        reason: "attempted completion before explicit journal finalization".into(),
     });
     assert!(matches!(rejected, Err(CoordinatorError::Backend { .. })));
     let store = LibraryStore::open(library.path())?;
@@ -950,13 +822,10 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
         OperationLedgerState::RecoveryRequired
     );
     drop(store);
-    let finalized = inspection_coordinator.execute(LibraryCommand::Mutate {
-        generation: inspection_coordinator.current_generation()?,
-        mutation: LibraryMutation::ResolveRecovery {
-            operation_id: target_failure.operation_id,
-            resolution: RecoveryResolution::FinalizeCommitted,
-            reason: "verified and finalized the committed target journal".into(),
-        },
+    let finalized = inspection_coordinator.mutate(LibraryMutation::ResolveRecovery {
+        operation_id: target_failure.operation_id,
+        resolution: RecoveryResolution::FinalizeCommitted,
+        reason: "verified and finalized the committed target journal".into(),
     })?;
     assert!(matches!(
         finalized,
@@ -974,16 +843,9 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
     let receipt_plan = plan_install(&resource, &files, &target, Some(&installation))?;
     let receipt_backend = SqliteLibraryBackend::new(library.path(), environment.clone());
     receipt_backend.inject_failure(FailurePoint::ReceiptRecorded);
-    let receipt_coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        receipt_backend,
-        CoordinatorConfig::default(),
-    );
-    let failed = receipt_coordinator.execute(LibraryCommand::Mutate {
-        generation: receipt_coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(receipt_plan),
-        },
+    let receipt_coordinator = test_coordinator(receipt_backend);
+    let failed = receipt_coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(receipt_plan),
     });
     assert!(matches!(failed, Err(CoordinatorError::Backend { .. })));
     let mut store = LibraryStore::open(library.path())?;
@@ -1127,11 +989,7 @@ fn linked_group_finalizes_a_committed_owner_journal() -> Result<(), Box<dyn Erro
         environment.clone(),
         configuration.clone(),
     );
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend);
     let CommandResult::LinkedInstallGroupPlan { plan, .. } =
         coordinator.execute(LibraryCommand::PrepareLinkedInstallPlan {
             generation: coordinator.current_generation()?,
@@ -1150,11 +1008,7 @@ fn linked_group_finalizes_a_committed_owner_journal() -> Result<(), Box<dyn Erro
     );
     backend.inject_failure(FailurePoint::TargetWritten);
     let fingerprints = journal_fingerprints(&plan.owner_plan);
-    let interrupted = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let interrupted = test_coordinator(backend);
     assert!(
         interrupted
             .execute(LibraryCommand::Mutate {
@@ -1271,11 +1125,7 @@ fn plan_first_of_two(
         .find(|target| target.harness == harness && target.scope == Scope::User)
         .cloned()
         .ok_or("no user Target")?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
     coordinator.execute(LibraryCommand::ObservePlugins {
         generation: coordinator.current_generation()?,
     })?;

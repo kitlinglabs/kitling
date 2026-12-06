@@ -17,20 +17,16 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
         "---\nname: review\ndescription: Review code\n---\n\n# Original\n",
     )?;
     let environment = HarnessEnvironment::for_home(home.as_path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
 
     // Adoption of a native resource.
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discover_native_resources(&environment, &[])?
-                .candidates
-                .into_boxed_slice(),
-        },
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discover_native_resources(&environment, &[])?
+            .candidates
+            .into_boxed_slice(),
     })?;
     let adopted = load_test_snapshot(library.path())?.resources[0].clone();
     let adopted_from = RevisionOrigin::AdoptedFromSource {
@@ -49,19 +45,16 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
         ))?
         .ok_or("adopted resource has no head")?
         .revision_id;
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                invocation_policy: resolved.invocation_policy,
-                id: resolved.id.clone(),
-                name: resolved.name.clone(),
-                description: resolved.description.clone(),
-                content: "---\nname: review\ndescription: Review code\n---\n\n# Canonical\n".into(),
-                tags: resolved.tags.clone(),
-            },
-            precondition: domain::lineage::Precondition::Head(head),
+    coordinator.mutate(LibraryMutation::UpdateResource {
+        input: UpdateResourceInput {
+            invocation_policy: resolved.invocation_policy,
+            id: resolved.id.clone(),
+            name: resolved.name.clone(),
+            description: resolved.description.clone(),
+            content: "---\nname: review\ndescription: Review code\n---\n\n# Canonical\n".into(),
+            tags: resolved.tags.clone(),
         },
+        precondition: domain::lineage::Precondition::Head(head),
     })?;
     assert_eq!(
         revision_origins(library.path(), &adopted.id)?.first(),
@@ -73,13 +66,10 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
     assert_eq!(origins.last(), Some(&Some(adopted_from)));
 
     // A Resource created in the editor.
-    let created = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::CreateResource {
-            input: skill_input("Created in Kitling", "# Created"),
-            project_id: None,
-            idempotency_key: None,
-        },
+    let created = coordinator.mutate(LibraryMutation::CreateResource {
+        input: skill_input("Created in Kitling", "# Created"),
+        project_id: None,
+        idempotency_key: None,
     })?;
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
@@ -117,25 +107,18 @@ fn canonical_entrypoint(root: &Path, resource_id: &ResourceId) -> Result<String,
 fn restore_fixture() -> Result<RestoreFixture, Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(
-            library.path(),
-            HarnessEnvironment::for_home(home.path().join("home")),
-        ),
-        CoordinatorConfig::default(),
-    );
-    let created = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::CreateResource {
-            input: CreateResourceInput {
-                description: "Restorable".into(),
-                tags: vec!["history".into()],
-                ..skill_input("Restorable", "# First")
-            },
-            project_id: None,
-            idempotency_key: None,
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        HarnessEnvironment::for_home(home.path().join("home")),
+    ));
+    let created = coordinator.mutate(LibraryMutation::CreateResource {
+        input: CreateResourceInput {
+            description: "Restorable".into(),
+            tags: vec!["history".into()],
+            ..skill_input("Restorable", "# First")
         },
+        project_id: None,
+        idempotency_key: None,
     })?;
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
@@ -146,19 +129,16 @@ fn restore_fixture() -> Result<RestoreFixture, Box<dyn Error>> {
     };
     let first = head_revision(library.path(), &resource_id)?;
     let resource = load_test_snapshot(library.path())?.resources[0].clone();
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                invocation_policy: resource.invocation_policy,
-                id: resource.id.clone(),
-                name: "Restorable renamed".into(),
-                description: "Edited".into(),
-                content: "# Second".into(),
-                tags: vec!["edited".into()],
-            },
-            precondition: domain::lineage::Precondition::Head(first.revision_id().clone()),
+    coordinator.mutate(LibraryMutation::UpdateResource {
+        input: UpdateResourceInput {
+            invocation_policy: resource.invocation_policy,
+            id: resource.id.clone(),
+            name: "Restorable renamed".into(),
+            description: "Edited".into(),
+            content: "# Second".into(),
+            tags: vec!["edited".into()],
         },
+        precondition: domain::lineage::Precondition::Head(first.revision_id().clone()),
     })?;
     let second = head_revision(library.path(), &resource_id)?;
     Ok(RestoreFixture {
@@ -337,14 +317,13 @@ fn restore_rejects_a_stale_expected_head() -> Result<(), Box<dyn Error>> {
 #[test]
 fn restore_rejects_a_revision_of_another_resource() -> Result<(), Box<dyn Error>> {
     let fixture = restore_fixture()?;
-    let other = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::CreateResource {
+    let other = fixture
+        .coordinator
+        .mutate(LibraryMutation::CreateResource {
             input: skill_input("Other", "# Other"),
             project_id: None,
             idempotency_key: None,
-        },
-    })?;
+        })?;
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource {
             resource_id: other_id,
@@ -566,14 +545,13 @@ fn revision_changes_compare_a_version_with_the_one_before_it() -> Result<(), Box
 #[test]
 fn revision_files_reject_a_revision_of_another_resource() -> Result<(), Box<dyn Error>> {
     let fixture = restore_fixture()?;
-    let other = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::CreateResource {
+    let other = fixture
+        .coordinator
+        .mutate(LibraryMutation::CreateResource {
             input: skill_input("Other", "# Other"),
             project_id: None,
             idempotency_key: None,
-        },
-    })?;
+        })?;
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
         ..
@@ -604,18 +582,14 @@ fn linking_a_differing_native_copy_records_no_harness_change() -> Result<(), Box
     let home_dir = tempdir()?;
     let home = home_dir.path().canonicalize()?;
     let environment = HarnessEnvironment::for_home(home.as_path());
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library.path(), environment.clone()),
-        CoordinatorConfig::default(),
-    );
-    let created = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::CreateResource {
-            input: skill_input("Code Review", "# Library version\n"),
-            project_id: None,
-            idempotency_key: None,
-        },
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(
+        library.path(),
+        environment.clone(),
+    ));
+    let created = coordinator.mutate(LibraryMutation::CreateResource {
+        input: skill_input("Code Review", "# Library version\n"),
+        project_id: None,
+        idempotency_key: None,
     })?;
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
@@ -632,13 +606,10 @@ fn linking_a_differing_native_copy_records_no_harness_change() -> Result<(), Box
         native_skill.join("SKILL.md"),
         "---\nname: code-review\ndescription: Review a diff for correctness bugs.\n---\n\nRead the diff and list bugs, most severe first.\n",
     )?;
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: discover_native_resources(&environment, &[])?
-                .candidates
-                .into_boxed_slice(),
-        },
+    coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: discover_native_resources(&environment, &[])?
+            .candidates
+            .into_boxed_slice(),
     })?;
 
     let linked = load_test_snapshot(library.path())?;

@@ -11,14 +11,7 @@ use storage::test_support::revision_origins;
 fn observe(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
 ) -> Result<SourceRefreshResult, Box<dyn Error>> {
-    let CommandResult::SourceRefresh { result, .. } =
-        coordinator.execute(LibraryCommand::ObserveSources {
-            generation: coordinator.current_generation()?,
-            request: SourceRefreshRequest::full_scan(),
-        })?
-    else {
-        return Err("source observation did not complete".into());
-    };
+    let (_, result) = coordinator.observe_sources()?;
     Ok(result)
 }
 
@@ -34,11 +27,8 @@ fn adopt_outcome(
                 ..
             },
         ..
-    } = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AdoptNativeResources {
-            candidates: candidates.into_boxed_slice(),
-        },
+    } = coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: candidates.into_boxed_slice(),
     })?
     else {
         return Err("native adoption did not complete".into());
@@ -65,11 +55,10 @@ fn source_status(library: &Path, harness: HarnessId) -> Result<SourceStatus, Box
 }
 
 fn coordinator_for(library: &Path, home: &Path) -> LibraryCoordinator<SqliteLibraryBackend> {
-    LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        SqliteLibraryBackend::new(library, HarnessEnvironment::for_home(home)),
-        CoordinatorConfig::default(),
-    )
+    test_coordinator(SqliteLibraryBackend::new(
+        library,
+        HarnessEnvironment::for_home(home),
+    ))
 }
 
 #[cfg(unix)]
@@ -565,13 +554,10 @@ fn add_app_project(
     let CommandResult::Mutation {
         outcome: MutationOutcome::Project { project_id, .. },
         ..
-    } = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: domain::inputs::AddProjectInput {
-                name: "App".into(),
-                path: path.to_string_lossy().into_owned(),
-            },
+    } = coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "App".into(),
+            path: path.to_string_lossy().into_owned(),
         },
     })?
     else {
@@ -586,13 +572,10 @@ fn create_delivered_skill(
     let CommandResult::Mutation {
         outcome: MutationOutcome::Resource { resource_id },
         ..
-    } = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::CreateResource {
-            input: skill_input("Delivered", "# Delivered\n"),
-            project_id: None,
-            idempotency_key: None,
-        },
+    } = coordinator.mutate(LibraryMutation::CreateResource {
+        input: skill_input("Delivered", "# Delivered\n"),
+        project_id: None,
+        idempotency_key: None,
     })?
     else {
         return Err("skill was not created".into());
@@ -631,11 +614,8 @@ fn install_to(
         else {
             return Err("install plan missing".into());
         };
-        coordinator.execute(LibraryCommand::Mutate {
-            generation: coordinator.current_generation()?,
-            mutation: LibraryMutation::Install {
-                plan: Box::new(plan.plan),
-            },
+        coordinator.mutate(LibraryMutation::Install {
+            plan: Box::new(plan.plan),
         })?;
     }
     Ok(())

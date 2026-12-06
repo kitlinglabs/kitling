@@ -79,11 +79,7 @@ impl Delivered {
         let clock = Arc::new(AtomicU64::new(0));
         let agent_writes = Arc::new(AtomicBool::new(true));
         let backend = backend(library.path(), home.path(), &clock, &agent_writes);
-        let coordinator = LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            backend.clone(),
-            CoordinatorConfig::default(),
-        );
+        let coordinator = test_coordinator(backend.clone());
         let fixture = Self {
             library,
             home,
@@ -115,11 +111,7 @@ impl Delivered {
         let clock = Arc::new(AtomicU64::new(0));
         let agent_writes = Arc::new(AtomicBool::new(true));
         let backend = backend(library.path(), home.path(), &clock, &agent_writes);
-        let coordinator = LibraryCoordinator::new(
-            LibraryId::from_u128(1),
-            backend.clone(),
-            CoordinatorConfig::default(),
-        );
+        let coordinator = test_coordinator(backend.clone());
         let fixture = Self {
             library,
             home,
@@ -128,16 +120,7 @@ impl Delivered {
             clock,
             agent_writes,
         };
-        let CommandResult::SourceRefresh { result, .. } =
-            fixture
-                .coordinator
-                .execute(LibraryCommand::ObserveSources {
-                    generation: fixture.coordinator.current_generation()?,
-                    request: SourceRefreshRequest::full_scan(),
-                })?
-        else {
-            return Err("source observation did not complete".into());
-        };
+        let (_, result) = fixture.coordinator.observe_sources()?;
         fixture.mutate(LibraryMutation::AdoptNativeResources {
             candidates: result
                 .candidates
@@ -162,15 +145,7 @@ impl Delivered {
     fn observation(
         &self,
     ) -> Result<(LibraryStatusReadModel, Option<SettlingEdits>), Box<dyn Error>> {
-        let CommandResult::SourceRefresh {
-            read_model, result, ..
-        } = self.coordinator.execute(LibraryCommand::ObserveSources {
-            generation: self.coordinator.current_generation()?,
-            request: SourceRefreshRequest::full_scan(),
-        })?
-        else {
-            return Err("source observation did not complete".into());
-        };
+        let (read_model, result) = self.coordinator.observe_sources()?;
         Ok((read_model, result.settling_edits))
     }
 
@@ -222,10 +197,7 @@ impl Delivered {
     }
 
     fn mutate(&self, mutation: LibraryMutation) -> Result<(), Box<dyn Error>> {
-        self.coordinator.execute(LibraryCommand::Mutate {
-            generation: self.coordinator.current_generation()?,
-            mutation,
-        })?;
+        self.coordinator.mutate(mutation)?;
         Ok(())
     }
 
@@ -240,16 +212,7 @@ impl Delivered {
     }
 
     fn detail(&self) -> Result<ResourceDetail, Box<dyn Error>> {
-        let CommandResult::Resource { detail, .. } =
-            self.coordinator
-                .execute(LibraryCommand::ReadResourceReview {
-                    generation: self.coordinator.current_generation()?,
-                    resource_id: self.resource()?.id.clone(),
-                })?
-        else {
-            return Err("Resource detail read did not complete".into());
-        };
-        Ok(*detail)
+        self.coordinator.review(&self.resource()?.id)
     }
 
     fn library_text(&self) -> Result<String, Box<dyn Error>> {
@@ -1016,13 +979,10 @@ fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<
     let CommandResult::Mutation {
         outcome: MutationOutcome::Project { project_id, .. },
         ..
-    } = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::AddProject {
-            input: domain::inputs::AddProjectInput {
-                name: "comfy-app".into(),
-                path: project_root.display().to_string(),
-            },
+    } = fixture.coordinator.mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "comfy-app".into(),
+            path: project_root.display().to_string(),
         },
     })?
     else {
@@ -1240,12 +1200,9 @@ fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
         .on_copy_sync(CopySyncHookPoint::AfterPlan, move || {
             let _ = fs::write(&write_path, NEWER_COPY);
         });
-    let raced = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::SyncCopies {
-            resource_id: resource_id.clone(),
-            target_ids: target_ids.clone(),
-        },
+    let raced = fixture.coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: resource_id.clone(),
+        target_ids: target_ids.clone(),
     });
     assert!(
         raced.is_err(),
@@ -1313,12 +1270,9 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
         .on_copy_sync(CopySyncHookPoint::AfterSave, move || {
             let _ = fs::write(&write_path, NEWER_COPY);
         });
-    let raced = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::SyncCopies {
-            resource_id: resource_id.clone(),
-            target_ids: target_ids.clone(),
-        },
+    let raced = fixture.coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: resource_id.clone(),
+        target_ids: target_ids.clone(),
     });
     assert!(
         raced.is_err(),
@@ -1383,12 +1337,9 @@ fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
     drop(store);
 
     fixture.backend.inject_failure(FailurePoint::Applying);
-    let interrupted = fixture.coordinator.execute(LibraryCommand::Mutate {
-        generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::SyncCopies {
-            resource_id: resource_id.clone(),
-            target_ids: target_ids.clone(),
-        },
+    let interrupted = fixture.coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: resource_id.clone(),
+        target_ids: target_ids.clone(),
     });
     assert!(
         interrupted.is_err(),
@@ -1831,12 +1782,7 @@ fn seed_shared_fix_lint_receipts(
     else {
         return Err("expected skill detail".into());
     };
-    let claude = detail
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
-        .ok_or("missing Claude Code target")?
-        .clone();
+    let claude = user_target(&detail.targets, HarnessId::ClaudeCode)?;
     let CommandResult::TargetInstallPlan { plan, .. } =
         coordinator.execute(LibraryCommand::PrepareInstallPlan {
             generation: coordinator.current_generation()?,
@@ -1852,11 +1798,8 @@ fn seed_shared_fix_lint_receipts(
     else {
         return Err("expected install plan".into());
     };
-    coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::Install {
-            plan: Box::new(plan.into_plan()),
-        },
+    coordinator.mutate(LibraryMutation::Install {
+        plan: Box::new(plan.into_plan()),
     })?;
 
     let mut store = LibraryStore::open(library)?;
@@ -1924,11 +1867,7 @@ fn shared_artifact_root_with_another_resource_surfaces_name_in_use_instead_of_pi
     let clock = Arc::new(AtomicU64::new(0));
     let agent_writes = Arc::new(AtomicBool::new(true));
     let backend = backend(library.path(), home.path(), &clock, &agent_writes);
-    let coordinator = LibraryCoordinator::new(
-        LibraryId::from_u128(1),
-        backend,
-        CoordinatorConfig::default(),
-    );
+    let coordinator = test_coordinator(backend);
 
     let observe = |clock_step: u64| -> Result<(), Box<dyn Error>> {
         clock.fetch_add(clock_step, Ordering::SeqCst);
@@ -1982,12 +1921,9 @@ fn shared_artifact_root_with_another_resource_surfaces_name_in_use_instead_of_pi
     assert!(command_detail.recent_saved_copies.is_empty());
 
     // Direct `SyncCopies` on the colliding target is refused rather than overwriting.
-    let sync_result = coordinator.execute(LibraryCommand::Mutate {
-        generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::SyncCopies {
-            resource_id: command_id,
-            target_ids: vec![claude_id.to_string()],
-        },
+    let sync_result = coordinator.mutate(LibraryMutation::SyncCopies {
+        resource_id: command_id,
+        target_ids: vec![claude_id.to_string()],
     });
     assert!(
         sync_result
