@@ -262,9 +262,10 @@ const ENDINGS: [Ending; 6] = [
 /// A fake that never prints times out at once.
 const NEVER_STARTED_TIMEOUT: Duration = Duration::from_millis(50);
 
-/// A fake that prints its init line first has printed it by then, even on a loaded machine;
-/// a shorter deadline could pass before the shell starts and look like a trial that never did.
-const STARTED_TIMEOUT: Duration = Duration::from_millis(200);
+/// A fake that prints its init line first has printed it by then, even while the whole workspace
+/// suite loads the machine; 200 ms was not enough under `cargo xtask verify`'s test gate, and a
+/// deadline that passes before the shell starts looks like a trial that never did.
+const STARTED_TIMEOUT: Duration = Duration::from_secs(1);
 
 fn trial_ending(ending: Ending) -> TestResult {
     let fixture = skill_with(&[
@@ -333,7 +334,7 @@ fn trial_ending(ending: Ending) -> TestResult {
             TrialOutcome::Fail {
                 failed: vec![domain::eval_result::GraderFailure {
                     check: engine::eval_ending::UNFINISHED_CHECK.to_owned(),
-                    observed: "didn't finish within 0 s".to_owned(),
+                    observed: "didn't finish within 1 s".to_owned(),
                 }]
             },
             "a started task trial's timeout fails"
@@ -1807,7 +1808,7 @@ fn an_mcp_trial_past_its_deadline_fails_as_unfinished_and_leaves_nothing() -> Te
     );
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(run.infrastructure, None);
-    assert_eq!(run.unfinished.as_deref(), Some("didn't finish within 0 s"));
+    assert_eq!(run.unfinished.as_deref(), Some("didn't finish within 1 s"));
     assert_eq!(fs::read_dir(&scratch)?.count(), 0);
     Ok(())
 }
