@@ -29,6 +29,7 @@ use desktop_app::paged_collection::PageAcceptance;
 use desktop_app::query_state::QueryLoadState;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_app::workspace_selection::WorkspaceSelection;
+use desktop_ui::primitives::copy::CopiedFeedback;
 use desktop_ui::primitives::window_drag::WindowDrag;
 
 pub(crate) const CONTEXT_LIST_CONTEXT: &str = "ContextList";
@@ -138,7 +139,7 @@ pub struct ContextView {
     mutation_task: Option<Task<()>>,
     document_key: Option<LibraryQueryKey>,
     pending_copy: bool,
-    copied: Option<(Copied, Task<()>)>,
+    copied: CopiedFeedback<Copied>,
     import_task: Option<Task<()>>,
     /// The harnesses whose load command the page offers, the first on the toolbar.
     prompt_clients: Vec<McpClient>,
@@ -346,7 +347,7 @@ impl ContextView {
             mutation_task: None,
             document_key: None,
             pending_copy: false,
-            copied: None,
+            copied: CopiedFeedback::default(),
             import_task: None,
             prompt_clients: crate::features::agent_facts::prompt_clients(None),
             harness_read: None,

@@ -12,6 +12,7 @@ use crate::shell::project_menu::{
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
 use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::notice::Notice;
 use desktop_ui::primitives::status::muted_line;
 use engine::read_models::{ProjectFolder, ProjectSummary};
 use gpui::{AnyElement, App, Role, SharedString, Window, div, prelude::*};
@@ -156,12 +157,12 @@ pub(crate) fn render_project_page_header(
             this.child(muted_line("project-page-lead", PROJECT_PAGE_LEAD, cx).pt_1())
         })
         .when_some(ProjectBanner::of(project), |this, banner| {
-            this.child(render_banner(banner, project, cx))
+            this.child(render_banner(banner, project))
         })
         .into_any_element()
 }
 
-fn render_banner(banner: ProjectBanner, project: &ProjectSummary, cx: &App) -> AnyElement {
+fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement {
     let (title, body, action): (String, Option<String>, AnyElement) = match banner {
         ProjectBanner::ChangesToCommit => {
             let folder = std::path::PathBuf::from(&project.path);
@@ -214,42 +215,10 @@ fn render_banner(banner: ProjectBanner, project: &ProjectSummary, cx: &App) -> A
                 .into_any_element(),
         ),
     };
-    h_flex()
-        .id("project-page-banner")
-        .test_support()
-        .role(Role::Status)
-        .aria_label(
-            body.as_ref()
-                .map_or_else(|| title.clone(), |body| format!("{title}. {body}")),
-        )
+    Notice::new("project-page-banner", title)
+        .when_some(body, Notice::body)
+        .action(action)
         .mt_2()
-        .w_full()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .px_3()
-        .py_2()
-        .rounded_lg()
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().secondary)
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(div().text_sm().font_medium().child(title))
-                .when_some(body, |this, body| {
-                    this.child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(body),
-                    )
-                }),
-        )
-        .child(div().flex_none().child(action))
         .into_any_element()
 }
 

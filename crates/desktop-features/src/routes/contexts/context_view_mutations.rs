@@ -16,8 +16,6 @@ use gpui_component::{
 };
 use std::path::{Path, PathBuf};
 
-const COPIED_CHECK_DURATION: std::time::Duration = std::time::Duration::from_secs(2);
-
 impl ContextView {
     pub(super) fn open_name_dialog(
         &mut self,
@@ -416,23 +414,17 @@ impl ContextView {
         cx: &mut Context<Self>,
     ) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        self.copied = shown.map(|button| {
-            let reset = cx.spawn(async move |view, cx| {
-                cx.background_executor().timer(COPIED_CHECK_DURATION).await;
-                let _ = view.update(cx, |this, cx| {
-                    this.copied = None;
-                    cx.notify();
-                });
-            });
-            (button, reset)
-        });
-        cx.notify();
+        if let Some(button) = shown {
+            self.copied
+                .show(button, |view: &mut Self| &mut view.copied, cx);
+        } else {
+            self.copied.clear();
+            cx.notify();
+        }
     }
 
     pub(super) fn shows_copied(&self, button: Copied) -> bool {
-        self.copied
-            .as_ref()
-            .is_some_and(|(shown, _)| *shown == button)
+        self.copied.shows(&button)
     }
 
     pub(crate) fn import_folder(&mut self, window: &Window, cx: &mut Context<Self>) {

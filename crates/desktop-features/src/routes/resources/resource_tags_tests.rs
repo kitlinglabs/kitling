@@ -219,8 +219,9 @@ fn detail_pane_displays_and_copies_invocation_and_reflects_plugin_name(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::routes::resources::resource_presenters::{
-        COPIED, COPY_COMMAND, resource_invocation_command,
+        COPY_COMMAND, resource_invocation_command,
     };
+    use desktop_ui::primitives::copy::COPIED;
 
     assert_eq!(
         resource_invocation_command("kitling", ResourceKind::Skill, "code-review").as_deref(),

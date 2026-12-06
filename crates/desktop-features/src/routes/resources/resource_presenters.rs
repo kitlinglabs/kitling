@@ -95,7 +95,6 @@ pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
 pub(crate) const OPEN_IN_EDITOR: &str = "Open in Editor";
 pub(crate) const COPY_INVOCATION: &str = "Copy invocation";
 pub(crate) const COPY_COMMAND: &str = "Copy command";
-pub(crate) const COPIED: &str = "Copied";
 
 /// The configured Claude Code plugin name (`kitling` unless Settings sets another), read without
 /// touching the disk from the process supervisor's observable availability state.

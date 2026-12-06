@@ -338,6 +338,38 @@ fn saved_feedback_expires_for_the_current_resource_only(cx: &mut TestAppContext)
     });
 }
 
+/// A copy confirmed for the Resource being left never ends the confirmation of a copy made
+/// for the next one: the next keeps it for its own full duration.
+#[gpui::test]
+fn copied_feedback_expires_for_the_current_resource_only(cx: &mut TestAppContext) {
+    use desktop_ui::primitives::copy::COPIED_DURATION;
+    let cx = cx.add_empty_window();
+    let inspector = cx.update(|window, cx| cx.new(|cx| ResourceInspectorView::new(window, cx)));
+    let copied = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|_, cx| inspector.read(cx).invocation_copied())
+    };
+    cx.update(|_, cx| inspector.update(cx, ResourceInspectorView::show_invocation_copied));
+    assert!(copied(cx));
+
+    cx.executor().advance_clock(COPIED_DURATION / 2);
+    cx.update(|_, cx| {
+        inspector.update(cx, |inspector, cx| {
+            inspector.leave_detail();
+            assert!(!inspector.invocation_copied());
+            inspector.show_invocation_copied(cx);
+        });
+    });
+    cx.executor().advance_clock(COPIED_DURATION / 2);
+    assert!(
+        copied(cx),
+        "the earlier Resource's timer ended the current confirmation"
+    );
+
+    cx.executor().advance_clock(COPIED_DURATION / 2);
+    assert!(!copied(cx));
+}
+
 #[gpui::test]
 fn closing_detail_clears_input_entities(cx: &mut TestAppContext) {
     let window = cx

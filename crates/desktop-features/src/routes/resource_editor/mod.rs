@@ -25,6 +25,8 @@ use desktop_ui::primitives::button::{
 };
 use desktop_ui::primitives::document_accessibility::document_accessibility;
 use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::sheet_footer::sheet_footer;
+use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use editor_controller::ResourceEditorController;
 use engine::insights::usage_overview::INSTRUCTION_LINES_GUIDANCE;
 use gpui::{
@@ -37,7 +39,7 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
     alert::Alert,
     h_flex,
-    input::{IndentInline, OutdentInline, Textarea},
+    input::Textarea,
     kbd::Kbd,
     text::{TextView, TextViewStyle},
     v_flex,
@@ -193,14 +195,7 @@ fn render_instruction_editor(
         .on_action(move |_: &CancelEditor, window, cx| {
             cancel_view.update(cx, |this, cx| this.cancel_editor(window, cx));
         })
-        .capture_action(|_: &IndentInline, window, cx| {
-            cx.stop_propagation();
-            window.focus_next(cx);
-        })
-        .capture_action(|_: &OutdentInline, window, cx| {
-            cx.stop_propagation();
-            window.focus_prev(cx);
-        })
+        .map(tab_moves_focus)
         .child(
             Textarea::new(&editor.content)
                 .aria_label("Instructions")
@@ -345,14 +340,7 @@ fn render_editor_content(
     cx: &App,
 ) -> impl IntoElement {
     div()
-        .capture_action(|_: &IndentInline, window, cx| {
-            cx.stop_propagation();
-            window.focus_next(cx);
-        })
-        .capture_action(|_: &OutdentInline, window, cx| {
-            cx.stop_propagation();
-            window.focus_prev(cx);
-        })
+        .map(tab_moves_focus)
         .border_t_1()
         .border_color(cx.theme().border)
         .pt(if create_dialog { px(16.) } else { px(24.) })
@@ -488,14 +476,11 @@ pub(crate) fn render_resource_create_dialog_footer(
     cx: &App,
 ) -> gpui::AnyElement {
     let kind = view.read(cx).state.read(cx).kind();
-    h_flex()
-        .w_full()
+    sheet_footer()
         .pt_3()
         .border_t_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().background)
-        .justify_end()
-        .gap_2()
         .child(cancel_editor_button(view, "cancel-create-resource"))
         .child(save_editor_button(
             view,

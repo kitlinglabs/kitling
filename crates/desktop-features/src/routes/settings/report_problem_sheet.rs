@@ -11,6 +11,7 @@
 use desktop_app::help::{REPORT_LOG_LINES, UncleanExit, last_problem, readable_log_line, redact};
 use desktop_app::host::Host;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::text_line;
 use engine::read_models::{HarnessVersionSummary, LibraryStatusReadModel};
 use gpui::{
@@ -194,10 +195,7 @@ impl ReportProblemSheet {
         let copied = sheet.read(cx).copied;
         let copy = sheet.clone();
         let open = sheet.clone();
-        h_flex()
-            .w_full()
-            .items_center()
-            .gap_2()
+        sheet_footer()
             .child(
                 app_button("report-copy", ButtonRole::Neutral)
                     .label(if copied { COPIED_REPORT } else { COPY_REPORT })

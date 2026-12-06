@@ -16,17 +16,18 @@ use crate::routes::library::source_presenters::{SourceAction, SourceLine};
 use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS, open_tag_label};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
-    COPIED, COPY_COMMAND, COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner,
-    InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, PermissionsFact, PluginLine,
-    PluginLineState, REMOVE_COPY, REMOVING_COPY, REVIEW_PROJECT, SHOW_COPY_IN_FINDER,
-    SavedCopyNoteLine, TURN_ON, TakenCopyKind, TakenFileChoice, USE_UPDATE, VIEW_SAVED_COPY,
-    attention_locations, attention_text, built_in_locations, built_in_text,
-    delivery_exception_copy,
+    COPY_COMMAND, COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact,
+    KEEP_THEIRS, OPEN_OTHER_RESOURCE, PermissionsFact, PluginLine, PluginLineState, REMOVE_COPY,
+    REMOVING_COPY, REVIEW_PROJECT, SHOW_COPY_IN_FINDER, SavedCopyNoteLine, TURN_ON, TakenCopyKind,
+    TakenFileChoice, USE_UPDATE, VIEW_SAVED_COPY, attention_locations, attention_text,
+    built_in_locations, built_in_text, delivery_exception_copy,
 };
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, tag_button,
 };
+use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::feedback::busy_indicator;
+use desktop_ui::primitives::notice::Notice;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, status_line};
 use gpui::{
@@ -440,21 +441,12 @@ fn invocation_row(
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
-    let copy_button = if copied {
-        icon_button(
-            "resource-copy-invocation",
-            COPIED,
-            Icon::new(IconName::Check).text_color(cx.theme().success),
-            cx,
-        )
-    } else {
-        icon_button("resource-copy-invocation", COPY_COMMAND, IconName::Copy, cx)
-    }
-    .xsmall()
-    .on_click(emit_on_click(
-        view.clone(),
-        ResourceDetailEvent::CopyInvocation,
-    ));
+    let copy_button = copy_button("resource-copy-invocation", COPY_COMMAND, copied, cx)
+        .xsmall()
+        .on_click(emit_on_click(
+            view.clone(),
+            ResourceDetailEvent::CopyInvocation,
+        ));
     fact_row(
         "resource-invocation-fact-value",
         "Command",
@@ -704,66 +696,33 @@ pub(super) fn render_follow_banner(
         resume,
         see_changes,
     } = banner;
-    h_flex()
-        .id("resource-follow-banner")
-        .test_support()
-        .role(Role::Status)
-        .aria_label(format!("{title}. {body}"))
-        .w_full()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .px_3()
-        .py_2()
-        .rounded_lg()
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().secondary)
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(div().text_sm().font_medium().child(title))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(body),
-                ),
-        )
-        .child(
-            h_flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .when(see_changes, |this| {
-                    this.child(see_changes_button(view.clone(), cx))
-                })
-                .when(resume, |this| {
-                    this.child(
-                        app_button("resource-follow-banner-resume", ButtonRole::Neutral)
-                            .label(crate::routes::library::source_presenters::RESUME_UPDATES)
-                            .on_click(banner_action(
-                                view.clone(),
-                                Banner::Follow,
-                                ResourceDetailEvent::ResumeUpdates,
-                            )),
-                    )
-                })
-                .when(use_update, |this| {
-                    this.child(
-                        app_button("resource-follow-banner-use-update", ButtonRole::Primary)
-                            .label(USE_UPDATE)
-                            .on_click(banner_action(
-                                view.clone(),
-                                Banner::Follow,
-                                ResourceDetailEvent::UseSourceUpdate,
-                            )),
-                    )
-                }),
-        )
+    Notice::new("resource-follow-banner", title)
+        .body(body)
+        .when(see_changes, |this| {
+            this.action(see_changes_button(view.clone(), cx))
+        })
+        .when(resume, |this| {
+            this.action(
+                app_button("resource-follow-banner-resume", ButtonRole::Neutral)
+                    .label(crate::routes::library::source_presenters::RESUME_UPDATES)
+                    .on_click(banner_action(
+                        view.clone(),
+                        Banner::Follow,
+                        ResourceDetailEvent::ResumeUpdates,
+                    )),
+            )
+        })
+        .when(use_update, |this| {
+            this.action(
+                app_button("resource-follow-banner-use-update", ButtonRole::Primary)
+                    .label(USE_UPDATE)
+                    .on_click(banner_action(
+                        view.clone(),
+                        Banner::Follow,
+                        ResourceDetailEvent::UseSourceUpdate,
+                    )),
+            )
+        })
         .into_any_element()
 }
 
@@ -773,7 +732,6 @@ pub(super) fn render_follow_banner(
 pub(super) fn render_update_check_banner(
     banner: crate::routes::evals::waiting_update::UpdateCheckBanner,
     view: &WeakEntity<ResourceDetailView>,
-    cx: &App,
 ) -> AnyElement {
     use crate::routes::evals::waiting_update::{UpdateCheckAction, UpdateCheckBanner};
     let UpdateCheckBanner {
@@ -782,75 +740,30 @@ pub(super) fn render_update_check_banner(
         checking,
         actions,
     } = banner;
-    h_flex()
-        .id("resource-update-check-banner")
-        .test_support()
-        .role(Role::Status)
-        .aria_label(format!("{title}. {body}"))
-        .w_full()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .px_3()
-        .py_2()
-        .rounded_lg()
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().secondary)
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_start()
-                .gap_2()
-                .when(checking, |this| {
-                    this.child(
-                        div()
-                            .pt_0p5()
-                            .child(gpui_component::spinner::Spinner::new().xsmall()),
-                    )
-                })
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(div().text_sm().font_medium().child(title))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(body),
-                        ),
-                ),
-        )
-        .when(!actions.is_empty(), |this| {
-            this.child(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .children(actions.into_iter().map(|action| {
-                        let (id, event) = match action {
-                            UpdateCheckAction::SeeCases => (
-                                "resource-update-check-see-cases",
-                                ResourceDetailEvent::SeeEvalCases,
-                            ),
-                            UpdateCheckAction::RunCheckAgain => (
-                                "resource-update-check-run-again",
-                                ResourceDetailEvent::RunEvalCheckAgain,
-                            ),
-                            UpdateCheckAction::UseUpdateAnyway => (
-                                "resource-update-check-use-update",
-                                ResourceDetailEvent::UseSourceUpdate,
-                            ),
-                        };
-                        app_button(id, ButtonRole::Neutral)
-                            .label(action.label())
-                            .on_click(banner_action(view.clone(), Banner::Follow, event))
-                    })),
-            )
+    Notice::new("resource-update-check-banner", title)
+        .body(body)
+        .when(checking, |this| {
+            this.leading(gpui_component::spinner::Spinner::new().xsmall())
         })
+        .actions(actions.into_iter().map(|action| {
+            let (id, event) = match action {
+                UpdateCheckAction::SeeCases => (
+                    "resource-update-check-see-cases",
+                    ResourceDetailEvent::SeeEvalCases,
+                ),
+                UpdateCheckAction::RunCheckAgain => (
+                    "resource-update-check-run-again",
+                    ResourceDetailEvent::RunEvalCheckAgain,
+                ),
+                UpdateCheckAction::UseUpdateAnyway => (
+                    "resource-update-check-use-update",
+                    ResourceDetailEvent::UseSourceUpdate,
+                ),
+            };
+            app_button(id, ButtonRole::Neutral)
+                .label(action.label())
+                .on_click(banner_action(view.clone(), Banner::Follow, event))
+        }))
         .into_any_element()
 }
 

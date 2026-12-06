@@ -11,6 +11,7 @@ use crate::routes::library::library_session_controller::one_click::{
 };
 use desktop_app::library_queries::HarnessPluginsRead;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::{muted_line, text_line};
 use domain::harness::HarnessId;
 use domain::identifiers::UpstreamSourceId;
@@ -356,9 +357,7 @@ impl Render for PluginPickerFooter {
         let add_picker = self.picker.clone();
         let controller = self.controller.clone();
         let cancel = self.controller.clone();
-        h_flex()
-            .justify_end()
-            .gap(px(8.))
+        sheet_footer()
             .child(
                 app_button("plugin-picker-cancel", ButtonRole::Neutral)
                     .label(CANCEL)
@@ -513,9 +512,7 @@ impl Render for QueueSummaryFooter {
             UndoReplace::Undoing | UndoReplace::Done => undo_words(&self.summary.replaced, undo),
             UndoReplace::Offered | UndoReplace::Failed => None,
         };
-        h_flex()
-            .justify_end()
-            .gap(px(8.))
+        sheet_footer()
             .when_some(undo_state, |this, line| {
                 let line = SharedString::from(line);
                 this.child(muted_line("queue-summary-undo-state", line, cx))

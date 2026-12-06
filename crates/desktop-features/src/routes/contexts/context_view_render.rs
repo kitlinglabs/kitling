@@ -19,12 +19,14 @@ use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, toolbar_button,
 };
+use desktop_ui::primitives::copy::{COPIED, copy_button};
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::status::{Tone, badge, text_line};
+use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
 use domain::prompt_context::ContextFileStatus;
 use gpui::{
@@ -38,7 +40,7 @@ use gpui_component::{
     alert::Alert,
     button::Button,
     h_flex,
-    input::{IndentInline, OutdentInline, Textarea},
+    input::Textarea,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     resizable::{h_resizable, resizable_panel},
     scroll::ScrollableElement as _,
@@ -299,16 +301,12 @@ impl ContextView {
         let actions = if self.detail.is_some() {
             actions
                 .child(
-                    if self.shows_copied(Copied::Context) {
-                        icon_button(
-                            "copy-context",
-                            "Copied",
-                            Icon::new(IconName::Check).text_color(cx.theme().success),
-                            cx,
-                        )
-                    } else {
-                        icon_button("copy-context", "Copy context", IconName::Copy, cx)
-                    }
+                    copy_button(
+                        "copy-context",
+                        "Copy context",
+                        self.shows_copied(Copied::Context),
+                        cx,
+                    )
                     .tooltip("Copy the context as it loads into a session")
                     .on_click(cx.listener(|this, _, _, cx| this.copy_context(cx))),
                 )
@@ -318,7 +316,7 @@ impl ContextView {
                     app_button("copy-context-command", ButtonRole::Neutral)
                         .small()
                         .label(if self.shows_copied(Copied::Command) {
-                            gpui::SharedString::from("Copied")
+                            gpui::SharedString::from(COPIED)
                         } else {
                             self.detail
                                 .as_ref()
@@ -332,7 +330,7 @@ impl ContextView {
                                 )
                         })
                         .accessibility_label(if self.shows_copied(Copied::Command) {
-                            "Copied"
+                            COPIED
                         } else {
                             "Copy command"
                         })
@@ -736,14 +734,7 @@ impl ContextView {
         let busy = self.is_loading() || saving;
         Some(
             v_flex()
-                .capture_action(|_: &IndentInline, window, cx| {
-                    cx.stop_propagation();
-                    window.focus_next(cx);
-                })
-                .capture_action(|_: &OutdentInline, window, cx| {
-                    cx.stop_propagation();
-                    window.focus_prev(cx);
-                })
+                .map(tab_moves_focus)
                 .flex_1()
                 .min_h_0()
                 .mt_4()

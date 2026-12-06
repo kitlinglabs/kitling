@@ -24,6 +24,7 @@ use crate::actions::{
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
 use desktop_app::content_authoring::AuthoringCompletion;
 use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button, icon_button};
+use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::status::{Tone, plain_status_line};
 use desktop_ui::primitives::window_drag::WindowDrag;
@@ -118,34 +119,12 @@ pub fn collection_row(
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
     let theme = cx.theme();
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::ListBoxOption)
-        .aria_label(label)
-        .aria_selected(selected)
-        .relative()
+    list_row_selection(id, label, selected, cx)
         .size_full()
         .flex()
         .items_center()
         .gap_2()
         .px_4()
-        .cursor_pointer()
-        .when(selected, |this| {
-            this.bg(theme.list_active).child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(3.))
-                    .bg(theme.list_active_border),
-            )
-        })
-        .when(!selected, |this| {
-            this.hover(|style| style.bg(theme.list_hover))
-                .active(|style| style.bg(theme.secondary_active))
-        })
         .child(
             div()
                 .flex_1()

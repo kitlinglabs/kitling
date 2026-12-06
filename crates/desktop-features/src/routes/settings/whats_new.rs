@@ -11,6 +11,7 @@ use desktop_app::help::{WhatsNewAtLaunch, whats_new_at_launch};
 use desktop_app::preference_writer;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::sheet_footer::sheet_footer;
 use gpui::{App, FocusHandle, ObjectFit, Role, SharedString, Window, div, img, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -166,10 +167,7 @@ fn body(notes: &ReleaseNotes, title: &SharedString, cx: &App) -> impl IntoElemen
 
 fn footer(notes: &'static ReleaseNotes, done: &FocusHandle) -> impl IntoElement {
     let url = release_notes_url(notes.version);
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap_2()
+    sheet_footer()
         .child(
             Button::new("whats-new-read-all")
                 .link()

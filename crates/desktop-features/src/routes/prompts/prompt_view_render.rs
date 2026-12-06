@@ -14,11 +14,13 @@ use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
 };
+use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::status::text_line;
+use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
 use domain::identifiers::PromptId;
 use gpui::{
@@ -26,11 +28,11 @@ use gpui::{
     Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _,
     alert::Alert,
     button::ButtonVariants as _,
     h_flex,
-    input::{IndentInline, Input, OutdentInline, Textarea},
+    input::{Input, Textarea},
     kbd::Kbd,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     resizable::{h_resizable, resizable_panel},
@@ -369,21 +371,10 @@ impl PromptView {
                 )
             })
             .child(
-                if self.shows_copied() {
-                    // Success green marks the completed copy; the icon change and the "Copied"
-                    // name carry it without colour.
-                    icon_button(
-                        "copy-prompt",
-                        "Copied",
-                        Icon::new(IconName::Check).text_color(cx.theme().success),
-                        cx,
-                    )
-                } else {
-                    icon_button("copy-prompt", "Copy prompt", IconName::Copy, cx)
-                }
-                // Nothing to copy until the draft has instructions.
-                .disabled(self.body.read(cx).value().trim().is_empty())
-                .on_click(cx.listener(|this, _, _, cx| this.copy_open_prompt(cx))),
+                copy_button("copy-prompt", "Copy prompt", self.shows_copied(), cx)
+                    // Nothing to copy until the draft has instructions.
+                    .disabled(self.body.read(cx).value().trim().is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_open_prompt(cx))),
             )
             .when(self.authoring.baseline().is_some(), |this| {
                 this.child(self.render_more_menu(cx))
@@ -417,14 +408,7 @@ impl PromptView {
             .on_action(cx.listener(|this, _: &CancelEditor, window, cx| {
                 this.leave_editor(window, cx);
             }))
-            .capture_action(|_: &IndentInline, window, cx| {
-                cx.stop_propagation();
-                window.focus_next(cx);
-            })
-            .capture_action(|_: &OutdentInline, window, cx| {
-                cx.stop_propagation();
-                window.focus_prev(cx);
-            })
+            .map(tab_moves_focus)
             .flex()
             .flex_col()
             .size_full()

@@ -17,6 +17,7 @@ use super::project_trust_presenters::{
 };
 use crate::actions::ConfirmProjectTrust;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::muted_line;
 use engine::project_trust::ProjectTrustSummary;
 use gpui::{
@@ -152,9 +153,7 @@ impl ProjectTrustSheetView {
             self.sheet.read(cx).phase(),
             ProjectTrustPhase::Ready { summary, .. } if !can_trust(summary)
         );
-        h_flex()
-            .justify_end()
-            .gap(px(8.))
+        sheet_footer()
             .child(
                 app_button("project-trust-not-now", ButtonRole::Neutral)
                     .label(TRUST_PROJECT_NOT_NOW)

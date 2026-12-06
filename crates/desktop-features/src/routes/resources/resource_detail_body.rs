@@ -68,7 +68,7 @@ impl DetailSummary {
     fn render(self, inspector: Entity<ResourceInspectorView>, cx: &App) -> Vec<AnyElement> {
         let banner = match (self.request_banner, self.check_banner, self.follow_banner) {
             (Some(request), _, _) => Some(render_request_banner(request, &self.view, cx)),
-            (None, Some(check), _) => Some(render_update_check_banner(check, &self.view, cx)),
+            (None, Some(check), _) => Some(render_update_check_banner(check, &self.view)),
             (None, None, follow) => {
                 follow.map(|banner| render_follow_banner(banner, &self.view, cx))
             }

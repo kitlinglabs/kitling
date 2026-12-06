@@ -11,7 +11,8 @@ use crate::routes::resources::resource_route::ResourceRoute;
 use crate::routes::resources::resource_route::delete::sheet::DeleteSheet;
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
-use desktop_ui::primitives::status::{busy_line, text_line};
+use desktop_ui::primitives::sheet_footer::sheet_footer;
+use desktop_ui::primitives::status::{Tone, busy_line, text_line, warning_line};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Render, Role, SharedString, Subscription,
     WeakEntity, Window, div, prelude::*,
@@ -83,27 +84,6 @@ impl DeleteSheetView {
 
     pub(crate) const fn cancel_focus(&self) -> &FocusHandle {
         &self.cancel
-    }
-
-    /// A line said beside a warning mark, never by colour alone.
-    fn warning(id: impl Into<gpui::ElementId>, text: String, cx: &App) -> AnyElement {
-        h_flex()
-            .id(id)
-            .test_support()
-            .role(Role::Status)
-            .aria_label(SharedString::from(text.clone()))
-            .items_start()
-            .gap_2()
-            .text_sm()
-            .child(
-                Icon::new(IconName::TriangleAlert)
-                    .size_4()
-                    .flex_none()
-                    .mt_0p5()
-                    .text_color(cx.theme().warning),
-            )
-            .child(div().min_w_0().child(text))
-            .into_any_element()
     }
 
     fn folder(
@@ -196,7 +176,12 @@ impl DeleteSheetView {
                 .gap_2()
                 .items_center()
                 .justify_between()
-                .child(Self::warning("delete-sheet-failed", error, cx))
+                .child(warning_line(
+                    "delete-sheet-failed",
+                    error,
+                    Tone::Warning,
+                    cx,
+                ))
                 .child(
                     app_button("delete-sheet-try-again", ButtonRole::Neutral)
                         .small()
@@ -218,7 +203,7 @@ impl DeleteSheetView {
                     .gap_3()
                     .child(text_line("delete-sheet-sentence", sentence).text_sm())
                     .children(member_lines.into_iter().enumerate().map(|(index, line)| {
-                        Self::warning(("delete-sheet-member", index), line, cx)
+                        warning_line(("delete-sheet-member", index), line, Tone::Warning, cx)
                     }))
                     .when_some(sheet.unreported().map(str::to_owned), |this, line| {
                         this.child(
@@ -278,9 +263,10 @@ impl DeleteSheetView {
             .w_full()
             .gap_3()
             .when(changed, |this| {
-                this.child(Self::warning(
+                this.child(warning_line(
                     "delete-sheet-changed",
-                    CHANGED_SINCE_OPENED.to_owned(),
+                    CHANGED_SINCE_OPENED,
+                    Tone::Warning,
                     cx,
                 ))
             })
@@ -306,11 +292,8 @@ impl DeleteSheetView {
                 .disabled(busy)
                 .on_click(on(&self.route, ResourceRoute::check_delete_sheet_again)),
         };
-        h_flex()
+        sheet_footer()
             .id("delete-sheet-footer")
-            .w_full()
-            .justify_end()
-            .gap_2()
             .child(
                 app_button("delete-sheet-cancel", ButtonRole::Neutral)
                     .label(CANCEL)

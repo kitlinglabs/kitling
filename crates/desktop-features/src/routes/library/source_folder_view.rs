@@ -9,6 +9,7 @@ use super::source_folder::{
     COULDNT_LIST, FolderPhase, NO_OTHER_FOLDERS, SourceFolderSheet, USE_FOLDER, folder_label,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::muted_line;
 use domain::upstream::UpstreamPath;
 use gpui::{
@@ -233,9 +234,7 @@ impl Render for SourceFolderFooter {
         let selected = self.sheet.read(cx).selected();
         let controller = self.controller.clone();
         let cancel = self.controller.clone();
-        h_flex()
-            .justify_end()
-            .gap(px(8.))
+        sheet_footer()
             .child(
                 app_button("source-folder-cancel", ButtonRole::Neutral)
                     .label("Cancel")

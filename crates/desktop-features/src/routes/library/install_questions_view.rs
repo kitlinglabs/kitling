@@ -30,6 +30,7 @@ use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::{muted_line, text_line};
 use domain::trust::visible_text;
 use engine::one_click::MemberClash;
@@ -597,9 +598,7 @@ impl Render for InstallQuestionsFooter {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cancel = Rc::clone(&self.questions.read(cx).on_cancel);
         let questions = self.questions.clone();
-        h_flex()
-            .justify_end()
-            .gap(px(8.))
+        sheet_footer()
             .child(
                 app_button("install-questions-cancel", ButtonRole::Neutral)
                     .label(CANCEL)
@@ -742,9 +741,7 @@ impl Render for ReviewSheetFooter {
             return footer.clone().into_any_element();
         }
         let sheet = self.sheet.clone();
-        h_flex()
-            .justify_end()
-            .gap(px(8.))
+        sheet_footer()
             .child(
                 app_button("install-questions-cancel", ButtonRole::Neutral)
                     .label(CANCEL)

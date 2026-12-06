@@ -13,6 +13,7 @@ use super::add_from_git::{
 use super::library_session_controller::LibrarySessionController;
 use crate::presenters::actor_display;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::muted_line;
 use desktop_ui::primitives::status::{Tone, badge};
@@ -413,9 +414,7 @@ impl Render for AddFromGitFooter {
         let busy = sheet.is_fetching();
         let spinner = sheet.shows_spinner();
         let proposed = sheet.request().is_some();
-        h_flex()
-            .justify_end()
-            .gap(px(8.))
+        sheet_footer()
             .child(
                 app_button("add-from-git-cancel", ButtonRole::Neutral)
                     .label(if proposed { DECLINE } else { CANCEL })

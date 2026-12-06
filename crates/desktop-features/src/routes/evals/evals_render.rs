@@ -22,6 +22,7 @@ use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
+use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, busy_line, muted_line, status_line, text_line};
@@ -67,7 +68,6 @@ pub(super) use super::evals_render_parts::{ListLayout, automatic_runs};
 
 impl EvalsView {
     fn render_row(row: &EvalRow, selected: bool, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let key = row.resource_id.as_str();
         // The run's own row says how long is left; the count lives in the strip. Not a live
         // region: a screen reader hears the run's start and end there, never each trial.
@@ -90,61 +90,44 @@ impl EvalsView {
             },
         );
         let resource_id = row.resource_id.clone();
-        div()
-            .id(keyed_id("evals-row", key.to_owned()))
-            .test_support()
-            .role(Role::ListBoxOption)
-            .aria_label(row.label.clone())
-            .aria_selected(selected)
-            .relative()
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_4()
-            .cursor_pointer()
-            .when(selected, |this| {
-                this.bg(theme.list_active).child(
+        list_row_selection(
+            keyed_id("evals-row", key.to_owned()),
+            row.label.clone(),
+            selected,
+            cx,
+        )
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .on_click(cx.listener(move |this, _, window, cx| {
+            window.focus(&this.focus, cx);
+            this.select(resource_id.clone(), cx);
+        }))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
                     div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(3.))
-                        .bg(theme.list_active_border),
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(row.name.clone()),
                 )
-            })
-            .when(!selected, |this| {
-                this.hover(|style| style.bg(theme.list_hover))
-                    .active(|style| style.bg(theme.secondary_active))
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                window.focus(&this.focus, cx);
-                this.select(resource_id.clone(), cx);
-            }))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(row.name.clone()),
-                    )
-                    .child(status),
+                .child(status),
+        )
+        .children(row.tile.as_ref().map(|tile| {
+            score_tile(
+                keyed_id("evals-row-score", key.to_owned()),
+                tile,
+                TileSize::Row,
+                cx,
             )
-            .children(row.tile.as_ref().map(|tile| {
-                score_tile(
-                    keyed_id("evals-row-score", key.to_owned()),
-                    tile,
-                    TileSize::Row,
-                    cx,
-                )
-            }))
-            .into_any_element()
+        }))
+        .into_any_element()
     }
 
     /// A group's heading in the list, the group's named node: the flat virtual list can't nest

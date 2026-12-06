@@ -18,7 +18,9 @@ use crate::routes::resource_editor::controller::submit_resource_mutation;
 use desktop_app::eval_drafts::{DraftCancel, DraftResult, EvalDrafts};
 use desktop_app::supervisor::{LibraryRequestHandle, SupervisorRequestError};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
+use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::{Tone, muted_line, status_line, ticking_busy_line};
+use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use domain::eval_drafting::DraftSource;
 use domain::eval_suite::{EvalSuite, ModelPins};
 use domain::eval_suite_reader::{
@@ -40,7 +42,7 @@ use gpui_component::{
     button::ButtonVariants as _,
     checkbox::Checkbox,
     h_flex,
-    input::{IndentInline, Input, InputEvent, InputState, OutdentInline, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
 };
 use runtime::harness_catalog::display_name;
@@ -859,10 +861,7 @@ impl EvalSheet {
             .disabled(!model.can_save())
             .on_click(move |_, _, cx| save.update(cx, |sheet, cx| sheet.save(after, cx)))
         };
-        let buttons = h_flex()
-            .w_full()
-            .gap_2()
-            .items_center()
+        let buttons = sheet_footer()
             .child(div().flex_1().min_w_0().when(shows_cases, |this| {
                 this.child(muted_line(
                     "eval-sheet-saving-makes",
@@ -1133,14 +1132,7 @@ impl Render for EvalSheet {
             .aria_label(copy::title(&model.name))
             // Tab and Shift-Tab move through the list instead of indenting a field, so the
             // keyboard goes case by case, section by section, then to the footer.
-            .capture_action(|_: &IndentInline, window, cx| {
-                cx.stop_propagation();
-                window.focus_next(cx);
-            })
-            .capture_action(|_: &OutdentInline, window, cx| {
-                cx.stop_propagation();
-                window.focus_prev(cx);
-            })
+            .map(tab_moves_focus)
             .w_full()
             .gap_4()
             .children(

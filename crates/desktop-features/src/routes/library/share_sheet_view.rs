@@ -17,7 +17,10 @@ use super::share_sheet::{
 use crate::routes::library::install_sheet_presenters::RETRY;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
-use desktop_ui::primitives::status::{Tone, busy_line, muted_line, plain_status_line};
+use desktop_ui::primitives::sheet_footer::sheet_footer;
+use desktop_ui::primitives::status::{
+    Tone, busy_line, muted_line, plain_status_line, warning_line,
+};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, Render, Role, SharedString,
     Subscription, WeakEntity, Window, div, prelude::*, px,
@@ -100,40 +103,8 @@ pub(crate) fn file_list(id: &'static str, files: &[PathBuf], cx: &App) -> AnyEle
         .into_any_element()
 }
 
-/// A warning or error said in words beside an icon, never by colour alone.
-fn notice(id: &'static str, text: String, tone: Tone, role: Role, cx: &App) -> AnyElement {
-    let color = tone.text_color(cx);
-    h_flex()
-        .id(id)
-        .test_support()
-        .role(role)
-        .aria_label(SharedString::from(text.clone()))
-        .items_start()
-        .gap_2()
-        .text_sm()
-        .child(
-            Icon::new(IconName::TriangleAlert)
-                .size_4()
-                .flex_none()
-                .mt_0p5()
-                .text_color(color),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .text_color(cx.theme().foreground)
-                .child(text),
-        )
-        .into_any_element()
-}
-
 fn footer(buttons: Vec<AnyElement>) -> AnyElement {
-    h_flex()
-        .w_full()
-        .justify_end()
-        .gap_2()
-        .children(buttons)
-        .into_any_element()
+    sheet_footer().children(buttons).into_any_element()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -438,11 +409,10 @@ impl ShareSheetView {
                     ),
             )
             .when(not_yet, |this| {
-                this.child(notice(
+                this.child(warning_line(
                     "share-not-a-marketplace",
-                    NOT_A_MARKETPLACE_YET.to_owned(),
+                    NOT_A_MARKETPLACE_YET,
                     Tone::Warning,
-                    Role::Status,
                     cx,
                 ))
             })
@@ -468,7 +438,7 @@ impl ShareSheetView {
                 )
             })
             .when_some(step.error.clone(), |this, error| {
-                this.child(notice("share-error", error, Tone::Error, Role::Alert, cx))
+                this.child(warning_line("share-error", error, Tone::Error, cx).role(Role::Alert))
             })
             .into_any_element();
         (body, buttons)
@@ -493,7 +463,9 @@ impl Render for ShareSheetView {
             ),
             ShareStep::Exported(path) => self.done(exported_line(path), true, cx),
             ShareStep::ExportFailed(error) => (
-                notice("share-error", error.clone(), Tone::Error, Role::Alert, cx),
+                warning_line("share-error", error.clone(), Tone::Error, cx)
+                    .role(Role::Alert)
+                    .into_any_element(),
                 vec![
                     self.cancel(),
                     app_button("share-export-again", ButtonRole::Primary)
@@ -585,7 +557,7 @@ impl Render for ReplaceDialogView {
                 )
             })
             .when_some(error, |this, error| {
-                this.child(notice("replace-error", error, Tone::Error, Role::Alert, cx))
+                this.child(warning_line("replace-error", error, Tone::Error, cx).role(Role::Alert))
             })
             .child(footer(vec![
                 app_button("replace-cancel", ButtonRole::Neutral)

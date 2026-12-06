@@ -21,6 +21,7 @@ use crate::routes::resources::resource_presenters::{
 };
 use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
 use crate::routes::resources::selection::SelectedResource;
+use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
@@ -765,101 +766,82 @@ impl ResourceCollectionView {
         } = self.row_selection(row.id.as_str(), cx);
         let resource_id = row.id.clone();
         let (label, copy) = self.row_parts(projected, display, cx);
-        div()
-            .id(resource_item_id("resource-row", labels))
-            .test_support()
-            .role(Role::ListBoxOption)
-            .accessibility_id(labels.accessibility_id.clone())
-            .aria_label(label)
-            .aria_selected(selected)
-            .aria_position_in_set(index + 1)
-            .aria_size_of_set(count)
-            .when(
-                active,
-                gpui::StatefulInteractiveElement::aria_active_descendant,
-            )
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w_0()
-            .h(px(if display.compact {
-                RESOURCE_COMPACT_ROW_HEIGHT
-            } else {
-                RESOURCE_ROW_HEIGHT
-            }))
-            .flex_none()
-            .relative()
-            .overflow_hidden()
-            .cursor_pointer()
-            .when(active && focus_ring, |this| {
-                this.border_1().border_color(cx.theme().ring)
-            })
-            .when(selected, |this| {
-                // A brand-orange edge marks the selection; it carries no text, so the bright
-                // brand shade is safe here.
-                this.bg(cx.theme().list_active).child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(3.))
-                        .bg(cx.theme().list_active_border),
-                )
-            })
-            .when(!selected, |this| {
-                this.hover(|style| style.bg(cx.theme().list_hover))
-                    .active(|style| style.bg(cx.theme().secondary_active))
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_1()
-                    .gap_3()
-                    .w_full()
-                    .min_w_0()
-                    .px_4()
-                    .py_1()
-                    .when(selecting, |this| {
-                        this.child(Self::render_row_checkbox(
-                            "resource-row-check",
-                            row,
-                            labels,
-                            selected,
-                            cx,
-                        ))
-                    })
-                    .when(display.show_kind, |this| {
-                        this.child(Self::render_row_kind_icon(row.kind, labels, selected, cx))
-                    })
-                    .child(copy)
-                    .when(labels.installed_nowhere, |this| {
-                        this.child(
-                            div()
-                                .flex_none()
-                                .self_center()
-                                .child(Self::render_installed_nowhere_badge()),
-                        )
-                    }),
-            )
-            .when(index + 1 < count, |this| {
-                this.child(
-                    div()
-                        .mx_4()
-                        .h(px(1.))
-                        .flex_none()
-                        .bg(cx.theme().border.opacity(0.7)),
-                )
-            })
-            .block_mouse_except_scroll()
-            .on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    this.click_resource(resource_id.clone(), event.modifiers(), window, cx);
+        list_row_selection(
+            resource_item_id("resource-row", labels),
+            label,
+            selected,
+            cx,
+        )
+        .accessibility_id(labels.accessibility_id.clone())
+        .aria_position_in_set(index + 1)
+        .aria_size_of_set(count)
+        .when(
+            active,
+            gpui::StatefulInteractiveElement::aria_active_descendant,
+        )
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .h(px(if display.compact {
+            RESOURCE_COMPACT_ROW_HEIGHT
+        } else {
+            RESOURCE_ROW_HEIGHT
+        }))
+        .flex_none()
+        .overflow_hidden()
+        .when(active && focus_ring, |this| {
+            this.border_1().border_color(cx.theme().ring)
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_1()
+                .gap_3()
+                .w_full()
+                .min_w_0()
+                .px_4()
+                .py_1()
+                .when(selecting, |this| {
+                    this.child(Self::render_row_checkbox(
+                        "resource-row-check",
+                        row,
+                        labels,
+                        selected,
+                        cx,
+                    ))
+                })
+                .when(display.show_kind, |this| {
+                    this.child(Self::render_row_kind_icon(row.kind, labels, selected, cx))
+                })
+                .child(copy)
+                .when(labels.installed_nowhere, |this| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .self_center()
+                            .child(Self::render_installed_nowhere_badge()),
+                    )
                 }),
+        )
+        .when(index + 1 < count, |this| {
+            this.child(
+                div()
+                    .mx_4()
+                    .h(px(1.))
+                    .flex_none()
+                    .bg(cx.theme().border.opacity(0.7)),
             )
-            .context_menu(self.row_context_menu(row, cx))
-            .into_any_element()
+        })
+        .block_mouse_except_scroll()
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                this.click_resource(resource_id.clone(), event.modifiers(), window, cx);
+            }),
+        )
+        .context_menu(self.row_context_menu(row, cx))
+        .into_any_element()
     }
 
     #[allow(clippy::too_many_lines)] // One flat menu, read top to bottom.

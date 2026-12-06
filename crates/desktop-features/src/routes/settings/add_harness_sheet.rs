@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::sheet_footer::sheet_footer;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Role, SharedString, Subscription, Task, Window,
     div, prelude::*, px,
@@ -240,10 +241,7 @@ impl AddHarnessSheet {
         };
         let saving = this.saving;
         let save = sheet.clone();
-        h_flex()
-            .w_full()
-            .items_center()
-            .gap_2()
+        sheet_footer()
             .child(
                 div()
                     .id("add-harness-saved-as")

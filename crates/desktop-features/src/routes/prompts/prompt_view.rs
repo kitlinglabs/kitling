@@ -28,6 +28,7 @@ use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::paged_collection::PageAcceptance;
 use desktop_app::query_state::QueryLoadState;
 use desktop_app::supervisor::LibraryRequestHandle;
+use desktop_ui::primitives::copy::CopiedFeedback;
 use desktop_ui::primitives::window_drag::WindowDrag;
 
 pub(crate) const PROMPT_LIST_CONTEXT: &str = "PromptList";
@@ -168,7 +169,7 @@ pub struct PromptView {
     pending_copy: Option<PromptId>,
     detail_busy: BusyRetry,
     copy_busy: BusyRetry,
-    copied_reset: Option<Task<()>>,
+    copied: CopiedFeedback,
     harness_connected: Option<bool>,
     /// The harnesses the page shows this prompt's command for.
     prompt_clients: Vec<desktop_app::agent_setup::McpClient>,
@@ -334,7 +335,7 @@ impl PromptView {
             pending_copy: None,
             detail_busy: BusyRetry::default(),
             copy_busy: BusyRetry::default(),
-            copied_reset: None,
+            copied: CopiedFeedback::default(),
             harness_connected: None,
             prompt_clients: crate::features::agent_facts::prompt_clients(None),
             harness_read: None,
@@ -979,8 +980,6 @@ impl PromptView {
     }
 }
 
-const COPIED_CHECK_DURATION: std::time::Duration = std::time::Duration::from_secs(2);
-
 fn copy_prompt_from_list(prompt: &Prompt, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt.content.clone()));
     window.push_notification(
@@ -994,18 +993,11 @@ impl PromptView {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
             self.body.read(cx).value().to_string(),
         ));
-        self.copied_reset = Some(cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(COPIED_CHECK_DURATION).await;
-            let _ = view.update(cx, |this, cx| {
-                this.copied_reset = None;
-                cx.notify();
-            });
-        }));
-        cx.notify();
+        self.copied.show((), |view: &mut Self| &mut view.copied, cx);
     }
 
-    const fn shows_copied(&self) -> bool {
-        self.copied_reset.is_some()
+    fn shows_copied(&self) -> bool {
+        self.copied.shows(&())
     }
 }
 

@@ -154,6 +154,40 @@ pub fn plain_status_line(
         .child(label)
 }
 
+/// A warning said in a sentence beside a triangle in its tone's colour.
+///
+/// The words take the body colour and wrap beside the mark. It is a status named by its words; an error that must
+/// interrupt sets `.role(Role::Alert)`.
+pub fn warning_line(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    tone: Tone,
+    cx: &App,
+) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
+    let text = text.into();
+    h_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Status)
+        .aria_label(text.clone())
+        .items_start()
+        .gap_2()
+        .text_sm()
+        .child(
+            Icon::new(IconName::TriangleAlert)
+                .size_4()
+                .flex_none()
+                .mt_0p5()
+                .text_color(tone.text_color(cx)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_color(cx.theme().foreground)
+                .child(text),
+        )
+}
+
 fn line(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -249,6 +283,12 @@ mod tests {
                         cx,
                     ))
                     .child(busy_line("source-status", "Checking", cx))
+                    .child(warning_line(
+                        "share-warning",
+                        "Not a marketplace yet.",
+                        Tone::Warning,
+                        cx,
+                    ))
             }
         }
         cx.update(gpui_component::init);
@@ -259,6 +299,7 @@ mod tests {
                 ("draft-status", "Unsaved changes", Role::Label),
                 ("library-status", "Watching", Role::Status),
                 ("source-status", "Checking", Role::Status),
+                ("share-warning", "Not a marketplace yet.", Role::Status),
             ] {
                 let node = crate::rendered_node(window, id);
                 assert_eq!(node.role(), Some(role));

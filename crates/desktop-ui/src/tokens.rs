@@ -17,6 +17,8 @@ pub const WINDOW_TOOLBAR_HEIGHT: f32 = 44.;
 pub const RESOURCE_PANEL_HEADER_HEIGHT: f32 = WINDOW_TOOLBAR_HEIGHT;
 pub const RESOURCE_LIST_MIN_WIDTH: f32 = 180.;
 pub const RESOURCE_LIST_MAX_WIDTH: f32 = 520.;
+/// The brand-coloured edge at the start of a selected list row.
+pub const LIST_SELECTION_EDGE_WIDTH: f32 = 3.;
 
 /// Canonical presentation measurements for the desktop sidebar and titlebar.
 ///
