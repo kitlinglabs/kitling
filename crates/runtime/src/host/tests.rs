@@ -1,6 +1,7 @@
 use super::{Access, Host, LaneDriver, authorize};
 use crate::library::LibraryRuntime;
 use crate::preferences::AgentWritePolicy;
+use crate::test_support::{TestLibrary, TestResult, claude_code_only, test_library};
 use domain::resource::ResourceKind;
 use engine::operation::Actor;
 use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
@@ -13,26 +14,18 @@ use std::sync::Arc;
 use storage::library_location::resolve_library_location;
 use tempfile::TempDir;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
 struct Fixture {
     root: TempDir,
     host: Host,
 }
 
-fn fixture(policy: AgentWritePolicy) -> Result<Fixture, Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(&home)?;
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        HarnessConfiguration::default(),
-        HarnessEnvironment::for_home(&home),
-    )?;
+fn fixture(policy: AgentWritePolicy) -> TestResult<Fixture> {
+    let (library, runtime) = test_library(HarnessConfiguration::default(), &[])?;
     let host = Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(move || policy);
-    Ok(Fixture { root, host })
+    Ok(Fixture {
+        root: library.folder,
+        host,
+    })
 }
 
 fn send(host: &Host, actor: &str, request: Request) -> Response {
@@ -180,10 +173,7 @@ fn create_get_and_conditional_update_round_trip_etags() -> TestResult {
     Ok(())
 }
 
-fn revisions(
-    host: &Host,
-    selector: &str,
-) -> Result<Vec<domain::revision::ResourceRevision>, Box<dyn std::error::Error>> {
+fn revisions(host: &Host, selector: &str) -> TestResult<Vec<domain::revision::ResourceRevision>> {
     let id = field(&send(host, "app", get(selector)), "id")
         .and_then(Value::as_str)
         .ok_or("resource id")?
@@ -506,16 +496,7 @@ fn prompt_mutations_run_through_the_write_fifo_with_etags() -> TestResult {
 fn interrupting_the_directory_answers_a_request_waiting_on_an_undriven_lane() -> TestResult {
     use crate::host::HostDirectory;
     use crate::ipc::Handler as _;
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(&home)?;
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        HarnessConfiguration::default(),
-        HarnessEnvironment::for_home(&home),
-    )?;
+    let (_library, runtime) = test_library(HarnessConfiguration::default(), &[])?;
     // Nothing drives an external host's lanes here, as when the app quits mid-request.
     let host = Arc::new(
         Host::new(Arc::new(runtime), LaneDriver::External).with_policy(|| AgentWritePolicy::On),
@@ -547,18 +528,8 @@ fn interrupting_the_directory_answers_a_request_waiting_on_an_undriven_lane() ->
 #[test]
 fn create_responses_report_create_time_delivery_per_harness() -> TestResult {
     use domain::harness::HarnessId;
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(home.join(".claude"))?;
-    let configuration = HarnessConfiguration::default();
-    configuration.replace(true, [HarnessId::ClaudeCode]);
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        configuration,
-        HarnessEnvironment::for_home(&home),
-    )?;
+    let (library, runtime) = test_library(claude_code_only(), &[".claude"])?;
+    let home = &library.home;
     let host =
         Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
 
@@ -582,16 +553,7 @@ fn create_responses_report_create_time_delivery_per_harness() -> TestResult {
 #[test]
 fn agent_changes_are_reported_with_the_version_before_them() -> TestResult {
     use std::sync::Mutex;
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(&home)?;
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        HarnessConfiguration::default(),
-        HarnessEnvironment::for_home(&home),
-    )?;
+    let (_library, runtime) = test_library(HarnessConfiguration::default(), &[])?;
     let changes = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&changes);
     let host = Host::new(Arc::new(runtime), LaneDriver::Inline)
@@ -656,16 +618,7 @@ fn agent_changes_are_reported_with_the_version_before_them() -> TestResult {
 #[test]
 fn an_agent_change_is_reported_from_its_own_commit() -> TestResult {
     use std::sync::Mutex;
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(&home)?;
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        HarnessConfiguration::default(),
-        HarnessEnvironment::for_home(&home),
-    )?;
+    let (_library, runtime) = test_library(HarnessConfiguration::default(), &[])?;
     let changes = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&changes);
     let host = Host::new(Arc::new(runtime), LaneDriver::Inline)
@@ -751,19 +704,8 @@ fn status_is_read_only_and_does_not_drive_queued_work() -> TestResult {
 
 #[test]
 fn status_names_the_write_policy_the_targets_and_running_work() -> TestResult {
-    use domain::harness::HarnessId;
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(home.join(".claude"))?;
-    let configuration = HarnessConfiguration::default();
-    configuration.replace(true, [HarnessId::ClaudeCode]);
-    let runtime = Arc::new(LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        configuration,
-        HarnessEnvironment::for_home(&home),
-    )?);
+    let (_library, runtime) = test_library(claude_code_only(), &[".claude"])?;
+    let runtime = Arc::new(runtime);
     for (policy, expected) in [(AgentWritePolicy::On, "on"), (AgentWritePolicy::Off, "off")] {
         let host = Host::new(Arc::clone(&runtime), LaneDriver::Inline).with_policy(move || policy);
         let status = send(&host, "agent:codex", Request::Status);
@@ -886,7 +828,7 @@ fn the_host_directory_is_keyed_by_library_identity() -> TestResult {
     let library = root.path().join("library");
     let moved = root.path().join("moved");
     std::fs::create_dir_all(&library)?;
-    let open = |path: &std::path::Path| -> Result<Arc<Host>, Box<dyn std::error::Error>> {
+    let open = |path: &std::path::Path| -> TestResult<Arc<Host>> {
         let runtime = LibraryRuntime::open(
             resolve_library_location(path)?,
             HarnessConfiguration::default(),
@@ -928,7 +870,7 @@ fn the_host_directory_is_keyed_by_library_identity() -> TestResult {
 
 fn previewed_folder(
     fixture: &Fixture,
-) -> Result<(String, protocol::install_preview::InstallPreviewDto), Box<dyn std::error::Error>> {
+) -> TestResult<(String, protocol::install_preview::InstallPreviewDto)> {
     let folder = fixture.root.path().join("release-notes");
     std::fs::create_dir_all(folder.join("scripts"))?;
     std::fs::write(
@@ -992,7 +934,7 @@ fn import_with(
     }
 }
 
-fn skill_count(fixture: &Fixture) -> Result<u64, Box<dyn std::error::Error>> {
+fn skill_count(fixture: &Fixture) -> TestResult<u64> {
     let listed = send(
         &fixture.host,
         "app",
@@ -1100,7 +1042,7 @@ fn delivered(fixture: &Fixture, file: &str) -> std::path::PathBuf {
 }
 
 #[cfg(unix)]
-fn mode(path: &std::path::Path) -> Result<u32, Box<dyn std::error::Error>> {
+fn mode(path: &std::path::Path) -> TestResult<u32> {
     use std::os::unix::fs::PermissionsExt as _;
     Ok(std::fs::metadata(path)?.permissions().mode() & 0o777)
 }
@@ -1299,7 +1241,7 @@ fn source_requests_are_rate_limited_by_caller_class() -> TestResult {
 
 fn fixture_with_git(
     locate: impl Fn() -> Result<crate::git::Git, crate::git::GitError> + Send + Sync + 'static,
-) -> Result<Fixture, Box<dyn std::error::Error>> {
+) -> TestResult<Fixture> {
     let Fixture { root, host } = fixture(AgentWritePolicy::On)?;
     let sources = crate::git::sources::GitSources::with_locator(
         Some(root.path().join("cache")),
@@ -1386,7 +1328,7 @@ fn a_cli_create_writes_no_copy_where_an_enabled_plugin_provides_it() -> TestResu
         configuration.replace(true, [HarnessId::ClaudeCode]);
         configuration
     };
-    let open = |root: &std::path::Path| -> Result<Host, Box<dyn std::error::Error>> {
+    let open = |root: &std::path::Path| -> TestResult<Host> {
         let library = root.join("library");
         std::fs::create_dir_all(&library)?;
         std::fs::create_dir_all(root.join("home/.claude"))?;
@@ -1443,19 +1385,7 @@ fn a_cli_create_writes_no_copy_where_an_enabled_plugin_provides_it() -> TestResu
 /// observes the plugins first, so its delivery decision never waits on them.
 #[test]
 fn an_inline_host_observes_plugins_only_before_a_write() -> TestResult {
-    use domain::harness::HarnessId;
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(home.join(".claude"))?;
-    let configuration = HarnessConfiguration::default();
-    configuration.replace(true, [HarnessId::ClaudeCode]);
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        configuration,
-        HarnessEnvironment::for_home(&home),
-    )?;
+    let (_library, runtime) = test_library(claude_code_only(), &[".claude"])?;
     let host =
         Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
     assert!(!host.runtime().plugins_observed());
@@ -1495,22 +1425,16 @@ fn an_inline_host_observes_plugins_only_before_a_write() -> TestResult {
 #[test]
 fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
     use domain::harness::HarnessId;
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(&home)?;
-    let configuration = HarnessConfiguration::default();
-    configuration.replace(true, [HarnessId::ClaudeCode]);
-    let host = Host::new(
-        Arc::new(LibraryRuntime::open(
-            resolve_library_location(&library)?,
-            configuration,
-            HarnessEnvironment::for_home(&home),
-        )?),
-        LaneDriver::Inline,
-    )
-    .with_policy(|| AgentWritePolicy::On);
+    let (
+        TestLibrary {
+            folder: _root,
+            home,
+            library,
+        },
+        runtime,
+    ) = test_library(claude_code_only(), &[])?;
+    let host =
+        Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
     // Claude Code is not set up yet, so the create delivers nothing.
     let created = send(&host, "cli:test", create("Notes"));
     assert!(created.ok, "{created:?}");
@@ -1566,25 +1490,13 @@ fn an_explicit_install_to_a_plugin_provided_target_is_refused() -> TestResult {
 #[test]
 fn a_project_instruction_refusal_reads_as_its_own_sentence() -> TestResult {
     use domain::harness::HarnessId;
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
+    let (TestLibrary { folder: root, .. }, runtime) =
+        test_library(claude_code_only(), &[".claude"])?;
     let project = root.path().join("demo");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(home.join(".claude"))?;
     std::fs::create_dir_all(&project)?;
     std::fs::write(project.join("CLAUDE.md"), "# The project's own\n")?;
-    let configuration = HarnessConfiguration::default();
-    configuration.replace(true, [HarnessId::ClaudeCode]);
-    let host = Host::new(
-        Arc::new(LibraryRuntime::open(
-            resolve_library_location(&library)?,
-            configuration,
-            HarnessEnvironment::for_home(&home),
-        )?),
-        LaneDriver::Inline,
-    )
-    .with_policy(|| AgentWritePolicy::On);
+    let host =
+        Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
     let created = send(
         &host,
         "cli:test",
@@ -1671,27 +1583,20 @@ fn publish(selector: &str, revision_id: &str, if_match: &str) -> Request {
     }
 }
 
-fn delivering_fixture() -> Result<(Fixture, std::path::PathBuf), Box<dyn std::error::Error>> {
-    use domain::harness::HarnessId;
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(home.join(".claude"))?;
-    let configuration = HarnessConfiguration::default();
-    configuration.replace(true, [HarnessId::ClaudeCode]);
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        configuration,
-        HarnessEnvironment::for_home(&home),
-    )?;
+fn delivering_fixture() -> TestResult<(Fixture, std::path::PathBuf)> {
+    let (
+        TestLibrary {
+            folder: root, home, ..
+        },
+        runtime,
+    ) = test_library(claude_code_only(), &[".claude"])?;
     let host =
         Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::On);
     let delivered = home.join(".claude/skills/kitling/skills/review/SKILL.md");
     Ok((Fixture { root, host }, delivered))
 }
 
-fn operation_kinds(fixture: &Fixture) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+fn operation_kinds(fixture: &Fixture) -> TestResult<Vec<String>> {
     Ok(
         storage::library_store::LibraryStore::open(fixture.root.path().join("library"))?
             .operations(None)?

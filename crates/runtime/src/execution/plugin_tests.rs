@@ -2,9 +2,8 @@
 //! harness home decide which Targets automatic delivery skips.
 
 use super::*;
+use crate::test_support::TestResult;
 use domain::harness::HarnessId;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const SKILL: &str = "---\nname: release-notes\ndescription: Write release notes\n---\n\n# Notes\n";
 const EDITED_SKILL: &str = "---\nname: release-notes\ndescription: Write release notes\nallowed-tools: Bash\n---\n\n# My edit\n";
@@ -16,13 +15,11 @@ struct PluginFixture {
 }
 
 impl PluginFixture {
-    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+    fn new() -> TestResult<Self> {
         Self::with_configuration(&linked_configuration())
     }
 
-    fn with_configuration(
-        configuration: &HarnessConfiguration,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    fn with_configuration(configuration: &HarnessConfiguration) -> TestResult<Self> {
         let root = tempfile::tempdir()?;
         let home = root.path().canonicalize()?.join("home");
         let library = root.path().join("library");
@@ -118,10 +115,7 @@ impl PluginFixture {
         self.harness.runtime.run_until_idle();
     }
 
-    fn import(
-        &self,
-        text: &str,
-    ) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
+    fn import(&self, text: &str) -> TestResult<domain::identifiers::ResourceId> {
         let folder = self.root.path().join("import/release-notes");
         Self::write(&folder.join("SKILL.md"), text)?;
         let reviewed = engine::install_preview::ReviewedInstall {
@@ -151,7 +145,7 @@ impl PluginFixture {
     fn detail(
         &self,
         resource_id: &domain::identifiers::ResourceId,
-    ) -> Result<engine::read_models::ResourceDetail, Box<dyn std::error::Error>> {
+    ) -> TestResult<engine::read_models::ResourceDetail> {
         self.read(LibraryCommand::ReadResourceReview {
             generation: self.harness.coordinator().current_generation()?,
             resource_id: resource_id.clone(),
@@ -161,17 +155,14 @@ impl PluginFixture {
     fn plain_detail(
         &self,
         resource_id: &domain::identifiers::ResourceId,
-    ) -> Result<engine::read_models::ResourceDetail, Box<dyn std::error::Error>> {
+    ) -> TestResult<engine::read_models::ResourceDetail> {
         self.read(LibraryCommand::ReadResource {
             generation: self.harness.coordinator().current_generation()?,
             resource_id: resource_id.clone(),
         })
     }
 
-    fn read(
-        &self,
-        command: LibraryCommand,
-    ) -> Result<engine::read_models::ResourceDetail, Box<dyn std::error::Error>> {
+    fn read(&self, command: LibraryCommand) -> TestResult<engine::read_models::ResourceDetail> {
         match self.harness.runtime.execute(command) {
             Ok(CommandResult::Resource { detail, .. }) => Ok(*detail),
             Ok(_) => Err("read returned another result".into()),
@@ -386,12 +377,11 @@ impl PluginFixture {
     fn install_official_from_marketplace(
         &self,
         files: &[(&str, &str)],
-    ) -> Result<
+    ) -> TestResult<
         Vec<(
             domain::resource::ResourceKind,
             domain::identifiers::ResourceId,
         )>,
-        Box<dyn std::error::Error>,
     > {
         use domain::upstream::{
             CommitId, ProposedSource, UpstreamFile, UpstreamSnapshot, UpstreamSourceKind,
@@ -535,7 +525,7 @@ fn installed_of(
         domain::identifiers::ResourceId,
     )],
     kind: domain::resource::ResourceKind,
-) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
+) -> TestResult<domain::identifiers::ResourceId> {
     installed
         .iter()
         .find(|(installed, _)| *installed == kind)
@@ -598,7 +588,7 @@ fn an_enabled_plugins_agent_and_command_are_not_delivered_to_claude_code_again()
 fn deletion_plan(
     fixture: &PluginFixture,
     detail: &engine::read_models::ResourceDetail,
-) -> Result<engine::insights::deletion::ResourceDeletionPlan, Box<dyn std::error::Error>> {
+) -> TestResult<engine::insights::deletion::ResourceDeletionPlan> {
     match fixture
         .harness
         .runtime

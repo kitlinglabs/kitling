@@ -15,8 +15,7 @@ use storage::library_location::resolve_library_location;
 use tempfile::TempDir;
 
 use super::*;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use crate::test_support::TestResult;
 
 const SKILL: &str = "---\nname: ui-ux-review\ndescription: Reviews a screen.\n---\n# Review\n";
 
@@ -60,7 +59,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+    fn new() -> TestResult<Self> {
         let temp = tempfile::tempdir()?;
         for folder in ["home", "library"] {
             fs::create_dir_all(temp.path().join(folder))?;
@@ -86,7 +85,7 @@ impl Fixture {
         self.temp.path().join("home")
     }
 
-    fn clone(&self, name: &str, url: Option<&str>) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    fn clone(&self, name: &str, url: Option<&str>) -> TestResult<PathBuf> {
         let clone = self.temp.path().join(name);
         fs::create_dir_all(&clone)?;
         git(
@@ -106,7 +105,7 @@ impl Fixture {
         git(&self.home(), clone, &["commit", "--quiet", "-m", "publish"])
     }
 
-    fn states(&self) -> Result<Vec<PublicationState>, Box<dyn std::error::Error>> {
+    fn states(&self) -> TestResult<Vec<PublicationState>> {
         Ok(state(&self.runtime, &self.skill)?
             .into_iter()
             .map(|status| status.state)
@@ -266,7 +265,7 @@ fn candidates_come_from_publications_projects_and_follows() -> TestResult {
     )?;
     let followed_clone = fixture.clone("followed", Some("git@github.com:acme/team-plugins.git"))?;
     let plain = fixture.clone("plain", Some("https://github.com/acme/app"))?;
-    let publication = |clone: &Path, at_ms| -> Result<Publication, Box<dyn std::error::Error>> {
+    let publication = |clone: &Path, at_ms| -> TestResult<Publication> {
         Ok(Publication {
             resource_id: fixture.skill.clone(),
             clone_path: clone.to_path_buf(),

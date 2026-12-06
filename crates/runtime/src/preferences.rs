@@ -995,6 +995,7 @@ pub(crate) fn preference_file_path_in(home: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestResult;
     use std::os::unix::fs::PermissionsExt as _;
     use tempfile::tempdir;
 
@@ -1176,8 +1177,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn agent_write_policy_in_a_home_stays_in_its_support_folder()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn agent_write_policy_in_a_home_stays_in_its_support_folder() -> TestResult {
         let temporary = tempdir()?;
         let home = temporary.path();
         assert_eq!(load_agent_write_policy_in(home), AgentWritePolicy::On);

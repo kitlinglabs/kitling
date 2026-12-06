@@ -7,7 +7,7 @@ use protocol::{
 };
 use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use crate::test_support::TestResult;
 
 struct Echo;
 
@@ -187,17 +187,17 @@ fn malformed_requests_get_usage_errors_and_the_session_continues() -> TestResult
 #[test]
 fn a_host_directory_routes_real_requests_through_the_socket() -> TestResult {
     use crate::host::{Host, HostDirectory, LaneDriver};
-    use crate::library::LibraryRuntime;
     use crate::preferences::AgentWritePolicy;
-    use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
-    let directory = tempfile::tempdir()?;
-    let library = directory.path().join("library");
-    std::fs::create_dir_all(&library)?;
-    let runtime = LibraryRuntime::open(
-        storage::library_location::resolve_library_location(&library)?,
-        HarnessConfiguration::default(),
-        HarnessEnvironment::for_home(directory.path().join("home")),
-    )?;
+    use crate::test_support::{TestLibrary, test_library};
+    use harnesses::configuration::HarnessConfiguration;
+    let (
+        TestLibrary {
+            folder: directory,
+            library,
+            ..
+        },
+        runtime,
+    ) = test_library(HarnessConfiguration::default(), &[])?;
     let hosts = Arc::new(HostDirectory::default());
     hosts.insert(Arc::new(
         Host::new(Arc::new(runtime), LaneDriver::Inline).with_policy(|| AgentWritePolicy::Off),

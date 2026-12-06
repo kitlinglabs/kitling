@@ -4,6 +4,7 @@
 use super::*;
 use crate::library::LibraryRuntime;
 use crate::outcomes::LibraryMutationUpdate;
+use crate::test_support::{TestResult, test_library};
 use domain::catalog::{CatalogCategory, public_key_of, sign_catalog};
 use domain::upstream::{CommitId, UpstreamFile, UpstreamPin, UpstreamSource};
 use engine::commands::{CommandResult, LibraryCommand};
@@ -11,15 +12,12 @@ use engine::install_preview::{InstallDecision, ReviewedInstall};
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::upstream::ReviewedMember;
 use flate2::{Compression, write::GzEncoder};
-use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
+use harnesses::configuration::HarnessConfiguration;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
-use storage::library_location::resolve_library_location;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const PRIMARY_TEST_SEED: [u8; 32] = [0x11; 32];
 const BACKUP_TEST_SEED: [u8; 32] = [0x22; 32];
@@ -51,7 +49,7 @@ fn pick_files(content: &str) -> Vec<UpstreamFile> {
     }]
 }
 
-fn digest_of(fill: char, content: &str) -> Result<String, Box<dyn std::error::Error>> {
+fn digest_of(fill: char, content: &str) -> TestResult<String> {
     Ok(
         UpstreamSnapshot::new(CommitId::parse(&commit(fill))?, pick_files(content))?
             .upstream_digest
@@ -79,7 +77,7 @@ fn catalog_json(sequence: u64, pick: Option<(char, &str)>) -> String {
         .to_string()
 }
 
-fn signed(payload: &str, seed: &[u8; 32]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+fn signed(payload: &str, seed: &[u8; 32]) -> TestResult<Vec<u8>> {
     Ok(sign_catalog(payload, seed)?)
 }
 
@@ -157,7 +155,7 @@ fn config(bundled: Vec<u8>, directory: Option<PathBuf>) -> CatalogConfig {
     }
 }
 
-fn sources_of(runtime: &LibraryRuntime) -> Result<Vec<UpstreamSource>, Box<dyn std::error::Error>> {
+fn sources_of(runtime: &LibraryRuntime) -> TestResult<Vec<UpstreamSource>> {
     Ok(crate::sources::source_statuses(runtime)?
         .into_iter()
         .map(|status| status.source)
@@ -172,7 +170,7 @@ struct Library {
 fn offered(
     library: &Library,
     catalog: &KitlingCatalog,
-) -> Result<Vec<(UpstreamPin, UpstreamPin)>, Box<dyn std::error::Error>> {
+) -> TestResult<Vec<(UpstreamPin, UpstreamPin)>> {
     let current = catalog.current();
     let access = crate::sources::UpdateAccess {
         catalog: Some(&current),
@@ -194,19 +192,10 @@ fn offered(
     Ok(found)
 }
 
-fn library() -> Result<Library, Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(&home)?;
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        HarnessConfiguration::default(),
-        HarnessEnvironment::for_home(&home),
-    )?;
+fn library() -> TestResult<Library> {
+    let (library, runtime) = test_library(HarnessConfiguration::default(), &[])?;
     Ok(Library {
-        _root: root,
+        _root: library.folder,
         runtime,
     })
 }
@@ -215,7 +204,7 @@ fn reviewed_install(
     library: &Library,
     transport: &dyn CatalogTransport,
     entry: &CatalogEntry,
-) -> Result<LibraryMutation, Box<dyn std::error::Error>> {
+) -> TestResult<LibraryMutation> {
     let snapshot = download_pick(transport, entry)?;
     let preview =
         crate::sources::preview_install(&library.runtime, &entry.source_kind(), &snapshot, None)?;
@@ -254,7 +243,7 @@ fn reviewed_install(
     ))
 }
 
-fn rename_installed(library: &Library) -> Result<(), Box<dyn std::error::Error>> {
+fn rename_installed(library: &Library) -> TestResult {
     use engine::commands::CommandResult;
     for status in crate::sources::source_statuses(&library.runtime)? {
         for member in status.members {
@@ -294,7 +283,7 @@ fn install(
     library: &Library,
     transport: &dyn CatalogTransport,
     entry: &CatalogEntry,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> TestResult {
     let mutation = reviewed_install(library, transport, entry)?;
     let generation = library.runtime.coordinator().current_generation()?;
     let result = library.runtime.execute(LibraryCommand::Mutate {
@@ -311,7 +300,7 @@ fn install(
     Ok(())
 }
 
-fn repository() -> Result<FakeTransport, Box<dyn std::error::Error>> {
+fn repository() -> TestResult<FakeTransport> {
     let transport = FakeTransport::default();
     for (fill, content) in [('a', NOTES_V1), ('b', NOTES_V2)] {
         transport.serve(
@@ -328,7 +317,7 @@ fn repository() -> Result<FakeTransport, Box<dyn std::error::Error>> {
     Ok(transport)
 }
 
-fn entry(catalog: &KitlingCatalog) -> Result<CatalogEntry, Box<dyn std::error::Error>> {
+fn entry(catalog: &KitlingCatalog) -> TestResult<CatalogEntry> {
     Ok(catalog
         .current()
         .entries
@@ -680,11 +669,7 @@ fn installing_a_pick_twice_is_refused_as_already_added() -> TestResult {
 const GIT_MARKER_ENV: &str = "KITLING_TEST_GIT_MARKER";
 const RUN_GIT_ENV: &str = "KITLING_TEST_RUN_GIT";
 
-fn run_child_with_fake_git(
-    bin: &Path,
-    marker: &Path,
-    run_git: bool,
-) -> Result<bool, Box<dyn std::error::Error>> {
+fn run_child_with_fake_git(bin: &Path, marker: &Path, run_git: bool) -> TestResult<bool> {
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command
         .args([
@@ -835,7 +820,7 @@ fn a_moved_pick_is_offered_then_skipped_or_taken() -> TestResult {
         None,
     ));
     install(&library, &transport, &entry(&catalog)?)?;
-    let check = |now_ms: i64| -> Result<_, Box<dyn std::error::Error>> {
+    let check = |now_ms: i64| -> TestResult<_> {
         let current = catalog.current();
         let access = UpdateAccess {
             git: None,

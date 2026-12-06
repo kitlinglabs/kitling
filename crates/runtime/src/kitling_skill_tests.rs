@@ -3,17 +3,13 @@ use super::{
     plan_disable, read,
 };
 use crate::library::LibraryRuntime;
-use domain::harness::HarnessId;
+use crate::test_support::{TestLibrary, TestResult, claude_code_only, test_library};
 use domain::inputs::CreateResourceInput;
 use domain::resource::{InvocationPolicy, ResourceKind};
 use engine::commands::LibraryCommand;
 use engine::mutations::LibraryMutation;
-use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
 use std::path::PathBuf;
-use storage::library_location::resolve_library_location;
 use tempfile::TempDir;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
 fn the_shipped_skill_carries_its_marker_name_and_description() {
@@ -70,21 +66,11 @@ struct Fixture {
     runtime: LibraryRuntime,
 }
 
-fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    let library = root.path().join("library");
-    let home = root.path().join("home");
-    std::fs::create_dir_all(&library)?;
-    std::fs::create_dir_all(home.join(".claude"))?;
-    let configuration = HarnessConfiguration::default();
-    configuration.replace(true, [HarnessId::ClaudeCode]);
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&library)?,
-        configuration,
-        HarnessEnvironment::for_home(&home),
-    )?;
+fn fixture() -> TestResult<Fixture> {
+    let (TestLibrary { folder, home, .. }, runtime) =
+        test_library(claude_code_only(), &[".claude"])?;
     Ok(Fixture {
-        _root: root,
+        _root: folder,
         home,
         runtime,
     })

@@ -22,6 +22,8 @@ use super::trial::{ArmInput, TrialRequest, run_trial};
 use engine::eval_estimate::Parallelism;
 use engine::eval_run::{RunDepth, RunPass, RunPause};
 
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
 const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-4-5"}"#;
 const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"input_tokens":10,"output_tokens":5}}"#;
 const LOAD: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"kitling:haiku-writer"}}]}}"#;
@@ -37,11 +39,11 @@ struct Fixture {
     skill: SkillUnderEval,
 }
 
-fn skill() -> Result<Fixture, Box<dyn std::error::Error>> {
+fn skill() -> TestResult<Fixture> {
     skill_with(&[])
 }
 
-fn skill_with(extra: &[(&str, &str)]) -> Result<Fixture, Box<dyn std::error::Error>> {
+fn skill_with(extra: &[(&str, &str)]) -> TestResult<Fixture> {
     let folder = TempDir::new()?;
     let root = folder.path().join("haiku-writer");
     for &(path, content) in [
@@ -71,7 +73,7 @@ fn skill_with(extra: &[(&str, &str)]) -> Result<Fixture, Box<dyn std::error::Err
     Ok(Fixture { folder, skill })
 }
 
-fn fake_harness(folder: &Path, body: &str) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
+fn fake_harness(folder: &Path, body: &str) -> TestResult<HarnessSetup> {
     let script = folder.join("fake-claude");
     let record = folder.join("args");
     let pid = folder.join("pid");
@@ -120,7 +122,7 @@ fn trial(
     case: &str,
     timeout: Duration,
     cancel: &AtomicBool,
-) -> Result<TrialOutcome, Box<dyn std::error::Error>> {
+) -> TestResult<TrialOutcome> {
     let suite = fixture
         .skill
         .suite
@@ -157,8 +159,7 @@ fn arguments(folder: &Path) -> Vec<String> {
 }
 
 #[test]
-fn a_load_passes_a_should_load_case_and_the_sandbox_is_always_on()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_load_passes_a_should_load_case_and_the_sandbox_is_always_on() -> TestResult {
     let fixture = skill()?;
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
     let outcome = trial(
@@ -205,8 +206,7 @@ fn a_load_passes_a_should_load_case_and_the_sandbox_is_always_on()
 }
 
 #[test]
-fn no_load_passes_a_should_not_load_case_and_a_dash_prompt_stays_a_prompt()
--> Result<(), Box<dyn std::error::Error>> {
+fn no_load_passes_a_should_not_load_case_and_a_dash_prompt_stays_a_prompt() -> TestResult {
     let fixture = skill()?;
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, REPLY, RESULT]))?;
     assert_eq!(
@@ -241,7 +241,7 @@ fn no_load_passes_a_should_not_load_case_and_a_dash_prompt_stays_a_prompt()
 /// its answer (a should-load case fails, a shouldn't passes). A task trial that started and
 /// timed out fails with why: a hang never passes.
 #[test]
-fn crash_timeout_and_login_are_infrastructure() -> Result<(), Box<dyn std::error::Error>> {
+fn crash_timeout_and_login_are_infrastructure() -> TestResult {
     let fixture = skill_with(&[
         ("evals/writes/prompt.md", "Write a haiku about rain."),
         (
@@ -342,7 +342,7 @@ fn crash_timeout_and_login_are_infrastructure() -> Result<(), Box<dyn std::error
 }
 
 #[test]
-fn cancel_kills_the_child() -> Result<(), Box<dyn std::error::Error>> {
+fn cancel_kills_the_child() -> TestResult {
     let fixture = skill()?;
     let setup = fake_harness(
         fixture.folder.path(),
@@ -385,7 +385,7 @@ fn cancel_kills_the_child() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn the_child_environment_carries_no_app_secret() -> Result<(), Box<dyn std::error::Error>> {
+fn the_child_environment_carries_no_app_secret() -> TestResult {
     let fixture = skill()?;
     let env_file: PathBuf = fixture.folder.path().join("env");
     let setup = fake_harness(
@@ -413,9 +413,8 @@ fn the_child_environment_carries_no_app_secret() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
-fn the_delivered_digest_ignores_evals_and_follows_every_delivered_file()
--> Result<(), Box<dyn std::error::Error>> {
-    let digest = |extra: &[(&str, &str)]| -> Result<_, Box<dyn std::error::Error>> {
+fn the_delivered_digest_ignores_evals_and_follows_every_delivered_file() -> TestResult {
+    let digest = |extra: &[(&str, &str)]| -> TestResult<_> {
         Ok(skill_with(extra)?.skill.arm.delivered_digest())
     };
     let base = digest(&[])?;
@@ -444,7 +443,7 @@ fn the_delivered_digest_ignores_evals_and_follows_every_delivered_file()
 }
 
 #[test]
-fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::error::Error>> {
+fn a_run_counts_every_case_and_records_counts_only() -> TestResult {
     let fixture = skill()?;
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
     let suite = fixture.skill.suite.clone().ok_or("the fixture has tests")?;
@@ -528,7 +527,7 @@ fn meeting_harness(
     harness: HarnessId,
     meeting: &Path,
     together: usize,
-) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
+) -> TestResult<HarnessSetup> {
     fs::create_dir_all(folder)?;
     let body = format!(
         "touch '{meeting}/arrived.'$$\ni=0\nwhile [ \"$(ls '{meeting}' | wc -l)\" -lt {together} ] && [ $i -lt 2000 ]; do sleep 0.01; i=$((i+1)); done\n{}",
@@ -542,7 +541,7 @@ fn meeting_harness(
 }
 
 #[test]
-fn harnesses_run_side_by_side_each_with_its_workers() -> Result<(), Box<dyn std::error::Error>> {
+fn harnesses_run_side_by_side_each_with_its_workers() -> TestResult {
     let fixture = skill()?;
     let root = fixture.folder.path().to_path_buf();
     let table = [
@@ -610,8 +609,7 @@ fn harnesses_run_side_by_side_each_with_its_workers() -> Result<(), Box<dyn std:
 }
 
 #[test]
-fn a_standard_run_adds_a_third_trial_only_where_two_disagree()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_standard_run_adds_a_third_trial_only_where_two_disagree() -> TestResult {
     let fixture = skill()?;
     // The skill loads on the 2nd, 3rd and 4th calls only: `asks` (should load) fails then
     // passes, `unrelated` (shouldn't load) fails twice, and `asks`'s third call fails.
@@ -676,7 +674,7 @@ fn a_standard_run_adds_a_third_trial_only_where_two_disagree()
 /// A model the harness doesn't know fails every trial alike: the run stops at the first, and
 /// says which harness refused which model.
 #[test]
-fn a_model_the_harness_does_not_know_stops_the_run() -> Result<(), Box<dyn std::error::Error>> {
+fn a_model_the_harness_does_not_know_stops_the_run() -> TestResult {
     let fixture = skill()?;
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, UNKNOWN_MODEL]))?;
     let suite = fixture.skill.suite.clone().ok_or("the fixture has tests")?;
@@ -767,11 +765,7 @@ impl RunWaits for NotedWaits {
     }
 }
 
-fn refusing_first(
-    fixture: &Fixture,
-    refused: usize,
-    refusal: &[&str],
-) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
+fn refusing_first(fixture: &Fixture, refused: usize, refusal: &[&str]) -> TestResult<HarnessSetup> {
     let count = fixture.folder.path().join("calls");
     let body = format!(
         "n=$(( $(cat '{count}' 2>/dev/null || echo 0) + 1 ))\necho $n > '{count}'\nif [ $n -le {refused} ]; then\n{}\nexit 1\nfi\n{}",
@@ -812,8 +806,7 @@ fn noted_run(
 }
 
 #[test]
-fn a_usage_limit_pauses_the_run_and_runs_the_refused_trial_again()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_usage_limit_pauses_the_run_and_runs_the_refused_trial_again() -> TestResult {
     let fixture = skill()?;
     let limited = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1800000000}}"#;
     let refused = r#"{"type":"result","subtype":"success","is_error":true,"result":"You have hit your 5-hour limit"}"#;
@@ -845,7 +838,7 @@ fn a_usage_limit_pauses_the_run_and_runs_the_refused_trial_again()
 /// Signed out mid-run pauses too; a run whose waits don't pause keeps the trial as "not
 /// logged in", as before.
 #[test]
-fn a_sign_out_pauses_the_run_until_it_is_signed_in() -> Result<(), Box<dyn std::error::Error>> {
+fn a_sign_out_pauses_the_run_until_it_is_signed_in() -> TestResult {
     let fixture = skill()?;
     let setup = refusing_first(&fixture, 1, &[INIT, NOT_LOGGED_IN])?;
     let request = quick_check(&fixture, vec![setup], 1);
@@ -873,8 +866,7 @@ fn a_sign_out_pauses_the_run_until_it_is_signed_in() -> Result<(), Box<dyn std::
 }
 
 #[test]
-fn the_token_budget_pauses_the_run_before_its_next_trial() -> Result<(), Box<dyn std::error::Error>>
-{
+fn the_token_budget_pauses_the_run_before_its_next_trial() -> TestResult {
     let fixture = skill()?;
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, REPLY, RESULT]))?;
     let request = quick_check(&fixture, vec![setup], 1);
@@ -900,7 +892,7 @@ fn the_token_budget_pauses_the_run_before_its_next_trial() -> Result<(), Box<dyn
 /// A harness says whether it is signed in by its spec's check's exit code (Claude Code: `auth
 /// status`); one with no check can't say.
 #[test]
-fn a_harness_says_whether_it_is_signed_in_by_its_check() -> Result<(), Box<dyn std::error::Error>> {
+fn a_harness_says_whether_it_is_signed_in_by_its_check() -> TestResult {
     use super::probe::{SignIn, signed_in};
     let fixture = skill()?;
     let signed_out = fake_harness(fixture.folder.path(), "exit 1")?;
@@ -924,7 +916,7 @@ fn a_harness_says_whether_it_is_signed_in_by_its_check() -> Result<(), Box<dyn s
 }
 
 #[test]
-fn only_a_trigger_trial_caps_its_turns() -> Result<(), Box<dyn std::error::Error>> {
+fn only_a_trigger_trial_caps_its_turns() -> TestResult {
     let fixture = skill_with(&[
         ("evals/writes/prompt.md", "Write a haiku about rain."),
         (
@@ -938,7 +930,7 @@ fn only_a_trigger_trial_caps_its_turns() -> Result<(), Box<dyn std::error::Error
         .suite
         .as_ref()
         .ok_or("the fixture has tests")?;
-    let arguments = |case: &str| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let arguments = |case: &str| -> TestResult<Vec<String>> {
         let case = suite
             .case(&CaseId::try_new(case)?)
             .ok_or("the case exists")?;
@@ -974,7 +966,7 @@ fn only_a_trigger_trial_caps_its_turns() -> Result<(), Box<dyn std::error::Error
 }
 
 #[test]
-fn a_filled_placeholder_is_never_filled_again() -> Result<(), Box<dyn std::error::Error>> {
+fn a_filled_placeholder_is_never_filled_again() -> TestResult {
     let fixture = skill()?;
     let mut setup = fake_harness(fixture.folder.path(), "")?;
     // The workspace placeholder, spelled so it can't read as a format argument.
@@ -1025,7 +1017,7 @@ fn a_filled_placeholder_is_never_filled_again() -> Result<(), Box<dyn std::error
 }
 
 #[test]
-fn the_effort_is_passed_only_when_chosen() -> Result<(), Box<dyn std::error::Error>> {
+fn the_effort_is_passed_only_when_chosen() -> TestResult {
     let fixture = skill()?;
     let mut setup = fake_harness(fixture.folder.path(), "")?;
     let mut spec = setup.spec.clone();
@@ -1069,7 +1061,7 @@ fn the_effort_is_passed_only_when_chosen() -> Result<(), Box<dyn std::error::Err
 }
 
 #[test]
-fn an_acp_trial_runs_the_handshake_and_grades_the_load() -> Result<(), Box<dyn std::error::Error>> {
+fn an_acp_trial_runs_the_handshake_and_grades_the_load() -> TestResult {
     let fixture = skill()?;
     let script = fixture.folder.path().join("fake-acp");
     fs::write(
@@ -1139,6 +1131,8 @@ mod process_supervision {
 
     use harnesses::trial::Next;
 
+    use super::TestResult;
+
     use crate::process::{self, Ending, MAX_LINE_BYTES, Reply, Stdin};
 
     /// Far above any deadline under test; only a regression gets near it.
@@ -1151,7 +1145,7 @@ mod process_supervision {
         command
     }
 
-    fn fifo(folder: &TempDir) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    fn fifo(folder: &TempDir) -> TestResult<std::path::PathBuf> {
         let path = folder.path().join("fifo");
         let made = Command::new("mkfifo").arg(&path).status()?;
         assert!(made.success(), "mkfifo");
@@ -1196,8 +1190,7 @@ mod process_supervision {
     }
 
     #[test]
-    fn a_child_that_closes_stdout_but_keeps_running_still_times_out()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_child_that_closes_stdout_but_keeps_running_still_times_out() -> TestResult {
         let folder = TempDir::new()?;
         let fifo = fifo(&folder)?;
         let mut command = sh(&format!(
@@ -1226,8 +1219,7 @@ mod process_supervision {
     }
 
     #[test]
-    fn a_child_that_exits_leaves_no_straggler_and_keeps_its_status()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_child_that_exits_leaves_no_straggler_and_keeps_its_status() -> TestResult {
         let folder = TempDir::new()?;
         let fifo = fifo(&folder)?;
         let mut command = sh(&format!(
@@ -1260,7 +1252,7 @@ mod process_supervision {
     }
 
     #[test]
-    fn stderr_past_the_cap_is_drained_not_cut_off() -> Result<(), Box<dyn std::error::Error>> {
+    fn stderr_past_the_cap_is_drained_not_cut_off() -> TestResult {
         let mut command = sh(&format!("head -c {BIG} /dev/zero >&2 || exit 9"));
         let finished = process::run(
             &mut command,
@@ -1288,8 +1280,7 @@ mod process_supervision {
     }
 
     #[test]
-    fn a_large_prompt_to_a_child_that_writes_first_does_not_deadlock()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_large_prompt_to_a_child_that_writes_first_does_not_deadlock() -> TestResult {
         let folder = TempDir::new()?;
         let mut command = writes_before_reading(&folder);
         let prompt = vec![b'p'; BIG];
@@ -1310,8 +1301,7 @@ mod process_supervision {
     }
 
     #[test]
-    fn a_large_first_message_to_a_conversation_does_not_deadlock()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_large_first_message_to_a_conversation_does_not_deadlock() -> TestResult {
         let folder = TempDir::new()?;
         let mut command = writes_before_reading(&folder);
         let first = vec!["p".repeat(BIG)];
@@ -1338,7 +1328,7 @@ mod process_supervision {
     }
 
     #[test]
-    fn a_line_past_the_cap_is_cut_and_counted() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_line_past_the_cap_is_cut_and_counted() -> TestResult {
         let mut command = sh(&format!(
             "head -c {} /dev/zero | tr '\\0' x; echo; echo end",
             MAX_LINE_BYTES + 10
@@ -1359,8 +1349,7 @@ mod process_supervision {
     }
 
     #[test]
-    fn a_conversation_writes_each_reply_and_stops_when_asked()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_conversation_writes_each_reply_and_stops_when_asked() -> TestResult {
         // Echoes each stdin line back, prefixed, until stdin closes.
         let mut command = sh("while read -r line; do echo \"got $line\"; done");
         let mut heard = Vec::new();
@@ -1392,7 +1381,7 @@ mod process_supervision {
     }
 
     #[test]
-    fn a_panic_while_reading_kills_the_child() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_panic_while_reading_kills_the_child() -> TestResult {
         let folder = TempDir::new()?;
         let fifo = fifo(&folder)?;
         let mut command = sh(&format!(
@@ -1418,7 +1407,7 @@ mod process_supervision {
 }
 
 #[test]
-fn a_panicking_trial_leaves_no_scratch_folder() -> Result<(), Box<dyn std::error::Error>> {
+fn a_panicking_trial_leaves_no_scratch_folder() -> TestResult {
     let fixture = skill()?;
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, RESULT]))?;
     let suite = fixture
@@ -1457,8 +1446,7 @@ fn a_panicking_trial_leaves_no_scratch_folder() -> Result<(), Box<dyn std::error
 /// A judge that can't answer (here, its command is gone) leaves the criterion ungraded rather
 /// than passing or failing the trial.
 #[test]
-fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> Result<(), Box<dyn std::error::Error>>
-{
+fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> TestResult {
     let fixture = skill_with(&[
         ("evals/judged/prompt.md", "Write a haiku about rain."),
         (
@@ -1509,7 +1497,7 @@ fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> Result<(), Box<dy
 /// Judge last: a trial another grader already failed is never judged; one whose other graders
 /// all passed is, once per judge grader.
 #[test]
-fn the_judge_runs_only_when_every_other_grader_passed() -> Result<(), Box<dyn std::error::Error>> {
+fn the_judge_runs_only_when_every_other_grader_passed() -> TestResult {
     let fixture = skill_with(&[
         ("evals/failed/prompt.md", "Write a haiku about rain."),
         (
@@ -1544,7 +1532,7 @@ fn the_judge_runs_only_when_every_other_grader_passed() -> Result<(), Box<dyn st
         .suite
         .as_ref()
         .ok_or("the fixture has tests")?;
-    let run = |case: &str| -> Result<TrialOutcome, Box<dyn std::error::Error>> {
+    let run = |case: &str| -> TestResult<TrialOutcome> {
         let case = suite
             .case(&CaseId::try_new(case)?)
             .ok_or("the case exists")?;
@@ -1587,7 +1575,7 @@ fn the_judge_runs_only_when_every_other_grader_passed() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn a_long_transcript_is_cut_without_holes() -> Result<(), Box<dyn std::error::Error>> {
+fn a_long_transcript_is_cut_without_holes() -> TestResult {
     let fixture = skill()?;
     let filler = "x".repeat(600 * 1024);
     let body = format!(
@@ -1635,7 +1623,7 @@ fn a_long_transcript_is_cut_without_holes() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-fn fake_mcp_harness(folder: &Path, body: &str) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
+fn fake_mcp_harness(folder: &Path, body: &str) -> TestResult<HarnessSetup> {
     let copy = folder.join("mcp-config-copy.json");
     fake_harness(
         folder,
@@ -1685,8 +1673,7 @@ fn mcp_trial(
 }
 
 #[test]
-fn an_mcp_trial_counts_the_servers_calls_and_errors_and_names_only_that_server()
--> Result<(), Box<dyn std::error::Error>> {
+fn an_mcp_trial_counts_the_servers_calls_and_errors_and_names_only_that_server() -> TestResult {
     let folder = TempDir::new()?;
     let sandbox = folder.path().join("sandbox");
     let scratch = folder.path().join("scratch");
@@ -1740,8 +1727,7 @@ fn an_mcp_trial_counts_the_servers_calls_and_errors_and_names_only_that_server()
 }
 
 #[test]
-fn an_mcp_trial_past_its_deadline_fails_as_unfinished_and_leaves_nothing()
--> Result<(), Box<dyn std::error::Error>> {
+fn an_mcp_trial_past_its_deadline_fails_as_unfinished_and_leaves_nothing() -> TestResult {
     let folder = TempDir::new()?;
     let scratch = folder.path().join("scratch");
     let setup = fake_mcp_harness(folder.path(), &format!("{}\nsleep 30", printing(&[INIT])))?;
@@ -1760,7 +1746,7 @@ fn an_mcp_trial_past_its_deadline_fails_as_unfinished_and_leaves_nothing()
 }
 
 #[test]
-fn an_mcp_trial_runs_only_in_claude_code() -> Result<(), Box<dyn std::error::Error>> {
+fn an_mcp_trial_runs_only_in_claude_code() -> TestResult {
     let folder = TempDir::new()?;
     let mut setup = fake_mcp_harness(folder.path(), "exit 0")?;
     setup.harness = HarnessId::Codex;
@@ -1790,7 +1776,7 @@ fn usage_listing_tokens(entrypoint_path: &str, rendered: &str) -> Option<u64> {
 }
 
 #[test]
-fn idle_tokens_count_the_listing_usage_counts() -> Result<(), Box<dyn std::error::Error>> {
+fn idle_tokens_count_the_listing_usage_counts() -> TestResult {
     let fixture = skill()?;
     let ArmInput::Revision { resource, .. } = &fixture.skill.arm else {
         return Err("the fixture is a Revision".into());
@@ -1805,8 +1791,7 @@ fn idle_tokens_count_the_listing_usage_counts() -> Result<(), Box<dyn std::error
 }
 
 #[test]
-fn idle_tokens_without_frontmatter_count_the_delivered_listing()
--> Result<(), Box<dyn std::error::Error>> {
+fn idle_tokens_without_frontmatter_count_the_delivered_listing() -> TestResult {
     let fixture = skill()?;
     let ArmInput::Revision {
         revision_id,
@@ -1842,8 +1827,7 @@ fn idle_tokens_without_frontmatter_count_the_delivered_listing()
 /// rather than both starting and overshooting by a full wave. With nothing going it starts, so
 /// the run never stalls short of its budget.
 #[test]
-fn trials_at_once_reserve_their_tokens_so_the_budget_is_not_overshot()
--> Result<(), Box<dyn std::error::Error>> {
+fn trials_at_once_reserve_their_tokens_so_the_budget_is_not_overshot() -> TestResult {
     let fixture = skill()?;
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, REPLY, RESULT]))?;
     // Two workers for two cases, each expected (and using) 15 tokens, under a budget of 20.

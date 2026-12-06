@@ -100,6 +100,7 @@ impl RuntimeOwner {
 #[cfg(test)]
 mod tests {
     use super::{AlreadyOwned, OpenLibraryError, RuntimeOwner};
+    use crate::test_support::TestResult;
     use std::{
         path::Path,
         process::{Command, Stdio},
@@ -130,8 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn a_library_owned_elsewhere_is_refused_before_it_is_written()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_library_owned_elsewhere_is_refused_before_it_is_written() -> TestResult {
         let root = tempdir()?;
         let _owner = RuntimeOwner::acquire_root(root.path())?;
 
@@ -152,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_creates_a_new_library_and_owns_it() -> Result<(), Box<dyn std::error::Error>> {
+    fn opening_creates_a_new_library_and_owns_it() -> TestResult {
         let parent = tempdir()?;
         let root = parent.path().join("new");
 
@@ -172,8 +172,7 @@ mod tests {
     /// Every thread keeps what it got until all have finished, so no lock is released during the
     /// race: the first to lock is the only owner, and it alone touches the database.
     #[test]
-    fn simultaneous_opens_of_a_new_library_have_exactly_one_owner()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn simultaneous_opens_of_a_new_library_have_exactly_one_owner() -> TestResult {
         const OPENERS: usize = 4;
         let parent = tempdir()?;
         for round in 0..5 {
@@ -205,8 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_owner_in_the_same_process_is_refused_until_the_first_drops()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_second_owner_in_the_same_process_is_refused_until_the_first_drops() -> TestResult {
         let root = tempdir()?;
         let guard = RuntimeOwner::acquire_root(root.path())?;
         assert!(matches!(
@@ -219,8 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn a_runtime_releases_ownership_with_its_last_reference()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_runtime_releases_ownership_with_its_last_reference() -> TestResult {
         let root = tempdir()?;
         let library = root.path().join("library");
         std::fs::create_dir_all(&library)?;
@@ -246,8 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn another_process_cannot_own_a_library_this_process_owns()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn another_process_cannot_own_a_library_this_process_owns() -> TestResult {
         let root = tempdir()?;
         let ready = root.path().join("child-ready");
         let release = root.path().join("child-release");
@@ -286,7 +282,7 @@ mod tests {
 
     #[test]
     #[ignore = "spawned by another_process_cannot_own_a_library_this_process_owns"]
-    fn owner_lock_holder_child() -> Result<(), Box<dyn std::error::Error>> {
+    fn owner_lock_holder_child() -> TestResult {
         let Some(root) = std::env::var_os(CHILD_ROOT_ENV) else {
             return Ok(());
         };

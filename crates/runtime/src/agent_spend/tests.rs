@@ -3,26 +3,15 @@
 use std::sync::Arc;
 
 use chrono::FixedOffset;
-use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
-use storage::library_location::resolve_library_location;
+use harnesses::configuration::HarnessConfiguration;
 use tempfile::TempDir;
 
 use super::*;
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+use crate::test_support::{TestResult, test_library};
 
 fn library() -> TestResult<(TempDir, Arc<LibraryRuntime>)> {
-    let folder = TempDir::new()?;
-    let root = folder.path().join("library");
-    let home = folder.path().join("home");
-    std::fs::create_dir_all(&root)?;
-    std::fs::create_dir_all(&home)?;
-    let runtime = LibraryRuntime::open(
-        resolve_library_location(&root)?,
-        HarnessConfiguration::default(),
-        HarnessEnvironment::for_home(&home),
-    )?;
-    Ok((folder, Arc::new(runtime)))
+    let (library, runtime) = test_library(HarnessConfiguration::default(), &[])?;
+    Ok((library.folder, Arc::new(runtime)))
 }
 
 fn run_id(value: &str) -> TestResult<EvalRunId> {

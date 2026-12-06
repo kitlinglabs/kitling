@@ -185,6 +185,7 @@ fn canonical_or_given(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestResult;
     use std::time::Duration;
 
     fn at(seconds: u64) -> SystemTime {
@@ -277,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn folders_resolve_to_their_repository() -> Result<(), Box<dyn std::error::Error>> {
+    fn folders_resolve_to_their_repository() -> TestResult {
         let root = tempfile::tempdir()?;
         let repository = root.path().join("comfy-app");
         std::fs::create_dir_all(repository.join(".git/objects"))?;
@@ -320,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn scratch_locations_never_hold_the_home_folder() -> Result<(), Box<dyn std::error::Error>> {
+    fn scratch_locations_never_hold_the_home_folder() -> TestResult {
         let sandbox = tempfile::tempdir()?;
         let inside = scratch_locations(&HarnessEnvironment::for_home(sandbox.path()));
         let home = std::fs::canonicalize(sandbox.path())?;
@@ -336,8 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_in_a_repository_is_suggested_until_added_or_dismissed()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_session_in_a_repository_is_suggested_until_added_or_dismissed() -> TestResult {
         let home = tempfile::tempdir()?;
         let repository = home.path().join("comfy-app");
         std::fs::create_dir_all(repository.join(".git/objects"))?;

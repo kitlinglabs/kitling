@@ -30,6 +30,8 @@ pub mod catalog;
 pub mod custom_harness;
 pub mod discovery;
 pub mod errors;
+#[cfg(test)]
+mod eval_test_support;
 pub mod evals;
 pub mod execution;
 pub mod git;

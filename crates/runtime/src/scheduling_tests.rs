@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::test_id;
+use crate::test_support::{TestResult, test_id};
 
 fn poll_delay(shutdown: &Receiver<()>, timer: impl Future<Output = ()>) -> Option<Delay> {
     let mut delay = std::pin::pin!(delay_unless_shutdown(shutdown, timer));
@@ -704,8 +704,7 @@ fn full_reconciliation_subsumes_queued_resource_requests() {
 }
 
 #[test]
-fn selected_resources_are_bounded_to_the_selection_and_not_conflated()
--> Result<(), Box<dyn std::error::Error>> {
+fn selected_resources_are_bounded_to_the_selection_and_not_conflated() -> TestResult {
     let first = test_id::<domain::identifiers::ResourceId>("a");
     let second = test_id::<domain::identifiers::ResourceId>("b");
     assert!(HarnessReconciliationRequest::resources(Vec::new()).is_none());
@@ -747,8 +746,7 @@ fn selected_resources_are_bounded_to_the_selection_and_not_conflated()
 }
 
 #[test]
-fn selected_reconciliation_subsumes_single_resource_in_either_admission_order()
--> Result<(), Box<dyn std::error::Error>> {
+fn selected_reconciliation_subsumes_single_resource_in_either_admission_order() -> TestResult {
     let selected = HarnessReconciliationRequest::resources(vec![
         test_id::<domain::identifiers::ResourceId>("a"),
         test_id::<domain::identifiers::ResourceId>("b"),

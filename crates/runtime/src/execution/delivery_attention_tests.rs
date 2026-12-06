@@ -6,12 +6,11 @@
 
 use super::*;
 use crate::execution::writes::settle_mutation;
+use crate::test_support::TestResult;
 use domain::identifiers::ResourceId;
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::read_models::LibraryStatusReadModel;
 use std::path::PathBuf;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 struct DeliveredSkill {
     _root: tempfile::TempDir,
@@ -34,7 +33,7 @@ fn nothing() -> (usize, usize, Vec<String>) {
 }
 
 impl DeliveredSkill {
-    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+    fn new() -> TestResult<Self> {
         let root = tempfile::tempdir()?;
         let home = root.path().join("home");
         let library = root.path().join("library");
@@ -69,7 +68,7 @@ impl DeliveredSkill {
         Ok(skill)
     }
 
-    fn save_eval(&self) -> Result<Arc<LibraryStatusReadModel>, Box<dyn std::error::Error>> {
+    fn save_eval(&self) -> TestResult<Arc<LibraryStatusReadModel>> {
         self.save(|resource_id, head| LibraryMutation::SaveEvalSuite {
             resource_id,
             files: vec![
@@ -88,7 +87,7 @@ impl DeliveredSkill {
 
     /// Saves an edit to the skill's instructions, which changes what its copies hold (an eval
     /// is never delivered, so it leaves them byte for byte). See [`Self::save`].
-    fn save_edit(&self) -> Result<Arc<LibraryStatusReadModel>, Box<dyn std::error::Error>> {
+    fn save_edit(&self) -> TestResult<Arc<LibraryStatusReadModel>> {
         self.save(|resource_id, head| LibraryMutation::UpdateResource {
             input: domain::inputs::UpdateResourceInput {
                 id: resource_id,
@@ -105,7 +104,7 @@ impl DeliveredSkill {
     fn save(
         &self,
         mutation: impl FnOnce(ResourceId, domain::identifiers::RevisionId) -> LibraryMutation,
-    ) -> Result<Arc<LibraryStatusReadModel>, Box<dyn std::error::Error>> {
+    ) -> TestResult<Arc<LibraryStatusReadModel>> {
         let head = storage::library_store::LibraryStore::open(&self.library)?
             .resource_head(&self.resource_id)?
             .ok_or("the skill has no head")?
@@ -144,7 +143,7 @@ impl DeliveredSkill {
         Ok(read_model)
     }
 
-    fn status(&self) -> Result<LibraryStatusReadModel, Box<dyn std::error::Error>> {
+    fn status(&self) -> TestResult<LibraryStatusReadModel> {
         match self.harness.runtime.execute_direct(
             LibraryCommand::ReadStatus {
                 generation: self.harness.coordinator().current_generation()?,
@@ -157,9 +156,7 @@ impl DeliveredSkill {
         }
     }
 
-    fn receipt_statuses(
-        &self,
-    ) -> Result<Vec<domain::installation::InstallationStatus>, Box<dyn std::error::Error>> {
+    fn receipt_statuses(&self) -> TestResult<Vec<domain::installation::InstallationStatus>> {
         match self.harness.runtime.execute_direct(
             LibraryCommand::ReadResource {
                 generation: self.harness.coordinator().current_generation()?,
@@ -192,9 +189,7 @@ fn saving_an_edit_raises_no_attention_while_its_delivery_waits() -> TestResult {
 }
 
 fn no_attention_while_delivery_waits(
-    save: impl FnOnce(
-        &DeliveredSkill,
-    ) -> Result<Arc<LibraryStatusReadModel>, Box<dyn std::error::Error>>,
+    save: impl FnOnce(&DeliveredSkill) -> TestResult<Arc<LibraryStatusReadModel>>,
 ) -> TestResult {
     let skill = DeliveredSkill::new()?;
 

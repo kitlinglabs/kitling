@@ -455,6 +455,7 @@ fn quoted(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestResult;
 
     fn draft(name: &str, folder: &str, project: &str) -> HarnessDraft {
         HarnessDraft {
@@ -525,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_harness_loads_through_the_spec_loader() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_saved_harness_loads_through_the_spec_loader() -> TestResult {
         let home = temporary();
         let directory = temporary();
         let typed = draft("Hermes", "~/.hermes/skills", ".hermes/skills");
@@ -561,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_is_refused_field_by_field() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_draft_is_refused_field_by_field() -> TestResult {
         let home = temporary();
         let directory = temporary();
         let first = save(

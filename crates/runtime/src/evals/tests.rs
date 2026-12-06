@@ -2,168 +2,31 @@
 //! or wall-clock wait. A run that must still be going when the test acts blocks its fake
 //! harness on a named pipe the test opens.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
-use std::sync::Arc;
 
 use domain::eval_run::{EvalRunStatus, EvalTrigger};
 use domain::eval_suite::CaseId;
 use domain::harness::HarnessId;
-use domain::identifiers::{ResourceId, RevisionId};
+use domain::identifiers::RevisionId;
 use domain::inputs::CreateResourceInput;
 use domain::resource::{InvocationPolicy, ResourceKind};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::eval_checks::{CheckResult, EvalRunStart, RunSubject};
 use engine::eval_records::EvalRunRecord;
 use engine::mutations::{LibraryMutation, MutationOutcome};
-use eval_runner::probe::HarnessSetup;
-use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
-use storage::library_location::resolve_library_location;
 use tempfile::TempDir;
 
 use super::*;
-use crate::library::LibraryRuntime;
+use crate::eval_test_support::{
+    self, Fixture, INIT, LOAD, RESULT, eval_setup, execute, fake_claude, generation, model, pipe,
+    printing,
+};
+use crate::test_support::TestResult;
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-4-5"}"#;
-const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"input_tokens":10,"output_tokens":5}}"#;
-const LOAD: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"kitling:haiku-writer"}}]}}"#;
-
-struct Fixture {
-    folder: TempDir,
-    runtime: Arc<LibraryRuntime>,
-    resource_id: ResourceId,
-    first: RevisionId,
-    head: RevisionId,
-}
-
-fn execute(runtime: &LibraryRuntime, command: LibraryCommand) -> TestResult<CommandResult> {
-    Ok(runtime.execute(command).map_err(|failure| failure.detail)?)
-}
-
-fn generation(runtime: &LibraryRuntime) -> TestResult<engine::ids::Generation> {
-    Ok(runtime.coordinator().current_generation()?)
-}
-
+/// The haiku-writer skill with one case, `asks`.
 fn library() -> TestResult<Fixture> {
-    let folder = TempDir::new()?;
-    let root = folder.path().join("library");
-    let home = folder.path().join("home");
-    fs::create_dir_all(&root)?;
-    fs::create_dir_all(&home)?;
-    let runtime = Arc::new(LibraryRuntime::open(
-        resolve_library_location(&root)?,
-        HarnessConfiguration::default(),
-        HarnessEnvironment::for_home(&home),
-    )?);
-    let CommandResult::Mutation {
-        outcome: MutationOutcome::Resource { resource_id },
-        ..
-    } = execute(
-        &runtime,
-        LibraryCommand::Mutate {
-            generation: generation(&runtime)?,
-            mutation: LibraryMutation::CreateResource {
-                input: CreateResourceInput {
-                    name: "haiku-writer".to_owned(),
-                    description: "Writes haiku in 5-7-5 form. Use when the user asks for a haiku."
-                        .to_owned(),
-                    kind: ResourceKind::Skill,
-                    content: "# Haiku\n".to_owned(),
-                    tags: Vec::new(),
-                    invocation_policy: InvocationPolicy::default(),
-                },
-                project_id: None,
-                idempotency_key: None,
-            },
-        },
-    )?
-    else {
-        return Err("the create answered with another result".into());
-    };
-    let CommandResult::Resource { detail } = execute(
-        &runtime,
-        LibraryCommand::ReadResource {
-            generation: generation(&runtime)?,
-            resource_id: resource_id.clone(),
-        },
-    )?
-    else {
-        return Err("the read answered with another result".into());
-    };
-    let first = detail.head_revision_id.clone();
-    let CommandResult::Mutation {
-        outcome: MutationOutcome::ResourceCommitted {
-            head_revision_id, ..
-        },
-        ..
-    } = execute(
-        &runtime,
-        LibraryCommand::Mutate {
-            generation: generation(&runtime)?,
-            mutation: LibraryMutation::SaveEvalSuite {
-                resource_id: resource_id.clone(),
-                files: vec![
-                    (
-                        "evals/asks/prompt.md".to_owned(),
-                        b"Write a haiku about rain.".to_vec(),
-                    ),
-                    (
-                        "evals/asks/graders/loads.md".to_owned(),
-                        b"---\ntype: tool_used\ntool: Skill\n---\n".to_vec(),
-                    ),
-                ],
-                expected_head_revision_id: first.clone(),
-            },
-        },
-    )?
-    else {
-        return Err("the save answered with another result".into());
-    };
-    Ok(Fixture {
-        folder,
-        runtime,
-        resource_id,
-        first,
-        head: *head_revision_id,
-    })
-}
-
-fn fake_claude(folder: &Path, body: &str) -> TestResult<HarnessSetup> {
-    let script = folder.join("fake-claude");
-    fs::write(&script, format!("#!/bin/sh\n{body}\n"))?;
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
-    let spec = harnesses::spec::spec(HarnessId::ClaudeCode)
-        .headless
-        .as_ref()
-        .ok_or("Claude Code has a headless spec")?;
-    Ok(HarnessSetup {
-        harness: HarnessId::ClaudeCode,
-        spec,
-        command: script,
-        version: "2.1.330".to_owned(),
-        user_configuration: None,
-    })
-}
-
-fn printing(lines: &[&str]) -> String {
-    lines
-        .iter()
-        .map(|line| format!("printf '%s\\n' '{line}'"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn pipe(folder: &Path) -> TestResult<std::path::PathBuf> {
-    let path = folder.join("started");
-    let made = std::process::Command::new("mkfifo").arg(&path).status()?;
-    if !made.success() {
-        return Err("mkfifo failed".into());
-    }
-    Ok(path)
+    eval_test_support::library(&[("asks", "Write a haiku about rain.")])
 }
 
 fn start_of(fixture: &Fixture, baseline: Option<RevisionId>) -> EvalRunStart {
@@ -228,18 +91,6 @@ fn edit_skill(fixture: &Fixture, content: &str) -> TestResult<RevisionId> {
 
 fn effort(value: &str) -> EvalEffort {
     EvalEffort::new(value).unwrap_or_else(|error| panic!("{value}: {error:?}"))
-}
-
-fn model(value: &str) -> EvalModel {
-    EvalModel::new(value).unwrap_or_else(|error| panic!("{error}"))
-}
-
-fn eval_setup() -> EvalSetup {
-    EvalSetup::new(
-        BTreeMap::from([(HarnessId::ClaudeCode, model("sonnet"))]),
-        model("opus"),
-    )
-    .unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// A trial runs on the eval's own model for its harness, else the setup's; the judge and

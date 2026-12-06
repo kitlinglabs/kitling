@@ -10,7 +10,7 @@ use crate::library::LibraryRuntime;
 use crate::outcomes::{CreatedResourceDelivery, LibraryMutationFailureKind, LibraryMutationUpdate};
 use crate::reconciliation_request::{HarnessReconciliationRequest, HarnessReconciliationScope};
 use crate::scheduling::{LibraryExecutionClass, MutationRequest};
-use crate::test_support::test_id;
+use crate::test_support::{TestResult, test_id};
 use engine::{
     commands::{CommandResult, LibraryCommand},
     library_runtime::{
@@ -114,17 +114,14 @@ fn create_skill(
     library: &Path,
     configuration: HarnessConfiguration,
     invocation_policy: domain::resource::InvocationPolicy,
-) -> Result<ExecutionOutcome, Box<dyn std::error::Error>> {
+) -> TestResult<ExecutionOutcome> {
     std::fs::create_dir_all(library)?;
     std::fs::create_dir_all(home.join(".claude"))?;
     std::fs::create_dir_all(home.join(".codex"))?;
     Ok(CreateHarness::new(home, library, &configuration).create(skill_input(invocation_policy)))
 }
 
-fn create_instruction(
-    home: &Path,
-    library: &Path,
-) -> Result<ExecutionOutcome, Box<dyn std::error::Error>> {
+fn create_instruction(home: &Path, library: &Path) -> TestResult<ExecutionOutcome> {
     std::fs::create_dir_all(library)?;
     std::fs::create_dir_all(home.join(".claude"))?;
     std::fs::create_dir_all(home.join(".codex"))?;
@@ -143,8 +140,7 @@ fn create_instruction(
 }
 
 #[test]
-fn paused_create_defers_delivery_until_automatic_work_resumes()
--> Result<(), Box<dyn std::error::Error>> {
+fn paused_create_defers_delivery_until_automatic_work_resumes() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -192,8 +188,7 @@ fn paused_create_defers_delivery_until_automatic_work_resumes()
 
 #[cfg(unix)]
 #[test]
-fn linked_group_failure_still_delivers_the_remaining_harnesses()
--> Result<(), Box<dyn std::error::Error>> {
+fn linked_group_failure_still_delivers_the_remaining_harnesses() -> TestResult {
     use std::os::unix::fs::PermissionsExt as _;
 
     let root = tempfile::tempdir()?;
@@ -269,7 +264,7 @@ fn linked_group_failure_still_delivers_the_remaining_harnesses()
 }
 
 #[test]
-fn completed_instruction_create_links_claude_to_codex() -> Result<(), Box<dyn std::error::Error>> {
+fn completed_instruction_create_links_claude_to_codex() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let outcome = create_instruction(&home, &root.path().join("library"))?;
@@ -322,7 +317,7 @@ fn completed_instruction_create_links_claude_to_codex() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn completed_create_skips_disabled_harness() -> Result<(), Box<dyn std::error::Error>> {
+fn completed_create_skips_disabled_harness() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let outcome = create_skill(
@@ -353,8 +348,7 @@ fn completed_create_skips_disabled_harness() -> Result<(), Box<dyn std::error::E
 /// in the harness, and no automatic delivery writes it back; Turn on redelivers. An
 /// Instruction can't be turned off.
 #[test]
-fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back()
--> Result<(), Box<dyn std::error::Error>> {
+fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back() -> TestResult {
     use engine::mutations::{
         CopyLeft, CopyLeftReason, LibraryMutation, MutationOutcome, TurnedOffResource,
     };
@@ -441,8 +435,7 @@ fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back()
 }
 
 #[test]
-fn an_instruction_beside_a_skill_stays_on_and_the_skill_turns_off()
--> Result<(), Box<dyn std::error::Error>> {
+fn an_instruction_beside_a_skill_stays_on_and_the_skill_turns_off() -> TestResult {
     use engine::mutations::{LibraryMutation, MutationOutcome, TurnedOffResource};
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
@@ -505,9 +498,7 @@ fn an_instruction_beside_a_skill_stays_on_and_the_skill_turns_off()
     Ok(())
 }
 
-fn mutate_instruction(
-    harness: &CreateHarness,
-) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
+fn mutate_instruction(harness: &CreateHarness) -> TestResult<domain::identifiers::ResourceId> {
     let engine::mutations::MutationOutcome::Resource { resource_id } = mutate(
         harness,
         engine::mutations::LibraryMutation::CreateResource {
@@ -530,8 +521,7 @@ fn mutate_instruction(
 }
 
 #[test]
-fn completed_skill_create_gives_claude_its_own_copy_in_the_plugin()
--> Result<(), Box<dyn std::error::Error>> {
+fn completed_skill_create_gives_claude_its_own_copy_in_the_plugin() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -590,8 +580,7 @@ fn completed_skill_create_gives_claude_its_own_copy_in_the_plugin()
 }
 
 #[test]
-fn partial_create_delivery_backs_up_unmanaged_file_and_installs()
--> Result<(), Box<dyn std::error::Error>> {
+fn partial_create_delivery_backs_up_unmanaged_file_and_installs() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -662,8 +651,7 @@ fn partial_create_delivery_backs_up_unmanaged_file_and_installs()
 }
 
 #[test]
-fn selected_reconciliation_pages_only_selected_resources() -> Result<(), Box<dyn std::error::Error>>
-{
+fn selected_reconciliation_pages_only_selected_resources() -> TestResult {
     let home = tempfile::tempdir()?;
     let coordinator = test_coordinator(
         home.path(),
@@ -700,7 +688,7 @@ fn selected_reconciliation_pages_only_selected_resources() -> Result<(), Box<dyn
 }
 
 #[test]
-fn stale_resource_update_is_a_typed_conflict() -> Result<(), Box<dyn std::error::Error>> {
+fn stale_resource_update_is_a_typed_conflict() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -778,7 +766,7 @@ fn transient_reconciliation_reads_retry_the_same_position_with_backoff() {
 /// A closed coordinator (a retired Library, the CLI's transport dropped) refuses every read as
 /// cancelled, so the pass ends at once instead of sleeping through its retries.
 #[test]
-fn reconciliation_ends_at_once_on_a_closed_coordinator() -> Result<(), Box<dyn std::error::Error>> {
+fn reconciliation_ends_at_once_on_a_closed_coordinator() -> TestResult {
     let home = tempfile::tempdir()?;
     let coordinator = test_coordinator(
         home.path(),
@@ -1031,7 +1019,7 @@ fn delivered_cleanly(delivery: &CreatedResourceDelivery) -> bool {
 }
 
 #[test]
-fn restore_rejections_keep_their_typed_reason() -> Result<(), Box<dyn std::error::Error>> {
+fn restore_rejections_keep_their_typed_reason() -> TestResult {
     use domain::revision::RestoreRevisionError;
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
@@ -1099,7 +1087,7 @@ struct TrustFixture {
     project_id: String,
 }
 
-fn write_project_skill(project: &Path, script: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn write_project_skill(project: &Path, script: &str) -> TestResult {
     use std::os::unix::fs::PermissionsExt as _;
     let skill = project.join(".claude/skills/deploy");
     std::fs::create_dir_all(skill.join("scripts"))?;
@@ -1116,7 +1104,7 @@ fn write_project_skill(project: &Path, script: &str) -> Result<(), Box<dyn std::
 fn mutate(
     harness: &CreateHarness,
     mutation: engine::mutations::LibraryMutation,
-) -> Result<engine::mutations::MutationOutcome, Box<dyn std::error::Error>> {
+) -> TestResult<engine::mutations::MutationOutcome> {
     match harness.runtime.execute(LibraryCommand::Mutate {
         generation: harness.coordinator().current_generation()?,
         mutation,
@@ -1127,7 +1115,7 @@ fn mutate(
     }
 }
 
-fn observe_and_adopt(harness: &CreateHarness) -> Result<(), Box<dyn std::error::Error>> {
+fn observe_and_adopt(harness: &CreateHarness) -> TestResult {
     let CommandResult::SourceRefresh { result, .. } = harness
         .runtime
         .execute(LibraryCommand::ObserveSources {
@@ -1153,13 +1141,13 @@ fn observe_and_adopt(harness: &CreateHarness) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-fn trust_fixture() -> Result<TrustFixture, Box<dyn std::error::Error>> {
+fn trust_fixture() -> TestResult<TrustFixture> {
     trust_fixture_with(|_, _| Ok(()))
 }
 
 fn trust_fixture_with(
-    before_project: impl FnOnce(&Path, &CreateHarness) -> Result<(), Box<dyn std::error::Error>>,
-) -> Result<TrustFixture, Box<dyn std::error::Error>> {
+    before_project: impl FnOnce(&Path, &CreateHarness) -> TestResult,
+) -> TestResult<TrustFixture> {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -1202,9 +1190,7 @@ fn trust_fixture_with(
     })
 }
 
-fn trust_summary(
-    fixture: &TrustFixture,
-) -> Result<engine::project_trust::ProjectTrustSummary, Box<dyn std::error::Error>> {
+fn trust_summary(fixture: &TrustFixture) -> TestResult<engine::project_trust::ProjectTrustSummary> {
     match fixture
         .harness
         .runtime
@@ -1220,7 +1206,7 @@ fn trust_summary(
 
 fn project_skill_receipts(
     fixture: &TrustFixture,
-) -> Result<Vec<domain::installation::InstallationReceipt>, Box<dyn std::error::Error>> {
+) -> TestResult<Vec<domain::installation::InstallationReceipt>> {
     let snapshot =
         storage::library_store::LibraryStore::open(&fixture.library)?.authoritative_snapshot()?;
     let skill = snapshot
@@ -1239,7 +1225,7 @@ fn codex_copy(fixture: &TrustFixture) -> std::path::PathBuf {
     fixture.project.join(".agents/skills/deploy")
 }
 
-fn git(repository: &Path, args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
+fn git(repository: &Path, args: &[&str]) -> TestResult {
     let status = std::process::Command::new("git")
         .args([
             "-c",
@@ -1258,7 +1244,7 @@ fn git(repository: &Path, args: &[&str]) -> Result<(), Box<dyn std::error::Error
     }
 }
 
-fn git_changes(repository: &Path) -> Result<String, Box<dyn std::error::Error>> {
+fn git_changes(repository: &Path) -> TestResult<String> {
     let output = std::process::Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(repository)
@@ -1267,8 +1253,7 @@ fn git_changes(repository: &Path) -> Result<String, Box<dyn std::error::Error>> 
 }
 
 #[test]
-fn editing_a_committed_skill_in_kitling_leaves_a_change_to_commit()
--> Result<(), Box<dyn std::error::Error>> {
+fn editing_a_committed_skill_in_kitling_leaves_a_change_to_commit() -> TestResult {
     let fixture = committed_trust_fixture()?;
     trust(&fixture)?;
     let committed = fixture.project.join(".claude/skills/deploy/SKILL.md");
@@ -1313,7 +1298,7 @@ fn editing_a_committed_skill_in_kitling_leaves_a_change_to_commit()
 /// An agent's edit is not the person's: it reaches the other harnesses' copies, never the
 /// committed files.
 #[test]
-fn an_agents_edit_never_rewrites_a_committed_skill() -> Result<(), Box<dyn std::error::Error>> {
+fn an_agents_edit_never_rewrites_a_committed_skill() -> TestResult {
     let fixture = committed_trust_fixture()?;
     trust(&fixture)?;
     let committed = fixture.project.join(".claude/skills/deploy/SKILL.md");
@@ -1330,9 +1315,7 @@ fn an_agents_edit_never_rewrites_a_committed_skill() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-fn project_skill_detail(
-    fixture: &TrustFixture,
-) -> Result<engine::read_models::ResourceDetail, Box<dyn std::error::Error>> {
+fn project_skill_detail(fixture: &TrustFixture) -> TestResult<engine::read_models::ResourceDetail> {
     let snapshot =
         storage::library_store::LibraryStore::open(&fixture.library)?.authoritative_snapshot()?;
     let skill = snapshot
@@ -1354,10 +1337,7 @@ fn project_skill_detail(
     Ok(*detail)
 }
 
-fn edit_project_skill(
-    fixture: &TrustFixture,
-    content: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn edit_project_skill(fixture: &TrustFixture, content: &str) -> TestResult {
     edit_project_skill_as(fixture, content, engine::operation::Actor::app())
 }
 
@@ -1365,7 +1345,7 @@ fn edit_project_skill_as(
     fixture: &TrustFixture,
     content: &str,
     actor: engine::operation::Actor,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> TestResult {
     let detail = project_skill_detail(fixture)?;
     let skill = &detail.resource;
     let mutation = engine::mutations::LibraryMutation::UpdateResource {
@@ -1393,7 +1373,7 @@ fn edit_project_skill_as(
     Ok(())
 }
 
-fn committed_trust_fixture() -> Result<TrustFixture, Box<dyn std::error::Error>> {
+fn committed_trust_fixture() -> TestResult<TrustFixture> {
     trust_fixture_with(|home, _| {
         let project = home.parent().ok_or("home has no parent")?.join("comfy-app");
         git(&project, &["init", "--quiet"])?;
@@ -1404,8 +1384,7 @@ fn committed_trust_fixture() -> Result<TrustFixture, Box<dyn std::error::Error>>
 }
 
 #[test]
-fn a_committed_skill_is_mirrored_to_other_harnesses_and_left_unchanged()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_committed_skill_is_mirrored_to_other_harnesses_and_left_unchanged() -> TestResult {
     let fixture = committed_trust_fixture()?;
     trust(&fixture)?;
 
@@ -1424,7 +1403,7 @@ fn a_committed_skill_is_mirrored_to_other_harnesses_and_left_unchanged()
 }
 
 #[test]
-fn installing_over_a_committed_skill_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+fn installing_over_a_committed_skill_is_refused() -> TestResult {
     let fixture = committed_trust_fixture()?;
     trust(&fixture)?;
     edit_project_skill_as(
@@ -1462,7 +1441,7 @@ fn installing_over_a_committed_skill_is_refused() -> Result<(), Box<dyn std::err
 }
 
 #[test]
-fn a_skill_committed_after_adoption_becomes_committed() -> Result<(), Box<dyn std::error::Error>> {
+fn a_skill_committed_after_adoption_becomes_committed() -> TestResult {
     let fixture = trust_fixture()?;
     trust(&fixture)?;
     let ownership = |fixture: &TrustFixture| {
@@ -1504,7 +1483,7 @@ fn a_skill_committed_after_adoption_becomes_committed() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn editing_an_untracked_project_skill_still_updates_it() -> Result<(), Box<dyn std::error::Error>> {
+fn editing_an_untracked_project_skill_still_updates_it() -> TestResult {
     let fixture = trust_fixture_with(|home, _| {
         let project = home.parent().ok_or("home has no parent")?.join("comfy-app");
         git(&project, &["init", "--quiet"])?;
@@ -1526,8 +1505,7 @@ fn editing_an_untracked_project_skill_still_updates_it() -> Result<(), Box<dyn s
 }
 
 #[test]
-fn an_untrusted_projects_skill_is_adopted_but_not_delivered_to_other_harnesses()
--> Result<(), Box<dyn std::error::Error>> {
+fn an_untrusted_projects_skill_is_adopted_but_not_delivered_to_other_harnesses() -> TestResult {
     let fixture = trust_fixture()?;
     let summary = trust_summary(&fixture)?;
     assert_eq!(summary.skills, 1, "the Project skill is adopted");
@@ -1541,8 +1519,7 @@ fn an_untrusted_projects_skill_is_adopted_but_not_delivered_to_other_harnesses()
 }
 
 #[test]
-fn trusting_a_project_delivers_its_skill_to_other_harnesses()
--> Result<(), Box<dyn std::error::Error>> {
+fn trusting_a_project_delivers_its_skill_to_other_harnesses() -> TestResult {
     let fixture = trust_fixture()?;
     let summary = trust_summary(&fixture)?;
     mutate(
@@ -1566,7 +1543,7 @@ fn trusting_a_project_delivers_its_skill_to_other_harnesses()
 }
 
 #[test]
-fn a_project_script_changed_after_trust_is_not_taken() -> Result<(), Box<dyn std::error::Error>> {
+fn a_project_script_changed_after_trust_is_not_taken() -> TestResult {
     let fixture = trust_fixture()?;
     trust(&fixture)?;
     let delivered = std::fs::read(codex_copy(&fixture).join("scripts/run.sh"))?;
@@ -1590,7 +1567,7 @@ fn a_project_script_changed_after_trust_is_not_taken() -> Result<(), Box<dyn std
 }
 
 #[test]
-fn only_the_app_actor_can_trust_a_project() -> Result<(), Box<dyn std::error::Error>> {
+fn only_the_app_actor_can_trust_a_project() -> TestResult {
     let fixture = trust_fixture()?;
     let summary = trust_summary(&fixture)?;
     for actor in [
@@ -1623,7 +1600,7 @@ fn only_the_app_actor_can_trust_a_project() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-fn observe_sources(harness: &CreateHarness) -> Result<(), Box<dyn std::error::Error>> {
+fn observe_sources(harness: &CreateHarness) -> TestResult {
     harness
         .runtime
         .execute(LibraryCommand::ObserveSources {
@@ -1634,9 +1611,7 @@ fn observe_sources(harness: &CreateHarness) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-fn trust(
-    fixture: &TrustFixture,
-) -> Result<engine::project_trust::ProjectTrustSummary, Box<dyn std::error::Error>> {
+fn trust(fixture: &TrustFixture) -> TestResult<engine::project_trust::ProjectTrustSummary> {
     let summary = trust_summary(fixture)?;
     mutate(
         &fixture.harness,
@@ -1658,8 +1633,7 @@ fn user_copies(fixture: &TrustFixture, slug: &str) -> Vec<std::path::PathBuf> {
 }
 
 #[test]
-fn a_withheld_project_skill_whose_files_go_missing_is_never_delivered_globally()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_withheld_project_skill_whose_files_go_missing_is_never_delivered_globally() -> TestResult {
     let fixture = trust_fixture()?;
     std::fs::remove_dir_all(fixture.project.join(".claude/skills/deploy"))?;
     observe_sources(&fixture.harness)?;
@@ -1681,8 +1655,7 @@ fn a_withheld_project_skill_whose_files_go_missing_is_never_delivered_globally()
 }
 
 #[test]
-fn an_untrusted_project_skill_never_merges_into_the_users_own_skill()
--> Result<(), Box<dyn std::error::Error>> {
+fn an_untrusted_project_skill_never_merges_into_the_users_own_skill() -> TestResult {
     let fixture = trust_fixture_with(|home, harness| {
         let skill = home.join(".claude/skills/deploy");
         std::fs::create_dir_all(&skill)?;
@@ -1743,8 +1716,7 @@ fn an_untrusted_project_skill_never_merges_into_the_users_own_skill()
 
 #[test]
 #[allow(clippy::too_many_lines)] // Four refusal paths per caller.
-fn installing_a_withheld_resource_is_refused_to_cli_and_agent_callers()
--> Result<(), Box<dyn std::error::Error>> {
+fn installing_a_withheld_resource_is_refused_to_cli_and_agent_callers() -> TestResult {
     let fixture = trust_fixture()?;
     let snapshot =
         storage::library_store::LibraryStore::open(&fixture.library)?.authoritative_snapshot()?;
@@ -1857,8 +1829,7 @@ fn installing_a_withheld_resource_is_refused_to_cli_and_agent_callers()
 }
 
 #[test]
-fn a_non_executable_script_added_after_trust_is_not_taken() -> Result<(), Box<dyn std::error::Error>>
-{
+fn a_non_executable_script_added_after_trust_is_not_taken() -> TestResult {
     let fixture = trust_fixture()?;
     trust(&fixture)?;
     assert!(codex_copy(&fixture).join("SKILL.md").is_file());
@@ -1882,10 +1853,7 @@ mod plugin;
 #[path = "delivery_attention_tests.rs"]
 mod delivery_attention;
 
-fn panicking_runtime(
-    root: &Path,
-    panics: usize,
-) -> Result<CreateHarness, Box<dyn std::error::Error>> {
+fn panicking_runtime(root: &Path, panics: usize) -> TestResult<CreateHarness> {
     let home = root.join("home");
     let library = root.join("library");
     std::fs::create_dir_all(&library)?;
@@ -1905,8 +1873,7 @@ fn take_and_execute(harness: &CreateHarness, class: LibraryExecutionClass) -> Ex
 }
 
 #[test]
-fn a_panicked_mutation_settles_its_resource_journal_entry() -> Result<(), Box<dyn std::error::Error>>
-{
+fn a_panicked_mutation_settles_its_resource_journal_entry() -> TestResult {
     let root = tempfile::tempdir()?;
     let harness = panicking_runtime(root.path(), 1)?;
     let journal_id = crate::scheduling::ResourceMutationId::new(7);
@@ -1939,8 +1906,7 @@ fn a_panicked_mutation_settles_its_resource_journal_entry() -> Result<(), Box<dy
 }
 
 #[test]
-fn a_panicked_reconciliation_step_resumes_past_its_position_and_ends()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_panicked_reconciliation_step_resumes_past_its_position_and_ends() -> TestResult {
     let root = tempfile::tempdir()?;
     let harness = panicking_runtime(root.path(), usize::MAX)?;
     let first = test_id::<domain::identifiers::ResourceId>("a");
@@ -1971,7 +1937,7 @@ fn a_panicked_reconciliation_step_resumes_past_its_position_and_ends()
 }
 
 #[test]
-fn a_reconciliation_step_discovers_targets_once() -> Result<(), Box<dyn std::error::Error>> {
+fn a_reconciliation_step_discovers_targets_once() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     for folder in [".claude", ".codex", ".cursor"] {
@@ -2016,8 +1982,7 @@ fn a_reconciliation_step_discovers_targets_once() -> Result<(), Box<dyn std::err
 }
 
 #[test]
-fn a_save_after_an_adapter_panic_commits_on_the_reopened_write_lane()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_save_after_an_adapter_panic_commits_on_the_reopened_write_lane() -> TestResult {
     let root = tempfile::tempdir()?;
     let harness = panicking_runtime(root.path(), 0)?;
     library_backend::test_hooks::panic_next_mutations(1);
@@ -2052,8 +2017,7 @@ fn a_save_after_an_adapter_panic_commits_on_the_reopened_write_lane()
 }
 
 #[test]
-fn a_panicked_automatic_install_resumes_its_pass_past_the_target()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_panicked_automatic_install_resumes_its_pass_past_the_target() -> TestResult {
     let root = tempfile::tempdir()?;
     let harness = panicking_runtime(root.path(), 1)?;
     let resume =
@@ -2119,9 +2083,7 @@ fn arm_read_hook(skip: usize, hook: Box<dyn FnOnce()>) {
     }
 }
 
-fn two_undelivered_skills(
-    root: &Path,
-) -> Result<(CreateHarness, [std::path::PathBuf; 2]), Box<dyn std::error::Error>> {
+fn two_undelivered_skills(root: &Path) -> TestResult<(CreateHarness, [std::path::PathBuf; 2])> {
     let home = root.join("home");
     let library = root.join("library");
     std::fs::create_dir_all(&library)?;
@@ -2155,7 +2117,7 @@ fn two_undelivered_skills(
 }
 
 #[test]
-fn a_stale_id_scan_reads_the_same_position_again() -> Result<(), Box<dyn std::error::Error>> {
+fn a_stale_id_scan_reads_the_same_position_again() -> TestResult {
     let root = tempfile::tempdir()?;
     let (harness, delivered) = two_undelivered_skills(root.path())?;
     overlap_a_write_with_read(&harness, 0);
@@ -2178,7 +2140,7 @@ fn a_stale_id_scan_reads_the_same_position_again() -> Result<(), Box<dyn std::er
 }
 
 #[test]
-fn a_stale_resource_read_reads_the_same_resource_again() -> Result<(), Box<dyn std::error::Error>> {
+fn a_stale_resource_read_reads_the_same_resource_again() -> TestResult {
     let root = tempfile::tempdir()?;
     let (harness, delivered) = two_undelivered_skills(root.path())?;
     // The id scan passes; the first Resource's read overlaps the write.
@@ -2202,7 +2164,7 @@ fn a_stale_resource_read_reads_the_same_resource_again() -> Result<(), Box<dyn s
 }
 
 #[test]
-fn a_stale_install_plan_plans_the_same_target_again() -> Result<(), Box<dyn std::error::Error>> {
+fn a_stale_install_plan_plans_the_same_target_again() -> TestResult {
     let root = tempfile::tempdir()?;
     let (harness, delivered) = two_undelivered_skills(root.path())?;
     // The id scan and the first Resource's read pass; its install plan overlaps the write.
@@ -2232,8 +2194,7 @@ fn a_stale_install_plan_plans_the_same_target_again() -> Result<(), Box<dyn std:
 /// Adopting a Claude Code user skill beside Kitling's plugin moves it into Kitling's plugin
 /// during automatic reconciliation while Codex also receives the skill in `~/.agents/skills`.
 #[test]
-fn an_adopted_claude_skill_moves_into_the_plugin_and_reaches_codex()
--> Result<(), Box<dyn std::error::Error>> {
+fn an_adopted_claude_skill_moves_into_the_plugin_and_reaches_codex() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -2292,8 +2253,7 @@ fn an_adopted_claude_skill_moves_into_the_plugin_and_reaches_codex()
 }
 
 #[test]
-fn an_outside_edit_to_a_delivered_copy_becomes_a_version_edited_in_its_harness()
--> Result<(), Box<dyn std::error::Error>> {
+fn an_outside_edit_to_a_delivered_copy_becomes_a_version_edited_in_its_harness() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -2382,8 +2342,7 @@ fn an_outside_edit_to_a_delivered_copy_becomes_a_version_edited_in_its_harness()
 /// so delivery records the copy as installed instead of refusing it as a Restore; without the
 /// record, edits never reach Claude Code and its count misses the agent.
 #[test]
-fn a_rebuilt_library_records_an_identical_copy_it_finds_at_its_target()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_rebuilt_library_records_an_identical_copy_it_finds_at_its_target() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
     std::fs::create_dir_all(home.join(".claude"))?;
@@ -2456,8 +2415,7 @@ fn a_rebuilt_library_records_an_identical_copy_it_finds_at_its_target()
 }
 
 #[test]
-fn a_rebuilt_library_saves_and_syncs_a_differing_copy_at_its_target()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_rebuilt_library_saves_and_syncs_a_differing_copy_at_its_target() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
     std::fs::create_dir_all(home.join(".claude"))?;
@@ -2533,7 +2491,7 @@ const CONCURRENT_DIRECT_READS: usize = 8;
 
 fn usage_reads_while_every_lane_is_busy<R: Send>(
     read: impl Fn(&LibraryRuntime, LibraryCommand) -> R + Sync,
-) -> Result<Vec<R>, Box<dyn std::error::Error>> {
+) -> TestResult<Vec<R>> {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -2618,8 +2576,7 @@ fn usage_reads_while_every_lane_is_busy<R: Send>(
 /// The production race (ui-states-plan Phase 2): with every lane busy, direct reads wait for
 /// their own budget instead of being refused at the lanes' limit.
 #[test]
-fn direct_reads_are_never_refused_while_every_lane_is_busy()
--> Result<(), Box<dyn std::error::Error>> {
+fn direct_reads_are_never_refused_while_every_lane_is_busy() -> TestResult {
     let answers = usage_reads_while_every_lane_is_busy(|runtime, command| {
         runtime.execute_direct(command, engine::operation::Actor::app())
     })?;
@@ -2639,8 +2596,7 @@ fn direct_reads_are_never_refused_while_every_lane_is_busy()
 /// admitted from the lanes' shared budget of 3 with no wait (`coordinator.execute_as`), so with
 /// every lane busy each read was refused as at capacity, which hosts report as busy.
 #[test]
-fn the_old_shared_budget_refused_direct_reads_while_every_lane_was_busy()
--> Result<(), Box<dyn std::error::Error>> {
+fn the_old_shared_budget_refused_direct_reads_while_every_lane_was_busy() -> TestResult {
     let answers = usage_reads_while_every_lane_is_busy(|runtime, command| {
         runtime
             .coordinator()
@@ -2667,8 +2623,7 @@ fn the_old_shared_budget_refused_direct_reads_while_every_lane_was_busy()
 }
 
 #[test]
-fn beside_plugin_differing_copy_is_saved_and_moved_into_plugin()
--> Result<(), Box<dyn std::error::Error>> {
+fn beside_plugin_differing_copy_is_saved_and_moved_into_plugin() -> TestResult {
     const LIBRARY_SKILL: &str =
         "---\nname: code-review\ndescription: Library review\n---\n\n# Library review\n";
     const USER_SKILL: &str =
@@ -2742,8 +2697,7 @@ fn beside_plugin_differing_copy_is_saved_and_moved_into_plugin()
 
 #[cfg(unix)]
 #[test]
-fn permission_denied_target_is_left_alone_and_surfaces_error()
--> Result<(), Box<dyn std::error::Error>> {
+fn permission_denied_target_is_left_alone_and_surfaces_error() -> TestResult {
     use std::os::unix::fs::PermissionsExt as _;
 
     struct RestorePermissions(std::path::PathBuf);
@@ -2831,7 +2785,7 @@ fn permission_denied_target_is_left_alone_and_surfaces_error()
 /// surfaces a residual `CouldntUpdate` error.
 #[cfg(unix)]
 #[test]
-fn symlink_at_target_is_left_alone_and_surfaces_error() -> Result<(), Box<dyn std::error::Error>> {
+fn symlink_at_target_is_left_alone_and_surfaces_error() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
     let library = root.path().join("library");
@@ -2905,8 +2859,7 @@ fn symlink_at_target_is_left_alone_and_surfaces_error() -> Result<(), Box<dyn st
 /// Never-overwrite guard: a git-committed Project file is never overwritten by automatic sync
 /// even when the Library moves to a different version via an agent edit.
 #[test]
-fn git_committed_project_file_is_left_alone_by_automatic_sync()
--> Result<(), Box<dyn std::error::Error>> {
+fn git_committed_project_file_is_left_alone_by_automatic_sync() -> TestResult {
     let fixture = committed_trust_fixture()?;
     trust(&fixture)?;
     let committed = fixture.project.join(".claude/skills/deploy/SKILL.md");
@@ -2977,7 +2930,7 @@ fn git_committed_project_file_is_left_alone_by_automatic_sync()
 }
 
 #[test]
-fn name_in_use_target_is_left_alone_by_automatic_sync() -> Result<(), Box<dyn std::error::Error>> {
+fn name_in_use_target_is_left_alone_by_automatic_sync() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
     let library = root.path().join("library");
@@ -3066,7 +3019,7 @@ fn name_in_use_target_is_left_alone_by_automatic_sync() -> Result<(), Box<dyn st
 /// Never-overwrite guard: a Target in `delivery_exclusions` is never backed up or overwritten by
 /// automatic reconciliation even when its files differ from Kitling's head.
 #[test]
-fn excluded_target_is_left_alone_by_automatic_sync() -> Result<(), Box<dyn std::error::Error>> {
+fn excluded_target_is_left_alone_by_automatic_sync() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
     let library = root.path().join("library");
@@ -3147,7 +3100,7 @@ fn excluded_target_is_left_alone_by_automatic_sync() -> Result<(), Box<dyn std::
 
 #[test]
 fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_stays_alone()
--> Result<(), Box<dyn std::error::Error>> {
+-> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
     let library = root.path().join("library");
@@ -3243,9 +3196,7 @@ fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_sta
     Ok(())
 }
 
-fn install_unreadable_ai_daily(
-    library: &Path,
-) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
+fn install_unreadable_ai_daily(library: &Path) -> TestResult<domain::identifiers::ResourceId> {
     use domain::trust::{ApprovalKind, FileApproval};
     use domain::upstream::{CommitId, UpstreamName, UpstreamPin, UpstreamSourceKind};
     use storage::authoring::AdoptedResourceFile;
@@ -3320,8 +3271,7 @@ fn install_unreadable_ai_daily(
 }
 
 #[test]
-fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved()
--> Result<(), Box<dyn std::error::Error>> {
+fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() -> TestResult {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
     let library = root.path().join("library");

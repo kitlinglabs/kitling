@@ -246,6 +246,7 @@ mod tests {
     use super::*;
     use crate::host::admit;
     use crate::preferences::AgentWritePolicy;
+    use crate::test_support::TestResult;
     use protocol::response::ErrorCode;
 
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -266,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn every_access_row_under_every_setting_and_actor() -> Result<(), Box<dyn std::error::Error>> {
+    fn every_access_row_under_every_setting_and_actor() -> TestResult {
         use AgentWritePolicy::{Off, On};
         use Outcome::{Refused, Runs, WaitsForTheUser};
         let agent = Actor::agent("claude-code")?;
@@ -433,7 +434,7 @@ mod tests {
     /// Actor names are self-declared, so a new name shares its class's budget; the app is never
     /// limited.
     #[test]
-    fn rotating_actor_names_share_one_budget() -> Result<(), Box<dyn std::error::Error>> {
+    fn rotating_actor_names_share_one_budget() -> TestResult {
         let start = Instant::now();
         let mut limiter =
             UpdateCheckLimiter::new(Duration::from_secs(60), 2, Duration::from_secs(3600));

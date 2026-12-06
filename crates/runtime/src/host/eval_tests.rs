@@ -3,64 +3,37 @@
 //! still be going when the test acts blocks its stand-in on a named pipe the test opens.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::TimeZone as _;
 use domain::eval_run::{EvalRunId, EvalTrigger};
 use domain::harness::HarnessId;
-use domain::identifiers::{ResourceId, RevisionId};
-use domain::inputs::CreateResourceInput;
-use domain::resource::{InvocationPolicy, ResourceKind};
+use domain::identifiers::RevisionId;
+use domain::resource::ResourceKind;
 use engine::commands::{CommandResult, LibraryCommand};
-use engine::mutations::{LibraryMutation, MutationOutcome};
-use eval_runner::probe::HarnessSetup;
-use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
 use protocol::evals::{
     EvalCaseInput, EvalCaseKind, EvalFileCheckDto, EvalFixtureDto, EvalRunFields,
 };
 use protocol::request::{Request, RequestEnvelope};
 use protocol::response::{ErrorCode, Response};
 use serde_json::{Value, json};
-use storage::library_location::resolve_library_location;
-use tempfile::TempDir;
 
 use super::{Host, LaneDriver, TRANSCRIPTS_OFF};
+use crate::eval_test_support::{
+    Fixture, INIT, LOAD, RESULT, eval_setup, execute, fake_claude, generation, library, pipe,
+    printing,
+};
 use crate::evals::EvalEnvironment;
-use crate::library::LibraryRuntime;
-use crate::preferences::eval_setup::{EvalModel, EvalSetup};
 use crate::preferences::{
     AgentEvalBudget, AgentEvalPolicy, AgentEvalSettings, AgentTranscriptPolicy, AgentWritePolicy,
     SpendLimit,
 };
-
-fn eval_setup() -> EvalSetup {
-    let model = |value: &str| EvalModel::new(value).unwrap_or_else(|error| panic!("{error}"));
-    EvalSetup::new(
-        std::collections::BTreeMap::from([(HarnessId::ClaudeCode, model("sonnet"))]),
-        model("opus"),
-    )
-    .unwrap_or_else(|error| panic!("{error}"))
-}
-
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-4-5"}"#;
-const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"input_tokens":10,"output_tokens":5}}"#;
-const LOAD: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"kitling:haiku-writer"}}]}}"#;
+use crate::test_support::TestResult;
 
 const CLAUDE: &str = "agent:claude-code";
 const CODEX: &str = "agent:codex";
 
 const SECRET: &str = "SECRET held-out haiku about the moon";
-
-struct Fixture {
-    folder: TempDir,
-    runtime: Arc<LibraryRuntime>,
-    resource_id: ResourceId,
-    published: RevisionId,
-}
 
 fn settings(transcripts: bool) -> AgentEvalSettings {
     AgentEvalSettings {
@@ -74,149 +47,11 @@ fn settings(transcripts: bool) -> AgentEvalSettings {
     }
 }
 
-fn generation(runtime: &LibraryRuntime) -> TestResult<engine::ids::Generation> {
-    Ok(runtime.coordinator().current_generation()?)
-}
-
-fn execute(runtime: &LibraryRuntime, command: LibraryCommand) -> TestResult<CommandResult> {
-    Ok(runtime.execute(command).map_err(|failure| failure.detail)?)
-}
-
-const LOADS: &[u8] = b"---\ntype: tool_used\ntool: Skill\n---\n";
-
-fn library(cases: &[(&str, &str)]) -> TestResult<Fixture> {
-    let folder = TempDir::new()?;
-    let root = folder.path().join("library");
-    let home = folder.path().join("home");
-    fs::create_dir_all(&root)?;
-    fs::create_dir_all(&home)?;
-    let runtime = Arc::new(LibraryRuntime::open(
-        resolve_library_location(&root)?,
-        HarnessConfiguration::default(),
-        HarnessEnvironment::for_home(&home),
-    )?);
-    let CommandResult::Mutation {
-        outcome: MutationOutcome::Resource { resource_id },
-        ..
-    } = execute(
-        &runtime,
-        LibraryCommand::Mutate {
-            generation: generation(&runtime)?,
-            mutation: LibraryMutation::CreateResource {
-                input: CreateResourceInput {
-                    name: "haiku-writer".to_owned(),
-                    description: "Writes haiku in 5-7-5 form. Use when the user asks for a haiku."
-                        .to_owned(),
-                    kind: ResourceKind::Skill,
-                    content: "# Haiku\n".to_owned(),
-                    tags: Vec::new(),
-                    invocation_policy: InvocationPolicy::default(),
-                },
-                project_id: None,
-                idempotency_key: None,
-            },
-        },
-    )?
-    else {
-        return Err("the create answered with another result".into());
-    };
-    let CommandResult::Resource { detail } = execute(
-        &runtime,
-        LibraryCommand::ReadResource {
-            generation: generation(&runtime)?,
-            resource_id: resource_id.clone(),
-        },
-    )?
-    else {
-        return Err("the read answered with another result".into());
-    };
-    let mut published = detail.head_revision_id.clone();
-    if !cases.is_empty() {
-        let mut files = Vec::new();
-        for (case, prompt) in cases {
-            files.push((
-                format!("evals/{case}/prompt.md"),
-                prompt.as_bytes().to_vec(),
-            ));
-            files.push((format!("evals/{case}/graders/loads.md"), LOADS.to_vec()));
-        }
-        published = save_suite(&runtime, &resource_id, files, &published)?;
-    }
-    Ok(Fixture {
-        folder,
-        runtime,
-        resource_id,
-        published,
-    })
-}
-
-fn save_suite(
-    runtime: &LibraryRuntime,
-    resource_id: &ResourceId,
-    files: Vec<(String, Vec<u8>)>,
-    head: &RevisionId,
-) -> TestResult<RevisionId> {
-    let CommandResult::Mutation {
-        outcome: MutationOutcome::ResourceCommitted {
-            head_revision_id, ..
-        },
-        ..
-    } = execute(
-        runtime,
-        LibraryCommand::Mutate {
-            generation: generation(runtime)?,
-            mutation: LibraryMutation::SaveEvalSuite {
-                resource_id: resource_id.clone(),
-                files,
-                expected_head_revision_id: head.clone(),
-            },
-        },
-    )?
-    else {
-        return Err("the save answered with another result".into());
-    };
-    Ok(*head_revision_id)
-}
-
 fn sealed_library() -> TestResult<Fixture> {
     library(&[
         ("asks", "Write a haiku about rain."),
         ("moon", &format!("---\nsplit: held-out\n---\n{SECRET}")),
     ])
-}
-
-fn fake_claude(folder: &Path, body: &str) -> TestResult<HarnessSetup> {
-    let script = folder.join("fake-claude");
-    fs::write(&script, format!("#!/bin/sh\n{body}\n"))?;
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
-    let spec = harnesses::spec::spec(HarnessId::ClaudeCode)
-        .headless
-        .as_ref()
-        .ok_or("Claude Code has a headless spec")?;
-    Ok(HarnessSetup {
-        harness: HarnessId::ClaudeCode,
-        spec,
-        command: script,
-        version: "2.1.330".to_owned(),
-        user_configuration: None,
-    })
-}
-
-fn printing(lines: &[&str]) -> String {
-    lines
-        .iter()
-        .map(|line| format!("printf '%s\\n' '{line}'"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn pipe(folder: &Path) -> TestResult<PathBuf> {
-    let path = folder.join("started");
-    let made = std::process::Command::new("mkfifo").arg(&path).status()?;
-    if !made.success() {
-        return Err("mkfifo failed".into());
-    }
-    Ok(path)
 }
 
 fn noon() -> chrono::DateTime<chrono::FixedOffset> {
@@ -357,7 +192,7 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
         "{plan}"
     );
     assert_eq!(plan["first_pass_trials"], 4, "two cases, two versions");
-    assert_eq!(plan["baseline_revision_id"], fixture.published.as_str());
+    assert_eq!(plan["baseline_revision_id"], fixture.head.as_str());
     assert_eq!(plan["estimate"]["tokens"], 4 * 30_000);
     assert_eq!(plan["fits_budget"], true);
     // The desktop counts the same start from the overview card alone, without probing.
@@ -371,7 +206,7 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
     let same_start = engine::eval_checks::EvalRunStart {
         resource_id: fixture.resource_id.clone(),
         head: RevisionId::try_new(attempt.clone())?,
-        baseline: Some(fixture.published.clone()),
+        baseline: Some(fixture.head.clone()),
         harnesses: vec![HarnessId::ClaudeCode],
         uplift: false,
         depth: engine::eval_run::RunDepth::QuickCheck,
@@ -407,7 +242,7 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
     assert_eq!(result["verdict"], "same", "{result}");
     assert_eq!(result["check"], "no_regression");
     assert_eq!(result["revision_id"], attempt.as_str());
-    assert_eq!(result["baseline_revision_id"], fixture.published.as_str());
+    assert_eq!(result["baseline_revision_id"], fixture.head.as_str());
     assert_eq!(result["suite_changed"], false);
     assert_eq!(
         result["cases"],
@@ -480,7 +315,7 @@ fn a_result_compares_with_a_baseline_the_run_reused() -> TestResult {
         assert_eq!(result["verdict"], "same", "{result}");
         assert_eq!(result["check"], "no_regression");
         assert_eq!(result["revision_id"], second.as_str());
-        assert_eq!(result["baseline_revision_id"], fixture.published.as_str());
+        assert_eq!(result["baseline_revision_id"], fixture.head.as_str());
         assert_eq!(
             result["cases"],
             json!([{
@@ -1171,11 +1006,7 @@ fn drafted_cases_save_nothing_and_count_against_the_budget() -> TestResult {
             skill: "haiku-writer".to_owned(),
         },
     ))?;
-    assert_eq!(
-        suite["etag"],
-        fixture.published.as_str(),
-        "nothing was saved"
-    );
+    assert_eq!(suite["etag"], fixture.head.as_str(), "nothing was saved");
     Ok(())
 }
 

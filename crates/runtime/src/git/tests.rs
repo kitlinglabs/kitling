@@ -20,36 +20,8 @@ use harnesses::bundle_entries::{BundleLimits, SkipReason};
 use tempfile::TempDir;
 
 use super::*;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn real_git(test: &str) -> Option<PathBuf> {
-    let found = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|directory| directory.join("git"))
-            .find(|candidate| candidate.is_file())
-    });
-    let Some(git) = found else {
-        eprintln!("skipped {test}: git is not installed, and this test needs a real git");
-        return None;
-    };
-    let version = Command::new(&git)
-        .arg("--version")
-        .output()
-        .ok()
-        .and_then(|output| GitVersion::parse(&String::from_utf8_lossy(&output.stdout)));
-    if version.is_none_or(|version| version < MIN_GIT_VERSION) {
-        eprintln!(
-            "skipped {test}: this test needs git {MIN_GIT_VERSION} or later, found {version:?}"
-        );
-        return None;
-    }
-    Some(git)
-}
-
-fn search_path() -> OsString {
-    std::env::var_os("PATH").unwrap_or_default()
-}
+use crate::test_support::TestResult;
+use crate::test_support::git::{hermetic_git, real_git, search_path};
 
 struct Entry {
     path: Vec<u8>,
@@ -79,7 +51,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(test: &str) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    fn new(test: &str) -> TestResult<Option<Self>> {
         let Some(git) = real_git(test) else {
             return Ok(None);
         };
@@ -132,18 +104,9 @@ impl Fixture {
         args: &[&str],
         target: Option<&Path>,
         stdin: Option<&[u8]>,
-    ) -> Result<String, Box<dyn std::error::Error>> {
-        let mut command = Command::new(&self.git);
+    ) -> TestResult<String> {
+        let mut command = hermetic_git(&self.git, &self.home());
         command
-            .env_clear()
-            .env("PATH", search_path())
-            .env("HOME", self.home())
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("LANG", "C")
-            .env("GIT_AUTHOR_NAME", "Fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
             .current_dir(self.temp.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -174,7 +137,7 @@ impl Fixture {
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     }
 
-    fn blob(&self, content: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
+    fn blob(&self, content: &[u8]) -> TestResult<String> {
         self.plumbing(
             &["hash-object", "-w", "--stdin"],
             Some(&self.repository()),
@@ -182,7 +145,7 @@ impl Fixture {
         )
     }
 
-    fn tree(&self, entries: &[Entry]) -> Result<String, Box<dyn std::error::Error>> {
+    fn tree(&self, entries: &[Entry]) -> TestResult<String> {
         let mut listing = Vec::new();
         let mut folders: BTreeMap<Vec<u8>, Vec<Entry>> = BTreeMap::new();
         for item in entries {
@@ -215,11 +178,7 @@ impl Fixture {
         )
     }
 
-    fn commit(
-        &self,
-        branch: &str,
-        entries: &[Entry],
-    ) -> Result<String, Box<dyn std::error::Error>> {
+    fn commit(&self, branch: &str, entries: &[Entry]) -> TestResult<String> {
         let tree = self.tree(entries)?;
         let commit = self.plumbing(
             &["commit-tree", &tree, "-m", "fixture"],
@@ -267,17 +226,13 @@ impl Fixture {
 
 /// Writes an executable `/bin/sh` script. Scripts use only shell builtins and absolute paths,
 /// because the fetcher's environment may hold no useful `PATH`.
-fn script(path: &Path, body: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+fn script(path: &Path, body: &str) -> TestResult<PathBuf> {
     fs::write(path, format!("#!/bin/sh\n{body}\n"))?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     Ok(path.to_path_buf())
 }
 
-fn fake_git(
-    directory: &Path,
-    version: &str,
-    body: &str,
-) -> Result<PathBuf, Box<dyn std::error::Error>> {
+fn fake_git(directory: &Path, version: &str, body: &str) -> TestResult<PathBuf> {
     fs::create_dir_all(directory)?;
     script(
         &directory.join("git"),
@@ -1214,7 +1169,7 @@ fn concurrent_fetches_of_one_url_serialise() -> TestResult {
     )?;
     let git = fake_fetcher(&bin, temp.path(), GitLimits::STANDARD)?;
     let cache = GitCache::open(temp.path().join("cache"))?;
-    let run = |urls: [&str; 2]| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let run = |urls: [&str; 2]| -> TestResult<Vec<String>> {
         let _ = fs::remove_file(&log);
         let barrier = Barrier::new(2);
         std::thread::scope(|scope| {
@@ -1591,7 +1546,7 @@ fn hostile_user_config_cannot_reenable_transports_or_disable_checks() -> TestRes
     )?;
     // Positive controls: with only the general settings (the first version of this module),
     // the hostile configuration wins.
-    let general = |args: &[&str]| -> Result<bool, Box<dyn std::error::Error>> {
+    let general = |args: &[&str]| -> TestResult<bool> {
         Ok(Command::new(&fixture.git)
             .env_clear()
             .env("PATH", &with_helpers)
@@ -1958,9 +1913,7 @@ type ChallengingServer = (
     std::thread::JoinHandle<()>,
 );
 
-fn challenging_server(
-    stop: std::sync::Arc<AtomicBool>,
-) -> Result<ChallengingServer, Box<dyn std::error::Error>> {
+fn challenging_server(stop: std::sync::Arc<AtomicBool>) -> TestResult<ChallengingServer> {
     use std::io::{BufRead as _, BufReader};
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;

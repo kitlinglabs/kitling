@@ -3,11 +3,9 @@
 //! identity and nothing reaches the network. Tests that need a real `git` skip with a message
 //! when none is installed. `HOME` is always a temp directory.
 
-use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -30,11 +28,11 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::git::sources::{Caller, GitSources};
-use crate::git::{Git, GitLimits, GitVersion, MIN_GIT_VERSION};
+use crate::git::{Git, GitLimits};
 use crate::host::{Host, LaneDriver};
 use crate::preferences::AgentWritePolicy;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+use crate::test_support::git::{hermetic_git, real_git, search_path};
+use crate::test_support::{TestResult, test_library};
 
 const URL: &str = "https://github.com/acme/skills";
 const NOTES: &str = "---\nname: release-notes\ndescription: Writes release notes.\n---\n# Notes\n";
@@ -42,30 +40,6 @@ const NOTES_WITH_TOOLS: &str = "---\nname: release-notes\ndescription: Writes re
 const NOTES_V2: &str =
     "---\nname: release-notes\ndescription: Writes release notes.\n---\n# Notes, better\n";
 const REVIEW: &str = "---\nname: code-review\ndescription: Reviews code.\n---\n# Review\n";
-
-fn search_path() -> OsString {
-    std::env::var_os("PATH").unwrap_or_default()
-}
-
-fn real_git(test: &str) -> Option<PathBuf> {
-    let found = std::env::split_paths(&search_path())
-        .map(|directory| directory.join("git"))
-        .find(|candidate| candidate.is_file());
-    let Some(git) = found else {
-        eprintln!("skipped {test}: git is not installed, and this test needs a real git");
-        return None;
-    };
-    let version = Command::new(&git)
-        .arg("--version")
-        .output()
-        .ok()
-        .and_then(|output| GitVersion::parse(&String::from_utf8_lossy(&output.stdout)));
-    if version.is_none_or(|version| version < MIN_GIT_VERSION) {
-        eprintln!("skipped {test}: needs git {MIN_GIT_VERSION} or later, found {version:?}");
-        return None;
-    }
-    Some(git)
-}
 
 struct Fixture {
     temp: TempDir,
@@ -75,40 +49,29 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(test: &str) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    fn new(test: &str) -> TestResult<Option<Self>> {
         Self::with_policy(test, AgentWritePolicy::On)
     }
 
-    fn with_policy(
-        test: &str,
-        policy: AgentWritePolicy,
-    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    fn with_policy(test: &str, policy: AgentWritePolicy) -> TestResult<Option<Self>> {
         Self::build(test, policy, GitLimits::STANDARD)
     }
 
-    fn with_limits(
-        test: &str,
-        limits: GitLimits,
-    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    fn with_limits(test: &str, limits: GitLimits) -> TestResult<Option<Self>> {
         Self::build(test, AgentWritePolicy::On, limits)
     }
 
-    fn build(
-        test: &str,
-        policy: AgentWritePolicy,
-        limits: GitLimits,
-    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    fn build(test: &str, policy: AgentWritePolicy, limits: GitLimits) -> TestResult<Option<Self>> {
         let Some(git) = real_git(test) else {
             return Ok(None);
         };
-        let temp = tempfile::tempdir()?;
-        for folder in ["home/.cursor", "library", "upstream"] {
-            fs::create_dir_all(temp.path().join(folder))?;
-        }
+        let (library, runtime) = test_library(HarnessConfiguration::default(), &[".cursor"])?;
+        let temp = library.folder;
+        fs::create_dir_all(temp.path().join("upstream"))?;
         let fetcher = Git::for_tests(
             vec![
                 ("PATH".into(), search_path()),
-                ("HOME".into(), temp.path().join("home").into_os_string()),
+                ("HOME".into(), library.home.into_os_string()),
             ],
             None,
             true,
@@ -119,11 +82,6 @@ impl Fixture {
             URL,
             format!("file://{}", temp.path().join("upstream").display()),
         );
-        let runtime = LibraryRuntime::open(
-            resolve_library_location(&temp.path().join("library"))?,
-            HarnessConfiguration::default(),
-            HarnessEnvironment::for_home(temp.path().join("home")),
-        )?;
         let host = Host::new(Arc::new(runtime), LaneDriver::Inline)
             .with_policy(move || policy)
             .with_git_sources(Arc::clone(&sources));
@@ -149,25 +107,12 @@ impl Fixture {
         self.temp.path().join("library")
     }
 
-    fn upstream(&self, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+    fn upstream(&self, args: &[&str]) -> TestResult<String> {
         self.upstream_with(&[], args)
     }
 
-    fn upstream_with(
-        &self,
-        env: &[(&str, &str)],
-        args: &[&str],
-    ) -> Result<String, Box<dyn std::error::Error>> {
-        let output = Command::new(&self.git)
-            .env_clear()
-            .env("PATH", search_path())
-            .env("HOME", self.temp.path().join("home"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("LANG", "C")
-            .env("GIT_AUTHOR_NAME", "Fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+    fn upstream_with(&self, env: &[(&str, &str)], args: &[&str]) -> TestResult<String> {
+        let output = hermetic_git(&self.git, &self.temp.path().join("home"))
             .envs(env.iter().copied())
             .current_dir(self.work())
             .args(args)
@@ -195,7 +140,7 @@ impl Fixture {
         Ok(())
     }
 
-    fn commit(&self, message: &str) -> Result<String, Box<dyn std::error::Error>> {
+    fn commit(&self, message: &str) -> TestResult<String> {
         self.upstream(&["add", "-A"])?;
         self.upstream(&["commit", "--quiet", "--allow-empty", "-m", message])?;
         self.upstream(&["rev-parse", "HEAD"])
@@ -206,7 +151,7 @@ impl Fixture {
     }
 }
 
-fn source(path: Option<&str>) -> Result<ProposedSource, Box<dyn std::error::Error>> {
+fn source(path: Option<&str>) -> TestResult<ProposedSource> {
     Ok(ProposedSource::parse(URL, Some("main"), path)?)
 }
 
@@ -274,10 +219,7 @@ fn mutate_as(
     }
 }
 
-fn mutate(
-    fixture: &Fixture,
-    mutation: LibraryMutation,
-) -> Result<MutationOutcome, Box<dyn std::error::Error>> {
+fn mutate(fixture: &Fixture, mutation: LibraryMutation) -> TestResult<MutationOutcome> {
     Ok(mutate_as(fixture, mutation, Actor::app()).map_err(|failure| failure.detail)?)
 }
 
@@ -285,7 +227,7 @@ fn install(
     fixture: &Fixture,
     preview: &GitPreview,
     allow: &[&str],
-) -> Result<(UpstreamSourceId, Vec<ResourceId>), Box<dyn std::error::Error>> {
+) -> TestResult<(UpstreamSourceId, Vec<ResourceId>)> {
     let MutationOutcome::UpstreamCommitted {
         source_id,
         resource_ids,
@@ -306,10 +248,7 @@ fn install(
     Ok((source_id, resource_ids.into_vec()))
 }
 
-fn status(
-    fixture: &Fixture,
-    source_id: &UpstreamSourceId,
-) -> Result<UpstreamSourceStatus, Box<dyn std::error::Error>> {
+fn status(fixture: &Fixture, source_id: &UpstreamSourceId) -> TestResult<UpstreamSourceStatus> {
     Ok(source_status(fixture.runtime(), source_id)?)
 }
 
@@ -324,7 +263,7 @@ fn waiting_lines(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
     resource_id: &ResourceId,
-) -> Result<Option<Vec<String>>, Box<dyn std::error::Error>> {
+) -> TestResult<Option<Vec<String>>> {
     use engine::revision_changes::{ChangedLine, ContentChanges};
     let head = head_revision(fixture.runtime(), resource_id).ok_or("no head")?;
     let changes = crate::revision_changes::waiting_update_changes(
@@ -356,7 +295,7 @@ fn check(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
     now_ms: i64,
-) -> Result<Result<Option<UpstreamPin>, UpdateCheckFailure>, Box<dyn std::error::Error>> {
+) -> TestResult<Result<Option<UpstreamPin>, UpdateCheckFailure>> {
     let status = status(fixture, source_id)?;
     Ok(check_source(
         fixture.runtime(),
@@ -367,10 +306,7 @@ fn check(
     )?)
 }
 
-fn last_check(
-    fixture: &Fixture,
-    source_id: &UpstreamSourceId,
-) -> Result<UpstreamCheck, Box<dyn std::error::Error>> {
+fn last_check(fixture: &Fixture, source_id: &UpstreamSourceId) -> TestResult<UpstreamCheck> {
     Ok(status(fixture, source_id)?
         .last_check
         .ok_or("no check was recorded")?)
@@ -379,7 +315,7 @@ fn last_check(
 fn resource(
     fixture: &Fixture,
     resource_id: &ResourceId,
-) -> Result<engine::read_models::ResourceDetail, Box<dyn std::error::Error>> {
+) -> TestResult<engine::read_models::ResourceDetail> {
     let generation = fixture.runtime().coordinator().current_generation()?;
     let CommandResult::Resource { detail } = fixture
         .runtime()
@@ -419,10 +355,7 @@ fn taking_every_row(
         .collect()
 }
 
-fn take_update(
-    fixture: &Fixture,
-    source_id: &UpstreamSourceId,
-) -> Result<MutationOutcome, Box<dyn std::error::Error>> {
+fn take_update(fixture: &Fixture, source_id: &UpstreamSourceId) -> TestResult<MutationOutcome> {
     let status = status(fixture, source_id)?;
     let incoming = status
         .offered_update()
@@ -440,11 +373,11 @@ fn take_update(
 }
 
 /// The authority's fingerprint and the operation ledger's length: what a check must never move.
-fn authority(fixture: &Fixture) -> Result<(String, i64), Box<dyn std::error::Error>> {
+fn authority(fixture: &Fixture) -> TestResult<(String, i64)> {
     authority_at(&fixture.library())
 }
 
-fn authority_at(library: &Path) -> Result<(String, i64), Box<dyn std::error::Error>> {
+fn authority_at(library: &Path) -> TestResult<(String, i64)> {
     let connection = rusqlite_connection(library)?;
     Ok((
         storage::test_support::authority_fingerprint(&connection)?,
@@ -589,10 +522,7 @@ fn a_branch_moving_after_preview_installs_the_previewed_commit() -> TestResult {
 
 type Installed = Option<(Fixture, Vec<ResourceId>)>;
 
-fn one_click_install(
-    name: &str,
-    allow_permissions: bool,
-) -> Result<Installed, Box<dyn std::error::Error>> {
+fn one_click_install(name: &str, allow_permissions: bool) -> TestResult<Installed> {
     let Some(fixture) = Fixture::new(name)? else {
         return Ok(None);
     };
@@ -757,7 +687,7 @@ fn write_market(fixture: &Fixture, version: &str, notes: &str) -> TestResult {
     Ok(())
 }
 
-fn plugin(name: &str) -> Result<UpstreamName, Box<dyn std::error::Error>> {
+fn plugin(name: &str) -> TestResult<UpstreamName> {
     Ok(UpstreamName::parse(name)?)
 }
 
@@ -958,15 +888,7 @@ fn plugin_sources_elsewhere_are_shown_as_their_host_or_not_imported() -> TestRes
         &["add", "-A"],
         &["commit", "--quiet", "-m", "formatter"],
     ] {
-        let status = Command::new(&fixture.git)
-            .env_clear()
-            .env("PATH", search_path())
-            .env("HOME", fixture.temp.path().join("home"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_AUTHOR_NAME", "F")
-            .env("GIT_AUTHOR_EMAIL", "f@example.invalid")
-            .env("GIT_COMMITTER_NAME", "F")
-            .env("GIT_COMMITTER_EMAIL", "f@example.invalid")
+        let status = hermetic_git(&fixture.git, &fixture.temp.path().join("home"))
             .current_dir(&other)
             .args(args)
             .status()?;
@@ -978,17 +900,16 @@ fn plugin_sources_elsewhere_are_shown_as_their_host_or_not_imported() -> TestRes
     );
     let cancel = no_cancel();
     let market = read_marketplace(&fixture.sources, &source(None)?, Caller::app(&cancel))?;
-    let preview =
-        |name: &str| -> Result<Result<GitPreview, SourceError>, Box<dyn std::error::Error>> {
-            Ok(preview_plugin(
-                fixture.runtime(),
-                &fixture.sources,
-                &market,
-                &plugin(name)?,
-                None,
-                Caller::app(&cancel),
-            ))
-        };
+    let preview = |name: &str| -> TestResult<Result<GitPreview, SourceError>> {
+        Ok(preview_plugin(
+            fixture.runtime(),
+            &fixture.sources,
+            &market,
+            &plugin(name)?,
+            None,
+            Caller::app(&cancel),
+        ))
+    };
     let npm = preview("from-npm")?;
     assert!(
         matches!(&npm, Err(SourceError::PluginUnavailable(reason)) if reason.contains("npm")),
@@ -1115,18 +1036,11 @@ fn a_plugin_version_bump_is_one_grouped_review() -> TestResult {
     Ok(())
 }
 
-fn status_pin(
-    fixture: &Fixture,
-    source_id: &UpstreamSourceId,
-) -> Result<UpstreamPin, Box<dyn std::error::Error>> {
+fn status_pin(fixture: &Fixture, source_id: &UpstreamSourceId) -> TestResult<UpstreamPin> {
     Ok(status(fixture, source_id)?.source.pin)
 }
 
-fn side_repository(
-    fixture: &Fixture,
-    name: &str,
-    files: &[(&str, &str)],
-) -> Result<PathBuf, Box<dyn std::error::Error>> {
+fn side_repository(fixture: &Fixture, name: &str, files: &[(&str, &str)]) -> TestResult<PathBuf> {
     let root = fixture.temp.path().join(name);
     for (path, content) in files {
         let file = root.join(path);
@@ -1138,15 +1052,7 @@ fn side_repository(
         &["add", "-A"],
         &["commit", "--quiet", "-m", name],
     ] {
-        let status = Command::new(&fixture.git)
-            .env_clear()
-            .env("PATH", search_path())
-            .env("HOME", fixture.temp.path().join("home"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_AUTHOR_NAME", "F")
-            .env("GIT_AUTHOR_EMAIL", "f@example.invalid")
-            .env("GIT_COMMITTER_NAME", "F")
-            .env("GIT_COMMITTER_EMAIL", "f@example.invalid")
+        let status = hermetic_git(&fixture.git, &fixture.temp.path().join("home"))
             .current_dir(&root)
             .args(args)
             .status()?;
@@ -1157,9 +1063,7 @@ fn side_repository(
     Ok(root)
 }
 
-fn install_release_tools(
-    fixture: &Fixture,
-) -> Result<(UpstreamSourceId, GitPreview), Box<dyn std::error::Error>> {
+fn install_release_tools(fixture: &Fixture) -> TestResult<(UpstreamSourceId, GitPreview)> {
     let cancel = no_cancel();
     let market = read_marketplace(&fixture.sources, &source(None)?, Caller::app(&cancel))?;
     let preview = preview_plugin(
@@ -1197,7 +1101,7 @@ fn a_plugin_in_the_catalog_repository_is_pinned_to_the_catalogs_commit() -> Test
     Ok(())
 }
 
-fn restarted_sources(fixture: &Fixture) -> Result<GitSources, Box<dyn std::error::Error>> {
+fn restarted_sources(fixture: &Fixture) -> TestResult<GitSources> {
     let fetcher = Git::for_tests(
         vec![
             ("PATH".into(), search_path()),
@@ -1532,14 +1436,14 @@ fn a_plugin_gets_credentials_only_from_the_catalogs_own_host_and_owner() -> Test
     fixture.commit("market")?;
     // Each plugin is served from `real/`; the user's own git configuration (read only with
     // their credentials) rewrites `real/` to `decoy/`.
-    let real = |name: &str| -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let real = |name: &str| -> TestResult<PathBuf> {
         side_repository(
             &fixture,
             &format!("real/{name}"),
             &[("skills/real/SKILL.md", NOTES)],
         )
     };
-    let decoy = |name: &str| -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let decoy = |name: &str| -> TestResult<PathBuf> {
         side_repository(
             &fixture,
             &format!("decoy/{name}"),
@@ -1565,7 +1469,7 @@ fn a_plugin_gets_credentials_only_from_the_catalogs_own_host_and_owner() -> Test
     )?;
     let cancel = no_cancel();
     let market = read_marketplace(&fixture.sources, &source(None)?, Caller::app(&cancel))?;
-    let member = |name: &str| -> Result<String, Box<dyn std::error::Error>> {
+    let member = |name: &str| -> TestResult<String> {
         let preview = preview_plugin(
             fixture.runtime(),
             &fixture.sources,
@@ -1640,7 +1544,7 @@ fn a_plugin_of_a_discovered_marketplace_is_fetched_anonymously() -> TestResult {
     )?;
     assert!(!followed.anonymous);
     assert!(discovered.anonymous, "read anonymously: discovered");
-    let member = |market: &Marketplace| -> Result<String, Box<dyn std::error::Error>> {
+    let member = |market: &Marketplace| -> TestResult<String> {
         let preview = preview_plugin(
             fixture.runtime(),
             &fixture.sources,
@@ -2616,7 +2520,7 @@ fn an_update_is_offered_only_to_the_members_it_changes() -> TestResult {
         Caller::app(&no_cancel()),
     )?;
     let (source_id, _) = install(&fixture, &preview, &[])?;
-    let member = |name: &str| -> Result<ResourceId, Box<dyn std::error::Error>> {
+    let member = |name: &str| -> TestResult<ResourceId> {
         Ok(status(&fixture, &source_id)?
             .members
             .iter()
@@ -2890,7 +2794,7 @@ fn fake_host(
     temp: &Path,
     body: &str,
     policy: AgentWritePolicy,
-) -> Result<(Arc<Host>, Arc<GitSources>), Box<dyn std::error::Error>> {
+) -> TestResult<(Arc<Host>, Arc<GitSources>)> {
     let bin = temp.join("bin");
     fs::create_dir_all(&bin)?;
     fs::write(
@@ -2923,10 +2827,7 @@ fn fake_host(
     Ok((Arc::new(host), sources))
 }
 
-fn install_snapshot(
-    runtime: &LibraryRuntime,
-    url: &str,
-) -> Result<UpstreamSourceId, Box<dyn std::error::Error>> {
+fn install_snapshot(runtime: &LibraryRuntime, url: &str) -> TestResult<UpstreamSourceId> {
     let snapshot = UpstreamSnapshot::new(
         domain::upstream::CommitId::parse(&"a".repeat(40))?,
         vec![domain::upstream::UpstreamFile {
@@ -3093,7 +2994,7 @@ fn interrupting_the_host_stops_a_fetch_and_kills_git() -> TestResult {
     let directory = crate::host::HostDirectory::default();
     directory.insert(Arc::clone(&host));
     let started = std::time::Instant::now();
-    let (answer, pid) = std::thread::scope(|scope| -> Result<_, Box<dyn std::error::Error>> {
+    let (answer, pid) = std::thread::scope(|scope| -> TestResult<_> {
         let request =
             scope.spawn(|| host.handle(preview_request("https://example.invalid/acme/skills")));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -3419,7 +3320,7 @@ fn a_followed_marketplace_offers_new_plugins_once_a_day() -> TestResult {
     Ok(())
 }
 
-fn status_count(fixture: &Fixture) -> Result<usize, Box<dyn std::error::Error>> {
+fn status_count(fixture: &Fixture) -> TestResult<usize> {
     Ok(source_statuses(fixture.runtime())?.len())
 }
 
@@ -3437,9 +3338,7 @@ fn applied(outcomes: &[(UpstreamSourceId, UpdateOutcome)]) -> Vec<(UpstreamSourc
         .collect()
 }
 
-fn apply(
-    fixture: &Fixture,
-) -> Result<Vec<(UpstreamSourceId, UpdateOutcome)>, Box<dyn std::error::Error>> {
+fn apply(fixture: &Fixture) -> TestResult<Vec<(UpstreamSourceId, UpdateOutcome)>> {
     Ok(apply_offered_updates(
         fixture.runtime(),
         access(fixture),
@@ -3451,7 +3350,7 @@ fn apply(
 fn install_work_tree(
     fixture: &Fixture,
     allow: &[&str],
-) -> Result<(UpstreamSourceId, Vec<ResourceId>), Box<dyn std::error::Error>> {
+) -> TestResult<(UpstreamSourceId, Vec<ResourceId>)> {
     let preview = preview_git(
         fixture.runtime(),
         &fixture.sources,
@@ -3738,7 +3637,7 @@ fn an_update_never_applies_twice() -> TestResult {
     let before = status(&fixture, &source_id)?;
     check(&fixture, &source_id, 1)?.map_err(|failure| failure.message)?;
     let offered = status(&fixture, &source_id)?;
-    let ready = || -> Result<LibraryMutation, Box<dyn std::error::Error>> {
+    let ready = || -> TestResult<LibraryMutation> {
         match prepare_update(
             fixture.runtime(),
             access(&fixture),
@@ -4201,7 +4100,7 @@ fn claude_installed_without_commit(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
-fn adopt_awaiting(fixture: &Fixture) -> Result<usize, Box<dyn std::error::Error>> {
+fn adopt_awaiting(fixture: &Fixture) -> TestResult<usize> {
     let cancel = no_cancel();
     let adopted = harness_plugins::adopt_awaiting_plugins(
         fixture.runtime(),

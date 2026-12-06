@@ -424,12 +424,11 @@ fn cache_error(error: &std::io::Error) -> GitError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestResult;
     use std::sync::atomic::AtomicUsize;
     use std::sync::{Arc, Barrier};
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    fn source() -> Result<ProposedSource, Box<dyn std::error::Error>> {
+    fn source() -> TestResult<ProposedSource> {
         Ok(ProposedSource::parse(
             "https://example.invalid/acme/skills",
             None,
