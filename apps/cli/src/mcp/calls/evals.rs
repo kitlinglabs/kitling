@@ -6,93 +6,78 @@
 
 use std::time::{Duration, Instant};
 
+use protocol::{evals::EvalRunFields, request::Request};
 use serde_json::{Map, Value};
 
-use super::{
-    Calls, Failure, Library, Progress, fields, flag, number, object, pick, required, text,
-};
+use super::{Failure, Library, Progress, Reply, flag, number, object, optional, required, text};
 use crate::mcp::present::Format;
 use crate::mcp::tools::DEFAULT_EVAL_WAIT;
 
-pub(super) fn call<L: Library>(
-    calls: &mut Calls<'_, L>,
+pub(super) fn call(
+    library: &mut impl Library,
     tool: &str,
     arguments: &Map<String, Value>,
     progress: Option<Progress<'_>>,
 ) -> Result<Value, Failure> {
-    match tool {
+    let given = |key| text(arguments, key).map(|value| value.map(str::to_owned));
+    let needed = |key| required(arguments, key).map(str::to_owned);
+    let request = match tool {
         "eval_run" => {
-            let mut fields = pick(arguments, &["revision_id", "harnesses", "cases", "trials"]);
-            fields.insert(
-                "skill".to_owned(),
-                Value::from(required(arguments, "slug_or_id")?),
-            );
-            let op = if flag(arguments, "dry_run")? {
-                "eval_plan"
-            } else {
-                "eval_start"
+            let fields = EvalRunFields {
+                skill: needed("slug_or_id")?,
+                revision_id: given("revision_id")?,
+                harnesses: optional(arguments, "harnesses")?.unwrap_or_default(),
+                cases: optional(arguments, "cases")?.unwrap_or_default(),
+                trials: optional(arguments, "trials")?,
             };
-            calls.send(op, fields).map(super::Reply::into_result)
+            if flag(arguments, "dry_run")? {
+                Request::EvalPlan(fields)
+            } else {
+                Request::EvalStart(fields)
+            }
         }
-        "eval_status" => status(calls, arguments, progress),
-        "eval_cancel" => calls
-            .send("eval_cancel", pick(arguments, &["run_id"]))
-            .map(super::Reply::into_result),
+        "eval_status" => return status(library, arguments, progress),
+        "eval_cancel" => Request::EvalCancel {
+            run_id: needed("run_id")?,
+        },
         "eval_results" => {
             let format = Format::parse(arguments.get("response_format"))?;
-            let mut fields = pick(arguments, &["run_id"]);
-            match (text(arguments, "run_id")?, text(arguments, "slug_or_id")?) {
-                (Some(_), None) => {}
-                (None, Some(skill)) => {
-                    fields.insert("skill".to_owned(), Value::from(skill));
-                }
-                _ => {
-                    return Err(Failure::usage(
-                        "Name the run with run_id, or a skill with slug_or_id for its newest \
-                         run: one of the two.",
-                    ));
-                }
+            let (run_id, skill) = (given("run_id")?, given("slug_or_id")?);
+            if run_id.is_some() == skill.is_some() {
+                return Err(Failure::usage(
+                    "Name the run with run_id, or a skill with slug_or_id for its newest run: \
+                     one of the two.",
+                ));
             }
-            fields.insert(
-                "detailed".to_owned(),
-                Value::Bool(format == Format::Detailed),
-            );
-            calls
-                .send("eval_results", fields)
-                .map(super::Reply::into_result)
+            Request::EvalResults {
+                run_id,
+                skill,
+                detailed: format == Format::Detailed,
+            }
         }
-        "eval_trial" => calls
-            .send(
-                "eval_trial",
-                pick(arguments, &["run_id", "trial_id", "offset"]),
-            )
-            .map(super::Reply::into_result),
-        "eval_suite_get" | "eval_cases_draft" => {
-            let skill = required(arguments, "slug_or_id")?;
-            let op = if tool == "eval_suite_get" {
-                "eval_suite_get"
-            } else {
-                "eval_cases_draft"
-            };
-            calls
-                .send(op, fields([("skill", Value::from(skill))]))
-                .map(super::Reply::into_result)
-        }
-        _ => {
-            let mut fields = pick(arguments, &["if_match", "cases", "remove"]);
-            fields.insert(
-                "skill".to_owned(),
-                Value::from(required(arguments, "slug_or_id")?),
-            );
-            calls
-                .send("eval_suite_save", fields)
-                .map(super::Reply::into_result)
-        }
-    }
+        "eval_trial" => Request::EvalTrial {
+            run_id: needed("run_id")?,
+            trial_id: needed("trial_id")?,
+            offset: number(arguments, "offset")?.unwrap_or_default(),
+        },
+        "eval_suite_get" => Request::EvalSuiteGet {
+            skill: needed("slug_or_id")?,
+        },
+        "eval_cases_draft" => Request::EvalCasesDraft {
+            skill: needed("slug_or_id")?,
+        },
+        _ => Request::EvalSuiteSave {
+            skill: needed("slug_or_id")?,
+            if_match: needed("if_match")?,
+            cases: optional(arguments, "cases")?.unwrap_or_default(),
+            remove: optional(arguments, "remove")?.unwrap_or_default(),
+        },
+    };
+    library.send(request).map(Reply::into_result)
 }
 
-fn status<L: Library>(
-    calls: &mut Calls<'_, L>,
+fn status(
+    library: &mut impl Library,
     arguments: &Map<String, Value>,
     progress: Option<Progress<'_>>,
 ) -> Result<Value, Failure> {
@@ -100,31 +85,20 @@ fn status<L: Library>(
     let wait = number(arguments, "wait_seconds")?.map_or(DEFAULT_EVAL_WAIT, |seconds| {
         u32::try_from(seconds).unwrap_or(u32::MAX)
     });
-    let request = |seconds: u32, after: Option<u64>| {
-        let mut params = fields([
-            ("run_id", Value::from(run_id)),
-            ("wait_seconds", Value::from(seconds)),
-        ]);
-        if let Some(after) = after {
-            params.insert("after".to_owned(), Value::from(after));
-        }
-        params
+    let request = |wait_seconds: u32, after: Option<u64>| Request::EvalStatus {
+        run_id: run_id.to_owned(),
+        wait_seconds,
+        after,
     };
     let Some(report) = progress else {
-        return calls
-            .send("eval_status", request(wait, None))
-            .map(super::Reply::into_result);
+        return library.send(request(wait, None)).map(Reply::into_result);
     };
     let deadline = Instant::now() + Duration::from_secs(u64::from(wait));
     let mut seen = 0;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         let seconds = u32::try_from(left.as_secs()).unwrap_or(u32::MAX);
-        let reply = object(
-            calls
-                .send("eval_status", request(seconds, Some(seen)))?
-                .into_result(),
-        );
+        let reply = object(library.send(request(seconds, Some(seen)))?.into_result());
         let started = reply
             .get("trials_started")
             .and_then(Value::as_u64)

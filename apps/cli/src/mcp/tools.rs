@@ -1,8 +1,8 @@
 //! The MCP tool list: tools built around an agent's jobs (find, read, save, publish, delete,
 //! install, plus `status` and `project_add`) and the eval loop's (run, wait, stop, read results
 //! and trials, read and change a suite, draft cases), each with a `title`, `annotations`, an
-//! `inputSchema`, and an `outputSchema` its `structuredContent` conforms to. [`operations`] names
-//! the `kitling.cli/1` operations each one sends; [`super::calls`] sends them.
+//! `inputSchema`, and an `outputSchema` its `structuredContent` conforms to. [`super::calls`]
+//! turns each call into `kitling.cli/1` requests.
 //!
 //! The list is static (the 2026-07-28 spec says `tools/list` must not vary per connection), so
 //! write tools are always listed and the write policy is said in `status`, the server
@@ -35,67 +35,6 @@ pub fn find(name: &str) -> Option<&'static Value> {
     TOOLS
         .iter()
         .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
-}
-
-/// The `kitling.cli/1` operations `tool` may send. `search` fans out by kind, `get` and
-/// `delete` read before they act on a Prompt or Context, `install` plans before it applies, and
-/// a tool that finds no item of the kind asked for reads the other kinds for one with its slug.
-pub fn operations(tool: &str) -> &'static [&'static str] {
-    match tool {
-        "status" => &["status"],
-        "search" => &["resource_list", "prompt_list", "context_list"],
-        "get" => &[
-            "resource_get",
-            "prompt_get",
-            "context_get",
-            "context_document_get",
-            "context_render",
-        ],
-        "save" => &[
-            "resource_create",
-            "resource_update",
-            "prompt_create",
-            "prompt_update",
-            "context_save",
-            "import",
-            "resource_turn_off",
-            "resource_turn_on",
-            "resource_get",
-            "prompt_get",
-            "context_get",
-        ],
-        "publish" => &[
-            "resource_publish",
-            "resource_get",
-            "prompt_get",
-            "context_get",
-        ],
-        "delete" => &[
-            "resource_delete",
-            "prompt_delete",
-            "context_delete",
-            "resource_get",
-            "prompt_get",
-            "context_get",
-        ],
-        "install" => &[
-            "install_apply",
-            "install_apply_plan",
-            "resource_get",
-            "prompt_get",
-            "context_get",
-        ],
-        "project_add" => &["project_add"],
-        "eval_run" => &["eval_plan", "eval_start"],
-        "eval_status" => &["eval_status"],
-        "eval_cancel" => &["eval_cancel"],
-        "eval_results" => &["eval_results"],
-        "eval_trial" => &["eval_trial"],
-        "eval_suite_get" => &["eval_suite_get"],
-        "eval_suite_save" => &["eval_suite_save"],
-        "eval_cases_draft" => &["eval_cases_draft"],
-        _ => &[],
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -1189,25 +1128,8 @@ fn tools() -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TOOLS, operations};
-    use protocol::request::Request;
-    use serde_json::{Map, Value};
-
-    #[test]
-    fn every_tool_maps_to_protocol_operations() {
-        for tool in TOOLS.iter() {
-            let name = tool["name"].as_str().unwrap_or_default();
-            assert!(!operations(name).is_empty(), "{name} sends nothing");
-            for op in operations(name) {
-                let mut fields = Map::new();
-                fields.insert("op".to_owned(), Value::String((*op).to_owned()));
-                let error = serde_json::from_value::<Request>(Value::Object(fields))
-                    .err()
-                    .map_or_default(|error| error.to_string());
-                assert!(!error.contains("unknown variant"), "{name}: {op}: {error}");
-            }
-        }
-    }
+    use super::TOOLS;
+    use serde_json::Value;
 
     #[test]
     fn the_tool_list_is_the_consolidated_tools_and_the_eval_loop() {
@@ -1256,12 +1178,6 @@ mod tests {
                 "internet",
             ] {
                 assert!(!description.contains(word), "{name}: {description}");
-            }
-            for op in operations(name) {
-                assert!(
-                    !op.starts_with("source") && !op.contains("discover"),
-                    "{name} sends {op}"
-                );
             }
         }
         for arguments in [

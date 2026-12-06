@@ -8,7 +8,7 @@
 //! - [`server`]: both protocol eras, JSON-RPC, the session (who the caller is, the open
 //!   transport), and eval runs as tasks-extension tasks;
 //! - [`tools`]: the tools (eight for the Library, eight for the eval loop), with titles,
-//!   annotations, input and output schemas, and the protocol operations each may send;
+//!   annotations, and input and output schemas;
 //! - [`calls`]: a tool call as its protocol requests, and their replies as one result;
 //! - [`present`]: how a result looks: concise or detailed entries, content formats, long
 //!   Contexts in parts;

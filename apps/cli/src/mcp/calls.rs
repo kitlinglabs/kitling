@@ -1,21 +1,23 @@
 //! Each MCP tool as one or more `kitling.cli/1` requests ([`call`]), and their replies as one
 //! result.
 //!
-//! A tool sends only the operations [`tools::operations`] lists for it. `search` fans out to the
-//! list operation of each kind and merges the pages by rank; `get` without a kind reads every
-//! kind; `save`, `delete` and `install` pick the operation for the kind and whether the item
-//! exists yet; `install` plans first, so it can say when there is nothing to do.
+//! `search` fans out to the list request of each kind and merges the pages by rank; `get` without
+//! a kind reads every kind; `save`, `delete` and `install` pick the request for the kind and
+//! whether the item exists yet; `install` plans first, so it can say when there is nothing to do.
+//! A call that finds no item of the kind asked for reads the other kinds for one with its slug.
 
 use crate::mcp::{
     errors::{starting_with_article, with_article},
     present::{self, Format, RENDER_TOKEN_BUDGET},
     tools::{self, DEFAULT_PAGE, KINDS, MAX_PAGE, RESOURCE_KINDS},
 };
+use domain::resource::ResourceKind;
 use protocol::{
-    SCHEMA,
-    request::{MIN_PAGE_LIMIT, Request, RequestEnvelope},
+    install_target::TargetQuery,
+    request::{ContextSaveFields, MIN_PAGE_LIMIT, Request},
     response::{ErrorBody, ErrorCode, Response},
 };
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 mod evals;
@@ -24,6 +26,24 @@ pub type Progress<'a> = &'a mut dyn FnMut(u64, Option<u64>, &str);
 
 pub trait Library {
     fn request(&mut self, request: Request) -> Response;
+
+    fn send(&mut self, request: Request) -> Result<Reply, Failure> {
+        let response = self.request(request);
+        if response.ok {
+            Ok(Reply {
+                data: response.data.unwrap_or_default(),
+                etag: response.etag,
+            })
+        } else {
+            Err(Failure::from(response))
+        }
+    }
+
+    fn send_as_kind(&mut self, request: Request, kind: &str) -> Result<Value, Failure> {
+        let mut result = object(self.send(request)?.into_result());
+        result.insert("kind".to_owned(), Value::from(kind));
+        Ok(Value::Object(result))
+    }
 }
 
 #[derive(Debug)]
@@ -61,7 +81,7 @@ impl From<ErrorBody> for Failure {
     }
 }
 
-struct Reply {
+pub struct Reply {
     data: Value,
     etag: Option<String>,
 }
@@ -72,20 +92,22 @@ pub fn call(
     library: &mut impl Library,
     progress: Option<Progress<'_>>,
 ) -> Result<Value, Failure> {
-    let mut calls = Calls { tool, library };
     let result = known_arguments(tool, arguments).and_then(|()| match tool {
-        eval if eval.starts_with("eval_") => evals::call(&mut calls, eval, arguments, progress),
-        "search" => search(&mut calls, arguments),
-        "get" => get(&mut calls, arguments),
-        "save" => save(&mut calls, arguments),
-        "publish" => publish(&mut calls, arguments),
-        "delete" => delete(&mut calls, arguments),
-        "install" => install(&mut calls, arguments),
+        eval if eval.starts_with("eval_") => evals::call(library, eval, arguments, progress),
+        "search" => search(library, arguments),
+        "get" => get(library, arguments),
+        "save" => save(library, arguments),
+        "publish" => publish(library, arguments),
+        "delete" => delete(library, arguments),
+        "install" => install(library, arguments),
         "project_add" => {
-            let fields = pick(arguments, &["name", "path"]);
-            calls.send("project_add", fields).map(Reply::into_result)
+            let request = Request::ProjectAdd {
+                name: required(arguments, "name")?.to_owned(),
+                path: required(arguments, "path")?.to_owned(),
+            };
+            library.send(request).map(Reply::into_result)
         }
-        _ => calls.send("status", Map::new()).map(Reply::into_result),
+        _ => library.send(Request::Status).map(Reply::into_result),
     });
     result.map_err(|mut failure| {
         if failure.code() == Some(ErrorCode::NotFound)
@@ -97,53 +119,13 @@ pub fn call(
             failure.other_kind = KINDS
                 .into_iter()
                 .filter(|other| *other != kind)
-                .find(|other| read(&mut calls, other, target).is_ok());
+                .find(|other| read(library, other, target).is_ok());
         }
         failure
     })
 }
 
-struct Calls<'a, L> {
-    tool: &'static str,
-    library: &'a mut L,
-}
-
-impl<L: Library> Calls<'_, L> {
-    fn send(&mut self, op: &str, mut fields: Map<String, Value>) -> Result<Reply, Failure> {
-        debug_assert!(
-            tools::operations(self.tool).contains(&op),
-            "{} sends {op}, which tools::operations does not list",
-            self.tool
-        );
-        fields.insert("op".to_owned(), Value::from(op));
-        fields.insert("schema".to_owned(), Value::from(SCHEMA));
-        let response = match RequestEnvelope::from_frame(Value::Object(fields)) {
-            Ok(envelope) => self.library.request(envelope.request),
-            Err(error) => Response::from(error),
-        };
-        if response.ok {
-            Ok(Reply {
-                data: response.data.unwrap_or_default(),
-                etag: response.etag,
-            })
-        } else {
-            Err(Failure::from(response))
-        }
-    }
-
-    fn send_as_kind(
-        &mut self,
-        op: &str,
-        fields: Map<String, Value>,
-        kind: &str,
-    ) -> Result<Value, Failure> {
-        let mut result = object(self.send(op, fields)?.into_result());
-        result.insert("kind".to_owned(), Value::from(kind));
-        Ok(Value::Object(result))
-    }
-}
-
-pub(super) fn fields<const N: usize>(entries: [(&str, Value); N]) -> Map<String, Value> {
+fn fields<const N: usize>(entries: [(&str, Value); N]) -> Map<String, Value> {
     entries
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))
@@ -184,15 +166,23 @@ fn known_arguments(tool: &str, arguments: &Map<String, Value>) -> Result<(), Fai
         })
 }
 
-fn pick(arguments: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
-    keys.iter()
-        .filter_map(|key| {
-            arguments
-                .get(*key)
-                .filter(|value| !value.is_null())
-                .map(|value| ((*key).to_owned(), value.clone()))
-        })
-        .collect()
+/// `value` as a `T`, naming `key` when it is not one. Harness ids must already be known to this
+/// process: decoding never interns one an agent chose.
+fn decode<T: DeserializeOwned>(key: &str, value: &Value) -> Result<T, Failure> {
+    domain::harness::without_interning(|| T::deserialize(value))
+        .map_err(|error| Failure::usage(format!("invalid {key}: {error}")))
+}
+
+/// `key` as a `T`, or `None` when it is left out or null.
+fn optional<T: DeserializeOwned>(
+    arguments: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<T>, Failure> {
+    arguments
+        .get(key)
+        .filter(|value| !value.is_null())
+        .map(|value| decode(key, value))
+        .transpose()
 }
 
 fn text<'a>(arguments: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, Failure> {
@@ -255,52 +245,52 @@ fn required_kind(
     kind_argument(arguments, allowed)?.ok_or_else(|| Failure::usage("missing field `kind`"))
 }
 
+fn required_resource_kind(arguments: &Map<String, Value>) -> Result<ResourceKind, Failure> {
+    let kind = required_kind(arguments, &RESOURCE_KINDS)?;
+    decode("kind", &Value::from(kind))
+}
+
 fn is_resource(kind: &str) -> bool {
-    RESOURCE_KINDS.contains(&kind)
+    ResourceKind::from_wire(kind).is_some()
 }
 
-struct KindOps {
-    list: &'static str,
-    get: &'static str,
-    delete: &'static str,
-}
-
-fn kind_ops(kind: &str) -> KindOps {
-    match kind {
-        "prompt" => KindOps {
-            list: "prompt_list",
-            get: "prompt_get",
-            delete: "prompt_delete",
+fn list_request(kind: &str, query: String, offset: usize, limit: usize) -> Request {
+    match ResourceKind::from_wire(kind) {
+        Some(kind) => Request::ResourceList {
+            kind,
+            query,
+            offset,
+            limit,
         },
-        "context" => KindOps {
-            list: "context_list",
-            get: "context_get",
-            delete: "context_delete",
+        None if kind == "prompt" => Request::PromptList {
+            query,
+            offset,
+            limit,
         },
-        _ => KindOps {
-            list: "resource_list",
-            get: "resource_get",
-            delete: "resource_delete",
+        None => Request::ContextList {
+            query,
+            offset,
+            limit,
         },
     }
 }
 
-fn read<L: Library>(calls: &mut Calls<'_, L>, kind: &str, target: &str) -> Result<Reply, Failure> {
-    let params = if is_resource(kind) {
-        fields([("kind", kind.into()), ("selector", target.into())])
-    } else {
-        fields([("id", target.into())])
-    };
-    calls.send(kind_ops(kind).get, params)
+fn read(library: &mut impl Library, kind: &str, target: &str) -> Result<Reply, Failure> {
+    let target = target.to_owned();
+    library.send(match ResourceKind::from_wire(kind) {
+        Some(kind) => Request::ResourceGet {
+            kind,
+            selector: target,
+        },
+        None if kind == "prompt" => Request::PromptGet { id: target },
+        None => Request::ContextGet { id: target },
+    })
 }
 
-fn locate<L: Library>(
-    calls: &mut Calls<'_, L>,
-    target: &str,
-) -> Result<(&'static str, Reply), Failure> {
+fn locate(library: &mut impl Library, target: &str) -> Result<(&'static str, Reply), Failure> {
     let mut found = Vec::new();
     for kind in KINDS {
-        match read(calls, kind, target) {
+        match read(library, kind, target) {
             Ok(reply) => found.push((kind, reply)),
             Err(failure) if failure.code() == Some(ErrorCode::NotFound) => {}
             Err(failure) => return Err(failure),
@@ -332,10 +322,7 @@ fn locate<L: Library>(
     })
 }
 
-fn search<L: Library>(
-    calls: &mut Calls<'_, L>,
-    arguments: &Map<String, Value>,
-) -> Result<Value, Failure> {
+fn search(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<Value, Failure> {
     let format = Format::parse(arguments.get("response_format"))?;
     let query = text(arguments, "query")?.unwrap_or_default().to_owned();
     let offset = number(arguments, "offset")?.unwrap_or(0);
@@ -349,21 +336,10 @@ fn search<L: Library>(
         Some(limit) => limit.min(MAX_PAGE),
     };
     let kinds = search_kinds(arguments)?;
-    let list_request = |kind: &str, offset: usize, limit: usize| {
-        let mut params = fields([
-            ("query", Value::from(query.as_str())),
-            ("offset", Value::from(offset)),
-            ("limit", Value::from(limit)),
-        ]);
-        if is_resource(kind) {
-            params.insert("kind".to_owned(), Value::from(kind));
-        }
-        (kind_ops(kind).list, params)
-    };
     let mut pages = Vec::new();
     for kind in kinds {
-        let (op, fields) = list_request(kind, 0, limit);
-        pages.push(KindPage::new(kind, 0, calls.send(op, fields)?.data));
+        let request = list_request(kind, query.clone(), 0, limit);
+        pages.push(KindPage::new(kind, 0, library.send(request)?.data));
     }
     let totals = pages.iter().map(|page| page.total).collect::<Vec<_>>();
     let picks = window(&totals, offset, limit);
@@ -378,8 +354,8 @@ fn search<L: Library>(
         if highest < page.start + page.entries.len() {
             continue;
         }
-        let (op, fields) = list_request(page.kind, lowest, highest - lowest + 1);
-        *page = KindPage::new(page.kind, lowest, calls.send(op, fields)?.data);
+        let request = list_request(page.kind, query.clone(), lowest, highest - lowest + 1);
+        *page = KindPage::new(page.kind, lowest, library.send(request)?.data);
     }
     let results = picks
         .iter()
@@ -478,17 +454,14 @@ fn window(totals: &[usize], offset: usize, limit: usize) -> Vec<(usize, usize)> 
     picks
 }
 
-fn get<L: Library>(
-    calls: &mut Calls<'_, L>,
-    arguments: &Map<String, Value>,
-) -> Result<Value, Failure> {
+fn get(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<Value, Failure> {
     let target = required(arguments, "slug_or_id")?;
     let format = Format::parse(arguments.get("response_format"))?;
     let render = flag(arguments, "render")?;
     let offset = number(arguments, "offset")?;
     let (kind, reply) = match kind_argument(arguments, &KINDS)? {
-        Some(kind) => (kind, read(calls, kind, target)?),
-        None => locate(calls, target)?,
+        Some(kind) => (kind, read(library, kind, target)?),
+        None => locate(library, target)?,
     };
     if offset.is_some() && !render && !is_resource(kind) {
         return Err(Failure::usage(
@@ -505,7 +478,7 @@ fn get<L: Library>(
     let mut fields = match kind {
         "context" if render => {
             let id = reply.data["id"].as_str().unwrap_or(target).to_owned();
-            let rendered = calls.send("context_render", fields([("id", Value::from(id))]))?;
+            let rendered = library.send(Request::ContextRender { id })?;
             let mut fields = object(rendered.data);
             let link = present::resource_link(
                 "context",
@@ -517,7 +490,7 @@ fn get<L: Library>(
             present::render(offset.unwrap_or(0), link, &mut fields);
             fields
         }
-        "context" => context_parts(calls, format, &reply.data)?,
+        "context" => context_parts(library, format, &reply.data)?,
         "prompt" => {
             let mut fields = object(reply.data);
             if format == Format::Concise {
@@ -560,8 +533,8 @@ fn resource_link(kind: &str, data: &Value) -> Value {
     )
 }
 
-fn context_parts<L: Library>(
-    calls: &mut Calls<'_, L>,
+fn context_parts(
+    library: &mut impl Library,
     format: Format,
     data: &Value,
 ) -> Result<Map<String, Value>, Failure> {
@@ -584,7 +557,7 @@ fn context_parts<L: Library>(
         }
         if with_text {
             let id = document["id"].as_str().unwrap_or_default().to_owned();
-            let read = calls.send("context_document_get", fields([("id", Value::from(id))]))?;
+            let read = library.send(Request::ContextDocumentGet { id })?;
             note.insert("body".to_owned(), read.data["body"].clone());
         }
         notes.push(Value::Object(note));
@@ -630,10 +603,7 @@ const SAVE_COMMON: [&str; 5] = [
     "from_path",
 ];
 
-fn save<L: Library>(
-    calls: &mut Calls<'_, L>,
-    arguments: &Map<String, Value>,
-) -> Result<Value, Failure> {
+fn save(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<Value, Failure> {
     let kind = required_kind(arguments, &KINDS)?;
     let fields = tools::save_fields(kind);
     if let Some(unknown) = arguments
@@ -648,7 +618,7 @@ fn save<L: Library>(
     }
     let target = text(arguments, "slug_or_id")?;
     if let Some(off) = arguments.get("off") {
-        return turn_off_or_on(calls, arguments, kind, target, off);
+        return turn_off_or_on(library, arguments, kind, target, off);
     }
     let if_match = text(arguments, "if_match")?;
     match (target, if_match) {
@@ -673,7 +643,7 @@ fn save<L: Library>(
         ));
     }
     if let Some(path) = text(arguments, "from_path")? {
-        return import(calls, arguments, kind, path);
+        return import(library, arguments, kind, path);
     }
     let key = text(arguments, "idempotency_key")?;
     if key.is_some() && !is_resource(kind) {
@@ -683,12 +653,11 @@ fn save<L: Library>(
             with_article(kind)
         )));
     }
-    let (op, fields) = save_request(kind, target, arguments)?;
-    calls.send_as_kind(op, fields, kind)
+    library.send_as_kind(save_request(kind, target, arguments)?, kind)
 }
 
-fn turn_off_or_on<L: Library>(
-    calls: &mut Calls<'_, L>,
+fn turn_off_or_on(
+    library: &mut impl Library,
     arguments: &Map<String, Value>,
     kind: &str,
     target: Option<&str>,
@@ -710,112 +679,87 @@ fn turn_off_or_on<L: Library>(
             "off changes nothing else: leave {other} out and save other changes separately."
         )));
     }
-    let op = if *off {
-        "resource_turn_off"
+    let resource_kind = required_resource_kind(arguments)?;
+    let selector = target.to_owned();
+    let request = if *off {
+        Request::ResourceTurnOff {
+            kind: resource_kind,
+            selector,
+        }
     } else {
-        "resource_turn_on"
+        Request::ResourceTurnOn {
+            kind: resource_kind,
+            selector,
+        }
     };
-    calls.send_as_kind(
-        op,
-        fields([
-            ("kind", Value::from(kind)),
-            ("selector", Value::from(target)),
-        ]),
-        kind,
-    )
+    library.send_as_kind(request, kind)
 }
 
 fn save_request(
     kind: &str,
     target: Option<&str>,
     arguments: &Map<String, Value>,
-) -> Result<(&'static str, Map<String, Value>), Failure> {
-    Ok(match (kind, target) {
-        ("prompt", None) => (
-            "prompt_create",
-            pick(
-                arguments,
-                &["name", "description", "content", "content_format"],
-            ),
-        ),
-        ("prompt", Some(target)) => {
-            let mut fields = pick(
-                arguments,
-                &[
-                    "if_match",
-                    "name",
-                    "description",
-                    "content",
-                    "content_format",
-                ],
-            );
-            fields.insert("id".to_owned(), Value::from(target));
-            ("prompt_update", fields)
+) -> Result<Request, Failure> {
+    let given = |key| text(arguments, key).map(|value| value.map(str::to_owned));
+    let needed = |key| required(arguments, key).map(str::to_owned);
+    Ok(match (ResourceKind::from_wire(kind), target) {
+        (None, None) if kind == "prompt" => Request::PromptCreate {
+            name: needed("name")?,
+            description: given("description")?.unwrap_or_default(),
+            content: needed("content")?,
+            content_format: optional(arguments, "content_format")?.unwrap_or_default(),
+        },
+        (None, Some(target)) if kind == "prompt" => Request::PromptUpdate {
+            id: target.to_owned(),
+            if_match: needed("if_match")?,
+            name: given("name")?,
+            description: given("description")?,
+            content: given("content")?,
+            content_format: optional(arguments, "content_format")?,
+        },
+        (None, target) => Request::ContextSave {
+            save: ContextSaveFields {
+                context: target.map(str::to_owned),
+                title: given("title")?,
+                description: given("description")?,
+                project: given("project")?,
+                notes: optional(arguments, "notes")?.unwrap_or_default(),
+                remove_notes: optional(arguments, "remove_notes")?.unwrap_or_default(),
+                files: optional(arguments, "files")?.unwrap_or_default(),
+                remove_files: optional(arguments, "remove_files")?.unwrap_or_default(),
+            },
+            if_match: given("if_match")?,
+        },
+        (Some(kind), None) => Request::ResourceCreate {
+            kind,
+            name: needed("name")?,
+            description: given("description")?.unwrap_or_default(),
+            content: needed("content")?,
+            tags: optional(arguments, "tags")?.unwrap_or_default(),
+            project_id: given("project")?,
+            idempotency_key: given("idempotency_key")?,
+        },
+        (Some(_), Some(_)) if arguments.contains_key("project") => {
+            return Err(Failure::usage(format!(
+                "{}'s project is set when it is created and doesn't change. Leave project out.",
+                starting_with_article(kind)
+            )));
         }
-        ("context", target) => {
-            let mut fields = pick(
-                arguments,
-                &[
-                    "if_match",
-                    "title",
-                    "description",
-                    "project",
-                    "notes",
-                    "remove_notes",
-                    "files",
-                    "remove_files",
-                ],
-            );
-            if let Some(target) = target {
-                fields.insert("context".to_owned(), Value::from(target));
-            }
-            ("context_save", fields)
-        }
-        (_, None) => {
-            let mut fields = pick(
-                arguments,
-                &[
-                    "kind",
-                    "name",
-                    "description",
-                    "content",
-                    "tags",
-                    "idempotency_key",
-                ],
-            );
-            if let Some(project) = arguments.get("project") {
-                fields.insert("project_id".to_owned(), project.clone());
-            }
-            ("resource_create", fields)
-        }
-        (_, Some(target)) => {
-            if arguments.contains_key("project") {
-                return Err(Failure::usage(format!(
-                    "{}'s project is set when it is created and doesn't change. Leave \
-                     project out.",
-                    starting_with_article(kind)
-                )));
-            }
-            let mut fields = pick(
-                arguments,
-                &[
-                    "kind",
-                    "if_match",
-                    "name",
-                    "description",
-                    "content",
-                    "tags",
-                    "publish",
-                ],
-            );
-            fields.insert("selector".to_owned(), Value::from(target));
-            ("resource_update", fields)
-        }
+        (Some(kind), Some(target)) => Request::ResourceUpdate {
+            kind,
+            selector: target.to_owned(),
+            if_match: needed("if_match")?,
+            name: given("name")?,
+            description: given("description")?,
+            content: given("content")?,
+            tags: optional(arguments, "tags")?,
+            publish: optional(arguments, "publish")?,
+        },
     })
 }
 
-fn import<L: Library>(
-    calls: &mut Calls<'_, L>,
+fn import(
+    library: &mut impl Library,
     arguments: &Map<String, Value>,
     kind: &'static str,
     path: &str,
@@ -841,7 +785,10 @@ fn import<L: Library>(
             "from_path adds the file as it is: leave out {field}."
         )));
     }
-    let reply = calls.send("import", fields([("path", Value::from(path))]))?;
+    let reply = library.send(Request::Import {
+        path: path.to_owned(),
+        review: None,
+    })?;
     let mut result = object(reply.into_result());
     let resource_id = result
         .get("resource_id")
@@ -852,7 +799,7 @@ fn import<L: Library>(
         let order =
             std::iter::once(kind).chain(RESOURCE_KINDS.into_iter().filter(|other| *other != kind));
         for candidate in order {
-            if read(calls, candidate, &id).is_ok() {
+            if read(library, candidate, &id).is_ok() {
                 actual = candidate;
                 break;
             }
@@ -872,41 +819,32 @@ fn import<L: Library>(
     Ok(Value::Object(result))
 }
 
-fn publish<L: Library>(
-    calls: &mut Calls<'_, L>,
-    arguments: &Map<String, Value>,
-) -> Result<Value, Failure> {
-    let kind = required_kind(arguments, &RESOURCE_KINDS)?;
-    let params = fields([
-        ("kind", Value::from(kind)),
-        ("selector", Value::from(required(arguments, "slug_or_id")?)),
-        (
-            "revision_id",
-            Value::from(required(arguments, "revision_id")?),
-        ),
-        ("if_match", Value::from(required(arguments, "if_match")?)),
-    ]);
-    calls.send_as_kind("resource_publish", params, kind)
+fn publish(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<Value, Failure> {
+    let kind = required_resource_kind(arguments)?;
+    let request = Request::ResourcePublish {
+        kind,
+        selector: required(arguments, "slug_or_id")?.to_owned(),
+        revision_id: required(arguments, "revision_id")?.to_owned(),
+        if_match: required(arguments, "if_match")?.to_owned(),
+    };
+    library.send_as_kind(request, kind.wire_value())
 }
 
-fn delete<L: Library>(
-    calls: &mut Calls<'_, L>,
-    arguments: &Map<String, Value>,
-) -> Result<Value, Failure> {
+fn delete(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<Value, Failure> {
     let kind = required_kind(arguments, &KINDS)?;
     let target = required(arguments, "slug_or_id")?;
     let if_match = required(arguments, "if_match")?;
     let dry_run = flag(arguments, "dry_run")?;
-    let mut result = if is_resource(kind) {
-        let params = fields([
-            ("kind", Value::from(kind)),
-            ("selector", Value::from(target)),
-            ("if_match", Value::from(if_match)),
-            ("dry_run", Value::from(dry_run)),
-        ]);
-        object(calls.send(kind_ops(kind).delete, params)?.into_result())
+    let mut result = if let Some(kind) = ResourceKind::from_wire(kind) {
+        let request = Request::ResourceDelete {
+            kind,
+            selector: target.to_owned(),
+            if_match: if_match.to_owned(),
+            dry_run,
+        };
+        object(library.send(request)?.into_result())
     } else if dry_run {
-        let current = read(calls, kind, target)?;
+        let current = read(library, kind, target)?;
         if current.etag.as_deref() != Some(if_match) {
             let mut response = Response::from(ErrorBody::new(
                 ErrorCode::Conflict,
@@ -922,11 +860,13 @@ fn delete<L: Library>(
         result.insert("artifacts".to_owned(), json!([]));
         result
     } else {
-        let params = fields([
-            ("id", Value::from(target)),
-            ("if_match", Value::from(if_match)),
-        ]);
-        object(calls.send(kind_ops(kind).delete, params)?.into_result())
+        let (id, if_match) = (target.to_owned(), if_match.to_owned());
+        let request = if kind == "prompt" {
+            Request::PromptDelete { id, if_match }
+        } else {
+            Request::ContextDelete { id, if_match }
+        };
+        object(library.send(request)?.into_result())
     };
     result.insert("kind".to_owned(), Value::from(kind));
     if dry_run {
@@ -935,18 +875,25 @@ fn delete<L: Library>(
     Ok(Value::Object(result))
 }
 
-fn install<L: Library>(
-    calls: &mut Calls<'_, L>,
-    arguments: &Map<String, Value>,
-) -> Result<Value, Failure> {
-    let kind = required_kind(arguments, &RESOURCE_KINDS)?;
-    let target = required(arguments, "slug_or_id")?;
+fn install(library: &mut impl Library, arguments: &Map<String, Value>) -> Result<Value, Failure> {
+    let kind = required_resource_kind(arguments)?;
+    let selector = required(arguments, "slug_or_id")?.to_owned();
     let dry_run = flag(arguments, "dry_run")?;
-    let mut params = pick(arguments, &["harness", "scope", "project"]);
-    params.insert("kind".to_owned(), Value::from(kind));
-    params.insert("selector".to_owned(), Value::from(target));
-    params.insert("dry_run".to_owned(), Value::Bool(true));
-    let planned = calls.send("install_apply", params)?.data;
+    let target = TargetQuery {
+        harness: optional(arguments, "harness")?,
+        scope: optional(arguments, "scope")?,
+        project: text(arguments, "project")?.map(str::to_owned),
+        ..TargetQuery::default()
+    };
+    let planned = library
+        .send(Request::InstallApply {
+            kind,
+            selector,
+            target,
+            if_match: None,
+            dry_run: true,
+        })?
+        .data;
     let change_count = planned["change_count"].as_u64().unwrap_or(0);
     let changes = planned["plan"]["changes"]
         .as_array()
@@ -955,7 +902,7 @@ fn install<L: Library>(
         .map(|change| json!({ "path": change["path"], "change": change["kind"] }))
         .collect::<Vec<_>>();
     let mut result = fields([
-        ("kind", Value::from(kind)),
+        ("kind", Value::from(kind.wire_value())),
         ("already_installed", Value::Bool(change_count == 0)),
         ("resource_id", planned["resource_id"].clone()),
         ("harness", planned["harness"].clone()),
@@ -976,10 +923,9 @@ fn install<L: Library>(
     }
     // Applying a plan with no changes still records the installation, so Kitling tracks a
     // copy that was already there.
-    let applied = calls.send(
-        "install_apply_plan",
-        fields([("plan", planned["plan"].clone())]),
-    )?;
+    let applied = library.send(Request::InstallApplyPlan {
+        plan: decode("plan", &planned["plan"])?,
+    })?;
     for key in ["outcome", "installation_ids"] {
         if let Some(value) = applied.data.get(key) {
             result.insert(key.to_owned(), value.clone());
@@ -989,19 +935,5 @@ fn install<L: Library>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::window;
-
-    #[test]
-    fn a_merged_page_interleaves_the_kinds_by_rank() {
-        let totals = [2, 0, 1, 3];
-        assert_eq!(
-            window(&totals, 0, 10),
-            [(0, 0), (2, 0), (3, 0), (0, 1), (3, 1), (3, 2)]
-        );
-        assert_eq!(window(&totals, 2, 2), [(3, 0), (0, 1)]);
-        assert_eq!(window(&totals, 5, 10), [(3, 2)]);
-        assert_eq!(window(&totals, 6, 10), [] as [(usize, usize); 0]);
-        assert_eq!(window(&[], 0, 10), [] as [(usize, usize); 0]);
-    }
-}
+#[path = "calls_tests.rs"]
+mod tests;

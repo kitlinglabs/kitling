@@ -1,7 +1,7 @@
 use super::{ClientError, Handler, IpcClient, IpcServer, ServerConfig};
 use engine::operation::Actor;
 use protocol::{
-    framing::Hello,
+    framing::{Hello, ProtocolRange},
     request::{Request, RequestEnvelope},
     response::{ErrorBody, ErrorCode, Response},
 };
@@ -121,6 +121,32 @@ fn a_session_round_trips_requests_over_a_private_socket() -> TestResult {
         IpcClient::connect(&socket, &Hello::new(None)),
         Err(ClientError::Unavailable(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn a_client_without_a_common_protocol_version_is_refused() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let socket = directory.path().join("run").join("kitling.sock");
+    let server = IpcServer::start(ServerConfig::new(socket.clone()), Arc::new(Echo))?;
+    let hello = Hello {
+        protocol: ProtocolRange {
+            min: u32::MAX - 1,
+            max: u32::MAX,
+        },
+        ..Hello::new(Some("cli:test".to_owned()))
+    };
+    let connected = IpcClient::connect(&socket, &hello);
+    server.shutdown(Duration::from_secs(2));
+    let Err(ClientError::Refused(refused)) = connected else {
+        return Err("an unsupported protocol range was not refused".into());
+    };
+    assert_eq!(refused.code, ErrorCode::Usage, "{}", refused.message);
+    assert!(
+        refused.message.contains("no common protocol version"),
+        "{}",
+        refused.message
+    );
     Ok(())
 }
 

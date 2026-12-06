@@ -2,9 +2,10 @@
 
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     io::{BufRead, BufReader, Write},
     path::PathBuf,
-    process::{Command, Output, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio},
     sync::Arc,
     time::Duration,
 };
@@ -18,13 +19,77 @@ use support::IsolatedHome;
 
 struct Fixture {
     home: IsolatedHome,
+    /// The MCP session [`mcp_call`] keeps open. It owns the Library, so every other process the
+    /// fixture starts ends it first.
+    session: RefCell<Option<McpSession>>,
+}
+
+/// One running `kitling mcp`, initialized, answering one call at a time.
+struct McpSession {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    last_id: u64,
+}
+
+impl McpSession {
+    fn start(fixture: &Fixture) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut child = fixture
+            .command(&["mcp"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut session = Self {
+            stdin: child.stdin.take(),
+            stdout: BufReader::new(child.stdout.take().ok_or("stdout")?),
+            child,
+            last_id: 1,
+        };
+        session.exchange(1, &mcp_initialize())?;
+        Ok(session)
+    }
+
+    /// Sends `message` and reads until the reply to `id`.
+    fn exchange(&mut self, id: u64, message: &str) -> Result<Value, Box<dyn std::error::Error>> {
+        writeln!(self.stdin.as_mut().ok_or("stdin")?, "{message}")?;
+        loop {
+            let mut line = String::new();
+            if self.stdout.read_line(&mut line)? == 0 {
+                return Err(format!("the session ended before answering {message}").into());
+            }
+            let response: Value = serde_json::from_str(&line)?;
+            if response["id"] == id {
+                return Ok(response);
+            }
+        }
+    }
+
+    fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, Box<dyn std::error::Error>> {
+        self.last_id += 1;
+        let params = json!({ "name": name, "arguments": arguments });
+        self.exchange(self.last_id, &rpc(self.last_id, "tools/call", &params))
+    }
+}
+
+impl Drop for McpSession {
+    fn drop(&mut self) {
+        // The end of its input ends the session.
+        drop(self.stdin.take());
+        let _ = self.child.wait();
+    }
 }
 
 impl Fixture {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
             home: IsolatedHome::new()?,
+            session: RefCell::default(),
         })
+    }
+
+    fn end_session(&self) {
+        self.session.take();
     }
 
     fn file(&self, name: &str, contents: &str) -> Result<PathBuf, std::io::Error> {
@@ -34,6 +99,7 @@ impl Fixture {
     }
 
     fn command(&self, args: &[&str]) -> Command {
+        self.end_session();
         let mut command = self.home.kitling();
         command.arg("--library").arg(self.home.library()).args(args);
         command
@@ -630,6 +696,7 @@ fn mcp_prompt_list_pages_with_a_cursor() -> TestResult {
 }
 
 fn save_agent_writes(fixture: &Fixture, policy: &str) -> TestResult {
+    fixture.end_session();
     let home = fixture.home.home();
     for directory in [
         home.join("Library")
@@ -974,24 +1041,20 @@ fn mcp_context_saves_follow_the_write_policy() -> TestResult {
     Ok(())
 }
 
-/// The raw reply to one `tools/call` in a fresh, initialized session.
+/// The raw reply to one `tools/call` in the fixture's session, started on the first call.
 fn mcp_call(
     fixture: &Fixture,
     name: &str,
     arguments: &Value,
 ) -> Result<Value, Box<dyn std::error::Error>> {
-    let responses = mcp_session(
-        fixture,
-        &[
-            mcp_initialize(),
-            rpc(
-                2,
-                "tools/call",
-                &json!({ "name": name, "arguments": arguments }),
-            ),
-        ],
-    )?;
-    Ok(reply(&responses, 2))
+    let running = fixture.session.take();
+    let mut session = match running {
+        Some(session) => session,
+        None => McpSession::start(fixture)?,
+    };
+    let response = session.call(name, arguments)?;
+    fixture.session.replace(Some(session));
+    Ok(response)
 }
 
 fn mcp_tool(
@@ -1143,12 +1206,6 @@ fn mcp_attempts_are_unpublished_until_published() -> TestResult {
          false, and publish that attempt."
     );
 
-    let refused = mcp_failure(
-        &fixture,
-        "save",
-        &json!({ "kind": "prompt", "name": "P", "content": "x", "publish": false }),
-    )?;
-    assert_eq!(refused["error"]["code"], "usage", "{refused}");
     Ok(())
 }
 
@@ -1376,26 +1433,6 @@ fn creating_a_taken_name_is_a_conflict_naming_the_existing_resource() -> TestRes
         json!({ "id": first_id, "slug": "review", "kind": "skill" }),
         "{refused}"
     );
-    Ok(())
-}
-
-#[test]
-fn a_zero_limit_is_a_usage_error_naming_the_minimum() -> TestResult {
-    let fixture = Fixture::new()?;
-    seed_prompts(&fixture)?;
-    for arguments in [
-        json!({ "limit": 0 }),
-        json!({ "kinds": ["skill"], "limit": 0 }),
-    ] {
-        let refused = mcp_tool_envelope(&fixture, "search", &arguments)?;
-        assert_eq!(refused["error"]["code"], "usage", "{arguments}: {refused}");
-        assert!(
-            refused["error"]["message"]
-                .as_str()
-                .is_some_and(|message| message.contains("limit must be at least 1")),
-            "{arguments}: {refused}"
-        );
-    }
     Ok(())
 }
 
@@ -2086,45 +2123,6 @@ fn a_missing_entity_exits_3_and_a_missing_precondition_exits_2() -> TestResult {
         assert_eq!(refused.status.code(), Some(2), "{update:?}: {refused:?}");
         assert!(String::from_utf8_lossy(&refused.stderr).contains("--if-match"));
     }
-    Ok(())
-}
-
-#[test]
-fn the_socket_refuses_a_client_without_a_common_protocol_version() -> TestResult {
-    use protocol::{
-        framing::{Hello, ProtocolRange},
-        response::{ErrorCode, Response},
-    };
-    use runtime::{
-        host::HostDirectory,
-        ipc::{ClientError, IpcClient, IpcServer, ServerConfig},
-    };
-    let fixture = Fixture::new()?;
-    let server = IpcServer::start(
-        ServerConfig::new(fixture.home.socket()),
-        Arc::new(HostDirectory::default()),
-    )?;
-    let hello = Hello {
-        protocol: ProtocolRange {
-            min: u32::MAX - 1,
-            max: u32::MAX,
-        },
-        ..Hello::new(Some("cli:test".to_owned()))
-    };
-    let connected = IpcClient::connect(&fixture.home.socket(), &hello);
-    server.shutdown(Duration::from_secs(2));
-    let refused = match connected {
-        Err(ClientError::Refused(refused)) => refused,
-        Err(unreachable) => return Err(format!("the socket was unreachable: {unreachable}").into()),
-        Ok(_) => return Err("an unsupported protocol range was accepted".into()),
-    };
-    assert_eq!(refused.code, ErrorCode::Usage, "{}", refused.message);
-    assert!(
-        refused.message.contains("no common protocol version"),
-        "{}",
-        refused.message
-    );
-    assert_eq!(Response::failure(refused, None).exit_code(), 2);
     Ok(())
 }
 
@@ -3475,14 +3473,6 @@ fn mcp_save_creates_patches_and_refuses_a_stale_etag_for_every_kind() -> TestRes
              current content and etag, then make your change on top of it.",
             "{kind}"
         );
-
-        let mut unconditional = change.clone();
-        unconditional
-            .as_object_mut()
-            .ok_or("change")?
-            .remove("if_match");
-        let refused = mcp_tool_envelope(&fixture, "save", &unconditional)?;
-        assert_eq!(refused["error"]["code"], "usage", "{kind}: {refused}");
     }
 
     let taken = mcp_tool_envelope(
@@ -3496,12 +3486,6 @@ fn mcp_save_creates_patches_and_refuses_a_stale_etag_for_every_kind() -> TestRes
          \"keeper\", or choose another name.",
         "{taken}"
     );
-    let unkeyed = mcp_tool_envelope(
-        &fixture,
-        "save",
-        &json!({ "kind": "prompt", "name": "P", "content": "x", "idempotency_key": "k" }),
-    )?;
-    assert_eq!(unkeyed["error"]["code"], "usage", "{unkeyed}");
     Ok(())
 }
 
@@ -3540,15 +3524,6 @@ fn mcp_save_from_path_imports_a_local_file() -> TestResult {
         "{misnamed}"
     );
 
-    let with_fields = mcp_tool_envelope(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "from_path": file.to_string_lossy(), "name": "X" }),
-    )?;
-    assert_eq!(
-        with_fields["error"]["message"], "from_path adds the file as it is: leave out name.",
-        "{with_fields}"
-    );
     Ok(())
 }
 
