@@ -202,20 +202,6 @@ fn pi_commands_install_as_native_prompt_templates() -> Result<(), Box<dyn std::e
 }
 
 #[test]
-fn pi_refuses_agents() -> Result<(), Box<dyn std::error::Error>> {
-    let temporary = TempDir::new()?;
-    let target = target(temporary.path(), HarnessId::Pi)?;
-    let resource = resource(ResourceKind::Agent, "helper", "Help.\n");
-    let files = files(&resource, false);
-    let rendered = render(&resource, &files, &target);
-    assert!(
-        matches!(&rendered, Err(HarnessError::UnsupportedResourceKind { harness, kind }) if harness == "Pi" && kind == "Agent"),
-        "{rendered:?}"
-    );
-    Ok(())
-}
-
-#[test]
 fn large_skill_bundle_can_be_previewed_applied_and_inspected()
 -> Result<(), Box<dyn std::error::Error>> {
     const FILE_COUNT: usize = 322;

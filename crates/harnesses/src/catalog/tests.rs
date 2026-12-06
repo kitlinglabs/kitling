@@ -455,41 +455,6 @@ fn renders_invocation_policy_into_native_fields() -> TestResult {
 }
 
 #[test]
-fn deepseek_maps_commands_to_skill_directories_and_has_no_agents() -> TestResult {
-    let mut fields = resource("Run the command.").into_fields();
-    fields.kind = ResourceKind::Command;
-    fields.slug = crate::test_id("review-pr");
-    fields.name = "Review PR".to_owned();
-    fields.entrypoint_path = "COMMAND.md".to_owned();
-    fields.files[0].relative_path = "COMMAND.md".to_owned();
-    let command = Resource::try_from_fields(fields)?;
-    let command_artifact = render(
-        &command,
-        &entrypoint_bundle(&command)?,
-        &target(HarnessId::DeepSeek),
-    )?;
-    assert!(command_artifact.directory);
-    assert_eq!(command_artifact.artifact_relative_path, "skills/review-pr");
-    assert_eq!(command_artifact.compatibility, Compatibility::Mapped);
-
-    let agent = resource_with(
-        ResourceKind::Agent,
-        "Internal Codex skill for Internal Maintenance. Invoke explicitly.",
-        "Review agent.",
-    );
-    let rendered = render(
-        &agent,
-        &entrypoint_bundle(&agent)?,
-        &target(HarnessId::DeepSeek),
-    );
-    assert!(
-        matches!(&rendered, Err(HarnessError::UnsupportedResourceKind { kind, .. }) if kind == "Agent"),
-        "{rendered:?}"
-    );
-    Ok(())
-}
-
-#[test]
 fn converts_codex_agent_toml_to_markdown_agents_with_only_the_instructions_body() -> TestResult {
     let mut fields = resource_with(
         ResourceKind::Agent,

@@ -1275,7 +1275,7 @@ fn the_open_version_shows_what_it_changed_from_the_version_before(cx: &mut gpui:
         assert_eq!(version_row(0, cx).expanded(), Some(true));
         assert_eq!(
             rendered_label("version-history-expanded-heading", cx),
-            "Changed from the version before"
+            crate::routes::resources::version_history::CHANGED_FROM_BEFORE
         );
         // The description is version metadata, not a file; its change leads the files'.
         assert_eq!(
@@ -1486,7 +1486,7 @@ fn view_change_opens_the_history_on_what_the_change_did(cx: &mut gpui::TestAppCo
         assert_eq!(version_row(0, cx).expanded(), Some(true));
         assert_eq!(
             rendered_label("version-history-expanded-heading", cx),
-            "Changed from the version before"
+            crate::routes::resources::version_history::CHANGED_FROM_BEFORE
         );
         assert!(
             !rendered("use-this-version", cx),
@@ -1629,7 +1629,7 @@ fn use_this_version_on_a_following_skill_offers_resume_updates(cx: &mut gpui::Te
         click_control("use-this-version", cx);
         assert_eq!(
             rendered_label("restore-resume-updates", cx),
-            "Resume updates"
+            crate::routes::library::source_presenters::RESUME_UPDATES
         );
         assert!(!rendered("restore-undo", cx));
         Ok(())
@@ -1675,7 +1675,7 @@ fn a_paused_skill_shows_why_in_its_details(cx: &mut gpui::TestAppContext) {
         );
         assert_eq!(
             rendered_label("resource-follow-banner-resume", cx),
-            "Resume updates"
+            crate::routes::library::source_presenters::RESUME_UPDATES
         );
         assert!(!rendered("resource-follow-banner-use-update", cx));
         assert_eq!(

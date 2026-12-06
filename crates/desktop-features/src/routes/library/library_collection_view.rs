@@ -1669,7 +1669,7 @@ mod tests {
             );
             let retry = desktop_ui::rendered_node(window, "resources-retry");
             assert_eq!(retry.role(), Some(Role::Button));
-            assert_eq!(retry.label(), Some("Try again"));
+            assert_eq!(retry.label(), Some(crate::presenters::TRY_AGAIN));
         });
     }
 
@@ -1701,10 +1701,13 @@ mod tests {
         cx.update(|window, _| {
             let status = desktop_ui::rendered_node(window, "resources-refresh-failed");
             assert_eq!(status.role(), Some(Role::Status));
-            assert_eq!(status.label(), Some("Couldn’t refresh"));
+            assert_eq!(
+                status.label(),
+                Some(crate::routes::paged_query_collection::REFRESH_FAILED)
+            );
             assert_eq!(
                 desktop_ui::rendered_node(window, "resources-refresh-retry").label(),
-                Some("Try again")
+                Some(crate::presenters::TRY_AGAIN)
             );
         });
     }

@@ -9,9 +9,11 @@ code; nothing was measured. Each step names the check that proves it.
 
 ## Status (2026-12-06)
 
-In progress. Its open decisions (D1–D4) were settled on 2026-12-06; see Decisions. Built so far
-(2026-12-06): P0.2 (`proptest`, with the first properties on storage timestamps), P0.3 (the
-`cargo xtask refusals` gate), P0.4, and P1.3 (library-backend, about −1,100 lines).
+In progress. Its open decisions (D1–D4) were settled on 2026-12-06; see Decisions. Phases 0 and
+1 built (2026-12-06), including `proptest` with the first properties on storage timestamps
+(P0.2), the `cargo xtask refusals` gate (P0.3) and the shared test support every crate's tests
+now use (P0.1, P1.1–P1.7). Left: P7.2–P7.4, the typed requests of P6.4 (after P7.3), Phase 8 and
+Phase 9.
 
 Phase 2 built (2026-12-06). P2.1: bare refusals 343 → 0 (`KNOWN = 0`); library-backend actor
 refusals go through `assert_actor_refused`; `cargo xtask refusals` skips its own file; desktop
@@ -137,6 +139,18 @@ shared `receipt_targets`, `ActivityDetectionMethod::wire_id`, and `Option::max` 
 `clamped_since_ms`. P6.7 built: unified `git(root, args)` in `gpui-verify-xtask` capturing
 stderr across all four git call sites. Verified with `cargo xtask verify --changed=origin/main`
 (4,040 nextest tests across 13 crates; 1,112/1,112 verify scenarios and baselines matching).
+
+P7.1 built (2026-12-06): the listed tests are deleted or merged, `menu_actions_have_stable_ids`
+is an `id` ↔ `from_menu_event` round trip, the revision ID is a golden
+(`a_summary_seals_to_a_frozen_revision_id`), and constants compared with their own literals are
+gone, as are repeated copy literals in view tests where the constant is reachable. Two gaps found
+on the way are closed: nothing sent the session-token calls (guest sign-in, `get-session`,
+`sign-out`) to a service (`session_sign_ins_start_renew_and_end_at_the_service`), and no test
+noticed the installation history never being trimmed, because reads are capped too. The
+code behind the deletions was checked with `cargo mutants`: no missed mutant is in anything the
+deleted tests asserted. The two MCP patch tests were checked by reading instead (their code yields
+no mutant that builds): `mcp_{resource,prompt}_update_changes_only_the_fields_it_names` assert the
+same fields. `source_decisions_are_the_users_own` stays until P7.3's actor table replaces it.
 
 Starting point:
 

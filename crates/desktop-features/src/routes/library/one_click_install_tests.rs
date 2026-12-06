@@ -558,7 +558,7 @@ mod asking {
             );
             assert_eq!(
                 label_of("install-questions-permissions-heading", cx).as_deref(),
-                Some("Tool access")
+                Some(crate::routes::library::install_questions_presenters::TOOL_ACCESS)
             );
             assert_eq!(
                 label_of("install-questions-tools", cx).as_deref(),
@@ -624,7 +624,7 @@ mod asking {
             settle_library(cx);
             assert_eq!(
                 label_of("resource-declined-permissions", cx).as_deref(),
-                Some("Asks before running")
+                Some(crate::routes::resources::resource_presenters::ASKS_BEFORE_RUNNING)
             );
             assert_eq!(
                 label_of("resource-declined-permissions-allow", cx).as_deref(),
@@ -978,7 +978,7 @@ mod asking {
             );
             assert_eq!(
                 label_of("restore-resume-updates", cx).as_deref(),
-                Some("Resume updates")
+                Some(crate::routes::library::source_presenters::RESUME_UPDATES)
             );
             Ok(())
         })());

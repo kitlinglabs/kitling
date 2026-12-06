@@ -501,7 +501,7 @@ fn a_marketplace_scope_lists_its_plugins(cx: &mut TestAppContext) {
     );
     assert_eq!(
         label_of(cx, "discover-marketplace-flag-0-pill").as_deref(),
-        Some("⚑ Lookalike")
+        Some(crate::routes::discover::discover_presenters::LOOKALIKE)
     );
     assert!(
         cx.update(|window, _| gpui_base::test_support::find(

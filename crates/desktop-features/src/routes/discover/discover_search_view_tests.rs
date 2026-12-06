@@ -312,7 +312,7 @@ fn a_directory_result_is_flagged_detailed_and_installed(cx: &mut TestAppContext)
     );
     assert_eq!(
         label_of(cx, &format!("{row}-flag-0-pill")).as_deref(),
-        Some("⚑ Lookalike")
+        Some(crate::routes::discover::discover_presenters::LOOKALIKE)
     );
     assert_eq!(
         description_of(cx, &format!("{row}-flag-0-pill")).as_deref(),

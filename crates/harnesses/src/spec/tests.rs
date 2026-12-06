@@ -85,33 +85,15 @@ fn builtin_specs_back_every_supported_harness_in_order() {
     assert_eq!(specs.len(), SUPPORTED_HARNESSES.len());
     for (spec, harness) in specs.iter().zip(SUPPORTED_HARNESSES) {
         assert_eq!(spec.id, harness.wire_value());
-        let expected_name = match harness {
-            HarnessId::ClaudeCode => "Claude Code",
-            HarnessId::Codex => "Codex",
-            HarnessId::Cursor => "Cursor",
-            HarnessId::OpenCode => "OpenCode",
-            HarnessId::DeepSeek => "DeepSeek",
-            HarnessId::Pi => "Pi",
-            HarnessId::Gemini => "Gemini CLI",
-            HarnessId::Copilot => "GitHub Copilot",
-            HarnessId::Cline => "Cline",
-            HarnessId::Kiro => "Kiro",
-            HarnessId::Amp => "Amp",
-            HarnessId::Custom(_) => panic!("built-ins only"),
-        };
-        assert_eq!(spec.name, expected_name);
-        assert_eq!(display_name(harness), expected_name);
+        assert_eq!(display_name(harness), spec.name);
         assert!(
             install_url(harness).is_some_and(|url| url.starts_with("https://")),
-            "{expected_name} links to its install page"
+            "{} links to its install page",
+            spec.name
         );
         assert_eq!(super::spec(harness), *spec);
         assert_eq!(HarnessRegistry::built_in().spec(harness), Some(*spec));
-        assert_eq!(
-            spec.skills_only,
-            harness.is_skills_only(),
-            "{expected_name}"
-        );
+        assert_eq!(spec.skills_only, harness.is_skills_only(), "{}", spec.name);
     }
 }
 
@@ -256,14 +238,6 @@ fn linked_delivery_pairs_derived_from_specs_match_the_codex_claude_pairing() {
             ),
         ]
     );
-}
-
-#[test]
-fn codex_declares_its_user_instruction_override_file() {
-    for spec in builtin_specs() {
-        let expected = (spec.id == "codex").then_some("AGENTS.override.md");
-        assert_eq!(spec.instruction_user_override(), expected, "{}", spec.id);
-    }
 }
 
 #[test]

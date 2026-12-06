@@ -564,7 +564,6 @@ fn keep_says_what_it_kept_and_what_that_means() {
     );
     assert_eq!(keep_failed(1), "Couldn’t keep it. Try again.");
     assert_eq!(keep_failed(2), "Couldn’t keep them. Try again.");
-    assert_eq!(UNDO_FAILED, "Couldn’t undo. Try again.");
     assert_eq!(
         not_kept_line(&["review"]),
         "Didn’t keep review: it changed since it was shown."

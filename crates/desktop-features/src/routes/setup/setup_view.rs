@@ -1245,7 +1245,6 @@ mod tests {
         for step in [Tools, Ready] {
             assert_eq!(saved_note(step), None, "{step:?}");
         }
-        assert_eq!(CHOICES_SAVED, "Your harnesses are saved.");
     }
 
     #[test]

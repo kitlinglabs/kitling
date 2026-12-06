@@ -1090,7 +1090,7 @@ mod tests {
             );
             let retry = rendered_node(window, "harness-settings-retry");
             assert_eq!(retry.role(), Some(Role::Button));
-            assert_eq!(retry.label(), Some("Try again"));
+            assert_eq!(retry.label(), Some(crate::presenters::TRY_AGAIN));
         });
     }
 
@@ -1284,7 +1284,7 @@ mod tests {
             );
             assert_eq!(
                 description("copilot").description(),
-                Some("Skills only"),
+                Some(crate::routes::settings::harness_presenters::SKILLS_ONLY),
                 "not installed, but says what it gets"
             );
             assert_eq!(description("cursor").description(), None, "not installed");
@@ -1307,7 +1307,7 @@ mod tests {
             );
             assert_eq!(
                 rendered_node(window, "harness-add").label(),
-                Some("Add harness")
+                Some(crate::routes::settings::harness_presenters::ADD_HARNESS)
             );
         });
     }
@@ -1343,7 +1343,7 @@ mod tests {
             );
             assert_eq!(
                 rendered_node(window, "harness-restart-custom:hermes").label(),
-                Some("Restart now")
+                Some(crate::routes::settings::harness_presenters::RESTART_NOW)
             );
         });
     }

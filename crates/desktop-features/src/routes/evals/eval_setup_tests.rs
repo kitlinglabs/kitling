@@ -204,21 +204,7 @@ fn other_model_id_takes_what_was_typed() {
 }
 
 #[test]
-fn copy_is_pinned() {
-    assert_eq!(TITLE, "Set up evals");
-    assert_eq!(
-        DESCRIPTION,
-        "Evals run your skills in an AI harness, on your own login and plan. Choose what they run on."
-    );
-    assert_eq!(HARNESSES, "AI harnesses");
-    assert_eq!(DRAFTING, "Drafting and judging");
-    assert_eq!(
-        DRAFTING_DETAIL,
-        "Writes draft cases and checks task results."
-    );
-    assert_eq!(SAVE, "Save and continue");
-    assert_eq!(CHOOSE_MODEL, "Choose a model");
-    assert_eq!(OTHER_MODEL, "Other model ID…");
+fn setup_names_the_harnesses_and_what_is_missing() {
     let no_harness = no_harness();
     for harness in runtime::evals::headless_harnesses() {
         assert!(
@@ -226,11 +212,6 @@ fn copy_is_pinned() {
             "{no_harness} names {harness:?}"
         );
     }
-    assert_eq!(CHECK_AGAIN, "Check again");
-    assert_eq!(
-        NO_CLAUDE_CODE,
-        "Drafting and judging need Claude Code. You can still write cases yourself."
-    );
     assert_eq!(
         SetupProblem::NoModel(ModelSlot::Harness(ClaudeCode)).message(),
         "Choose a model for Claude Code."

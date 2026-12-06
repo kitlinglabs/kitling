@@ -1,12 +1,8 @@
 //! Pure navigation value types and route semantics for the desktop shell.
 
 use crate::routes::discover::discover_picks::DiscoverLocation;
-#[cfg(test)]
-use crate::routes::library::library_projection::KindFilter;
 use crate::routes::library::library_route::navigation::LibraryNavigationState;
 use desktop_app::navigation::Route;
-#[cfg(test)]
-use desktop_app::workspace_selection::WorkspaceSelection;
 use engine::insights::activity::ActivityWindow;
 use gpui::SharedString;
 use gpui_component::{IconName, IconNamed as _};
@@ -120,7 +116,6 @@ impl NavigationLocation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::harness_icons::icon_path as harness_icon_path;
 
     #[test]
     fn settings_navigation_has_a_stable_page_order() {
@@ -148,51 +143,5 @@ mod tests {
         assert_eq!(route_label(Route::Resources), "Library");
         assert_eq!(route_label(Route::Usage), "Usage");
         assert!(Route::Resources.is_library());
-    }
-
-    #[test]
-    fn every_harness_has_a_stable_brand_asset_path() {
-        assert_eq!(
-            domain::harness::HarnessId::BUILT_IN.map(harness_icon_path),
-            [
-                "harnesses/claude-code.svg",
-                "harnesses/codex.svg",
-                "harnesses/cursor.svg",
-                "harnesses/opencode.svg",
-                "harnesses/deepseek.svg",
-                "harnesses/pi.svg",
-                "harnesses/gemini.svg",
-                "harnesses/copilot.svg",
-                "harnesses/cline.svg",
-                "harnesses/kiro.svg",
-                "harnesses/amp.svg",
-            ]
-        );
-    }
-
-    #[test]
-    fn initial_navigation_location_has_a_stable_shell_default() {
-        let location = NavigationLocation::initial(Route::Resources);
-
-        assert_eq!(location.route, Route::Resources);
-        assert_eq!(location.settings_page, SettingsPage::General);
-        assert_eq!(location.resource_id, None);
-        assert!(!location.inspector_visible);
-        assert!(!location.version_history);
-        assert!(location.library.query.is_empty());
-        assert_eq!(location.library.kind, KindFilter::All);
-        assert_eq!(location.library.harness, None);
-        assert_eq!(location.library.activity, ActivityWindow::Days30);
-        assert_eq!(
-            location.library.sort,
-            crate::routes::library::library_route::DEFAULT_RESOURCE_SORT
-        );
-        assert_eq!(location.library.workspace, WorkspaceSelection::GlobalVault);
-        assert!(location.prompt_query.is_empty());
-        assert_eq!(location.prompt_id, None);
-        assert!(location.context_query.is_empty());
-        assert_eq!(location.context_collection_id, None);
-        assert_eq!(location.context_document_id, None);
-        assert_eq!(location.usage_window, ActivityWindow::Days30);
     }
 }

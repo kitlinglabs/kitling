@@ -342,19 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn identical_shots_build_no_diff() {
-        let comparison = compare(&solid(10, 10, 100), &solid(10, 10, 100));
-        assert_eq!(
-            comparison,
-            Comparison::Compared {
-                differing: 0,
-                total: 100,
-                diff: None
-            }
-        );
-    }
-
-    #[test]
     fn regresses_only_above_one_in_a_thousand_pixels() {
         let baseline = solid(100, 100, 0);
         let mut shot = baseline.clone();

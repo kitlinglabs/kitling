@@ -788,12 +788,13 @@ mod tests {
     }
 
     #[test]
-    fn menu_actions_have_stable_ids() {
-        assert_eq!(MenuBarAction::Open.id(), "kitling.menu.open");
-        assert_eq!(MenuBarAction::NewResource.id(), "kitling.menu.new-resource");
-        assert_eq!(MenuBarAction::Refresh.id(), "kitling.menu.refresh");
-        assert_eq!(MenuBarAction::Settings.id(), "kitling.menu.settings");
-        assert_eq!(MenuBarAction::Quit.id(), "kitling.menu.quit");
+    fn every_status_menu_item_comes_back_as_its_own_action() {
+        let clicked =
+            |id: &str| MenuBarAction::from_menu_event(&super::MenuEvent { id: id.into() });
+        for (action, label) in super::STATUS_MENU.into_iter().flatten() {
+            assert_eq!(clicked(action.id()), Some(action), "{label}");
+        }
+        assert_eq!(clicked("another.menu.item"), None);
     }
 
     #[test]

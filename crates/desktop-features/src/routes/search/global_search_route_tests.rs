@@ -190,7 +190,6 @@ fn search_sources_busy_past_every_retry_fail_in_plain_words(cx: &mut gpui::TestA
             Some(super::PROMPT_SEARCH_FAILED.to_owned())
         )
     );
-    assert_eq!(super::PROMPT_SEARCH_FAILED, "Couldn’t search prompts");
     assert!(!route.read_with(cx, super::GlobalSearchRoute::searching));
 }
 

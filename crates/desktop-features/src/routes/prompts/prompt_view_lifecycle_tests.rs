@@ -1021,7 +1021,7 @@ fn a_first_load_failure_is_never_an_empty_state(cx: &mut gpui::TestAppContext) {
             error.label()
         );
         let retry = desktop_ui::rendered_node(window, "prompts-retry");
-        assert_eq!(retry.label(), Some("Try again"));
+        assert_eq!(retry.label(), Some(crate::presenters::TRY_AGAIN));
     });
 }
 
@@ -1063,10 +1063,13 @@ fn a_failed_refresh_keeps_the_prompts(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         let status = desktop_ui::rendered_node(window, "prompts-refresh-failed");
         assert_eq!(status.role(), Some(gpui::Role::Status));
-        assert_eq!(status.label(), Some("Couldn’t refresh"));
+        assert_eq!(
+            status.label(),
+            Some(crate::routes::paged_query_collection::REFRESH_FAILED)
+        );
         assert_eq!(
             desktop_ui::rendered_node(window, "prompts-refresh-retry").label(),
-            Some("Try again")
+            Some(crate::presenters::TRY_AGAIN)
         );
     });
 }
@@ -1158,7 +1161,7 @@ fn a_prompt_that_fails_to_open_offers_a_retry(cx: &mut gpui::TestAppContext) {
         assert_eq!(error.role(), Some(gpui::Role::Alert));
         assert_eq!(
             desktop_ui::rendered_node(window, "prompt-retry").label(),
-            Some("Try again")
+            Some(crate::presenters::TRY_AGAIN)
         );
     });
     fault_in(&[], cx);
@@ -1231,5 +1234,4 @@ fn a_row_copy_busy_past_every_retry_fails_in_plain_words(cx: &mut gpui::TestAppC
         assert!(view.pending_copy.is_none(), "the copy ended");
         assert_eq!(view.error.clone(), Some(PROMPT_COPY_FAILED.into()));
     });
-    assert_eq!(PROMPT_COPY_FAILED, "Couldn’t copy this prompt.");
 }

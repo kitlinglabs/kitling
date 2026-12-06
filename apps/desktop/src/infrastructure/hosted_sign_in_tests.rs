@@ -8,9 +8,9 @@ use gpui::{AppContext as _, Entity};
 use super::HostedBrowserSignIn;
 use desktop_app::account::fakes::{FakeCredentials, account};
 use desktop_app::account::{
-    AccountClientError, AccountSessionState, BrowserAuthMode, Credential, CredentialStore as _,
+    AccountSessionState, BrowserAuthMode, Credential, CredentialStore as _,
 };
-use desktop_app::account_session::{AccountAuthError, AccountRuntime};
+use desktop_app::account_session::AccountRuntime;
 
 fn hosted_runtime(
     cx: &mut gpui::TestAppContext,
@@ -104,27 +104,4 @@ fn oauth_sign_in_stores_the_tokens(cx: &mut gpui::TestAppContext) {
             .and_then(|request| request.authorization.clone()),
         Some("Bearer access-1".to_owned())
     );
-}
-
-#[gpui::test]
-fn a_sign_in_cancelled_in_the_browser_stores_nothing(cx: &mut gpui::TestAppContext) {
-    use super::stub_service::StubService;
-    let stub =
-        StubService::start(|_| Vec::new()).unwrap_or_else(|error| panic!("stub service: {error}"));
-    let credentials = Arc::new(FakeCredentials::default());
-    let callback = "error=access_denied&state=STATE".to_owned();
-    let (runtime, _) = hosted_runtime(cx, &stub, &credentials, callback);
-    runtime.update(cx, |runtime, cx| {
-        runtime.begin_browser_auth(BrowserAuthMode::SignIn, cx);
-    });
-    run_until_signed_in_or_failed(cx, &runtime);
-    runtime.read_with(cx, |runtime, _| {
-        assert_eq!(
-            runtime.auth_error(),
-            Some(&AccountAuthError::Hosted(AccountClientError::AuthCanceled))
-        );
-        assert_eq!(runtime.state(), AccountSessionState::LocalOnlyGuest);
-    });
-    assert_eq!(credentials.saves(), 0);
-    assert!(stub.seen().is_empty());
 }

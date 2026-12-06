@@ -86,7 +86,7 @@ fn sign_in_sends_pkce_s256_and_one_redirect_uri_and_reads_userinfo()
     assert_eq!(seen.len(), 2);
     assert_eq!(
         (seen[0].method.as_str(), seen[0].route()),
-        ("POST", TOKEN_PATH)
+        ("POST", "/api/auth/oauth2/token")
     );
     assert_eq!(
         seen[0].content_type.as_deref(),
@@ -111,7 +111,7 @@ fn sign_in_sends_pkce_s256_and_one_redirect_uri_and_reads_userinfo()
     );
     assert_eq!(
         (seen[1].method.as_str(), seen[1].route()),
-        ("GET", USERINFO_PATH)
+        ("GET", "/api/auth/oauth2/userinfo")
     );
     assert_eq!(seen[1].authorization.as_deref(), Some("Bearer access-1"));
     Ok(())
@@ -414,7 +414,10 @@ fn revoke_names_the_token_kind() -> Result<(), Box<dyn std::error::Error>> {
     client.revoke(&"refresh-1".into(), OAuthTokenKind::Refresh)?;
     client.revoke(&"access-1".into(), OAuthTokenKind::Access)?;
     let seen = stub.seen();
-    assert!(seen.iter().all(|request| request.route() == REVOKE_PATH));
+    assert!(
+        seen.iter()
+            .all(|request| request.route() == "/api/auth/oauth2/revoke")
+    );
     assert_eq!(
         seen[0].form(),
         owned(&[
@@ -424,6 +427,60 @@ fn revoke_names_the_token_kind() -> Result<(), Box<dyn std::error::Error>> {
         ])
     );
     assert_eq!(seen[1].form()[1].1, "access_token");
+    Ok(())
+}
+
+/// Guests, and sign-ins saved before OAuth, hold a session token; the service may replace it in
+/// its `set-auth-token` header.
+#[test]
+fn session_sign_ins_start_renew_and_end_at_the_service() -> Result<(), Box<dyn std::error::Error>> {
+    let user = serde_json::json!({
+        "id": "guest_1", "email": "guest@example.com", "name": "Guest", "isAnonymous": true
+    });
+    let stub = StubService::start_with_headers(|_| {
+        vec![
+            (
+                200,
+                "Set-Auth-Token: from-header\r\n",
+                serde_json::json!({ "token": "from-body", "user": user }),
+            ),
+            (
+                200,
+                "",
+                serde_json::json!({ "session": { "token": "renewed" }, "user": user }),
+            ),
+            (200, "", serde_json::json!({})),
+        ]
+    })?;
+    let client = stub.client();
+    let session = |account: &AuthenticatedAccount| match &account.credential {
+        Credential::Session(token) => token.expose_secret().to_owned(),
+        Credential::OAuth(_) => panic!("signed in with OAuth tokens"),
+    };
+
+    let guest = client.sign_in_anonymous()?;
+    assert!(guest.is_anonymous);
+    assert_eq!(session(&guest), "from-header", "the header wins");
+    let current = client.current("from-header")?;
+    assert!(current.is_anonymous);
+    assert_eq!(session(&current), "renewed");
+    client.sign_out("renewed")?;
+
+    let seen = stub.seen();
+    assert_eq!(
+        seen.iter()
+            .map(|request| (
+                request.method.as_str(),
+                request.route(),
+                request.authorization.as_deref()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("POST", "/api/auth/sign-in/anonymous", None),
+            ("GET", "/api/auth/get-session", Some("Bearer from-header")),
+            ("POST", "/api/auth/sign-out", Some("Bearer renewed")),
+        ]
+    );
     Ok(())
 }
 
@@ -486,19 +543,6 @@ fn secret_bearing_responses_redact_debug() {
         .unwrap_or_else(|error| panic!("token response should deserialize: {error}"));
     let rendered = format!("{response:?}");
     assert!(!rendered.contains("access-secret") && !rendered.contains("refresh-secret"));
-}
-
-#[test]
-fn protocol_paths_and_client_remain_stable() {
-    assert_eq!(ANONYMOUS_SIGN_IN_PATH, "/api/auth/sign-in/anonymous");
-    assert_eq!(CURRENT_SESSION_PATH, "/api/auth/get-session");
-    assert_eq!(SIGN_OUT_PATH, "/api/auth/sign-out");
-    assert_eq!(AUTH_TOKEN_HEADER, "set-auth-token");
-    assert_eq!(AUTHORIZE_PATH, "/api/auth/oauth2/authorize");
-    assert_eq!(TOKEN_PATH, "/api/auth/oauth2/token");
-    assert_eq!(USERINFO_PATH, "/api/auth/oauth2/userinfo");
-    assert_eq!(REVOKE_PATH, "/api/auth/oauth2/revoke");
-    assert_eq!(OAUTH_CLIENT_ID, "kitling-desktop");
 }
 
 #[test]

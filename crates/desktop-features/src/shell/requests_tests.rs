@@ -189,7 +189,7 @@ fn waiting_permissions_show_on_the_resource_and_allow_delivers_them(cx: &mut gpu
         let resource_id = scratch.resource_id.clone();
         assert_eq!(
             label_of("resource-request-marker", cx).as_deref(),
-            Some("Wants more tools")
+            Some(crate::routes::library::request_presenters::WANTS_MORE_TOOLS)
         );
         select(&view, &resource_id, cx);
         assert_eq!(
@@ -323,7 +323,7 @@ fn tools_an_agent_added_wait_on_the_skill_and_allow_applies_them(cx: &mut gpui::
         let (view, cx) = open_library(cx, &library);
         assert_eq!(
             label_of("resource-request-marker", cx).as_deref(),
-            Some("Wants more tools")
+            Some(crate::routes::library::request_presenters::WANTS_MORE_TOOLS)
         );
         select(&view, &resource_id, cx);
         assert_eq!(

@@ -1612,7 +1612,10 @@ fn a_failed_library_refresh_retries_once(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         let status = desktop_ui::rendered_node(window, "resources-refresh-failed");
         assert_eq!(status.role(), Some(gpui::Role::Status));
-        assert_eq!(status.label(), Some("Couldn’t refresh"));
+        assert_eq!(
+            status.label(),
+            Some(crate::routes::paged_query_collection::REFRESH_FAILED)
+        );
     });
 
     let center = cx.update(|window, _| {
@@ -2134,7 +2137,7 @@ fn remove_copy_steps_replace_the_action_and_keep_focus(cx: &mut gpui::TestAppCon
     };
     assert_eq!(
         node(("resource-plugin-provided-remove", 0_usize), cx).label(),
-        Some("Remove copy")
+        Some(crate::routes::resources::resource_presenters::REMOVE_COPY)
     );
     let removal = PluginCopyRemoval {
         resource_id: desktop_app::test_id("resource-1"),
@@ -2170,7 +2173,7 @@ fn remove_copy_steps_replace_the_action_and_keep_focus(cx: &mut gpui::TestAppCon
     );
     assert_eq!(
         node(("resource-plugin-provided-remove", 0_usize), cx).label(),
-        Some("Try again"),
+        Some(crate::presenters::TRY_AGAIN),
         "one recovery, on the line"
     );
     assert_eq!(
@@ -2182,7 +2185,7 @@ fn remove_copy_steps_replace_the_action_and_keep_focus(cx: &mut gpui::TestAppCon
     finish(PluginCopyPhase::Removed, cx);
     assert_eq!(
         node(("resource-plugin-provided-status", 0_usize), cx).label(),
-        Some("Copy removed")
+        Some(crate::routes::resources::resource_presenters::COPY_REMOVED)
     );
     assert!(!cx.update(|window, _| {
         gpui_base::test_support::find(
@@ -2206,7 +2209,7 @@ fn remove_copy_steps_replace_the_action_and_keep_focus(cx: &mut gpui::TestAppCon
     settle(cx);
     assert_eq!(
         node(("resource-plugin-provided-status", 0_usize), cx).label(),
-        Some("Copy removed")
+        Some(crate::routes::resources::resource_presenters::COPY_REMOVED)
     );
     assert!(!rendered("resource-installed-in-none", cx));
     assert!(!rendered("resource-installed-nowhere-badge", cx));
@@ -2240,7 +2243,7 @@ fn remove_copy_without_a_library_says_why_on_its_line(cx: &mut gpui::TestAppCont
         );
         assert_eq!(
             desktop_ui::rendered_node(window, ("resource-plugin-provided-remove", 0_usize)).label(),
-            Some("Try again")
+            Some(crate::presenters::TRY_AGAIN)
         );
     });
 }
@@ -2304,7 +2307,10 @@ fn an_edited_provided_copy_offers_show_in_finder_and_never_review(cx: &mut gpui:
         let node = |id: &'static str| desktop_ui::rendered_node(window, (id, 0_usize));
         let status = node("resource-plugin-provided-status");
         assert_eq!(status.role(), Some(gpui::Role::Status));
-        assert_eq!(status.label(), Some("Has its own edits"));
+        assert_eq!(
+            status.label(),
+            Some(crate::routes::resources::resource_presenters::COPY_EDITED)
+        );
         assert!(
             gpui_base::test_support::find(
                 window,
@@ -2430,7 +2436,10 @@ fn resources_whose_every_copy_is_gone_show_a_not_installed_badge(cx: &mut gpui::
             window.draw(cx).clear(cx);
             let badge = desktop_ui::rendered_node(window, "resource-not-installed-anywhere");
             assert_eq!(badge.role(), Some(gpui::Role::Label));
-            assert_eq!(badge.label(), Some("Not installed anywhere"));
+            assert_eq!(
+                badge.label(),
+                Some(crate::routes::resources::resource_presenters::NOT_INSTALLED_ANYWHERE_LABEL)
+            );
         });
     }
 }

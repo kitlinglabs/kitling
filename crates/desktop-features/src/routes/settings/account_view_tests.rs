@@ -188,10 +188,7 @@ fn waiting_for_the_browser_can_reopen_it(cx: &mut gpui::TestAppContext) {
             authorization_url: "https://kitling.test/api/auth/oauth2/authorize".to_owned(),
         },
     );
-    assert_eq!(
-        status.as_deref(),
-        Some("Finish signing in in your browser.")
-    );
+    assert_eq!(status.as_deref(), Some(FINISH_IN_BROWSER));
     assert_eq!(cancel.as_deref(), Some("Cancel"));
     assert_eq!(
         reopen.as_deref(),
@@ -209,10 +206,7 @@ fn a_browser_that_did_not_open_can_be_opened_again(cx: &mut gpui::TestAppContext
             authorization_url: "https://kitling.test/api/auth/oauth2/authorize".to_owned(),
         },
     );
-    assert_eq!(
-        status.as_deref(),
-        Some("Finish signing in in your browser.")
-    );
+    assert_eq!(status.as_deref(), Some(FINISH_IN_BROWSER));
     assert_eq!(cancel.as_deref(), Some("Cancel"));
     assert_eq!(reopen.as_deref(), Some("Open browser again"));
 }
@@ -244,7 +238,7 @@ fn a_keychain_wait_offers_to_continue_without_account(cx: &mut gpui::TestAppCont
         labels,
         [
             Some(format!("{WAITING_FOR_KEYCHAIN} {KEYCHAIN_DETAIL}")),
-            Some("Try again".to_owned()),
+            Some(crate::presenters::TRY_AGAIN.to_owned()),
             Some("Continue without account".to_owned()),
         ]
     );

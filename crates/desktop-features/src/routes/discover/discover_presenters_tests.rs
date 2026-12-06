@@ -1,12 +1,6 @@
 use super::*;
 
 #[test]
-fn done_states_are_words_without_glyphs() {
-    assert_eq!(ADDED, "Added");
-    assert_eq!(COPIED, "Copied");
-}
-
-#[test]
 fn discover_copy_never_vouches_for_a_pick() {
     for copy in [
         SEARCH_LABEL,

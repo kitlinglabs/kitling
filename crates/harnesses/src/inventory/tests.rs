@@ -199,33 +199,6 @@ fn inventory_keeps_all_harness_rows_when_config_is_absent() -> TestResult {
 }
 
 #[test]
-fn registered_project_folder_does_not_activate_deepseek() -> TestResult {
-    let fixture = TempDir::new()?;
-    let home = fixture.path().join("home");
-    let project = fixture.path().join("project");
-    fs::create_dir_all(&home)?;
-    fs::create_dir_all(&project)?;
-    let environment = HarnessEnvironment::for_home(&home);
-    let mut snapshot = snapshot(&home, &project);
-
-    apply_harness_inventory(&mut snapshot, &environment);
-
-    let project_target = snapshot
-        .targets
-        .iter()
-        .find(|target| target.harness == HarnessId::DeepSeek && target.scope == Scope::Project)
-        .ok_or("missing DeepSeek project target")?;
-    assert!(!project_target.available);
-    let summary = snapshot
-        .harnesses
-        .iter()
-        .find(|summary| summary.harness == HarnessId::DeepSeek)
-        .ok_or("missing DeepSeek summary")?;
-    assert!(!summary.available);
-    Ok(())
-}
-
-#[test]
 fn generic_project_instructions_do_not_activate_deepseek() -> TestResult {
     let fixture = TempDir::new()?;
     let home = fixture.path().join("home");

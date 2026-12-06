@@ -8,10 +8,11 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::eval_sheet::{
-    AfterSave, CaseSection, DRAFTED, DRAFTING, OWN_GRADERS, PASSES_WHEN_EMPTY, PassesWhen, READING,
-    SheetCases, SheetModel, SheetPhase, SheetProblem, TAKING_LONGER, draft_failed, drafting_line,
-    drafting_note, files_line, passes_when_label, prompt_label, read_failed, remove_label,
-    save_failed, save_label, saving_makes, title,
+    AfterSave, CaseSection, DRAFTED, DRAFTING, MODELS_TITLE, OWN_GRADERS, PASSES_WHEN_EMPTY,
+    PassesWhen, READING, SAVE_AND_RUN_QUICK_CHECK, SheetCases, SheetModel, SheetPhase,
+    SheetProblem, TAKING_LONGER, WRITE_YOUR_OWN, draft_failed, drafting_line, drafting_note,
+    files_line, passes_when_label, prompt_label, read_failed, remove_label, save_failed,
+    save_label, saving_makes, title,
 };
 use super::eval_sheet_view::SheetSource;
 use super::evals_presenters::tests::{case_id, model, resource, revision};
@@ -162,11 +163,6 @@ fn the_sheet_s_words() {
             "Add a task"
         ]
     );
-    assert_eq!(PASSES_WHEN_EMPTY, "Say what a good result does.");
-    assert_eq!(
-        DRAFTED,
-        "Drafted from SKILL.md. Edit or remove any before saving."
-    );
     assert_eq!(
         files_line(&[fixture("changes.patch", ""), fixture("notes.md", "")]).as_deref(),
         Some("changes.patch, notes.md")
@@ -200,7 +196,6 @@ fn drafting_says_how_long_it_has_taken() {
         drafting_note(Duration::from_secs(60), Some("haiku")),
         TAKING_LONGER
     );
-    assert_eq!(TAKING_LONGER, "Taking longer than usual.");
 }
 
 #[test]
@@ -784,11 +779,11 @@ fn a_failed_draft_offers_try_again_and_writing_your_own_cases(cx: &mut gpui::Tes
         );
         assert_eq!(
             rendered_node(window, "eval-sheet-retry").label(),
-            Some("Try again")
+            Some(crate::presenters::TRY_AGAIN)
         );
         assert_eq!(
             rendered_node(window, "eval-sheet-write-own").label(),
-            Some("Write your own cases")
+            Some(WRITE_YOUR_OWN)
         );
     });
     assert!(!sheet.read_with(cx, |sheet, _| sheet.model.shows_cases()));
@@ -1055,7 +1050,7 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "eval-sheet-models").label(),
-            Some("This eval runs on")
+            Some(MODELS_TITLE)
         );
         assert!(
             gpui_base::test_support::find(window, &[], &"eval-sheet-save".into()).is_some(),
@@ -1063,7 +1058,7 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
         );
         assert_eq!(
             rendered_node(window, "eval-sheet-save-and-run").label(),
-            Some("Save and run quick check"),
+            Some(SAVE_AND_RUN_QUICK_CHECK),
             "Save and run quick check sits beside Save"
         );
     });

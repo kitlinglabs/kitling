@@ -2045,7 +2045,6 @@ fn turning_an_automatic_run_on_says_what_each_run_does_and_costs() {
         automatic_run_ask(&tested, CheckKind::OnSave, &claude, &stats).does,
         "Runs every case, as a quick check in Claude Code, sonnet."
     );
-    assert_eq!(TURN_ON, "Turn on");
 }
 
 const AUTOMATIC_RUN_COSTS: &str = "About 5 min and 75k tokens each time";

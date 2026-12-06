@@ -274,10 +274,5 @@ mod tests {
             ProjectBanner::of(&project),
             Some(ProjectBanner::UnreadableFolder)
         );
-        assert_eq!(PROJECT_UNREADABLE_TITLE, "Can’t read folder");
-        assert_eq!(
-            PROJECT_UNREADABLE_BODY,
-            "Allow Kitling in System Settings › Privacy & Security › Files and Folders, then check again."
-        );
     }
 }

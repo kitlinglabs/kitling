@@ -1185,8 +1185,6 @@ fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
         }]
     );
     assert!(taken_copy_keep_mutations(&detail, 99).is_empty());
-    assert_eq!(SHOW_COPY_IN_FINDER, "Show in Finder");
-    assert_eq!(REVIEW_PROJECT, "Review project");
 }
 
 /// Recent saved copies produce one calm note per harness pointing at its saved revision.

@@ -124,17 +124,6 @@ mod tests {
 
     #[test]
     fn runs_read_budgets_as_people_write_them() {
-        assert_eq!(RUNS, "Runs");
-        assert_eq!(TRIALS_AT_ONCE, "Trials at once, per harness");
-        assert_eq!(
-            TRIALS_AT_ONCE_DETAIL,
-            "More is faster and reaches usage limits sooner."
-        );
-        assert_eq!(TOKEN_BUDGET, "Token budget per run");
-        assert_eq!(
-            TOKEN_BUDGET_DETAIL,
-            "A run pauses before its next trial once it reaches it."
-        );
         assert_eq!(
             trials_at_once_choices()
                 .iter()
@@ -171,10 +160,6 @@ mod tests {
         ] {
             assert_eq!(parse_run_tokens(typed), Err(BUDGET_PROBLEM), "{typed:?}");
         }
-        assert_eq!(
-            BUDGET_PROBLEM,
-            "Type a number of tokens, like 500k or 2M, or leave it empty for no budget."
-        );
         for (budget, shown) in [
             (None, ""),
             (tokens(500_000), "500k"),

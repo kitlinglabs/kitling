@@ -1307,7 +1307,7 @@ fn a_first_load_failure_is_never_an_empty_state(cx: &mut TestAppContext) {
             error.label()
         );
         let retry = desktop_ui::rendered_node(window, "contexts-retry");
-        assert_eq!(retry.label(), Some("Try again"));
+        assert_eq!(retry.label(), Some(crate::presenters::TRY_AGAIN));
     });
 }
 
@@ -1367,10 +1367,13 @@ fn a_failed_refresh_keeps_the_contexts(cx: &mut TestAppContext) {
     cx.update(|window, _| {
         let status = desktop_ui::rendered_node(window, "contexts-refresh-failed");
         assert_eq!(status.role(), Some(gpui::Role::Status));
-        assert_eq!(status.label(), Some("Couldn’t refresh"));
+        assert_eq!(
+            status.label(),
+            Some(crate::routes::paged_query_collection::REFRESH_FAILED)
+        );
         assert_eq!(
             desktop_ui::rendered_node(window, "contexts-refresh-retry").label(),
-            Some("Try again")
+            Some(crate::presenters::TRY_AGAIN)
         );
     });
 }
@@ -1436,7 +1439,7 @@ fn a_context_that_fails_to_open_offers_a_retry(cx: &mut TestAppContext) {
         assert_eq!(error.role(), Some(gpui::Role::Alert));
         assert_eq!(
             desktop_ui::rendered_node(window, "context-retry").label(),
-            Some("Try again")
+            Some(crate::presenters::TRY_AGAIN)
         );
     });
     fault_in(&[], cx);
@@ -1550,10 +1553,13 @@ fn a_failed_re_read_keeps_the_open_context(cx: &mut TestAppContext) {
     cx.update(|window, _| {
         let status = desktop_ui::rendered_node(window, "context-refresh-failed");
         assert_eq!(status.role(), Some(gpui::Role::Status));
-        assert_eq!(status.label(), Some("Couldn’t refresh"));
+        assert_eq!(
+            status.label(),
+            Some(crate::routes::paged_query_collection::REFRESH_FAILED)
+        );
         assert_eq!(
             desktop_ui::rendered_node(window, "context-refresh-retry").label(),
-            Some("Try again")
+            Some(crate::presenters::TRY_AGAIN)
         );
     });
     fault_in(&[], cx);
@@ -1608,7 +1614,6 @@ fn a_busy_note_opens_quietly_or_fails_in_plain_words(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| view.error.clone()),
         Some(NOTE_OPEN_FAILED.into())
     );
-    assert_eq!(NOTE_OPEN_FAILED, "Couldn’t open this note.");
 }
 
 #[gpui::test]

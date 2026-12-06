@@ -60,7 +60,6 @@ fn the_sidebar_says_a_run_is_going_its_time_left_or_why_it_waits(cx: &mut gpui::
             paused: true,
         }
     );
-    assert_eq!(LONGER_THAN_USUAL, "Taking longer than usual.");
 }
 
 fn limit() -> RunPause {

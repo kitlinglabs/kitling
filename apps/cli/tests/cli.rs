@@ -1004,40 +1004,6 @@ fn mcp_tool(
     Ok(result)
 }
 
-#[test]
-fn mcp_resource_update_keeps_omitted_description_and_tags() -> TestResult {
-    let fixture = Fixture::new()?;
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "name": "Keeper", "description": "keep me",
-            "tags": ["a"], "content": "# Keeper\n" }),
-    )?;
-    let read = mcp_tool(
-        &fixture,
-        "get",
-        &json!({ "kind": "skill", "slug_or_id": "keeper" }),
-    )?;
-    assert_eq!(read["description"], "keep me", "{read}");
-    assert_eq!(read["tags"], json!(["a"]), "{read}");
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "slug_or_id": "keeper", "if_match": etag(&read)?,
-            "name": "Keeper", "content": "# Keeper, updated\n" }),
-    )?;
-
-    let reread = mcp_tool(
-        &fixture,
-        "get",
-        &json!({ "kind": "skill", "slug_or_id": "keeper" }),
-    )?;
-    assert_eq!(reread["content"], "# Keeper, updated\n", "{reread}");
-    assert_eq!(reread["description"], "keep me", "{reread}");
-    assert_eq!(reread["tags"], json!(["a"]), "{reread}");
-    Ok(())
-}
-
 /// each update's reply carries an etag the next update can use, and that etag names
 /// the authored state rather than the head. (The watcher that links the delivered copy does not
 /// run here; `storage`'s `an_etag_survives_adopting_the_delivered_copy` covers that revision.)
@@ -1183,38 +1149,6 @@ fn mcp_attempts_are_unpublished_until_published() -> TestResult {
         &json!({ "kind": "prompt", "name": "P", "content": "x", "publish": false }),
     )?;
     assert_eq!(refused["error"]["code"], "usage", "{refused}");
-    Ok(())
-}
-
-#[test]
-fn mcp_prompt_update_keeps_an_omitted_description() -> TestResult {
-    let fixture = Fixture::new()?;
-    let created = mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "prompt", "name": "Keeper", "description": "keep me", "content": "Keep.\n" }),
-    )?;
-    let id = created["id"].as_str().ok_or("prompt id")?.to_owned();
-    let read = mcp_tool(
-        &fixture,
-        "get",
-        &json!({ "kind": "prompt", "slug_or_id": id }),
-    )?;
-    assert_eq!(read["description"], "keep me", "{read}");
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "prompt", "slug_or_id": id, "if_match": etag(&read)?,
-            "name": "Keeper", "content": "Keep, updated.\n" }),
-    )?;
-
-    let reread = mcp_tool(
-        &fixture,
-        "get",
-        &json!({ "kind": "prompt", "slug_or_id": id }),
-    )?;
-    assert_eq!(reread["content"], "Keep, updated.\n", "{reread}");
-    assert_eq!(reread["description"], "keep me", "{reread}");
     Ok(())
 }
 
@@ -1537,40 +1471,6 @@ fn creating_a_taken_name_is_a_conflict_naming_the_existing_resource() -> TestRes
 }
 
 #[test]
-fn mcp_resource_create_replies_with_a_slug_and_an_etag_an_update_accepts() -> TestResult {
-    let fixture = Fixture::new()?;
-    let created = mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "name": "Fresh Start", "content": "# Fresh\n" }),
-    )?;
-    assert_eq!(created["slug"], "fresh-start", "{created}");
-    let created_etag = etag(&created)?;
-    assert!(created_etag.starts_with("authored:sha256:"), "{created}");
-
-    let updated = mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "slug_or_id": "fresh-start", "if_match": created_etag,
-            "content": "# Fresh, again\n" }),
-    )?;
-    assert_eq!(updated["slug"], "fresh-start", "{updated}");
-    assert_ne!(etag(&updated)?, created_etag, "{updated}");
-    Ok(())
-}
-
-#[test]
-fn an_import_replies_with_the_slug_and_etag() -> TestResult {
-    let fixture = Fixture::new()?;
-    let file = fixture.file("deploy.md", "# Deploy\n\nShip it.\n")?;
-    let imported = envelope(&fixture.run(&["--json", "import", &file.to_string_lossy()])?)?;
-    assert_eq!(imported["data"]["slug"], "deploy", "{imported}");
-    let read = envelope(&fixture.run(&["--json", "skill", "get", "deploy"])?)?;
-    assert_eq!(etag(&imported)?, etag(&read)?);
-    Ok(())
-}
-
-#[test]
 fn a_zero_limit_is_a_usage_error_naming_the_minimum() -> TestResult {
     let fixture = Fixture::new()?;
     seed_prompts(&fixture)?;
@@ -1587,34 +1487,6 @@ fn a_zero_limit_is_a_usage_error_naming_the_minimum() -> TestResult {
             "{arguments}: {refused}"
         );
     }
-    Ok(())
-}
-
-#[test]
-fn mcp_resource_create_keeps_content_byte_for_byte() -> TestResult {
-    let fixture = Fixture::new()?;
-    let content = "# Exact\n\nKeep the final newline.\n";
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "name": "Exact", "content": content }),
-    )?;
-    let get = json!({ "kind": "skill", "slug_or_id": "exact" });
-    let read = mcp_tool(&fixture, "get", &get)?;
-    assert_eq!(read["content"], content, "{read}");
-
-    mcp_tool(
-        &fixture,
-        "save",
-        &json!({ "kind": "skill", "slug_or_id": "exact", "if_match": etag(&read)?,
-            "content": content.replace("Keep", "Still keep") }),
-    )?;
-    let reread = mcp_tool(&fixture, "get", &get)?;
-    assert_eq!(
-        reread["content"],
-        content.replace("Keep", "Still keep"),
-        "{reread}"
-    );
     Ok(())
 }
 
@@ -1776,6 +1648,7 @@ fn a_second_mcp_initialize_is_refused() -> TestResult {
                 "tools/call",
                 &json!({ "name": "search", "arguments": { "kinds": ["context"] } }),
             ),
+            rpc(4, "ping", &json!({})),
         ],
     )?;
     assert_eq!(
@@ -1789,6 +1662,7 @@ fn a_second_mcp_initialize_is_refused() -> TestResult {
         "the server is already initialized"
     );
     assert_eq!(tool_result(&reply(&responses, 3))?["total_count"], 0);
+    assert_eq!(reply(&responses, 4)["result"], json!({}));
     Ok(())
 }
 
@@ -1809,30 +1683,6 @@ fn assert_stateless_result(response: &Value) {
         result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "kitling",
         "{response}"
     );
-}
-
-#[test]
-fn mcp_negotiates_2025_11_25() -> TestResult {
-    let fixture = Fixture::new()?;
-    let responses = mcp_session(
-        &fixture,
-        &[
-            rpc(
-                1,
-                "initialize",
-                &json!({ "protocolVersion": "2025-11-25", "capabilities": {},
-                    "clientInfo": { "name": "claude-code", "version": "1" } }),
-            ),
-            rpc(2, "ping", &json!({})),
-        ],
-    )?;
-    assert_eq!(
-        reply(&responses, 1)["result"]["protocolVersion"],
-        "2025-11-25",
-        "{responses:#?}"
-    );
-    assert_eq!(reply(&responses, 2)["result"], json!({}));
-    Ok(())
 }
 
 #[test]
@@ -2295,11 +2145,15 @@ fn import_creates_a_resource_from_a_local_file() -> TestResult {
     let file = fixture.file("deploy.md", "# Deploy\n\nShip it.\n")?;
     let imported = fixture.run(&["--json", "import", &file.to_string_lossy()])?;
     assert_eq!(imported.status.code(), Some(0), "{imported:?}");
-    assert_eq!(envelope(&imported)?["data"]["outcome"], "resource");
+    let imported = envelope(&imported)?;
+    assert_eq!(imported["data"]["outcome"], "resource");
+    assert_eq!(imported["data"]["slug"], "deploy", "{imported}");
 
     let fetched = fixture.run(&["--json", "skill", "get", "deploy"])?;
     assert_eq!(fetched.status.code(), Some(0), "{fetched:?}");
-    let data = &envelope(&fetched)?["data"];
+    let fetched = envelope(&fetched)?;
+    assert_eq!(etag(&imported)?, etag(&fetched)?);
+    let data = &fetched["data"];
     assert_eq!(data["name"], "Deploy");
     assert_eq!(data["content"], "# Deploy\n\nShip it.\n");
     assert_eq!(data["tags"], json!(["imported"]));

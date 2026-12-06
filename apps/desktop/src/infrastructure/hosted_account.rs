@@ -832,13 +832,25 @@ pub(crate) mod stub_service {
         pub(crate) fn start(
             answers: impl FnOnce(&str) -> Vec<(u16, serde_json::Value)>,
         ) -> io::Result<Self> {
+            Self::start_with_headers(|base| {
+                answers(base)
+                    .into_iter()
+                    .map(|(status, body)| (status, "", body))
+                    .collect()
+            })
+        }
+
+        /// [`Self::start`], each answer also sending its own header lines (each ending in CRLF).
+        pub(crate) fn start_with_headers(
+            answers: impl FnOnce(&str) -> Vec<(u16, &'static str, serde_json::Value)>,
+        ) -> io::Result<Self> {
             let listener = TcpListener::bind(("127.0.0.1", 0))?;
             let base = format!("http://{}", listener.local_addr()?);
             let answers = answers(&base);
             let seen = Arc::new(Mutex::new(Vec::new()));
             let recorded = Arc::clone(&seen);
             thread::spawn(move || {
-                for (status, body) in answers {
+                for (status, headers, body) in answers {
                     let Ok((mut stream, _)) = listener.accept() else {
                         return;
                     };
@@ -851,7 +863,7 @@ pub(crate) mod stub_service {
                         .push(request);
                     let body = body.to_string();
                     let response = format!(
-                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = stream.write_all(response.as_bytes());

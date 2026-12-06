@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-fn revision_identity_serialization_and_hash_are_stable() -> Result<(), Box<dyn std::error::Error>> {
+fn a_summary_seals_to_a_frozen_revision_id() -> Result<(), Box<dyn std::error::Error>> {
     let summary = crate::LibraryRevisionSummary {
         resource_id: "resource-1".into(),
         name: "Review".into(),
@@ -32,7 +32,10 @@ fn revision_identity_serialization_and_hash_are_stable() -> Result<(), Box<dyn s
     let parents = RevisionParents::ordinary(RevisionId::try_new("parent-1")?);
     let content = crate::revision_content_from_summary(&summary, Some(device_id), parents, true)?;
     let sealed = domain::revision::ResourceRevision::seal(content)?;
-    assert!(sealed.revision_id().as_str().starts_with("sha256:"));
+    assert_eq!(
+        sealed.revision_id().as_str(),
+        "sha256:0fd6a3ea4eab8c637d5c59a7034665ebb6061d0f21f26f64d894d9e8ab3bd1ef"
+    );
     Ok(())
 }
 

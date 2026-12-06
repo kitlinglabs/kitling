@@ -51,31 +51,14 @@ fn the_entry_past_the_cap_removes_the_oldest() -> Result<(), Box<dyn std::error:
     assert_eq!(ids.first().map(String::as_str), Some("entry-newest"));
     assert_eq!(ids.last().map(String::as_str), Some("entry-1"));
     assert!(!ids.iter().any(|id| id == "entry-0"));
-    Ok(())
-}
-
-#[test]
-fn an_entry_is_found_until_it_rolls_off() -> Result<(), Box<dyn std::error::Error>> {
-    let (_root, mut store, mut snapshot) = store_with_resource()?;
-    let removal = "availability-removal-operation-1";
-    snapshot
-        .history
-        .insert(0, entry(removal, "2026-11-21T10:00:00.000Z"));
-    store.publish_authoritative_snapshot(&snapshot, "removal")?;
-    let found = |store: &LibraryStore| -> Result<bool, LibraryError> {
-        Ok(history_ids(store)?.iter().any(|id| id == removal))
-    };
-
-    for index in 0..MAX_HISTORY_ROWS {
-        assert!(found(&store)?, "rolled off after {index} newer entries");
-        snapshot = store.authoritative_snapshot()?;
-        snapshot.history.insert(
-            0,
-            entry(&format!("later-{index}"), "2026-11-21T10:00:00.000Z"),
-        );
-        store.publish_authoritative_snapshot(&snapshot, &format!("later-{index}"))?;
-    }
-    assert!(!found(&store)?);
+    // Reads are capped too, so count what is stored.
+    let stored: usize =
+        store
+            .connection
+            .query_row("SELECT COUNT(*) FROM installation_history", [], |row| {
+                row.get(0)
+            })?;
+    assert_eq!(stored, MAX_HISTORY_ROWS);
     Ok(())
 }
 

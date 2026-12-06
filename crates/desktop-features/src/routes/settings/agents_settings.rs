@@ -320,14 +320,9 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn the_switch_is_on_by_default_and_names_what_still_asks() {
+    fn the_switch_is_on_unless_agent_writes_are_off() {
         assert!(agent_writes_on(AgentWritePolicy::default()));
         assert!(!agent_writes_on(AgentWritePolicy::Off));
-        assert_eq!(AGENT_WRITES_LABEL, "Agents can change skills");
-        assert_eq!(
-            AGENT_WRITES_DESCRIPTION,
-            "Changes apply as versions you can undo. Adding tools or sources asks you first."
-        );
     }
 
     #[test]
@@ -347,39 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn the_eval_switches_and_budget_say_what_they_cost() {
-        assert_eq!(AGENT_EVALS_LABEL, "Agents can run evals");
-        assert_eq!(
-            AGENT_EVALS_DESCRIPTION,
-            "Runs use your own harness logins and count against your budget."
-        );
-        assert_eq!(AGENT_TRANSCRIPTS_LABEL, "Agents can read eval transcripts");
-        assert_eq!(
-            AGENT_TRANSCRIPTS_DESCRIPTION,
-            "Send the transcripts of failed trials to the agent that ran them."
-        );
-        // Under the "Eval budget" heading, the rows don't say "budget" again.
-        assert_eq!(
-            (BUDGET_PER_RUN_LABEL, BUDGET_PER_DAY_LABEL),
-            ("Per run", "Per day")
-        );
-        assert_eq!(
-            BUDGET_PER_RUN_DESCRIPTION,
-            "Runs over this wait for you to start them."
-        );
-        assert_eq!(
-            BUDGET_PER_DAY_DESCRIPTION,
-            "All agents together. Resets at midnight."
-        );
-    }
-
-    #[test]
     fn the_kitling_skill_switch_shows_whether_kitlings_copy_is_in_the_library() {
-        assert_eq!(KITLING_SKILL_LABEL, "Kitling skill");
-        assert_eq!(
-            KITLING_SKILL_DESCRIPTION,
-            "Tells your agents when and how to use Kitling."
-        );
         for (state, on) in [
             (KitlingSkillState::Off, false),
             (KitlingSkillState::NameTaken, false),
@@ -491,10 +454,6 @@ mod tests {
         assert_eq!(
             cli_missing_note(&CliInstall::Unavailable),
             Some(CLI_NOT_INCLUDED)
-        );
-        assert_eq!(
-            CLI_NOT_INCLUDED,
-            "Connecting harnesses needs the command-line tool, which this build of Kitling doesn’t include."
         );
         assert_eq!(
             cli_missing_note(&CliInstall::Installed("/usr/local/bin/kitling".into())),
