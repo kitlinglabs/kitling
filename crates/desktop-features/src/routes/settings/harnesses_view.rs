@@ -15,11 +15,12 @@ use crate::routes::settings::harness_presenters::{
     self as copy, ADD_A_HARNESS, ADD_A_HARNESS_DETAIL, ADD_HARNESS, CANCEL, EDIT, NOT_INSTALLED,
     ON_THIS_MAC, ON_THIS_MAC_DETAIL, REMOVE, REMOVE_DETAIL, REMOVED_WAITS, RESTART_NOW, YOUR_OWN,
 };
+use crate::routes::settings::help_presenters::SHOW_IN_FINDER;
 use crate::routes::settings::settings_route::SettingsRoute;
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::library_status::library_watch_needs_retry;
 use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability};
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::setting_row::SettingRow;
@@ -32,9 +33,9 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, alert::Alert,
-    button::ButtonVariants as _, collapsible::Collapsible, h_flex, menu::DropdownMenu as _,
-    notification::Notification, separator::Separator, switch::Switch, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, WindowExt as _, alert::Alert,
+    collapsible::Collapsible, h_flex, menu::DropdownMenu as _, notification::Notification,
+    separator::Separator, switch::Switch, v_flex,
 };
 use runtime::custom_harness::{self, CustomHarness};
 
@@ -555,16 +556,15 @@ impl HarnessesView {
                                 line.clone(),
                             ))
                             .child(
-                                gpui_component::button::Button::new(gpui::SharedString::from(
-                                    format!(
+                                app_button(
+                                    SharedString::from(format!(
                                         "harness-broken-links-show-{}-{index}",
                                         harness.wire_value()
-                                    ),
-                                ))
-                                .link()
-                                .xsmall()
-                                .label("Show in Finder")
-                                .accessibility_label(format!("Show in Finder: {line}"))
+                                    )),
+                                    ButtonRole::Neutral,
+                                )
+                                .label(SHOW_IN_FINDER)
+                                .accessibility_label(format!("{SHOW_IN_FINDER}: {line}"))
                                 .on_click(move |_, _, cx| cx.reveal_path(&folder)),
                             )
                     }),
@@ -715,7 +715,7 @@ impl HarnessesView {
     }
 
     /// What Kitling did with the plugins `harness` loads, under its row: "22 plugins in your
-    /// Library · 2 can't be followed", and, when some can't be followed, Show details listing
+    /// Library · 2 can't be followed", and, when some can't be followed, that line opens to list
     /// each with why. Nothing while it loads no plugin. Kitling brings plugins in on its own,
     /// so there is nothing to do here.
     fn render_plugin_line(&self, harness: HarnessId, cx: &Context<Self>) -> Option<AnyElement> {
@@ -726,15 +726,6 @@ impl HarnessesView {
         if summary.unfollowable.is_empty() {
             return Some(Self::note(format!("harness-plugins-{id}"), line, cx).into_any_element());
         }
-        // Lined up with the row's text like a note, wrapping Show details under it when narrow.
-        let line = div()
-            .id(SharedString::from(format!("harness-plugins-{id}")))
-            .test_support()
-            .role(Role::Note)
-            .aria_label(line.clone())
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child(line);
         let open = self.plugin_details_open.contains(&harness);
         let reasons = v_flex()
             .id(SharedString::from(format!(
@@ -769,39 +760,29 @@ impl HarnessesView {
                 .open(open)
                 .gap(px(4.))
                 .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x_2()
-                        .pl(px(44.))
-                        .child(line)
-                        .child(
-                            gpui_component::button::Button::new(SharedString::from(format!(
-                                "harness-plugins-details-{id}"
-                            )))
-                            .link()
-                            .xsmall()
-                            .label(if open {
-                                copy::HIDE_DETAILS
+                    // Lined up with the row's text like a note: pulled out by the button's
+                    // padding, so its chevron starts where a note's words do.
+                    h_flex().pl(px(44.)).child(
+                        disclosure_button(
+                            SharedString::from(format!("harness-plugins-details-{id}")),
+                            line,
+                            open,
+                            cx,
+                        )
+                        .ml_neg_2p5()
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if let Some(at) = view
+                                .plugin_details_open
+                                .iter()
+                                .position(|open| *open == harness)
+                            {
+                                view.plugin_details_open.remove(at);
                             } else {
-                                copy::SHOW_DETAILS
-                            })
-                            .aria_expanded(open)
-                            .on_click(cx.listener(
-                                move |view, _, _, cx| {
-                                    if let Some(at) = view
-                                        .plugin_details_open
-                                        .iter()
-                                        .position(|open| *open == harness)
-                                    {
-                                        view.plugin_details_open.remove(at);
-                                    } else {
-                                        view.plugin_details_open.push(harness);
-                                    }
-                                    cx.notify();
-                                },
-                            )),
-                        ),
+                                view.plugin_details_open.push(harness);
+                            }
+                            cx.notify();
+                        })),
+                    ),
                 )
                 .content(reasons)
                 .into_any_element(),

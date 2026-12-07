@@ -16,7 +16,7 @@ use super::project_trust_presenters::{
     trust_project_read_error, trust_project_script_lines, trust_project_unreadable,
 };
 use crate::actions::ConfirmProjectTrust;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::muted_line;
 use engine::project_trust::ProjectTrustSummary;
@@ -74,11 +74,15 @@ impl ProjectTrustSheetView {
             .open(open)
             .gap(px(8.))
             .child(
-                app_button("project-trust-details", ButtonRole::Neutral)
-                    .label(trust_project_details_label(open))
-                    .on_click(move |_, _, cx| {
-                        sheet.update(cx, ProjectTrustSheet::toggle_details);
-                    }),
+                disclosure_button(
+                    "project-trust-details",
+                    trust_project_details_label(open),
+                    open,
+                    cx,
+                )
+                .on_click(move |_, _, cx| {
+                    sheet.update(cx, ProjectTrustSheet::toggle_details);
+                }),
             )
             .content(
                 v_flex()

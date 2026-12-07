@@ -13,7 +13,7 @@ use crate::features::menu::{more_actions_button, view_item};
 use crate::features::retry::load_failed;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
-    ButtonRole, binding_keystroke, button as app_button, icon_button,
+    ButtonRole, binding_keystroke, button as app_button, icon_button, quiet_open_button,
 };
 use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::empty_state::EmptyState;
@@ -30,7 +30,6 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _,
     alert::Alert,
-    button::ButtonVariants as _,
     h_flex,
     input::{Input, Textarea},
     kbd::Kbd,
@@ -479,13 +478,13 @@ impl PromptView {
                             .gap_1()
                             .child("No AI harness is connected to Kitling yet.")
                             .child(
-                                gpui_component::button::Button::new("prompt-agent-access-link")
-                                    .link()
-                                    .xsmall()
-                                    .label("Connect one in Settings → Agent access")
-                                    .on_click(
-                                        cx.listener(|_, _, _, cx| Self::open_agent_access(cx)),
-                                    ),
+                                quiet_open_button(
+                                    "prompt-agent-access-link",
+                                    "Connect one in Agent access",
+                                    cx,
+                                )
+                                .xsmall()
+                                .on_click(cx.listener(|_, _, _, cx| Self::open_agent_access(cx))),
                             ),
                     )
                 }),

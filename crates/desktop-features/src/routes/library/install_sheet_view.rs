@@ -29,7 +29,7 @@ use super::install_sheet_presenters::{
 use super::library_session_controller::LibrarySessionController;
 use crate::actions::ConfirmInstall;
 use desktop_app::catalog::ReadFailure;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, busy_line, muted_line, plain_status_line};
@@ -354,8 +354,7 @@ impl InstallSheetView {
             // In a row, so it stays its own width as on Discover's details, not the sheet's.
             .child(
                 h_flex().child(
-                    app_button("install-details", ButtonRole::Neutral)
-                        .label(details_label(preview, open))
+                    disclosure_button("install-details", details_label(preview, open), open, cx)
                         .on_click(move |_, _, cx| {
                             toggle.update(cx, InstallSheet::toggle_details);
                         }),

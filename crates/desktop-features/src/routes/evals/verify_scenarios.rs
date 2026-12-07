@@ -364,7 +364,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Group)).named("Security Clean"),
             ))
             .expect(Expectation::Present(
-                Query::role(RoleName::Link).named("See checks"),
+                Query::button("See checks"),
             ))
             .act(Act::Click(Query::role(RoleName::Tab).named("All (3)")))
             .expect(Expectation::Present(
@@ -582,7 +582,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
                     .named("Code Review, 100 Great, First run"),
             ))
-            .act(Act::Click(Query::role(RoleName::Link).named("See checks")))
+            .act(Act::Click(Query::button("See checks")))
             .expect(Expectation::Present(native(
                 gpui::Role::Group,
                 "Quality checks to fix",

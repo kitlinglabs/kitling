@@ -2,10 +2,10 @@
 
 use gpui::{
     Action, App, AsKeystroke as _, ElementId, InteractiveElement as _, KeyBinding, KeyContext,
-    Keystroke, NoAction, SharedString, Styled as _, px,
+    Keystroke, NoAction, ParentElement as _, SharedString, Styled as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, Sizable as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
 };
 
@@ -79,18 +79,75 @@ pub fn toolbar_button(id: impl Into<ElementId>, cx: &App) -> Button {
 /// A borderless button whose words read as the muted text around them.
 ///
 /// Transparent at rest, the toolbar's neutral fill on hover, when its words turn to the
-/// foreground. For a fact's value that opens something ("2 versions · changed 2m ago ›") and
-/// quiet prompts such as "Add tag…".
+/// foreground. For quiet prompts such as "Add tag…"; a fact's value that opens something
+/// ("2 versions · changed 2m ago ›") is a [`quiet_open_button`].
 pub fn quiet_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    compact(id).custom(quiet_variant(cx))
+}
+
+/// The quiet look on its own, for a button that keeps its own size.
+pub(super) fn quiet_variant(cx: &App) -> ButtonCustomVariant {
     let theme = cx.theme();
-    compact(id).custom(
-        ButtonCustomVariant::new(cx)
-            .color(theme.transparent)
-            .foreground(theme.muted_foreground)
-            .hover_foreground(theme.foreground)
-            .hover(theme.secondary_hover)
-            .active(theme.secondary_active),
-    )
+    ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(theme.muted_foreground)
+        .hover_foreground(theme.foreground)
+        .hover(theme.secondary_hover)
+        .active(theme.secondary_active)
+}
+
+/// A labelled chevron that shows or hides the content beneath it.
+///
+/// The label names what it reveals ("1 kept as yours"), not the act ("Show details"). The
+/// chevron points right while closed and down while open, and the button reports `open` as its
+/// expanded state.
+pub fn disclosure_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    open: bool,
+    cx: &App,
+) -> Button {
+    quiet_button(id, cx)
+        .label(label)
+        .icon(if open {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        })
+        .aria_expanded(open)
+}
+
+/// A quiet button that goes to another place in the app, with a trailing chevron.
+///
+/// For a fact's value that opens something ("2 versions · changed 2m ago") and a count that
+/// opens what it counts. A web page is an [`external_link`].
+pub fn quiet_open_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    quiet_button(id, cx)
+        .label(label)
+        .child(Icon::new(IconName::ChevronRight).xsmall())
+}
+
+/// Text that opens `url` in the browser: the link look and role, a trailing external-link
+/// icon, the URL as its tooltip, and "<label>, opens in your browser" as its name.
+///
+/// The caller provides `on_click`, and may name it differently with `.accessibility_label(..)`
+/// afterwards. The only link in Kitling: anything that stays in the app is a button.
+pub fn external_link(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    url: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .link()
+        .accessibility_label(format!("{label}, opens in your browser"))
+        .label(label)
+        .child(Icon::new(IconName::ExternalLink).xsmall())
+        .tooltip(url)
 }
 
 /// A tag on an item, as a soft pill.

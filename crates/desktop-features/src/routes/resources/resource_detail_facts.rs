@@ -24,7 +24,8 @@ use crate::routes::resources::resource_presenters::{
     built_in_locations, built_in_text, delivery_exception_copy,
 };
 use desktop_ui::primitives::button::{
-    ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, tag_button,
+    ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, quiet_open_button,
+    tag_button,
 };
 use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::feedback::busy_indicator;
@@ -578,10 +579,8 @@ fn versions_row(
     let control = versions.map_or_else(
         || versions_placeholder(cx),
         |versions| {
-            quiet_button("resource-versions-fact", cx)
-                .label(versions)
+            quiet_open_button("resource-versions-fact", versions, cx)
                 .tooltip(VERSION_HISTORY_LABEL)
-                .child(Icon::new(IconName::ChevronRight).xsmall())
                 .xsmall()
                 .min_w_0()
                 .on_click(emit_on_click(

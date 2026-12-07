@@ -10,9 +10,9 @@ use crate::routes::settings::agents_settings::{
 };
 use crate::routes::settings::evals_settings;
 use crate::routes::settings::harness_presenters::{
-    ADD_A_HARNESS, ADD_HARNESS, ADVANCED, BRING_IN_PLUGINS, CHOOSE_PROMPT, EDIT, HIDE_DETAILS,
-    IN_EACH_PROJECT, NAME, NOT_INSTALLED, ON_THIS_MAC, ON_THIS_MAC_DETAIL, PROJECT_HINT, REMOVE,
-    RESTART_NOW, SHOW_DETAILS, SKILLS_FOLDER, YOUR_OWN, more_actions_label,
+    ADD_A_HARNESS, ADD_HARNESS, ADVANCED, BRING_IN_PLUGINS, CHOOSE_PROMPT, EDIT, IN_EACH_PROJECT,
+    NAME, NOT_INSTALLED, ON_THIS_MAC, ON_THIS_MAC_DETAIL, PROJECT_HINT, REMOVE, RESTART_NOW,
+    SKILLS_FOLDER, YOUR_OWN, more_actions_label,
 };
 use crate::routes::settings::harnesses_view::NONE_FOUND_NOTE;
 use crate::routes::settings::sources_settings::{COULDNT_READ, LOADING_SOURCES};
@@ -138,8 +138,8 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::button("Done")))
         .expect(Expectation::Absent(Query::button("Cancel"))),
         // Claude Code's plugins are brought into the Library on their own: its row says how many
-        // came over and how many can't be followed, each with why behind Show details. There is
-        // nothing to move.
+        // came over and how many can't be followed, and that line opens to list each with why.
+        // There is nothing to move.
         Scenario::new(
             ScenarioRoute::Settings,
             "harness-plugins-adopted",
@@ -148,21 +148,19 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // The Library's status and plugins are read as it opens.
         .act(Act::WaitMs(3_000))
         .act(Act::Click(tree_item("Harnesses")))
-        .act(Act::Click(Query::role(RoleName::Link).named(SHOW_DETAILS)))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Note))
-                .named("1 plugin in your Library · 1 can't be followed"),
-        ))
+        .act(Act::Click(Query::button(
+            "1 plugin in your Library · 1 can't be followed",
+        )))
         .expect(Expectation::Present(Query::name(
             "scratchpad@my-tools: Its marketplace isn't a git repository",
         )))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Link).named(HIDE_DETAILS),
-        ))
+        .expect(Expectation::Present(Query::button(
+            "1 plugin in your Library · 1 can't be followed",
+        )))
         .expect(Expectation::Absent(Query::button("Move into Kitling"))),
         // A plugin brought in from Claude Code says on its source's row what it left out: the
-        // member the person's own Code Review kept out, by name behind Show details, and the
-        // parts that stay with Claude Code.
+        // member the person's own Code Review kept out, by name under its line, and the parts
+        // that stay with Claude Code.
         Scenario::new(
             ScenarioRoute::Settings,
             "sources-harness-plugin",
@@ -170,8 +168,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .act(Act::WaitMs(3_000))
         .act(Act::Click(tree_item("Sources")))
-        .act(Act::Click(Query::role(RoleName::Link).named(SHOW_DETAILS)))
-        .expect(Expectation::Present(Query::name("1 kept as yours")))
+        .act(Act::Click(Query::button("1 kept as yours")))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::ListItem)).named("Code Review"),
         ))
@@ -187,9 +184,9 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .act(Act::WaitMs(3_000))
         .act(Act::Click(tree_item("Sources")))
-        .act(Act::Click(
-            Query::role(RoleName::Link).named("Show 1 skill from release-tools in the Library"),
-        ))
+        .act(Act::Click(Query::button(
+            "Show 1 skill from release-tools in the Library",
+        )))
         .expect(Expectation::Present(Query::name(
             "Source is release-tools filter",
         )))
@@ -231,10 +228,9 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::name(
             "1 broken link in ~/.pi/agent/skills",
         )))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Link)
-                .named("Show in Finder: 1 broken link in ~/.pi/agent/skills"),
-        )),
+        .expect(Expectation::Present(Query::button(
+            "Show in Finder: 1 broken link in ~/.pi/agent/skills",
+        ))),
         // Every supported harness is listed. Nothing is installed in the sandbox, so On this Mac
         // is left out, every one is under Not installed, and no row offers a switch or
         // instructions it could not act on: each offers its maker's install page, and that none

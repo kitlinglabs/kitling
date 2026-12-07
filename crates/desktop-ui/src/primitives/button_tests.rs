@@ -5,7 +5,7 @@ use crate::{press, rendered_node};
 mod test_actions {
     gpui::actions!(button_tests, [OpenSelected]);
 }
-use gpui::{Context, IntoElement, KeyBinding, ParentElement as _, Render, Role, Window, div};
+use gpui::{Context, IntoElement, KeyBinding, Render, Role, Window, div};
 use gpui_component::{
     IconName,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -64,6 +64,91 @@ fn icon_button_is_a_named_focusable_button_activated_by_enter_and_space(
     cx.update(|window, cx| window.draw(cx).clear(cx));
     press(cx, "space");
     assert_eq!(activations.get(), 2);
+}
+
+struct DisclosureHarness {
+    open: bool,
+}
+
+impl Render for DisclosureHarness {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().child(
+            disclosure_button("kept", "1 kept as yours", self.open, cx).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.open = !this.open;
+                    cx.notify();
+                },
+            )),
+        )
+    }
+}
+
+#[gpui::test]
+fn disclosure_button_is_a_button_named_by_its_label_that_reports_its_expanded_state(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        init(cx);
+    });
+    let (_, cx) = cx.add_window_view(|_, _| DisclosureHarness { open: false });
+    let node = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        rendered_node(window, "kept")
+    });
+    assert_eq!(node.role(), Some(Role::Button));
+    assert_eq!(node.label(), Some("1 kept as yours"));
+    assert_eq!(node.expanded(), Some(false));
+
+    cx.simulate_click(node.bounds().center(), gpui::Modifiers::default());
+    let node = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        rendered_node(window, "kept")
+    });
+    assert_eq!(node.expanded(), Some(true), "a click opens it");
+
+    cx.update(|window, cx| {
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+    press(cx, "enter");
+    let node = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        rendered_node(window, "kept")
+    });
+    assert_eq!(node.expanded(), Some(false), "Enter closes it");
+}
+
+struct DestinationHarness;
+
+impl Render for DestinationHarness {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .child(quiet_open_button("members", "3 skills", cx))
+            .child(external_link(
+                "notes",
+                "Read all changes",
+                "https://kitling.app/changes",
+            ))
+    }
+}
+
+#[gpui::test]
+fn only_an_external_link_reads_as_a_link(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (_, cx) = cx.add_window_view(|_, _| DestinationHarness);
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let open = rendered_node(window, "members");
+        assert_eq!(open.role(), Some(Role::Button));
+        assert_eq!(open.label(), Some("3 skills"));
+        let link = rendered_node(window, "notes");
+        assert_eq!(link.role(), Some(Role::Link));
+        assert_eq!(
+            link.label(),
+            Some("Read all changes, opens in your browser")
+        );
+    });
 }
 
 /// Upgrade canary for the pinned gpui-component `DropdownMenu`, whose keyboard contract

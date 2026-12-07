@@ -17,7 +17,7 @@ use crate::features::retry::{load_failed, refresh_failed};
 use crate::routes::paged_query_collection::REFRESH_FAILED;
 use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
-    ButtonRole, button as app_button, icon_button, toolbar_button,
+    ButtonRole, button as app_button, disclosure_button, icon_button, toolbar_button,
 };
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
@@ -38,7 +38,6 @@ use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName,
     alert::Alert,
-    button::ButtonVariants as _,
     h_flex,
     popover::Popover,
     progress::Progress,
@@ -60,7 +59,7 @@ const PICKER_LIST_MAX_HEIGHT: f32 = 320.;
 const PICKER_PAGE_LIST_MAX_HEIGHT: f32 = 480.;
 
 use super::evals_render_parts::{
-    GROUP_HEADING_HEIGHT, ListEntry, TileSize, disclosure, harness_name, kind_status_line, link,
+    GROUP_HEADING_HEIGHT, ListEntry, TileSize, disclosure, harness_name, kind_status_line,
     pass_icon, pause_mark, picker, render_step, row_run_status, score_tile, section,
     small_harness_icon, stat_item, stat_value, status_icon, strip_line, tag,
 };
@@ -415,6 +414,7 @@ impl EvalsView {
                                     .role(Role::Note)
                                     .into_any_element()
                             },
+                            cx,
                         ))
                         .into_any_element()
                 });
@@ -761,6 +761,7 @@ impl EvalsView {
                             .role(Role::Note)
                             .into_any_element()
                     },
+                    cx,
                 ))
             })
             .into_any_element()
@@ -771,9 +772,9 @@ impl EvalsView {
         let stats = breakdown.stats.iter().map(|stat| {
             let value = if stat.id == "evals-quality" && breakdown.see_checks {
                 // Quality is advice, its checks one click away, under the bar.
-                link("evals-see-checks", format!("{} ›", stat.value))
+                disclosure_button("evals-see-checks", stat.value.clone(), self.open.checks, cx)
                     .accessibility_label(copy::SEE_CHECKS)
-                    .aria_expanded(self.open.checks)
+                    .ml_neg_2p5()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open.checks = !this.open.checks;
                         cx.notify();
@@ -879,19 +880,16 @@ impl EvalsView {
             .child(
                 line.child(
                     h_flex().ml_neg_2p5().child(
-                        app_button("evals-versions-toggle", ButtonRole::Neutral)
-                            .label(versions.label.clone())
-                            .icon(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .ghost()
-                            .aria_expanded(open)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.open.versions = !this.open.versions;
-                                cx.notify();
-                            })),
+                        disclosure_button(
+                            "evals-versions-toggle",
+                            versions.label.clone(),
+                            open,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open.versions = !this.open.versions;
+                            cx.notify();
+                        })),
                     ),
                 ),
             )
@@ -1048,11 +1046,15 @@ impl EvalsView {
                 )
                 .when(long, |this| {
                     this.child(
-                        link(
+                        // Pulled out by the button's padding, so its chevron lines up with the
+                        // reason above it.
+                        disclosure_button(
                             ("evals-failure-more", index),
                             if expanded { copy::LESS } else { copy::MORE },
+                            expanded,
+                            cx,
                         )
-                        .aria_expanded(expanded)
+                        .ml_neg_2p5()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.more.remove(&case_id) {
                                 this.more.insert(case_id.clone());

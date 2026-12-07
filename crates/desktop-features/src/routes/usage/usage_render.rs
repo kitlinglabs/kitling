@@ -16,7 +16,9 @@ use crate::features::menu::more_actions_button;
 use crate::features::resource_components::resource_kind_icon;
 use crate::features::retry::{load_failed, refresh_failed};
 use desktop_ui::keyed_id;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, button as app_button, disclosure_button, quiet_open_button,
+};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::status::{Tone, announce, plain_status_line};
@@ -363,19 +365,22 @@ impl UsageView {
             let view = cx.weak_entity();
             content = content.child(
                 h_flex().child(
-                    Button::new(SharedString::from(format!("usage-trim-show-all-{slug}")))
-                        .link()
-                        .small()
-                        .label(if show_all {
+                    disclosure_button(
+                        SharedString::from(format!("usage-trim-show-all-{slug}")),
+                        if show_all {
                             SharedString::from(copy::SHOW_FEWER)
                         } else {
                             SharedString::from(group.show_all.clone())
-                        })
-                        .on_click(move |_, _, cx| {
-                            let _ = view.update(cx, |view, cx| {
-                                view.show_all_in(kind, !show_all, cx);
-                            });
-                        }),
+                        },
+                        show_all,
+                        cx,
+                    )
+                    .ml_neg_2p5()
+                    .on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |view, cx| {
+                            view.show_all_in(kind, !show_all, cx);
+                        });
+                    }),
                 ),
             );
         }
@@ -675,7 +680,7 @@ impl UsageView {
                     .gap_2()
                     .items_baseline()
                     .tooltip(move |window, cx| Tooltip::new(evidence.clone()).build(window, cx))
-                    .child(div().min_w_0().truncate().child(open_link(
+                    .child(div().min_w_0().ml_neg_2().truncate().child(open_link(
                         keyed_id("usage-trim-open", row.resource_id.as_str().to_owned()),
                         &row.name,
                         &row.resource_id,
@@ -903,7 +908,7 @@ impl UsageView {
                     .min_w_0()
                     .gap_2()
                     .items_baseline()
-                    .child(div().flex_shrink_0().child(open_link(
+                    .child(div().flex_shrink_0().ml_neg_2().child(open_link(
                         ("usage-instructions-open", index).into(),
                         &row.name,
                         &row.resource_id,
@@ -1090,8 +1095,12 @@ impl Render for UsageView {
                     .flex_1()
                     .min_h_0()
                     .child(
+                        // A scroll area (`Role::ScrollView`), so verification knows a control its
+                        // bottom edge cuts is reached by scrolling.
                         div()
                             .id("usage-body")
+                            .test_support()
+                            .role(Role::ScrollView)
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -1231,6 +1240,9 @@ fn number_cell(text: impl Into<SharedString>, width: f32) -> gpui::Div {
         .child(text.into())
 }
 
+/// The resource's name, opening it in the Library. Its cell pulls it out by the button's
+/// padding (`.ml_neg_2()` on the wrapper, which a margin on the button would shrink), so the
+/// name lines up with the column's other text.
 fn open_link(
     id: gpui::ElementId,
     name: &str,
@@ -1240,11 +1252,8 @@ fn open_link(
 ) -> impl IntoElement {
     let view = cx.weak_entity();
     let resource_id = resource_id.clone();
-    Button::new(id)
-        .link()
-        .small()
+    quiet_open_button(id, name.to_owned(), cx)
         .max_w_full()
-        .label(name.to_owned())
         .when_some(evidence.map(str::to_owned), Button::tooltip)
         .on_click(move |_, _, cx| {
             let event = UsageViewEvent::OpenResource(resource_id.clone());

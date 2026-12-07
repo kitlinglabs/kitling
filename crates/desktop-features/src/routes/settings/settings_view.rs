@@ -38,7 +38,9 @@ use crate::shell::navigation::SettingsPage;
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::preference_writer;
 use desktop_app::preferences::ThemePreference;
-use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button as app_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, CONTROL_HEIGHT, button as app_button, disclosure_button,
+};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::setting_row::SettingRow;
@@ -55,7 +57,7 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
     WindowExt as _,
     alert::Alert,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     clipboard::Clipboard,
     h_flex,
     notification::Notification,
@@ -886,24 +888,14 @@ impl SettingsView {
         gpui_component::collapsible::Collapsible::new()
             .open(open)
             .gap(px(12.))
-            .child(
-                h_flex().child(
-                    Button::new("settings-advanced")
-                        .ghost()
-                        .small()
-                        .icon(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .label(ADVANCED)
-                        .aria_expanded(open)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.advanced_open = !this.advanced_open;
-                            cx.notify();
-                        })),
-                ),
-            )
+            .child(h_flex().child(
+                disclosure_button("settings-advanced", ADVANCED, open, cx).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.advanced_open = !this.advanced_open;
+                        cx.notify();
+                    },
+                )),
+            ))
             .content(settings_panel("Claude Code plugin").child(self.plugin_name.clone()))
     }
 

@@ -33,12 +33,13 @@ fn tree_item(name: &str) -> Query {
 
 const SORT_NAME: &str = "Sort by Name";
 
+/// The Library notice's Set up harnesses; the details' own has the same name.
 fn set_up_harnesses() -> Query {
-    Query::role(RoleName::Link).named(SET_UP_HARNESSES)
+    Query::button(SET_UP_HARNESSES).with_id("library-set-up-harnesses")
 }
 
 fn details_set_up_harnesses() -> Query {
-    Query::button(SET_UP_HARNESSES)
+    Query::button(SET_UP_HARNESSES).with_id("resource-set-up-harnesses")
 }
 
 fn versions_fact() -> Query {

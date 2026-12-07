@@ -2,7 +2,6 @@
 //! naming where a delete removes from, the folders under it, what stops it, and Cancel beside
 //! the kind's Delete or Check again. Focus starts on Cancel.
 
-use crate::routes::library::share_sheet_view::disclosure;
 use crate::routes::resources::delete_sheet_presenters::{
     CANCEL, CHANGED_SINCE_OPENED, CHECK_AGAIN, CHECKING, FolderRow, SHOW_IN_FINDER, SheetAction,
     SheetBody, TRY_AGAIN, show_folders,
@@ -10,7 +9,7 @@ use crate::routes::resources::delete_sheet_presenters::{
 use crate::routes::resources::resource_route::ResourceRoute;
 use crate::routes::resources::resource_route::delete::sheet::DeleteSheet;
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::{Tone, busy_line, text_line, warning_line};
 use gpui::{
@@ -233,18 +232,24 @@ impl DeleteSheetView {
                         this.child(
                             v_flex()
                                 .gap_2()
-                                .child(disclosure(
-                                    "delete-sheet-show-folders",
-                                    show_folders(folders.len()),
-                                    open,
-                                    move |_, _, cx| {
-                                        let _ = toggle.update(cx, |sheet, cx| {
-                                            sheet.toggle_folders();
-                                            cx.notify();
-                                        });
-                                    },
-                                    cx,
-                                ))
+                                .child(
+                                    disclosure_button(
+                                        "delete-sheet-show-folders",
+                                        show_folders(folders.len()),
+                                        open,
+                                        cx,
+                                    )
+                                    .self_start()
+                                    .ml_neg_2p5()
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            let _ = toggle.update(cx, |sheet, cx| {
+                                                sheet.toggle_folders();
+                                                cx.notify();
+                                            });
+                                        },
+                                    ),
+                                )
                                 .when(open, |this| {
                                     this.child(Self::folder_list(
                                         "delete-sheet-folders",

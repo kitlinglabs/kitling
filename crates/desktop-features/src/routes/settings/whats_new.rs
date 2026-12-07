@@ -9,15 +9,12 @@
 
 use desktop_app::help::{WhatsNewAtLaunch, whats_new_at_launch};
 use desktop_app::preference_writer;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, external_link};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use gpui::{App, FocusHandle, ObjectFit, Role, SharedString, Window, div, img, prelude::*, px};
 use gpui_base::TestSupportExt as _;
-use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, button::Button,
-    button::ButtonVariants as _, h_flex, v_flex,
-};
+use gpui_component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 
 use super::help_presenters::{DONE, READ_ALL_CHANGES, release_notes_url, whats_new_title};
 
@@ -169,17 +166,13 @@ fn footer(notes: &'static ReleaseNotes, done: &FocusHandle) -> impl IntoElement 
     let url = release_notes_url(notes.version);
     sheet_footer()
         .child(
-            Button::new("whats-new-read-all")
-                .link()
-                .label(READ_ALL_CHANGES)
-                .child(Icon::new(IconName::ExternalLink).xsmall())
-                .accessibility_label(format!("{READ_ALL_CHANGES}, opens in your browser"))
-                .tooltip(url.clone())
-                .on_click(move |_, _, cx| {
+            external_link("whats-new-read-all", READ_ALL_CHANGES, url.clone()).on_click(
+                move |_, _, cx| {
                     if let Err(error) = (desktop_app::host::Host::get(cx).open_browser)(&url) {
                         tracing::warn!(%error, "the release notes couldn't be opened");
                     }
-                }),
+                },
+            ),
         )
         .child(div().flex_1())
         .child(

@@ -12,7 +12,7 @@ use super::add_from_git::{
 };
 use super::library_session_controller::LibrarySessionController;
 use crate::presenters::actor_display;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::muted_line;
@@ -370,16 +370,19 @@ impl Render for AddFromGitView {
                         .open(details_open)
                         .gap(px(8.))
                         .child(
-                            app_button("add-from-git-details", ButtonRole::Neutral)
-                                .aria_expanded(details_open)
-                                .label(if details_open {
+                            disclosure_button(
+                                "add-from-git-details",
+                                if details_open {
                                     "Hide details"
                                 } else {
                                     "Show details"
-                                })
-                                .on_click(move |_, _, cx| {
-                                    toggle_details.update(cx, AddFromGitSheet::toggle_details);
-                                }),
+                                },
+                                details_open,
+                                cx,
+                            )
+                            .on_click(move |_, _, cx| {
+                                toggle_details.update(cx, AddFromGitSheet::toggle_details);
+                            }),
                         )
                         .content(Self::mono(visible_text(&detail), cx)),
                 )

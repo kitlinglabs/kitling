@@ -34,7 +34,9 @@ use crate::routes::library::sources_state::{
 use crate::routes::resources::resource_route::ResourceRoute;
 use desktop_app::github_session::{GitHubSession, GitHubState};
 use desktop_app::preference_writer::{set_update_automatically, update_automatically};
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, button as app_button, disclosure_button, quiet_open_button,
+};
 use desktop_ui::primitives::feedback::busy_indicator;
 use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line};
@@ -48,7 +50,6 @@ use gpui::{
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _,
-    button::ButtonVariants as _,
     menu::{DropdownMenu as _, PopupMenuItem},
     skeleton::Skeleton,
     spinner::Spinner,
@@ -547,38 +548,29 @@ impl SourcesSettingsView {
                     .open(open)
                     .gap(px(4.))
                     .child(
-                        gpui_component::h_flex()
-                            .flex_wrap()
-                            .gap_x_2()
-                            .items_center()
-                            .pl(px(ROW_TEXT_INSET))
-                            .child(muted_line(
-                                ("source-row-kept", index),
+                        // Pulled out by the button's padding, so its chevron lines up with the
+                        // row's text.
+                        gpui_component::h_flex().pl(px(ROW_TEXT_INSET)).child(
+                            disclosure_button(
+                                ("source-row-kept-details", index),
                                 kept_line(source.kept.len()),
+                                open,
                                 cx,
-                            ))
-                            .child(
-                                gpui_component::button::Button::new((
-                                    "source-row-kept-details",
-                                    index,
-                                ))
-                                .link()
-                                .xsmall()
-                                .label(if open { "Hide details" } else { "Show details" })
-                                .aria_expanded(open)
-                                .on_click(cx.listener(
-                                    move |view, _, _, cx| {
-                                        if let Some(at) =
-                                            view.kept_open.iter().position(|id| *id == toggled)
-                                        {
-                                            view.kept_open.remove(at);
-                                        } else {
-                                            view.kept_open.push(toggled.clone());
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
+                            )
+                            .ml_neg_2p5()
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    if let Some(at) =
+                                        view.kept_open.iter().position(|id| *id == toggled)
+                                    {
+                                        view.kept_open.remove(at);
+                                    } else {
+                                        view.kept_open.push(toggled.clone());
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        ),
                     )
                     .content(names)
                     .into_any_element(),
@@ -613,10 +605,8 @@ impl SourcesSettingsView {
             gpui_component::h_flex()
                 .pl(px(ROW_TEXT_INSET))
                 .child(
-                    gpui_component::button::Button::new(("source-row-members", index))
-                        .link()
-                        .xsmall()
-                        .label(line.clone())
+                    quiet_open_button(("source-row-members", index), line.clone(), cx)
+                        .ml_neg_2()
                         .accessibility_label(members_line_label(&name, &line))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(SourcesEvent::ShowMembers(filter.clone()));
@@ -1138,7 +1128,7 @@ mod tests {
         let bounds = cx.update(|window, cx| {
             window.draw(cx).clear(cx);
             let link = desktop_ui::rendered_node(window, ("source-row-members", 0_usize));
-            assert_eq!(link.role(), Some(gpui::Role::Link));
+            assert_eq!(link.role(), Some(gpui::Role::Button));
             assert_eq!(
                 link.label(),
                 Some("Show 1 skill from acme/skills in the Library")

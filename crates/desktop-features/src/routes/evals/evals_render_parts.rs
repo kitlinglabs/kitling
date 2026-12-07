@@ -4,7 +4,7 @@ use super::evals_presenters::{
 };
 use super::evals_view::EvalsView;
 use crate::features::harness_icons::icon_with_size;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line, status_line, text_line};
 use engine::eval_records::CheckSwitch;
@@ -17,7 +17,6 @@ use gpui_base::TestSupportExt as _;
 use gpui_component::Sizable as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName,
-    button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     collapsible::Collapsible,
     command::{Command, CommandGroup, CommandItem, CommandState},
@@ -265,7 +264,7 @@ pub(super) fn stat_item(stat: &Stat, value: AnyElement, cx: &App) -> AnyElement 
         .role(Role::Group)
         .aria_label(stat.spoken.clone())
         .min_w(px(STAT_MIN_WIDTH))
-        // Its value keeps its own width: a link never stretches across the column.
+        // Its value keeps its own width: a button never stretches across the column.
         .items_start()
         .gap_0p5()
         .child(
@@ -321,11 +320,6 @@ pub(super) fn tag(
         .into_any_element()
 }
 
-pub(super) fn link(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> Button {
-    // No padding, so the link lines up with the text it sits among.
-    Button::new(id).label(label.into()).link().px_0().h_auto()
-}
-
 /// An inspector section: a group named by its level 3 heading.
 pub(super) fn section(
     id: &'static str,
@@ -354,26 +348,18 @@ pub(super) fn disclosure(
     open: bool,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     content: impl FnOnce() -> AnyElement,
+    cx: &App,
 ) -> Collapsible {
     Collapsible::new()
         .open(open)
         .items_start()
         .gap_1()
         .child(
-            // Pulled out by the ghost button's padding, so its chevron lines up with the text
-            // above and below it.
-            h_flex().ml_neg_2p5().child(
-                app_button(id, ButtonRole::Neutral)
-                    .label(label)
-                    .icon(if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .ghost()
-                    .aria_expanded(open)
-                    .on_click(on_toggle),
-            ),
+            // Pulled out by the button's padding, so its chevron lines up with the text above
+            // and below it.
+            disclosure_button(id, label, open, cx)
+                .ml_neg_2p5()
+                .on_click(on_toggle),
         )
         .when(open, |this| this.content(content()))
 }

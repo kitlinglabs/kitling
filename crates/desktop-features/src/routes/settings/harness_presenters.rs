@@ -174,8 +174,6 @@ pub(crate) const BRING_IN_PLUGINS_DETAIL: &str =
 
 pub(crate) const ADVANCED: &str = "Advanced";
 
-pub(crate) const SHOW_DETAILS: &str = "Show details";
-pub(crate) const HIDE_DETAILS: &str = "Hide details";
 pub(crate) const CANT_BE_FOLLOWED: &str = "Plugins Kitling can't follow";
 
 /// The muted line under Claude Code's or Codex's row: "22 plugins in your Library · 2 can't be

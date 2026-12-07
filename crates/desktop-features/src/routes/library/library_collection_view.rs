@@ -24,7 +24,6 @@ use crate::routes::library::library_status::{
     LibraryDataErrorBanner, RefreshFailureCopy, auto_sync_notice_label, refresh_failure_copy,
 };
 use crate::routes::library::project_page_header::render_project_page_header;
-use crate::routes::library::share_sheet_view::disclosure;
 use crate::routes::library::tag_page_header::render_tag_page_header;
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::selection::{ManySelection, SelectedResource, Selection};
@@ -51,7 +50,10 @@ use crate::{
 use desktop_app::library_status::LibraryDataErrorKind;
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::ApplicationSupervisor;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button, keyshortcut};
+use desktop_ui::primitives::button::{
+    ButtonRole, button as app_button, disclosure_button, icon_button, keyshortcut,
+    quiet_open_button,
+};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
@@ -71,9 +73,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
+    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -465,11 +465,8 @@ impl ResourceCollectionView {
                     .child(NO_HARNESS_YET)
                     .child("·")
                     .child(
-                        // A link: it leads to Settings' Harnesses page.
-                        Button::new("library-set-up-harnesses")
-                            .link()
-                            .small()
-                            .label(SET_UP_HARNESSES)
+                        // It leads to Settings' Harnesses page.
+                        quiet_open_button("library-set-up-harnesses", SET_UP_HARNESSES, cx)
                             .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(ResourceCollectionEvent::ManageHarnesses);
                             })),
@@ -1099,18 +1096,22 @@ impl ResourceCollectionView {
                 cx.listener(|this, _, _, cx| this.retry_library_data(cx)),
             ))
             .when(!copy.folders.is_empty(), |this| {
-                this.child(disclosure(
-                    "resources-unreadable-folders-toggle",
-                    UNREADABLE_FOLDERS_SHOW.to_owned(),
-                    open,
-                    move |_, _, cx| {
+                this.child(
+                    disclosure_button(
+                        "resources-unreadable-folders-toggle",
+                        UNREADABLE_FOLDERS_SHOW,
+                        open,
+                        cx,
+                    )
+                    .self_start()
+                    .ml_neg_2p5()
+                    .on_click(move |_, _, cx| {
                         let _ = entity.update(cx, |this, cx| {
                             this.unreadable_folders_open = !this.unreadable_folders_open;
                             cx.notify();
                         });
-                    },
-                    cx,
-                ))
+                    }),
+                )
                 .when(open, |this| {
                     this.child(
                         v_flex()

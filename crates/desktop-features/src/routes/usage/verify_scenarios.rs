@@ -125,9 +125,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Tab).named("30 days"),
             ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Link).named("Code Review"),
-            ))
+            .expect(Expectation::Present(Query::button("Code Review")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Cell)).named("Used 2 times"),
             ))

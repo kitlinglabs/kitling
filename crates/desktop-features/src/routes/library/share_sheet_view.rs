@@ -15,7 +15,7 @@ use super::share_sheet::{
     exported_line, files_differ, files_to_add,
 };
 use crate::routes::library::install_sheet_presenters::RETRY;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::controls::choice;
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::{
@@ -43,41 +43,6 @@ fn on(
     move |_, window, cx| {
         let _ = controller.update(cx, |controller, cx| action(controller, window, cx));
     }
-}
-
-pub(crate) fn disclosure(
-    id: &'static str,
-    label: String,
-    open: bool,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> gpui_base::Button {
-    gpui_base::Button::new(id)
-        .self_start()
-        .accessibility_label(label.clone())
-        .aria_expanded(open)
-        .rounded(cx.theme().radius)
-        .border_1()
-        .border_color(cx.theme().transparent)
-        .focus_visible(|style| style.border_color(cx.theme().ring))
-        .cursor_pointer()
-        .child(
-            h_flex()
-                .gap_1()
-                .items_center()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(
-                    Icon::new(if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .size_3(),
-                )
-                .child(label),
-        )
-        .on_click(on_click)
 }
 
 pub(crate) fn file_list(id: &'static str, files: &[PathBuf], cx: &App) -> AnyElement {
@@ -421,17 +386,16 @@ impl ShareSheetView {
                 this.child(
                     v_flex()
                         .gap_1()
-                        .child(disclosure(
-                            "share-files",
-                            files_to_add(files.len()),
-                            open,
-                            move |_, _, cx| {
-                                let _ = controller.update(cx, |controller, cx| {
-                                    controller.share_toggle_files(cx);
-                                });
-                            },
-                            cx,
-                        ))
+                        .child(
+                            disclosure_button("share-files", files_to_add(files.len()), open, cx)
+                                .self_start()
+                                .ml_neg_2p5()
+                                .on_click(move |_, _, cx| {
+                                    let _ = controller.update(cx, |controller, cx| {
+                                        controller.share_toggle_files(cx);
+                                    });
+                                }),
+                        )
                         .when(open, |this| {
                             this.child(file_list("share-file-list", &files, cx))
                         }),
@@ -542,15 +506,14 @@ impl Render for ReplaceDialogView {
                 this.child(
                     v_flex()
                         .gap_1()
-                        .child(disclosure(
-                            "replace-files",
-                            files_differ(files.len()),
-                            open,
-                            move |_, _, cx| {
-                                let _ = toggle.update(cx, ReplaceDialog::toggle_files);
-                            },
-                            cx,
-                        ))
+                        .child(
+                            disclosure_button("replace-files", files_differ(files.len()), open, cx)
+                                .self_start()
+                                .ml_neg_2p5()
+                                .on_click(move |_, _, cx| {
+                                    let _ = toggle.update(cx, ReplaceDialog::toggle_files);
+                                }),
+                        )
                         .when(open, |this| {
                             this.child(file_list("replace-file-list", &files, cx))
                         }),

@@ -67,15 +67,12 @@ impl RenderOnce for RefreshStatus {
                 .gap_1p5()
                 .child(Spinner::new().small().color(muted))
                 .child(format!("{}…", self.message)),
-            // The retry's label has the message's size and colour, so the line reads as one quiet
-            // sentence; the underline (and the ghost hover fill) marks it as the action.
-            State::Failed { retry } => line.gap_1().child(self.message).child(
-                (*retry)
-                    .ghost()
-                    .small()
-                    .text_color(muted)
-                    .text_decoration_1(),
-            ),
+            // The retry has the quiet look: its words in the message's colour, so the line reads
+            // as one quiet sentence, and the hover fill marks it as the action.
+            State::Failed { retry } => line
+                .gap_1()
+                .child(self.message)
+                .child((*retry).custom(super::button::quiet_variant(cx)).small()),
         }
     }
 }

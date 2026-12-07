@@ -11,7 +11,7 @@ use crate::routes::library::library_session_controller::LibrarySessionController
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::setup::setup_view::{CONTENT_MAX_WIDTH, brand_row};
 use desktop_app::library_session::{LibraryErrorCause, LibraryOpen};
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::heading::heading;
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, FocusHandle, Render, Role, SharedString,
@@ -278,10 +278,10 @@ impl LibraryUnavailableView {
     }
 
     fn footer(&self, cx: &Context<Self>) -> AnyElement {
-        let (label, icon) = if self.details_open {
-            ("Hide details", IconName::ChevronUp)
+        let label = if self.details_open {
+            "Hide details"
         } else {
-            ("Show details", IconName::ChevronDown)
+            "Show details"
         };
         h_flex()
             .id("library-unavailable-footer")
@@ -290,14 +290,17 @@ impl LibraryUnavailableView {
             .py_4()
             .justify_end()
             .child(
-                app_button("library-unavailable-details-toggle", ButtonRole::Neutral)
-                    .label(label)
-                    .icon(icon)
-                    .track_focus(&self.details_focus)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.details_open = !this.details_open;
-                        cx.notify();
-                    })),
+                disclosure_button(
+                    "library-unavailable-details-toggle",
+                    label,
+                    self.details_open,
+                    cx,
+                )
+                .track_focus(&self.details_focus)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.details_open = !this.details_open;
+                    cx.notify();
+                })),
             )
             .into_any_element()
     }
