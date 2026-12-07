@@ -52,6 +52,7 @@ fn plan(artifacts: Vec<DeletionArtifactPlan>) -> ResourceDeletionPlan {
         },
         artifacts,
         linked_aliases: Vec::new(),
+        plugin_loads: Vec::new(),
         created_at_ms: 1,
     }
 }
@@ -92,6 +93,78 @@ fn installed_nowhere_removes_it_from_the_library_alone() {
             enabled: true
         }
     );
+}
+
+fn loaded_from(harness: HarnessId, plugin: &str) -> PluginLoad {
+    PluginLoad {
+        harness,
+        plugin: plugin.to_owned(),
+        plugin_id: Some(format!("{plugin}@market")),
+        switch: None,
+        from: None,
+    }
+}
+
+fn loaded_skill(
+    name: &str,
+    artifacts: Vec<DeletionArtifactPlan>,
+    loads: Vec<PluginLoad>,
+) -> SheetMember {
+    let mut plan = plan(artifacts);
+    plan.plugin_loads = loads;
+    SheetMember {
+        name: name.to_owned(),
+        kind: ResourceKind::Skill,
+        review: MemberReview::Planned(plan),
+    }
+}
+
+#[test]
+fn a_harness_loading_it_from_a_plugin_is_said_to_still_load_it() {
+    let members = [loaded_skill(
+        "m01-ownership",
+        vec![copy(
+            "/Users/ada/.agents/skills/m01-ownership",
+            &[HarnessId::Codex],
+            &[],
+        )],
+        vec![loaded_from(HarnessId::ClaudeCode, "rust-skills")],
+    )];
+    assert_eq!(
+        sentence(&sheet_body(&members, &[], HOME)),
+        "Removes it from your Library and Codex. This can’t be undone. \
+         Claude Code still loads it from the rust-skills plugin."
+    );
+}
+
+#[test]
+fn a_bulk_delete_counts_the_ones_a_plugin_still_loads() {
+    let members = [
+        loaded_skill(
+            "m01-ownership",
+            Vec::new(),
+            vec![
+                loaded_from(HarnessId::ClaudeCode, "rust-skills"),
+                loaded_from(HarnessId::Codex, "rust-skills"),
+            ],
+        ),
+        loaded_skill(
+            "pdf",
+            Vec::new(),
+            vec![loaded_from(HarnessId::Codex, "documents")],
+        ),
+        skill("Code Review", Vec::new()),
+    ];
+    assert_eq!(
+        sentence(&sheet_body(&members, &[], HOME)),
+        "Removes them from your Library. This can’t be undone. \
+         Claude Code and Codex still load 2 of them from the rust-skills and documents plugins."
+    );
+}
+
+#[test]
+fn nothing_is_said_when_no_plugin_loads_it() {
+    assert_eq!(plugin_loads_sentence(&[&[], &[]], true), None);
 }
 
 #[test]
@@ -439,5 +512,248 @@ fn several_blocking_rows_each_say_why() {
             .map(|row| row.reason.as_deref())
             .collect::<Vec<_>>(),
         [Some("Changed in Codex"), Some("Couldn’t be read")]
+    );
+}
+
+/// Each plugin is offered once, only when the harness's own command can uninstall it: a plain
+/// user-scope id in Claude Code or Codex.
+#[test]
+fn a_plugin_is_offered_for_uninstall_once_and_only_when_its_command_can_run() {
+    let mut cursor = loaded_from(HarnessId::Cursor, "pstack");
+    cursor.plugin_id = Some("pstack@cursor-public".into());
+    let mut unplain = loaded_from(HarnessId::ClaudeCode, "odd");
+    unplain.plugin_id = Some("--all@x".into());
+    let mut project = loaded_from(HarnessId::Codex, "documents");
+    project.plugin_id = None;
+    let members = [
+        loaded_skill(
+            "m01-ownership",
+            Vec::new(),
+            vec![loaded_from(HarnessId::ClaudeCode, "rust-skills"), cursor],
+        ),
+        loaded_skill(
+            "m02-resource",
+            Vec::new(),
+            vec![
+                loaded_from(HarnessId::ClaudeCode, "rust-skills"),
+                unplain,
+                project,
+            ],
+        ),
+    ];
+    assert_eq!(
+        uninstall_offers(&members),
+        [UninstallOffer {
+            harness: HarnessId::ClaudeCode,
+            plugin: "rust-skills".into(),
+            plugin_id: "rust-skills@market".into(),
+            also: Vec::new(),
+        }]
+    );
+}
+
+fn switchable(plugin: &str, skill: &str, off: bool) -> PluginLoad {
+    PluginLoad {
+        switch: Some(engine::read_models::SkillSwitch {
+            name: format!("{plugin}:{skill}"),
+            off,
+        }),
+        ..loaded_from(HarnessId::Codex, plugin)
+    }
+}
+
+/// Codex turns the one skill off, so it is not left loading and its plugin is not offered for
+/// uninstall; Claude Code, which can't, still loads it. A name Codex can't be passed is left
+/// loading, and a skill Codex already turns off is neither.
+#[test]
+fn a_harness_that_turns_one_skill_off_stops_loading_it_and_needs_no_uninstall() {
+    let members = [
+        loaded_skill(
+            "m01-ownership",
+            Vec::new(),
+            vec![
+                loaded_from(HarnessId::ClaudeCode, "rust-skills"),
+                switchable("rust-skills", "m01-ownership", false),
+            ],
+        ),
+        loaded_skill(
+            "orchestrate",
+            Vec::new(),
+            vec![switchable("agent-router", "orchestrate", true)],
+        ),
+    ];
+    assert_eq!(
+        sentence(&sheet_body(&members, &[], HOME)),
+        "Removes them from your Library. This can’t be undone. \
+         Codex stops loading 1 of them from the rust-skills plugin; the plugin’s other skills \
+         stay on. Claude Code still loads 1 of them from the rust-skills plugin."
+    );
+    assert_eq!(
+        uninstall_offers(&members),
+        [UninstallOffer {
+            harness: HarnessId::ClaudeCode,
+            plugin: "rust-skills".into(),
+            plugin_id: "rust-skills@market".into(),
+            also: Vec::new(),
+        }]
+    );
+    let loads = members
+        .iter()
+        .filter_map(SheetMember::deletable_plan)
+        .flat_map(|plan| plan.plugin_loads.iter())
+        .collect::<Vec<_>>();
+    let names = |enabled| {
+        skill_switches(loads.iter().copied(), enabled)
+            .into_iter()
+            .map(|switch| (switch.harness, switch.name, switch.enabled))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(false),
+        [(
+            HarnessId::Codex,
+            "rust-skills:m01-ownership".to_owned(),
+            false
+        )],
+        "Delete and Turn off turn off only what Codex loads"
+    );
+    assert_eq!(
+        names(true),
+        [(
+            HarnessId::Codex,
+            "agent-router:orchestrate".to_owned(),
+            true
+        )],
+        "Turn on turns on only what Codex turns off"
+    );
+
+    let unplain = loaded_skill("x", Vec::new(), vec![switchable("rust skills", "x", false)]);
+    assert_eq!(
+        sentence(&sheet_body(&[unplain], &[], HOME)),
+        "Removes it from your Library. This can’t be undone. \
+         Codex still loads it from the rust skills plugin."
+    );
+}
+
+#[test]
+fn a_failed_switch_says_what_the_harness_still_does() {
+    let mut switch = SkillSwitchRequest {
+        harness: HarnessId::Codex,
+        plugin: "rust-skills".into(),
+        name: "rust-skills:m01-ownership".into(),
+        enabled: false,
+    };
+    assert_eq!(
+        skill_switch_failed(&switch, "the codex command was not found"),
+        "Codex still loads m01-ownership from the rust-skills plugin: the codex command was not \
+         found"
+    );
+    switch.enabled = true;
+    assert_eq!(
+        skill_switch_failed(&switch, ""),
+        "Couldn’t turn m01-ownership back on in Codex’s rust-skills plugin."
+    );
+}
+
+/// Gemini CLI turns a skill off by its bare name.
+#[test]
+fn gemini_turns_an_extension_skill_off_by_its_bare_name() {
+    let load = PluginLoad {
+        harness: HarnessId::Gemini,
+        plugin: "acme".into(),
+        plugin_id: Some("acme@gemini-extensions".into()),
+        switch: Some(engine::read_models::SkillSwitch {
+            name: "release-notes".into(),
+            off: false,
+        }),
+        from: None,
+    };
+    assert_eq!(
+        plugin_switch_sentence(&[std::slice::from_ref(&load)], false).as_deref(),
+        Some(
+            "Gemini CLI stops loading it from the acme plugin; the plugin’s other skills stay on."
+        )
+    );
+    assert_eq!(
+        plugin_loads_sentence(&[std::slice::from_ref(&load)], false),
+        None
+    );
+    assert_eq!(
+        skill_switches([&load], false)
+            .into_iter()
+            .map(|switch| switch.name)
+            .collect::<Vec<_>>(),
+        ["release-notes"]
+    );
+}
+
+/// Cursor loads Claude Code's plugins: its load is offered once, as Claude Code's uninstall,
+/// and the offer says Cursor stops loading it too.
+#[test]
+fn a_claude_code_plugin_cursor_loads_is_offered_once_as_claude_codes() {
+    let in_cursor = PluginLoad {
+        from: Some(HarnessId::ClaudeCode),
+        ..loaded_from(HarnessId::Cursor, "rust-skills")
+    };
+    let members = [loaded_skill(
+        "m01-ownership",
+        Vec::new(),
+        vec![
+            loaded_from(HarnessId::ClaudeCode, "rust-skills"),
+            in_cursor.clone(),
+        ],
+    )];
+    let offers = uninstall_offers(&members);
+    assert_eq!(
+        offers,
+        [UninstallOffer {
+            harness: HarnessId::ClaudeCode,
+            plugin: "rust-skills".into(),
+            plugin_id: "rust-skills@market".into(),
+            also: vec![HarnessId::Cursor],
+        }]
+    );
+    assert_eq!(
+        offers[0].label(),
+        "Also uninstall rust-skills from Claude Code (Cursor stops loading it too)"
+    );
+    assert_eq!(
+        uninstall_offers(&[loaded_skill("m01-ownership", Vec::new(), vec![in_cursor])])[0].harness,
+        HarnessId::ClaudeCode,
+        "Claude Code's own command, though only Cursor is active"
+    );
+}
+
+/// Amp loads Claude Code's plugin skill from its cache: Kitling hides it there with a
+/// placeholder, so the sheet says Amp stops loading it, and offers no uninstall for Amp.
+#[test]
+fn amp_is_told_to_stop_loading_a_claude_code_plugin_skill() {
+    let in_amp = PluginLoad {
+        from: Some(HarnessId::ClaudeCode),
+        switch: Some(engine::read_models::SkillSwitch {
+            name: "m01-ownership".into(),
+            off: false,
+        }),
+        ..loaded_from(HarnessId::Amp, "rust-skills")
+    };
+    let loads = [in_amp];
+    assert_eq!(
+        plugin_switch_sentence(&[&loads], false).as_deref(),
+        Some(
+            "Amp stops loading it from the rust-skills plugin; the plugin’s other skills stay on."
+        )
+    );
+    assert_eq!(plugin_loads_sentence(&[&loads], false), None);
+    assert_eq!(
+        skill_switches(&loads, false),
+        [SkillSwitchRequest {
+            harness: HarnessId::Amp,
+            plugin: "rust-skills".into(),
+            name: "m01-ownership".into(),
+            enabled: false,
+        }]
+    );
+    assert!(
+        uninstall_offers(&[loaded_skill("m01-ownership", Vec::new(), loads.to_vec())]).is_empty()
     );
 }

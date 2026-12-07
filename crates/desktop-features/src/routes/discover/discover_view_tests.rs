@@ -877,3 +877,79 @@ fn a_pick_named_like_a_library_skill_is_in_your_library(cx: &mut TestAppContext)
         events.borrow()
     );
 }
+
+/// A plugin source the Library holds from `catalog` (a marketplace repository).
+fn plugin_status(catalog: &str, plugin: &str) -> engine::upstream::UpstreamSourceStatus {
+    let mut status = crate::routes::library::sources_state::tests::status(None);
+    let catalog = domain::upstream::ProposedSource::parse(catalog, None, None)
+        .unwrap_or_else(|error| panic!("{error}"));
+    status.source.kind = domain::upstream::UpstreamSourceKind::Marketplace {
+        location: catalog.clone(),
+        catalog,
+        plugin: name(plugin),
+        definition: None,
+    };
+    status
+}
+
+/// Remove… shows beside Follow only while the Library holds a plugin source from the
+/// marketplace shown (another marketplace's plugin does not count), and it asks to remove that
+/// marketplace.
+#[gpui::test]
+fn remove_shows_while_the_library_holds_a_plugin_from_the_marketplace(cx: &mut TestAppContext) {
+    let (view, _, sources, events, cx) = view(cx, |picks, cx| {
+        picks.show_marketplace(marketplace("acme"), Vec::new(), cx);
+    });
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            gpui_base::test_support::find(
+                window,
+                &[],
+                &SharedString::from("discover-marketplace-remove").into(),
+            )
+            .is_some()
+        })
+    };
+    sources.update(cx, |sources, cx| {
+        sources.receive(
+            Ok(vec![plugin_status(
+                "https://github.com/other/plugins",
+                "tools",
+            )]),
+            cx,
+        );
+    });
+    redraw(&view, cx);
+    assert!(
+        !shown(cx),
+        "nothing from this marketplace is in the Library"
+    );
+
+    sources.update(cx, |sources, cx| {
+        sources.receive(
+            Ok(vec![plugin_status(
+                "https://github.com/acme/plugins",
+                "release-tools",
+            )]),
+            cx,
+        );
+    });
+    redraw(&view, cx);
+    assert_eq!(
+        label_of(cx, "discover-marketplace-remove").as_deref(),
+        Some("Remove github.com/acme/plugins and its plugins"),
+        "named by the marketplace's repository, never a name its catalog gives itself"
+    );
+    focus(&view, cx, "discover-marketplace-remove");
+    desktop_ui::press(cx, "enter");
+    redraw(&view, cx);
+    assert!(
+        matches!(
+            events.borrow().as_slice(),
+            [DiscoverViewEvent::RemoveMarketplace(catalog)]
+                if catalog.url.identity() == "github.com/acme/plugins"
+        ),
+        "{:?}",
+        events.borrow()
+    );
+}

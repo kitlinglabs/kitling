@@ -250,6 +250,210 @@ fn an_enabled_plugin_skips_the_matching_target() -> TestResult {
     Ok(())
 }
 
+/// Deleting a Resource or turning it off leaves the plugin's own copy loading in its harness:
+/// the deletion plan and the Turn off outcome both name that harness and plugin, so the user is
+/// told it still loads there.
+#[test]
+fn delete_and_turn_off_say_which_plugin_still_loads_the_resource() -> TestResult {
+    let fixture = PluginFixture::new()?;
+    fixture.install_plugin(SKILL)?;
+    fixture.enable_plugin(true)?;
+    fixture.observe();
+    let resource_id = fixture.import(SKILL)?;
+    let acme_in_claude = vec![engine::read_models::PluginLoad {
+        harness: HarnessId::ClaudeCode,
+        plugin: "acme-tools".to_owned(),
+        plugin_id: Some("acme-tools@acme".to_owned()),
+        switch: None,
+        from: None,
+    }];
+
+    let plan = deletion_plan(&fixture, &fixture.detail(&resource_id)?)?;
+    assert_eq!(plan.plugin_loads, acme_in_claude);
+
+    let engine::mutations::MutationOutcome::TurnedOff { turned_off, .. } = mutate(
+        &fixture.harness,
+        engine::mutations::LibraryMutation::TurnOff {
+            resource_ids: vec![resource_id],
+        },
+    )?
+    else {
+        return Err("Turn off returned another outcome".into());
+    };
+    let loads = turned_off
+        .iter()
+        .map(|resource| resource.plugin_loads.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(loads, [acme_in_claude]);
+    Ok(())
+}
+
+/// Codex can turn the one skill off: a delete or Turn off says so through the load's switch,
+/// and once Codex's settings turn it off, a load is no longer a load and Turn on lists it to
+/// turn on again.
+#[test]
+fn codex_plugin_skills_carry_the_switch_codex_turns_them_off_by() -> TestResult {
+    let fixture = PluginFixture::new()?;
+    PluginFixture::write(
+        &fixture
+            .home
+            .join(".codex/plugins/cache/acme/acme-tools/1.0.0/skills/release-notes/SKILL.md"),
+        SKILL,
+    )?;
+    let config = fixture.home.join(".codex/config.toml");
+    let enabled = "[plugins.\"acme-tools@acme\"]\nenabled = true\n";
+    PluginFixture::write(&config, enabled)?;
+    fixture.observe();
+    let resource_id = fixture.import(SKILL)?;
+    let in_codex = |off| engine::read_models::PluginLoad {
+        harness: HarnessId::Codex,
+        plugin: "acme-tools".to_owned(),
+        plugin_id: Some("acme-tools@acme".to_owned()),
+        switch: Some(engine::read_models::SkillSwitch {
+            name: "acme-tools:release-notes".to_owned(),
+            off,
+        }),
+        from: None,
+    };
+    assert_eq!(
+        deletion_plan(&fixture, &fixture.detail(&resource_id)?)?.plugin_loads,
+        [in_codex(false)]
+    );
+
+    let engine::mutations::MutationOutcome::TurnedOff { turned_off, .. } = mutate(
+        &fixture.harness,
+        engine::mutations::LibraryMutation::TurnOff {
+            resource_ids: vec![resource_id.clone()],
+        },
+    )?
+    else {
+        return Err("Turn off returned another outcome".into());
+    };
+    assert_eq!(turned_off[0].plugin_loads, [in_codex(false)]);
+
+    // What Codex's app server writes for that skill.
+    PluginFixture::write(
+        &config,
+        &format!(
+            "{enabled}[[skills.config]]\nname = \"acme-tools:release-notes\"\nenabled = false\n"
+        ),
+    )?;
+    fixture.observe();
+    let engine::mutations::MutationOutcome::TurnedOn {
+        plugin_skills_off, ..
+    } = mutate(
+        &fixture.harness,
+        engine::mutations::LibraryMutation::TurnOn {
+            resource_ids: vec![resource_id],
+        },
+    )?
+    else {
+        return Err("Turn on returned another outcome".into());
+    };
+    assert_eq!(plugin_skills_off, [in_codex(true)]);
+    Ok(())
+}
+
+/// Cursor loads Claude Code's plugins. Once a Claude Code plugin gives Cursor the same Skill,
+/// a refresh removes the copy Kitling had delivered into `~/.cursor/skills`, unless it was
+/// edited there; when the plugin stops giving it, Kitling's copy comes back.
+#[test]
+fn cursor_gets_a_skill_from_claude_codes_plugin_instead_of_kitlings_copy() -> TestResult {
+    let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
+        true,
+        [HarnessId::ClaudeCode, HarnessId::Cursor],
+    ))?;
+    std::fs::create_dir_all(fixture.home.join(".cursor"))?;
+    let cursor_copy = fixture.home.join(".cursor/skills/release-notes/SKILL.md");
+    let refresh = || {
+        assert!(fixture.harness.scheduler().enqueue_refresh());
+        fixture.harness.runtime.run_until_idle();
+    };
+    fixture.install_plugin(SKILL)?;
+    fixture.enable_plugin(false)?;
+    fixture.observe();
+    let resource_id = fixture.import(SKILL)?;
+    assert!(cursor_copy.exists(), "no plugin gives Cursor the Skill yet");
+
+    fixture.enable_plugin(true)?;
+    fixture.observe();
+    let detail = fixture.detail(&resource_id)?;
+    let cursor = detail
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::Cursor)
+        .ok_or("no Cursor target")?;
+    assert_eq!(
+        detail
+            .plugin_providing(cursor.id.as_str())
+            .and_then(|provided| provided.from),
+        Some(HarnessId::ClaudeCode),
+        "Cursor loads it from Claude Code's plugin"
+    );
+    refresh();
+    assert!(!cursor_copy.exists(), "Kitling's duplicate goes");
+
+    fixture.enable_plugin(false)?;
+    fixture.observe();
+    assert!(cursor_copy.exists(), "Kitling's copy comes back");
+
+    // A copy changed in Cursor is someone's edit: it stays beside the plugin's.
+    std::fs::write(&cursor_copy, SKILL.replace("# Notes", "# My notes"))?;
+    fixture.enable_plugin(true)?;
+    fixture.observe();
+    refresh();
+    assert!(cursor_copy.exists(), "an edited copy stays");
+    Ok(())
+}
+
+#[test]
+fn amp_loads_claude_codes_plugin_even_off_until_a_placeholder_hides_it() -> TestResult {
+    let fixture = PluginFixture::with_configuration(&HarnessConfiguration::new(
+        true,
+        [HarnessId::ClaudeCode, HarnessId::Amp],
+    ))?;
+    std::fs::create_dir_all(fixture.home.join(".config/amp"))?;
+    fixture.install_plugin(SKILL)?;
+    fixture.enable_plugin(false)?;
+    fixture.observe();
+    let resource_id = fixture.import(SKILL)?;
+    let amp_provided = || -> TestResult<Option<engine::read_models::PluginProvidedTarget>> {
+        let detail = fixture.detail(&resource_id)?;
+        let amp = detail
+            .targets
+            .iter()
+            .find(|target| target.harness == HarnessId::Amp)
+            .ok_or("no Amp target")?;
+        Ok(detail.plugin_providing(amp.id.as_str()).cloned())
+    };
+    let provided = amp_provided()?.ok_or("Amp loads the plugin Claude Code has off")?;
+    assert_eq!(provided.from, Some(HarnessId::ClaudeCode));
+    assert!(provided.switch.is_some_and(|switch| !switch.off));
+
+    let environment = harnesses::inventory::HarnessEnvironment::for_home(&fixture.home);
+    harnesses::skill_placeholders::write(&environment, HarnessId::Amp, "release-notes")?;
+    fixture.observe();
+    assert!(
+        amp_provided()?
+            .and_then(|provided| provided.switch)
+            .is_some_and(|switch| switch.off),
+        "the placeholder turns it off in Amp"
+    );
+
+    // Claude Code's cache no longer holds the plugin: the placeholder hides nothing and goes.
+    std::fs::remove_dir_all(fixture.home.join(".claude/plugins/cache/acme"))?;
+    fixture.observe();
+    assert!(fixture.harness.scheduler().enqueue_refresh());
+    fixture.harness.runtime.run_until_idle();
+    assert!(
+        !fixture
+            .home
+            .join(".config/amp/skills/release-notes")
+            .exists()
+    );
+    Ok(())
+}
+
 #[test]
 fn a_skill_no_enabled_plugin_provides_is_delivered() -> TestResult {
     for (case, enabled, skill) in [
@@ -1213,6 +1417,9 @@ fn a_create_is_provided_by_plugin_only_when_every_active_target_is() -> TestResu
         target_id: target.to_owned(),
         plugin: "acme-tools".to_owned(),
         marketplace_repository: None,
+        plugin_id: None,
+        switch: None,
+        from: None,
     };
     let outcome = |detail: &engine::read_models::ResourceDetail| {
         crate::execution::created_delivery::undelivered(detail, &request, &active)

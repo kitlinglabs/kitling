@@ -72,9 +72,25 @@ impl SqliteLibraryBackend {
                 .map(|resource| resource.resource_id.clone())
                 .collect::<Vec<_>>();
             let removed = self.remove_copies_of_off(&resource_ids, operation)?;
-            for resource in turned_off {
+            for resource in turned_off.iter_mut() {
                 resource.removed = removed.get(&resource.resource_id).copied().unwrap_or(0);
                 resource.left = self.copies_left(&resource.resource_id)?;
+            }
+            let (resources, projects) = self.with_index_store(|store| {
+                let resources = resource_ids
+                    .iter()
+                    .filter_map(|id| store.resource(id.as_str()).transpose())
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((resources, store.projects()?))
+            })?;
+            let loads = self.plugin_loads(&resources.iter().collect::<Vec<_>>(), &projects);
+            for (resource, loads) in resources.iter().zip(loads) {
+                if let Some(turned) = turned_off
+                    .iter_mut()
+                    .find(|turned| turned.resource_id == resource.id)
+                {
+                    turned.plugin_loads = loads;
+                }
             }
         }
         Ok(OperationResult::Completed(MutationExecution {

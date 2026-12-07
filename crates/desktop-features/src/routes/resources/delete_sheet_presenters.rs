@@ -11,6 +11,7 @@ use domain::resource::ResourceKind;
 use engine::insights::deletion::{
     DeletionArtifactPlan, DeletionArtifactState, DeletionBlock, ResourceDeletionPlan,
 };
+use engine::read_models::PluginLoad;
 
 pub(crate) use crate::presenters::CANCEL;
 pub(crate) const CHECK_AGAIN: &str = "Check again";
@@ -179,6 +180,255 @@ fn harness_names(harnesses: impl IntoIterator<Item = HarnessId>) -> Vec<&'static
         .collect()
 }
 
+/// The name `load`'s harness turns its one skill off by, when Kitling can ask it to: a skill
+/// the harness loads now, in a harness with such a switch (Codex), under a plain name.
+pub(crate) fn switch_name(load: &PluginLoad) -> Option<&str> {
+    load.switch
+        .as_ref()
+        .filter(|switch| {
+            !switch.off
+                && runtime::harness_cli::can_switch_plugin_skills(load.harness)
+                && runtime::harness_cli::plain_skill_name(load.harness, &switch.name)
+        })
+        .map(|switch| switch.name.as_str())
+}
+
+/// Whether a Delete or Turn off leaves `load`'s harness loading the skill: it loads it now and
+/// Kitling can't turn that one skill off there.
+fn stays_loaded(load: &PluginLoad) -> bool {
+    load.loads() && switch_name(load).is_none()
+}
+
+/// Over each Resource's plugin loads (one slice per Resource), the ones `keep` picks: their
+/// harnesses and plugins, each once, and what to call the Resources ("it", "them", "3 of
+/// them"). `None` when it picks none.
+fn loads_phrase(
+    loads: &[&[PluginLoad]],
+    them: bool,
+    keep: impl Fn(&PluginLoad) -> bool,
+) -> Option<(String, String, String)> {
+    let loaded = loads.iter().filter(|loads| loads.iter().any(&keep)).count();
+    if loaded == 0 {
+        return None;
+    }
+    let all = loads
+        .iter()
+        .flat_map(|loads| loads.iter())
+        .filter(|load| keep(load));
+    let harnesses = harness_names(all.clone().map(|load| load.harness));
+    let mut plugins = Vec::<&str>::new();
+    for load in all {
+        if !plugins.contains(&load.plugin.as_str()) {
+            plugins.push(&load.plugin);
+        }
+    }
+    let object = if !them {
+        "it".to_owned()
+    } else if loaded == loads.len() {
+        "them".to_owned()
+    } else {
+        format!("{loaded} of them")
+    };
+    let plugins = format!(
+        "the {} plugin{}",
+        join_names(&plugins),
+        if plugins.len() == 1 { "" } else { "s" }
+    );
+    Some((join_names(&harnesses), plugins, object))
+}
+
+/// What a Delete or Turn off leaves loading, over each Resource's plugin loads (one slice per
+/// Resource): "Claude Code still loads it from the rust-skills plugin." `them` says the
+/// action covered several Resources; "3 of them" when only some are loaded from a plugin.
+/// A skill Kitling turns off in its harness ([`switch_name`]) is not left loading. `None` when
+/// nothing is left loading.
+pub(crate) fn plugin_loads_sentence(loads: &[&[PluginLoad]], them: bool) -> Option<String> {
+    let (harnesses, plugins, object) = loads_phrase(loads, them, stays_loaded)?;
+    let verb = if harnesses.contains(" and ") {
+        "load"
+    } else {
+        "loads"
+    };
+    Some(format!("{harnesses} still {verb} {object} from {plugins}."))
+}
+
+/// What a Delete or Turn off turns off in a harness that can turn one skill of a plugin off:
+/// "Codex stops loading it from the agent-router plugin; the plugin's other skills stay on."
+pub(crate) fn plugin_switch_sentence(loads: &[&[PluginLoad]], them: bool) -> Option<String> {
+    let (harnesses, plugins, object) =
+        loads_phrase(loads, them, |load| switch_name(load).is_some())?;
+    let verb = if harnesses.contains(" and ") {
+        "stop"
+    } else {
+        "stops"
+    };
+    Some(format!(
+        "{harnesses} {verb} loading {object} from {plugins}; the plugin’s other skills stay on."
+    ))
+}
+
+/// One skill of a plugin that Kitling asks its harness to turn off or on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SkillSwitchRequest {
+    pub(crate) harness: HarnessId,
+    /// The plugin's name: visible text.
+    pub(crate) plugin: String,
+    /// The plain `plugin:skill` name the harness knows the skill by.
+    pub(crate) name: String,
+    pub(crate) enabled: bool,
+}
+
+/// The plugin skills of `loads` to turn off (`enabled` false: the ones loaded now) or on again
+/// (the ones turned off), each once, in a harness Kitling can ask.
+pub(crate) fn skill_switches<'a>(
+    loads: impl IntoIterator<Item = &'a PluginLoad>,
+    enabled: bool,
+) -> Vec<SkillSwitchRequest> {
+    let mut switches = Vec::<SkillSwitchRequest>::new();
+    for load in loads {
+        let Some(switch) = load.switch.as_ref().filter(|switch| {
+            switch.off == enabled
+                && runtime::harness_cli::can_switch_plugin_skills(load.harness)
+                && runtime::harness_cli::plain_skill_name(load.harness, &switch.name)
+        }) else {
+            continue;
+        };
+        if switches
+            .iter()
+            .any(|known| known.harness == load.harness && known.name == switch.name)
+        {
+            continue;
+        }
+        switches.push(SkillSwitchRequest {
+            harness: load.harness,
+            plugin: load.plugin.clone(),
+            name: switch.name.clone(),
+            enabled,
+        });
+    }
+    switches
+}
+
+/// The notice when Kitling could not turn a plugin skill off or on: "Codex still loads
+/// m01-ownership from the rust-skills plugin: <reason>".
+pub(crate) fn skill_switch_failed(switch: &SkillSwitchRequest, reason: &str) -> String {
+    let harness = runtime::harness_catalog::display_name(switch.harness);
+    let skill = domain::trust::visible_text(
+        switch
+            .name
+            .split_once(':')
+            .map_or(switch.name.as_str(), |(_, skill)| skill),
+    );
+    let said = if switch.enabled {
+        format!(
+            "Couldn’t turn {skill} back on in {harness}’s {} plugin",
+            switch.plugin
+        )
+    } else {
+        format!(
+            "{harness} still loads {skill} from the {} plugin",
+            switch.plugin
+        )
+    };
+    if reason.is_empty() {
+        format!("{said}.")
+    } else {
+        format!("{said}: {reason}")
+    }
+}
+
+/// A plugin the Delete sheet offers to uninstall from its harness, because that harness, or one
+/// that loads that harness's plugins (Cursor loads Claude Code's), still loads a Resource being
+/// deleted from it and its own command can remove it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct UninstallOffer {
+    pub(crate) harness: HarnessId,
+    /// The plugin's name: visible text.
+    pub(crate) plugin: String,
+    /// The plain `name@marketplace` id the harness's command takes.
+    pub(crate) plugin_id: String,
+    /// The other harnesses that load this plugin from `harness`, which stop loading it too.
+    pub(crate) also: Vec<HarnessId>,
+}
+
+impl UninstallOffer {
+    /// "Also uninstall rust-skills from Claude Code", and "(Cursor stops loading it too)" when
+    /// another harness loads it from there.
+    pub(crate) fn label(&self) -> String {
+        let label = format!(
+            "Also uninstall {} from {}",
+            self.plugin,
+            runtime::harness_catalog::display_name(self.harness)
+        );
+        if self.also.is_empty() {
+            return label;
+        }
+        let names = harness_names(self.also.iter().copied());
+        format!(
+            "{label} ({} {} loading it too)",
+            join_names(&names),
+            if names.len() == 1 { "stops" } else { "stop" }
+        )
+    }
+}
+
+/// The plugins the sheet offers to uninstall: each once, over the members that can be deleted,
+/// at user scope with a plain id, in a harness whose own command Kitling can run (the plugin's
+/// owner, for another harness's plugin), while it still loads a member Kitling can't turn off
+/// there on its own.
+pub(crate) fn uninstall_offers(members: &[SheetMember]) -> Vec<UninstallOffer> {
+    let mut offers = Vec::<UninstallOffer>::new();
+    for load in members
+        .iter()
+        .filter_map(SheetMember::deletable_plan)
+        .flat_map(|plan| plan.plugin_loads.iter())
+        .filter(|load| stays_loaded(load))
+    {
+        let owner = load.owner();
+        let Some(id) = load.plugin_id.as_deref().filter(|id| {
+            runtime::harness_cli::can_uninstall_plugins(owner)
+                && runtime::harness_cli::plain_plugin_id(id)
+        }) else {
+            continue;
+        };
+        let index = offers
+            .iter()
+            .position(|offer| offer.harness == owner && offer.plugin_id == id)
+            .unwrap_or_else(|| {
+                offers.push(UninstallOffer {
+                    harness: owner,
+                    plugin: load.plugin.clone(),
+                    plugin_id: id.to_owned(),
+                    also: Vec::new(),
+                });
+                offers.len() - 1
+            });
+        if load.harness != owner && !offers[index].also.contains(&load.harness) {
+            offers[index].also.push(load.harness);
+        }
+    }
+    offers
+}
+
+/// Under the offers: what uninstalling takes with it, since the plugin may hold more than the
+/// Resources being deleted.
+pub(crate) const UNINSTALL_TAKES_ALL: &str = "Uninstalling removes everything in the plugin from that harness: its other skills, agents \
+     and commands, and its hooks and MCP servers.";
+
+/// The notice when an uninstall the sheet started ends: done, or why not (`failure`, the
+/// harness's own words when it said any).
+pub(crate) fn uninstall_notice(offer: &UninstallOffer, failure: Option<&str>) -> String {
+    let harness = runtime::harness_catalog::display_name(offer.harness);
+    match failure {
+        None => format!("Uninstalled {} from {harness}.", offer.plugin),
+        Some("") => format!("Couldn’t uninstall {} from {harness}.", offer.plugin),
+        Some(reason) => format!(
+            "Couldn’t uninstall {} from {harness}: {reason}",
+            offer.plugin
+        ),
+    }
+}
+
 fn row_reason(artifact: &DeletionArtifactPlan) -> String {
     match artifact.reason {
         Some(DeletionBlock::ChangedInHarness) => format!(
@@ -335,11 +585,24 @@ fn removes_sentence(plans: &[&ResourceDeletionPlan], projects: &[Project], them:
             )
         },
     );
-    format!(
+    let sentence = format!(
         "Removes {} from {}. {ending}",
         if them { "them" } else { "it" },
         join_names(&places)
-    )
+    );
+    let loads = plans
+        .iter()
+        .map(|plan| plan.plugin_loads.as_slice())
+        .collect::<Vec<_>>();
+    [
+        Some(sentence),
+        plugin_switch_sentence(&loads, them),
+        plugin_loads_sentence(&loads, them),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 /// The sheet's body for `members` once read: the sentence, the bulk members that can't go, and

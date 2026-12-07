@@ -3,7 +3,8 @@
 
 use super::ResourceDeletionContext;
 use crate::routes::resources::delete_sheet_presenters::{
-    MemberReview, SheetAction, SheetBody, SheetMember, delete_title, sheet_action, sheet_body,
+    MemberReview, SheetAction, SheetBody, SheetMember, UninstallOffer, delete_title, sheet_action,
+    sheet_body, uninstall_offers,
 };
 use domain::library::Project;
 use engine::insights::deletion::ResourceDeletionPlan;
@@ -45,6 +46,8 @@ pub(crate) struct DeleteSheet {
     recheck: Recheck,
     generation: u64,
     rechecked: Vec<Option<MemberReview>>,
+    /// The offered plugins the person ticked to uninstall too, by harness and plugin id.
+    uninstall_chosen: Vec<(domain::harness::HarnessId, String)>,
 }
 
 impl DeleteSheet {
@@ -218,5 +221,44 @@ impl DeleteSheet {
                 edit(plan);
             }
         }
+    }
+
+    /// The plugins the sheet offers to uninstall, each with whether it is ticked.
+    pub(crate) fn uninstall_offers(&self) -> Vec<(UninstallOffer, bool)> {
+        uninstall_offers(&self.members)
+            .into_iter()
+            .map(|offer| {
+                let chosen = self.is_chosen(&offer);
+                (offer, chosen)
+            })
+            .collect()
+    }
+
+    /// The ticked offers that are still offered: a member whose plan changed may have taken
+    /// its plugin with it.
+    pub(crate) fn chosen_uninstalls(&self) -> Vec<UninstallOffer> {
+        uninstall_offers(&self.members)
+            .into_iter()
+            .filter(|offer| self.is_chosen(offer))
+            .collect()
+    }
+
+    pub(crate) fn toggle_uninstall(&mut self, offer: &UninstallOffer) {
+        let key = (offer.harness, offer.plugin_id.clone());
+        if let Some(index) = self
+            .uninstall_chosen
+            .iter()
+            .position(|chosen| *chosen == key)
+        {
+            self.uninstall_chosen.remove(index);
+        } else {
+            self.uninstall_chosen.push(key);
+        }
+    }
+
+    fn is_chosen(&self, offer: &UninstallOffer) -> bool {
+        self.uninstall_chosen
+            .iter()
+            .any(|(harness, id)| *harness == offer.harness && *id == offer.plugin_id)
     }
 }

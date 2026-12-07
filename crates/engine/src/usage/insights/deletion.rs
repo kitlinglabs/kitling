@@ -72,6 +72,9 @@ pub struct ResourceDeletionPlan {
     /// [`Self::artifacts`] still accounts for both, so deleting the Resource removes the link
     /// before the copy it points at; these entries are only for removing the link on its own.
     pub linked_aliases: Vec<DeletionArtifactPlan>,
+    /// Harnesses that load the Resource from one of their own plugins: deleting it leaves
+    /// them loading it. Shown only; nothing is removed or checked through it.
+    pub plugin_loads: Vec<crate::read_models::PluginLoad>,
     pub created_at_ms: i64,
 }
 
@@ -423,6 +426,7 @@ mod tests {
                 expected_fingerprint: Some("fingerprint".into()),
             }],
             linked_aliases: Vec::new(),
+            plugin_loads: Vec::new(),
             created_at_ms: 1_000,
         }
     }

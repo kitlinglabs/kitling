@@ -37,7 +37,11 @@
 //! folders all keep their `(path, size, mtime, inode)` reads nothing either.
 
 mod claude;
+mod claude_cache;
 mod codex;
+mod copilot;
+mod cursor;
+mod gemini;
 
 use crate::bundle_entries::{
     BundleLimits, EntryChecks, EntryDecision, EntryKind, EntryOptions, SkipReason,
@@ -63,6 +67,8 @@ use std::path::{Component, Path, PathBuf};
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 const MAX_PLUGINS: usize = 1_000;
 const MAX_VERSIONS: usize = 16;
+/// Most `[[skills.config]]` entries read from one settings file.
+const MAX_SKILL_RULES: usize = 4_096;
 const MAX_DROP_INS: usize = 256;
 const MAX_TREE_ENTRIES: usize = 4_096;
 const MAX_ID_PART_BYTES: usize = 128;
@@ -83,6 +89,10 @@ type Reader = fn(&HarnessPlugins, &[Project]) -> Option<PluginRecords>;
 pub enum PluginReader {
     ClaudeCode,
     Codex,
+    Gemini,
+    Copilot,
+    Cursor,
+    ClaudeCache,
 }
 
 impl TryFrom<String> for PluginReader {
@@ -92,6 +102,10 @@ impl TryFrom<String> for PluginReader {
         match id.as_str() {
             "claude-code" => Ok(Self::ClaudeCode),
             "codex" => Ok(Self::Codex),
+            "gemini" => Ok(Self::Gemini),
+            "copilot" => Ok(Self::Copilot),
+            "cursor" => Ok(Self::Cursor),
+            "claude-cache" => Ok(Self::ClaudeCache),
             _ => Err(format!("unknown plugin reader {id}")),
         }
     }
@@ -102,7 +116,17 @@ impl PluginReader {
         match self {
             Self::ClaudeCode => claude::read,
             Self::Codex => codex::read,
+            Self::Gemini => gemini::read,
+            Self::Copilot => copilot::read,
+            Self::Cursor => cursor::read,
+            Self::ClaudeCache => claude_cache::read,
         }
+    }
+
+    /// Whether the reader reads another harness's plugins (Cursor's and Amp's read Claude
+    /// Code's), whose Targets never wait for the first plugin observation.
+    const fn reads_another_harness(self) -> bool {
+        matches!(self, Self::Cursor | Self::ClaudeCache)
     }
 }
 
@@ -119,15 +143,20 @@ pub fn plugin_harnesses() -> Vec<HarnessId> {
         .collect()
 }
 
+/// The harnesses that load members of `kind` from their own plugins, whose Targets of that kind
+/// wait for the first plugin observation.
+///
+/// Cursor and Amp load Claude Code's plugins but do not wait: a copy Kitling writes there before
+/// the first observation, which a plugin then turns out to give, is removed on the next refresh
+/// (`library-backend`'s `plugin_duplicates`).
 #[must_use]
 pub fn plugin_harnesses_loading(kind: ResourceKind) -> Vec<HarnessId> {
     plugin_harnesses()
         .into_iter()
         .filter(|harness| {
-            spec(*harness)
-                .plugins
-                .as_ref()
-                .is_some_and(|plugins| plugins.kinds.contains(&kind))
+            spec(*harness).plugins.as_ref().is_some_and(|plugins| {
+                plugins.kinds.contains(&kind) && !plugins.reader.reads_another_harness()
+            })
         })
         .collect()
 }
@@ -153,7 +182,29 @@ pub fn linked_plugin(
         .filter_map(|harness| HarnessPlugins::resolve(environment, harness))
         .find_map(|reader| {
             // The plugin folder holds the cache and the marketplaces (`~/.claude/plugins`); the
-            // harness's config folder around it holds its own skills.
+            // harness's config folder around it holds its own skills. Gemini CLI's and Copilot
+            // CLI's plugin folders sit in the config folder beside its skills, so the plugin
+            // folder is the cache itself: an extension's folder in it (Gemini), or a plugin's
+            // folder in its marketplace's (Copilot).
+            let depth = match reader.spec.reader {
+                PluginReader::Gemini => Some(0),
+                PluginReader::Copilot => Some(1),
+                PluginReader::ClaudeCode
+                | PluginReader::Codex
+                | PluginReader::Cursor
+                | PluginReader::ClaudeCache => None,
+            };
+            if let Some(depth) = depth {
+                let relative = real.strip_prefix(&reader.cache).ok()?;
+                let parts = relative
+                    .components()
+                    .filter_map(|component| component.as_os_str().to_str())
+                    .collect::<Vec<_>>();
+                return parts
+                    .get(depth)
+                    .or_else(|| parts.first())
+                    .map(|part| (*part).to_owned());
+            }
             let plugin_folder = reader.cache.parent()?;
             let relative = real.strip_prefix(plugin_folder).ok()?;
             Some(
@@ -302,6 +353,9 @@ struct RecordedInstall {
     commit: Option<String>,
     /// The plugin version the harness records: untrusted text.
     version: Option<String>,
+    /// The harness whose plugin this is, when the harness reading it loads another harness's
+    /// plugins (Cursor loads Claude Code's); `None` for its own.
+    owner: Option<HarnessId>,
 }
 
 #[derive(Debug, Default)]
@@ -313,6 +367,69 @@ struct PluginRecords {
     projects: BTreeMap<PathBuf, Enablement>,
     unreadable_project: bool,
     managed_off: BTreeSet<PluginId>,
+    /// The user's rules turning single skills on and off, for a harness that can turn one skill
+    /// of a plugin off (Codex, Gemini CLI); `None` for one that cannot.
+    skill_rules: Option<SkillRules>,
+}
+
+/// A harness's rules turning single skills on and off, in order, and how it names a plugin's
+/// skills: `<plugin>:<skill>`, compared exactly (Codex), or the bare skill name, compared without
+/// case (Gemini CLI).
+#[derive(Debug, Default)]
+struct SkillRules {
+    rules: Vec<SkillRule>,
+    namespaced: bool,
+}
+
+/// One rule turning skills on or off: by the name the harness knows a skill by, or by the path
+/// of its entrypoint. The last rule matching a skill wins.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SkillRule {
+    Name(String, bool),
+    Path(PathBuf, bool),
+}
+
+/// How the harness turns `member` of `install` off on its own, by `rules`: its name there
+/// (`<plugin>:<skill>` with the manifest's name, else the plugin's, or the bare skill name), and
+/// whether the last rule matching that name or its `SKILL.md` in any cached version turns it off.
+fn skill_switch(
+    rules: &SkillRules,
+    install: &RecordedInstall,
+    member: &FolderMember,
+) -> engine::read_models::SkillSwitch {
+    let name = if rules.namespaced {
+        format!(
+            "{}:{}",
+            member.namespace.as_deref().unwrap_or(&install.id.name),
+            member.name
+        )
+    } else {
+        member.name.clone()
+    };
+    let entrypoints = install
+        .install_paths
+        .iter()
+        .map(|root| {
+            member
+                .path
+                .as_deref()
+                .map_or_else(|| root.clone(), |path| root.join(path))
+                .join("SKILL.md")
+        })
+        .collect::<Vec<_>>();
+    let off = rules.rules.iter().rev().find_map(|rule| match rule {
+        SkillRule::Name(rule_name, enabled) => if rules.namespaced {
+            *rule_name == name
+        } else {
+            rule_name.to_lowercase() == name.to_lowercase()
+        }
+        .then_some(*enabled),
+        SkillRule::Path(path, enabled) => entrypoints
+            .iter()
+            .any(|entrypoint| crate::filesystem::paths_equivalent(path, entrypoint))
+            .then_some(*enabled),
+    }) == Some(false);
+    engine::read_models::SkillSwitch { name, off }
 }
 
 /// `(kind, size, mtime, inode, device)` of a file, or `None` when it is absent.
@@ -394,6 +511,10 @@ struct FolderMember {
     kind: ResourceKind,
     path: Option<String>,
     digest: BundleDigest,
+    /// The member's own name (a skill's frontmatter `name`): untrusted text.
+    name: String,
+    /// The plugin's name in its manifest, which namespaces its skills: untrusted text.
+    namespace: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -490,6 +611,13 @@ pub fn plugin_watch_roots(
         .collect()
 }
 
+/// `harness`'s plugin cache folder (`~/.claude/plugins/cache` for Claude Code), if it reads
+/// plugins.
+#[must_use]
+pub fn plugin_cache(environment: &HarnessEnvironment, harness: HarnessId) -> Option<PathBuf> {
+    HarnessPlugins::resolve(environment, harness).map(|reader| reader.cache)
+}
+
 struct ManagedPaths {
     settings: PathBuf,
     drop_ins: Option<PathBuf>,
@@ -501,6 +629,9 @@ struct HarnessPlugins {
     root: PathBuf,
     cache: PathBuf,
     managed: Option<ManagedPaths>,
+    /// The harness's own skills folder that takes Kitling's placeholders (Amp's), whose
+    /// placeholders are the skills turned off there.
+    placeholders: Option<PathBuf>,
 }
 
 impl HarnessPlugins {
@@ -523,6 +654,7 @@ impl HarnessPlugins {
             cache: root.join(&plugins.cache),
             root,
             managed,
+            placeholders: crate::skill_placeholders::folder(environment, harness),
         })
     }
 
@@ -549,6 +681,7 @@ impl HarnessPlugins {
         .map(|relative| self.path(relative))
         .collect::<Vec<_>>();
         paths.push(self.cache.clone());
+        paths.extend(self.placeholders.clone());
         paths.extend(
             projects
                 .iter()
@@ -569,6 +702,15 @@ impl HarnessPlugins {
                 paths.push(plugin);
             }
             paths.push(marketplace);
+        }
+        // A folder's stamp leaves out its entries, so each placeholder's mark is stamped: one
+        // coming or going changes the list.
+        if let Some(folder) = &self.placeholders {
+            paths.extend(
+                crate::skill_placeholders::placeholders(folder)
+                    .into_iter()
+                    .map(|name| folder.join(name).join(crate::skill_placeholders::MARK)),
+            );
         }
         if let Some(drop_ins) = self
             .managed
@@ -646,6 +788,11 @@ impl HarnessPlugins {
                 .as_deref()
                 .and_then(|commit| CommitId::parse(commit).ok());
             for member in self.install_members(install, previous, next) {
+                let switch = records
+                    .skill_rules
+                    .as_ref()
+                    .filter(|_| member.kind == ResourceKind::Skill)
+                    .map(|rules| skill_switch(rules, install, &member));
                 observed.members.push(PluginMember {
                     harness: self.harness,
                     plugin: install.id.name.clone(),
@@ -663,6 +810,8 @@ impl HarnessPlugins {
                     commit: commit.clone(),
                     version: install.version.clone(),
                     marketplace_clone: marketplace_clone.clone(),
+                    switch,
+                    from: install.owner,
                 });
             }
         }
@@ -853,6 +1002,7 @@ fn read_plugin_members(folder: &Path, tree: &Stamps, kinds: &[ResourceKind]) -> 
     let Ok(contents) = crate::marketplace::plugin::plugin_contents(&files, None) else {
         return Vec::new();
     };
+    let namespace = manifest_name(&files);
     let plugin_name = folder
         .file_name()
         .and_then(|name| name.to_str())
@@ -872,9 +1022,29 @@ fn read_plugin_members(folder: &Path, tree: &Stamps, kinds: &[ResourceKind]) -> 
                 kind,
                 path: path.map(|path| path.to_string()),
                 digest: bundle.digest,
+                name: bundle.name,
+                namespace: namespace.clone(),
             })
         })
         .collect()
+}
+
+/// The `name` in the plugin's manifest, Codex's own manifest first: the namespace a harness
+/// gives the plugin's skills (`<name>:<skill>`).
+fn manifest_name(files: &[UpstreamFile]) -> Option<String> {
+    let [claude, codex, cursor] = crate::marketplace::plugin::HARNESS_PLUGIN_MANIFESTS;
+    [codex, claude, cursor, "plugin.json"]
+        .iter()
+        .find_map(|manifest| {
+            let file = files.iter().find(|file| file.path == *manifest)?;
+            let value: serde_json::Value = serde_json::from_slice(&file.content).ok()?;
+            value
+                .get("name")?
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+        })
 }
 
 fn read_member(folder: &Path, path: Option<&UpstreamPath>) -> Option<Vec<UpstreamFile>> {

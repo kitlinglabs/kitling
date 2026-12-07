@@ -383,6 +383,7 @@ fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back() -> TestRe
             harness: domain::harness::HarnessId::Codex,
             reason: CopyLeftReason::Changed,
         }],
+        plugin_loads: Vec::new(),
     };
     let outcome = mutate(
         &harness,
@@ -477,6 +478,7 @@ fn an_instruction_beside_a_skill_stays_on_and_the_skill_turns_off() -> TestResul
             resource_id: skill,
             removed: 2,
             left: Vec::new(),
+            plugin_loads: Vec::new(),
         }],
         "the Skill turned off, both its copies gone"
     );
@@ -2144,6 +2146,70 @@ fn a_stale_install_plan_plans_the_same_target_again() -> TestResult {
             path.display()
         );
     }
+    Ok(())
+}
+
+/// Takes Maintenance work until a reconciliation step runs, and returns that step's outcome.
+fn run_reconciliation_step(harness: &CreateHarness) -> ExecutionOutcome {
+    loop {
+        let work = harness
+            .scheduler()
+            .take_next_scheduled(LibraryExecutionClass::Maintenance)
+            .unwrap_or_else(|| panic!("no reconciliation step queued"));
+        let is_step = matches!(work, ScheduledLibraryWork::HarnessReconciliation(_));
+        let outcome =
+            harness
+                .runtime
+                .execute_scheduled(LibraryExecutionClass::Maintenance, work, false);
+        if is_step {
+            return outcome;
+        }
+    }
+}
+
+/// A harness recheck admitted while a pass's install still waits on the write lane leaves that
+/// Target to the queued install. Planning it again against the not-yet-written folder queued a
+/// second install, which failed with "the target changed after the plan was created".
+#[test]
+fn an_overlapping_request_leaves_a_target_to_its_queued_install() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let (harness, delivered) = two_undelivered_skills(root.path())?;
+    let scheduler = harness.scheduler();
+    assert!(
+        scheduler
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    // The pass plans the first Resource's Target and queues its install.
+    let _ = run_reconciliation_step(&harness);
+    let _ = scheduler.settle_harness_reconciliation(LibraryExecutionClass::Maintenance);
+    // A recheck of the same harness steps before that install runs.
+    assert!(scheduler.enqueue_harness_reconciliation(domain::harness::HarnessId::ClaudeCode));
+    let _ = run_reconciliation_step(&harness);
+
+    let mut installs = 0;
+    while let Some(work) = scheduler.take_next_scheduled(LibraryExecutionClass::SerializedWrite) {
+        let outcome =
+            harness
+                .runtime
+                .execute_scheduled(LibraryExecutionClass::SerializedWrite, work, false);
+        let ExecutionOutcome::Reconciliation(ReconciliationOutcome::AutomaticMutation {
+            update,
+            ..
+        }) = outcome
+        else {
+            return Err("expected only automatic installs on the write lane".into());
+        };
+        if let LibraryMutationUpdate::Error(error) = *update {
+            return Err(format!("an automatic install failed: {error}").into());
+        }
+        installs += 1;
+    }
+    assert_eq!(installs, 1, "the Target is installed once");
+    assert_eq!(
+        delivered.iter().filter(|path| path.is_file()).count(),
+        1,
+        "the queued install delivered its Resource"
+    );
     Ok(())
 }
 

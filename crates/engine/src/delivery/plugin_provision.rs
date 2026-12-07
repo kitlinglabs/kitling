@@ -42,6 +42,11 @@ pub struct PluginMember {
     /// The harness's local clone of the plugin's marketplace (Claude Code's `installLocation`),
     /// only when it lies below the harness's marketplace folder through real folders.
     pub marketplace_clone: Option<PathBuf>,
+    /// How the harness turns this skill off on its own, when it can (Codex's skills).
+    pub switch: Option<crate::read_models::SkillSwitch>,
+    /// The harness whose plugin this is, when the harness that loads it reads another harness's
+    /// plugins (Cursor loads Claude Code's).
+    pub from: Option<HarnessId>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -163,10 +168,18 @@ impl UserPlugin {
     }
 }
 
+/// The harnesses whose plugins Kitling brings into the Library. Gemini CLI's extensions name no
+/// marketplace or commit to follow, so they are only read for what they provide.
+pub const BRINGS_IN_FROM: [HarnessId; 2] = [HarnessId::ClaudeCode, HarnessId::Codex];
+
 #[must_use]
 pub fn user_plugins(inventory: &PluginInventory) -> Vec<UserPlugin> {
     let mut plugins = std::collections::BTreeMap::new();
-    for member in inventory.members().iter().filter(|member| member.user) {
+    for member in inventory
+        .members()
+        .iter()
+        .filter(|member| member.user && BRINGS_IN_FROM.contains(&member.harness))
+    {
         plugins
             .entry((
                 member.harness,
@@ -319,6 +332,13 @@ pub fn plugin_targets(
                     .marketplace_repository
                     .as_deref()
                     .map(domain::trust::visible_text),
+                plugin_id: (target.scope == Scope::User)
+                    .then(|| format!("{}@{}", member.plugin, member.marketplace)),
+                switch: member
+                    .switch
+                    .clone()
+                    .filter(|_| target.scope == Scope::User),
+                from: member.from,
             })
         })
         .collect();
@@ -439,6 +459,8 @@ mod tests {
             commit: None,
             version: None,
             marketplace_clone: None,
+            switch: None,
+            from: None,
         }
     }
 

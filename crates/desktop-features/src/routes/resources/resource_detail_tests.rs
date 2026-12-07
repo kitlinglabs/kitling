@@ -216,6 +216,9 @@ fn two_provided_detail() -> engine::read_models::ResourceDetail {
             target_id: "target-codex".into(),
             plugin: "acme-tools".into(),
             marketplace_repository: None,
+            plugin_id: None,
+            switch: None,
+            from: None,
         });
     detail.removable_copies.push("target-codex".into());
     detail
@@ -877,4 +880,53 @@ fn a_remove_copy_line_ends_with_its_answer_or_a_library_switch(cx: &mut gpui::Te
         );
     });
     assert_eq!(removing(cx), None, "the line does not stay on Removing");
+}
+
+/// A Resource a harness loads from its own plugin offers Uninstall plugin on the plugin line,
+/// even when it is Off (the plugin still loads it). Uninstall asks first, runs the harness's own
+/// uninstall through the app's agent setup, and the line then says the plugin is uninstalled.
+#[gpui::test]
+fn uninstall_plugin_asks_then_runs_the_harnesss_own_uninstall(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_presenters::{PLUGIN_UNINSTALLED, UNINSTALL_PLUGIN};
+    use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
+    let mut detail = provided_detail(None, false);
+    detail.plugin_provided[0].plugin_id = Some("acme-tools@acme".into());
+    detail.off = true;
+    let (view, cx) = show_detail_pane(detail, cx);
+    let label = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            desktop_ui::rendered_node(window, (id, 0_usize))
+                .label()
+                .map(str::to_owned)
+        })
+    };
+    assert_eq!(
+        label("resource-plugin-provided-uninstall", cx).as_deref(),
+        Some(UNINSTALL_PLUGIN),
+        "an Off Resource still shows the plugin that loads it"
+    );
+
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.handle_detail_event(ResourceDetailEvent::UninstallPlugin(0), window, cx);
+        });
+    });
+    settle(cx);
+    assert!(cx.has_pending_prompt(), "it asks before uninstalling");
+    cx.simulate_prompt_answer("Uninstall");
+    settle(cx);
+    assert_eq!(
+        label("resource-plugin-uninstall-status", cx).as_deref(),
+        Some(PLUGIN_UNINSTALLED)
+    );
+}
+
+/// A plugin Kitling can't pass to a command (a Project install, another harness, or an id that
+/// isn't plain) offers no Uninstall plugin.
+#[gpui::test]
+fn no_uninstall_is_offered_for_a_plugin_id_that_is_not_plain(cx: &mut gpui::TestAppContext) {
+    let mut detail = provided_detail(None, false);
+    detail.plugin_provided[0].plugin_id = Some("--all@acme".into());
+    let (_, cx) = show_detail_pane(detail, cx);
+    assert!(!has_line("resource-plugin-provided-uninstall", cx));
 }

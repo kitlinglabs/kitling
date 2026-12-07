@@ -1690,6 +1690,9 @@ mod tests {
             target_id: target.id.to_string(),
             plugin: "acme-tools".into(),
             marketplace_repository: None,
+            plugin_id: None,
+            switch: None,
+            from: None,
         }];
         assert!(!automatic_target_is_eligible(&detail, &target));
         detail.plugin_provided.clear();

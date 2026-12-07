@@ -141,7 +141,9 @@ impl MutationOutcome {
                 ..MutationEffects::default()
             },
             // Automatic delivery puts back the copies Turn off removed.
-            Self::TurnedOn { turned_on, refused } => MutationEffects {
+            Self::TurnedOn {
+                turned_on, refused, ..
+            } => MutationEffects {
                 resources: ChangedResources::These(
                     turned_on
                         .iter()

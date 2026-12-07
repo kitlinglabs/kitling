@@ -56,3 +56,15 @@ layouts = []
 
 [skill]
 paths = { user = "skills/{slug}" }
+
+# Amp loads every skill in Claude Code's plugin cache: every cached version, of a plugin Claude
+# Code has on, off, or no longer installs (checked 2026-12-07 against the Amp CLI in a throwaway
+# home). Claude Code's settings are never read. A skill in Amp's own folder wins over a plugin's
+# of the same name, which is how Kitling turns one off there (`skill_placeholders`).
+[plugins]
+reader = "claude-cache"
+root = "claude_home"
+cache = "plugins/cache"
+marketplaces = "plugins/known_marketplaces.json"
+kinds = ["skill"]
+user_settings = "settings.json"

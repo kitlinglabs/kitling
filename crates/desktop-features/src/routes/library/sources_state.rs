@@ -144,6 +144,23 @@ impl SourcesState {
         &self.statuses
     }
 
+    /// The plugin sources from the marketplace `key` names ([`marketplace_key`] of each
+    /// plugin's catalog): what removing that marketplace removes.
+    ///
+    /// [`marketplace_key`]: engine::marketplace_follow::marketplace_key
+    pub(crate) fn sources_of_marketplace(&self, key: &str) -> Vec<&UpstreamSourceStatus> {
+        self.statuses
+            .iter()
+            .filter(|status| {
+                matches!(
+                    &status.source.kind,
+                    domain::upstream::UpstreamSourceKind::Marketplace { catalog, .. }
+                        if engine::marketplace_follow::marketplace_key(catalog) == key
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn follow_eval_runs(
         &mut self,
         runs: Entity<desktop_app::eval_runs::EvalRuns>,

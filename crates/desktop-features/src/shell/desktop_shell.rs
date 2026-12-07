@@ -762,6 +762,22 @@ impl KitlingDesktop {
                         library.toggle_marketplace_follow(window, cx);
                     });
                 }
+                DiscoverViewEvent::RemoveMarketplace(catalog) => {
+                    let catalog = (**catalog).clone();
+                    let resource_route = this.resource_route.clone();
+                    this.library.update(cx, |library, cx| {
+                        library.confirm_remove_marketplace(
+                            catalog,
+                            move |members, window, cx| {
+                                resource_route.update(cx, |route, cx| {
+                                    route.request_source_deletion(members, window, cx);
+                                });
+                            },
+                            window,
+                            cx,
+                        );
+                    });
+                }
                 DiscoverViewEvent::OpenInLibrary(resource_id) => {
                     this.open_resource(resource_id.clone(), window, cx);
                 }

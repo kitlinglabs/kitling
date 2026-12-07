@@ -1451,7 +1451,8 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // Send shows only beside a Target the Resource is not sent to.
         .expect(Expectation::Present(Query::button("Send"))),
         // A skill an enabled Claude Code plugin provides: its Source row names the plugin it is
-        // from and nothing more, since Kitling has no copy there to remove.
+        // from, and its plugin line offers Uninstall plugin, the one way to stop Claude Code
+        // loading it.
         Scenario::new(
             ScenarioRoute::Resources,
             "plugin-source",
@@ -1462,9 +1463,10 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "changelog, Skill in the Library, From plugin release-tools",
         )))
         .act(Act::WaitMs(500))
-        .expect(Expectation::Absent(
+        .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::Group)).named("Claude Code plugin"),
         ))
+        .expect(Expectation::Present(Query::button("Uninstall plugin")))
         .expect(Expectation::Present(Query::id(
             "resource-source-fact-value",
         ))),
@@ -1482,6 +1484,27 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(
             Query::name("/release-tools:changelog").with_id("resource-invocation-fact"),
         )),
+        // Deleting a skill an enabled Claude Code plugin still loads: the sheet says Claude Code
+        // still loads it, and offers to uninstall the plugin too, unticked, with what that takes.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "plugin-delete-uninstall",
+            Seed::ClaudeCodePlugins,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row(
+            "changelog, Skill in the Library, From plugin release-tools",
+        )))
+        .act(Act::WaitMs(500))
+        .act(Act::Click(Query::button("More actions")))
+        .act(Act::Click(
+            Query::role(RoleName::Menuitem).named(DELETE_SKILL),
+        ))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(Query::id("delete-sheet-sentence")))
+        .expect(Expectation::Present(Query::name(
+            "Also uninstall release-tools from Claude Code",
+        ))),
         // More actions holds the source's actions after the skill's own: Show all from it and
         // Stop updates. Check for updates and Remove stay in Settings › Sources.
         Scenario::new(

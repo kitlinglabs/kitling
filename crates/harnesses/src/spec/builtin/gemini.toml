@@ -40,3 +40,15 @@ layouts = [{ layout = "project", prefix = ".gemini" }]
 
 [skill]
 paths = { user = "skills/{slug}", project = ".gemini/skills/{slug}" }
+
+# Extensions (checked 2026-12-07 against gemini-cli main, `extension-manager.ts`): each is a
+# folder in ~/.gemini/extensions/ with its skills in `skills/`; `extension-enablement.json` in
+# that folder turns them off per folder, and `settings.json` `skills.disabled` turns single
+# skills off by name. See `plugins/gemini.rs`.
+[plugins]
+reader = "gemini"
+root = "config"
+cache = "extensions"
+records = "extensions/extension-enablement.json"
+kinds = ["skill"]
+user_settings = "settings.json"

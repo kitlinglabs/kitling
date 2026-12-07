@@ -3,6 +3,7 @@
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError, delivery};
 use domain::discovery::DiscoveryCandidate;
 use engine::mutations::{MutationFailure, MutationOutcome};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use storage::authoring::AuthoringError;
@@ -16,6 +17,34 @@ fn log_adoption_failure(candidate: &DiscoveryCandidate, error: &dyn fmt::Display
         error = %error,
         "native resource adoption failed"
     );
+}
+
+/// The candidate as it still stands on disk: only the locations whose file or folder is still
+/// there, or `None` when none is. A scan's candidates are adopted after the scan ended, so a copy
+/// Kitling deleted in between (or the user removed) must not come back as a new Resource.
+fn still_on_disk(candidate: &DiscoveryCandidate) -> Option<Cow<'_, DiscoveryCandidate>> {
+    let present = |location: &&domain::discovery::DiscoveryLocation| {
+        !matches!(
+            std::fs::symlink_metadata(&location.real_path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        )
+    };
+    let locations = &candidate.item.locations;
+    if locations.iter().all(|location| present(&location)) {
+        return Some(Cow::Borrowed(candidate));
+    }
+    let remaining: Vec<_> = locations.iter().filter(present).cloned().collect();
+    if remaining.is_empty() {
+        tracing::debug!(
+            candidate_id = %candidate.item.id,
+            slug = %candidate.item.slug,
+            "a discovered copy is gone, so it is not adopted"
+        );
+        return None;
+    }
+    let mut current = candidate.clone();
+    current.item.locations = remaining;
+    Some(Cow::Owned(current))
 }
 
 impl SqliteLibraryBackend {
@@ -81,7 +110,8 @@ impl SqliteLibraryBackend {
         let mut remaining_review_count = 0;
         let mut pending = Vec::new();
         let mut inputs = Vec::new();
-        for candidate in candidates {
+        let candidates: Vec<_> = candidates.iter().filter_map(still_on_disk).collect();
+        for candidate in candidates.iter().map(Cow::as_ref) {
             match candidate.item.status {
                 domain::discovery::DiscoveryStatus::New
                 | domain::discovery::DiscoveryStatus::Adopted

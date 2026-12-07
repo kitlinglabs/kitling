@@ -60,6 +60,32 @@ fn discovery_excludes_transaction_sidecars_but_keeps_other_hidden_skills() -> Te
 }
 
 #[test]
+fn a_placeholder_kitling_wrote_for_amp_is_never_discovered() -> TestResult {
+    let home = tempdir()?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    crate::skill_placeholders::write(&environment, HarnessId::Amp, "release-notes")?;
+    let skills = home.path().join(".config/amp/skills");
+    fs::create_dir_all(skills.join("mine"))?;
+    fs::write(
+        skills.join("mine/SKILL.md"),
+        "---\nname: mine\ndescription: fixture\n---\nFixture\n",
+    )?;
+    let scan = discover_native_resources_for_harness(&environment, &[], HarnessId::Amp)?;
+    let paths = scan
+        .candidates
+        .iter()
+        .flat_map(|candidate| &candidate.item.locations)
+        .map(|location| location.logical_path.clone())
+        .collect::<Vec<_>>();
+    assert!(paths.iter().any(|path| path.ends_with("mine")), "{paths:?}");
+    assert!(
+        !paths.iter().any(|path| path.contains("release-notes")),
+        "{paths:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn single_harness_discovery_filters_candidates_to_its_harness() -> TestResult {
     let home = tempdir()?;
     let cursor_skill = home.path().join(".cursor/skills/review");

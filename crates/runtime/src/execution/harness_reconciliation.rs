@@ -194,6 +194,11 @@ pub(crate) fn execute_harness_reconciliation(
     )
     .targets;
     for target in targets {
+        // Another request's mutation of this Target is still queued or running: a plan made
+        // now would observe the folder before that write, so the Target is left to it.
+        if scheduler.automatic_mutation_pending(&detail.resource.id, target.id.as_str()) {
+            continue;
+        }
         match reconcile_target(
             coordinator,
             &detail,
@@ -214,6 +219,9 @@ pub(crate) fn execute_harness_reconciliation(
     // Kitling's own copies a reader's folder now serves leave once the delivery above is queued
     // or done, so the harness never goes without the Skill in between.
     for target in redundant_reader_copies(&detail, &request, &active_harnesses) {
+        if scheduler.automatic_mutation_pending(&detail.resource.id, target.id.as_str()) {
+            continue;
+        }
         match remove_redundant_copy(coordinator, &detail, &target, &request, scheduler) {
             ReconcileTargetOutcome::Continue => {}
             ReconcileTargetOutcome::Stop => break,

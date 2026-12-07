@@ -146,3 +146,18 @@ min_version = "2026.7.0"
 # `.cursor-plugin/marketplace.json` (strict: entries only `name`, `source`, `description`,
 # `minClientVersions`; a string `source`, `"./"` for a bundle) and `.cursor-plugin/plugin.json`
 # with `"skills": "./skills/"`. Not checked by hand yet: no automated test spawns `cursor-agent`.
+
+# Cursor loads Claude Code's plugins (checked 2026-12-07 against Cursor's
+# `cursor-agent-exec`, `loadAllEnabledPlugins`): the user-scope ones Claude Code has on, with a
+# Project's `.claude` settings able to turn one off. It reads no managed settings, and its own
+# "third-party" setting can turn this off (see `plugins/cursor.rs`). Only skills are counted.
+[plugins]
+reader = "cursor"
+root = "claude_home"
+cache = "plugins/cache"
+records = "plugins/installed_plugins.json"
+marketplaces = "plugins/known_marketplaces.json"
+marketplace_clones = "plugins/marketplaces"
+kinds = ["skill"]
+user_settings = "settings.json"
+project_settings = [".claude/settings.json", ".claude/settings.local.json"]

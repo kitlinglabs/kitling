@@ -20,7 +20,8 @@ use crate::routes::library::sources_state::{SourceActionFailure, SourcesState};
 use crate::routes::resources::resource_route::delete::SourceMemberTarget;
 use crate::routes::settings::sources_settings::{
     REMOVE, RemovableMember, STOP_MEMBER_DETAIL, delete_members_label, keep_members_label,
-    remove_detail, remove_members_detail, remove_title, stop_member_title,
+    remove_detail, remove_marketplace_title, remove_members_detail, remove_title,
+    stop_member_title,
 };
 use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::query_state::{QueryLoadState, QuerySnapshot};
@@ -315,6 +316,109 @@ impl LibrarySessionController {
             }
             // Outside this controller's update: the Delete sheet reads the Library.
             Ok(2) => {
+                let _ = cx.update(|window, cx| delete(members, window, cx));
+            }
+            _ => {}
+        })
+        .detach();
+    }
+
+    /// Remove… on a marketplace's Discover page: every plugin source from it goes, and Kitling
+    /// stops following it. Asks first, as removing one source does: its skills stay without
+    /// updates, or Delete them everywhere opens the Delete sheet (which offers to uninstall
+    /// any plugin a harness still loads them from).
+    pub(crate) fn confirm_remove_marketplace(
+        &self,
+        catalog: ProposedSource,
+        delete: impl FnOnce(Vec<SourceMemberTarget>, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = engine::marketplace_follow::marketplace_key(&catalog);
+        let statuses = self
+            .sources
+            .read(cx)
+            .sources_of_marketplace(&key)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        if statuses.is_empty() {
+            return;
+        }
+        let source_ids = statuses
+            .iter()
+            .map(|status| status.source.id.clone())
+            .collect::<Vec<_>>();
+        let all_members = statuses.iter().flat_map(|status| status.members.iter());
+        let members = all_members
+            .clone()
+            .filter_map(|member| {
+                Some(SourceMemberTarget {
+                    resource_id: member.resource_id.clone(),
+                    name: member.name.clone(),
+                    kind: member.kind?,
+                })
+            })
+            .collect::<Vec<_>>();
+        let title = remove_marketplace_title(&catalog.url.short_name(), statuses.len());
+        let (detail, delete_label) = if members.is_empty() {
+            (
+                remove_detail(all_members.filter_map(|member| member.kind)),
+                None,
+            )
+        } else {
+            let removable = all_members
+                .filter_map(|member| {
+                    Some(RemovableMember {
+                        name: member.name.clone(),
+                        kind: member.kind?,
+                        edited: member.locally_modified == Some(true),
+                    })
+                })
+                .collect::<Vec<_>>();
+            (
+                remove_members_detail(&removable),
+                Some(delete_members_label(members.len())),
+            )
+        };
+        let keep_label = if members.is_empty() {
+            REMOVE
+        } else {
+            keep_members_label(members.len())
+        };
+        let mut buttons = vec![
+            gpui::PromptButton::cancel("Cancel"),
+            gpui::PromptButton::ok(keep_label),
+        ];
+        if let Some(label) = &delete_label {
+            buttons.push(gpui::PromptButton::new(label.clone()));
+        }
+        let confirmation = window.prompt(
+            gpui::PromptLevel::Warning,
+            &title,
+            Some(&detail),
+            &buttons,
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| match confirmation.await {
+            Ok(1) => {
+                let _ = this.update(cx, |this, cx| {
+                    for source_id in source_ids {
+                        this.submit_source_change(
+                            source_id.clone(),
+                            LibraryMutation::RemoveUpstreamSource { source_id },
+                            SourceActionFailure::Remove,
+                            cx,
+                        );
+                    }
+                    this.unfollow_removed_marketplace(catalog, cx);
+                });
+            }
+            // Deleting a source's last member takes the source with it.
+            Ok(2) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.unfollow_removed_marketplace(catalog, cx);
+                });
                 let _ = cx.update(|window, cx| delete(members, window, cx));
             }
             _ => {}

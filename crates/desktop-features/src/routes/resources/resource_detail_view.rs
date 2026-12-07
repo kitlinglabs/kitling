@@ -131,6 +131,10 @@ pub(crate) enum ResourceDetailEvent {
     /// A plugin-provided Target's Remove copy, or its Try again: remove Kitling's own copy
     /// there, after asking, by the line's position among the detail's plugin-provided Targets.
     RemovePluginCopy(usize),
+    /// A plugin-provided Target's Uninstall plugin, or its Try again: uninstall the plugin from
+    /// its harness with the harness's own command, after asking, by the line's position among
+    /// the detail's plugin-provided Targets.
+    UninstallPlugin(usize),
     /// A taken instruction file's Replace (write this Instruction there) or Keep (leave it and
     /// stop sending this Instruction there), by the line's position among the detail's taken
     /// files.
@@ -557,7 +561,11 @@ impl ResourceDetailView {
         let now_ms = crate::features::relative_time::now_ms(cx);
         let head_origin = route.head_origin(now_ms);
         let source_line = self.source_line(resource, head_origin.as_ref(), cx);
-        let lines = plugin_lines(&detail, route.plugin_copy_removal());
+        let lines = plugin_lines(
+            &detail,
+            route.plugin_copy_removal(),
+            route.plugin_uninstall(),
+        );
         let (follow_banner, check_banner) = {
             let sources = self.sources.read(cx);
             let mut check_stopped = false;
@@ -1302,6 +1310,9 @@ impl super::ResourceRoute {
             ResourceDetailEvent::AllowPermissions => self.allow_declined_permissions(window, cx),
             ResourceDetailEvent::RemovePluginCopy(index) => {
                 self.request_plugin_copy_removal(index, window, cx);
+            }
+            ResourceDetailEvent::UninstallPlugin(index) => {
+                self.request_plugin_uninstall(index, window, cx);
             }
             ResourceDetailEvent::IncludeTarget(index) => self.include_target(index, window, cx),
             ResourceDetailEvent::TakenFile(index, choice) => {

@@ -65,6 +65,16 @@ pub(crate) fn follow_label(following: bool, identity: &str) -> String {
     format!("{verb} {}", domain::trust::visible_text(identity))
 }
 
+/// Remove… on a marketplace's page: its plugin sources go from the Library, after asking.
+pub(crate) const REMOVE_MARKETPLACE: &str = "Remove…";
+
+pub(crate) fn remove_marketplace_label(identity: &str) -> String {
+    format!(
+        "Remove {} and its plugins",
+        domain::trust::visible_text(identity)
+    )
+}
+
 /// A marketplace is shown by its repository, never by the name its catalog gives itself.
 pub(crate) fn marketplace_title(marketplace: &Marketplace) -> String {
     visible_text(&marketplace.source.url.short_name())

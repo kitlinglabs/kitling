@@ -330,7 +330,9 @@ fn scan_skill_tree(
             continue;
         }
         if file_type.is_dir() {
-            if (walk.direct_child_only && root != logical_root) || never_walked(&entry.file_name())
+            if (walk.direct_child_only && root != logical_root)
+                || never_walked(&entry.file_name())
+                || crate::skill_placeholders::is_placeholder(&path)
             {
                 continue;
             }

@@ -196,9 +196,85 @@ impl SqliteLibraryBackend {
                     target_id,
                     plugin: domain::trust::visible_text(&plugin),
                     marketplace_repository: None,
+                    plugin_id: None,
+                    switch: None,
+                    from: None,
                 });
         }
         plugin_targets
+    }
+
+    /// For each of `resources`, the harnesses that load it from one of their own plugins, each
+    /// plugin once per harness, and the plugin skills their harness turns off
+    /// ([`engine::read_models::PluginLoad::loads`]): what deleting it or turning it off leaves
+    /// loading it, and what turning it on turns on again. Targets are discovered once for all of
+    /// them. A read that fails is logged and reads as none.
+    pub(super) fn plugin_loads(
+        &self,
+        resources: &[&domain::resource::Resource],
+        projects: &[domain::library::Project],
+    ) -> Vec<Vec<engine::read_models::PluginLoad>> {
+        let plugins = self.plugins.snapshot();
+        let upstream = self.with_projection_index_store(|store| {
+            resources
+                .iter()
+                .map(|resource| upstream_plugin(store, resource, &plugins))
+                .collect::<Result<Vec<_>, _>>()
+        });
+        let upstream = match upstream {
+            Ok(upstream) => upstream,
+            Err(error) => {
+                tracing::warn!(%error, "could not read which plugins load Resources");
+                return vec![Vec::new(); resources.len()];
+            }
+        };
+        let mut snapshot = LibrarySnapshot {
+            schema_version: domain::library::PortablePackageVersion,
+            resources: Vec::new(),
+            projects: projects.to_vec(),
+            targets: Vec::new(),
+            installation_receipts: Vec::new(),
+            history: Vec::new(),
+            harnesses: Vec::new(),
+            ignored_source_paths: None,
+        };
+        self.apply_inventory(&mut snapshot);
+        resources
+            .iter()
+            .zip(&upstream)
+            .map(|(resource, upstream)| {
+                let provided = self
+                    .plugin_targets_of(
+                        &plugins,
+                        resource,
+                        upstream.as_ref(),
+                        &snapshot.targets,
+                        &snapshot.projects,
+                    )
+                    .provided;
+                let mut loads = Vec::<engine::read_models::PluginLoad>::new();
+                for provided in provided {
+                    let Some(target) = snapshot
+                        .targets
+                        .iter()
+                        .find(|target| target.id.as_str() == provided.target_id)
+                    else {
+                        continue;
+                    };
+                    let load = engine::read_models::PluginLoad {
+                        harness: target.harness,
+                        plugin: provided.plugin,
+                        plugin_id: provided.plugin_id,
+                        switch: provided.switch,
+                        from: provided.from,
+                    };
+                    if !loads.contains(&load) {
+                        loads.push(load);
+                    }
+                }
+                loads
+            })
+            .collect()
     }
 }
 
@@ -211,6 +287,8 @@ impl LibraryBackend for SqliteLibraryBackend {
         operation: &OperationContext,
     ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error> {
         self.move_copies_into_plugins(library, operation);
+        self.remove_copies_another_plugin_gives(library, operation);
+        self.remove_stale_placeholders();
         self.compact_read_model(library, operation, RecoveryRepair::ProvenLinkedInstalls)
     }
 
@@ -1702,13 +1780,18 @@ impl LibraryBackend for SqliteLibraryBackend {
                 other => other,
             })?;
 
-        Ok(OperationResult::Completed(self.resource_deletion_plan(
+        let mut plan = self.resource_deletion_plan(
             &resource,
             head_revision_id,
             &projects,
             &targets,
             &installations,
-        )))
+        );
+        plan.plugin_loads = self
+            .plugin_loads(&[&resource], &projects)
+            .pop()
+            .unwrap_or_default();
+        Ok(OperationResult::Completed(plan))
     }
 
     fn probe_harness_runtime(

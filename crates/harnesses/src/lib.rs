@@ -27,6 +27,7 @@ pub mod runtime;
 pub mod session_folders;
 mod shared_delivery;
 pub mod skill_archive;
+pub mod skill_placeholders;
 pub mod spec;
 #[cfg(test)]
 mod spec_parity_tests;

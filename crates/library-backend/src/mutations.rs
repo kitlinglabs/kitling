@@ -723,6 +723,7 @@ impl SqliteLibraryBackend {
                             resource_id,
                             removed: 0,
                             left: Vec::new(),
+                            plugin_loads: Vec::new(),
                         })
                         .collect(),
                     refused,
@@ -731,7 +732,29 @@ impl SqliteLibraryBackend {
             LibraryMutation::TurnOn { resource_ids } => {
                 let results = self.with_index_store(|store| store.turn_on(resource_ids))?;
                 let (turned_on, refused) = each_resource(resource_ids.iter(), results)?;
-                MutationOutcome::TurnedOn { turned_on, refused }
+                let (resources, projects) = self.with_index_store(|store| {
+                    let resources = turned_on
+                        .iter()
+                        .filter_map(|id| store.resource(id.as_str()).transpose())
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok((resources, store.projects()?))
+                })?;
+                let mut plugin_skills_off = Vec::new();
+                for load in self
+                    .plugin_loads(&resources.iter().collect::<Vec<_>>(), &projects)
+                    .into_iter()
+                    .flatten()
+                    .filter(|load| !load.loads())
+                {
+                    if !plugin_skills_off.contains(&load) {
+                        plugin_skills_off.push(load);
+                    }
+                }
+                MutationOutcome::TurnedOn {
+                    turned_on,
+                    refused,
+                    plugin_skills_off,
+                }
             }
             LibraryMutation::ImportFolder {
                 path,

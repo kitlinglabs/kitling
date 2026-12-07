@@ -33,12 +33,13 @@ use super::discover_presenters::{
     ADDED, CHECK_PLUGINS, COPIED, COPY_COMMAND, COULDNT_LOAD, COULDNT_REFRESH, CardNumber,
     DISCOVER, FOLLOW, IN_LIBRARY, IN_YOUR_LIBRARY, INSTALL, KITLING_PICKS, LOADING_PICKS,
     NAME_IN_LIBRARY, NEW, NOTHING_HERE, OPEN_IN_LIBRARY, PLUGINS, PluginFit, REFRESH_PICKS,
-    REFRESHING_PICKS, REVIEWED_BY_KITLING, SEARCH_LABEL, SEARCH_PLACEHOLDER, UNFOLLOW,
-    flag_pills_by_label, follow_caption, follow_label, install_commands, install_label,
+    REFRESHING_PICKS, REMOVE_MARKETPLACE, REVIEWED_BY_KITLING, SEARCH_LABEL, SEARCH_PLACEHOLDER,
+    UNFOLLOW, flag_pills_by_label, follow_caption, follow_label, install_commands, install_label,
     install_plugin_label, install_target, marketplace_address, marketplace_name, marketplace_title,
     on_github, pick_line, pick_name, pick_provenance, plugin_address, plugin_collection_line,
-    plugin_fit, plugin_kind, plugin_line, plugin_name, plugin_page, plugins_count, results_crumb,
-    show_more_label, source_link_label, unreadable_line, without_title,
+    plugin_fit, plugin_kind, plugin_line, plugin_name, plugin_page, plugins_count,
+    remove_marketplace_label, results_crumb, show_more_label, source_link_label, unreadable_line,
+    without_title,
 };
 use super::discover_search::{
     DiscoverResult, LocalCatalogs, ResultFilter, bundle_results, local_results, pick_in_library,
@@ -118,6 +119,9 @@ pub(crate) enum DiscoverViewEvent {
     InstallRepository(Box<RepositoryInstall>),
     OpenMarketplace(Arc<Marketplace>, Vec<CatalogFlag>),
     ToggleFollow,
+    /// Remove… on a marketplace's page: remove every plugin source from it and stop following
+    /// it, after asking.
+    RemoveMarketplace(Box<domain::upstream::ProposedSource>),
     AddFromGit(Box<RepositoryInstall>),
     OpenInLibrary(ResourceId),
 }
@@ -1420,6 +1424,7 @@ impl DiscoverView {
                                     marketplace.source.url.web_page(),
                                     cx,
                                 ))
+                                .children(self.remove_marketplace_button(marketplace, cx))
                                 .children(self.follow_button(marketplace, cx)),
                         )
                         .children(follow.map(|following| {
@@ -1448,6 +1453,35 @@ impl DiscoverView {
                 ))
                 .disabled(follow.saving)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DiscoverViewEvent::ToggleFollow)))
+                .into_any_element(),
+        )
+    }
+
+    /// Remove… beside Follow, while the Library holds a plugin source from this marketplace.
+    fn remove_marketplace_button(
+        &self,
+        marketplace: &Marketplace,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let key = engine::marketplace_follow::marketplace_key(&marketplace.source);
+        if self
+            .sources
+            .read(cx)
+            .sources_of_marketplace(&key)
+            .is_empty()
+        {
+            return None;
+        }
+        let catalog = marketplace.source.clone();
+        Some(
+            app_button("discover-marketplace-remove", ButtonRole::Neutral)
+                .label(REMOVE_MARKETPLACE)
+                .accessibility_label(remove_marketplace_label(&marketplace.source.url.identity()))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(DiscoverViewEvent::RemoveMarketplace(Box::new(
+                        catalog.clone(),
+                    )));
+                }))
                 .into_any_element(),
         )
     }

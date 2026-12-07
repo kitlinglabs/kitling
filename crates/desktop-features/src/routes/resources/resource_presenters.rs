@@ -1102,6 +1102,79 @@ pub(crate) enum PluginLineState {
     Failed { text: &'static str, retry: bool },
 }
 
+/// The plugin line's action that uninstalls the plugin from its harness with the harness's own
+/// command: the only way to stop the harness loading the Resource from its plugin.
+pub(crate) const UNINSTALL_PLUGIN: &str = "Uninstall plugin";
+/// [`UNINSTALL_PLUGIN`] while the harness's command runs.
+pub(crate) const UNINSTALLING_PLUGIN: &str = "Uninstalling";
+/// The plugin line once the harness's command uninstalled it, until the next observation of
+/// the harness's plugins drops the line.
+pub(crate) const PLUGIN_UNINSTALLED: &str = "Plugin uninstalled";
+
+/// Where an Uninstall plugin stands, kept by the Resources route for one plugin of one harness:
+/// it changes every Resource the plugin provides, not one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PluginUninstall {
+    pub(crate) harness: domain::harness::HarnessId,
+    pub(crate) plugin_id: String,
+    pub(crate) phase: PluginUninstallPhase,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum PluginUninstallPhase {
+    Running,
+    Uninstalled,
+    /// The harness's command did not uninstall it; why, in its words.
+    Failed(String),
+}
+
+/// What a plugin line offers for uninstalling its plugin, when Kitling can run the harness's
+/// own command for it: a user-scope plugin with a plain id.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum PluginUninstallState {
+    Offered,
+    Running,
+    Uninstalled,
+    /// Nothing was uninstalled: why, with Try again.
+    Failed(String),
+}
+
+/// The Uninstall plugin alert's title and detail: what leaves the harness with the plugin, and
+/// the command Kitling runs. `also` names the other harnesses that load the same plugin from
+/// `harness` (Cursor loads Claude Code's plugins), which stop loading it too.
+pub(crate) fn uninstall_plugin_prompt(
+    harness: &str,
+    plugin: &str,
+    plugin_id: &str,
+    also: &[&str],
+) -> (String, String) {
+    let also = match also {
+        [] => String::new(),
+        names => format!(
+            " {} {} {harness}’s plugins, so it stops loading {plugin} too.",
+            crate::routes::usage::usage_presenters::join_names(names),
+            if names.len() == 1 { "loads" } else { "load" }
+        ),
+    };
+    (
+        format!("Uninstall {plugin} from {harness}?"),
+        format!(
+            "{harness} stops loading every skill, agent and command in {plugin}, and its hooks \
+             and MCP servers.{also} Kitling runs {harness}’s own uninstall for {plugin_id}."
+        ),
+    )
+}
+
+/// The plugin line when an Uninstall plugin did not uninstall it: why, in the harness's words
+/// when it said any. The line says so in place of a notice, with Try again beside it.
+pub(crate) fn plugin_uninstall_failed(reason: &str) -> String {
+    if reason.is_empty() {
+        "Couldn’t uninstall".to_owned()
+    } else {
+        format!("Couldn’t uninstall: {reason}")
+    }
+}
+
 /// One Target an enabled harness plugin provides the Resource to (S4b), as the Source row names
 /// it: "Claude Code plugin", or "Claude Code plugin in comfy-app" for a Project.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1114,13 +1187,16 @@ pub(crate) struct PluginLine {
     pub(crate) state: PluginLineState,
     /// The line a Remove copy started from: focus lands on its reason when the action goes.
     pub(crate) acted_on: bool,
+    /// Uninstall plugin, when the harness's own command can uninstall this plugin.
+    pub(crate) uninstall: Option<PluginUninstallState>,
 }
 
 /// The Resource's plugin-provided Targets, in the detail's Target order, with where a Remove
-/// copy on `removal` stands.
+/// copy on `removal` and an Uninstall plugin on `uninstall` stand.
 pub(crate) fn plugin_lines(
     detail: &engine::read_models::ResourceDetail,
     removal: Option<&PluginCopyRemoval>,
+    uninstall: Option<&PluginUninstall>,
 ) -> Vec<PluginLine> {
     detail
         .targets
@@ -1135,6 +1211,7 @@ pub(crate) fn plugin_lines(
                     domain::trust::visible_text(&target.label)
                 ),
             };
+            let owner = provided.from.unwrap_or(target.harness);
             let phase = removal
                 .filter(|removal| {
                     removal.resource_id == detail.resource.id
@@ -1161,9 +1238,48 @@ pub(crate) fn plugin_lines(
                 target_id: target.id.to_string(),
                 harness: target.harness,
                 text,
-                reason: format!("Loaded from its own plugin, {}.", provided.plugin),
+                reason: match (
+                    provided.switch.as_ref().is_some_and(|switch| switch.off),
+                    provided.from,
+                ) {
+                    (true, Some(owner)) => format!(
+                        "Turned off here; {}’s {} plugin still has it.",
+                        runtime::harness_catalog::display_name(owner),
+                        provided.plugin
+                    ),
+                    (true, None) => format!("Turned off in its own plugin, {}.", provided.plugin),
+                    (false, Some(owner)) => format!(
+                        "Loaded from {}’s {} plugin.",
+                        runtime::harness_catalog::display_name(owner),
+                        provided.plugin
+                    ),
+                    (false, None) => format!("Loaded from its own plugin, {}.", provided.plugin),
+                },
                 state,
                 acted_on: phase.is_some(),
+                // Another harness's plugin is uninstalled with that harness's own command.
+                uninstall: provided
+                    .plugin_id
+                    .as_deref()
+                    .filter(|id| {
+                        runtime::harness_cli::can_uninstall_plugins(owner)
+                            && runtime::harness_cli::plain_plugin_id(id)
+                    })
+                    .map(|id| {
+                        uninstall
+                            .filter(|running| running.harness == owner && running.plugin_id == id)
+                            .map_or(PluginUninstallState::Offered, |running| {
+                                match &running.phase {
+                                    PluginUninstallPhase::Running => PluginUninstallState::Running,
+                                    PluginUninstallPhase::Uninstalled => {
+                                        PluginUninstallState::Uninstalled
+                                    }
+                                    PluginUninstallPhase::Failed(reason) => {
+                                        PluginUninstallState::Failed(reason.clone())
+                                    }
+                                }
+                            })
+                    }),
             })
         })
         .collect()

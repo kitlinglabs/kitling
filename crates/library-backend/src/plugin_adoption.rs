@@ -16,7 +16,8 @@
 //! content is linked or replaced, which loses nothing. Its marketplace is not followed
 //! ([`InstallOrigin::HarnessPlugin`]), and the install counts as the source's first update check,
 //! so the new source is not due for a network check at once. The harness's own plugin stays
-//! installed: Kitling never uninstalls it or writes its settings.
+//! installed: Kitling never writes its settings and never uninstalls it on its own; the user can,
+//! with the harness's own command (`runtime::harness_cli`).
 //!
 //! Each plugin gets a `harness_plugin_adoptions` row. A plugin some source already follows (an
 //! earlier Move into Kitling, or the same plugin in another harness) only gets its row. A row

@@ -210,6 +210,27 @@ pub trait AgentSetup: Send + Sync {
     fn connect(&self, client: McpClient) -> Result<(), McpConnectError>;
     /// Asks macOS to install the command line tools, which include git.
     fn install_command_line_tools(&self);
+    /// Uninstalls the user-scope plugin `id` (`name@marketplace`) from `harness` with the
+    /// harness's own command (`claude plugin uninstall`, `codex plugin remove`). Blocks until it
+    /// finishes; run it off the main thread.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was uninstalled, in words to show.
+    fn uninstall_plugin(&self, harness: HarnessId, id: &str) -> Result<(), String>;
+    /// Turns the plugin skill `name` (`plugin:skill`) of `harness` off or on with the
+    /// harness's own app server (Codex's `skills/config/write`), leaving the rest of the plugin
+    /// as it is. Blocks until it answers; run it off the main thread.
+    ///
+    /// # Errors
+    ///
+    /// Why the skill was not switched, in words to show.
+    fn switch_plugin_skill(
+        &self,
+        harness: HarnessId,
+        name: &str,
+        enabled: bool,
+    ) -> Result<(), String>;
 }
 
 pub(crate) struct InertAgentSetup;
@@ -240,6 +261,14 @@ impl AgentSetup for InertAgentSetup {
     }
 
     fn install_command_line_tools(&self) {}
+
+    fn uninstall_plugin(&self, _: HarnessId, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn switch_plugin_skill(&self, _: HarnessId, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

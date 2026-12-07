@@ -474,6 +474,63 @@ pub struct PluginProvidedTarget {
     /// The plugin's name in its marketplace: untrusted display text, already made visible.
     pub plugin: String,
     pub marketplace_repository: Option<String>,
+    /// The id the harness knows the plugin by (`release-tools@acme`), for a plugin it loads at
+    /// user scope: raw untrusted text, passed to the harness's own command only once it reads as
+    /// a plain id. `None` at a Project Target or for a link into a plugin's folder.
+    pub plugin_id: Option<String>,
+    /// How the harness turns this one skill of the plugin off, when it can (Codex), at user
+    /// scope.
+    pub switch: Option<SkillSwitch>,
+    /// The harness whose plugin this is, when the Target's harness loads another harness's
+    /// plugins (Cursor loads Claude Code's): that harness's own command uninstalls it.
+    pub from: Option<domain::harness::HarnessId>,
+}
+
+/// A skill of a plugin that its harness can turn off on its own while the rest stays on.
+///
+/// That is Codex's `[[skills.config]] name = "<plugin>:<skill>" enabled = false`, which the
+/// harness's own app server writes. Claude Code has no such switch for a plugin's skill.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillSwitch {
+    /// The name the harness knows the skill by (`release-tools:notes`): raw untrusted text,
+    /// passed to the harness only once it reads as a plain name.
+    pub name: String,
+    /// Whether the harness's settings turn the skill off, so it does not load it.
+    pub off: bool,
+}
+
+/// A harness that loads a Resource from one of its own plugins.
+///
+/// Kitling never writes into a plugin's folder, so deleting the Resource or turning it off
+/// leaves this harness loading it, unless the harness turns that one skill off
+/// ([`Self::switch`]). A skill the harness already turns off is listed too
+/// ([`SkillSwitch::off`]), so turning the Resource on can turn it on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PluginLoad {
+    pub harness: domain::harness::HarnessId,
+    /// The plugin's name in its marketplace: untrusted display text, already made visible.
+    pub plugin: String,
+    /// The plugin's id in the harness at user scope ([`PluginProvidedTarget::plugin_id`]).
+    pub plugin_id: Option<String>,
+    /// How the harness turns this one skill off, when it can.
+    pub switch: Option<SkillSwitch>,
+    /// The harness whose plugin this is, when it is another harness's
+    /// ([`PluginProvidedTarget::from`]).
+    pub from: Option<domain::harness::HarnessId>,
+}
+
+impl PluginLoad {
+    /// The harness whose own command uninstalls the plugin: its owner, else the harness itself.
+    #[must_use]
+    pub fn owner(&self) -> domain::harness::HarnessId {
+        self.from.unwrap_or(self.harness)
+    }
+
+    /// Whether the harness loads the skill now: not one it turns off.
+    #[must_use]
+    pub fn loads(&self) -> bool {
+        !self.switch.as_ref().is_some_and(|switch| switch.off)
+    }
 }
 
 impl ResourceDetail {

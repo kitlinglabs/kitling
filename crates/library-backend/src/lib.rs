@@ -60,6 +60,7 @@ mod own_delivery;
 pub mod own_writes;
 mod plugin_adoption;
 pub mod plugin_cache;
+mod plugin_duplicates;
 mod plugin_move;
 mod project_removal;
 mod recovery;

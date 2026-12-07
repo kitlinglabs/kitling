@@ -9,13 +9,20 @@
 //! known to Kitling, so a plugin with no explicit entry is never treated as enabled. A
 //! marketplace's repository is its `[marketplaces.<name>] source` when `source_type = "git"`.
 //! A cached plugin no `config.toml` enables is reported as installed but disabled.
+//!
+//! One skill of a plugin is turned off by a `[[skills.config]]` entry in the user's
+//! `config.toml` (checked 2026-12-07 against Codex 0.144): `enabled = false` with exactly one
+//! selector, `name` (the plugin's skills are named `<plugin>:<skill>`) or `path` (the absolute
+//! path of its `SKILL.md`), the last matching entry winning.
 
 use super::{
-    Enablement, HarnessPlugins, InstallScope, MAX_PLUGINS, MAX_VERSIONS, PluginId, PluginRecords,
-    RecordedInstall, project_enablement, read_record, real_subfolders, repository_identity,
+    Enablement, HarnessPlugins, InstallScope, MAX_PLUGINS, MAX_SKILL_RULES, MAX_VERSIONS, PluginId,
+    PluginRecords, RecordedInstall, SkillRule, SkillRules, project_enablement, read_record,
+    real_subfolders, repository_identity,
 };
 use domain::library::Project;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use toml::Value;
 
 // The reader signature is shared with readers whose format can be unreadable.
@@ -44,6 +51,7 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
                 // Codex records no commit, and its version folders are not one version.
                 commit: None,
                 version: None,
+                owner: None,
             });
         }
     }
@@ -64,6 +72,10 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
         projects,
         unreadable_project,
         managed_off: std::collections::BTreeSet::new(),
+        skill_rules: Some(SkillRules {
+            rules: user_config.as_ref().map_or_default(skill_rules),
+            namespaced: true,
+        }),
     })
 }
 
@@ -98,6 +110,29 @@ fn marketplaces(config: &toml::Table) -> BTreeMap<String, String> {
                 .then(|| repository_identity(field("source")?))
                 .flatten()
                 .map(|repository| (name.clone(), repository))
+        })
+        .collect()
+}
+
+/// The user's `[[skills.config]]` entries, in order: one selector each, or the entry is skipped.
+fn skill_rules(config: &toml::Table) -> Vec<SkillRule> {
+    config
+        .get("skills")
+        .and_then(|skills| skills.get("config"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_SKILL_RULES)
+        .filter_map(|entry| {
+            let enabled = entry.get("enabled").and_then(Value::as_bool)?;
+            let field = |key: &str| entry.get(key).and_then(Value::as_str);
+            match (field("name").map(str::trim), field("path")) {
+                (Some(name), None) if !name.is_empty() => {
+                    Some(SkillRule::Name(name.to_owned(), enabled))
+                }
+                (None, Some(path)) => Some(SkillRule::Path(PathBuf::from(path), enabled)),
+                _ => None,
+            }
         })
         .collect()
 }

@@ -123,6 +123,16 @@ pub(crate) fn remove_title(name: &str) -> String {
     format!("Remove {}?", visible_text(name))
 }
 
+/// Remove… on a marketplace: "Remove acme/team-plugins and its 3 plugins?".
+pub(crate) fn remove_marketplace_title(name: &str, plugins: usize) -> String {
+    let plugins = if plugins == 1 {
+        "its plugin".to_owned()
+    } else {
+        format!("its {plugins} plugins")
+    };
+    format!("Remove {} and {plugins}?", visible_text(name))
+}
+
 pub(crate) fn stop_member_title(name: &str) -> String {
     format!("Stop updates to {}?", visible_text(name))
 }

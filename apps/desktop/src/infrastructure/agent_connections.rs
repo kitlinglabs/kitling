@@ -97,6 +97,61 @@ impl AgentSetup for AgentConnections {
             tracing::warn!(%error, "could not ask macOS to install the command line tools");
         }
     }
+
+    fn uninstall_plugin(&self, harness: HarnessId, id: &str) -> Result<(), String> {
+        if !self.reach.permits("running a harness's plugin uninstall") {
+            return Ok(());
+        }
+        let command = runtime::harness_cli::find_command(
+            harness,
+            std::env::var_os("PATH").as_deref(),
+            home_directory().as_deref(),
+        );
+        runtime::harness_cli::uninstall_plugin(harness, id, command.as_deref())
+            .map_err(|error| error.to_string())?;
+        // Amp loads every version Claude Code leaves in its cache: clear the ones it left.
+        if harness == HarnessId::ClaudeCode
+            && let Some(cache) = harnesses::plugins::plugin_cache(
+                &harnesses::inventory::HarnessEnvironment::from_current_process(),
+                harness,
+            )
+        {
+            let removed = runtime::plugin_leftovers::remove_leftover_versions(&cache, id);
+            tracing::info!(removed, "cleared plugin versions Claude Code left");
+        }
+        Ok(())
+    }
+
+    fn switch_plugin_skill(
+        &self,
+        harness: HarnessId,
+        name: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        if !self
+            .reach
+            .permits("turning a harness's plugin skill off or on")
+        {
+            return Ok(());
+        }
+        // Amp has no switch of its own: a placeholder in its skills folder hides the plugin's.
+        let environment = harnesses::inventory::HarnessEnvironment::from_current_process();
+        if harnesses::skill_placeholders::folder(&environment, harness).is_some() {
+            return if enabled {
+                harnesses::skill_placeholders::remove(&environment, harness, name)
+            } else {
+                harnesses::skill_placeholders::write(&environment, harness, name)
+            }
+            .map_err(|error| error.to_string());
+        }
+        let command = runtime::harness_cli::find_command(
+            harness,
+            std::env::var_os("PATH").as_deref(),
+            home_directory().as_deref(),
+        );
+        runtime::harness_cli::switch_plugin_skill(harness, name, enabled, command.as_deref())
+            .map_err(|error| error.to_string())
+    }
 }
 
 const MCP_SERVER_NAME: &str = "kitling";

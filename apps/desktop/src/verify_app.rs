@@ -114,6 +114,23 @@ impl AgentSetup for ConnectedAgentSetup {
     fn install_command_line_tools(&self) {
         self.0.install_command_line_tools();
     }
+
+    fn uninstall_plugin(
+        &self,
+        harness: domain::harness::HarnessId,
+        id: &str,
+    ) -> Result<(), String> {
+        self.0.uninstall_plugin(harness, id)
+    }
+
+    fn switch_plugin_skill(
+        &self,
+        harness: domain::harness::HarnessId,
+        name: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        self.0.switch_plugin_skill(harness, name, enabled)
+    }
 }
 
 pub(crate) struct KitlingVerify;

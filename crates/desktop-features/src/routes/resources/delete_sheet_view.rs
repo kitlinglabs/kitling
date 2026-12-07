@@ -4,21 +4,22 @@
 
 use crate::routes::resources::delete_sheet_presenters::{
     CANCEL, CHANGED_SINCE_OPENED, CHECK_AGAIN, CHECKING, FolderRow, SHOW_IN_FINDER, SheetAction,
-    SheetBody, TRY_AGAIN, show_folders,
+    SheetBody, TRY_AGAIN, UNINSTALL_TAKES_ALL, show_folders,
 };
 use crate::routes::resources::resource_route::ResourceRoute;
 use crate::routes::resources::resource_route::delete::sheet::DeleteSheet;
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
-use desktop_ui::primitives::status::{Tone, busy_line, text_line, warning_line};
+use desktop_ui::primitives::status::{Tone, busy_line, muted_line, text_line, warning_line};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Render, Role, SharedString, Subscription,
     WeakEntity, Window, div, prelude::*,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, checkbox::Checkbox, h_flex,
+    v_flex,
 };
 
 type Action = fn(&ResourceRoute, &mut Window, &mut Context<ResourceRoute>);
@@ -163,6 +164,42 @@ impl DeleteSheetView {
             .into_any_element()
     }
 
+    /// One tick per plugin a harness still loads a deleted Resource from, unticked, with what
+    /// uninstalling takes under them; `None` when there is no such plugin.
+    fn uninstall_choices(&self, cx: &App) -> Option<AnyElement> {
+        let offers = self.sheet.read(cx).uninstall_offers();
+        if offers.is_empty() {
+            return None;
+        }
+        let rows = offers
+            .into_iter()
+            .enumerate()
+            .map(|(index, (offer, chosen))| {
+                let sheet = self.sheet.downgrade();
+                Checkbox::new(("delete-sheet-uninstall", index))
+                    .label(offer.label())
+                    .checked(chosen)
+                    .on_click(move |_, _, cx| {
+                        let _ = sheet.update(cx, |sheet, cx| {
+                            sheet.toggle_uninstall(&offer);
+                            cx.notify();
+                        });
+                    })
+            });
+        Some(
+            v_flex()
+                .id("delete-sheet-uninstall-choices")
+                .gap_1p5()
+                .children(rows)
+                .child(muted_line(
+                    "delete-sheet-uninstall-note",
+                    UNINSTALL_TAKES_ALL,
+                    cx,
+                ))
+                .into_any_element(),
+        )
+    }
+
     #[allow(clippy::too_many_lines)] // One sheet body, read top to bottom.
     fn render_body(&self, cx: &App) -> AnyElement {
         let sheet = self.sheet.read(cx);
@@ -201,6 +238,9 @@ impl DeleteSheetView {
                 v_flex()
                     .gap_3()
                     .child(text_line("delete-sheet-sentence", sentence).text_sm())
+                    .when_some(self.uninstall_choices(cx), |this, choices| {
+                        this.child(choices)
+                    })
                     .children(member_lines.into_iter().enumerate().map(|(index, line)| {
                         warning_line(("delete-sheet-member", index), line, Tone::Warning, cx)
                     }))

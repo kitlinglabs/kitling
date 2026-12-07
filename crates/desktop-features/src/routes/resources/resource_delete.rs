@@ -10,7 +10,7 @@ use crate::routes::library::library_session_controller::open_sheet_dialog;
 use crate::routes::library::sheet_dialogs::Sheet;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::delete_sheet_presenters::{
-    COULDNT_CHECK, MemberReview, SheetAction, SheetMember,
+    COULDNT_CHECK, MemberReview, SheetAction, SheetMember, skill_switches,
 };
 use crate::routes::resources::delete_sheet_view::DeleteSheetView;
 use crate::routes::resources::resource_presenters::{
@@ -753,7 +753,19 @@ impl ResourceRoute {
                 })
             })
             .collect::<Vec<_>>();
+        // The ticked plugin uninstalls run beside the delete: each is the harness's own
+        // command, and the plugin goes from the harness whatever the Library's delete does. So
+        // do the plugin skills a harness can turn off on their own (Codex's).
+        let uninstalls = sheet.chosen_uninstalls();
+        let switches = skill_switches(
+            queue
+                .iter()
+                .flat_map(|(_, _, plan)| plan.plugin_loads.iter()),
+            false,
+        );
         self.close_delete_sheet(window, cx);
+        Self::uninstall_with_notices(uninstalls, window, cx);
+        Self::switch_skills(switches, window, cx);
         if !single {
             self.delete_in_turn(queue, window, cx);
             return;

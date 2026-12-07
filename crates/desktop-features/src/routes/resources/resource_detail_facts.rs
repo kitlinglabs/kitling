@@ -18,10 +18,12 @@ use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     COPY_COMMAND, COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact,
-    KEEP_THEIRS, OPEN_OTHER_RESOURCE, PermissionsFact, PluginLine, PluginLineState, REMOVE_COPY,
-    REMOVING_COPY, REVIEW_PROJECT, SHOW_COPY_IN_FINDER, SavedCopyNoteLine, TURN_ON, TakenCopyKind,
-    TakenFileChoice, USE_UPDATE, VIEW_SAVED_COPY, attention_locations, attention_text,
-    built_in_locations, built_in_text, delivery_exception_copy,
+    KEEP_THEIRS, OPEN_OTHER_RESOURCE, PLUGIN_UNINSTALLED, PermissionsFact, PluginLine,
+    PluginLineState, PluginUninstallState, REMOVE_COPY, REMOVING_COPY, REVIEW_PROJECT,
+    SHOW_COPY_IN_FINDER, SavedCopyNoteLine, TURN_ON, TakenCopyKind, TakenFileChoice,
+    UNINSTALL_PLUGIN, UNINSTALLING_PLUGIN, USE_UPDATE, VIEW_SAVED_COPY, attention_locations,
+    attention_text, built_in_locations, built_in_text, delivery_exception_copy,
+    plugin_uninstall_failed,
 };
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, quiet_open_button,
@@ -198,18 +200,19 @@ impl RenderOnce for FactsStrip {
                     .enumerate()
                     .map(|(index, row)| publication_row(index, row, labels, &view, cx)),
             )
-            // Off, no harness loads it, so no plugin provides it anywhere.
+            // A harness that loads it from its own plugin still does when it is Off: the line
+            // says so, with Uninstall plugin where the harness's own command can remove it.
+            .children(
+                plugin_lines
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, line)| {
+                        line.state != PluginLineState::Settled || line.uninstall.is_some()
+                    })
+                    .map(|(index, line)| plugin_line(index, line, view.clone(), &inspector, cx)),
+            )
             .when(on, |this| {
                 this.children(
-                    plugin_lines
-                        .into_iter()
-                        .enumerate()
-                        .filter(|(_, line)| line.state != PluginLineState::Settled)
-                        .map(|(index, line)| {
-                            plugin_line(index, line, view.clone(), &inspector, cx)
-                        }),
-                )
-                .children(
                     excluded_targets
                         .iter()
                         .enumerate()
@@ -1328,11 +1331,13 @@ fn override_file_line(index: usize, text: SharedString) -> impl IntoElement {
         .child(text)
 }
 
-/// "Claude Code plugin ⓘ · Remove copy" (S4b): the harness loads the Resource from its own
-/// plugin, and Kitling's copy there can go. The reason is the ⓘ tooltip, which keyboard users
-/// reach by focusing it. What follows replaces itself in place: Remove copy (asks first), busy
-/// while it runs, then "Copy removed", or why nothing was removed with Try again; an edited
-/// copy only says so, and offers no removal: its taken copy line offers the choices.
+/// "Claude Code plugin ⓘ · Remove copy · Uninstall plugin" (S4b): the harness loads the
+/// Resource from its own plugin, and Kitling's copy there can go. The reason is the ⓘ tooltip,
+/// which keyboard users reach by focusing it. What follows replaces itself in place: Remove copy
+/// (asks first), busy while it runs, then "Copy removed", or why nothing was removed with Try
+/// again; an edited copy only says so, and offers no removal: its taken copy line offers the
+/// choices. Uninstall plugin (asks first) runs the harness's own uninstall for the whole plugin,
+/// busy while it runs, then "Plugin uninstalled", or "Couldn't uninstall" with Try again.
 fn plugin_line(
     index: usize,
     line: PluginLine,
@@ -1345,8 +1350,10 @@ fn plugin_line(
         reason,
         state,
         acted_on,
+        uninstall,
         ..
     } = line;
+    let uninstall_view = view.clone();
     let reason: SharedString = reason.into();
     let ring = cx.theme().ring;
     let remove = move |label: &'static str| {
@@ -1432,6 +1439,63 @@ fn plugin_line(
                 ))
                 .when(retry, |this| this.child(remove(TRY_AGAIN))),
         })
+        .children(
+            uninstall
+                .map(|uninstall| plugin_uninstall_controls(index, uninstall, &uninstall_view, cx)),
+        )
+}
+
+/// What follows a plugin line for its Uninstall plugin, in place: the action, busy while the
+/// harness's command runs, then "Plugin uninstalled", or why not with Try again.
+fn plugin_uninstall_controls(
+    index: usize,
+    uninstall: PluginUninstallState,
+    view: &WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> AnyElement {
+    let button = |label: &'static str| {
+        let view = view.clone();
+        app_button(
+            ("resource-plugin-provided-uninstall", index),
+            ButtonRole::Neutral,
+        )
+        .label(label)
+        .xsmall()
+        .on_click(move |_, _, cx| {
+            let _ = view.update(cx, |_, cx| {
+                cx.emit(ResourceDetailEvent::UninstallPlugin(index));
+            });
+        })
+    };
+    let status = |label: SharedString, tone: Tone, icon: IconName| {
+        status_line(
+            ("resource-plugin-uninstall-status", index),
+            label,
+            tone,
+            icon,
+            cx,
+        )
+    };
+    match uninstall {
+        PluginUninstallState::Offered => button(UNINSTALL_PLUGIN).into_any_element(),
+        PluginUninstallState::Running => button(UNINSTALLING_PLUGIN)
+            .icon(IconName::LoaderCircle)
+            .loading(true)
+            .into_any_element(),
+        PluginUninstallState::Uninstalled => {
+            status(PLUGIN_UNINSTALLED.into(), Tone::Neutral, IconName::Check).into_any_element()
+        }
+        PluginUninstallState::Failed(reason) => h_flex()
+            .items_center()
+            .gap_2()
+            .child(status(
+                plugin_uninstall_failed(&reason).into(),
+                Tone::Warning,
+                IconName::TriangleAlert,
+            ))
+            .child(button(TRY_AGAIN))
+            .into_any_element(),
+    }
 }
 
 /// The one delivery exception: "Not in Codex yet" in words, or an outside change with View

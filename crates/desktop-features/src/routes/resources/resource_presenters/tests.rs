@@ -119,6 +119,9 @@ pub(crate) fn provided_by_acme(
         target_id: target_id.into(),
         plugin: "acme-tools".into(),
         marketplace_repository: None,
+        plugin_id: None,
+        switch: None,
+        from: None,
     }];
     if removable {
         detail.removable_copies = vec![target_id.into()];
@@ -147,7 +150,7 @@ fn plugin_state(
     detail: &engine::read_models::ResourceDetail,
     removal: Option<&PluginCopyRemoval>,
 ) -> PluginLineState {
-    let lines = plugin_lines(detail, removal);
+    let lines = plugin_lines(detail, removal, None);
     assert_eq!(lines.len(), 1, "one provided Target, one line");
     lines[0].state
 }
@@ -176,7 +179,7 @@ fn a_plugin_provided_target_shows_one_line_and_its_copy_asks_for_nothing_else() 
     ]);
 
     assert_eq!(
-        plugin_lines(&detail, None),
+        plugin_lines(&detail, None, None),
         [PluginLine {
             target_id: "target-ClaudeCode".into(),
             harness: domain::harness::HarnessId::ClaudeCode,
@@ -184,6 +187,7 @@ fn a_plugin_provided_target_shows_one_line_and_its_copy_asks_for_nothing_else() 
             reason: "Loaded from its own plugin, acme-tools.".into(),
             state: PluginLineState::Removable,
             acted_on: false,
+            uninstall: None,
         }]
     );
     assert_eq!(delivery_exception(&detail, None), None);
@@ -202,6 +206,9 @@ fn the_remove_copy_alert_names_the_marketplace_repository() {
         target_id: "target".into(),
         plugin: "acme-tools".into(),
         marketplace_repository: Some("github.com/acme/marketplace".into()),
+        plugin_id: None,
+        switch: None,
+        from: None,
     };
     assert_eq!(
         remove_copy_prompt_detail("Claude Code", &provided),
@@ -340,7 +347,7 @@ fn remove_copy_steps_replace_the_action_in_place() {
             retry: true
         }
     );
-    assert!(plugin_lines(&detail, Some(&removal(PluginCopyPhase::Removing)))[0].acted_on);
+    assert!(plugin_lines(&detail, Some(&removal(PluginCopyPhase::Removing)), None)[0].acted_on);
     let elsewhere = PluginCopyRemoval {
         resource_id: desktop_app::test_id("resource-2"),
         ..removal(PluginCopyPhase::Removing)
@@ -383,8 +390,11 @@ fn several_provided_targets_list_in_order_with_their_project() {
             target_id: "target-Codex".into(),
             plugin: "acme-tools".into(),
             marketplace_repository: None,
+            plugin_id: None,
+            switch: None,
+            from: None,
         });
-    let texts = plugin_lines(&detail, None)
+    let texts = plugin_lines(&detail, None, None)
         .into_iter()
         .map(|line| line.text)
         .collect::<Vec<_>>();
@@ -1503,4 +1513,47 @@ fn permissions_fact_distinguishes_strippable_and_unreadable_declined_permissions
     detail.permissions_unreadable = true;
     assert_eq!(permissions_fact(&detail), Some(PermissionsFact::Unreadable));
     assert_eq!(PermissionsFact::Unreadable.text(), PERMISSIONS_UNREADABLE);
+}
+
+/// Cursor's line names Claude Code's plugin and offers Claude Code's uninstall; the alert says
+/// Cursor stops loading it too.
+#[test]
+fn a_cursor_line_for_a_claude_code_plugin_names_and_uninstalls_it_as_claude_codes() {
+    let mut detail = provided_detail(&[(
+        domain::harness::HarnessId::Cursor,
+        InstallationStatus::InSync,
+    )]);
+    detail.targets.push(test_target(
+        "target-Cursor",
+        domain::harness::HarnessId::Cursor,
+    ));
+    detail.plugin_provided = vec![engine::read_models::PluginProvidedTarget {
+        target_id: "target-Cursor".into(),
+        plugin: "prompt-engineering".into(),
+        marketplace_repository: None,
+        plugin_id: Some("prompt-engineering@agentika-marketplace".into()),
+        switch: None,
+        from: Some(domain::harness::HarnessId::ClaudeCode),
+    }];
+    let [line] = plugin_lines(&detail, None, None)
+        .try_into()
+        .unwrap_or_else(|lines: Vec<PluginLine>| panic!("{lines:?}"));
+    assert_eq!(
+        line.reason,
+        "Loaded from Claude Code’s prompt-engineering plugin."
+    );
+    assert_eq!(line.uninstall, Some(PluginUninstallState::Offered));
+    assert_eq!(
+        uninstall_plugin_prompt(
+            "Claude Code",
+            "prompt-engineering",
+            "prompt-engineering@agentika-marketplace",
+            &["Cursor"]
+        )
+        .1,
+        "Claude Code stops loading every skill, agent and command in prompt-engineering, and its \
+         hooks and MCP servers. Cursor loads Claude Code’s plugins, so it stops loading \
+         prompt-engineering too. Kitling runs Claude Code’s own uninstall for \
+         prompt-engineering@agentika-marketplace."
+    );
 }

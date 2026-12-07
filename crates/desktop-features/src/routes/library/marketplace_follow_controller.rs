@@ -140,6 +140,19 @@ impl LibrarySessionController {
         .detach();
     }
 
+    /// Stops following a marketplace whose plugin sources were just removed, and shows it
+    /// unfollowed on its Discover page.
+    pub(crate) fn unfollow_removed_marketplace(
+        &self,
+        catalog: domain::upstream::ProposedSource,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_follow(MarketplaceFollowWrite::Unfollow { catalog }, cx);
+        self.discover_picks()
+            .clone()
+            .update(cx, |picks, cx| picks.follow_saving(Some(false), cx));
+    }
+
     fn record_follow(&self, write: MarketplaceFollowWrite, cx: &Context<Self>) {
         let Some(library) = self.library_id() else {
             return;

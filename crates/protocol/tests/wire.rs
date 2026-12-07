@@ -233,6 +233,7 @@ fn golden_turn_off_request_and_reply() -> TestResult {
                     reason: engine::mutations::CopyLeftReason::Changed,
                 },
             ],
+            plugin_loads: Vec::new(),
         }],
         refused: Vec::new(),
     };

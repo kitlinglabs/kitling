@@ -941,9 +941,106 @@ fn codex_reads_only_the_skills_of_a_plugin() -> TestResult {
     );
     assert_eq!(
         plugin_harnesses_loading(ResourceKind::Skill),
-        [HarnessId::ClaudeCode, HarnessId::Codex]
+        [
+            HarnessId::ClaudeCode,
+            HarnessId::Codex,
+            HarnessId::Gemini,
+            HarnessId::Copilot
+        ],
+        "Cursor loads Claude Code's plugins but never waits for them"
     );
     assert!(plugin_harnesses_loading(ResourceKind::Instruction).is_empty());
+    Ok(())
+}
+
+/// Codex turns one skill of a plugin off with `[[skills.config]]`, by the name it gives the
+/// skill (`<manifest name>:<skill>`) or by its `SKILL.md` path, the last matching entry winning.
+/// Claude Code has no such switch.
+#[test]
+fn codex_reads_which_plugin_skills_its_settings_turn_off() -> TestResult {
+    let fixture = Fixture::new()?;
+    let folder = codex_plugin(&fixture, "1.0.0")?;
+    write(
+        &folder.join("skills/changelog/SKILL.md"),
+        &SKILL.replace("name: release-notes", "name: changelog"),
+    )?;
+    write(
+        &folder.join(".codex-plugin/plugin.json"),
+        r#"{"name": "tools"}"#,
+    )?;
+    enabled_user_plugin(&fixture)?;
+    let config = fixture.home.join(".codex/config.toml");
+    let enabled = "[plugins.\"acme-tools@acme\"]\nenabled = true\n";
+    let switches = || {
+        let (_, inventory) = fixture.observe(&[]);
+        let mut switches = inventory
+            .members()
+            .iter()
+            .map(|member| {
+                (
+                    member.harness,
+                    member
+                        .switch
+                        .as_ref()
+                        .map(|switch| (switch.name.clone(), switch.off)),
+                )
+            })
+            .collect::<Vec<_>>();
+        switches.sort();
+        switches
+    };
+    let on = |name: &str, off: bool| (HarnessId::Codex, Some((name.to_owned(), off)));
+
+    write(&config, enabled)?;
+    assert_eq!(
+        switches(),
+        [
+            (HarnessId::ClaudeCode, None),
+            on("tools:changelog", false),
+            on("tools:release-notes", false),
+        ],
+        "named by the manifest; Claude Code has no switch"
+    );
+
+    let off_by_name =
+        format!("{enabled}[[skills.config]]\nname = \"tools:release-notes\"\nenabled = false\n");
+    write(&config, &off_by_name)?;
+    assert_eq!(
+        switches(),
+        [
+            (HarnessId::ClaudeCode, None),
+            on("tools:changelog", false),
+            on("tools:release-notes", true),
+        ],
+        "only the one skill is off"
+    );
+
+    let entrypoint = folder.join("skills/release-notes/SKILL.md");
+    write(
+        &config,
+        &format!(
+            "{off_by_name}[[skills.config]]\npath = \"{}\"\nenabled = true\n",
+            entrypoint.display()
+        ),
+    )?;
+    assert_eq!(
+        switches()[2],
+        on("tools:release-notes", false),
+        "a later entry for its path turns it on again"
+    );
+
+    write(
+        &config,
+        &format!(
+            "{enabled}[[skills.config]]\nname = \"tools:release-notes\"\npath = \"{}\"\nenabled = false\n",
+            entrypoint.display()
+        ),
+    )?;
+    assert_eq!(
+        switches()[2],
+        on("tools:release-notes", false),
+        "an entry with two selectors is not a rule"
+    );
     Ok(())
 }
 
@@ -1271,6 +1368,293 @@ fn a_clone_catalog_is_read_locally_and_never_through_a_link() -> TestResult {
     assert!(
         matches!(&read, Err(crate::marketplace::CatalogError::Invalid(reason)) if reason == "its folder is a link"),
         "{read:?}"
+    );
+    Ok(())
+}
+
+/// Gemini CLI loads an extension's skills unless `extension-enablement.json` turns the
+/// extension off where it runs; `skills.disabled` in its settings turns one skill off by its
+/// bare name, in any case. A linked extension and an install in progress provide nothing.
+#[test]
+fn gemini_extensions_provide_their_skills_and_settings_turn_one_off() -> TestResult {
+    let fixture = Fixture::new()?;
+    let extensions = fixture.home.join(".gemini/extensions");
+    let extension = extensions.join("acme");
+    write(
+        &extension.join("gemini-extension.json"),
+        r#"{"name": "acme", "version": "1.0.0"}"#,
+    )?;
+    write(&extension.join("skills/release-notes/SKILL.md"), SKILL)?;
+    write(
+        &extensions.join("linked/gemini-extension.json"),
+        r#"{"name": "linked", "version": "1.0.0"}"#,
+    )?;
+    write(&extensions.join("linked/skills/notes/SKILL.md"), SKILL)?;
+    write(
+        &extensions.join("linked/.gemini-extension-install.json"),
+        r#"{"type": "link", "source": "/elsewhere"}"#,
+    )?;
+    write(&extensions.join("half.lock/skills/notes/SKILL.md"), SKILL)?;
+    let observe = || {
+        let read = read_plugins(&fixture.environment, &[HarnessId::Gemini], &[], None)
+            .unwrap_or_else(|| panic!("a first observation always reads"));
+        read.plugins
+            .members
+            .iter()
+            .map(|member| {
+                (
+                    member.plugin.clone(),
+                    member.user,
+                    member
+                        .switch
+                        .as_ref()
+                        .map(|switch| (switch.name.clone(), switch.off)),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let loaded = |off| {
+        (
+            "acme".to_owned(),
+            true,
+            Some(("release-notes".to_owned(), off)),
+        )
+    };
+
+    assert_eq!(
+        observe(),
+        [loaded(false)],
+        "only the installed extension, on by default"
+    );
+
+    let settings = fixture.home.join(".gemini/settings.json");
+    write(&settings, r#"{"skills": {"disabled": ["Release-Notes"]}}"#)?;
+    assert_eq!(observe(), [loaded(true)], "turned off by name, in any case");
+
+    write(&settings, "{}")?;
+    write(
+        &extensions.join("extension-enablement.json"),
+        &format!(
+            r#"{{"acme": {{"overrides": ["!{}/*"]}}}}"#,
+            fixture.home.display()
+        ),
+    )?;
+    assert!(
+        observe().is_empty(),
+        "an extension turned off in the home folder loads nothing there"
+    );
+    Ok(())
+}
+
+/// Copilot CLI lists its plugins in `config.json` (with `//` comment lines); `enabledPlugins` in
+/// `settings.json` decides over a plugin's `enabled`, and `disabledSkills` turns one skill off by
+/// its bare name, in any case. Shapes as Copilot CLI 1.0.122 writes them.
+#[test]
+fn copilot_plugins_provide_their_skills_and_settings_turn_one_off() -> TestResult {
+    let fixture = Fixture::new()?;
+    let copilot = fixture.home.join(".copilot");
+    let installed = copilot.join("installed-plugins/awesome-copilot/aks-skills");
+    write(&installed.join("skills/release-notes/SKILL.md"), SKILL)?;
+    let direct = copilot.join("installed-plugins/_direct/acme-tools-323964e6");
+    write(
+        &direct.join("skills/changelog/SKILL.md"),
+        &SKILL.replace("release-notes", "changelog"),
+    )?;
+    write(
+        &copilot.join("config.json"),
+        &format!(
+            "// User settings belong in settings.json.\n// This file is managed automatically.\n\
+             {{\"installedPlugins\": [\
+             {{\"name\": \"acme-tools\", \"marketplace\": \"\", \"enabled\": false, \"cache_path\": {:?}}},\
+             {{\"name\": \"aks-skills\", \"marketplace\": \"awesome-copilot\", \"version\": \"1.0.20\", \
+             \"cache_path\": {:?}, \"enabled\": true}}]}}",
+            direct.display().to_string(),
+            installed.display().to_string()
+        ),
+    )?;
+    let settings = copilot.join("settings.json");
+    let observe = || {
+        let read = read_plugins(&fixture.environment, &[HarnessId::Copilot], &[], None)
+            .unwrap_or_else(|| panic!("a first observation always reads"));
+        let mut members = read
+            .plugins
+            .members
+            .iter()
+            .map(|member| {
+                (
+                    member.plugin.clone(),
+                    member
+                        .switch
+                        .as_ref()
+                        .map(|switch| (switch.name.clone(), switch.off)),
+                )
+            })
+            .collect::<Vec<_>>();
+        members.sort();
+        members
+    };
+    let loaded =
+        |plugin: &str, skill: &str, off| (plugin.to_owned(), Some((skill.to_owned(), off)));
+
+    write(&settings, "{\"enabledPlugins\": {}}")?;
+    assert_eq!(
+        observe(),
+        [loaded("aks-skills", "release-notes", false)],
+        "the direct install is off in config.json"
+    );
+
+    write(
+        &settings,
+        "{\"enabledPlugins\": {\"aks-skills@awesome-copilot\": false, \"acme-tools\": true}, \
+         \"disabledSkills\": [\"Changelog\"]}",
+    )?;
+    assert_eq!(
+        observe(),
+        [loaded("acme-tools", "changelog", true)],
+        "settings.json decides over config.json, and turns a skill off in any case"
+    );
+    Ok(())
+}
+
+/// Cursor loads the user-scope plugins Claude Code has on, as Claude Code's, but not when its
+/// own third-party setting is off; Claude Code's managed settings do not reach it.
+#[test]
+fn cursor_loads_claude_codes_plugins_unless_its_third_party_setting_is_off() -> TestResult {
+    let fixture = Fixture::new()?;
+    enabled_user_plugin(&fixture)?;
+    let observe = || {
+        let read = read_plugins(
+            &fixture.environment,
+            &[HarnessId::ClaudeCode, HarnessId::Cursor],
+            &[],
+            None,
+        )
+        .unwrap_or_else(|| panic!("a first observation always reads"));
+        let mut members = read
+            .plugins
+            .members
+            .iter()
+            .map(|member| (member.harness, member.from, member.user))
+            .collect::<Vec<_>>();
+        members.sort();
+        members
+    };
+    assert_eq!(
+        observe(),
+        [
+            (HarnessId::ClaudeCode, None, true),
+            (HarnessId::Cursor, Some(HarnessId::ClaudeCode), true)
+        ]
+    );
+
+    enable(&fixture.managed().join("managed-settings.json"), false)?;
+    assert_eq!(
+        observe(),
+        [(HarnessId::Cursor, Some(HarnessId::ClaudeCode), true)],
+        "Cursor reads no managed settings"
+    );
+
+    enable(&fixture.claude("settings.json"), false)?;
+    assert!(observe().is_empty(), "off in Claude Code, off in Cursor");
+
+    enable(&fixture.claude("settings.json"), true)?;
+    let storage = fixture.home.join(if cfg!(target_os = "macos") {
+        "Library/Application Support/Cursor/User/globalStorage/state.vscdb"
+    } else {
+        ".config/Cursor/User/globalStorage/state.vscdb"
+    });
+    fs::create_dir_all(storage.parent().ok_or("no parent")?)?;
+    let connection = rusqlite::Connection::open(&storage)?;
+    connection.execute_batch("CREATE TABLE ItemTable (key TEXT UNIQUE, value BLOB)")?;
+    connection.execute(
+        "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
+        [
+            "src.vs.platform.reactivestorage.browser.reactiveStorageServiceImpl.persistentStorage.applicationUser",
+            r#"{"thirdPartyExtensibilityEnabled": false}"#,
+        ],
+    )?;
+    drop(connection);
+    assert!(
+        observe().is_empty(),
+        "Cursor's third-party setting off, and Claude Code's managed false still holds"
+    );
+    Ok(())
+}
+
+#[test]
+fn amp_loads_every_cached_version_of_claude_codes_plugins_unless_a_placeholder_hides_it()
+-> TestResult {
+    let fixture = Fixture::new()?;
+    // Turned off in Claude Code, and an older version Claude Code left behind.
+    let current = fixture.plugin(SKILL)?;
+    fixture.install(&current, "user", None)?;
+    enable(&fixture.claude("settings.json"), false)?;
+    let left = fixture.claude("plugins/cache/acme/acme-tools/0.9.0");
+    write(&left.join("skills/release-notes/SKILL.md"), SKILL)?;
+    write(&left.join(".orphaned_at"), "1796630430763")?;
+    let observe = || {
+        let read = read_plugins(&fixture.environment, &[HarnessId::Amp], &[], None)
+            .unwrap_or_else(|| panic!("a first observation always reads"));
+        let mut members = read
+            .plugins
+            .members
+            .iter()
+            .map(|member| {
+                (
+                    member.version.clone(),
+                    member.from,
+                    member.user,
+                    member.switch.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        members.sort_by(|left, right| left.0.cmp(&right.0));
+        members
+    };
+    let switch = |off| {
+        Some(engine::read_models::SkillSwitch {
+            name: "release-notes".into(),
+            off,
+        })
+    };
+    assert_eq!(
+        observe(),
+        [
+            (
+                Some("0.9.0".into()),
+                Some(HarnessId::ClaudeCode),
+                true,
+                switch(false)
+            ),
+            (
+                Some("1.0.0".into()),
+                Some(HarnessId::ClaudeCode),
+                true,
+                switch(false)
+            ),
+        ],
+        "Claude Code's settings and records are not read"
+    );
+
+    crate::skill_placeholders::write(&fixture.environment, HarnessId::Amp, "release-notes")?;
+    assert!(
+        observe()
+            .iter()
+            .all(|(_, _, _, switch)| switch.as_ref().is_some_and(|switch| switch.off)),
+        "the placeholder turns it off in every version"
+    );
+    let first =
+        read_plugins(&fixture.environment, &[HarnessId::Amp], &[], None).ok_or("first read")?;
+    crate::skill_placeholders::remove(&fixture.environment, HarnessId::Amp, "release-notes")?;
+    assert!(
+        read_plugins(
+            &fixture.environment,
+            &[HarnessId::Amp],
+            &[],
+            Some(&first.state)
+        )
+        .is_some(),
+        "removing a placeholder is a change"
     );
     Ok(())
 }

@@ -207,6 +207,7 @@ impl SqliteLibraryBackend {
             },
             artifacts: self.resource_deletion_artifacts(resource, projects, targets, installations),
             linked_aliases: self.linked_alias_artifacts(resource, targets, installations),
+            plugin_loads: Vec::new(),
             created_at_ms: Utc::now().timestamp_millis(),
         }
     }

@@ -42,3 +42,16 @@ layouts = [{ layout = "project", prefix = ".github" }]
 
 [skill]
 paths = { user = "skills/{slug}", project = ".github/skills/{slug}" }
+
+# Copilot CLI's plugins (checked 2026-12-07 against Copilot CLI 1.0.122): installed below
+# ~/.copilot/installed-plugins/, listed in config.json `installedPlugins`; settings.json
+# `enabledPlugins` decides over their `enabled`, and `disabledSkills` turns single skills off by
+# name. See `plugins/copilot.rs`.
+[plugins]
+reader = "copilot"
+root = "config"
+cache = "installed-plugins"
+records = "config.json"
+kinds = ["skill"]
+user_settings = "settings.json"
+project_settings = [".github/copilot/settings.json"]

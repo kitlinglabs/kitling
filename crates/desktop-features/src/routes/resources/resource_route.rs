@@ -28,8 +28,8 @@ use crate::routes::library::library_session_controller::{
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::resource_inspector::{ResourceInspectorEvent, ResourceInspectorView};
 use crate::routes::resources::resource_presenters::{
-    PluginCopyRemoval, current_plugin_name, resource_invocation_command, resource_local_path,
-    resource_row_local_path,
+    PluginCopyRemoval, PluginUninstall, current_plugin_name, resource_invocation_command,
+    resource_local_path, resource_row_local_path,
 };
 use crate::routes::resources::resource_route_view::ResourceRouteView;
 use crate::routes::resources::selection::Selection;
@@ -64,6 +64,8 @@ pub(crate) mod delete;
 pub(crate) mod detail_view;
 #[path = "resource_edit_controller.rs"]
 mod edit_controller;
+#[path = "resource_plugin_uninstall.rs"]
+mod plugin_uninstall;
 #[path = "resource_tags.rs"]
 mod tags;
 #[path = "resource_turn_off.rs"]
@@ -416,6 +418,7 @@ pub(crate) struct ResourceRoute {
     settings_route: Entity<SettingsRoute>,
     mutation_state: Entity<MutationState>,
     plugin_copy_removal: Option<PluginCopyRemoval>,
+    plugin_uninstall: Option<PluginUninstall>,
     pub(crate) delete_sheet: Entity<delete::sheet::DeleteSheet>,
     awaiting_listing: Option<ResourceId>,
     pending_row_open: Option<(ResourceId, PendingRowOpen)>,
@@ -498,6 +501,7 @@ impl ResourceRoute {
             settings_route,
             mutation_state,
             plugin_copy_removal: None,
+            plugin_uninstall: None,
             delete_sheet: cx.new(|_| delete::sheet::DeleteSheet::default()),
             awaiting_listing: None,
             pending_row_open: None,
@@ -1016,6 +1020,10 @@ impl ResourceRoute {
 
     pub(crate) const fn plugin_copy_removal(&self) -> Option<&PluginCopyRemoval> {
         self.plugin_copy_removal.as_ref()
+    }
+
+    pub(crate) const fn plugin_uninstall(&self) -> Option<&PluginUninstall> {
+        self.plugin_uninstall.as_ref()
     }
 
     pub(crate) fn set_plugin_copy_removal(

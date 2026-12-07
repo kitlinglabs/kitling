@@ -50,6 +50,55 @@ fn adoption_mutation_preserves_native_bytes_and_publishes_indexed_state()
     Ok(())
 }
 
+/// A scan that saw a copy just before Kitling deleted it must not bring it back: adopting the
+/// scan's candidates after the folder is gone adopts nothing (the rust-skills skills returned
+/// as new Resources four seconds after their deletion).
+#[test]
+fn a_candidate_whose_folder_is_gone_is_not_adopted() -> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    let gone = home.path().join(".cursor/skills/gone");
+    let kept = home.path().join(".cursor/skills/kept");
+    for (folder, name) in [(&gone, "gone"), (&kept, "kept")] {
+        fs::create_dir_all(folder)?;
+        fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: A skill\n---\n\n# {name}\n"),
+        )?;
+    }
+    let environment = HarnessEnvironment::for_home(home.path());
+    let scan = discover_native_resources(&environment, &[])?;
+    assert_eq!(scan.report.items.len(), 2);
+    fs::remove_dir_all(&gone)?;
+
+    let coordinator = test_coordinator(SqliteLibraryBackend::new(library.path(), environment));
+    let CommandResult::Mutation {
+        outcome:
+            MutationOutcome::Adoption {
+                adopted_count,
+                remaining_review_count,
+                failures,
+                ..
+            },
+        ..
+    } = coordinator.mutate(LibraryMutation::AdoptNativeResources {
+        candidates: scan.candidates.into_boxed_slice(),
+    })?
+    else {
+        return Err("adoption mutation did not complete".into());
+    };
+    let slugs: Vec<_> = load_test_snapshot(library.path())?
+        .resources
+        .iter()
+        .map(|resource| resource.slug.clone())
+        .collect();
+    assert_eq!(slugs, ["kept"]);
+    assert_eq!(adopted_count, 1);
+    assert_eq!(remaining_review_count, 0);
+    assert!(failures.is_empty(), "{failures:?}");
+    Ok(())
+}
+
 #[test]
 fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
 -> Result<(), Box<dyn Error>> {

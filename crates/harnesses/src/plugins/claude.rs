@@ -49,6 +49,8 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
         projects,
         unreadable_project,
         managed_off,
+        // Claude Code has no switch for one skill of a plugin.
+        skill_rules: None,
     })
 }
 
@@ -87,6 +89,7 @@ fn install(id: &PluginId, record: &Value) -> Option<RecordedInstall> {
         install_paths: vec![PathBuf::from(text("installPath")?)],
         commit: text("gitCommitSha").map(str::to_owned),
         version: text("version").map(str::to_owned),
+        owner: None,
     })
 }
 
@@ -103,7 +106,7 @@ fn marketplace_clones(value: &Value) -> BTreeMap<String, PathBuf> {
         .collect()
 }
 
-fn marketplace_repositories(value: &Value) -> BTreeMap<String, String> {
+pub(super) fn marketplace_repositories(value: &Value) -> BTreeMap<String, String> {
     let Value::Object(marketplaces) = value else {
         return BTreeMap::new();
     };

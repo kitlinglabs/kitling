@@ -1140,3 +1140,58 @@ fn a_switch_ends_a_running_copy_removal_at_once(cx: &mut gpui::TestAppContext) {
         assert_eq!(view.resource_route.read(cx).plugin_copy_removal(), None);
     });
 }
+
+/// A Resource a harness still loads from its own plugin: the sheet offers to uninstall that
+/// plugin too, unticked. Ticked, Delete also runs the harness's own uninstall, and its notice
+/// joins the delete's.
+#[gpui::test]
+fn a_ticked_plugin_uninstall_runs_with_the_delete(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    open_delete_sheet(&view, cx);
+    view.update_in(cx, |view, _, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.delete_sheet.update(cx, |sheet, _| {
+                sheet.edit_shown_plans(|plan| {
+                    plan.plugin_loads = vec![engine::read_models::PluginLoad {
+                        harness: domain::harness::HarnessId::ClaudeCode,
+                        plugin: "rust-skills".into(),
+                        plugin_id: Some("rust-skills@rust-skills".into()),
+                        switch: None,
+                        from: None,
+                    }];
+                });
+            });
+        });
+    });
+    let offers = sheet_state(&view, cx, sheet::DeleteSheet::uninstall_offers);
+    assert_eq!(
+        offers
+            .iter()
+            .map(|(offer, chosen)| (offer.label(), *chosen))
+            .collect::<Vec<_>>(),
+        [(
+            "Also uninstall rust-skills from Claude Code".to_owned(),
+            false
+        )]
+    );
+    view.update_in(cx, |view, _, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route
+                .delete_sheet
+                .update(cx, |sheet, _| sheet.toggle_uninstall(&offers[0].0));
+        });
+    });
+    assert_eq!(
+        sheet_state(&view, cx, sheet::DeleteSheet::chosen_uninstalls),
+        [offers[0].0.clone()]
+    );
+
+    press_delete_aged(&view, 0, cx);
+    settle_library(cx);
+    library.assert_deleted(&resource_id, "the delete did not run");
+    assert_eq!(
+        notice_count(cx),
+        2,
+        "the delete's notice and the uninstall's"
+    );
+}

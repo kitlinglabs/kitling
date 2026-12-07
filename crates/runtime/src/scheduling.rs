@@ -277,7 +277,7 @@ struct LibraryRuntimeMailbox {
     initial_background: InitialBackgroundState,
     closed: bool,
     reconciliation_step: Option<HarnessReconciliationScope>,
-    automatic_install: Option<HarnessReconciliationScope>,
+    automatic_install: Option<RunningAutomaticMutation>,
     committed_delivery: Option<HarnessReconciliationScope>,
     reconciliation_tally: ReconciliationTally,
 }
@@ -407,7 +407,11 @@ impl LibraryRuntimeMailbox {
                     .map(|mutation| &mutation.resume.scope),
             )
             .chain(&self.reconciliation_step)
-            .chain(&self.automatic_install)
+            .chain(
+                self.automatic_install
+                    .as_ref()
+                    .map(|running| &running.scope),
+            )
             .chain(&self.committed_delivery);
         let mut resource_ids = Vec::new();
         for scope in scopes {
@@ -575,6 +579,29 @@ pub struct AutomaticHarnessMutation {
     pub mutation: LibraryMutation,
     pub resume: HarnessReconciliationRequest,
     pub target_id: String,
+}
+
+impl AutomaticHarnessMutation {
+    /// The Resource whose Target this mutation writes, if it writes one.
+    fn resource_id(&self) -> Option<&ResourceId> {
+        match &self.mutation {
+            LibraryMutation::Install { plan } => Some(&plan.resource_id),
+            LibraryMutation::RemoveAvailability { plan } => Some(&plan.resource_id),
+            LibraryMutation::SyncCopies { resource_id, .. } => Some(resource_id),
+            _ => None,
+        }
+    }
+
+    fn writes(&self, resource_id: &ResourceId, target_id: &str) -> bool {
+        self.target_id == target_id && self.resource_id() == Some(resource_id)
+    }
+}
+
+/// The automatic Harness mutation the write lane is running.
+struct RunningAutomaticMutation {
+    scope: HarnessReconciliationScope,
+    resource_id: Option<ResourceId>,
+    target_id: String,
 }
 
 pub enum ScheduledLibraryWork {
@@ -991,6 +1018,20 @@ impl LibraryScheduler {
             || !mailbox.automatic_mutations.is_empty()
     }
 
+    /// Whether an automatic mutation writing `target_id` for `resource_id` is queued or running.
+    /// Another reconciliation request leaves that Target to it: a plan made now would observe
+    /// the folder before the queued write and fail once that write lands.
+    #[must_use]
+    pub fn automatic_mutation_pending(&self, resource_id: &ResourceId, target_id: &str) -> bool {
+        let mailbox = self.lock_mailbox();
+        mailbox.automatic_install.as_ref().is_some_and(|running| {
+            running.target_id == target_id && running.resource_id.as_ref() == Some(resource_id)
+        }) || mailbox
+            .automatic_mutations
+            .iter()
+            .any(|queued| queued.writes(resource_id, target_id))
+    }
+
     /// Records that the outcome of the Harness reconciliation work `lane` last ran (a step on
     /// the maintenance lane, an automatic install on the write lane) was published; a
     /// continuation it queued keeps the reconciliation busy. When nothing of the pass remains,
@@ -1163,7 +1204,11 @@ impl LibraryScheduler {
                 true
             }
             Some(ScheduledLibraryWork::AutomaticHarnessMutation(mutation)) => {
-                mailbox.automatic_install = Some(mutation.resume.scope.clone());
+                mailbox.automatic_install = Some(RunningAutomaticMutation {
+                    scope: mutation.resume.scope.clone(),
+                    resource_id: mutation.resource_id().cloned(),
+                    target_id: mutation.target_id.clone(),
+                });
                 true
             }
             _ => false,

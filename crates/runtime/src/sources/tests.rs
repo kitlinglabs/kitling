@@ -4169,13 +4169,14 @@ fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> Test
             .is_empty(),
         "file_approvals must record the auto-approved permission"
     );
+    // Cursor loads the plugin from Claude Code, so Kitling writes it no copy of its own.
     let cursor_skill = fixture
         .temp
         .path()
         .join("home/.cursor/skills/release-notes/SKILL.md");
     assert!(
-        fs::read_to_string(&cursor_skill)?.contains("allowed-tools: Bash(git push:*)"),
-        "locally adopted plugin delivers to Cursor with permissions intact without prompting"
+        !cursor_skill.exists(),
+        "Cursor gets the skill from Claude Code's plugin, not a second copy"
     );
     let [row] = store
         .harness_plugin_adoptions()?

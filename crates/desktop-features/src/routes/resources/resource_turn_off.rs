@@ -8,6 +8,9 @@
 use super::ResourceRoute;
 use crate::presenters::submission_error_message;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
+use crate::routes::resources::delete_sheet_presenters::{
+    plugin_loads_sentence, plugin_switch_sentence, skill_switches,
+};
 use crate::routes::resources::resource_presenters::{
     turn_off_failed, turn_off_report, turned_off_notice,
 };
@@ -94,7 +97,7 @@ impl ResourceRoute {
             }
         };
         let library = self.library.clone();
-        cx.spawn_in(window, async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = receiver.recv().await;
             let _ = cx.update(|window, cx| {
                 // The window moved to another Library: its answer ends without a word.
@@ -103,6 +106,21 @@ impl ResourceRoute {
                 }
                 let notification = match result {
                     Ok(LibraryMutationUpdate::Completed { outcome, .. }) => {
+                        // A harness that can turn one plugin skill off or on (Codex) is asked
+                        // to, so it follows the Library.
+                        let switches = match &outcome {
+                            MutationOutcome::TurnedOff { turned_off, .. } => skill_switches(
+                                turned_off
+                                    .iter()
+                                    .flat_map(|resource| resource.plugin_loads.iter()),
+                                false,
+                            ),
+                            MutationOutcome::TurnedOn {
+                                plugin_skills_off, ..
+                            } => skill_switches(plugin_skills_off, true),
+                            _ => Vec::new(),
+                        };
+                        let _ = this.update(cx, |_, cx| Self::switch_skills(switches, window, cx));
                         switched_notice(switch, announce, &targets, &outcome)
                     }
                     Ok(LibraryMutationUpdate::Error(error)) => {
@@ -163,6 +181,29 @@ fn switched_notice(
             &names_of(left),
             &first.reason,
         )));
+    }
+    // What harnesses do with them from their own plugins: one that turns the one skill off, and
+    // one that still loads it. The notice always says so, since nothing on screen shows it.
+    if let MutationOutcome::TurnedOff { turned_off, .. } = outcome {
+        let loads = turned_off
+            .iter()
+            .map(|resource| resource.plugin_loads.as_slice())
+            .collect::<Vec<_>>();
+        let them = loads.len() > 1;
+        let plugins = [
+            plugin_switch_sentence(&loads, them),
+            plugin_loads_sentence(&loads, them),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        if !plugins.is_empty() {
+            return Some(Notification::info(format!(
+                "{}. {}",
+                turned_off_notice(switch, &done),
+                plugins.join(" ")
+            )));
+        }
     }
     (announce == Announce::Always).then(|| Notification::success(turned_off_notice(switch, &done)))
 }

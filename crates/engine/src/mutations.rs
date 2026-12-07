@@ -140,6 +140,10 @@ pub enum MutationOutcome {
     TurnedOn {
         turned_on: Vec<ResourceId>,
         refused: Vec<RefusedResource>,
+        /// The plugin skills of the Resources turned on that their harness turns off
+        /// ([`crate::read_models::PluginLoad::loads`]), each once: what the app asks the harness
+        /// to turn on again.
+        plugin_skills_off: Vec<crate::read_models::PluginLoad>,
     },
     Retagged {
         resource_ids: Box<[ResourceId]>,
@@ -197,6 +201,8 @@ pub struct TurnedOffResource {
     pub resource_id: ResourceId,
     pub removed: usize,
     pub left: Vec<CopyLeft>,
+    /// Harnesses that still load it from one of their own plugins, which Turn off can't reach.
+    pub plugin_loads: Vec<crate::read_models::PluginLoad>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
