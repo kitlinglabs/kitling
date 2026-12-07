@@ -12,10 +12,10 @@ use crate::routes::library::library_session_controller::setup_sources::{
     SetupInstallDone, SetupSourceRead,
 };
 use crate::routes::setup::setup_sources::{
-    Adding, FIELD_ERROR, FIELD_LABEL, FIELD_PLACEHOLDER, ORGANIZATION_ROWS, POPULAR_SUGGESTIONS,
-    PRIVATE_NOTE, RowAction, RowGroups, SUGGESTED_HEADING, SUGGESTED_REASON, SourceOrigin,
-    SourceRow, SourceState, add_plugins_label, bring_to_top, group_rows, is_busy, popular_sources,
-    preview_count, removable, remove_label, row_action, row_status, source_address, state_after,
+    Adding, FIELD_ERROR, FIELD_LABEL, FIELD_PLACEHOLDER, ORGANIZATION_ROWS, PRIVATE_NOTE,
+    RowAction, RowGroups, SUGGESTED_HEADING, SUGGESTED_REASON, SourceOrigin, SourceRow,
+    SourceState, add_plugins_label, bring_to_top, group_rows, is_busy, preview_count, removable,
+    remove_label, row_action, row_status, source_address, state_after, suggested_sources,
 };
 use desktop_app::github_connection::Discovery;
 use desktop_app::github_session::{GitHubSession, GitHubState};
@@ -45,12 +45,12 @@ use std::sync::Arc;
 const SOURCES_PLACE: &str = "Settings → Sources";
 
 /// Who may fetch a row: a source the person typed, or one in their organizations (private,
-/// usually), gets their Git sign-in; a directory suggestion is fetched anonymously, as Discover
-/// fetches it. The GitHub token only finds repositories and is never used to fetch one.
+/// usually), gets their Git sign-in; a suggestion is fetched anonymously, as Discover fetches
+/// a directory entry. The GitHub token only finds repositories and is never used to fetch one.
 const fn authority(origin: SourceOrigin) -> FetchAuthority {
     match origin {
         SourceOrigin::Typed | SourceOrigin::Organization => FetchAuthority::User,
-        SourceOrigin::Popular => FetchAuthority::Anonymous,
+        SourceOrigin::Suggested => FetchAuthority::Anonymous,
     }
 }
 
@@ -75,7 +75,6 @@ pub(crate) struct SetupSourcesView {
     synced: Option<Arc<Discovery>>,
     all_organization_rows: bool,
     watching: bool,
-    suggesting: Option<Task<()>>,
     reads: HashMap<String, Task<()>>,
     subscriptions: Vec<Subscription>,
 }
@@ -95,7 +94,6 @@ impl SetupSourcesView {
             synced: None,
             all_organization_rows: false,
             watching: false,
-            suggesting: None,
             reads: HashMap::new(),
             subscriptions,
         }
@@ -219,47 +217,16 @@ impl SetupSourcesView {
             .collect()
     }
 
-    /// Fills the suggestions once: the most popular repositories in the Kitling directory,
-    /// never one Kitling already has. The directory is the one Discover read off the foreground
-    /// when it has; otherwise it is parsed in the background here.
+    /// Fills the suggestions once, never one Kitling already has.
     fn suggest(&mut self, window: &Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.suggested, true) {
             return;
         }
-        let directory = self
-            .library
-            .read(cx)
-            .discover_picks()
-            .read(cx)
-            .directory()
-            .to_vec();
-        if !directory.is_empty() {
-            self.add_suggestions(&directory, window, cx);
-            return;
-        }
-        let read = cx.background_spawn(async { runtime::discovery::bundled_directory() });
-        self.suggesting = Some(cx.spawn_in(window, async move |this, cx| {
-            let directory = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.add_suggestions(&directory, window, cx);
-                cx.notify();
-            });
-        }));
-    }
-
-    fn add_suggestions(
-        &mut self,
-        directory: &[Arc<runtime::discovery::DirectoryEntry>],
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let existing = self.existing_sources(cx);
-        let popular = popular_sources(directory, &existing, POPULAR_SUGGESTIONS);
         // Each suggestion is read at once, so its row says what it is (a repository to add,
         // or a marketplace to open) before anyone presses anything.
-        for source in popular {
+        for source in suggested_sources(&self.existing_sources(cx)) {
             self.rows
-                .push(SourceRow::new(source, SourceOrigin::Popular));
+                .push(SourceRow::new(source, SourceOrigin::Suggested));
             self.read(self.rows.len() - 1, Fetch::Preview, window, cx);
         }
     }
@@ -347,9 +314,9 @@ impl SetupSourcesView {
                     choosing: add,
                 };
             }
-            // A directory suggestion nobody asked for is dropped; an organization's
-            // repository says why it can't be read, since it is the person's own.
-            SetupSourceRead::Failed(_) if !add && origin == SourceOrigin::Popular => {
+            // A suggestion nobody asked for is dropped; an organization's repository says why
+            // it can't be read, since it is the person's own.
+            SetupSourceRead::Failed(_) if !add && origin == SourceOrigin::Suggested => {
                 self.rows.remove(index);
             }
             SetupSourceRead::Failed(message) => {

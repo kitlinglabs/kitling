@@ -313,9 +313,11 @@ pub(crate) fn show_more_label(total: usize, loaded: usize) -> String {
     format!("Show {} more", total.saturating_sub(loaded))
 }
 
+/// Where a row sharing its name came from: its folder, or for one with no folder of its own (made
+/// in Kitling, or from a source), the identifier harnesses call it by, which no two share.
 fn resource_row_origin(row: &ResourceListEntry) -> String {
     row.origin_summary.as_deref().map_or_else(
-        || format!("Kitling copy {}", row.id),
+        || format!("Identifier {}", row.slug),
         |folder| {
             format!(
                 "From {}",

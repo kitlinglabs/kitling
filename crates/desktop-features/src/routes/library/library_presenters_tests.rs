@@ -309,11 +309,16 @@ fn rows_sharing_a_name_say_where_each_came_from() {
             row("a", "agent-browser", Some("/work/one/skills")),
             row("b", "Agent-Browser", Some("/work/two/skills")),
             row("c", "unique", Some("/work/one/skills")),
+            ResourceListEntry {
+                slug: domain::identifiers::ResourceSlug::try_new("agent-browser-2".to_owned())
+                    .unwrap_or_else(|error| panic!("{error}")),
+                ..row("d", "agent-browser", None)
+            },
         ],
     );
 
     let labels = super::resource_row_labels(&page, None, 0);
-    let [first, second, unique] = &*labels else {
+    let [first, second, unique, own] = &*labels else {
         panic!("one label set per entry");
     };
     assert_ne!(first.accessible_label, second.accessible_label);
@@ -330,6 +335,11 @@ fn rows_sharing_a_name_say_where_each_came_from() {
     // A name that appears once needs no lead.
     assert_eq!(unique.description, "Drive a browser");
     assert_eq!(unique.accessible_label, "unique, Skill in the Library");
+    // One with no folder of its own says the identifier harnesses call it by, never its id.
+    assert_eq!(
+        own.description,
+        "Identifier agent-browser-2 · Drive a browser"
+    );
 }
 
 #[test]

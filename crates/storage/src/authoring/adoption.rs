@@ -431,21 +431,29 @@ where
 
         // Kitling's own bytes never become a Resource: a copy that holds exactly some Resource's
         // Library files or one of its delivered copies (seen through another Harness's folder, or
-        // left without a receipt by a crash) is that Resource, kept unchanged and given no source,
-        // so one that follows an upstream source keeps its one baseline. An untrusted Project's
-        // copy stays apart from the user's Resources as above.
+        // left without a receipt by a crash), or its same-slug Resource's Library files apart from
+        // the invocation fields Kitling writes, is that Resource, kept unchanged and given no
+        // source, so one that follows an upstream source keeps its one baseline. An untrusted
+        // Project's copy stays apart from the user's Resources as above.
         let candidate_untrusted = sources
             .iter()
             .any(|source| untrusted_project_source(source, &guards.trusted));
         if !candidate_untrusted
-            && let Some(resource) = snapshot.resources.iter().find(|resource| {
+            && let Some(index) = snapshot.resources.iter().position(|resource| {
                 resource.kind == kind
                     && (bundle_manifests_match(&resource.files, &manifest)
-                        || delivered_by_kitling(snapshot, resource, &manifest))
+                        || delivered_by_kitling(snapshot, resource, &manifest)
+                        || (resource.slug == slug
+                            && self.holds_library_files(
+                                (data_root, batch),
+                                resource,
+                                &entrypoint_path,
+                                &bundle,
+                            )))
             })
         {
             return Ok(PreparedNativeAdoption {
-                resource: resource.clone(),
+                resource: snapshot.resources[index].clone(),
                 bundle,
                 sources: Vec::new(),
                 writes_canonical: false,

@@ -30,6 +30,9 @@ listed, not as a maker) was added to it on 2026-12-06 for `janestreet/agent_skil
   request carries no credentials, cookies, or identifiers.
 - **Public by design.** Anyone can download the file. It holds only public GitHub and skills.sh
   facts; never put anything in it that could not go on the website.
+- **Checked every 6 hours at most** (decided 2026-12-06): when Discover opens and the last check
+  is older than that, and in the daily pass. The service publishes once a day, so a new listing
+  reaches the app the same day.
 
 ## Contract
 
@@ -91,8 +94,10 @@ listed, not as a maker) was added to it on 2026-12-06 for `janestreet/agent_skil
    `runtime::discovery::bundled_directory()`; `refresh_picks` refreshes the catalog and the
    directory together and hands each result to `DiscoverPicks` (`receive_directory`,
    `receive_refresh`). A failed directory refresh never empties Popular.
-3. Refresh at most once per 6 hours per data folder, on the first Discover visit of a session and
-   in the daily pass (`supervisor/sources.rs`, beside `refresh_catalog`).
+3. Refresh when Discover opens and the last check was more than 6 hours ago, and in the daily
+   pass (`supervisor/sources.rs`, beside `refresh_catalog`). The time of the last check is saved
+   beside the copy (`<data-dir>/catalog/directory-checked`), so restarting the app does not
+   trigger a check. A link miss (item 4) ignores the 6 hours.
 4. A link from the website that misses (`DiscoverLinkMissed`) forces one directory refresh, then
    retries the link once.
 5. `setup_sources_view.rs` reads the current directory, not the snapshot.
@@ -125,5 +130,4 @@ listed, not as a maker) was added to it on 2026-12-06 for `janestreet/agent_skil
 
 ## Open questions
 
-- Refresh interval: 6 hours, or daily only?
 - Whether to show "Updated <date>" from the payload's `collected` in Popular.

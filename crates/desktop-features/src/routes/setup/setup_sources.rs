@@ -12,12 +12,16 @@ use crate::routes::library::library_session_controller::one_click::{
 use crate::routes::setup::setup_presenters::library_size_label;
 use desktop_ui::primitives::status::Tone;
 use domain::upstream::{ProposedSource, UpstreamName};
-use runtime::discovery::DirectoryEntry;
 use runtime::sources::{GitPreview, Marketplace};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-pub(crate) const POPULAR_SUGGESTIONS: usize = 2;
+/// The repositories Setup suggests, chosen by hand: broad skill collections a new person can
+/// start from, never one that serves a single company's product.
+const SUGGESTED_SOURCES: [&str; 3] = [
+    "https://github.com/mattpocock/skills",
+    "https://github.com/obra/superpowers",
+    "https://github.com/anthropics/skills",
+];
 
 pub(crate) const FIELD_LABEL: &str = "Repository or marketplace address";
 pub(crate) const FIELD_PLACEHOLDER: &str = "github.com/owner/repository";
@@ -37,7 +41,7 @@ pub(crate) fn source_address(typed: &str) -> String {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SourceOrigin {
     Typed,
-    Popular,
+    Suggested,
     Organization,
 }
 
@@ -218,7 +222,7 @@ pub(crate) fn bring_to_top(rows: &mut Vec<SourceRow>, source: ProposedSource) ->
 }
 
 pub(crate) const SUGGESTED_HEADING: &str = "Suggested";
-pub(crate) const SUGGESTED_REASON: &str = "Popular in the Kitling directory";
+pub(crate) const SUGGESTED_REASON: &str = "Chosen by the Kitling team";
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub(crate) struct RowGroups {
@@ -233,7 +237,7 @@ pub(crate) fn group_rows(rows: &[SourceRow]) -> RowGroups {
         match row.origin {
             SourceOrigin::Typed => groups.own.push(index),
             SourceOrigin::Organization => groups.organization.push(index),
-            SourceOrigin::Popular => groups.suggested.push(index),
+            SourceOrigin::Suggested => groups.suggested.push(index),
         }
     }
     groups
@@ -241,7 +245,7 @@ pub(crate) fn group_rows(rows: &[SourceRow]) -> RowGroups {
 
 pub(crate) const fn suggestion_reason(origin: SourceOrigin) -> &'static str {
     match origin {
-        SourceOrigin::Popular => SUGGESTED_REASON,
+        SourceOrigin::Suggested => SUGGESTED_REASON,
         SourceOrigin::Typed | SourceOrigin::Organization => "",
     }
 }
@@ -346,37 +350,13 @@ pub(crate) fn add_plugins_label(count: usize) -> String {
     plugins_label(count, "Add ")
 }
 
-pub(crate) fn popular_sources(
-    entries: &[Arc<DirectoryEntry>],
-    skip: &[String],
-    count: usize,
-) -> Vec<ProposedSource> {
-    let mut installs: BTreeMap<String, (u64, ProposedSource)> = BTreeMap::new();
-    for entry in entries {
-        let identity = entry.source.url.identity();
-        let slot = installs.entry(identity).or_insert_with(|| {
-            (
-                0,
-                ProposedSource {
-                    url: entry.source.url.clone(),
-                    reference: None,
-                    path: None,
-                },
-            )
-        });
-        slot.0 = slot.0.saturating_add(entry.installs.unwrap_or_default());
-    }
-    let mut ranked: Vec<_> = installs
-        .into_iter()
-        .filter(|(identity, (total, _))| *total > 0 && !skip.contains(identity))
-        .collect();
-    ranked.sort_by(|(left_id, (left, _)), (right_id, (right, _))| {
-        right.cmp(left).then_with(|| left_id.cmp(right_id))
-    });
-    ranked
-        .into_iter()
-        .take(count)
-        .map(|(_, (_, source))| source)
+/// Setup's suggestions, in order, apart from any Kitling already has (`skip` holds lowercase
+/// identities).
+pub(crate) fn suggested_sources(skip: &[String]) -> Vec<ProposedSource> {
+    SUGGESTED_SOURCES
+        .iter()
+        .filter_map(|address| ProposedSource::parse(address, None, None).ok())
+        .filter(|source| !skip.contains(&source.url.identity().to_ascii_lowercase()))
         .collect()
 }
 
@@ -405,49 +385,21 @@ mod tests {
     }
 
     #[test]
-    fn popular_sources_rank_repositories_by_their_total_installs() {
-        let entry = |repository: &str, folder: &str, installs| {
-            let (owner, repo) = repository
-                .split_once('/')
-                .unwrap_or_else(|| panic!("expected owner/repo, got {repository}"));
-            let url = format!("https://github.com/{repository}");
-            Arc::new(DirectoryEntry {
-                kind: runtime::discovery::EntryKind::Skill,
-                name: folder.to_owned(),
-                source: ProposedSource::parse(&url, None, Some(folder)).unwrap_or_else(|error| {
-                    panic!("{error}");
-                }),
-                owner: owner.to_owned(),
-                repository: repo.to_owned(),
-                description: String::new(),
-                updated: None,
-                created: None,
-                licence: None,
-                installs: Some(installs),
-                stars: 0,
-                active_weeks: 0,
-                skills: None,
-                maker: false,
-                collected: chrono::NaiveDate::from_ymd_opt(2026, 11, 7)
-                    .unwrap_or_else(|| panic!("valid date")),
-            })
+    fn suggestions_are_the_chosen_repositories_apart_from_ones_already_added() {
+        let names = |skip: &[String]| -> Vec<String> {
+            suggested_sources(skip)
+                .iter()
+                .map(|source| source.url.short_name())
+                .collect()
         };
-        let entries = [
-            entry("small/one", "skills/a", 10),
-            entry("big/skills", "skills/a", 60),
-            entry("big/skills", "skills/b", 60),
-            entry("mid/skills", "skills/a", 100),
-            entry("added/already", "skills/a", 1_000),
-        ];
-        let picked = popular_sources(&entries, &["github.com/added/already".to_owned()], 2);
-        let names: Vec<_> = picked
-            .iter()
-            .map(|source| source.url.short_name())
-            .collect();
-        assert_eq!(names, ["big/skills", "mid/skills"]);
-        assert!(
-            picked.iter().all(|source| source.path.is_none()),
-            "the whole repository"
+        assert_eq!(
+            names(&[]),
+            ["mattpocock/skills", "obra/superpowers", "anthropics/skills"],
+            "every chosen address parses, in order"
+        );
+        assert_eq!(
+            names(&["github.com/obra/superpowers".to_owned()]),
+            ["mattpocock/skills", "anthropics/skills"]
         );
     }
 
@@ -602,8 +554,14 @@ mod tests {
     #[test]
     fn a_typed_address_always_lands_at_the_top() {
         let mut rows = vec![
-            SourceRow::new(source("https://github.com/acme/one"), SourceOrigin::Popular),
-            SourceRow::new(source("https://github.com/acme/two"), SourceOrigin::Popular),
+            SourceRow::new(
+                source("https://github.com/acme/one"),
+                SourceOrigin::Suggested,
+            ),
+            SourceRow::new(
+                source("https://github.com/acme/two"),
+                SourceOrigin::Suggested,
+            ),
         ];
         assert!(bring_to_top(
             &mut rows,
@@ -643,8 +601,14 @@ mod tests {
     #[test]
     fn suggestions_are_grouped_apart_from_typed_sources() {
         let mut rows = vec![
-            SourceRow::new(source("https://github.com/acme/one"), SourceOrigin::Popular),
-            SourceRow::new(source("https://github.com/acme/two"), SourceOrigin::Popular),
+            SourceRow::new(
+                source("https://github.com/acme/one"),
+                SourceOrigin::Suggested,
+            ),
+            SourceRow::new(
+                source("https://github.com/acme/two"),
+                SourceOrigin::Suggested,
+            ),
             SourceRow::new(
                 source("https://github.com/team/plugins"),
                 SourceOrigin::Organization,
@@ -677,8 +641,8 @@ mod tests {
     fn suggestions_say_why_they_are_offered() {
         let source = ProposedSource::parse("https://github.com/acme/tools", None, None)
             .unwrap_or_else(|error| panic!("{error}"));
-        let row = SourceRow::new(source.clone(), SourceOrigin::Popular);
-        assert_eq!(row_status(&row).0, "Popular in the Kitling directory");
+        let row = SourceRow::new(source.clone(), SourceOrigin::Suggested);
+        assert_eq!(row_status(&row).0, "Chosen by the Kitling team");
         assert_eq!(row.name(), "acme/tools");
         let typed = SourceRow::new(source, SourceOrigin::Typed);
         assert_eq!(row_status(&typed).0, "Checking github.com/acme/tools");

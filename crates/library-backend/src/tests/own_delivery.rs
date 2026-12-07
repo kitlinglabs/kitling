@@ -274,6 +274,63 @@ fn a_copy_of_a_delivered_copy_elsewhere_is_superseded() -> Result<(), Box<dyn Er
     Ok(())
 }
 
+/// A copy Kitling wrote of a plugin's Skill with another invocation policy (its frontmatter keys
+/// and Codex's `agents/openai.yaml`), left in Kitling's plugin folder with no receipt (a new
+/// Library on a machine an earlier one delivered to), holds nothing of the user's own: it is
+/// that member, never a second Resource of the same name.
+#[test]
+fn a_receiptless_copy_of_a_member_differing_only_by_invocation_policy_is_not_adopted()
+-> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    install(
+        &fixture,
+        &snapshot('a', &[("SKILL.md", NOTES, false)])?,
+        &[],
+    )?;
+    let count = resources(&fixture)?.len();
+    let copy = fixture
+        .home
+        .path()
+        .join(".claude/skills/kitling/skills/release-notes");
+    fs::create_dir_all(copy.join("agents"))?;
+    fs::write(
+        copy.join("SKILL.md"),
+        NOTES.replacen(
+            "---\n# Notes",
+            "autoinvoke: false\ndisable-model-invocation: true\n---\n# Notes",
+            1,
+        ),
+    )?;
+    fs::write(
+        copy.join("agents/openai.yaml"),
+        "policy:\n  allow_implicit_invocation: false\n",
+    )?;
+
+    let candidates = observe(&fixture)?;
+    assert!(
+        candidates.iter().any(|candidate| {
+            candidate
+                .item
+                .locations
+                .iter()
+                .any(|location| Path::new(&location.real_path).ends_with("skills/release-notes"))
+        }),
+        "the copy was not found"
+    );
+    adopt(&fixture, candidates)?;
+
+    let slugs = resources(&fixture)?
+        .into_iter()
+        .map(|resource| resource.slug.to_string())
+        .collect::<Vec<_>>();
+    assert!(
+        !slugs.iter().any(|slug| slug == "release-notes-2"),
+        "the copy became a second Resource: {slugs:?}"
+    );
+    assert_eq!(slugs.len(), count);
+    Ok(())
+}
+
 fn codex_render(name: &str, content: &str) -> Result<Files<String>, Box<dyn Error>> {
     let scratch = fixture_in(home_with_every_reader()?)?;
     let resource = ResourceAuthoring::default()

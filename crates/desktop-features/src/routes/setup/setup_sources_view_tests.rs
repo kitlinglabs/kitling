@@ -1,41 +1,8 @@
 //! Tests for `setup_sources_view.rs`.
 
 use super::*;
-use crate::routes::discover::discover_search::tests::repository;
 use crate::test_harness::{click, label_of};
 use gpui::TestAppContext;
-use runtime::discovery::DirectoryEntry;
-
-#[gpui::test]
-fn suggestions_reuse_the_directory_discover_read(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
-    let window = cx.add_empty_window();
-    let view = window.update(|window, cx| {
-        let library = LibrarySessionController::unattached(window, cx);
-        let picks = library.read(cx).discover_picks().clone();
-        picks.update(cx, |picks, cx| {
-            picks.receive_directory(
-                vec![Arc::new(DirectoryEntry {
-                    installs: Some(5),
-                    ..repository("acme", "tools", "")
-                })],
-                cx,
-            );
-        });
-        cx.new(|cx| SetupSourcesView::new(library, cx))
-    });
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.suggest(window, cx);
-            let suggested = view
-                .rows
-                .iter()
-                .map(|row| row.source.url.identity())
-                .collect::<Vec<_>>();
-            assert_eq!(suggested, ["github.com/acme/tools"]);
-        });
-    });
-}
 
 /// Typing a suggestion's address while its preview is still read makes it the person's own:
 /// the preview failing then says why on the row, rather than dropping it.
@@ -54,7 +21,7 @@ fn typing_a_suggestion_being_read_keeps_it_when_the_read_fails(cx: &mut TestAppC
     };
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let mut row = SourceRow::new(source(), SourceOrigin::Popular);
+            let mut row = SourceRow::new(source(), SourceOrigin::Suggested);
             row.state = SourceState::Checking { add: false };
             view.rows.push(row);
             assert!(!bring_to_top(&mut view.rows, source()));
