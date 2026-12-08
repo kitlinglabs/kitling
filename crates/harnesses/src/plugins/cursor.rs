@@ -12,16 +12,41 @@
 //! value of [`APPLICATION_USER_KEY`]; Kitling reads that one key without writing or locking
 //! (`immutable=1`). The file changes all the time, so it is never stamped: a changed setting is
 //! seen at the next plugin observation.
+//!
+//! Cursor's own marketplace plugins (checked the same day, `loadFromMarketplaceSource`) are
+//! different: at each start Cursor asks its account server which plugins are on
+//! (`listEnabledPlugins`), downloads a missing version into
+//! `~/.cursor/plugins/cache/<marketplace>/<plugin>/<version>/`, marks it [`CACHE_COMPLETE`], and
+//! deletes the older versions of a plugin that is on. A plugin turned off or uninstalled keeps
+//! its files, and nothing on disk says which plugins are on, so their members go to
+//! [`super::ObservedPlugins::cached`]: Kitling only says Cursor may load a skill of that name,
+//! and keeps delivering its own copy. Only Cursor's Plugins settings uninstall one: there is no
+//! command.
 
-use super::{HarnessPlugins, PluginRecords, claude};
+use super::{
+    HarnessPlugins, InstallScope, MAX_PLUGINS, MAX_VERSIONS, PluginId, PluginRecords,
+    RecordedInstall, claude, is_real_folder, real_subfolders,
+};
 use domain::harness::HarnessId;
 use domain::library::Project;
 use std::path::{Path, PathBuf};
 
 const APPLICATION_USER_KEY: &str = "src.vs.platform.reactivestorage.browser.reactiveStorageServiceImpl.persistentStorage.applicationUser";
 
+/// The file Cursor writes into a plugin version it finished downloading.
+pub(super) const CACHE_COMPLETE: &str = ".cache-complete";
+
 pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<PluginRecords> {
-    let mut records = claude::read(plugins, projects)?;
+    let claude = claude::read(plugins, projects).filter(|_| is_real_folder(&plugins.cache));
+    let own = plugins
+        .own_cache
+        .as_deref()
+        .filter(|cache| is_real_folder(cache))
+        .map(own_installs);
+    if claude.is_none() && own.is_none() {
+        return None;
+    }
+    let mut records = claude.unwrap_or_default();
     let home = plugins.root.parent();
     if home.is_some_and(|home| !loads_claude_plugins(&state_database(home))) {
         records.installs.clear();
@@ -29,7 +54,52 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
     for install in &mut records.installs {
         install.owner = Some(HarnessId::ClaudeCode);
     }
+    for install in own.into_iter().flatten() {
+        records.user.insert(install.id.clone(), true);
+        records.installs.push(install);
+    }
     Some(records)
+}
+
+/// Every version of a plugin Cursor finished downloading into `cache`, whatever its account
+/// server says about it.
+fn own_installs(cache: &Path) -> Vec<RecordedInstall> {
+    let mut installs = Vec::new();
+    for marketplace_folder in real_subfolders(cache, MAX_PLUGINS) {
+        for plugin_folder in real_subfolders(&marketplace_folder, MAX_PLUGINS) {
+            let (Some(marketplace), Some(plugin)) = (
+                marketplace_folder
+                    .file_name()
+                    .and_then(|name| name.to_str()),
+                plugin_folder.file_name().and_then(|name| name.to_str()),
+            ) else {
+                continue;
+            };
+            let Some(id) = PluginId::parse(&format!("{plugin}@{marketplace}")) else {
+                continue;
+            };
+            for version in real_subfolders(&plugin_folder, MAX_VERSIONS) {
+                if !std::fs::symlink_metadata(version.join(CACHE_COMPLETE))
+                    .is_ok_and(|metadata| metadata.is_file())
+                {
+                    continue;
+                }
+                installs.push(RecordedInstall {
+                    id: id.clone(),
+                    scope: InstallScope::User,
+                    version: version
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map(str::to_owned),
+                    install_paths: vec![version],
+                    commit: None,
+                    owner: None,
+                    unconfirmed_cache: Some(cache.to_path_buf()),
+                });
+            }
+        }
+    }
+    installs
 }
 
 /// Cursor's storage database below `home`.

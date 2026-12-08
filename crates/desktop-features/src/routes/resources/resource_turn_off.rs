@@ -9,7 +9,7 @@ use super::ResourceRoute;
 use crate::presenters::submission_error_message;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::delete_sheet_presenters::{
-    plugin_loads_sentence, plugin_switch_sentence, skill_switches,
+    plugin_loads_sentence, plugin_maybe_sentence, plugin_switch_sentence, skill_switches,
 };
 use crate::routes::resources::resource_presenters::{
     turn_off_failed, turn_off_report, turned_off_notice,
@@ -193,6 +193,7 @@ fn switched_notice(
         let plugins = [
             plugin_switch_sentence(&loads, them),
             plugin_loads_sentence(&loads, them),
+            plugin_maybe_sentence(&loads, them),
         ]
         .into_iter()
         .flatten()

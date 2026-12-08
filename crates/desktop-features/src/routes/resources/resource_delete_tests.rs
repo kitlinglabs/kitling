@@ -1158,6 +1158,7 @@ fn a_ticked_plugin_uninstall_runs_with_the_delete(cx: &mut gpui::TestAppContext)
                         plugin_id: Some("rust-skills@rust-skills".into()),
                         switch: None,
                         from: None,
+                        unconfirmed: false,
                     }];
                 });
             });

@@ -1658,3 +1658,46 @@ fn amp_loads_every_cached_version_of_claude_codes_plugins_unless_a_placeholder_h
     );
     Ok(())
 }
+
+#[test]
+fn cursors_own_marketplace_plugins_are_only_cached_never_provided() -> TestResult {
+    let fixture = Fixture::new()?;
+    let version = fixture
+        .home
+        .join(".cursor/plugins/cache/cursor-public/pstack/397c8660");
+    write(&version.join("skills/release-notes/SKILL.md"), SKILL)?;
+    write(
+        &version.join(".cursor-plugin/plugin.json"),
+        "{\"name\":\"pstack\"}",
+    )?;
+    write(&version.join(cursor::CACHE_COMPLETE), "")?;
+    let downloading = fixture
+        .home
+        .join(".cursor/plugins/cache/cursor-public/thermos/e46364b8");
+    write(&downloading.join("skills/thermos/SKILL.md"), SKILL)?;
+    let observe = |previous: Option<&PluginReadState>| {
+        read_plugins(&fixture.environment, &[HarnessId::Cursor], &[], previous)
+    };
+
+    let first = observe(None).ok_or("first read")?;
+    assert!(
+        first.plugins.members.is_empty(),
+        "nothing on disk says it is on"
+    );
+    assert_eq!(
+        first
+            .plugins
+            .cached
+            .iter()
+            .map(|member| (member.plugin.as_str(), member.path.as_deref(), member.from))
+            .collect::<Vec<_>>(),
+        [("pstack", Some("skills/release-notes"), None)],
+        "a version Cursor has not finished downloading is left out"
+    );
+    assert!(observe(Some(&first.state)).is_none());
+
+    write(&downloading.join(cursor::CACHE_COMPLETE), "")?;
+    let finished = observe(Some(&first.state)).ok_or("the finished download is a change")?;
+    assert_eq!(finished.plugins.cached.len(), 2);
+    Ok(())
+}

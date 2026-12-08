@@ -70,6 +70,10 @@ pub struct ObservedPlugins {
     /// none), by harness and the id it is known by there (`release-tools@acme`), whether or not
     /// it provides a member, sorted. Untrusted text.
     pub user_enabled: Vec<(HarnessId, String)>,
+    /// Members of plugins the harness keeps on disk while only its account server knows
+    /// whether they are on (Cursor's marketplace plugins). They never provide a Target; Kitling
+    /// only says the harness may load a skill of that name ([`cached_plugin_loads`]).
+    pub cached: Vec<PluginMember>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -93,6 +97,14 @@ impl PluginInventory {
         match self {
             Self::NotObserved => &[],
             Self::Observed(observed) => &observed.disabled,
+        }
+    }
+
+    #[must_use]
+    pub fn cached(&self) -> &[PluginMember] {
+        match self {
+            Self::NotObserved => &[],
+            Self::Observed(observed) => &observed.cached,
         }
     }
 
@@ -377,6 +389,49 @@ pub fn user_plugin_harnesses(
     harnesses.sort();
     harnesses.dedup();
     harnesses
+}
+
+/// The plugins a harness may load a skill named like the Resource from, though Kitling can't
+/// tell whether they are on ([`ObservedPlugins::cached`]).
+///
+/// Each plugin is listed once per harness with a user Target of the Resource. A member is
+/// matched by its folder's name, the name the harness knows the skill by, compared without
+/// case: the same name whatever its content.
+#[must_use]
+pub fn cached_plugin_loads(
+    inventory: &PluginInventory,
+    kind: ResourceKind,
+    name: &str,
+    targets: &[HarnessTarget],
+) -> Vec<crate::read_models::PluginLoad> {
+    let mut loads = Vec::<crate::read_models::PluginLoad>::new();
+    for member in inventory.cached() {
+        let member_name = member
+            .path
+            .as_deref()
+            .and_then(|path| path.rsplit('/').next())
+            .unwrap_or(&member.plugin);
+        if member.kind != kind
+            || !member_name.eq_ignore_ascii_case(name)
+            || !targets
+                .iter()
+                .any(|target| target.harness == member.harness && target.scope == Scope::User)
+        {
+            continue;
+        }
+        let load = crate::read_models::PluginLoad {
+            harness: member.harness,
+            plugin: domain::trust::visible_text(&member.plugin),
+            plugin_id: None,
+            switch: None,
+            from: member.from,
+            unconfirmed: true,
+        };
+        if !loads.contains(&load) {
+            loads.push(load);
+        }
+    }
+    loads
 }
 
 #[cfg(test)]

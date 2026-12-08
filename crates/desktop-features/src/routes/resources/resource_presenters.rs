@@ -1189,6 +1189,9 @@ pub(crate) struct PluginLine {
     pub(crate) acted_on: bool,
     /// Uninstall plugin, when the harness's own command can uninstall this plugin.
     pub(crate) uninstall: Option<PluginUninstallState>,
+    /// A plugin the harness may load a skill of this name from, though Kitling can't tell
+    /// whether it is on (Cursor's marketplace plugins): the Target still gets Kitling's copy.
+    pub(crate) maybe: bool,
 }
 
 /// The Resource's plugin-provided Targets, in the detail's Target order, with where a Remove
@@ -1280,9 +1283,39 @@ pub(crate) fn plugin_lines(
                                 }
                             })
                     }),
+                maybe: false,
             })
         })
+        .chain(maybe_plugin_lines(detail))
         .collect()
+}
+
+/// The lines for plugins a harness may load a skill of this name from, though Kitling can't tell
+/// whether they are on: Cursor's own marketplace plugins, which only its account knows are on
+/// and only its Plugins settings uninstall.
+fn maybe_plugin_lines(
+    detail: &engine::read_models::ResourceDetail,
+) -> impl Iterator<Item = PluginLine> + '_ {
+    detail.plugin_may_load.iter().filter_map(|load| {
+        let target = detail.targets.iter().find(|target| {
+            target.harness == load.harness && target.scope == domain::resource::Scope::User
+        })?;
+        let harness = runtime::harness_catalog::display_name(load.harness);
+        Some(PluginLine {
+            target_id: target.id.to_string(),
+            harness: load.harness,
+            text: format!("{harness}’s {} plugin may have one too", load.plugin),
+            reason: format!(
+                "{harness} may load a skill with this name from its {} plugin. Only \
+                 {harness}’s Plugins settings can uninstall it.",
+                load.plugin
+            ),
+            state: PluginLineState::Settled,
+            acted_on: false,
+            uninstall: None,
+            maybe: true,
+        })
+    })
 }
 
 /// The Remove copy alert's detail: the plugin by name and, when the harness records it, by the

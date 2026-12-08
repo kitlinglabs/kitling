@@ -356,6 +356,10 @@ struct RecordedInstall {
     /// The harness whose plugin this is, when the harness reading it loads another harness's
     /// plugins (Cursor loads Claude Code's); `None` for its own.
     owner: Option<HarnessId>,
+    /// The cache the plugin lies in, for a plugin the harness only caches while its account
+    /// server decides whether it is on (Cursor's marketplace plugins): its members go to
+    /// [`ObservedPlugins::cached`] and never provide a Target.
+    unconfirmed_cache: Option<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -632,6 +636,9 @@ struct HarnessPlugins {
     /// The harness's own skills folder that takes Kitling's placeholders (Amp's), whose
     /// placeholders are the skills turned off there.
     placeholders: Option<PathBuf>,
+    /// The cache of the harness's own marketplace plugins, beside the plugins it reads from
+    /// another harness (Cursor's `~/.cursor/plugins/cache`).
+    own_cache: Option<PathBuf>,
 }
 
 impl HarnessPlugins {
@@ -655,6 +662,10 @@ impl HarnessPlugins {
             root,
             managed,
             placeholders: crate::skill_placeholders::folder(environment, harness),
+            own_cache: (plugins.reader == PluginReader::Cursor)
+                .then(|| environment.root(&harness_spec.id, "config"))
+                .flatten()
+                .map(|config| config.join("plugins/cache")),
         })
     }
 
@@ -681,6 +692,7 @@ impl HarnessPlugins {
         .map(|relative| self.path(relative))
         .collect::<Vec<_>>();
         paths.push(self.cache.clone());
+        paths.extend(self.own_cache.clone());
         paths.extend(self.placeholders.clone());
         paths.extend(
             projects
@@ -702,6 +714,19 @@ impl HarnessPlugins {
                 paths.push(plugin);
             }
             paths.push(marketplace);
+        }
+        // Cursor marks a version it finished downloading: the mark coming changes the list.
+        if let Some(cache) = &self.own_cache {
+            for marketplace in real_subfolders(cache, MAX_PLUGINS) {
+                for plugin in real_subfolders(&marketplace, MAX_PLUGINS) {
+                    for version in real_subfolders(&plugin, MAX_VERSIONS + 1) {
+                        paths.push(version.join(cursor::CACHE_COMPLETE));
+                        paths.push(version);
+                    }
+                    paths.push(plugin);
+                }
+                paths.push(marketplace);
+            }
         }
         // A folder's stamp leaves out its entries, so each placeholder's mark is stamped: one
         // coming or going changes the list.
@@ -730,7 +755,7 @@ impl HarnessPlugins {
         observed: &mut ObservedPlugins,
     ) {
         // A symlinked plugin cache is never read through.
-        if !is_real_folder(&self.cache) {
+        if !is_real_folder(&self.cache) && !self.own_cache.as_deref().is_some_and(is_real_folder) {
             return;
         }
         let Some(records) = (self.spec.reader.read())(self, projects) else {
@@ -742,7 +767,10 @@ impl HarnessPlugins {
             if records.managed_off.contains(&install.id) {
                 continue;
             }
-            if install.scope == InstallScope::User && records.user.get(&install.id) == Some(&true) {
+            if install.scope == InstallScope::User
+                && install.unconfirmed_cache.is_none()
+                && records.user.get(&install.id) == Some(&true)
+            {
                 observed.user_enabled.push((
                     self.harness,
                     format!("{}@{}", install.id.name, install.id.marketplace),
@@ -776,7 +804,7 @@ impl HarnessPlugins {
             }
             loaded.insert(&install.id);
             let folder = match install.install_paths.as_slice() {
-                [install_path] => self.plugin_folder(install_path),
+                [install_path] => self.plugin_folder(install, install_path),
                 _ => None,
             };
             let marketplace_clone = records
@@ -793,7 +821,7 @@ impl HarnessPlugins {
                     .as_ref()
                     .filter(|_| member.kind == ResourceKind::Skill)
                     .map(|rules| skill_switch(rules, install, &member));
-                observed.members.push(PluginMember {
+                let member = PluginMember {
                     harness: self.harness,
                     plugin: install.id.name.clone(),
                     marketplace_repository: records
@@ -812,10 +840,25 @@ impl HarnessPlugins {
                     marketplace_clone: marketplace_clone.clone(),
                     switch,
                     from: install.owner,
-                });
+                };
+                if install.unconfirmed_cache.is_some() {
+                    observed.cached.push(member);
+                } else {
+                    observed.members.push(member);
+                }
             }
         }
-        observed.disabled.extend(
+        self.disabled(&records, &loaded, &mut observed.disabled);
+    }
+
+    /// The installs of `records` no scope loads (`loaded` holds the ones some scope does).
+    fn disabled(
+        &self,
+        records: &PluginRecords,
+        loaded: &BTreeSet<&PluginId>,
+        disabled: &mut Vec<DisabledPlugin>,
+    ) {
+        disabled.extend(
             records
                 .installs
                 .iter()
@@ -841,7 +884,7 @@ impl HarnessPlugins {
     ) -> Vec<FolderMember> {
         let mut common: Option<Vec<FolderMember>> = None;
         for install_path in &install.install_paths {
-            let Some(folder) = self.plugin_folder(install_path) else {
+            let Some(folder) = self.plugin_folder(install, install_path) else {
                 return Vec::new();
             };
             let members = plugin_members(&folder, &self.spec.kinds, previous, next);
@@ -856,8 +899,12 @@ impl HarnessPlugins {
         common.unwrap_or_default()
     }
 
-    fn plugin_folder(&self, install_path: &Path) -> Option<PathBuf> {
-        confined_folder(&self.cache, install_path)
+    /// The folder of `install` at `install_path`, below the cache it lies in.
+    fn plugin_folder(&self, install: &RecordedInstall, install_path: &Path) -> Option<PathBuf> {
+        confined_folder(
+            install.unconfirmed_cache.as_deref().unwrap_or(&self.cache),
+            install_path,
+        )
     }
 
     fn marketplace_clone(&self, location: &Path) -> Option<PathBuf> {

@@ -45,6 +45,7 @@ pub(super) fn read(plugins: &HarnessPlugins, _projects: &[Project]) -> Option<Pl
                     install_paths: vec![version],
                     commit: None,
                     owner: Some(HarnessId::ClaudeCode),
+                    unconfirmed_cache: None,
                 });
             }
         }

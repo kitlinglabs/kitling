@@ -207,7 +207,9 @@ impl RenderOnce for FactsStrip {
                     .into_iter()
                     .enumerate()
                     .filter(|(_, line)| {
-                        line.state != PluginLineState::Settled || line.uninstall.is_some()
+                        line.state != PluginLineState::Settled
+                            || line.uninstall.is_some()
+                            || line.maybe
                     })
                     .map(|(index, line)| plugin_line(index, line, view.clone(), &inspector, cx)),
             )

@@ -387,6 +387,9 @@ pub struct ResourceDetail {
     /// (their harness can load plugins, and none was observed yet); automatic delivery skips them
     /// and neither writes nor removes anything there.
     pub plugin_deferred: Vec<String>,
+    /// Plugins a harness may load a skill of this name from, though Kitling can't tell
+    /// whether they are on ([`PluginLoad::unconfirmed`]).
+    pub plugin_may_load: Vec<PluginLoad>,
     /// User Targets where the user keeps their own copy of this Resource beside Kitling's
     /// plugin folder, until they take it over: their copy wins,
     /// so automatic delivery writes nothing there and the harness never loads both.
@@ -517,6 +520,9 @@ pub struct PluginLoad {
     /// The harness whose plugin this is, when it is another harness's
     /// ([`PluginProvidedTarget::from`]).
     pub from: Option<domain::harness::HarnessId>,
+    /// The harness keeps the plugin but Kitling can't tell whether it is on, and matched the
+    /// skill by name only (Cursor's marketplace plugins): it may load it.
+    pub unconfirmed: bool,
 }
 
 impl PluginLoad {

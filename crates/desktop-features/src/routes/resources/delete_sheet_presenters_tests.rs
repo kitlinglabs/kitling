@@ -102,6 +102,7 @@ fn loaded_from(harness: HarnessId, plugin: &str) -> PluginLoad {
         plugin_id: Some(format!("{plugin}@market")),
         switch: None,
         from: None,
+        unconfirmed: false,
     }
 }
 
@@ -667,6 +668,7 @@ fn gemini_turns_an_extension_skill_off_by_its_bare_name() {
             off: false,
         }),
         from: None,
+        unconfirmed: false,
     };
     assert_eq!(
         plugin_switch_sentence(&[std::slice::from_ref(&load)], false).as_deref(),
@@ -756,4 +758,34 @@ fn amp_is_told_to_stop_loading_a_claude_code_plugin_skill() {
     assert!(
         uninstall_offers(&[loaded_skill("m01-ownership", Vec::new(), loads.to_vec())]).is_empty()
     );
+}
+
+/// A Cursor marketplace plugin may still give Cursor a skill of the name: said apart, never as
+/// "still loads", and never offered for uninstalling (only Cursor can).
+#[test]
+fn a_cursor_marketplace_plugin_is_said_to_maybe_load_it() {
+    let maybe = PluginLoad {
+        unconfirmed: true,
+        plugin_id: None,
+        ..loaded_from(HarnessId::Cursor, "pstack")
+    };
+    let loads = [maybe];
+    assert_eq!(
+        plugin_maybe_sentence(&[&loads], false).as_deref(),
+        Some(
+            "Cursor may still load a skill with its name from the pstack plugin; only Cursor’s \
+             Plugins settings can uninstall it."
+        )
+    );
+    assert_eq!(plugin_loads_sentence(&[&loads], false), None);
+    assert!(
+        uninstall_offers(&[loaded_skill(
+            "create-verification-skill",
+            Vec::new(),
+            loads.to_vec()
+        )])
+        .is_empty()
+    );
+    let confirmed = [loaded_from(HarnessId::ClaudeCode, "rust-skills")];
+    assert_eq!(plugin_maybe_sentence(&[&confirmed], false), None);
 }

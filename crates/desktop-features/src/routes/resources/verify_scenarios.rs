@@ -1505,6 +1505,40 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::name(
             "Also uninstall release-tools from Claude Code",
         ))),
+        // A skill named like one in Cursor's marketplace plugin: Kitling can't tell whether
+        // Cursor has the plugin on, so the details say Cursor may load a skill of the name from
+        // it, and only Cursor's Plugins settings can uninstall it.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "plugin-cursor-maybe",
+            Seed::CursorMarketplacePlugin,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Group))
+                .named("Cursor’s pstack plugin may have one too"),
+        )),
+        // Deleting it: the sheet says Cursor may still load a skill of the name from the plugin,
+        // and offers no uninstall.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "plugin-cursor-maybe-delete",
+            Seed::CursorMarketplacePlugin,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::WaitMs(500))
+        .act(Act::Click(Query::button("More actions")))
+        .act(Act::Click(
+            Query::role(RoleName::Menuitem).named(DELETE_SKILL),
+        ))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(Query::id("delete-sheet-sentence")))
+        .expect(Expectation::Absent(Query::name(
+            "Also uninstall pstack from Cursor",
+        ))),
         // More actions holds the source's actions after the skill's own: Show all from it and
         // Stop updates. Check for updates and Remove stay in Settings › Sources.
         Scenario::new(

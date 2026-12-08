@@ -196,7 +196,7 @@ pub(crate) fn switch_name(load: &PluginLoad) -> Option<&str> {
 /// Whether a Delete or Turn off leaves `load`'s harness loading the skill: it loads it now and
 /// Kitling can't turn that one skill off there.
 fn stays_loaded(load: &PluginLoad) -> bool {
-    load.loads() && switch_name(load).is_none()
+    load.loads() && !load.unconfirmed && switch_name(load).is_none()
 }
 
 /// Over each Resource's plugin loads (one slice per Resource), the ones `keep` picks: their
@@ -264,6 +264,22 @@ pub(crate) fn plugin_switch_sentence(loads: &[&[PluginLoad]], them: bool) -> Opt
     };
     Some(format!(
         "{harnesses} {verb} loading {object} from {plugins}; the plugin’s other skills stay on."
+    ))
+}
+
+/// What a Delete or Turn off may leave loading in a harness whose plugins Kitling can't tell
+/// are on (Cursor's marketplace plugins), matched by name only: "Cursor may still load a skill
+/// with its name from the pstack plugin; only Cursor's Plugins settings can uninstall it."
+pub(crate) fn plugin_maybe_sentence(loads: &[&[PluginLoad]], them: bool) -> Option<String> {
+    let (harnesses, plugins, _) = loads_phrase(loads, them, |load| load.unconfirmed)?;
+    let (object, pronoun) = if them {
+        ("skills with their names", "them")
+    } else {
+        ("a skill with its name", "it")
+    };
+    Some(format!(
+        "{harnesses} may still load {object} from {plugins}; only {harnesses}’s Plugins settings \
+         can uninstall {pronoun}."
     ))
 }
 
@@ -598,6 +614,7 @@ fn removes_sentence(plans: &[&ResourceDeletionPlan], projects: &[Project], them:
         Some(sentence),
         plugin_switch_sentence(&loads, them),
         plugin_loads_sentence(&loads, them),
+        plugin_maybe_sentence(&loads, them),
     ]
     .into_iter()
     .flatten()

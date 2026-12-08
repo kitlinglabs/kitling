@@ -188,6 +188,7 @@ fn a_plugin_provided_target_shows_one_line_and_its_copy_asks_for_nothing_else() 
             state: PluginLineState::Removable,
             acted_on: false,
             uninstall: None,
+            maybe: false,
         }]
     );
     assert_eq!(delivery_exception(&detail, None), None);
@@ -1556,4 +1557,36 @@ fn a_cursor_line_for_a_claude_code_plugin_names_and_uninstalls_it_as_claude_code
          prompt-engineering too. Kitling runs Claude Code’s own uninstall for \
          prompt-engineering@agentika-marketplace."
     );
+}
+
+/// A Cursor marketplace plugin Kitling can't tell is on gets a line that says Cursor may load a
+/// skill of this name from it, with no action: only Cursor uninstalls it.
+#[test]
+fn a_cursor_marketplace_plugin_line_says_cursor_may_load_it_and_offers_nothing() {
+    let mut detail = provided_detail(&[]);
+    detail.plugin_provided.clear();
+    detail.targets.push(test_target(
+        "target-Cursor",
+        domain::harness::HarnessId::Cursor,
+    ));
+    detail.plugin_may_load = vec![engine::read_models::PluginLoad {
+        harness: domain::harness::HarnessId::Cursor,
+        plugin: "pstack".into(),
+        plugin_id: None,
+        switch: None,
+        from: None,
+        unconfirmed: true,
+    }];
+    let [line] = plugin_lines(&detail, None, None)
+        .try_into()
+        .unwrap_or_else(|lines: Vec<PluginLine>| panic!("{lines:?}"));
+    assert_eq!(line.text, "Cursor’s pstack plugin may have one too");
+    assert_eq!(
+        line.reason,
+        "Cursor may load a skill with this name from its pstack plugin. Only Cursor’s Plugins \
+         settings can uninstall it."
+    );
+    assert!(line.maybe);
+    assert_eq!(line.uninstall, None);
+    assert_eq!(line.state, PluginLineState::Settled);
 }

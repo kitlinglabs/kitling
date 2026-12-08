@@ -66,6 +66,7 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
             commit: None,
             version: field("version").map(str::to_owned),
             owner: None,
+            unconfirmed_cache: None,
         });
     }
     let (projects, unreadable_project) = project_enablement(plugins, projects, |bytes| {

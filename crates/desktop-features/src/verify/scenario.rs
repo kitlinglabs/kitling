@@ -127,6 +127,10 @@ pub enum Seed {
     /// `scratchpad` from a marketplace in a folder, which can't be followed.
     ClaudeCodePlugins,
     ClaudeCodePluginTurnedOff,
+    /// The fixture Library with Cursor chosen and Cursor's marketplace plugin `pstack` in its
+    /// cache, holding a skill named like the fixture's `Code Review`: whether Cursor has it on, only
+    /// Cursor's account knows.
+    CursorMarketplacePlugin,
     ProjectFolderMissing,
     /// [`Seed::Project`], with the Project's folder still there but not readable (mode `000`),
     /// as macOS privacy settings leave a repository under `~/Documents`.

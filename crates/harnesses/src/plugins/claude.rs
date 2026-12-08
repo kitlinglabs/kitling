@@ -90,6 +90,7 @@ fn install(id: &PluginId, record: &Value) -> Option<RecordedInstall> {
         commit: text("gitCommitSha").map(str::to_owned),
         version: text("version").map(str::to_owned),
         owner: None,
+        unconfirmed_cache: None,
     })
 }
 

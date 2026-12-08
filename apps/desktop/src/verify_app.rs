@@ -250,6 +250,7 @@ impl VerifyApp for KitlingVerify {
         if frame.scenario.seed == Seed::BrokenLinks {
             seed_broken_link(&home)?;
         }
+        seed_cursor_marketplace_plugin(&frame.scenario.seed, &home)?;
         if frame.scenario.seed == Seed::NumberedCopies {
             seed_numbered_copies(frame.data_dir, &home)?;
         }
@@ -544,6 +545,8 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         | Seed::NameInUse => &[HarnessId::ClaudeCode],
         // Both chosen, so Kitling checks Pi's folder, where `Seed::BrokenLinks` left a broken link.
         Seed::BrokenLinks => &[HarnessId::Cursor, HarnessId::Pi],
+        // Cursor chosen, so its marketplace plugins are read.
+        Seed::CursorMarketplacePlugin => &[HarnessId::Cursor],
         // Chosen, so the copies Kitling delivered there are its to review.
         Seed::HarnessEdit(seed) => seed.harnesses(),
         Seed::ClaudeCodeAndCodex => &[HarnessId::ClaudeCode, HarnessId::Codex],
@@ -592,6 +595,7 @@ fn plan(
         | Seed::ClaudeCodeManySessions
         | Seed::ClaudeCodeAndCodex
         | Seed::BrokenLinks
+        | Seed::CursorMarketplacePlugin
         | Seed::NumberedCopies
         | Seed::NameInUse
         | Seed::PermissionsUnreadable
@@ -2032,6 +2036,34 @@ fn help_log(home: &Path) -> String {
         String::new(),
     ]
     .join("\n")
+}
+
+/// Cursor's marketplace plugin `pstack`, downloaded into Cursor's cache, holding a skill named
+/// like the fixture's `Code Review`; every other frame starts without Cursor's plugins.
+fn seed_cursor_marketplace_plugin(seed: &Seed, home: &Path) -> Result<(), HookError> {
+    let plugins = home.join(".cursor/plugins");
+    if let Err(error) = std::fs::remove_dir_all(&plugins)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error.into());
+    }
+    if *seed != Seed::CursorMarketplacePlugin {
+        return Ok(());
+    }
+    write_files(
+        &plugins.join("cache/cursor-public/pstack/397c8660"),
+        &[
+            (".cache-complete", ""),
+            (
+                ".cursor-plugin/plugin.json",
+                r#"{"name": "pstack", "skills": "./skills/"}"#,
+            ),
+            (
+                "skills/code-review/SKILL.md",
+                "---\nname: code-review\ndescription: Review a branch the pstack way\n---\n\n# Review\n",
+            ),
+        ],
+    )
 }
 
 fn seed_more_harnesses(seed: &Seed, home: &Path, cx: &mut App) -> Result<(), HookError> {

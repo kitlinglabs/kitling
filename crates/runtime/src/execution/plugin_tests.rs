@@ -266,6 +266,7 @@ fn delete_and_turn_off_say_which_plugin_still_loads_the_resource() -> TestResult
         plugin_id: Some("acme-tools@acme".to_owned()),
         switch: None,
         from: None,
+        unconfirmed: false,
     }];
 
     let plan = deletion_plan(&fixture, &fixture.detail(&resource_id)?)?;
@@ -314,6 +315,7 @@ fn codex_plugin_skills_carry_the_switch_codex_turns_them_off_by() -> TestResult 
             off,
         }),
         from: None,
+        unconfirmed: false,
     };
     assert_eq!(
         deletion_plan(&fixture, &fixture.detail(&resource_id)?)?.plugin_loads,
@@ -450,6 +452,42 @@ fn amp_loads_claude_codes_plugin_even_off_until_a_placeholder_hides_it() -> Test
             .home
             .join(".config/amp/skills/release-notes")
             .exists()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cursor_marketplace_plugin_is_said_to_maybe_load_a_skill_of_the_name_and_cursor_keeps_its_copy()
+-> TestResult {
+    let fixture =
+        PluginFixture::with_configuration(&HarnessConfiguration::new(true, [HarnessId::Cursor]))?;
+    let version = fixture
+        .home
+        .join(".cursor/plugins/cache/cursor-public/pstack/397c8660");
+    PluginFixture::write(
+        &version.join("skills/release-notes/SKILL.md"),
+        &SKILL.replace("# Notes", "# pstack's notes"),
+    )?;
+    PluginFixture::write(&version.join(".cache-complete"), "")?;
+    fixture.observe();
+    let resource_id = fixture.import(SKILL)?;
+    assert!(
+        fixture
+            .home
+            .join(".cursor/skills/release-notes/SKILL.md")
+            .exists(),
+        "Kitling can't tell the plugin is on, so Cursor keeps Kitling's copy"
+    );
+    let detail = fixture.detail(&resource_id)?;
+    assert!(detail.plugin_provided.is_empty());
+    assert_eq!(
+        detail
+            .plugin_may_load
+            .iter()
+            .map(|load| (load.harness, load.plugin.as_str(), load.unconfirmed))
+            .collect::<Vec<_>>(),
+        [(HarnessId::Cursor, "pstack", true)],
+        "matched by name, whatever its content"
     );
     Ok(())
 }

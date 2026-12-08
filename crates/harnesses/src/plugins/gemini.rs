@@ -69,6 +69,7 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
             commit: None,
             version: None,
             owner: None,
+            unconfirmed_cache: None,
         });
     }
     let disabled = read_record(&plugins.path(&plugins.spec.user_settings))

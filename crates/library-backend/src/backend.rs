@@ -267,11 +267,18 @@ impl SqliteLibraryBackend {
                         plugin_id: provided.plugin_id,
                         switch: provided.switch,
                         from: provided.from,
+                        unconfirmed: false,
                     };
                     if !loads.contains(&load) {
                         loads.push(load);
                     }
                 }
+                loads.extend(engine::plugin_provision::cached_plugin_loads(
+                    &plugins,
+                    resource.kind,
+                    resource.slug.as_str(),
+                    &snapshot.targets,
+                ));
                 loads
             })
             .collect()
@@ -447,6 +454,12 @@ impl LibraryBackend for SqliteLibraryBackend {
         };
         let own_copy_targets =
             self.own_copy_targets(&resource, &snapshot.projects, &snapshot.targets);
+        let plugin_may_load = engine::plugin_provision::cached_plugin_loads(
+            &plugins,
+            resource.kind,
+            resource.slug.as_str(),
+            &snapshot.targets,
+        );
         let mut detail = ResourceDetail {
             resource,
             head_revision_id,
@@ -462,6 +475,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             permissions_unreadable,
             plugin_provided: plugin_targets.provided,
             plugin_deferred: plugin_targets.deferred,
+            plugin_may_load,
             own_copy_targets,
             removable_copies,
             taken_instruction_files: Vec::new(),
