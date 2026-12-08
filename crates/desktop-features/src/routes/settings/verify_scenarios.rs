@@ -480,6 +480,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     scenarios.extend(states()?);
     scenarios.extend(help()?);
     scenarios.extend(more_harnesses()?);
+    scenarios.push(unread_plugins()?);
     Ok(scenarios)
 }
 
@@ -647,6 +648,22 @@ fn add_harness(
             text: folder.to_owned(),
         })
         .act(Act::WaitMs(500)))
+}
+
+/// Pi has packages whose skills Kitling can't read yet: its row says how many, so the person
+/// knows Delete and Turn off don't reach them.
+fn unread_plugins() -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(
+        ScenarioRoute::Settings,
+        "harnesses-unread-plugins",
+        Seed::PiPackages,
+    )?
+    .act(Act::WaitMs(3_000))
+    .act(Act::Click(tree_item("Harnesses")))
+    .expect(Expectation::Present(
+        Query::role(RoleName::Native(gpui::Role::Note))
+            .named("2 packages · Kitling can't see the skills they add yet"),
+    )))
 }
 
 fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {

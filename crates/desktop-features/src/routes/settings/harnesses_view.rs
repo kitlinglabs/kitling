@@ -717,12 +717,13 @@ impl HarnessesView {
     /// What Kitling did with the plugins `harness` loads, under its row: "22 plugins in your
     /// Library · 2 can't be followed", and, when some can't be followed, that line opens to list
     /// each with why. Nothing while it loads no plugin. Kitling brings plugins in on its own,
-    /// so there is nothing to do here.
+    /// so there is nothing to do here. Pi, Kiro and Cline instead say how many plugins they
+    /// have whose skills Kitling can't see yet ([`Self::render_unread_line`]).
     fn render_plugin_line(&self, harness: HarnessId, cx: &Context<Self>) -> Option<AnyElement> {
         let report = self.plugins.read(cx).report()?;
+        let id = harness.wire_value();
         let (_, summary) = report.harnesses.iter().find(|(id, _)| *id == harness)?;
         let line = copy::plugins_line(summary)?;
-        let id = harness.wire_value();
         if summary.unfollowable.is_empty() {
             return Some(Self::note(format!("harness-plugins-{id}"), line, cx).into_any_element());
         }
@@ -786,6 +787,21 @@ impl HarnessesView {
                 )
                 .content(reasons)
                 .into_any_element(),
+        )
+    }
+
+    /// Under Pi's, Kiro's, or Cline's row while it has plugins whose skills Kitling can't see
+    /// yet: "2 packages · Kitling can't see the skills they add yet".
+    fn render_unread_line(&self, harness: HarnessId, cx: &Context<Self>) -> Option<AnyElement> {
+        let count = self.plugins.read(cx).report()?.unread(harness)?;
+        let line = copy::unread_plugins_line(harness, count)?;
+        Some(
+            Self::note(
+                format!("harness-plugins-{}", harness.wire_value()),
+                line,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 
@@ -853,7 +869,8 @@ impl HarnessesView {
                         catalog,
                         read_model,
                         broken_links,
-                        self.render_plugin_line(harness, cx),
+                        self.render_unread_line(harness, cx)
+                            .or_else(|| self.render_plugin_line(harness, cx)),
                         cx,
                     )
                     .into_any_element()

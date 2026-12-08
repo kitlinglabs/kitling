@@ -188,7 +188,16 @@ impl PluginCache {
     }
 
     fn install(&self, inventory: PluginInventory, read: PluginReadState) -> bool {
-        let finds_plugins = !inventory.members().is_empty();
+        // Anything a display shows: members, the plugins only said to maybe load a skill, and
+        // the counted plugins whose skills Kitling can't read.
+        let finds_plugins = match &inventory {
+            PluginInventory::NotObserved => false,
+            PluginInventory::Observed(observed) => {
+                !observed.members.is_empty()
+                    || !observed.cached.is_empty()
+                    || !observed.unread.is_empty()
+            }
+        };
         let inventory = Arc::new(inventory);
         let mut state = self.lock();
         state.read = read;

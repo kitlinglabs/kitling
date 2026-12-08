@@ -1701,3 +1701,40 @@ fn cursors_own_marketplace_plugins_are_only_cached_never_provided() -> TestResul
     assert_eq!(finished.plugins.cached.len(), 2);
     Ok(())
 }
+
+#[test]
+fn pi_kiro_and_cline_plugins_are_counted_and_a_new_one_is_a_change() -> TestResult {
+    let fixture = Fixture::new()?;
+    let active = [HarnessId::Pi, HarnessId::Kiro, HarnessId::Cline];
+    write(
+        &fixture.home.join(".pi/agent/settings.json"),
+        r#"{"packages": ["git:github.com/acme/pi-skills", "npm:@acme/tools"]}"#,
+    )?;
+    fs::create_dir_all(fixture.home.join(".kiro/powers/installed/stripe"))?;
+    fs::create_dir_all(
+        fixture
+            .home
+            .join(".cline/plugins/_installed/github/notes-1a2b"),
+    )?;
+    let first = read_plugins(&fixture.environment, &active, &[], None).ok_or("first read")?;
+    assert_eq!(
+        first.plugins.unread,
+        [
+            (HarnessId::Pi, 2),
+            (HarnessId::Kiro, 1),
+            (HarnessId::Cline, 1)
+        ]
+    );
+    assert!(first.plugins.members.is_empty());
+    assert!(read_plugins(&fixture.environment, &active, &[], Some(&first.state)).is_none());
+
+    fs::create_dir_all(
+        fixture
+            .home
+            .join(".cline/plugins/_installed/github/lint-3c4d"),
+    )?;
+    let changed = read_plugins(&fixture.environment, &active, &[], Some(&first.state))
+        .ok_or("a new Cline plugin is a change")?;
+    assert_eq!(changed.plugins.unread[2], (HarnessId::Cline, 2));
+    Ok(())
+}

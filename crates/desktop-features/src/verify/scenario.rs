@@ -131,6 +131,9 @@ pub enum Seed {
     /// cache, holding a skill named like the fixture's `Code Review`: whether Cursor has it on, only
     /// Cursor's account knows.
     CursorMarketplacePlugin,
+    /// The fixture Library with Pi chosen and two packages in its settings, whose skills Kitling
+    /// can't read yet.
+    PiPackages,
     ProjectFolderMissing,
     /// [`Seed::Project`], with the Project's folder still there but not readable (mode `000`),
     /// as macOS privacy settings leave a repository under `~/Documents`.

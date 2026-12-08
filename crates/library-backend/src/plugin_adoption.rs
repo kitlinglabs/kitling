@@ -479,9 +479,19 @@ impl SqliteLibraryBackend {
         &self,
         automatic_checks: bool,
     ) -> Result<HarnessPluginsReport, SqliteLibraryBackendError> {
-        let plugins = user_plugins(&self.plugins.peek());
+        let inventory = self.plugins.peek();
+        let unread = match inventory.as_ref() {
+            engine::plugin_provision::PluginInventory::Observed(observed) => {
+                observed.unread.clone()
+            }
+            engine::plugin_provision::PluginInventory::NotObserved => Vec::new(),
+        };
+        let plugins = user_plugins(&inventory);
         if plugins.is_empty() {
-            return Ok(HarnessPluginsReport::default());
+            return Ok(HarnessPluginsReport {
+                unread,
+                ..HarnessPluginsReport::default()
+            });
         }
         let rows = self.with_projection_index_store(LibraryStore::harness_plugin_adoptions)?;
         let followed = self.with_projection_index_store(LibraryStore::followed_plugins)?;
@@ -529,6 +539,7 @@ impl SqliteLibraryBackend {
         Ok(HarnessPluginsReport {
             harnesses: harnesses.into_iter().collect(),
             awaiting_check,
+            unread,
         })
     }
 

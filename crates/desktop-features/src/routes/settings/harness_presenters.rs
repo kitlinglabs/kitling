@@ -216,10 +216,47 @@ pub(crate) fn unfollowable_line(plugin: &UnfollowablePlugin) -> String {
     )
 }
 
+/// The muted line under Pi's, Kiro's, or Cline's row while it has plugins whose skills Kitling
+/// can't read yet: "2 packages · Kitling can't see the skills they add yet". Kitling neither
+/// shows those skills as loaded nor offers to uninstall them.
+pub(crate) fn unread_plugins_line(harness: HarnessId, count: usize) -> Option<String> {
+    let (one, many) = match harness {
+        HarnessId::Pi => ("package", "packages"),
+        HarnessId::Kiro => ("power", "powers"),
+        HarnessId::Cline => ("plugin", "plugins"),
+        _ => return None,
+    };
+    Some(match count {
+        0 => return None,
+        1 => format!("1 {one} · Kitling can't see the skills it adds yet"),
+        count => format!("{count} {many} · Kitling can't see the skills they add yet"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use engine::harness_catalog::DeviceHarnessState;
+
+    /// Pi, Kiro and Cline say how many plugins they have whose skills Kitling can't see, in
+    /// their own word for them, and nothing while they have none.
+    #[test]
+    fn unread_plugins_are_counted_in_each_harnesses_own_word() {
+        assert_eq!(
+            unread_plugins_line(HarnessId::Pi, 2).as_deref(),
+            Some("2 packages · Kitling can't see the skills they add yet")
+        );
+        assert_eq!(
+            unread_plugins_line(HarnessId::Kiro, 1).as_deref(),
+            Some("1 power · Kitling can't see the skills it adds yet")
+        );
+        assert_eq!(
+            unread_plugins_line(HarnessId::Cline, 3).as_deref(),
+            Some("3 plugins · Kitling can't see the skills they add yet")
+        );
+        assert_eq!(unread_plugins_line(HarnessId::Cline, 0), None);
+        assert_eq!(unread_plugins_line(HarnessId::ClaudeCode, 2), None);
+    }
 
     /// The plugins line counts what is in the Library and what can't be followed, and says
     /// nothing for a harness with no plugin; each unfollowable plugin says why.

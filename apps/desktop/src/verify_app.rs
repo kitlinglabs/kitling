@@ -251,6 +251,7 @@ impl VerifyApp for KitlingVerify {
             seed_broken_link(&home)?;
         }
         seed_cursor_marketplace_plugin(&frame.scenario.seed, &home)?;
+        seed_pi_packages(&frame.scenario.seed, &home)?;
         if frame.scenario.seed == Seed::NumberedCopies {
             seed_numbered_copies(frame.data_dir, &home)?;
         }
@@ -328,7 +329,10 @@ impl VerifyApp for KitlingVerify {
             }
         }
         show_seeded_eval_run(&frame.scenario.seed, frame.data_dir, &shell, cx);
-        if has_claude_code_plugins(&frame.scenario.seed)
+        // Settings reads the harnesses' plugins as it opens: as the person opening it after
+        // the Library has read them.
+        if (has_claude_code_plugins(&frame.scenario.seed)
+            || frame.scenario.seed == Seed::PiPackages)
             && frame.scenario.route == ScenarioRoute::Settings
         {
             mount::settings_opened(&shell, window, cx);
@@ -547,6 +551,8 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         Seed::BrokenLinks => &[HarnessId::Cursor, HarnessId::Pi],
         // Cursor chosen, so its marketplace plugins are read.
         Seed::CursorMarketplacePlugin => &[HarnessId::Cursor],
+        // Pi chosen, so its packages are counted.
+        Seed::PiPackages => &[HarnessId::Pi],
         // Chosen, so the copies Kitling delivered there are its to review.
         Seed::HarnessEdit(seed) => seed.harnesses(),
         Seed::ClaudeCodeAndCodex => &[HarnessId::ClaudeCode, HarnessId::Codex],
@@ -596,6 +602,7 @@ fn plan(
         | Seed::ClaudeCodeAndCodex
         | Seed::BrokenLinks
         | Seed::CursorMarketplacePlugin
+        | Seed::PiPackages
         | Seed::NumberedCopies
         | Seed::NameInUse
         | Seed::PermissionsUnreadable
@@ -2063,6 +2070,26 @@ fn seed_cursor_marketplace_plugin(seed: &Seed, home: &Path) -> Result<(), HookEr
                 "---\nname: code-review\ndescription: Review a branch the pstack way\n---\n\n# Review\n",
             ),
         ],
+    )
+}
+
+/// Pi's settings with two packages it installed; every other frame starts without them.
+fn seed_pi_packages(seed: &Seed, home: &Path) -> Result<(), HookError> {
+    let settings = home.join(".pi/agent/settings.json");
+    if let Err(error) = std::fs::remove_file(&settings)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error.into());
+    }
+    if *seed != Seed::PiPackages {
+        return Ok(());
+    }
+    write_files(
+        &home.join(".pi/agent"),
+        &[(
+            "settings.json",
+            r#"{"packages": ["git:github.com/acme/pi-skills", "npm:@acme/pi-tools"]}"#,
+        )],
     )
 }
 

@@ -42,6 +42,7 @@ mod codex;
 mod copilot;
 mod cursor;
 mod gemini;
+mod unread;
 
 use crate::bundle_entries::{
     BundleLimits, EntryChecks, EntryDecision, EntryKind, EntryOptions, SkipReason,
@@ -564,6 +565,11 @@ pub fn read_plugins(
     let stamps = readers
         .iter()
         .flat_map(|reader| reader.stamped_paths(projects))
+        .chain(
+            active
+                .iter()
+                .flat_map(|harness| unread::stamped_paths(environment, *harness)),
+        )
         .map(|path| {
             let stamp = stamp(&path);
             (path, stamp)
@@ -585,6 +591,10 @@ pub fn read_plugins(
     for reader in &readers {
         reader.observe(projects, cached, &mut plugins, &mut observed);
     }
+    observed.unread = active
+        .iter()
+        .filter_map(|harness| Some((*harness, unread::count(environment, *harness)?)))
+        .collect();
     observed.disabled.sort();
     observed.disabled.dedup();
     observed.read.sort();
@@ -612,6 +622,11 @@ pub fn plugin_watch_roots(
         .iter()
         .filter_map(|harness| HarnessPlugins::resolve(environment, *harness))
         .flat_map(|reader| reader.watched_paths(projects))
+        .chain(
+            active
+                .iter()
+                .flat_map(|harness| unread::watched_paths(environment, *harness)),
+        )
         .collect()
 }
 

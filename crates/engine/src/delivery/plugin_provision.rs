@@ -74,6 +74,9 @@ pub struct ObservedPlugins {
     /// whether they are on (Cursor's marketplace plugins). They never provide a Target; Kitling
     /// only says the harness may load a skill of that name ([`cached_plugin_loads`]).
     pub cached: Vec<PluginMember>,
+    /// The harnesses with plugins whose skills Kitling can't read yet (Pi's packages, Kiro's
+    /// powers, Cline's plugins), and how many each has.
+    pub unread: Vec<(HarnessId, usize)>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -250,9 +253,20 @@ pub struct AwaitingPlugin {
 pub struct HarnessPluginsReport {
     pub harnesses: Vec<(HarnessId, HarnessPluginSummary)>,
     pub awaiting_check: Vec<AwaitingPlugin>,
+    /// [`ObservedPlugins::unread`].
+    pub unread: Vec<(HarnessId, usize)>,
 }
 
 impl HarnessPluginsReport {
+    /// How many plugins `harness` has whose skills Kitling can't read yet.
+    #[must_use]
+    pub fn unread(&self, harness: HarnessId) -> Option<usize> {
+        self.unread
+            .iter()
+            .find(|(id, _)| *id == harness)
+            .map(|(_, count)| *count)
+    }
+
     #[must_use]
     pub fn unfollowable(&self, harness: HarnessId) -> usize {
         self.harnesses
