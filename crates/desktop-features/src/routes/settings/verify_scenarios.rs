@@ -138,8 +138,8 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::button("Done")))
         .expect(Expectation::Absent(Query::button("Cancel"))),
         // Claude Code's plugins are brought into the Library on their own: its row says how many
-        // came over and how many can't be followed, and that line opens to list each with why.
-        // There is nothing to move.
+        // came over and how many stay in Claude Code, and that line opens to explain why with
+        // plugins grouped by marketplace. There is nothing to move.
         Scenario::new(
             ScenarioRoute::Settings,
             "harness-plugins-adopted",
@@ -149,13 +149,16 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::WaitMs(3_000))
         .act(Act::Click(tree_item("Harnesses")))
         .act(Act::Click(Query::button(
-            "1 plugin in your Library · 1 can't be followed",
+            "1 plugin in your Library · 1 stays in Claude Code",
         )))
         .expect(Expectation::Present(Query::name(
-            "scratchpad@my-tools: Its marketplace isn't a git repository",
+            "Only plugins from git repositories sync to your Library.",
         )))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::ListItem)).named("my-tools: scratchpad"),
+        ))
         .expect(Expectation::Present(Query::button(
-            "1 plugin in your Library · 1 can't be followed",
+            "1 plugin in your Library · 1 stays in Claude Code",
         )))
         .expect(Expectation::Absent(Query::button("Move into Kitling"))),
         // A plugin brought in from Claude Code says on its source's row what it left out: the
@@ -595,8 +598,7 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::Click(Query::button("Check now")))
         .act(Act::WaitMs(300))
         .expect(Expectation::Present(Query::status(
-            "Kitling’s release feed isn’t available yet. Check again after the first \
-                 release.",
+            "Updates will be available after the first release.",
         )))
         .expect(Expectation::Present(Query::button("Check now"))),
         // Save logs writes the zip to the sandbox's Downloads and says so.

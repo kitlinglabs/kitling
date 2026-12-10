@@ -8,7 +8,7 @@
 
 use super::authority_metadata::revision_summary_from_resource;
 use super::revisions::{flush_revision_publication, insert_revision, pin_revision_bytes};
-use super::{LibraryError, LibraryStore, SqliteResultExt as _, meta_get, meta_set, query_vec};
+use super::{LibraryError, LibraryStore, SqliteResultExt as _, query_vec};
 use crate::revision_content_from_summary;
 use domain::{
     harness::HarnessId,
@@ -20,12 +20,6 @@ use domain::{
 };
 use engine::{canonical_bundle::CanonicalBundle, read_models::SavedCopyNote};
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
-
-/// Machine-local `workspace_meta` key tracking the one-time automatic-sync notice.
-/// Absent = nothing synced yet; `"<N>"` = pending notice for `N` backed-up copies;
-/// `"dismissed"` = already dismissed and never shown again.
-const AUTO_SYNC_NOTICE_META_KEY: &str = "auto_sync_notice";
-const AUTO_SYNC_NOTICE_DISMISSED: &str = "dismissed";
 
 impl LibraryStore {
     /// Records `resource` (the head's Resource with a harness copy's files, never written to the
@@ -159,47 +153,6 @@ impl LibraryStore {
             });
         }
         Ok(notes)
-    }
-
-    pub fn pending_auto_sync_notice_count(&self) -> Result<u64, LibraryError> {
-        let Some(value) = meta_get(&self.connection, AUTO_SYNC_NOTICE_META_KEY)
-            .context("read auto-sync notice count")?
-        else {
-            return Ok(0);
-        };
-        if value == AUTO_SYNC_NOTICE_DISMISSED {
-            return Ok(0);
-        }
-        Ok(value.parse::<u64>().unwrap_or(0))
-    }
-
-    pub fn record_auto_sync_notice_copy(&self) -> Result<(), LibraryError> {
-        let current = meta_get(&self.connection, AUTO_SYNC_NOTICE_META_KEY)
-            .context("read auto-sync notice state")?;
-        if current.as_deref() == Some(AUTO_SYNC_NOTICE_DISMISSED) {
-            return Ok(());
-        }
-        let next = current
-            .as_deref()
-            .and_then(|value| value.parse::<u64>().ok())
-            .unwrap_or(0)
-            .saturating_add(1);
-        meta_set(
-            &self.connection,
-            AUTO_SYNC_NOTICE_META_KEY,
-            &next.to_string(),
-        )
-        .context("write auto-sync notice count")
-    }
-
-    /// Marks the one-time automatic-sync notice dismissed so it is never shown again.
-    pub fn dismiss_auto_sync_notice(&self) -> Result<(), LibraryError> {
-        meta_set(
-            &self.connection,
-            AUTO_SYNC_NOTICE_META_KEY,
-            AUTO_SYNC_NOTICE_DISMISSED,
-        )
-        .context("dismiss auto-sync notice")
     }
 
     #[cfg(test)]

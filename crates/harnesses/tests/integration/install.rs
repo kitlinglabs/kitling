@@ -1301,3 +1301,59 @@ fn a_skill_the_repository_tracks_is_never_written_over() -> Result<(), Box<dyn s
     assert!(fs::read_to_string(folder.join("SKILL.md"))?.ends_with("# Edited in Kitling\n"));
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn a_committed_skill_adopted_at_current_digest_is_never_rewritten_for_formatting()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temporary = TempDir::new()?;
+    let project = temporary.path().join("project");
+    let folder = project.join(".claude/skills/team-deploy");
+    fs::create_dir_all(&folder)?;
+    let original = "# Committed without frontmatter\n";
+    fs::write(folder.join("SKILL.md"), original)?;
+    let project = project.canonicalize()?;
+    let folder = project.join(".claude/skills/team-deploy");
+    let target = project_target(&project, HarnessId::ClaudeCode);
+    let mut resource = resource(ResourceKind::Skill, "team-deploy", original);
+    let adopted_digest = resource.bundle_digest.to_string();
+    resource.add_source(NativeSourceRef {
+        id: "claude-team-deploy".to_owned(),
+        harness: HarnessId::ClaudeCode,
+        scope: Scope::Project,
+        project_id: Some("project-1".to_owned()),
+        logical_path: folder.to_string_lossy().into_owned(),
+        real_path: folder.to_string_lossy().into_owned(),
+        format: RepresentationFormat::AgentSkill,
+        adopted_digest,
+        delivered_bundle_digest: None,
+        status: SourceStatus::InSync,
+        ownership: domain::resource::SourceOwnership::Committed,
+        approved_digest: None,
+        observed_digest: None,
+    })?;
+    let files = files(&resource, false);
+
+    // Rendering would synthesize YAML frontmatter, which would dirty a committed git file even
+    // though bundle_digest == adopted_digest and the person never saved an edit in Kitling.
+    assert!(matches!(
+        plan_install(&resource, &files, &target, None),
+        Err(HarnessError::CommittedFile { path }) if path == folder
+    ));
+    assert_eq!(fs::read_to_string(folder.join("SKILL.md"))?, original);
+
+    // Once the person saves the resource in Kitling (`approve_committed_sources`), writing is
+    // allowed and updates the committed file in place.
+    resource.approve_committed_sources();
+    let plan = plan_install(&resource, &files, &target, None)?;
+    apply_install(
+        &resource,
+        &files,
+        &target,
+        &plan,
+        None,
+        "2026-12-10T00:00:00Z",
+    )?;
+    assert!(fs::read_to_string(folder.join("SKILL.md"))?.starts_with("---\nname: team-deploy\n"));
+    Ok(())
+}

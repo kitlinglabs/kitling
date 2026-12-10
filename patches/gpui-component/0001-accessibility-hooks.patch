@@ -1779,6 +1779,41 @@ index a1b7d8a..3f5fbb7 100644
 +        );
      }
  }
+diff --git a/gpui-component/src/tab/tab.rs b/gpui-component/src/tab/tab.rs
+index e57de94..d39ddfb 100644
+--- a/gpui-component/src/tab/tab.rs
++++ b/gpui-component/src/tab/tab.rs
+@@ -244,7 +244,7 @@ impl TabVariant {
+                 fg: cx.theme().tab_active_foreground,
+                 bg: cx.theme().transparent.into(),
+                 inner_bg: if selected {
+-                    cx.theme().tokens.background.into()
++                    cx.theme().tokens.tab_active.into()
+                 } else {
+                     cx.theme().transparent.into()
+                 },
+@@ -298,7 +298,7 @@ impl TabVariant {
+             TabVariant::Segmented => TabStyle {
+                 fg: cx.theme().tab_active_foreground,
+                 bg: cx.theme().transparent.into(),
+-                inner_bg: cx.theme().tokens.background.into(),
++                inner_bg: cx.theme().tokens.tab_active.into(),
+                 shadow: true,
+                 ..Default::default()
+             },
+diff --git a/gpui-component/src/tab/tab_bar.rs b/gpui-component/src/tab/tab_bar.rs
+index 1357d1a..6b11d50 100644
+--- a/gpui-component/src/tab/tab_bar.rs
++++ b/gpui-component/src/tab/tab_bar.rs
+@@ -294,7 +294,7 @@ impl TabBar {
+                     div()
+                         .w_full()
+                         .h(inner_height)
+-                        .bg(cx.theme().tokens.background)
++                        .bg(cx.theme().tokens.tab_active)
+                         .rounded(inner_radius)
+                         .shadow(raised_shadow()),
+                 ),
 diff --git a/gpui-component/src/table/table.rs b/gpui-component/src/table/table.rs
 index b312d94..f390173 100644
 --- a/gpui-component/src/table/table.rs

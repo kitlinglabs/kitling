@@ -557,29 +557,3 @@ fn recent_saved_copies_lists_current_head_backups_and_clears_when_head_moves() -
     );
     Ok(())
 }
-
-#[test]
-fn auto_sync_notice_counts_new_backups_and_stops_after_dismiss() -> TestResult {
-    let root = tempdir()?;
-    let service = ticking(&["resource-1"], &TIMES);
-    service.create_resource(root.path(), skill_input("Review", "# Review\n"))?;
-
-    let awaited = crate::library_store::AwaitedDelivery::default();
-    let mut store = LibraryStore::open(root.path())?;
-    assert_eq!(store.pending_auto_sync_notice_count()?, 0);
-    assert_eq!(store.read_model(&awaited)?.auto_sync_notice_count, 0);
-
-    store.record_auto_sync_notice_copy()?;
-    store.record_auto_sync_notice_copy()?;
-    assert_eq!(store.pending_auto_sync_notice_count()?, 2);
-    assert_eq!(store.read_model(&awaited)?.auto_sync_notice_count, 2);
-
-    store.dismiss_auto_sync_notice()?;
-    assert_eq!(store.pending_auto_sync_notice_count()?, 0);
-    assert_eq!(store.read_model(&awaited)?.auto_sync_notice_count, 0);
-
-    // Further automatic syncs after dismiss do not re-arm the one-time notice.
-    store.record_auto_sync_notice_copy()?;
-    assert_eq!(store.pending_auto_sync_notice_count()?, 0);
-    Ok(())
-}

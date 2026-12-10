@@ -15,17 +15,19 @@ registry crates for every consumer (`gpui-component`, `gpui-kit-assets`, `gpui-f
 [0001-sidebar-background.patch](./0001-sidebar-background.patch) is the full diff against the
 pristine crates (`a/` is pristine, `b/` is vendored).
 
-- `gpui-pre/src/platform.rs`: adds `WindowBackgroundAppearance::Sidebar`, the
+- `gpui-pre/src/platform.rs`: adds `WindowBackgroundAppearance::Sidebar` and `Sheet`, the
   `WindowBackgroundAppearance::effective(sidebar_supported)` fallback to `Opaque`, and the
-  `window_background_appearance_tests` module; and `constrain_to_screen` on `WindowOptions`
-  (default `true`) and `WindowParams`, whether the platform may move and shrink the window to fit
-  the screen.
+  `window_background_appearance_tests` module; `WindowKind::Sheet(SheetOptions)` and
+  `PlatformWindow::{present_sheet, begin_sheet_dismiss, is_sheet_offscreen}` for native macOS
+  sheets; and `constrain_to_screen` on `WindowOptions` (default `true`) and `WindowParams`,
+  whether the platform may move and shrink the window to fit the screen.
 - `gpui-pre/src/window.rs`: adds `Window::background_appearance()`, which returns the effective
-  appearance the platform chose, and `Window::focus_within(&FocusHandle)`, whether the element
-  tracking the handle is focused or contains focus in the most recently drawn frame. Unlike
-  `FocusHandle::contains_focused` called while painting, it reads the frame as drawn, so a
-  control inside a cached view that was not painted again reports current focus (`gpui-base`'s `test_support` snapshots
-  and `gpui-verify` read focus through it). Passes `constrain_to_screen` to the platform.
+  appearance the platform chose, `Window::sheet_parent()` / `Window::attached_sheet(&App)`, and
+  `Window::focus_within(&FocusHandle)`, whether the element tracking the handle is focused or
+  contains focus in the most recently drawn frame. Unlike `FocusHandle::contains_focused` called
+  while painting, it reads the frame as drawn, so a control inside a cached view that was not
+  painted again reports current focus (`gpui-base`'s `test_support` snapshots and `gpui-verify`
+  read focus through it). Passes `constrain_to_screen` to the platform.
 - `gpui-pre/src/app/visual_test_context.rs`: `open_offscreen_window` opens its window with
   `constrain_to_screen: false`, so a `cargo xtask verify` frame keeps its size on a display
   smaller than it (a 1024x768 CI runner).
@@ -46,6 +48,16 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   and never inside the `show_system_notification` call, so the app can show it in a window
   instead. The test platform hands a notification posted with no app identity to it from a
   foreground task, matching when it records notifications; one test covers it.
+- `gpui-pre/src/app.rs`, `gpui-pre/src/platform/test/platform.rs`,
+  `gpui-pre/src/platform/test/window.rs`, `gpui-pre/src/app/test_context.rs`: raises
+  `SHUTDOWN_TIMEOUT` from 200 ms to 2,500 ms so background quit drains (CLI IPC socket drain and
+  eval child process teardown) can complete cleanly before GPUI cuts off `on_app_quit` futures;
+  adds `attached_sheets` tracking, `App::attached_sheet`, `App::remove_sheet` (with deferred
+  `pending_window_removals` for re-entrant dismissal while a sheet window is leased), deferred
+  sheet presentation after first draw (`present_sheet`), animated sheet dismissal
+  (`begin_sheet_dismiss` + `finalize_removed_window`), parent-close cascade, `TestPlatform` sheet
+  active-window restoration, and `VisualTestContext` keystroke routing to the topmost attached
+  sheet.
 - `gpui-pre/src/platform.rs`, `gpui-pre-macos/src/window.rs`: `WindowCreationStep`,
   `set_window_creation_observer` and `report_window_creation_step`; the macOS window reports
   renderer ready, ordered front, and its first display link, which Kitling records as
@@ -55,13 +67,16 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   content view (`SubclassingAdapter::for_window`). AppKit resolves `AXFocusedUIElement` through
   the first responder, so the window, not the focused control, was reported as focused.
 - `gpui-pre-macos/src/window.rs`: replaces the `blurred_view` slot with one `background_effect`
-  slot (`Blurred` or `Sidebar`). `Sidebar` installs an `NSVisualEffectView` with material
-  `Sidebar`, blending `BehindWindow`, state `FollowsWindowActiveState`, width and height
-  autoresizing, positioned below the content view. The view is removed when the appearance
-  changes. If it can't be installed, the window falls back to `Opaque`. Adds three unit tests for
-  the slot transitions and the fallback. Overrides `constrainFrameRect:toScreen:` in the window
-  and panel classes: a window opened with `constrain_to_screen: false` (an `unconstrainedToScreen`
-  ivar, set before `initWithContentRect:`) keeps its frame; every other window gets AppKit's.
+  slot (`Blurred`, `Sidebar`, or `Sheet`). `Sidebar` installs an `NSVisualEffectView` with
+  material `Sidebar` and `Sheet` installs material `Sheet` (falling back to `Opaque` under
+  Reduce Transparency or when installation fails), blending `BehindWindow`, state
+  `FollowsWindowActiveState`, width and height autoresizing, positioned below the content view.
+  Adds `SHEET_CLASS` (`GPUISheetWindow`, borderless resizable `NSWindow` with `canBecomeKeyWindow`),
+  `WindowKind::Sheet` parent lookup, deferred `beginSheet:completionHandler:`, animated
+  `endSheet:`, offscreen verify guard, and `active_window` support for sheet windows. Overrides
+  `constrainFrameRect:toScreen:` in the window and panel classes: a window opened with
+  `constrain_to_screen: false` (an `unconstrainedToScreen` ivar, set before
+  `initWithContentRect:`) keeps its frame; every other window gets AppKit's.
 - `gpui-pre-macos/src/platform.rs`, `gpui-pre-macos/src/system_notifications.rs`: implements
   `on_system_notification_undeliverable`. Outside an app bundle every notification goes to it.
   Authorization is an `Authorization` state machine owned by the notification worker thread

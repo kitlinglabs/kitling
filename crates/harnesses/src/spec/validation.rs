@@ -196,6 +196,13 @@ impl HarnessSpec {
                     return Err(self.invalid(format!("user_readers has invalid harness {reader}")));
                 }
             }
+            for reader in &skill.project_readers {
+                if reader.wire_value() == self.id || !names_a_harness(*reader) {
+                    return Err(
+                        self.invalid(format!("project_readers has invalid harness {reader}"))
+                    );
+                }
+            }
             for supplemental in &skill.supplemental {
                 self.safe(&supplemental.path, false)?;
                 self.known_codec(&supplemental.codec)?;
@@ -281,6 +288,13 @@ impl HarnessSpec {
                 return Err(self.invalid(format!(
                     "plugin member kind {kind:?} must be a skill, agent, or command the harness supports"
                 )));
+            }
+            if plugins
+                .bundled_marketplaces
+                .iter()
+                .any(|name| name.trim().is_empty())
+            {
+                return Err(self.invalid("bundled marketplace names must not be empty"));
             }
             if let Some(managed) = &plugins.managed {
                 for folder in [&managed.macos, &managed.linux, &managed.windows]

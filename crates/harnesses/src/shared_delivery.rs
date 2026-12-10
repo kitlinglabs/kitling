@@ -95,6 +95,9 @@ pub fn apply_shared_install(
     let installed = if plan.changes.is_empty() {
         context.current
     } else {
+        if target_fingerprint(&context.current) != desired_fingerprint {
+            crate::project_ownership::refuse_committed_modification(resource, &context.artifact)?;
+        }
         crate::filesystem::atomic_replace::apply_rendered(
             &context.root,
             &context.artifact,

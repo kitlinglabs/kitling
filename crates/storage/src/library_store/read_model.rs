@@ -49,7 +49,6 @@ impl LibraryStore {
         let global_instructions = self.global_instruction_entries()?;
         let running_operations = running_operations(&self.connection, MAX_RECOVERY_SUMMARIES)?;
         let (tags, untagged_count) = self.tag_summaries()?;
-        let auto_sync_notice_count = self.pending_auto_sync_notice_count()?;
         Ok(LibraryReadModel {
             resource_count: usize_from_i64(resource_count, "indexed resource count")?,
             installed_target_count,
@@ -63,7 +62,6 @@ impl LibraryStore {
             running_operations,
             tags,
             untagged_count,
-            auto_sync_notice_count,
         })
     }
 

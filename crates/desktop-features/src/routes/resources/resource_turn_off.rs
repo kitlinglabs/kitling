@@ -108,19 +108,30 @@ impl ResourceRoute {
                     Ok(LibraryMutationUpdate::Completed { outcome, .. }) => {
                         // A harness that can turn one plugin skill off or on (Codex) is asked
                         // to, so it follows the Library.
-                        let switches = match &outcome {
-                            MutationOutcome::TurnedOff { turned_off, .. } => skill_switches(
+                        let (switches, switched_ids) = match &outcome {
+                            MutationOutcome::TurnedOff { turned_off, .. } => (
+                                skill_switches(
+                                    turned_off
+                                        .iter()
+                                        .flat_map(|resource| resource.plugin_loads.iter()),
+                                    false,
+                                ),
                                 turned_off
                                     .iter()
-                                    .flat_map(|resource| resource.plugin_loads.iter()),
-                                false,
+                                    .map(|resource| resource.resource_id.clone())
+                                    .collect::<Vec<_>>(),
                             ),
                             MutationOutcome::TurnedOn {
-                                plugin_skills_off, ..
-                            } => skill_switches(plugin_skills_off, true),
-                            _ => Vec::new(),
+                                turned_on,
+                                plugin_skills_off,
+                                ..
+                            } => (skill_switches(plugin_skills_off, true), turned_on.clone()),
+                            _ => (Vec::new(), Vec::new()),
                         };
-                        let _ = this.update(cx, |_, cx| Self::switch_skills(switches, window, cx));
+                        let _ = this.update(cx, |this, cx| {
+                            Self::switch_skills(switches, window, cx);
+                            this.prune_switched_selection(switch, &switched_ids, cx);
+                        });
                         switched_notice(switch, announce, &targets, &outcome)
                     }
                     Ok(LibraryMutationUpdate::Error(error)) => {
@@ -143,6 +154,28 @@ impl ResourceRoute {
             });
         })
         .detach();
+    }
+
+    fn prune_switched_selection(
+        &self,
+        switch: Switch,
+        switched_ids: &[ResourceId],
+        cx: &mut Context<Self>,
+    ) {
+        if switched_ids.is_empty() {
+            return;
+        }
+        let off_filter = self.library_route.read(cx).page_request(cx).off_filter;
+        let leaves_page = matches!(
+            (switch, off_filter),
+            (Switch::Off, engine::queries::ResourceOffFilter::OnlyOn)
+                | (Switch::On, engine::queries::ResourceOffFilter::OnlyOff)
+        );
+        if leaves_page {
+            self.selection.update(cx, |selection, cx| {
+                selection.remove_many(switched_ids, cx);
+            });
+        }
     }
 }
 

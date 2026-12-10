@@ -553,8 +553,8 @@ fn an_edit_adding_a_script_is_taken_in_with_its_mode() -> Result<(), Box<dyn Err
 
 const COMMAND: &str = "Review the pull request.\n";
 
-/// A Codex prompt holds only the command's body. An edit to it is merged: the edited body is
-/// taken, and the description the prompt can't hold is kept.
+/// A Cursor command holds only the command's body. An edit to it is merged: the edited body is
+/// taken, and the description the command file can't hold is kept.
 #[test]
 fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::with_resource(|library| {
@@ -568,14 +568,22 @@ fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), B
         )?;
         Ok(())
     })?;
-    let prompt = fixture.home.path().join(".codex/prompts/review-pr.md");
+    let command_file = fixture.home.path().join(".cursor/commands/review-pr.md");
     let library = fixture.resource()?.entrypoint_content.clone();
-    let delivered = fs::read_to_string(&prompt)?;
+    let delivered = fs::read_to_string(&command_file)?;
     assert!(
         !delivered.contains("description"),
-        "library: {library:?}, codex: {delivered:?}"
+        "library: {library:?}, cursor: {delivered:?}"
     );
-    fs::write(&prompt, "Review the pull request, then test it.\n")?;
+    assert!(
+        !fixture
+            .home
+            .path()
+            .join(".codex/prompts/review-pr.md")
+            .exists(),
+        "deprecated ~/.codex/prompts receives no delivered Command"
+    );
+    fs::write(&command_file, "Review the pull request, then test it.\n")?;
     fixture.observe_after_quiet()?;
 
     let resource = fixture.resource()?;
@@ -590,7 +598,7 @@ fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), B
     assert!(matches!(
         &revision_origins(fixture.library.path(), resource.id.as_str())?[0],
         Some(RevisionOrigin::EditedInHarness {
-            harness: HarnessId::Codex,
+            harness: HarnessId::Cursor,
             ..
         })
     ));
@@ -614,7 +622,7 @@ fn an_edit_and_a_newer_version_changing_one_file_is_saved_and_overwritten()
         .resource_revisions(resource_id.as_str(), 10)?
         .len();
     fs::write(fixture.cursor_copy().join("SKILL.md"), USER_SKILL)?;
-    let status = fixture.observe_after_quiet()?;
+    fixture.observe_after_quiet()?;
 
     assert_eq!(fixture.library_text()?, EDITED_SKILL, "head stays");
     assert_eq!(
@@ -626,7 +634,6 @@ fn an_edit_and_a_newer_version_changing_one_file_is_saved_and_overwritten()
         fixture.status(HarnessId::Cursor)?,
         Some(InstallationStatus::InSync)
     );
-    assert_eq!(status.auto_sync_notice_count, 1);
 
     let mut store = LibraryStore::open(fixture.library.path())?;
     assert_eq!(
@@ -773,7 +780,6 @@ fn copies_edited_differently_are_both_saved_and_overwritten() -> Result<(), Box<
         Some(InstallationStatus::InSync)
     );
     assert_eq!(status.attention_count, 0);
-    assert_eq!(status.auto_sync_notice_count, 2);
 
     let mut store = LibraryStore::open(fixture.library.path())?;
     assert_eq!(store.resource_head(&resource_id)?, Some(head_before));
@@ -905,7 +911,6 @@ fn with_agent_writes_off_an_edit_is_saved_and_reverted() -> Result<(), Box<dyn E
         Some(InstallationStatus::InSync)
     );
     assert_eq!(status.attention_count, 0);
-    assert_eq!(status.auto_sync_notice_count, 1);
 
     let mut store = LibraryStore::open(fixture.library.path())?;
     assert_eq!(store.resource_head(&resource_id)?, Some(head_before));
@@ -1073,30 +1078,6 @@ fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<
     })?;
     fixture.observe()?;
     assert_eq!(fixture.library_text()?, EDITED_SKILL);
-    Ok(())
-}
-
-#[test]
-fn dismissing_the_auto_sync_notice_clears_and_silences_the_counter() -> Result<(), Box<dyn Error>> {
-    let fixture = Delivered::both_edited_waiting()?;
-    let resource_id = fixture.resource()?.id.clone();
-    fixture.mutate(LibraryMutation::SyncCopies {
-        resource_id,
-        target_ids: vec![fixture.cursor_target()?],
-    })?;
-    assert_eq!(fixture.observe()?.auto_sync_notice_count, 1);
-
-    fixture.mutate(LibraryMutation::DismissAutoSyncNotice)?;
-    assert_eq!(fixture.observe()?.auto_sync_notice_count, 0);
-
-    // Another differing edit saved later does not re-arm the dismissed one-time notice.
-    fixture.agent_writes.store(false, Ordering::SeqCst);
-    fixture.edit_copy(
-        HarnessId::Cursor,
-        "---\nname: code-review\ndescription: Library review\n---\n\n# Another edit\n",
-    )?;
-    let status = fixture.observe_after_quiet()?;
-    assert_eq!(status.auto_sync_notice_count, 0);
     Ok(())
 }
 
@@ -1714,12 +1695,8 @@ fn repeated_sync_of_same_differing_bytes_does_not_duplicate_saved_copy()
 
     for _ in 0..2 {
         fixture.edit_copy(HarnessId::Cursor, EDITED_SKILL)?;
-        let status = fixture.observe_after_quiet()?;
+        fixture.observe_after_quiet()?;
         assert_eq!(fixture.copy_text(HarnessId::Cursor)?, LIBRARY_SKILL);
-        assert_eq!(
-            status.auto_sync_notice_count, 1,
-            "deduplicated retry does not inflate D1 notice count"
-        );
     }
 
     let mut store = LibraryStore::open(fixture.library.path())?;

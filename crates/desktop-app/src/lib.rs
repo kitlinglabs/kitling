@@ -34,6 +34,7 @@ pub mod resource_inspector_session;
 pub mod resource_test_support;
 pub mod save_admission;
 pub mod setup;
+pub mod shutdown;
 pub mod supervisor;
 pub mod updater;
 #[cfg(any(test, feature = "test-support", feature = "verify"))]

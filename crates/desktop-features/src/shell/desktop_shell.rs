@@ -441,7 +441,11 @@ impl KitlingDesktop {
             // Only a window hosted in `Root` can show either; asking another one panics.
             cx.on_focus_lost(window, |this, window, cx| {
                 let hosted = window.root::<gpui_component::Root>().flatten().is_some();
-                if hosted && (window.has_active_dialog(cx) || window.has_active_sheet(cx)) {
+                if hosted
+                    && (window.has_active_dialog(cx)
+                        || window.has_active_sheet(cx)
+                        || window.attached_sheet(cx).is_some())
+                {
                     return;
                 }
                 this.focus_initial_route(window, cx);

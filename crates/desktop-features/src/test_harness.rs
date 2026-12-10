@@ -174,23 +174,61 @@ pub(crate) fn frame_harness(
     (view, cx)
 }
 
+pub(crate) fn sheet_chain(cx: &VisualTestContext) -> Vec<gpui::AnyWindowHandle> {
+    let root = gpui::VisualContext::window_handle(cx);
+    cx.cx.update(|app| {
+        let mut chain = vec![root];
+        let mut current = root;
+        while let Some(sheet) = app.attached_sheet(current) {
+            if chain.contains(&sheet) {
+                break;
+            }
+            chain.push(sheet);
+            current = sheet;
+        }
+        chain
+    })
+}
+
+pub(crate) fn topmost_sheet(cx: &VisualTestContext) -> Option<gpui::AnyWindowHandle> {
+    let chain = sheet_chain(cx);
+    (chain.len() > 1).then(|| chain.last().copied()).flatten()
+}
+
 pub(crate) fn settle(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    for handle in sheet_chain(cx) {
+        let _ = cx.cx.update_window(handle, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        });
+    }
 }
 
-/// Re-renders every view and draws a fresh frame.
+/// Re-renders every view and draws a fresh frame in the window and any attached sheets.
 pub(crate) fn redraw(cx: &mut VisualTestContext) {
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-    });
+    for handle in sheet_chain(cx) {
+        let _ = cx.cx.update_window(handle, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
 }
 
-/// Whether the last drawn frame has an element with `id`; nothing is redrawn.
+/// Whether the last drawn frame (of the topmost sheet or the main window) has an element with `id`.
 pub(crate) fn rendered(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> bool {
     let id = id.into();
-    cx.update(|window, _| gpui_base::test_support::find(window, &[], &id).is_some())
+    for handle in sheet_chain(cx).into_iter().rev() {
+        let found = cx
+            .cx
+            .update_window(handle, |_, window, _| {
+                gpui_base::test_support::find(window, &[], &id).is_some()
+            })
+            .unwrap_or(false);
+        if found {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether a freshly drawn frame has an element with `id`.
@@ -203,6 +241,13 @@ pub(crate) fn drawn(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> boo
 pub(crate) fn label_of(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> Option<String> {
     redraw(cx);
     let id = id.into();
+    for handle in sheet_chain(cx).into_iter().rev() {
+        if let Ok(Some(node)) = cx.cx.update_window(handle, |_, window, _| {
+            gpui_base::test_support::find(window, &[], &id)
+        }) {
+            return node.label().map(str::to_owned);
+        }
+    }
     cx.update(|window, _| {
         desktop_ui::rendered_node(window, id)
             .label()
@@ -214,10 +259,37 @@ pub(crate) fn label_of(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> 
 pub(crate) fn click(id: impl Into<ElementId>, cx: &mut VisualTestContext) {
     redraw(cx);
     let id = id.into();
+    if let Some(sheet) = topmost_sheet(cx)
+        && let Ok(Some(node)) = cx.cx.update_window(sheet, |_, window, _| {
+            gpui_base::test_support::find(window, &[], &id)
+        })
+    {
+        let center = node.bounds().center();
+        let _ = cx.cx.update_window(sheet, |_, window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position: center,
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position: center,
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        return;
+    }
     let center = cx.update(|window, _| desktop_ui::rendered_node(window, id).bounds().center());
     cx.simulate_click(center, gpui::Modifiers::default());
 }
-
 /// How many notifications the window shows.
 pub(crate) fn notice_count(cx: &mut VisualTestContext) -> usize {
     cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
@@ -665,6 +737,34 @@ pub(crate) fn open_library_at<'a>(
     (view, cx)
 }
 
+pub(crate) fn open_library_at_home<'a>(
+    cx: &'a mut TestAppContext,
+    library: &TempLibrary,
+    home: &Path,
+    enabled: impl IntoIterator<Item = domain::harness::HarnessId>,
+) -> (Entity<KitlingDesktop>, &'a mut VisualTestContext) {
+    let host = runtime::harness_host::HarnessHost::at_home(home, true, enabled);
+    cx.update(|cx| {
+        init(cx);
+        desktop_app::supervisor::ApplicationSupervisor::install(cx, host, true);
+    });
+    let shell = Rc::new(RefCell::new(None));
+    let (_, cx) = cx.add_window_view(library_window(
+        library.path().to_path_buf(),
+        Rc::clone(&shell),
+    ));
+    let view = shell
+        .borrow_mut()
+        .take()
+        .unwrap_or_else(|| panic!("the window builds its shell"));
+    view.update_in(cx, |view, window, cx| {
+        view.library
+            .update(cx, |library, cx| library.start_library_watcher(window, cx));
+    });
+    settle_library(cx);
+    (view, cx)
+}
+
 pub(crate) fn open_another_window(
     cx: &mut VisualTestContext,
     library: &TempLibrary,
@@ -707,16 +807,22 @@ fn library_window(
 }
 
 pub(crate) fn dialog_layers(cx: &mut VisualTestContext) -> usize {
-    ["dialog-0", "dialog-1", "dialog-2", "dialog-3"]
+    let overlay_dialogs = ["dialog-0", "dialog-1", "dialog-2", "dialog-3"]
         .into_iter()
         .take_while(|layer| cx.debug_bounds(layer).is_some())
-        .count()
+        .count();
+    let native_sheets = sheet_chain(cx).len().saturating_sub(1);
+    overlay_dialogs + native_sheets
 }
 
 pub(crate) fn settle_library(cx: &mut VisualTestContext) {
     for _ in 0..8 {
         cx.run_until_parked();
         cx.executor().run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for handle in sheet_chain(cx) {
+            let _ = cx.cx.update_window(handle, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            });
+        }
     }
 }

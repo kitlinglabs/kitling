@@ -32,6 +32,7 @@ pub enum EditorSurface {
     Markdown,
 }
 
+const CREATE_NAME_PLACEHOLDER: &str = "e.g. code-review";
 const EDIT_DESCRIPTION_PLACEHOLDER: &str = "Describe its purpose and when it applies";
 const EDIT_TAGS_PLACEHOLDER: &str = "e.g. security, frontend, code-review";
 const EDIT_INSTRUCTIONS_PLACEHOLDER: &str = "Write the instructions in Markdown";
@@ -692,8 +693,9 @@ impl ResourceEditorState {
 
     /// Placeholders for editing an existing Resource (the name never has one).
     pub(crate) fn set_edit_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let [_, description, tags, content] = self.inputs();
+        let [name, description, tags, content] = self.inputs();
         for (input, placeholder) in [
+            (name, ""),
             (description, EDIT_DESCRIPTION_PLACEHOLDER),
             (tags, EDIT_TAGS_PLACEHOLDER),
             (content, EDIT_INSTRUCTIONS_PLACEHOLDER),
@@ -702,9 +704,16 @@ impl ResourceEditorState {
         }
     }
 
-    pub(crate) fn clear_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
-        for input in self.inputs() {
-            input.set_placeholder("", window, cx);
+    /// Placeholders for creating a new Resource.
+    pub(crate) fn set_create_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let [name, description, tags, content] = self.inputs();
+        for (input, placeholder) in [
+            (name, CREATE_NAME_PLACEHOLDER),
+            (description, EDIT_DESCRIPTION_PLACEHOLDER),
+            (tags, EDIT_TAGS_PLACEHOLDER),
+            (content, EDIT_INSTRUCTIONS_PLACEHOLDER),
+        ] {
+            input.set_placeholder(placeholder, window, cx);
         }
     }
 }

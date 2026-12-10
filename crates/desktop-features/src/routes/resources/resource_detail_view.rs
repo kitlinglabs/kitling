@@ -19,12 +19,12 @@ use crate::routes::library::sources_state::{SourcesLoad, SourcesState};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
-    SavedCopyNoteLine, TakenFileChoice, current_plugin_name, delivery_exception, display_home,
+    TakenFileChoice, available_harnesses, current_plugin_name, delivery_exception, display_home,
     follow_banner, has_duplicate_leading_title, installation_facts, invocation_plugin_name,
     off_fact, override_file_lines, plugin_lines, render_resource_edit_status,
     resource_detail_not_installed_anywhere, resource_invocation_command, resource_local_path,
-    saved_copy_notes, taken_copy_holders, taken_copy_keep_mutations, taken_copy_kinds,
-    taken_copy_lines, taken_copy_project, taken_copy_reasons, taken_copy_targets, taken_file_lines,
+    taken_copy_holders, taken_copy_keep_mutations, taken_copy_kinds, taken_copy_lines,
+    taken_copy_project, taken_copy_reasons, taken_copy_targets, taken_file_lines,
     taken_file_mutation,
 };
 use crate::routes::resources::selection::Selection;
@@ -141,8 +141,6 @@ pub(crate) enum ResourceDetailEvent {
     TakenFile(usize, TakenFileChoice),
     /// A residual `NameInUse` taken copy's Keep theirs: stop sending this Resource to that Target.
     KeepTakenCopy(usize),
-    /// A saved-copy note's View: open Version history on that saved-copy revision.
-    ViewSavedCopy(domain::identifiers::RevisionId),
     /// A taken copy another Resource holds: Open shows that Resource, by the line's position
     /// among the detail's taken copies.
     OpenTakenCopyHolder(usize),
@@ -218,11 +216,11 @@ pub(crate) struct ResourceDetailView {
 /// render.
 #[derive(Clone)]
 struct Derived {
+    harnesses: Arc<[domain::harness::HarnessId]>,
     facts: Arc<[InstallationFact]>,
     excluded_targets: Arc<[String]>,
     taken_files: Arc<[SharedString]>,
     taken_copies: facts::TakenCopies,
-    saved_copies: Arc<[SavedCopyNoteLine]>,
     override_files: Arc<[SharedString]>,
 }
 
@@ -238,6 +236,7 @@ impl DetailDerivations {
         }
         let shared = |lines: Vec<String>| lines.into_iter().map(SharedString::from).collect();
         let derived = Derived {
+            harnesses: available_harnesses(detail).into(),
             facts: installation_facts(detail, home).into(),
             excluded_targets: excluded_target_labels(detail).into(),
             taken_files: shared(taken_file_lines(detail)),
@@ -254,7 +253,6 @@ impl DetailDerivations {
                     .collect(),
                 targets: taken_copy_targets(detail).into(),
             },
-            saved_copies: saved_copy_notes(detail).into(),
             override_files: shared(override_file_lines(detail)),
         };
         self.0 = Some((Arc::clone(detail), derived.clone()));
@@ -627,11 +625,12 @@ impl ResourceDetailView {
                 .map(|popover| popover.input.clone()),
         };
         let summary = DetailSummary {
+            kind: resource.kind,
+            harnesses: derived.harnesses,
             follow_banner,
             check_banner,
             invocation,
             versions: route.versions_fact(),
-            saved_copies: derived.saved_copies,
             tags: resource.tags.clone().into(),
             tag_picker,
             publications: self.publication_rows(&resource.id, cx),
@@ -1320,11 +1319,6 @@ impl super::ResourceRoute {
             }
             ResourceDetailEvent::KeepTakenCopy(index) => {
                 self.keep_taken_copy(index, window, cx);
-            }
-            ResourceDetailEvent::ViewSavedCopy(revision_id) => {
-                cx.emit(super::ResourceRouteEvent::ShowVersionHistory {
-                    select: Some(revision_id),
-                });
             }
             ResourceDetailEvent::ShowTakenCopy(index) => {
                 if let Some(copy) = self

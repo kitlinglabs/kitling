@@ -4,7 +4,7 @@ use crate::{
     PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
     PromptButton, RequestFrameOptions, Scene, Size, TestDisplay, TestPlatform,
     TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
+    WindowBounds, WindowControlArea, WindowInsets, WindowKind, WindowParams, WindowVisibility,
 };
 use gpui_util::ResultExt as _;
 #[cfg(any(test, feature = "test-support"))]
@@ -21,6 +21,7 @@ use std::{
 pub(crate) struct TestWindowState {
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) handle: AnyWindowHandle,
+    pub(crate) sheet_parent: Option<AnyWindowHandle>,
     display: Rc<dyn PlatformDisplay>,
     pub(crate) title: Option<String>,
     pub(crate) edited: bool,
@@ -67,6 +68,14 @@ pub(crate) struct TestWindowState {
     start_external_drag_result: bool,
 }
 
+impl Drop for TestWindowState {
+    fn drop(&mut self) {
+        if let Some(platform) = self.platform.upgrade() {
+            platform.windows.borrow_mut().remove(&self.handle.window_id());
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct TestWindow(pub(crate) Rc<Mutex<TestWindowState>>);
 
@@ -100,11 +109,16 @@ impl TestWindow {
             Some(r) => r.sprite_atlas(),
             None => Arc::new(HeadlessAtlas::default()),
         };
+        let sheet_parent = match &params.kind {
+            WindowKind::Sheet(sheet) => Some(sheet.parent),
+            _ => None,
+        };
         Self(Rc::new(Mutex::new(TestWindowState {
             bounds: params.bounds,
             display,
             platform,
             handle,
+            sheet_parent,
             sprite_atlas,
             renderer,
             title: Default::default(),
@@ -738,5 +752,42 @@ impl PlatformWindow for TestWindow {
 
     fn window_decorations(&self) -> Decorations {
         self.0.lock().decorations
+    }
+
+    fn present_sheet(&self) {
+        let (is_sheet, platform) = {
+            let state = self.0.lock();
+            (state.sheet_parent.is_some(), state.platform.upgrade())
+        };
+        if is_sheet && let Some(platform) = platform {
+            platform.set_active_window(Some(self.clone()));
+        }
+    }
+
+    fn begin_sheet_dismiss(&self, _on_complete: Box<dyn FnOnce()>) -> bool {
+        let (handle, sheet_parent, platform) = {
+            let state = self.0.lock();
+            (state.handle, state.sheet_parent, state.platform.upgrade())
+        };
+        if let Some(platform) = platform {
+            platform.windows.borrow_mut().remove(&handle.window_id());
+            if let Some(parent) = sheet_parent {
+                let is_active = platform
+                    .active_window
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|w| w.0.lock().handle == handle);
+                if is_active {
+                    let parent_window = platform
+                        .windows
+                        .borrow()
+                        .get(&parent.window_id())
+                        .and_then(Weak::upgrade)
+                        .map(TestWindow);
+                    platform.set_active_window(parent_window);
+                }
+            }
+        }
+        false
     }
 }

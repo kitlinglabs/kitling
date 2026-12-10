@@ -153,7 +153,6 @@ impl KitlingDesktop {
                 self.record_navigation(previous, cx);
             }
             ResourceCollectionEvent::RowAction(_)
-            | ResourceCollectionEvent::DismissAutoSyncNotice
             | ResourceCollectionEvent::OpenSelected
             | ResourceCollectionEvent::RemoveHarnessFilter
             | ResourceCollectionEvent::OffFilter(_)

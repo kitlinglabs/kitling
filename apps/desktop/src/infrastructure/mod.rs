@@ -15,4 +15,5 @@ pub(crate) mod preference_files;
 pub(crate) mod releases;
 pub(crate) mod session_marker;
 pub(crate) mod setup_preference;
+pub(crate) mod signals;
 pub(crate) mod system_browser;

@@ -16,7 +16,7 @@ use crate::routes::resources::resource_presenters::{
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::document_accessibility::document_accessibility;
-use domain::identifiers::ResourceId;
+use domain::{harness::HarnessId, identifiers::ResourceId, resource::ResourceKind};
 use gpui::{
     AnyElement, App, Div, Entity, ListState, Role, SharedString, WeakEntity, Window, div,
     prelude::*, px, rems,
@@ -33,6 +33,8 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) struct DetailSummary {
+    pub(super) kind: ResourceKind,
+    pub(super) harnesses: Arc<[HarnessId]>,
     /// What waits for the user's yes on this Resource. Shown before, and instead of, the
     /// follow banner: one banner at a time.
     pub(super) request_banner: Option<crate::routes::library::request_presenters::RequestBanner>,
@@ -42,8 +44,6 @@ pub(super) struct DetailSummary {
     pub(super) check_banner: Option<crate::routes::evals::waiting_update::UpdateCheckBanner>,
     pub(super) invocation: Option<SharedString>,
     pub(super) versions: Option<String>,
-    pub(super) saved_copies:
-        Arc<[crate::routes::resources::resource_presenters::SavedCopyNoteLine]>,
     pub(super) tags: Arc<[String]>,
     pub(super) tag_picker: super::facts::DetailTagPicker,
     pub(super) publications: Vec<super::facts::PublicationRow>,
@@ -77,9 +77,10 @@ impl DetailSummary {
             .into_iter()
             .chain([
                 FactsStrip {
+                    kind: self.kind,
+                    harnesses: self.harnesses,
                     invocation: self.invocation,
                     versions: self.versions,
-                    saved_copies: self.saved_copies,
                     tags: self.tags,
                     tag_picker: self.tag_picker,
                     publications: self.publications,

@@ -10,10 +10,11 @@ use super::library_session_controller::LibrarySessionController;
 use super::project_trust::{ProjectTrustPhase, ProjectTrustSheet, can_trust};
 use super::project_trust_presenters::{
     TRUST_PROJECT_BUSY, TRUST_PROJECT_CONFIRM, TRUST_PROJECT_CONFIRM_TOOLTIP, TRUST_PROJECT_FAILED,
-    TRUST_PROJECT_FILES_CHANGED, TRUST_PROJECT_HONESTY, TRUST_PROJECT_LEAD, TRUST_PROJECT_NOT_NOW,
+    TRUST_PROJECT_FILES_CHANGED, TRUST_PROJECT_HONESTY, TRUST_PROJECT_NOT_NOW,
     TRUST_PROJECT_NOT_NOW_TOOLTIP, TRUST_PROJECT_RETRY, TRUST_PROJECT_UNREADABLE_TOOLTIP,
-    trust_project_counts, trust_project_details_label, trust_project_loading,
-    trust_project_read_error, trust_project_script_lines, trust_project_unreadable,
+    trust_project_counts, trust_project_details_label, trust_project_lead, trust_project_loading,
+    trust_project_permission_lines, trust_project_read_error, trust_project_script_lines,
+    trust_project_unreadable,
 };
 use crate::actions::ConfirmProjectTrust;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
@@ -65,7 +66,8 @@ impl ProjectTrustSheetView {
     /// counts flag. A Project of plain files has no details.
     fn details(&self, summary: &ProjectTrustSummary, cx: &Context<Self>) -> Option<AnyElement> {
         let scripts = trust_project_script_lines(summary);
-        if scripts.is_empty() && summary.capability_fields == 0 {
+        let permissions = trust_project_permission_lines(summary);
+        if scripts.is_empty() && permissions.is_empty() && summary.capability_fields == 0 {
             return None;
         }
         let open = self.sheet.read(cx).details_open();
@@ -94,6 +96,12 @@ impl ProjectTrustSheetView {
                             .text_xs()
                             .child(script)
                     }))
+                    .children(permissions.into_iter().map(|permission| {
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .child(permission)
+                    }))
                     .child(muted_line(
                         "project-trust-honesty",
                         TRUST_PROJECT_HONESTY,
@@ -111,7 +119,7 @@ impl ProjectTrustSheetView {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let mut lines = vec![
-            div().child(TRUST_PROJECT_LEAD).into_any_element(),
+            div().child(trust_project_lead(summary)).into_any_element(),
             div()
                 .font_weight(FontWeight::MEDIUM)
                 .child(trust_project_counts(summary))
@@ -152,7 +160,7 @@ impl ProjectTrustSheetView {
         lines
     }
 
-    fn footer(&self, trust_enabled: bool, busy: bool, cx: &Context<Self>) -> AnyElement {
+    fn footer(&self, trust_enabled: bool, busy: bool, cx: &App) -> AnyElement {
         let unreadable = matches!(
             self.sheet.read(cx).phase(),
             ProjectTrustPhase::Ready { summary, .. } if !can_trust(summary)
@@ -193,6 +201,28 @@ impl ProjectTrustSheetView {
             )
             .into_any_element()
     }
+
+    pub(crate) fn footer_element(view: &Entity<Self>, cx: &App) -> AnyElement {
+        let this = view.read(cx);
+        let (trust_enabled, busy) = match this.sheet.read(cx).phase() {
+            ProjectTrustPhase::Ready { summary, .. } => (can_trust(summary), false),
+            ProjectTrustPhase::Trusting(_) => (false, true),
+            ProjectTrustPhase::Closed
+            | ProjectTrustPhase::Loading { .. }
+            | ProjectTrustPhase::Failed(_) => (false, false),
+        };
+        let controller = this.controller.clone();
+        div()
+            .w_full()
+            .key_context(PROJECT_TRUST_CONTEXT)
+            .on_action(move |_: &ConfirmProjectTrust, window, cx| {
+                let _ = controller.update(cx, |controller, cx| {
+                    controller.trust_project(window, cx);
+                });
+            })
+            .child(this.footer(trust_enabled, busy, cx))
+            .into_any_element()
+    }
 }
 
 impl Focusable for ProjectTrustSheetView {
@@ -203,54 +233,41 @@ impl Focusable for ProjectTrustSheetView {
 
 impl Render for ProjectTrustSheetView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (content, trust_enabled, busy): (Vec<AnyElement>, bool, bool) =
-            match self.sheet.read(cx).phase() {
-                ProjectTrustPhase::Closed => (Vec::new(), false, false),
-                ProjectTrustPhase::Loading { project, .. } => {
-                    let label = trust_project_loading(&project.name);
-                    (
-                        vec![
-                            h_flex()
-                                .gap(px(8.))
-                                .child(Spinner::new())
-                                .child(muted_line("project-trust-loading", label, cx))
-                                .into_any_element(),
-                        ],
-                        false,
-                        false,
+        let content: Vec<AnyElement> = match self.sheet.read(cx).phase() {
+            ProjectTrustPhase::Closed => Vec::new(),
+            ProjectTrustPhase::Loading { project, .. } => {
+                let label = trust_project_loading(&project.name);
+                vec![
+                    h_flex()
+                        .gap(px(8.))
+                        .child(Spinner::new())
+                        .child(muted_line("project-trust-loading", label, cx))
+                        .into_any_element(),
+                ]
+            }
+            ProjectTrustPhase::Failed(project) => vec![
+                h_flex()
+                    .gap(px(8.))
+                    .child(muted_line(
+                        "project-trust-read-error",
+                        trust_project_read_error(&project.name),
+                        cx,
+                    ))
+                    .child(
+                        app_button("project-trust-retry", ButtonRole::Neutral)
+                            .label(TRUST_PROJECT_RETRY)
+                            .on_click(on_controller(
+                                &self.controller,
+                                LibrarySessionController::retry_project_trust,
+                            )),
                     )
-                }
-                ProjectTrustPhase::Failed(project) => (
-                    vec![
-                        h_flex()
-                            .gap(px(8.))
-                            .child(muted_line(
-                                "project-trust-read-error",
-                                trust_project_read_error(&project.name),
-                                cx,
-                            ))
-                            .child(
-                                app_button("project-trust-retry", ButtonRole::Neutral)
-                                    .label(TRUST_PROJECT_RETRY)
-                                    .on_click(on_controller(
-                                        &self.controller,
-                                        LibrarySessionController::retry_project_trust,
-                                    )),
-                            )
-                            .into_any_element(),
-                    ],
-                    false,
-                    false,
-                ),
-                ProjectTrustPhase::Ready { summary, failed } => (
-                    self.summary_content(summary, *failed, cx),
-                    can_trust(summary),
-                    false,
-                ),
-                ProjectTrustPhase::Trusting(summary) => {
-                    (self.summary_content(summary, false, cx), false, true)
-                }
-            };
+                    .into_any_element(),
+            ],
+            ProjectTrustPhase::Ready { summary, failed } => {
+                self.summary_content(summary, *failed, cx)
+            }
+            ProjectTrustPhase::Trusting(summary) => self.summary_content(summary, false, cx),
+        };
         v_flex()
             .id("project-trust-sheet")
             .key_context(PROJECT_TRUST_CONTEXT)
@@ -267,7 +284,6 @@ impl Render for ProjectTrustSheetView {
             })
             .gap(px(16.))
             .children(content)
-            .child(self.footer(trust_enabled, busy, cx))
     }
 }
 

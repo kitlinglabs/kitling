@@ -174,7 +174,12 @@ mod tests {
                     .as_str()
                     .map(rgba)
                     .context(boundary.to_owned())?;
-                for surface in ["background", "list.background", "group_box.background"] {
+                for surface in [
+                    "background",
+                    "list.background",
+                    "popover.background",
+                    "group_box.background",
+                ] {
                     let bg = colors[surface]
                         .as_str()
                         .map(rgb)
@@ -188,6 +193,34 @@ mod tests {
                     );
                 }
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn modal_controls_and_segmented_tabs_meet_contrast_and_elevation() -> Result<()> {
+        for (name, colors) in theme_colors()? {
+            let color = |key: &str| colors[key].as_str().map(rgb).context(key.to_owned());
+            for (fg_key, bg_key) in [
+                ("button.secondary.foreground", "button.secondary.background"),
+                ("button.danger.foreground", "button.danger.background"),
+                ("danger.foreground", "danger.background"),
+                ("tab.foreground", "tab_bar.segmented.background"),
+                ("tab.active.foreground", "tab.active.background"),
+            ] {
+                let (fg, bg) = (luminance(color(fg_key)?), luminance(color(bg_key)?));
+                let ratio = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                assert!(
+                    ratio >= 4.5,
+                    "{name}: {fg_key} on {bg_key} contrast {ratio:.2}:1 (< 4.5:1)"
+                );
+            }
+            let track = luminance(color("tab_bar.segmented.background")?);
+            let active = luminance(color("tab.active.background")?);
+            assert!(
+                active > track,
+                "{name}: tab.active.background ({active:.4}) must lift above tab_bar.segmented.background ({track:.4})"
+            );
         }
         Ok(())
     }

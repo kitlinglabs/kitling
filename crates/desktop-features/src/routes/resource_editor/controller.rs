@@ -14,6 +14,7 @@ use crate::routes::resource_editor::{
     render_resource_create_dialog_footer,
 };
 use crate::routes::settings::settings_route::{HeldNavigation, SettingsRoute};
+use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet, push_host_notification};
 use crate::shell::navigation::SettingsPage;
 use desktop_app::library_session::{LibraryMutationSubmissionError, LibraryOperationAdmission};
 use desktop_app::navigation::Route;
@@ -32,8 +33,8 @@ use domain::{
 };
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable as _, PathPromptOptions, PromptButton,
-    PromptLevel, SharedString, StyleRefinement, Subscription, Window, div, prelude::*, px,
+    App, Context, Entity, Focusable as _, PathPromptOptions, PromptButton, PromptLevel,
+    SharedString, StyleRefinement, Window, div, prelude::*, px, size,
 };
 use gpui_component::{
     ActiveTheme as _, StyledExt as _, WindowExt as _, h_flex,
@@ -45,8 +46,10 @@ use gpui_component::{
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 use std::path::Path;
 
-const RESOURCE_EDITOR_DIALOG_WIDTH: f32 = 740.;
-const RESOURCE_EDITOR_DIALOG_HEIGHT: f32 = 840.;
+const RESOURCE_EDITOR_SHEET_WIDTH: f32 = 660.;
+const RESOURCE_EDITOR_SHEET_HEIGHT: f32 = 720.;
+const RESOURCE_EDITOR_SHEET_MIN_WIDTH: f32 = 520.;
+const RESOURCE_EDITOR_SHEET_MIN_HEIGHT: f32 = 460.;
 const RESOURCE_EDITOR_SCROLLBAR_FOCUS_CLEARANCE: f32 = 4.;
 
 fn resource_editor_scrollbar_gutter() -> gpui::Pixels {
@@ -89,10 +92,6 @@ pub(crate) fn confirm_discard_changes(
         cx,
     );
     async move { matches!(prompt.await, Ok(1)) }
-}
-
-fn create_dialog_is_on_top(dialog: &FocusHandle, window: &Window, cx: &App) -> bool {
-    dialog.contains_focused(window, cx)
 }
 
 const fn imported_resource_notification(has_active_harnesses: bool) -> &'static str {
@@ -140,10 +139,6 @@ impl CreateResourceContext {
 pub(crate) struct ResourceCreation {
     context: Option<CreateResourceContext>,
     plugin_name: SharedString,
-    /// Root focus of the create dialog this flow opened. Dialogs form a stack, so the editor
-    /// uses it to close its own dialog rather than whichever dialog happens to be on top.
-    dialog_focus: Option<FocusHandle>,
-    deferred_dialog_close: Option<Subscription>,
 }
 
 impl ResourceCreation {
@@ -163,29 +158,6 @@ impl ResourceCreation {
     pub(crate) fn end_creation(&mut self) {
         self.context = None;
     }
-
-    pub(crate) fn track_create_dialog(&mut self, focus: FocusHandle) {
-        self.deferred_dialog_close = None;
-        self.dialog_focus = Some(focus);
-    }
-
-    pub(crate) const fn create_dialog_open(&self) -> bool {
-        self.dialog_focus.is_some()
-    }
-
-    pub(crate) fn take_create_dialog(&mut self) -> Option<FocusHandle> {
-        self.deferred_dialog_close = None;
-        self.dialog_focus.take()
-    }
-
-    pub(crate) fn defer_create_dialog_close(&mut self, subscription: Subscription) {
-        self.deferred_dialog_close = Some(subscription);
-    }
-
-    pub(crate) fn finish_deferred_create_dialog_close(&mut self) {
-        self.deferred_dialog_close = None;
-    }
-
     pub(crate) fn set_create_model_invocation(&mut self, enabled: bool) {
         if let Some(context) = self.context.as_mut()
             && context.kind != ResourceKind::Instruction
@@ -258,7 +230,7 @@ impl ResourceEditorController {
         self.creation
             .begin_creation(CreateResourceContext::new(kind, return_scope, workspace));
         self.state
-            .update(cx, |state, cx| state.clear_placeholders(window, cx));
+            .update(cx, |state, cx| state.set_create_placeholders(window, cx));
         self.open_resource_create_dialog(window, cx);
     }
 
@@ -274,11 +246,19 @@ impl ResourceEditorController {
         });
     }
 
-    pub(crate) fn open_resource_create_dialog(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn has_open_sheet(&self, cx: &App) -> bool {
+        self.active_sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.is_open(cx))
+    }
+
+    pub(crate) fn close_active_sheet(&mut self, cx: &mut Context<Self>) -> bool {
+        self.active_sheet
+            .take()
+            .is_some_and(|sheet| sheet.close(cx))
+    }
+
+    pub(crate) fn open_resource_create_dialog(&mut self, window: &Window, cx: &mut Context<Self>) {
         let view = cx.entity();
         let state = self.state.clone();
         let body = cx.new(|cx| {
@@ -290,77 +270,50 @@ impl ResourceEditorController {
                 cx,
             )
         });
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let body_view = body.clone();
-            let cancel_view = view.clone();
-            let save_view = view.clone();
-            dialog
-                // The plain-text title names the dialog.
-                .title("New resource")
-                .bg(cx.theme().popover)
-                .border_color(cx.theme().window_border)
-                .w(px(RESOURCE_EDITOR_DIALOG_WIDTH))
-                // Placed by the dialog layer's rule, as every dialog is: a tenth of the window
-                // down, below the toolbar row. It fills the window below that, short of the
-                // layer's margin, so its scrolling body and footer stay whole.
-                .h({
-                    let viewport = window.viewport_size().height;
-                    (viewport - viewport / 10. - cx.theme().spacing_tokens().lg)
-                        .min(px(RESOURCE_EDITOR_DIALOG_HEIGHT))
-                })
-                .overlay(true)
-                .overlay_closable(false)
-                .close_button(false)
-                .on_ok(move |_, window, cx| {
-                    save_view.update(cx, |this, cx| this.save_resource(window, cx));
-                    false
-                })
-                .on_cancel(move |_, window, cx| {
-                    cancel_view.update(cx, |this, cx| this.cancel_editor(window, cx));
-                    false
-                })
-                .content(move |content, window, _| {
-                    // Cached, so a dialog re-render (a keystroke, a caret blink) reuses the body
-                    // unless the editor state it observes changed.
-                    content.min_h_0().child(cached_unless_a11y(
-                        body_view.clone(),
-                        StyleRefinement::default().w_full().flex_1().min_h_0(),
-                        window,
-                    ))
-                })
-                .footer(render_resource_create_dialog_footer(&view, cx))
-        });
-        if let Some(dialog_focus) = window.focused(cx) {
-            self.creation.track_create_dialog(dialog_focus);
-        }
-        self.state
-            .read(cx)
-            .name
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
-    }
+        let footer_view = view.clone();
+        let save_view = view.clone();
+        let cancel_view = view.clone();
+        let focus_state = state.clone();
+        let spec = NativeSheetSpec::new(
+            "New resource",
+            size(
+                px(RESOURCE_EDITOR_SHEET_WIDTH),
+                px(RESOURCE_EDITOR_SHEET_HEIGHT),
+            ),
+            move |window, _| {
+                cached_unless_a11y(
+                    body.clone(),
+                    StyleRefinement::default().w_full().flex_1().min_h_0(),
+                    window,
+                )
+                .into_any_element()
+            },
+        )
+        .id("create-resource-sheet")
+        .min_size(size(
+            px(RESOURCE_EDITOR_SHEET_MIN_WIDTH),
+            px(RESOURCE_EDITOR_SHEET_MIN_HEIGHT),
+        ))
+        .resizable(true)
+        .footer(move |_, cx| render_resource_create_dialog_footer(&footer_view, cx))
+        .on_ok(move |window, cx| {
+            save_view.update(cx, |this, cx| this.save_resource(window, cx));
+            false
+        })
+        .on_cancel(move |window, cx| {
+            cancel_view.update(cx, |this, cx| this.cancel_editor(window, cx));
+            false
+        })
+        .initial_focus(move |_, cx| Some(focus_state.read(cx).name.read(cx).focus_handle(cx)));
 
-    pub(crate) fn close_resource_create_dialog(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(dialog) = self.creation.take_create_dialog() else {
-            return false;
-        };
-        if create_dialog_is_on_top(&dialog, window, cx) {
-            window.close_dialog(cx);
-        } else {
-            let subscription = cx.on_focus_in(&dialog, window, |_, window, cx| {
-                cx.defer_in(window, |this, window, cx| {
-                    this.creation.finish_deferred_create_dialog_close();
-                    window.close_dialog(cx);
-                });
-            });
-            self.creation.defer_create_dialog_close(subscription);
+        match open_native_sheet(window, cx, spec) {
+            Ok(handle) => {
+                self.active_sheet = Some(handle);
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "failed to open New resource sheet");
+            }
         }
-        true
     }
 
     pub(crate) fn finish_harness_instruction_open(
@@ -559,18 +512,12 @@ impl ResourceEditorController {
             .update(cx, SettingsRoute::instruction_editor_closed);
     }
 
-    pub(crate) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_editor(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.settings_route.read(cx).instruction_target().is_some() {
             self.clear_editor(cx);
             return;
         }
-        if matches!(self.intent(cx), Some(ResourceAuthoringIntent::Create))
-            && self.state.read(cx).instruction_context.is_none()
-        {
-            self.close_resource_create_dialog(window, cx);
-        } else {
-            window.close_sheet(cx);
-        }
+        self.close_active_sheet(cx);
         self.clear_editor(cx);
     }
 
@@ -617,48 +564,52 @@ impl ResourceEditorController {
         self.discard.clearing();
         let ticket = self.begin_mutation(cx);
         let library = self.library.read(cx).session().begin_operation();
-        cx.spawn_in(window, async move |view, cx| {
-            let result = cleared.await;
-            let _ = view.update_in(cx, |this, window, cx| {
-                this.finish_mutation(ticket, cx);
-                // A switch already dropped this editor and its discard; any editor open now is
-                // the new Library's.
-                if !this.library.read(cx).session().same_library(library) {
-                    return;
-                }
-                this.discard.end();
-                match result {
-                    Ok(()) => {
-                        if sheet_is_closed {
-                            this.clear_editor(cx);
-                        } else {
-                            this.close_editor(window, cx);
-                        }
-                        cx.emit(ResourceEditorEvent::Discarded { resume: held });
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
+                let result = cleared.await;
+                let _ = view.update_in(cx, |this, window, cx| {
+                    this.finish_mutation(ticket, cx);
+                    // A switch already dropped this editor and its discard; any editor open now is
+                    // the new Library's.
+                    if !this.library.read(cx).session().same_library(library) {
+                        return;
                     }
-                    Err(error) => {
-                        this.update_state(cx, |state| {
-                            state.set_draft_error(error.clone());
-                        });
-                        window.push_notification(Notification::error(error), cx);
-                        if sheet_is_closed {
-                            Self::defer_editor_sheet(window, cx);
+                    this.discard.end();
+                    match result {
+                        Ok(()) => {
+                            if sheet_is_closed {
+                                this.clear_editor(cx);
+                            } else {
+                                this.close_editor(window, cx);
+                            }
+                            cx.emit(ResourceEditorEvent::Discarded { resume: held });
+                        }
+                        Err(error) => {
+                            this.update_state(cx, |state| {
+                                state.set_draft_error(error.clone());
+                            });
+                            push_host_notification(window, Notification::error(error), cx);
+                            if sheet_is_closed {
+                                Self::defer_editor_sheet(window, cx);
+                            }
                         }
                     }
-                }
-            });
-        })
-        .detach();
+                });
+            })
+        {
+            task.detach();
+        }
     }
 
     pub(crate) fn defer_editor_sheet(window: &Window, cx: &mut Context<Self>) {
         let view = cx.entity();
         window.defer(cx, move |window, cx| {
-            Self::open_editor_sheet(view, window, cx);
+            Self::open_editor_sheet(&view, window, cx);
         });
     }
 
-    pub(crate) fn open_editor_sheet(view: Entity<Self>, window: &mut Window, cx: &mut App) {
+    #[allow(clippy::too_many_lines)] // Sheet header, body, footer, and lifecycle wiring.
+    pub(crate) fn open_editor_sheet(view: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let state = view.read(cx).state.clone();
         let (editor_name, instruction): (AnyInputState, bool) = {
             let state = state.read(cx);
@@ -684,97 +635,111 @@ impl ResourceEditorController {
                 cx,
             )
         });
-        window.open_sheet(cx, move |sheet, window, cx| {
-            let title = {
-                let editor = state.read(cx);
+        let title_state = state.clone();
+        let header_state = state.clone();
+        let header_view = view.clone();
+        let footer_view = view.clone();
+        let cancel_view = view.clone();
+        let focus_input = editor_name.clone();
+        let spec = NativeSheetSpec::with_dynamic_title(
+            move |cx| {
+                let editor = title_state.read(cx);
                 match &editor.instruction_context {
-                    // Saved instructions are named by their file and the harnesses that read it.
-                    Some(context) if let Some(file_name) = &context.file_name => h_flex()
-                        .w_full()
-                        .items_start()
-                        .gap_3()
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(file_name.clone())
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_normal()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(instruction_used_by(context)),
-                                ),
-                        )
-                        .children(instruction_history_button(&view, cx))
-                        .into_any_element(),
+                    Some(context) if let Some(file_name) = &context.file_name => {
+                        file_name.clone().into()
+                    }
                     Some(context) => format!(
                         "Instructions for {}",
                         runtime::harness_catalog::display_name(context.harness)
                     )
-                    .into_any_element(),
-                    None => editor_title(editor.intent(), editor.kind()).into_any_element(),
+                    .into(),
+                    None => editor_title(editor.intent(), editor.kind()).into(),
                 }
-            };
-            let close_view = view.clone();
-            sheet
-                .title(title)
-                .size(px(760.))
-                .resizable(true)
-                .overlay(true)
-                .overlay_closable(false)
-                .p_6()
-                // Cached, so a sheet re-render (a keystroke, a caret blink) reuses the body
-                // unless the editor state it observes changed.
-                .child(cached_unless_a11y(
+            },
+            size(
+                px(RESOURCE_EDITOR_SHEET_WIDTH),
+                px(RESOURCE_EDITOR_SHEET_HEIGHT),
+            ),
+            move |window, _| {
+                cached_unless_a11y(
                     body.clone(),
                     StyleRefinement::default().w_full().flex_1().min_h_0(),
                     window,
-                ))
-                .footer(render_editor_sheet_footer(&view, cx))
-                .on_close(move |_, window, cx| {
-                    close_view.update(cx, |this, cx| {
-                        this.editor_sheet_dismissed(window, cx);
-                    });
-                })
-        });
-        editor_name.focus_handle(cx).focus(window, cx);
-    }
-
-    pub(crate) fn editor_sheet_dismissed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.intent(cx).is_none() {
-            return;
-        }
-        if self.state.read(cx).is_saving() {
-            Self::defer_editor_sheet(window, cx);
-            return;
-        }
-        if !self.is_dirty(cx) {
-            self.clear_editor(cx);
-            return;
-        }
-        if !self.discard.begin() {
-            Self::defer_editor_sheet(window, cx);
-            return;
-        }
-        let discard = confirm_discard_changes(RESOURCE_DISCARD_DETAIL, window, cx);
-        cx.spawn_in(window, async move |view, cx| {
-            let discarded = discard.await;
-            let _ = view.update_in(cx, |this, window, cx| {
-                if discarded {
-                    this.discard_editor_changes(true, None, window, cx);
-                } else {
-                    this.discard.end();
-                    if this.intent(cx).is_some() {
-                        Self::defer_editor_sheet(window, cx);
-                    }
-                }
-            });
+                )
+                .into_any_element()
+            },
+        )
+        .id("edit-resource-sheet")
+        .min_size(size(
+            px(RESOURCE_EDITOR_SHEET_MIN_WIDTH),
+            px(RESOURCE_EDITOR_SHEET_MIN_HEIGHT),
+        ))
+        .resizable(true)
+        .header(move |_, cx| {
+            let editor = header_state.read(cx);
+            match &editor.instruction_context {
+                // Saved instructions are named by their file and the harnesses that read it.
+                Some(context) if let Some(file_name) = &context.file_name => h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_semibold()
+                                    .line_height(gpui::relative(1.25))
+                                    .child(file_name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_normal()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(instruction_used_by(context)),
+                            ),
+                    )
+                    .children(instruction_history_button(&header_view, cx))
+                    .into_any_element(),
+                Some(context) => div()
+                    .text_base()
+                    .font_semibold()
+                    .line_height(gpui::relative(1.25))
+                    .child(format!(
+                        "Instructions for {}",
+                        runtime::harness_catalog::display_name(context.harness)
+                    ))
+                    .into_any_element(),
+                None => div()
+                    .text_base()
+                    .font_semibold()
+                    .line_height(gpui::relative(1.25))
+                    .child(editor_title(editor.intent(), editor.kind()))
+                    .into_any_element(),
+            }
         })
-        .detach();
-    }
+        .footer(move |_, cx| render_editor_sheet_footer(&footer_view, cx))
+        .on_cancel(move |window, cx| {
+            cancel_view.update(cx, |this, cx| this.cancel_editor(window, cx));
+            false
+        })
+        .initial_focus(move |_, cx| Some(focus_input.focus_handle(cx)));
 
+        match open_native_sheet(window, cx, spec) {
+            Ok(handle) => {
+                view.update(cx, |this, _| {
+                    this.active_sheet = Some(handle);
+                });
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "failed to open Edit sheet");
+            }
+        }
+    }
     pub(crate) fn cancel_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.read(cx).is_saving() || self.intent(cx).is_none() {
             return;
@@ -793,25 +758,36 @@ impl ResourceEditorController {
         cx: &mut Context<Self>,
     ) {
         if self.state.read(cx).is_saving() {
-            window.push_notification(Notification::error("Wait for the save to finish."), cx);
+            push_host_notification(
+                window,
+                Notification::error("Wait for the save to finish."),
+                cx,
+            );
             return;
         }
         if !self.discard.begin() {
-            window.push_notification(Notification::error("Wait for the discard to finish."), cx);
+            push_host_notification(
+                window,
+                Notification::error("Wait for the discard to finish."),
+                cx,
+            );
             return;
         }
         let discard = confirm_discard_changes(RESOURCE_DISCARD_DETAIL, window, cx);
-        cx.spawn_in(window, async move |view, cx| {
-            let discarded = discard.await;
-            let _ = view.update_in(cx, |this, window, cx| {
-                if discarded {
-                    this.discard_editor_changes(false, held, window, cx);
-                } else {
-                    this.discard.end();
-                }
-            });
-        })
-        .detach();
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
+                let discarded = discard.await;
+                let _ = view.update_in(cx, |this, window, cx| {
+                    if discarded {
+                        this.discard_editor_changes(false, held, window, cx);
+                    } else {
+                        this.discard.end();
+                    }
+                });
+            })
+        {
+            task.detach();
+        }
     }
 }
 

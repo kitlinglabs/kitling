@@ -69,6 +69,66 @@ fn the_list_marks_a_turn_off_from_the_click() {
 }
 
 #[test]
+fn only_on_page_removes_turned_off_row_and_increments_off_count() {
+    let (changes, _) = pending(&["a"], Expected::Off(true));
+    let request = ResourcePageRequest::new(0, 10, "", None)
+        .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn);
+    let page = ResourcePage {
+        total_count: 2,
+        off_count: 1,
+        kind_counts: [2, 0, 0, 0],
+        ..test_resource_page(
+            &request,
+            vec![
+                entry("a", domain::resource::ResourceKind::Skill),
+                entry("b", domain::resource::ResourceKind::Skill),
+            ],
+        )
+    };
+    let projected = project_page(Cow::Borrowed(&page), &changes.snapshot());
+    assert_eq!(projected.entries.len(), 1);
+    assert_eq!(projected.entries[0].id, id("b"));
+    assert_eq!(projected.total_count, 1);
+    assert_eq!(projected.kind_counts, [1, 0, 0, 0]);
+    assert_eq!(projected.off_count, 2);
+}
+
+#[test]
+fn only_off_page_removes_turned_on_row_and_decrements_off_count() {
+    let (changes, _) = pending(&["a"], Expected::Off(false));
+    let request = ResourcePageRequest::new(0, 10, "", None)
+        .with_off_filter(engine::queries::ResourceOffFilter::OnlyOff);
+    let mut a = entry("a", domain::resource::ResourceKind::Skill);
+    a.off = true;
+    let mut b = entry("b", domain::resource::ResourceKind::Skill);
+    b.off = true;
+    let page = ResourcePage {
+        total_count: 2,
+        off_count: 2,
+        kind_counts: [2, 0, 0, 0],
+        ..test_resource_page(&request, vec![a, b])
+    };
+    let projected = project_page(Cow::Borrowed(&page), &changes.snapshot());
+    assert_eq!(projected.entries.len(), 1);
+    assert_eq!(projected.entries[0].id, id("b"));
+    assert_eq!(projected.total_count, 1);
+    assert_eq!(projected.kind_counts, [1, 0, 0, 0]);
+    assert_eq!(projected.off_count, 1);
+}
+
+#[test]
+fn mixed_page_flips_off_in_place_and_adjusts_off_count() {
+    let (changes, _) = pending(&["a"], Expected::Off(true));
+    let mut page = page(&["a", "b"]);
+    page.off_count = 1;
+    let projected = project_page(Cow::Borrowed(&page), &changes.snapshot());
+    assert_eq!(projected.entries.len(), 2);
+    assert!(projected.entries[0].off);
+    assert_eq!(projected.total_count, 2);
+    assert_eq!(projected.off_count, 2);
+}
+
+#[test]
 fn a_failed_change_restores_its_rows() {
     let (mut changes, change) = pending(&["a"], Expected::Deleted);
     assert_eq!(changes.failed(change), Ok(ChangeEnd::Failed));

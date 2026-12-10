@@ -974,15 +974,97 @@ fn declared_skill_folder_readers_are_the_harnesses_that_discover_the_folder() ->
 }
 
 #[test]
+fn declared_project_skill_folder_readers_cover_discovered_readers_and_are_acyclic() -> TestResult {
+    let temporary = tempfile::tempdir()?;
+    let home = fs::canonicalize(temporary.path())?;
+    let project_path = home.join("repo");
+    for dir in [
+        ".claude",
+        ".agents",
+        ".cursor",
+        ".pi",
+        ".dsh",
+        ".gemini",
+        ".github/skills",
+        ".cline",
+    ] {
+        fs::create_dir_all(project_path.join(dir))?;
+    }
+    let project = domain::library::Project {
+        id: "project-1".into(),
+        name: "repo".into(),
+        path: project_path.display().to_string(),
+        resource_ids: Vec::new(),
+    };
+    let environment = crate::inventory::HarnessEnvironment::for_home(&home);
+    let slug = "probe-project-skill";
+    for target in crate::inventory::discover_targets(std::slice::from_ref(&project), &environment)
+        .into_iter()
+        .filter(|target| {
+            target.scope == Scope::Project
+                && target.available
+                && target.supports_kind(ResourceKind::Skill)
+        })
+    {
+        let writer = target.harness;
+        let folder = target
+            .install_root(ResourceKind::Skill)
+            .join(spec(writer).skill_path(Scope::Project, slug));
+        fs::create_dir_all(&folder)?;
+        fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {slug}\ndescription: Probe\n---\n\n# Probe\n"),
+        )?;
+        let declared = spec(writer).skill_folder_readers(Scope::Project);
+        for harness in SUPPORTED_HARNESSES.into_iter().filter(|&h| h != writer) {
+            let scan = crate::discovery::discover_native_resources_for_harness(
+                &environment,
+                std::slice::from_ref(&project),
+                harness,
+            )?;
+            let discovered = scan.candidates.iter().any(|candidate| {
+                candidate.item.locations.iter().any(|location| {
+                    location.harness == harness
+                        && location.scope == Scope::Project
+                        && std::path::Path::new(&location.real_path).starts_with(&folder)
+                })
+            });
+            if discovered {
+                assert!(
+                    declared.contains(&harness),
+                    "{writer:?} project_readers must declare {harness:?}"
+                );
+            }
+        }
+        fs::remove_dir_all(&folder)?;
+        for reader in &declared {
+            assert!(
+                HarnessRegistry::built_in().spec(*reader).is_some(),
+                "{writer:?} declares unknown project reader {reader:?}"
+            );
+            assert!(
+                !spec(*reader)
+                    .skill_folder_readers(Scope::Project)
+                    .contains(&writer),
+                "{writer:?} and {reader:?} have a project_readers cycle"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_spec_cannot_declare_itself_or_an_invalid_id_as_a_skill_folder_reader() {
     let paths = r#"paths = { user = "skills/{slug}", project = ".example/skills/{slug}" }"#;
-    for (reader, expected) in [
-        ("example", "user_readers has invalid harness"),
-        ("claud-code", "user_readers has invalid harness"),
-        ("not a harness", "Harness ids are"),
-    ] {
-        let text = MINIMAL.replace(paths, &format!("{paths}\nuser_readers = [\"{reader}\"]"));
-        assert!(invalid(&text).contains(expected), "{reader}");
+    for key in ["user_readers", "project_readers"] {
+        for (reader, expected) in [
+            ("example", format!("{key} has invalid harness")),
+            ("claud-code", format!("{key} has invalid harness")),
+            ("not a harness", "Harness ids are".to_owned()),
+        ] {
+            let text = MINIMAL.replace(paths, &format!("{paths}\n{key} = [\"{reader}\"]"));
+            assert!(invalid(&text).contains(&expected), "{key}: {reader}");
+        }
     }
 }
 

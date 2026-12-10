@@ -162,7 +162,7 @@ fn resource_mutation_populates_current_footprint_without_activity_samples()
             activity_window: ActivityWindow::Lifetime,
             sort: ResourceSort::CurrentFootprintDescending,
             instruction_filter: engine::queries::ResourceInstructionFilter::All,
-            only_off: false,
+            off_filter: engine::queries::ResourceOffFilter::All,
             tag: None,
             source: None,
         },
@@ -223,7 +223,7 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
         activity_window: ActivityWindow::Lifetime,
         sort: ResourceSort::Name,
         instruction_filter: engine::queries::ResourceInstructionFilter::All,
-        only_off: false,
+        off_filter: engine::queries::ResourceOffFilter::All,
         tag: None,
         source: None,
     };

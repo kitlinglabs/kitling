@@ -368,6 +368,7 @@ struct PluginRecords {
     installs: Vec<RecordedInstall>,
     marketplaces: BTreeMap<String, String>,
     marketplace_clones: BTreeMap<String, PathBuf>,
+    bundled_marketplaces: BTreeSet<String>,
     user: Enablement,
     projects: BTreeMap<PathBuf, Enablement>,
     unreadable_project: bool,
@@ -836,13 +837,14 @@ impl HarnessPlugins {
                     .as_ref()
                     .filter(|_| member.kind == ResourceKind::Skill)
                     .map(|rules| skill_switch(rules, install, &member));
+                let marketplace_repository =
+                    records.marketplaces.get(&install.id.marketplace).cloned();
+                let bundled = marketplace_repository.is_none()
+                    && self.is_bundled_marketplace(&records, &install.id.marketplace);
                 let member = PluginMember {
                     harness: self.harness,
                     plugin: install.id.name.clone(),
-                    marketplace_repository: records
-                        .marketplaces
-                        .get(&install.id.marketplace)
-                        .cloned(),
+                    marketplace_repository,
                     marketplace: install.id.marketplace.clone(),
                     kind: member.kind,
                     path: member.path,
@@ -855,6 +857,7 @@ impl HarnessPlugins {
                     marketplace_clone: marketplace_clone.clone(),
                     switch,
                     from: install.owner,
+                    bundled,
                 };
                 if install.unconfirmed_cache.is_some() {
                     observed.cached.push(member);
@@ -864,6 +867,14 @@ impl HarnessPlugins {
             }
         }
         self.disabled(&records, &loaded, &mut observed.disabled);
+    }
+
+    fn is_bundled_marketplace(&self, records: &PluginRecords, marketplace: &str) -> bool {
+        self.spec
+            .bundled_marketplaces
+            .iter()
+            .any(|name| name == marketplace)
+            || records.bundled_marketplaces.contains(marketplace)
     }
 
     /// The installs of `records` no scope loads (`loaded` holds the ones some scope does).

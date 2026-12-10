@@ -496,6 +496,11 @@ pub struct SkillSpec {
     /// way, and Settings says a reader turned off still gets the Skills written there.
     #[serde(default)]
     pub user_readers: Vec<HarnessId>,
+    /// Other Harnesses (by id) that also read this Harness's project skills folder (for example
+    /// `.agents/skills` or `.claude/skills`). Those harnesses step aside at project scope while
+    /// this folder holds the Skill, avoiding redundant dotfolders inside repositories.
+    #[serde(default)]
+    pub project_readers: Vec<HarnessId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -685,6 +690,11 @@ pub struct PluginsSpec {
     pub project_settings: Vec<String>,
     #[serde(default)]
     pub managed: Option<ManagedSettingsSpec>,
+    /// Marketplaces the harness ships and updates itself (local folders with no git
+    /// repository): Kitling reads their skills so it does not duplicate them, but never asks
+    /// to bring them into the Library.
+    #[serde(default)]
+    pub bundled_marketplaces: Vec<String>,
 }
 
 /// Where a harness reads machine-wide managed settings.

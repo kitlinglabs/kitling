@@ -8,12 +8,15 @@
 //! ([`domain::library::ProjectTrust`]); which files are scripts is decided by the harness trust
 //! flags and handed in by storage; this module only decides.
 
+use crate::install_preview::PermissionsAsk;
 use crate::operation::Actor;
 use domain::{
+    harness::HarnessId,
     library::{Project, ProjectTrust, ReviewedFile, ReviewedResource},
-    resource::{Resource, ResourceKind, Scope},
+    resource::{Resource, ResourceKind, Scope, SourceStatus},
 };
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// The Projects whose harness folders a Resource was adopted from, missing sources included.
 ///
@@ -77,12 +80,20 @@ pub fn may_install(withheld: bool, actor: &Actor) -> bool {
     !withheld || actor == &Actor::app()
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectPermission {
+    pub resource_slug: String,
+    pub path: String,
+    pub ask: PermissionsAsk,
+}
+
 #[derive(Clone, Debug)]
 pub struct ProjectResourceReview {
     pub resource: Resource,
     pub scripts: Option<Vec<ReviewedFile>>,
     pub script_labels: Vec<String>,
     pub capability_fields: usize,
+    pub permissions: Vec<ProjectPermission>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -101,6 +112,15 @@ pub struct ProjectTrustSummary {
     /// Scripts not reviewed at the last trust; every one when the Project was never trusted.
     pub new_scripts: usize,
     pub capability_fields: usize,
+    pub permissions: Vec<ProjectPermission>,
+    /// Project-relative folders where these resources were found (for example `.claude/skills`).
+    pub source_folders: Vec<String>,
+    /// Active non-originating harnesses that will receive these files once synced.
+    pub target_harnesses: Vec<HarnessId>,
+    /// Distinct project-relative folders Kitling will write into (for example `.agents/skills`).
+    pub target_folders: Vec<String>,
+    /// Whether another active harness already reads one of `source_folders` natively.
+    pub covered_by_source: bool,
     pub unreadable: usize,
 }
 
@@ -118,6 +138,8 @@ impl ProjectTrustSummary {
             ..Self::default()
         };
         let mut scripts = Vec::new();
+        let mut source_folders = BTreeSet::new();
+        let project_root = Path::new(&project.path);
         for review in reviews
             .iter()
             .filter(|review| source_project_ids(&review.resource).contains(project.id.as_str()))
@@ -130,6 +152,19 @@ impl ProjectTrustSummary {
                 ResourceKind::Instruction => summary.instructions += 1,
             }
             summary.capability_fields += review.capability_fields;
+            summary
+                .permissions
+                .extend(review.permissions.iter().cloned());
+            for source in &review.resource.sources {
+                if source.scope == Scope::Project
+                    && source.project_id.as_deref() == Some(project.id.as_str())
+                    && source.status != SourceStatus::Missing
+                    && let Some(folder) =
+                        project_relative_folder(project_root, &source.logical_path)
+                {
+                    source_folders.insert(folder);
+                }
+            }
             summary.resources.push(ReviewedResource {
                 resource_id: review.resource.id.to_string(),
                 bundle_digest: review.resource.bundle_digest.to_string(),
@@ -147,6 +182,10 @@ impl ProjectTrustSummary {
         }
         scripts.sort();
         (summary.scripts, summary.script_labels) = scripts.into_iter().unzip();
+        summary.permissions.sort_by(|left, right| {
+            (&left.resource_slug, &left.path).cmp(&(&right.resource_slug, &right.path))
+        });
+        summary.source_folders = source_folders.into_iter().collect();
         summary.resources.sort();
         summary
     }
@@ -155,6 +194,23 @@ impl ProjectTrustSummary {
     pub const fn resource_count(&self) -> usize {
         self.skills + self.agents + self.commands + self.instructions
     }
+
+    /// Whether the Project's reviewed resources have no scripts, capability fields, or unreadable
+    /// files, so adding the Project in the app can sync them without pausing for review.
+    #[must_use]
+    pub const fn is_clean(&self) -> bool {
+        self.unreadable == 0
+            && self.scripts.is_empty()
+            && self.capability_fields == 0
+            && self.permissions.is_empty()
+    }
+}
+
+fn project_relative_folder(project_root: &Path, logical_path: &str) -> Option<String> {
+    let relative = Path::new(logical_path).strip_prefix(project_root).ok()?;
+    let parent = relative.parent()?;
+    let folder = parent.to_string_lossy();
+    (!folder.is_empty()).then(|| folder.into_owned())
 }
 
 #[cfg(test)]
@@ -252,6 +308,7 @@ mod tests {
             scripts,
             script_labels,
             capability_fields: 0,
+            permissions: Vec::new(),
         }
     }
 
@@ -382,5 +439,7 @@ mod tests {
         );
         let empty = ProjectTrustSummary::build(&project(), None, &[]);
         assert!(!empty.needs_trust);
+        assert!(empty.is_clean());
+        assert!(!unreadable.is_clean());
     }
 }

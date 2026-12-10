@@ -38,7 +38,7 @@ pub struct ResourcePageRequest {
     /// `SQLite` ordering applied before pagination.
     pub sort: ResourceSort,
     pub instruction_filter: ResourceInstructionFilter,
-    pub only_off: bool,
+    pub off_filter: ResourceOffFilter,
     pub tag: Option<ResourceTagFilter>,
     pub source: Option<domain::identifiers::UpstreamSourceId>,
 }
@@ -85,6 +85,14 @@ pub enum ResourceInstructionFilter {
     #[default]
     All,
     ExcludeGlobal,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum ResourceOffFilter {
+    #[default]
+    All,
+    OnlyOn,
+    OnlyOff,
 }
 
 /// Selects one Resource of a kind by its id, slug, or display name.
@@ -137,7 +145,7 @@ impl ResourcePageRequest {
             activity_window: crate::insights::activity::ActivityWindow::Lifetime,
             sort: crate::insights::resource_ordering::ResourceSort::Name,
             instruction_filter: ResourceInstructionFilter::All,
-            only_off: false,
+            off_filter: ResourceOffFilter::All,
             tag: None,
             source: None,
         }
@@ -205,8 +213,8 @@ impl ResourcePageRequest {
     }
 
     #[must_use]
-    pub const fn with_only_off(mut self, only_off: bool) -> Self {
-        self.only_off = only_off;
+    pub const fn with_off_filter(mut self, off_filter: ResourceOffFilter) -> Self {
+        self.off_filter = off_filter;
         self
     }
 
@@ -270,7 +278,10 @@ mod tests {
                     .with_harness_operator(crate::queries::ResourceFilterOperator::IsNot)
             )
         );
-        assert!(!page.matches_request(&request.clone().with_only_off(true)));
+        assert!(!page.matches_request(&request.clone().with_off_filter(ResourceOffFilter::OnlyOn)));
+        assert!(
+            !page.matches_request(&request.clone().with_off_filter(ResourceOffFilter::OnlyOff))
+        );
         assert!(!page.matches_request(&request.with_tag(Some(ResourceTagFilter::Untagged))));
     }
 }

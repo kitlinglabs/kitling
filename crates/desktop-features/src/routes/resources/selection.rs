@@ -122,6 +122,28 @@ impl ManySelection {
         self.anchor.clone_from(&self.cursor);
         self.base.clone_from(&self.ids);
     }
+
+    /// Removes any selected id for which `keep` returns `false`, updating anchor, cursor, and
+    /// base. Returns whether any selected ids remain.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&ResourceId) -> bool) -> bool {
+        self.ids.retain(|id| keep(id));
+        self.base.retain(|id| self.ids.contains(id));
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|id| !self.ids.contains(id))
+        {
+            self.anchor = self.ids.last().cloned();
+        }
+        if self
+            .cursor
+            .as_ref()
+            .is_some_and(|id| !self.ids.contains(id))
+        {
+            self.cursor = self.ids.last().cloned();
+        }
+        !self.ids.is_empty()
+    }
 }
 
 #[derive(Default)]
@@ -276,6 +298,29 @@ impl Selection {
         self.tag_counts.clear();
         cx.notify();
         many.anchor
+    }
+
+    /// Prunes `removed` from the active multi-selection, leaving selecting when none remain.
+    pub(crate) fn remove_many(&mut self, removed: &[ResourceId], cx: &mut Context<Self>) {
+        if removed.is_empty() {
+            return;
+        }
+        let Some(many) = self.many.as_mut() else {
+            return;
+        };
+        let before = many.len();
+        if !many.retain(|id| !removed.contains(id)) {
+            self.many = None;
+            self.targets.clear();
+            self.members.clear();
+            self.tag_counts.clear();
+            cx.notify();
+            return;
+        }
+        if many.len() != before {
+            self.remember(std::iter::empty());
+            cx.notify();
+        }
     }
 
     pub(crate) const fn inspector_visible(&self) -> bool {

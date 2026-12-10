@@ -122,7 +122,7 @@ pub(crate) fn project_attention(project: &engine::read_models::ProjectSummary) -
     } else if !project.changes_to_commit.is_empty() {
         Some(changes_to_commit_label(project.changes_to_commit.len()))
     } else if project.needs_trust {
-        Some("not copied to your other AI harnesses yet".to_owned())
+        Some("needs review before syncing".to_owned())
     } else {
         None
     }
@@ -240,7 +240,7 @@ mod tests {
         project.needs_trust = true;
         assert_eq!(
             project_attention(&project).as_deref(),
-            Some("not copied to your other AI harnesses yet")
+            Some("needs review before syncing")
         );
         project.changes_to_commit = vec![domain::library::ProjectChange {
             path: ".claude/skills/deploy/SKILL.md".into(),

@@ -92,7 +92,7 @@ impl KitlingDesktop {
     pub(crate) fn offer_numbered_copies(
         &mut self,
         copies: Vec<NumberedCopy>,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         if self.route(cx) == Route::Setup {
@@ -118,11 +118,11 @@ impl KitlingDesktop {
                 cx,
                 body,
                 footer.into(),
+                Some(focus),
                 |_| NUMBERED_COPIES_TITLE.into(),
                 |_, _| false,
                 |_, _| true,
             );
-            focus.focus(window, cx);
         });
     }
 }

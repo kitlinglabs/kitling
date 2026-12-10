@@ -1252,7 +1252,7 @@ impl SqliteLibraryBackend {
         harness: HarnessId,
         files: CopyFiles,
     ) -> Result<(), SqliteLibraryBackendError> {
-        let outcome = storage::authoring::ResourceAuthoring::default().save_copy_revision(
+        storage::authoring::ResourceAuthoring::default().save_copy_revision(
             &self.data_root,
             resource_id,
             expected_head,
@@ -1268,9 +1268,6 @@ impl SqliteLibraryBackend {
                 })
                 .collect(),
         )?;
-        if matches!(outcome, storage::authoring::SavedCopyOutcome::Saved(_)) {
-            let _ = self.with_index_store(|store| store.record_auto_sync_notice_copy());
-        }
         Ok(())
     }
 

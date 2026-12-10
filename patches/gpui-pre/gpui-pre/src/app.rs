@@ -77,7 +77,7 @@ mod visual_test_context;
 
 /// The duration for which native applications wait for futures returned from
 /// [Context::on_app_quit] before fully quitting.
-pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(200);
+pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2_500);
 
 /// Temporary(?) wrapper around [`RefCell<App>`] to help us debug any double borrows.
 /// Strongly consider removing after stabilization.
@@ -878,6 +878,12 @@ enum PlatformOwnedDragState {
     RestoredInSourceWindow,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AttachedSheet {
+    pub(crate) sheet: AnyWindowHandle,
+    pub(crate) dismissing: bool,
+}
+
 /// Contains the state of the full application, and passed as a reference to a variety of callbacks.
 /// Other [Context] derefs to this type.
 /// You need a reference to an `App` to access the state of a [Entity].
@@ -899,6 +905,8 @@ pub struct App {
     pub(crate) new_entity_observers: SubscriberSet<TypeId, NewEntityListener>,
     pub(crate) windows: SlotMap<WindowId, Option<Box<Window>>>,
     pub(crate) window_handles: FxHashMap<WindowId, AnyWindowHandle>,
+    pub(crate) attached_sheets: FxHashMap<WindowId, AttachedSheet>,
+    pub(crate) pending_window_removals: FxHashSet<WindowId>,
     pub(crate) focus_handles: Arc<RwLock<FocusMap>>,
     pub(crate) keymap: Rc<RefCell<Keymap>>,
     pub(crate) keyboard_layout: Box<dyn PlatformKeyboardLayout>,
@@ -1052,6 +1060,8 @@ impl App {
                 windows: SlotMap::with_key(),
                 window_update_stack: Vec::new(),
                 window_handles: FxHashMap::default(),
+                attached_sheets: FxHashMap::default(),
+                pending_window_removals: FxHashSet::default(),
                 focus_handles: Arc::new(RwLock::new(FocusMap::default())),
                 keymap: Rc::new(RefCell::new(Keymap::default())),
                 keyboard_layout,
@@ -1318,6 +1328,14 @@ impl App {
             );
         }
 
+        let sheet_ids: Vec<WindowId> = self
+            .attached_sheets
+            .drain()
+            .map(|(_, entry)| entry.sheet.window_id())
+            .collect();
+        for sheet_id in sheet_ids {
+            self.windows.remove(sheet_id);
+        }
         self.windows.clear();
         self.window_handles.clear();
         self.flush_effects();
@@ -1650,6 +1668,49 @@ impl App {
         self.platform.active_window()
     }
 
+    /// Returns the non-dismissing modal sheet currently attached to `parent`, if any.
+    pub fn attached_sheet(&self, parent: AnyWindowHandle) -> Option<AnyWindowHandle> {
+        self.attached_sheets
+            .get(&parent.window_id())
+            .filter(|entry| !entry.dismissing)
+            .map(|entry| entry.sheet)
+    }
+
+    /// Closes an attached modal sheet window, including when called re-entrantly while that
+    /// sheet window itself is currently leased by an update or event handler.
+    ///
+    /// Returns `true` if the sheet was open and closure was initiated.
+    pub fn remove_sheet(&mut self, sheet: AnyWindowHandle) -> bool {
+        let Some(parent_id) = self
+            .attached_sheets
+            .iter()
+            .find(|(_, entry)| entry.sheet == sheet && !entry.dismissing)
+            .map(|(parent_id, _)| *parent_id)
+        else {
+            return false;
+        };
+        if self
+            .windows
+            .get(sheet.window_id())
+            .and_then(Option::as_ref)
+            .is_some()
+        {
+            return sheet
+                .update(self, |_, window, _| window.remove_window())
+                .is_ok();
+        }
+        if self.window_handles.contains_key(&sheet.window_id()) {
+            if let Some(entry) = self.attached_sheets.get_mut(&parent_id)
+                && entry.sheet == sheet
+            {
+                entry.dismissing = true;
+            }
+            self.pending_window_removals.insert(sheet.window_id());
+            return true;
+        }
+        false
+    }
+
     /// Returns the display containing the window that is currently focused at the platform level.
     pub fn active_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         let (display_id, _) = self.active_window_placement()?;
@@ -1693,6 +1754,28 @@ impl App {
         build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
     ) -> anyhow::Result<WindowHandle<V>> {
         self.update(|cx| {
+            let sheet_parent = match &options.kind {
+                crate::WindowKind::Sheet(sheet) => Some(sheet.parent),
+                _ => None,
+            };
+            if let Some(parent) = sheet_parent {
+                if !cx.window_handles.contains_key(&parent.window_id()) {
+                    anyhow::bail!(
+                        "cannot open sheet: parent window {:?} is not open",
+                        parent.window_id()
+                    );
+                }
+                if let Some(existing) = cx.attached_sheets.get(&parent.window_id()).copied() {
+                    if !existing.dismissing {
+                        anyhow::bail!(
+                            "cannot open sheet: parent window {:?} already has attached sheet {:?}",
+                            parent.window_id(),
+                            existing.sheet.window_id()
+                        );
+                    }
+                    cx.finalize_removed_window(existing.sheet.window_id());
+                }
+            }
             let id = cx.windows.insert(None);
             let handle = WindowHandle::new(id);
             match Window::new(handle.into(), options, cx) {
@@ -1714,8 +1797,27 @@ impl App {
                     let clear = window.draw(cx);
                     clear.clear(cx);
 
+                    if let Some(parent) = sheet_parent {
+                        cx.attached_sheets.insert(
+                            parent.window_id(),
+                            AttachedSheet {
+                                sheet: window.handle,
+                                dismissing: false,
+                            },
+                        );
+                    }
                     cx.window_handles.insert(id, window.handle);
                     cx.windows.get_mut(id).unwrap().replace(Box::new(window));
+                    // Defer sheet presentation until the end of the current effect cycle so any
+                    // `window.defer` setup in `build_root_view` (and any leased caller entity)
+                    // finishes and draws frame 0 before AppKit's `beginSheet:` animates in.
+                    if sheet_parent.is_some() {
+                        cx.defer(move |cx| {
+                            if let Some(window) = cx.windows.get(id).and_then(Option::as_ref) {
+                                window.platform_window.present_sheet();
+                            }
+                        });
+                    }
                     Ok(handle)
                 }
                 Err(e) => {
@@ -3427,6 +3529,57 @@ impl App {
         self.set_global(GlobalColors(Arc::new(Colors::default())));
     }
 
+    pub(crate) fn finalize_removed_window(&mut self, window_id: WindowId) {
+        if let Some(window) = self.windows.get_mut(window_id).and_then(Option::take) {
+            self.finalize_removed_window_boxed(window_id, window);
+        }
+    }
+
+    fn finalize_removed_window_boxed(&mut self, window_id: WindowId, window: Box<Window>) {
+        if let Some(attached) = self.attached_sheets.remove(&window_id) {
+            self.finalize_removed_window(attached.sheet.window_id());
+        }
+        if let Some(parent) = window.sheet_parent
+            && self
+                .attached_sheets
+                .get(&parent.window_id())
+                .is_some_and(|entry| entry.sheet.window_id() == window_id)
+        {
+            self.attached_sheets.remove(&parent.window_id());
+        }
+        self.pending_window_removals.remove(&window_id);
+
+        self.end_platform_drag(window_id);
+        self.window_handles.remove(&window_id);
+        self.windows.remove(window_id);
+        drop(window);
+        if let Some(tracked) = self.tracked_entities.remove(&window_id) {
+            for entity_id in tracked {
+                if let Some(windows) = self.window_invalidators_by_entity.get_mut(&entity_id) {
+                    windows.remove(&window_id);
+                }
+                if self.current_window_by_entity.get(&entity_id) == Some(&window_id) {
+                    self.current_window_by_entity.remove(&entity_id);
+                }
+            }
+        }
+
+        self.window_closed_observers.clone().retain(|callback| {
+            callback(self, window_id);
+            true
+        });
+
+        let quit_on_empty = match self.quit_mode {
+            QuitMode::Explicit => false,
+            QuitMode::LastWindowClosed => true,
+            QuitMode::Default => cfg!(not(target_os = "macos")),
+        };
+
+        if quit_on_empty && self.windows.is_empty() {
+            self.quit();
+        }
+    }
+
     #[inline(never)]
     fn update_window_erased(
         &mut self,
@@ -3447,40 +3600,38 @@ impl App {
                 display_id: window.display_id(),
             });
             update(Some((root_view, &mut window, cx)));
-            fn trail(window_id: WindowId, window: Box<Window>, cx: &mut App) -> Option<()> {
+            fn trail(window_id: WindowId, mut window: Box<Window>, cx: &mut App) -> Option<()> {
                 cx.window_update_stack.pop();
 
+                if cx.pending_window_removals.remove(&window_id) {
+                    window.removed = true;
+                }
                 if window.removed {
-                    cx.end_platform_drag(window_id);
-                    cx.window_handles.remove(&window_id);
-                    cx.windows.remove(window_id);
-                    if let Some(tracked) = cx.tracked_entities.remove(&window_id) {
-                        for entity_id in tracked {
-                            if let Some(windows) =
-                                cx.window_invalidators_by_entity.get_mut(&entity_id)
+                    if !cx.quitting
+                        && let Some(parent) = window.sheet_parent
+                        && !window.sheet_dismissing
+                    {
+                        let async_cx = cx.to_async();
+                        let deferred =
+                            window.platform_window.begin_sheet_dismiss(Box::new(move || {
+                                async_cx
+                                    .spawn(async move |cx| {
+                                        cx.update(|cx| cx.finalize_removed_window(window_id));
+                                    })
+                                    .detach();
+                            }));
+                        if deferred {
+                            window.sheet_dismissing = true;
+                            if let Some(entry) = cx.attached_sheets.get_mut(&parent.window_id())
+                                && entry.sheet.window_id() == window_id
                             {
-                                windows.remove(&window_id);
+                                entry.dismissing = true;
                             }
-                            if cx.current_window_by_entity.get(&entity_id) == Some(&window_id) {
-                                cx.current_window_by_entity.remove(&entity_id);
-                            }
+                            cx.windows.get_mut(window_id)?.replace(window);
+                            return Some(());
                         }
                     }
-
-                    cx.window_closed_observers.clone().retain(|callback| {
-                        callback(cx, window_id);
-                        true
-                    });
-
-                    let quit_on_empty = match cx.quit_mode {
-                        QuitMode::Explicit => false,
-                        QuitMode::LastWindowClosed => true,
-                        QuitMode::Default => cfg!(not(target_os = "macos")),
-                    };
-
-                    if quit_on_empty && cx.windows.is_empty() {
-                        cx.quit();
-                    }
+                    cx.finalize_removed_window_boxed(window_id, window);
                 } else {
                     cx.windows.get_mut(window_id)?.replace(window);
                 }

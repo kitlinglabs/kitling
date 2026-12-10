@@ -616,6 +616,18 @@ fn open_sheet(
     (view, sheet)
 }
 
+fn sheet_node(
+    cx: &mut VisualTestContext,
+    id: impl Into<gpui::ElementId>,
+) -> gpui_base::test_support::ElementSnapshot {
+    let id = id.into();
+    let sheet =
+        crate::test_harness::topmost_sheet(cx).unwrap_or_else(|| panic!("eval sheet window open"));
+    cx.cx
+        .update_window(sheet, |_, window, _| rendered_node(window, id))
+        .unwrap_or_else(|error| panic!("read eval sheet node: {error}"))
+}
+
 fn draft_source() -> DraftSource {
     DraftSource {
         name: "code-review".to_owned(),
@@ -640,33 +652,30 @@ fn the_sheet_drafts_from_skill_md_into_one_list(cx: &mut gpui::TestAppContext) {
     let (_, sheet) = open_sheet(&shell, source(), cx);
     assert_eq!(*asked.borrow(), [draft_source()]);
     assert_eq!(sheet.read_with(cx, |sheet, _| sheet.model.save_count()), 4);
-    cx.update(|window, _| {
-        assert_eq!(
-            CaseSection::ALL.map(|section| rendered_node(
-                window,
-                format!("eval-sheet-section-{}", section.index())
-            )
-            .label()
-            .map(str::to_owned)),
-            [
-                Some("Should load the skill, 2".to_owned()),
-                Some("Shouldn't load it, 1".to_owned()),
-                Some("Tasks, 1".to_owned()),
-            ],
-            "every section shows at once"
-        );
-        assert_eq!(
-            rendered_node(window, "eval-sheet-remove-0-1").label(),
-            Some(remove_label(CaseSection::Should, 1).as_str())
-        );
-        assert_eq!(
-            rendered_node(window, "eval-sheet-files-0").label(),
-            Some("notes.md"),
-            "a task shows the files it starts from"
-        );
-    });
-    let remove = cx.update(|window, _| rendered_node(window, "eval-sheet-remove-0-0"));
-    cx.simulate_click(remove.bounds().center(), gpui::Modifiers::none());
+    assert_eq!(
+        CaseSection::ALL.map(|section| sheet_node(
+            cx,
+            format!("eval-sheet-section-{}", section.index())
+        )
+        .label()
+        .map(str::to_owned)),
+        [
+            Some("Should load the skill, 2".to_owned()),
+            Some("Shouldn't load it, 1".to_owned()),
+            Some("Tasks, 1".to_owned()),
+        ],
+        "every section shows at once"
+    );
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-remove-0-1").label(),
+        Some(remove_label(CaseSection::Should, 1).as_str())
+    );
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-files-0").label(),
+        Some("notes.md"),
+        "a task shows the files it starts from"
+    );
+    crate::test_harness::click("eval-sheet-remove-0-0", cx);
     settle(cx);
     assert_eq!(
         sheet.read_with(cx, |sheet, _| sheet
@@ -695,12 +704,10 @@ fn without_claude_code_the_sheet_opens_on_your_own_cases(cx: &mut gpui::TestAppC
         assert!(!sheet.model.is_drafting());
         assert_eq!(sheet.model.subtitle(), Some(super::eval_sheet::NO_DRAFTER));
     });
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "eval-sheet-subtitle").label(),
-            Some(super::eval_sheet::NO_DRAFTER)
-        );
-    });
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-subtitle").label(),
+        Some(super::eval_sheet::NO_DRAFTER)
+    );
 }
 
 #[gpui::test]
@@ -710,11 +717,7 @@ fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestA
     let (_, sheet) = open_sheet(&shell, source(), cx);
     // What the line is announced as, and what it shows.
     let busy = |cx: &mut VisualTestContext| {
-        let label = cx.update(|window, _| {
-            rendered_node(window, "eval-sheet-busy")
-                .label()
-                .map(str::to_owned)
-        });
+        let label = sheet_node(cx, "eval-sheet-busy").label().map(str::to_owned);
         let shown = sheet.read_with(cx, |sheet, cx| sheet.model.busy(sheet.draft_elapsed(cx)));
         (label, shown)
     };
@@ -729,12 +732,10 @@ fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestA
             Some("Drafting cases from SKILL.md · 0:24".to_owned())
         )
     );
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "eval-sheet-drafting-note").label(),
-            Some("Usually under a minute.")
-        );
-    });
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-drafting-note").label(),
+        Some("Usually under a minute.")
+    );
     cx.executor().advance_clock(Duration::from_secs(48));
     settle(cx);
     assert_eq!(
@@ -744,23 +745,18 @@ fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestA
             Some("Drafting cases from SKILL.md · 1:12".to_owned())
         )
     );
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "eval-sheet-drafting-note").label(),
-            Some(TAKING_LONGER)
-        );
-    });
-    let write_own = cx.update(|window, _| rendered_node(window, "eval-sheet-write-own"));
-    cx.simulate_click(write_own.bounds().center(), gpui::Modifiers::none());
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-drafting-note").label(),
+        Some(TAKING_LONGER)
+    );
+    crate::test_harness::click("eval-sheet-write-own", cx);
     settle(cx);
     assert!(sheet.read_with(cx, |sheet, _| sheet.model.shows_cases()));
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "eval-sheet-remove-0-0").label(),
-            Some("Remove should-load case 1"),
-            "one case to write in"
-        );
-    });
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-remove-0-0").label(),
+        Some("Remove should-load case 1"),
+        "one case to write in"
+    );
     assert!(busy(cx).1.is_some(), "the draft goes on over the list");
 }
 
@@ -772,20 +768,18 @@ fn a_failed_draft_offers_try_again_and_writing_your_own_cases(cx: &mut gpui::Tes
         cx,
     );
     let (_, sheet) = open_sheet(&shell, source(), cx);
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "eval-sheet-problem").label(),
-            Some("Couldn't draft cases: Claude Code didn't answer within 3 minutes.")
-        );
-        assert_eq!(
-            rendered_node(window, "eval-sheet-retry").label(),
-            Some(crate::presenters::TRY_AGAIN)
-        );
-        assert_eq!(
-            rendered_node(window, "eval-sheet-write-own").label(),
-            Some(WRITE_YOUR_OWN)
-        );
-    });
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-problem").label(),
+        Some("Couldn't draft cases: Claude Code didn't answer within 3 minutes.")
+    );
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-retry").label(),
+        Some(crate::presenters::TRY_AGAIN)
+    );
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-write-own").label(),
+        Some(WRITE_YOUR_OWN)
+    );
     assert!(!sheet.read_with(cx, |sheet, _| sheet.model.shows_cases()));
 }
 
@@ -802,12 +796,10 @@ fn save_says_a_task_needs_its_passes_when(cx: &mut gpui::TestAppContext) {
     let (view, sheet) = open_sheet(&shell, source(), cx);
     sheet.update(cx, |sheet, cx| sheet.save(AfterSave::Close, cx));
     settle(cx);
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "eval-sheet-passes-when-empty-0").label(),
-            Some(PASSES_WHEN_EMPTY)
-        );
-    });
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-passes-when-empty-0").label(),
+        Some(PASSES_WHEN_EMPTY)
+    );
     assert_eq!(
         sheet.read_with(cx, |sheet, _| sheet.model.phase),
         SheetPhase::Editing,
@@ -1001,18 +993,15 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
         sheet.read_with(cx, |sheet, _| !sheet.model.can_save()),
         "nothing changed yet"
     );
-    let line = cx.update(|window, _| {
-        rendered_node(window, "eval-sheet-runs-on")
-            .label()
-            .map(str::to_owned)
-    });
+    let line = sheet_node(cx, "eval-sheet-runs-on")
+        .label()
+        .map(str::to_owned);
     assert!(
         line.as_deref()
             .is_some_and(|line| line.ends_with("· Claude Code (sonnet) · Codex (gpt-5-codex)")),
         "{line:?}"
     );
-    let change = cx.update(|window, _| rendered_node(window, "eval-sheet-change-models"));
-    cx.simulate_click(change.bounds().center(), gpui::Modifiers::none());
+    crate::test_harness::click("eval-sheet-change-models", cx);
     settle(cx);
     sheet.update_in(cx, |sheet, window, cx| {
         sheet.pick_model(
@@ -1026,15 +1015,12 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
         );
     });
     settle(cx);
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "eval-sheet-model-menu-claude-code").label(),
-            Some("Model for Claude Code"),
-            "each harness picks its model and effort with its picker"
-        );
-    });
-    let codex = cx.update(|window, _| rendered_node(window, "eval-sheet-model-tick-codex"));
-    cx.simulate_click(codex.bounds().center(), gpui::Modifiers::none());
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-model-menu-claude-code").label(),
+        Some("Model for Claude Code"),
+        "each harness picks its model and effort with its picker"
+    );
+    crate::test_harness::click("eval-sheet-model-tick-codex", cx);
     settle(cx);
     let (can_save, saved) = sheet.read_with(cx, |sheet, _| {
         (sheet.model.can_save(), sheet.files_to_save())
@@ -1047,21 +1033,19 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
         .iter()
         .find(|(path, _)| path == "evals/config.toml")
         .map(|(_, content)| String::from_utf8_lossy(content).into_owned());
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "eval-sheet-models").label(),
-            Some(MODELS_TITLE)
-        );
-        assert!(
-            gpui_base::test_support::find(window, &[], &"eval-sheet-save".into()).is_some(),
-            "Save stays in the footer under the editor"
-        );
-        assert_eq!(
-            rendered_node(window, "eval-sheet-save-and-run").label(),
-            Some(SAVE_AND_RUN_QUICK_CHECK),
-            "Save and run quick check sits beside Save"
-        );
-    });
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-models").label(),
+        Some(MODELS_TITLE)
+    );
+    assert!(
+        crate::test_harness::rendered("eval-sheet-save", cx),
+        "Save stays in the footer under the editor"
+    );
+    assert_eq!(
+        sheet_node(cx, "eval-sheet-save-and-run").label(),
+        Some(SAVE_AND_RUN_QUICK_CHECK),
+        "Save and run quick check sits beside Save"
+    );
     assert_eq!(
         config.as_deref(),
         Some("[models]\nclaude-code = \"opus\"\n\n[efforts]\nclaude-code = \"high\"\n"),

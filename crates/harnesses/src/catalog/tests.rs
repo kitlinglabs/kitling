@@ -960,3 +960,91 @@ fn a_command_copy_holds_what_delivery_writes_for_its_harness() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn an_agent_copy_holds_what_delivery_writes_for_its_harness() -> TestResult {
+    let content = "---\nname: security-auditor\ndescription: Audits a change for common security mistakes.\n---\n\nCheck every boundary.\n";
+    let agent = Resource::try_from_fields(ResourceFields {
+        name: "security-auditor".to_owned(),
+        description: "Audits a change for common security mistakes.".to_owned(),
+        format: RepresentationFormat::ClaudeAgentMarkdown,
+        origin: ResourceOrigin::AdoptedFromHarness,
+        ..resource_fields(ResourceKind::Agent, "security-auditor", "AGENT.md", content)
+    })?;
+    let bundle = CanonicalBundle::from_verified_files(vec![
+        engine::canonical_bundle::CanonicalBundleFile {
+            relative_path: "AGENT.md".to_owned(),
+            content: agent.entrypoint_content.as_bytes().to_vec(),
+            executable: false,
+            media_type: "text/markdown".to_owned(),
+        },
+    ])?;
+    let codex_rendered = render(&agent, &bundle, &target(HarnessId::Codex))?;
+    let codex_bytes = &codex_rendered.files[0].content;
+    assert!(
+        std::str::from_utf8(codex_bytes)?.contains("name = \"security_auditor\""),
+        "Codex renders agent names in snake_case"
+    );
+    assert!(holds_delivered_agent(
+        &agent,
+        HarnessId::Codex,
+        Scope::User,
+        &[("security-auditor.toml", codex_bytes)],
+    ));
+    assert!(!holds_delivered_agent(
+        &agent,
+        HarnessId::Codex,
+        Scope::User,
+        &[(
+            "security-auditor.toml",
+            b"name = \"security_auditor\"\n# edited\n"
+        )],
+    ));
+    assert!(!holds_delivered_agent(
+        &agent,
+        HarnessId::Codex,
+        Scope::User,
+        &[("other.toml", codex_bytes)],
+    ));
+    assert!(!holds_delivered_agent(
+        &resource("# Not an agent\n"),
+        HarnessId::Codex,
+        Scope::User,
+        &[("security-auditor.toml", codex_bytes)],
+    ));
+    Ok(())
+}
+
+#[test]
+fn skill_render_preserves_exact_frontmatter_spacing_when_policy_fields_do_not_change() -> TestResult
+{
+    let content = "---\nname: internal-maintenance\ndescription: Diagnose issues.\n---\n# Title\n";
+    let mut fields = resource(content).into_fields();
+    fields.invocation_policy = InvocationPolicy {
+        allow_model_invocation: true,
+        user: InvocationSetting::Inherit,
+    };
+    let skill = Resource::try_from_fields(fields)?;
+    let bundle = CanonicalBundle::from_verified_files(vec![
+        engine::canonical_bundle::CanonicalBundleFile {
+            relative_path: "SKILL.md".to_owned(),
+            content: content.as_bytes().to_vec(),
+            executable: false,
+            media_type: "text/markdown".to_owned(),
+        },
+    ])?;
+    for harness in [
+        HarnessId::ClaudeCode,
+        HarnessId::Codex,
+        HarnessId::Cursor,
+        HarnessId::OpenCode,
+    ] {
+        let rendered = render(&skill, &bundle, &target(harness))?;
+        assert_eq!(
+            String::from_utf8(rendered.files[0].content.clone())?,
+            content,
+            "{harness:?} must not insert a blank line when no invocation field changes"
+        );
+    }
+    Ok(())
+}

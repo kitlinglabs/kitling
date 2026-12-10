@@ -11,6 +11,7 @@
 //! cancel choice, as a native alert does.
 
 use desktop_ui::primitives::button::{ButtonRole, ClaimActivationKeys as _, button};
+use desktop_ui::primitives::dialog::MODAL_PADDING;
 use gpui::{
     App, Context, ElementId, EventEmitter, FocusHandle, Focusable, KeyDownEvent, PromptButton,
     PromptHandle, PromptLevel, PromptResponse, RenderablePromptHandle, Role, SharedString, Window,
@@ -18,11 +19,10 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, FocusTrapElement as _,
+    ActiveTheme as _, FocusTrapElement as _, WindowExt as _,
     dialog::{DialogDescription, DialogFooter, DialogTitle},
     h_flex, v_flex,
 };
-
 const PROMPT_WIDTH: f32 = 400.;
 
 /// Builds the confirmation for [`gpui::App::set_prompt_builder`].
@@ -103,7 +103,7 @@ impl ConfirmationPrompt {
 
     const fn role_of(&self, action: &PromptButton) -> ButtonRole {
         match (action, self.level) {
-            (PromptButton::Ok(_), PromptLevel::Critical) => ButtonRole::Destructive,
+            (PromptButton::Ok(_), PromptLevel::Critical) => ButtonRole::DestructivePrimary,
             (PromptButton::Ok(_), _) => ButtonRole::Primary,
             _ => ButtonRole::Neutral,
         }
@@ -124,10 +124,16 @@ impl Focusable for ConfirmationPrompt {
 
 impl Render for ConfirmationPrompt {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The dialog layer's placement rule, which every app dialog follows: a tenth of the
-        // window down, centred across it.
-        let top = window.viewport_size().height / 10.;
+        // When a dialog or sheet is already open underneath, dim softly instead of stacking a
+        // second full-strength scrim over the already dimmed window.
+        let over_overlay = window.root::<gpui_base::Root>().flatten().is_some()
+            && (window.has_active_dialog(cx) || window.has_active_sheet(cx));
         let theme = cx.theme();
+        let scrim = if over_overlay {
+            theme.overlay.opacity(0.35)
+        } else {
+            theme.overlay
+        };
         // Two choices sit side by side. Three or more, whose words don't fit across the
         // dialog, stack full width as a macOS alert's do: the OK choice on top, the cancel
         // choice at the bottom, the rest between in their order.
@@ -188,7 +194,7 @@ impl Render for ConfirmationPrompt {
             .track_focus(&self.focus)
             .w(px(PROMPT_WIDTH))
             .max_w_full()
-            .p_6()
+            .p(MODAL_PADDING)
             .gap_4()
             .bg(theme.popover)
             .text_color(theme.foreground)
@@ -220,9 +226,9 @@ impl Render for ConfirmationPrompt {
             .flex()
             .flex_col()
             .items_center()
+            .justify_center()
             .px_4()
-            .pt(top)
-            .bg(theme.overlay)
+            .bg(scrim)
             .occlude()
             .child(dialog)
     }
@@ -318,7 +324,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_confirmation_sits_where_app_dialogs_do(cx: &mut TestAppContext) {
+    fn the_confirmation_is_centred_in_the_window(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
         let (_, cx) = cx.add_window_view(|_, cx| ConfirmationPrompt {
             level: PromptLevel::Critical,
@@ -337,12 +343,12 @@ mod tests {
                 .debug_bounds("prompt")
                 .unwrap_or_else(|| panic!("the confirmation is drawn"));
             assert!(
-                (dialog.top() - window.height / 10.).abs() < px(1.),
-                "at {window:?} the confirmation {dialog:?} does not start a tenth down"
+                ((dialog.top() + dialog.bottom()) / 2. - window.height / 2.).abs() < px(1.),
+                "at {window:?} the confirmation {dialog:?} is not vertically centred"
             );
             assert!(
                 ((dialog.left() + dialog.right()) / 2. - window.width / 2.).abs() < px(1.),
-                "at {window:?} the confirmation {dialog:?} is not centred"
+                "at {window:?} the confirmation {dialog:?} is not horizontally centred"
             );
         }
     }

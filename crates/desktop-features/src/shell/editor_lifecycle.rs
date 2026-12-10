@@ -8,8 +8,7 @@ use std::path::Path;
 use crate::routes::resource_editor::drafts::clear_resource_draft;
 use crate::routes::resources::resource_route::InlineEditStatus;
 use crate::{
-    actions::CloseWindow, shell::desktop_shell::KitlingDesktop,
-    shell::desktop_shell::MutationState, shell::menu_bar::MenuBarHost,
+    actions::CloseWindow, shell::desktop_shell::KitlingDesktop, shell::desktop_shell::MutationState,
 };
 use desktop_app::navigation::Route;
 
@@ -120,7 +119,6 @@ pub(crate) fn request_quit(cx: &mut App) {
                     crate::shell::app_window::remember_window_frame(window, cx);
                 });
             }
-            MenuBarHost::prepare_for_quit(cx);
             cx.quit();
         });
     })

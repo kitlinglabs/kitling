@@ -810,7 +810,10 @@ fn tags_count_their_resources_and_filter_the_list() -> Result<(), Box<dyn std::e
         })?,
         (1, vec!["SQL Review".to_owned()])
     );
-    assert_eq!(names(review().with_only_off(true))?.0, 1);
+    assert_eq!(
+        names(review().with_off_filter(engine::queries::ResourceOffFilter::OnlyOff))?.0,
+        1
+    );
     assert_eq!(
         names(
             ResourcePageRequest::new(0, 25, "", None)
@@ -818,6 +821,158 @@ fn tags_count_their_resources_and_filter_the_list() -> Result<(), Box<dyn std::e
         )?
         .0,
         0
+    );
+    Ok(())
+}
+
+fn seed_off_filter_store()
+-> Result<(tempfile::TempDir, LibraryStore, String), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let authoring = ResourceAuthoring::default();
+    let create =
+        |name: &str, kind: ResourceKind, tags: &[&str], description: &str| CreateResourceInput {
+            kind,
+            description: description.to_owned(),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            ..skill_input(name, &format!("# {name}\n\n{description}"))
+        };
+    let alpha_on = authoring.create_resource(
+        root.path(),
+        create(
+            "Review Guide",
+            ResourceKind::Skill,
+            &["review"],
+            "review checklist",
+        ),
+    )?;
+    let exact_off = authoring.create_resource(
+        root.path(),
+        create("review", ResourceKind::Skill, &["review"], "review exact"),
+    )?;
+    let agent_off = authoring.create_resource(
+        root.path(),
+        create(
+            "Audit Agent",
+            ResourceKind::Agent,
+            &["audit"],
+            "review helper",
+        ),
+    )?;
+    let mut store = LibraryStore::open(root.path())?;
+    for turned_off in store.turn_off(&[exact_off.id.clone(), agent_off.id.clone()])? {
+        turned_off?;
+    }
+    Ok((root, store, alpha_on.id.to_string()))
+}
+
+#[test]
+fn off_filter_and_off_count_respect_active_filters() -> Result<(), Box<dyn std::error::Error>> {
+    use engine::queries::{
+        ResourceFilterOperator, ResourceOffFilter, ResourceScope, ResourceTagFilter,
+    };
+    let (_root, mut store, alpha_on_id) = seed_off_filter_store()?;
+
+    let all = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None).with_off_filter(ResourceOffFilter::All),
+    )?;
+    let only_on = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None).with_off_filter(ResourceOffFilter::OnlyOn),
+    )?;
+    let only_off = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None).with_off_filter(ResourceOffFilter::OnlyOff),
+    )?;
+    assert_eq!(
+        (all.total_count, all.off_count, all.kind_counts),
+        (3, 2, [2, 1, 0, 0])
+    );
+    assert_eq!(
+        (only_on.total_count, only_on.off_count, only_on.kind_counts),
+        (1, 2, [1, 0, 0, 0])
+    );
+    assert_eq!(
+        (
+            only_off.total_count,
+            only_off.off_count,
+            only_off.kind_counts
+        ),
+        (2, 2, [1, 1, 0, 0])
+    );
+    assert_eq!(
+        only_on
+            .entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>(),
+        [alpha_on_id.as_str()]
+    );
+
+    let skills_on = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
+            .with_off_filter(ResourceOffFilter::OnlyOn),
+    )?;
+    assert_eq!((skills_on.total_count, skills_on.off_count), (1, 1));
+
+    let not_skills_on = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
+            .with_kind_operator(ResourceFilterOperator::IsNot)
+            .with_off_filter(ResourceOffFilter::OnlyOn),
+    )?;
+    assert_eq!((not_skills_on.total_count, not_skills_on.off_count), (0, 1));
+
+    let audit_tag = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None)
+            .with_tag(Some(ResourceTagFilter::Tag("audit".into())))
+            .with_off_filter(ResourceOffFilter::OnlyOn),
+    )?;
+    assert_eq!((audit_tag.total_count, audit_tag.off_count), (0, 1));
+
+    let missing_project = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None)
+            .with_scope(ResourceScope::project_only("other-project"))
+            .with_off_filter(ResourceOffFilter::OnlyOn),
+    )?;
+    assert_eq!(
+        (missing_project.total_count, missing_project.off_count),
+        (0, 0)
+    );
+    Ok(())
+}
+
+#[test]
+fn mixed_search_orders_on_resources_before_off_resources() -> Result<(), Box<dyn std::error::Error>>
+{
+    use engine::queries::ResourceOffFilter;
+    let (_root, mut store, _) = seed_off_filter_store()?;
+
+    // Mixed search (ResourceOffFilter::All) orders On results ahead of Off results, even when an
+    // Off resource has an exact name match.
+    let searched = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "review", None).with_off_filter(ResourceOffFilter::All),
+    )?;
+    assert_eq!((searched.total_count, searched.off_count), (3, 2));
+    assert_eq!(
+        searched
+            .entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.off))
+            .collect::<Vec<_>>(),
+        [
+            ("Review Guide", false),
+            ("review", true),
+            ("Audit Agent", true),
+        ]
+    );
+    // Offset pagination on search preserves On-before-Off order (never uses NameCursor seek).
+    let searched_page_2 = store.indexed_resource_page(
+        &ResourcePageRequest::new(1, 2, "review", None).with_off_filter(ResourceOffFilter::All),
+    )?;
+    assert_eq!(
+        searched_page_2
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["review", "Audit Agent"]
     );
     Ok(())
 }

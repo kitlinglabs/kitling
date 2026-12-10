@@ -3,8 +3,9 @@
 
 use domain::harness::HarnessId;
 use engine::harness_catalog::{HarnessCatalog, HarnessConfigurationReadModel};
-use engine::plugin_provision::{HarnessPluginSummary, UnfollowablePlugin, UnfollowableReason};
+use engine::plugin_provision::{HarnessPluginSummary, UnfollowableReason};
 use runtime::custom_harness::{FolderCheck, NameProblem};
+use std::collections::BTreeMap;
 
 pub(crate) const ON_THIS_MAC: &str = "On this Mac";
 /// Said once under "On this Mac", instead of on every row.
@@ -174,46 +175,108 @@ pub(crate) const BRING_IN_PLUGINS_DETAIL: &str =
 
 pub(crate) const ADVANCED: &str = "Advanced";
 
-pub(crate) const CANT_BE_FOLLOWED: &str = "Plugins Kitling can't follow";
+pub(crate) const LOCAL_MARKETPLACE_NOTE: &str =
+    "Only plugins from git repositories sync to your Library.";
+pub(crate) const WAITING_FOR_CHECKS_NOTE: &str =
+    "Not in your Library while Check automatically is off.";
+pub(crate) const WAITING_FOR_CHECKS_LIST: &str = "Plugins waiting for automatic checks";
+pub(crate) const TURN_ON_CHECK_AUTOMATICALLY: &str = "Turn on Check automatically";
 
-/// The muted line under Claude Code's or Codex's row: "22 plugins in your Library · 2 can't be
-/// followed". `None` while the harness loads no plugin at user scope.
-pub(crate) fn plugins_line(summary: &HarnessPluginSummary) -> Option<String> {
-    let counted = |count: usize, one: &str, many: &str| match count {
-        1 => format!("1 {one}"),
-        count => format!("{count} {many}"),
-    };
-    let cant = summary.unfollowable.len();
-    match (summary.in_library, cant) {
-        (0, 0) => None,
-        (0, cant) => Some(format!(
-            "{} be followed",
-            counted(cant, "plugin can't", "plugins can't")
-        )),
-        (adopted, 0) => Some(counted(
-            adopted,
-            "plugin in your Library",
-            "plugins in your Library",
-        )),
-        (adopted, cant) => Some(format!(
-            "{} · {cant} can't be followed",
-            counted(adopted, "plugin in your Library", "plugins in your Library")
-        )),
-    }
+pub(crate) fn staying_plugins_list(harness: HarnessId) -> String {
+    format!(
+        "Plugins staying in {}",
+        runtime::harness_catalog::display_name(harness)
+    )
 }
 
-/// One plugin Kitling can't follow, and why: "pg@aiguide: Turn on Check automatically to
-/// bring it in".
-pub(crate) fn unfollowable_line(plugin: &UnfollowablePlugin) -> String {
-    let why = match plugin.reason {
-        UnfollowableReason::NoRepository => "Its marketplace isn't a git repository",
-        UnfollowableReason::NoCommit => "Turn on Check automatically to bring it in",
-    };
-    format!(
-        "{}@{}: {why}",
-        domain::trust::visible_text(&plugin.plugin),
-        domain::trust::visible_text(&plugin.marketplace)
-    )
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PluginDetailGroup {
+    pub(crate) reason: UnfollowableReason,
+    pub(crate) explanation: &'static str,
+    pub(crate) marketplaces: Vec<String>,
+}
+
+/// The muted line under Claude Code's or Codex's row: "22 plugins in your Library · 2 stay in
+/// Claude Code". `None` while the harness loads no non-bundled plugin at user scope.
+pub(crate) fn plugins_line(harness: HarnessId, summary: &HarnessPluginSummary) -> Option<String> {
+    let harness_name = runtime::harness_catalog::display_name(harness);
+    let waiting = summary
+        .unfollowable
+        .iter()
+        .filter(|plugin| plugin.reason == UnfollowableReason::NoCommit)
+        .count();
+    let staying = summary
+        .unfollowable
+        .iter()
+        .filter(|plugin| plugin.reason == UnfollowableReason::NoRepository)
+        .count();
+    let mut parts = Vec::new();
+    if summary.in_library > 0 {
+        let noun = if summary.in_library == 1 {
+            "plugin"
+        } else {
+            "plugins"
+        };
+        parts.push(format!("{} {noun} in your Library", summary.in_library));
+    }
+    if waiting > 0 {
+        let part = if parts.is_empty() {
+            let noun = if waiting == 1 { "plugin" } else { "plugins" };
+            format!("{waiting} {noun} waiting for automatic checks")
+        } else {
+            format!("{waiting} waiting for automatic checks")
+        };
+        parts.push(part);
+    }
+    if staying > 0 {
+        let part = if parts.is_empty() {
+            if staying == 1 {
+                format!("1 plugin stays in {harness_name}")
+            } else {
+                format!("{staying} plugins stay in {harness_name}")
+            }
+        } else if staying == 1 {
+            format!("1 stays in {harness_name}")
+        } else {
+            format!("{staying} stay in {harness_name}")
+        };
+        parts.push(part);
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Plugins not in the Library, grouped by reason (actionable waiting ones first, then local-only)
+/// and by marketplace so the reason is stated once instead of repeated per plugin.
+pub(crate) fn plugin_detail_groups(summary: &HarnessPluginSummary) -> Vec<PluginDetailGroup> {
+    let mut groups = Vec::new();
+    for (reason, explanation) in [
+        (UnfollowableReason::NoCommit, WAITING_FOR_CHECKS_NOTE),
+        (UnfollowableReason::NoRepository, LOCAL_MARKETPLACE_NOTE),
+    ] {
+        let mut by_marketplace: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for plugin in summary
+            .unfollowable
+            .iter()
+            .filter(|plugin| plugin.reason == reason)
+        {
+            by_marketplace
+                .entry(domain::trust::visible_text(&plugin.marketplace))
+                .or_default()
+                .push(domain::trust::visible_text(&plugin.plugin));
+        }
+        if !by_marketplace.is_empty() {
+            let marketplaces = by_marketplace
+                .into_iter()
+                .map(|(marketplace, plugins)| format!("{marketplace}: {}", plugins.join(", ")))
+                .collect();
+            groups.push(PluginDetailGroup {
+                reason,
+                explanation,
+                marketplaces,
+            });
+        }
+    }
+    groups
 }
 
 /// The muted line under Pi's, Kiro's, or Cline's row while it has plugins whose skills Kitling
@@ -258,37 +321,102 @@ mod tests {
         assert_eq!(unread_plugins_line(HarnessId::ClaudeCode, 2), None);
     }
 
-    /// The plugins line counts what is in the Library and what can't be followed, and says
-    /// nothing for a harness with no plugin; each unfollowable plugin says why.
-    #[test]
-    fn the_plugins_line_counts_and_says_why() {
-        let unfollowable = |reason| UnfollowablePlugin {
-            plugin: "pg".to_owned(),
-            marketplace: "aiguide".to_owned(),
+    fn unfollowable_plugin(
+        name: &str,
+        marketplace: &str,
+        reason: UnfollowableReason,
+    ) -> engine::plugin_provision::UnfollowablePlugin {
+        engine::plugin_provision::UnfollowablePlugin {
+            plugin: name.to_owned(),
+            marketplace: marketplace.to_owned(),
             reason,
-        };
-        let summary = |in_library, cant: usize| HarnessPluginSummary {
+        }
+    }
+
+    /// The plugins line counts what is in the Library, what waits for automatic checks, and what
+    /// stays in the harness.
+    #[test]
+    fn the_plugins_line_counts_library_waiting_and_staying() {
+        let summary = |in_library, unfollowable| HarnessPluginSummary {
             in_library,
-            unfollowable: (0..cant)
-                .map(|_| unfollowable(UnfollowableReason::NoRepository))
-                .collect(),
+            unfollowable,
         };
-        assert_eq!(plugins_line(&summary(0, 0)), None);
+        let local = |name| unfollowable_plugin(name, "my-tools", UnfollowableReason::NoRepository);
+        let waiting = |name| unfollowable_plugin(name, "aiguide", UnfollowableReason::NoCommit);
+        assert_eq!(plugins_line(HarnessId::Codex, &summary(0, vec![])), None);
         assert_eq!(
-            plugins_line(&summary(22, 2)).as_deref(),
-            Some("22 plugins in your Library · 2 can't be followed")
-        );
-        assert_eq!(
-            plugins_line(&summary(1, 0)).as_deref(),
+            plugins_line(HarnessId::ClaudeCode, &summary(1, vec![])).as_deref(),
             Some("1 plugin in your Library")
         );
         assert_eq!(
-            plugins_line(&summary(0, 1)).as_deref(),
-            Some("1 plugin can't be followed")
+            plugins_line(
+                HarnessId::ClaudeCode,
+                &summary(22, vec![local("a"), local("b")])
+            )
+            .as_deref(),
+            Some("22 plugins in your Library · 2 stay in Claude Code")
         );
         assert_eq!(
-            unfollowable_line(&unfollowable(UnfollowableReason::NoCommit)),
-            "pg@aiguide: Turn on Check automatically to bring it in"
+            plugins_line(
+                HarnessId::ClaudeCode,
+                &summary(1, vec![local("scratchpad")])
+            )
+            .as_deref(),
+            Some("1 plugin in your Library · 1 stays in Claude Code")
+        );
+        assert_eq!(
+            plugins_line(HarnessId::Codex, &summary(0, vec![local("scratchpad")])).as_deref(),
+            Some("1 plugin stays in Codex")
+        );
+        assert_eq!(
+            plugins_line(HarnessId::Codex, &summary(0, vec![local("a"), local("b")])).as_deref(),
+            Some("2 plugins stay in Codex")
+        );
+        assert_eq!(
+            plugins_line(HarnessId::Codex, &summary(0, vec![waiting("pg")])).as_deref(),
+            Some("1 plugin waiting for automatic checks")
+        );
+        assert_eq!(
+            plugins_line(
+                HarnessId::ClaudeCode,
+                &summary(
+                    2,
+                    vec![local("a"), local("b"), waiting("pg"), waiting("sql")]
+                )
+            )
+            .as_deref(),
+            Some(
+                "2 plugins in your Library · 2 waiting for automatic checks · 2 stay in Claude Code"
+            )
+        );
+    }
+
+    /// Details group plugins under each reason (actionable waiting ones first) and marketplace.
+    #[test]
+    fn plugin_details_group_by_reason_and_marketplace() {
+        let summary = HarnessPluginSummary {
+            in_library: 2,
+            unfollowable: vec![
+                unfollowable_plugin("b", "my-tools", UnfollowableReason::NoRepository),
+                unfollowable_plugin("a", "my-tools", UnfollowableReason::NoRepository),
+                unfollowable_plugin("pg", "aiguide", UnfollowableReason::NoCommit),
+                unfollowable_plugin("sql", "aiguide", UnfollowableReason::NoCommit),
+            ],
+        };
+        assert_eq!(
+            plugin_detail_groups(&summary),
+            vec![
+                PluginDetailGroup {
+                    reason: UnfollowableReason::NoCommit,
+                    explanation: WAITING_FOR_CHECKS_NOTE,
+                    marketplaces: vec!["aiguide: pg, sql".to_owned()],
+                },
+                PluginDetailGroup {
+                    reason: UnfollowableReason::NoRepository,
+                    explanation: LOCAL_MARKETPLACE_NOTE,
+                    marketplaces: vec!["my-tools: b, a".to_owned()],
+                },
+            ]
         );
     }
 

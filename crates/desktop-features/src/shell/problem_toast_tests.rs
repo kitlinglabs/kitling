@@ -2,7 +2,7 @@
 //! dismissed, and Report problem opens the sheet with a pill naming what happened.
 
 use desktop_app::help::{CrashNotice, UncleanExit};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use gpui_base::test_support::{ElementSnapshot, snapshots};
 
 use crate::routes::settings::help_presenters::{
@@ -18,6 +18,7 @@ fn crashed(cx: &TestAppContext) {
         CrashNotice::install(
             Some(UncleanExit {
                 session_id: "s-1".to_owned(),
+                panic: None,
             }),
             cx,
         );
@@ -26,10 +27,16 @@ fn crashed(cx: &TestAppContext) {
 
 fn shown(cx: &mut VisualTestContext) -> Vec<ElementSnapshot> {
     settle(cx);
-    cx.update(|window, cx| {
-        _ = window.draw(cx);
-        snapshots(window)
-    })
+    let mut out = Vec::new();
+    for handle in crate::test_harness::sheet_chain(cx) {
+        if let Ok(nodes) = cx.cx.update_window(handle, |_, window, cx| {
+            _ = window.draw(cx);
+            snapshots(window)
+        }) {
+            out.extend(nodes);
+        }
+    }
+    out
 }
 
 fn named<'a>(nodes: &'a [ElementSnapshot], label: &str) -> &'a ElementSnapshot {
@@ -78,7 +85,7 @@ fn reporting_opens_the_sheet_with_what_happened(cx: &mut TestAppContext) {
     // The toast slides out, then ends the notice.
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
-    assert!(cx.update(gpui_component::WindowExt::has_active_dialog));
+    assert_eq!(crate::test_harness::dialog_layers(cx), 1);
     let nodes = shown(cx);
     assert!(has(&nodes, UNEXPECTED_QUIT), "the pill");
     assert_eq!(cx.update(|_, cx| CrashNotice::pending(cx)), None);

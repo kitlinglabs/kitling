@@ -26,6 +26,7 @@ use desktop_ui::primitives::button::{
 use desktop_ui::primitives::document_accessibility::document_accessibility;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::sheet_footer::sheet_footer;
+use desktop_ui::primitives::sheet_window::grouped_form_section;
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use editor_controller::ResourceEditorController;
 use engine::insights::usage_overview::INSTRUCTION_LINES_GUIDANCE;
@@ -339,29 +340,25 @@ fn render_editor_content(
     create_dialog: bool,
     cx: &App,
 ) -> impl IntoElement {
-    div()
+    grouped_form_section("resource-editor-instructions-group", cx)
         .map(tab_moves_focus)
-        .border_t_1()
-        .border_color(cx.theme().border)
-        .pt(if create_dialog { px(16.) } else { px(24.) })
-        .flex()
-        .flex_col()
         .when(!create_dialog, gpui::Styled::flex_shrink_0)
-        // Low enough that the whole form fits the dialog in an 800 px window.
-        .when(create_dialog, |this| this.flex_1().min_h(px(120.)))
-        .gap(px(if create_dialog { 12. } else { 16. }))
+        // Low enough that the whole form fits in compact and regular native sheets.
+        .when(create_dialog, |this| this.flex_1().min_h(px(140.)))
         .child(
-            div()
-                .flex()
-                .items_start()
+            h_flex()
+                .w_full()
+                .items_center()
                 .justify_between()
                 .gap_4()
+                .px(px(14.))
+                .py(px(if create_dialog { 8. } else { 10. }))
+                .border_b_1()
+                .border_color(cx.theme().border)
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_base().font_semibold().child("Instructions"))
+                    v_flex()
+                        .gap_0p5()
+                        .child(div().text_sm().font_semibold().child("Instructions"))
                         .when(!create_dialog, |this| {
                             this.child(
                                 div()
@@ -376,39 +373,46 @@ fn render_editor_content(
                     selected: editor.surface,
                 })),
         )
-        .when(editor.surface == EditorSurface::Markdown, |this| {
-            this.child(render_editor_input(
-                "create-resource-instructions-input",
-                &editor.content.read(cx).focus_handle(cx),
-                Textarea::new(&editor.content)
-                    .aria_label("Instructions")
-                    .disabled(editor.authoring.is_saving())
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .appearance(!create_dialog)
-                    .h(if create_dialog {
-                        gpui::relative(1.)
-                    } else {
-                        px(SHEET_CONTENT_HEIGHT).into()
-                    }),
-                create_dialog,
-                create_dialog,
-                None,
-                cx,
-            ))
-        })
-        .when(editor.surface == EditorSurface::Preview, |this| {
-            this.child(render_editor_preview(editor, create_dialog, cx))
-        })
-        .when(
-            editor.surface == EditorSurface::Preview && editor.preview_truncated,
-            |this| {
-                this.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("The preview is bounded to keep editing responsive."),
-                )
-            },
+        .child(
+            v_flex()
+                .w_full()
+                .p(px(if create_dialog { 10. } else { 12. }))
+                .gap_2()
+                .when(create_dialog, |this| this.flex_1().min_h_0())
+                .when(editor.surface == EditorSurface::Markdown, |this| {
+                    this.child(render_editor_input(
+                        "create-resource-instructions-input",
+                        &editor.content.read(cx).focus_handle(cx),
+                        Textarea::new(&editor.content)
+                            .aria_label("Instructions")
+                            .disabled(editor.authoring.is_saving())
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .appearance(!create_dialog)
+                            .h(if create_dialog {
+                                px(150.)
+                            } else {
+                                px(SHEET_CONTENT_HEIGHT)
+                            }),
+                        create_dialog,
+                        create_dialog,
+                        None,
+                        cx,
+                    ))
+                })
+                .when(editor.surface == EditorSurface::Preview, |this| {
+                    this.child(render_editor_preview(editor, create_dialog, cx))
+                })
+                .when(
+                    editor.surface == EditorSurface::Preview && editor.preview_truncated,
+                    |this| {
+                        this.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("The preview is bounded to keep editing responsive."),
+                        )
+                    },
+                ),
         )
 }
 
@@ -431,7 +435,7 @@ fn render_editor_preview(
         .a11y_synthetic_children(move |builder| {
             document_accessibility(builder, &content);
         })
-        .when(create_dialog, |this| this.flex_1().min_h_0())
+        .when(create_dialog, |this| this.h(px(150.)).flex_shrink_0())
         .when(!create_dialog, |this| {
             this.h(px(SHEET_CONTENT_HEIGHT)).flex_shrink_0()
         })
@@ -477,10 +481,6 @@ pub(crate) fn render_resource_create_dialog_footer(
 ) -> gpui::AnyElement {
     let kind = view.read(cx).state.read(cx).kind();
     sheet_footer()
-        .pt_3()
-        .border_t_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().background)
         .child(cancel_editor_button(view, "cancel-create-resource"))
         .child(save_editor_button(
             view,

@@ -525,7 +525,11 @@ fn inventory_keeps_custom_config_roots_and_codex_shared_skills_separate() -> Tes
     assert_eq!(codex_target.root_path, codex.display().to_string());
     assert_eq!(codex_target.install_root(ResourceKind::Skill), home);
     assert_eq!(codex_target.install_root(ResourceKind::Agent), codex);
-    assert_eq!(codex_target.install_root(ResourceKind::Command), codex);
+    assert!(
+        !codex_target.supports_kind(ResourceKind::Command),
+        "deprecated ~/.codex/prompts is not a delivery target"
+    );
+    assert!(codex_target.install_roots.command.is_none());
     assert!(codex_target.available);
     Ok(())
 }

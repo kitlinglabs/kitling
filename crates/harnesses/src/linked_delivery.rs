@@ -243,7 +243,7 @@ pub fn plan_pending_link(
     }
     let owner = artifact_path(resource, bundle, owner_target)?;
     let alias = artifact_path(resource, bundle, target)?;
-    crate::project_ownership::refuse_committed_files(resource, &alias)?;
+    crate::project_ownership::refuse_committed_modification(resource, &alias)?;
     crate::filesystem::confinement::validate_unlinked_project_artifact(target, &alias)?;
     let owner_digest = if resource.kind == ResourceKind::Instruction {
         let content = intended_content(resource, bundle, target)?;
@@ -461,6 +461,9 @@ fn plan_link(
         }
         return Err(HarnessError::TargetChanged(alias));
     }
+    if !in_sync {
+        crate::project_ownership::refuse_committed_modification(resource, &alias)?;
+    }
     let changes = if in_sync
         && existing.is_some_and(|receipt| receipt.linked_alias.as_ref() == Some(&link))
     {
@@ -599,6 +602,7 @@ pub fn apply_linked_delivery(
         return Err(HarnessError::TargetChanged(alias));
     }
     if current.is_empty() {
+        crate::project_ownership::refuse_committed_modification(resource, &alias)?;
         create_symlink_alias(
             &target.install_root(resource.kind),
             &alias,
@@ -606,6 +610,7 @@ pub fn apply_linked_delivery(
             Path::new(&link.link_text),
         )?;
     } else if let Some(digest) = reviewed_replacement(resource, plan, &alias, &current) {
+        crate::project_ownership::refuse_committed_modification(resource, &alias)?;
         replace_file_with_symlink_alias(
             &target.install_root(resource.kind),
             &alias,

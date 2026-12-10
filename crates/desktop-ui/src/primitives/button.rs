@@ -47,14 +47,17 @@ pub enum ButtonRole {
     Primary,
     Neutral,
     Destructive,
+    DestructivePrimary,
 }
 
+#[must_use]
 pub fn button(id: impl Into<ElementId>, role: ButtonRole) -> Button {
     let button = compact(id);
     match role {
         ButtonRole::Primary => button.primary(),
-        ButtonRole::Neutral => button,
+        ButtonRole::Neutral => button.secondary(),
         ButtonRole::Destructive => button.danger().outline(),
+        ButtonRole::DestructivePrimary => button.danger(),
     }
 }
 

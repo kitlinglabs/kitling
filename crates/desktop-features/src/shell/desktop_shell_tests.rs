@@ -365,7 +365,7 @@ fn kind_filter_changes_restore_with_back_and_forward(cx: &mut gpui::TestAppConte
     });
 }
 
-/// "All resources" is a place, not a filter reset: a harness filter chosen in Filters stays, as
+/// "Resources" is a place, not a filter reset: a harness filter chosen in Filters stays, as
 /// a kind filter does.
 #[gpui::test]
 fn all_resources_keeps_the_harness_filter(cx: &mut gpui::TestAppContext) {
@@ -755,7 +755,7 @@ fn primary_sidebar_items_are_keyboard_reachable_and_announce_the_route(
         assert_eq!(contexts.label(), Some("Contexts"));
         assert_eq!(contexts.selected(), Some(false));
         let resources = item(window, "primary-nav-resources");
-        assert_eq!(resources.label(), Some("All resources"));
+        assert_eq!(resources.label(), Some("Resources"));
         assert_eq!(resources.selected(), Some(true));
     });
 

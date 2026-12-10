@@ -809,6 +809,7 @@ impl LibrarySessionController {
             cx,
             body,
             footer.into(),
+            Some(focus),
             // A proposed source made editable by a recovery becomes plain Add from git.
             move |cx| {
                 if titled.read(cx).request().is_some() {
@@ -831,7 +832,6 @@ impl LibrarySessionController {
                 true
             },
         );
-        focus.focus(window, cx);
     }
 
     #[allow(clippy::too_many_lines)] // One fetch, its progress, and each way it can end.
@@ -905,68 +905,71 @@ impl LibrarySessionController {
             }
         })
         .detach();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if !this.add_from_git.read(cx).is_current(&token) {
-                    // Cancelled while the files came (Escape, or a switch to another Library):
-                    // the sheet open now, if any, is getting other files, and this fetch goes.
-                    this.collect_git_cache(cx);
-                    return;
-                }
-                let failed = match result {
-                    Ok(preview) => match engine::one_click::installable(&preview.preview) {
-                        Ok(()) => {
-                            this.add_from_git
-                                .update(cx, |sheet, cx| sheet.finished(&token, cx));
-                            this.add_from_git_view = None;
-                            this.close_sheet(Sheet::AddFromGit, window, cx);
-                            // Tried again, `owner/repo@skill` reads the folder it resolved to.
-                            let retry = super::one_click::git_retry(
-                                &preview
-                                    .kind
-                                    .proposed()
-                                    .unwrap_or_else(|| marketplace_source.clone()),
-                                request.as_ref(),
-                                authority,
-                            );
-                            this.install_git(
-                                &super::one_click::GitInstall {
-                                    git: preview,
-                                    request,
-                                    plugin: None,
-                                },
-                                Some(retry),
-                                super::one_click::nothing_after(),
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |this, cx| {
+                let result = read.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if !this.add_from_git.read(cx).is_current(&token) {
+                        // Cancelled while the files came (Escape, or a switch to another Library):
+                        // the sheet open now, if any, is getting other files, and this fetch goes.
+                        this.collect_git_cache(cx);
+                        return;
+                    }
+                    let failed = match result {
+                        Ok(preview) => match engine::one_click::installable(&preview.preview) {
+                            Ok(()) => {
+                                this.add_from_git
+                                    .update(cx, |sheet, cx| sheet.finished(&token, cx));
+                                this.add_from_git_view = None;
+                                this.close_sheet(Sheet::AddFromGit, window, cx);
+                                // Tried again, `owner/repo@skill` reads the folder it resolved to.
+                                let retry = super::one_click::git_retry(
+                                    &preview
+                                        .kind
+                                        .proposed()
+                                        .unwrap_or_else(|| marketplace_source.clone()),
+                                    request.as_ref(),
+                                    authority,
+                                );
+                                this.install_git(
+                                    &super::one_click::GitInstall {
+                                        git: preview,
+                                        request,
+                                        plugin: None,
+                                    },
+                                    Some(retry),
+                                    super::one_click::nothing_after(),
+                                    window,
+                                    cx,
+                                );
+                                return;
+                            }
+                            Err(refusal) => runtime::sources::SourceError::Library(
+                                domain::trust::remote_text(&refusal.to_string()),
+                            ),
+                        },
+                        // A marketplace: read its catalog and browse it in Discover.
+                        Err(runtime::sources::SourceError::Marketplace) => {
+                            Self::open_marketplace(
+                                marketplace_git,
+                                marketplace_source,
+                                discovered,
+                                token,
                                 window,
                                 cx,
                             );
                             return;
                         }
-                        Err(refusal) => runtime::sources::SourceError::Library(
-                            domain::trust::remote_text(&refusal.to_string()),
-                        ),
-                    },
-                    // A marketplace: read its catalog and browse it in Discover.
-                    Err(runtime::sources::SourceError::Marketplace) => {
-                        Self::open_marketplace(
-                            marketplace_git,
-                            marketplace_source,
-                            discovered,
-                            token,
-                            window,
-                            cx,
-                        );
-                        return;
-                    }
-                    Err(error) => error,
-                };
-                this.add_from_git
-                    .update(cx, |sheet, cx| sheet.failed(&token, &failed, cx));
-                this.collect_git_cache(cx);
-            });
-        })
-        .detach();
+                        Err(error) => error,
+                    };
+                    this.add_from_git
+                        .update(cx, |sheet, cx| sheet.failed(&token, &failed, cx));
+                    this.collect_git_cache(cx);
+                });
+            })
+        {
+            task.detach();
+        }
     }
 
     fn open_marketplace(
@@ -1076,6 +1079,7 @@ impl LibrarySessionController {
             cx,
             body,
             footer.into(),
+            Some(focus),
             |_| CHANGE_SOURCE_FOLDER.into(),
             move |window, cx| {
                 controller.update(cx, |this, cx| this.use_source_folder(window, cx));
@@ -1086,7 +1090,6 @@ impl LibrarySessionController {
                 true
             },
         );
-        focus.focus(window, cx);
     }
 
     pub(crate) fn list_source_folders(&self, cx: &mut Context<Self>) {

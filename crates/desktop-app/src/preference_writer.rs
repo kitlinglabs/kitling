@@ -204,7 +204,6 @@ pub struct PreferenceWriter {
     whats_new_seen: Option<String>,
     queue: Option<WriteQueue>,
     task: Option<Task<()>>,
-    drained: Receiver<()>,
     _quit_subscription: Subscription,
 }
 
@@ -281,11 +280,6 @@ async fn persist_preferences(pending: PendingWrites, wake: Receiver<()>) {
     }
 }
 
-pub(crate) fn shutdown_completion(cx: &App) -> Option<Receiver<()>> {
-    cx.try_global::<PreferenceWriter>()
-        .map(|writer| writer.drained.clone())
-}
-
 /// Installs the preference writer over `stored`, the preferences read at startup, and starts
 /// its background writer. Install it before anything reads a preference; later calls change
 /// nothing.
@@ -295,17 +289,17 @@ pub fn install(stored: StoredPreferences, cx: &mut App) {
     }
     let pending = PendingWrites::default();
     let (wake, woken) = async_channel::bounded(1);
-    let (drained_sender, drained) = async_channel::bounded::<()>(1);
     let worker = Arc::clone(&pending);
     let task = cx.background_spawn(async move {
         persist_preferences(worker, woken).await;
-        drop(drained_sender);
     });
     let quit_subscription = cx.on_app_quit(|cx| {
+        let token = crate::shutdown::track(cx);
         let writer = cx.global_mut::<PreferenceWriter>();
         writer.queue.take();
         let task = writer.task.take();
         async move {
+            let _token = token;
             if let Some(task) = task {
                 task.await;
             }
@@ -338,7 +332,6 @@ pub fn install(stored: StoredPreferences, cx: &mut App) {
         whats_new_seen,
         queue: Some(WriteQueue { pending, wake }),
         task: Some(task),
-        drained,
         _quit_subscription: quit_subscription,
     });
 }

@@ -1,15 +1,15 @@
 //! Process-level supervisor operations: Harness configuration, registration, and lifecycle.
 
 use super::registry::{
-    HarnessDetectionCache, HarnessStates as _, LibraryRegistry, OpeningLibrary, open_library,
-    prepare_root, reconfigure,
+    HarnessDetectionCache, HarnessStates as _, LibraryRegistry, OpenHandoff, OpeningEntry,
+    ShutdownWork, open_library, prepare_root, reconfigure,
 };
 use super::{LibrarySubscription, LibrarySubscriptionInterest, SupervisorHandle};
 use domain::harness::HarnessId;
 use engine::ids::LibraryId;
 use engine::library_runtime::SourceRefreshRequest;
 use futures::FutureExt as _;
-use gpui::{App, AppContext as _, AsyncApp, Task};
+use gpui::{App, AppContext as _, AsyncApp, BackgroundExecutor, Task};
 use runtime::errors::SupervisorError;
 use runtime::scheduling::SubscriberId;
 use std::path::{Path, PathBuf};
@@ -109,18 +109,24 @@ impl SupervisorHandle {
     }
 
     pub fn set_automatic_source_checks(&self, enabled: bool, cx: &App) {
-        let mut state = self.state.borrow_mut();
-        state.automatic_source_checks = enabled;
-        let active = state.harness_read_model().active();
-        state.refresh_harness_source_roots(self, cx, &active, true);
-        if enabled {
-            for registration in state.libraries.values() {
-                let _ = registration.scheduler.enqueue_reconcile(
-                    engine::library_runtime::ReconcileRequest::refresh_and_sources(
-                        SourceRefreshRequest::full_scan(),
-                    ),
-                );
+        let libraries = {
+            let mut state = self.state.borrow_mut();
+            state.automatic_source_checks = enabled;
+            let active = state.harness_read_model().active();
+            state.refresh_harness_source_roots(self, cx, &active, true);
+            if enabled {
+                for registration in state.libraries.values() {
+                    let _ = registration.scheduler.enqueue_reconcile(
+                        engine::library_runtime::ReconcileRequest::refresh_and_sources(
+                            SourceRefreshRequest::full_scan(),
+                        ),
+                    );
+                }
             }
+            state.libraries.keys().cloned().collect::<Vec<_>>()
+        };
+        for library in libraries {
+            self.read_harness_plugins_again(&library, cx);
         }
     }
 
@@ -326,28 +332,29 @@ impl SupervisorHandle {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn shutdown(&self) {
-        drop(self.state.borrow_mut().take_shutdown_tasks());
+        drop(self.state.borrow_mut().take_shutdown_tasks(None));
     }
 
-    /// Stops admission, requests cancellation for active coordinator operations, closes the
-    /// bounded request/watch channels by dropping their senders, and awaits owned GPUI tasks.
+    /// Stops admission, requests cancellation for active coordinator operations, cancels
+    /// foreground lane and watch tasks, and returns the background-only drains to await before
+    /// exit.
     ///
-    /// GPUI bounds this future by `SHUTDOWN_TIMEOUT`. Operations that do not acknowledge in that
-    /// window remain represented by the durable operation ledger and are recovered on next open.
-    #[allow(clippy::future_not_send)]
-    pub async fn shutdown_and_drain(&self) {
-        let work = self.state.borrow_mut().take_shutdown_tasks();
-        // An open in flight settles once the registry refused it and released its Library.
-        for opening in work.opening {
-            let _ = opening.await;
-        }
-        for task in work.tasks {
-            task.await;
-        }
-        if let Some(drained) = work.agent_server_drained {
-            // Closed, never sent on, once the socket server finished draining.
-            let _ = drained.recv().await;
-        }
+    /// GPUI bounds quit futures by `SHUTDOWN_TIMEOUT` while parking the main thread, so every
+    /// future awaited by [`ShutdownWork::drain`] must be driven by a background thread.
+    pub(super) fn begin_shutdown(&self, background: &BackgroundExecutor) -> ShutdownWork {
+        self.state
+            .borrow_mut()
+            .take_shutdown_tasks(Some(background))
+    }
+
+    /// Convenience for tests: begins shutdown and returns a `Send` future awaiting its background
+    /// drains.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shutdown_and_drain(
+        &self,
+        background: &BackgroundExecutor,
+    ) -> impl Future<Output = ()> + Send + use<> {
+        self.begin_shutdown(background).drain()
     }
 
     /// Rearms every registered watcher after the operating system wakes from sleep.
@@ -393,11 +400,12 @@ async fn open_and_subscribe(
                 return subscribed;
             }
             if let Some(opening) = state.opening.get(&root) {
-                opening.clone()
+                opening.task.clone()
             } else {
                 let opening = start_open(handle, &mut state, root.clone(), cx);
-                state.opening.insert(root.clone(), opening.clone());
-                opening
+                let task = opening.task.clone();
+                state.opening.insert(root.clone(), opening);
+                task
             }
         };
         opening.await?;
@@ -409,78 +417,144 @@ fn start_open(
     registry: &mut LibraryRegistry,
     root: PathBuf,
     cx: &AsyncApp,
-) -> OpeningLibrary {
+) -> OpeningEntry {
     let state = std::rc::Rc::downgrade(&handle.state);
     let host = registry.harness_host.clone();
     let automatic_source_checks = registry.automatic_source_checks;
     let detection_ticket = registry.next_detection_ticket();
     let watcher = std::sync::Arc::clone(&registry.library_watcher);
     let gate = registry.open_gate();
-    cx.spawn(async move |cx| {
-        let opening_root = root.clone();
-        let opened = cx
-            .background_spawn(async move {
-                if let Some(gate) = gate {
-                    let _ = gate.recv().await;
-                }
-                open_library(
-                    &opening_root,
-                    &host,
-                    automatic_source_checks,
-                    detection_ticket,
-                    watcher,
-                )
-            })
-            .await;
-        let (registered, refused) = cx.update(|cx| {
-            let Some(state) = state.upgrade() else {
-                return (
-                    Err(SupervisorError::RegistrationLost),
-                    opened.ok().map(Box::new),
-                );
+    let handoff = std::sync::Arc::new(std::sync::Mutex::new(OpenHandoff::Pending));
+    let (background_done_tx, background_done) = async_channel::bounded::<()>(1);
+    let bg_handoff = std::sync::Arc::clone(&handoff);
+    let fg_handoff = std::sync::Arc::clone(&handoff);
+    let task = cx
+        .spawn(async move |cx| {
+            let opening_root = root.clone();
+            let taken = match begin_background_open(&fg_handoff) {
+                Ok(()) => cx
+                    .background_spawn(async move {
+                        let _done = background_done_tx;
+                        if let Some(gate) = gate {
+                            let _ = gate.recv().await;
+                        }
+                        let opened = open_library(
+                            &opening_root,
+                            &host,
+                            automatic_source_checks,
+                            detection_ticket,
+                            watcher,
+                        )?;
+                        store_opened(&bg_handoff, opened)
+                    })
+                    .await
+                    .and_then(|()| take_opened(&fg_handoff)),
+                Err(error) => Err(error),
             };
-            let handle = SupervisorHandle { state };
-            // Only the registry's own handle is left: every caller moved on, so nobody would
-            // subscribe to the registration, and nobody would ever unregister it.
-            let abandoned = handle
-                .state
-                .borrow()
-                .opening
-                .get(&root)
-                .and_then(futures::future::Shared::strong_count)
-                == Some(1);
-            let settled = match opened {
-                Ok(opened) if abandoned => (
-                    Err(SupervisorError::RegistrationLost),
-                    Some(Box::new(opened)),
-                ),
-                Ok(opened) => match handle
+            let (registered, refused) = cx.update(|cx| {
+                let Some(state) = state.upgrade() else {
+                    return (
+                        Err(SupervisorError::RegistrationLost),
+                        taken.ok().map(Box::new),
+                    );
+                };
+                let handle = SupervisorHandle { state };
+                // Only the registry's own handle is left: every caller moved on, so nobody would
+                // subscribe to the registration, and nobody would ever unregister it.
+                let abandoned = handle
                     .state
-                    .borrow_mut()
-                    .register_opened(&handle, cx, opened)
-                {
-                    Ok(()) => (Ok(()), None),
-                    Err(refused) => (Err(refused.error), Some(refused.opened)),
-                },
-                Err(error) => (Err(error), None),
-            };
-            handle.publish_harness_availability(cx);
-            settled
-        });
-        // A refused Library (a copy, abandoned, or opened during quit) is released before the open
-        // settles, so quit awaiting it finds the Library free. Stopping its native watcher
-        // blocks, so it never runs on the foreground.
-        if let Some(refused) = refused {
-            cx.background_spawn(async move { drop(refused) }).await;
-        }
-        cx.update(|_| {
-            if let Some(state) = state.upgrade() {
-                // Dropping the registry's handle on this task is safe: it settles in this poll.
-                let opening = state.borrow_mut().opening.remove(&root);
-                drop(opening);
+                    .borrow()
+                    .opening
+                    .get(&root)
+                    .and_then(|entry| entry.task.strong_count())
+                    == Some(1);
+                let settled = match taken {
+                    Ok(opened) if abandoned => (
+                        Err(SupervisorError::RegistrationLost),
+                        Some(Box::new(opened)),
+                    ),
+                    Ok(opened) => match handle
+                        .state
+                        .borrow_mut()
+                        .register_opened(&handle, cx, opened)
+                    {
+                        Ok(()) => (Ok(()), None),
+                        Err(refused) => (Err(refused.error), Some(refused.opened)),
+                    },
+                    Err(error) => (Err(error), None),
+                };
+                handle.publish_harness_availability(cx);
+                settled
+            });
+            // A refused Library (a copy, abandoned, or opened during quit) is released before the open
+            // settles, so quit awaiting it finds the Library free. Stopping its native watcher
+            // blocks, so it never runs on the foreground.
+            if let Some(refused) = refused {
+                cx.background_spawn(async move { drop(refused) }).await;
             }
-        });
-        registered
-    })
-    .shared()
+            cx.update(|_| {
+                if let Some(state) = state.upgrade() {
+                    // Dropping the registry's handle on this task is safe: it settles in this poll.
+                    let opening = state.borrow_mut().opening.remove(&root);
+                    drop(opening);
+                }
+            });
+            registered
+        })
+        .shared();
+    OpeningEntry {
+        task,
+        handoff,
+        background_done,
+    }
+}
+
+fn begin_background_open(handoff: &std::sync::Mutex<OpenHandoff>) -> Result<(), SupervisorError> {
+    let mut slot = handoff
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let started = matches!(*slot, OpenHandoff::Pending);
+    if started {
+        *slot = OpenHandoff::Opening;
+    }
+    drop(slot);
+    if started {
+        Ok(())
+    } else {
+        Err(SupervisorError::ShuttingDown)
+    }
+}
+
+fn store_opened(
+    handoff: &std::sync::Mutex<OpenHandoff>,
+    opened: super::registry::OpenedLibrary,
+) -> Result<(), SupervisorError> {
+    let mut slot = handoff
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if matches!(*slot, OpenHandoff::Opening) {
+        *slot = OpenHandoff::Ready(Box::new(opened));
+        Ok(())
+    } else {
+        drop(slot);
+        // Quit started while opening: release the Library and its watcher off the foreground
+        // before closing the background-done channel.
+        drop(opened);
+        Err(SupervisorError::ShuttingDown)
+    }
+}
+
+fn take_opened(
+    handoff: &std::sync::Mutex<OpenHandoff>,
+) -> Result<super::registry::OpenedLibrary, SupervisorError> {
+    let mut slot = handoff
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match std::mem::replace(&mut *slot, OpenHandoff::Taken) {
+        OpenHandoff::Ready(opened) => Ok(*opened),
+        OpenHandoff::ShuttingDown => Err(SupervisorError::ShuttingDown),
+        OpenHandoff::Pending | OpenHandoff::Opening | OpenHandoff::Taken => {
+            Err(SupervisorError::RegistrationLost)
+        }
+    }
 }

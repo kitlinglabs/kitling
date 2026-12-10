@@ -482,6 +482,27 @@ impl ReplaceDialogView {
             _observe: observe,
         }
     }
+
+    pub(crate) fn footer(view: &Entity<Self>, cx: &App) -> AnyElement {
+        let this = view.read(cx);
+        let busy = this.dialog.read(cx).busy();
+        let controller = this.controller.clone();
+        footer(vec![
+            app_button("replace-cancel", ButtonRole::Neutral)
+                .label(CANCEL)
+                .on_click(on(&controller, LibrarySessionController::cancel_replace))
+                .into_any_element(),
+            app_button("replace-with-yours", ButtonRole::Primary)
+                .label(REPLACE_WITH_YOURS)
+                .loading(busy)
+                .disabled(busy)
+                .on_click(on(
+                    &controller,
+                    LibrarySessionController::replace_with_yours,
+                ))
+                .into_any_element(),
+        ])
+    }
 }
 
 impl Render for ReplaceDialogView {
@@ -492,7 +513,6 @@ impl Render for ReplaceDialogView {
             _ => None,
         };
         let open = dialog.files_open();
-        let busy = dialog.busy();
         let error = dialog.error().map(ToOwned::to_owned);
         let toggle = self.dialog.downgrade();
         v_flex()
@@ -524,23 +544,5 @@ impl Render for ReplaceDialogView {
             .when_some(error, |this, error| {
                 this.child(warning_line("replace-error", error, Tone::Error, cx).role(Role::Alert))
             })
-            .child(footer(vec![
-                app_button("replace-cancel", ButtonRole::Neutral)
-                    .label(CANCEL)
-                    .on_click(on(
-                        &self.controller,
-                        LibrarySessionController::cancel_replace,
-                    ))
-                    .into_any_element(),
-                app_button("replace-with-yours", ButtonRole::Primary)
-                    .label(REPLACE_WITH_YOURS)
-                    .loading(busy)
-                    .disabled(busy)
-                    .on_click(on(
-                        &self.controller,
-                        LibrarySessionController::replace_with_yours,
-                    ))
-                    .into_any_element(),
-            ]))
     }
 }

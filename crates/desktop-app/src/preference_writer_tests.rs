@@ -87,26 +87,26 @@ fn login_save_failure_rolls_back_and_reports_failed_rollback_truthfully() {
 }
 
 #[gpui::test]
-fn shutdown_completion_waits_for_pending_preference_failures(cx: &mut TestAppContext) {
-    let (drained, result) = cx.update(|cx| {
+fn shutdown_drain_waits_for_pending_preference_failures(cx: &mut TestAppContext) {
+    let (wait, result) = cx.update(|cx| {
+        crate::shutdown::ShutdownDrain::install(cx);
         let (_, result) = save(cx, dark(), || {
             Err(PreferenceError::Save(
                 "final preference write failed".to_owned(),
             ))
         });
-        let drained = shutdown_completion(cx).unwrap_or_else(|| panic!("missing preference drain"));
-        assert!(!drained.is_closed());
-        cx.global_mut::<PreferenceWriter>().queue.take();
-        (drained, result)
+        let wait =
+            crate::shutdown::prepare_wait(cx).unwrap_or_else(|| panic!("missing shutdown wait"));
+        (wait, result)
     });
-    cx.run_until_parked();
+    cx.quit();
     assert_eq!(
         cx.foreground_executor().block_test(result),
         Err(PreferenceError::Save(
             "final preference write failed".to_owned()
         ))
     );
-    assert!(drained.is_closed());
+    cx.foreground_executor().block_test(wait.wait());
 }
 
 #[gpui::test]

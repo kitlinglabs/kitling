@@ -377,15 +377,6 @@ pub(crate) fn resource_row_labels(
                 ),
                 None => (summary, row.description.clone()),
             };
-            // "Off" leads, as a plugin's name does, so truncation keeps it.
-            let (description, full_description) = if row.off {
-                (
-                    row_description(&description, OFF),
-                    row_description(&full_description, OFF),
-                )
-            } else {
-                (description, full_description)
-            };
             // The tooltip leads with the edit too; the row draws it as its own coloured part.
             let full_description = match &edit_lead {
                 Some(lead) => row_description(&full_description, lead),

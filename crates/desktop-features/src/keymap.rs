@@ -133,6 +133,9 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-s", SaveResource, Some("CreateResourceEditor")),
         KeyBinding::new("escape", CancelEditor, Some("CreateResourceEditor")),
         KeyBinding::new("escape", CancelEditor, Some("CreateResourceEditor > Input")),
+        KeyBinding::new("cmd-.", CancelEditor, Some("CreateResourceEditor")),
+        KeyBinding::new("cmd-.", CancelEditor, Some("ResourceEditor")),
+        KeyBinding::new("cmd-.", gpui_component::dialog::Cancel, Some("Dialog")),
         KeyBinding::new("cmd-enter", SaveResource, Some("CreateResourceEditor")),
         KeyBinding::new(
             "cmd-enter",

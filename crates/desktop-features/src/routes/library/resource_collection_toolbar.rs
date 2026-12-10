@@ -5,7 +5,7 @@ use crate::features::{
     collection_route::search_field,
     harness_icons::icon as harness_icon,
     menu::checked_items,
-    resource_components::{power_icon, resource_kind_icon, tag_icon},
+    resource_components::{off_icon, resource_kind_icon, tag_icon},
 };
 use crate::routes::library::library_presenters::selection_bar_labels;
 use crate::routes::library::library_presenters::{
@@ -20,8 +20,9 @@ use crate::routes::library::tag_presenters::{
 };
 use crate::routes::resources::resource_presenters::OFF;
 use crate::routes::resources::selection::ManySelection;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
-use desktop_ui::primitives::button::{icon_button, toolbar_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, button as app_button, icon_button, quiet_button, toolbar_button,
+};
 use desktop_ui::primitives::status::{Tone, announce, plain_status_line};
 use domain::harness::HarnessId;
 use engine::{
@@ -334,7 +335,7 @@ fn resource_property_menu(
     let off_emit = emit.clone();
     menu.item(PopupMenuItem::separator()).item(
         PopupMenuItem::new(OFF)
-            .icon(power_icon())
+            .icon(off_icon())
             .checked(only_off)
             .on_click(move |_, _, cx| {
                 off_emit.emit(ResourceCollectionEvent::OffFilter(!only_off), cx);
@@ -505,7 +506,7 @@ impl ResourceCollectionView {
         Self::render_flag_filter(
             "resource-off-filter-chip",
             OFF,
-            power_icon(),
+            off_icon(),
             "remove-off-filter",
             ResourceCollectionEvent::OffFilter(false),
             cx,
@@ -793,6 +794,7 @@ impl ResourceCollectionView {
         &self,
         presentation: ResourceListPresentation,
         total_count: Option<usize>,
+        off_count: usize,
         library_is_empty: bool,
         rows_shown: bool,
         cx: &Context<Self>,
@@ -800,6 +802,8 @@ impl ResourceCollectionView {
         let route = self.library_route.read(cx);
         let selected_sort = route.model().resource_sort;
         let selected_window = route.model().activity_window;
+        let only_off = route.model().only_off;
+        let on_tag_page = route.model().tag_page;
         let selected_collection_view =
             presentation.collection_view(route.model().preferred_collection_view);
         let search = route.model().search.clone();
@@ -811,6 +815,7 @@ impl ResourceCollectionView {
         // field is an icon until it is opened or holds a query.
         let narrow = presentation == ResourceListPresentation::MasterDetail;
         let search_collapsed = narrow && !self.search_open && search.read(cx).value().is_empty();
+        let show_off_count = !narrow && !only_off && !on_tag_page && off_count > 0;
 
         div()
             .id("resource-results-header")
@@ -830,16 +835,12 @@ impl ResourceCollectionView {
             .when_some(
                 result_summary.filter(|_| !narrow),
                 |this, result_summary| {
-                    this.child(
-                        plain_status_line(
-                            "resource-result-summary",
-                            result_summary,
-                            Tone::Neutral,
-                            cx,
-                        )
-                        .flex_shrink_0()
-                        .whitespace_nowrap(),
-                    )
+                    this.child(Self::render_results_summary(
+                        result_summary,
+                        show_off_count,
+                        off_count,
+                        cx,
+                    ))
                 },
             )
             .child(self.render_filter_chips(library_is_empty, narrow, cx))
@@ -889,6 +890,48 @@ impl ResourceCollectionView {
                     }),
             )
             .into_any_element()
+    }
+
+    fn render_results_summary(
+        result_summary: String,
+        show_off_count: bool,
+        off_count: usize,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        h_flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_1p5()
+            .child(
+                plain_status_line("resource-result-summary", result_summary, Tone::Neutral, cx)
+                    .flex_shrink_0()
+                    .whitespace_nowrap(),
+            )
+            .when(show_off_count, |summary| {
+                let accessible_label = if off_count == 1 {
+                    "Show 1 off resource".to_owned()
+                } else {
+                    format!("Show {off_count} off resources")
+                };
+                summary
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("·"),
+                    )
+                    .child(
+                        quiet_button("resource-off-count", cx)
+                            .xsmall()
+                            .px_1p5()
+                            .label(format!("{off_count} off"))
+                            .accessibility_label(accessible_label)
+                            .tooltip("Show turned-off resources")
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(ResourceCollectionEvent::OffFilter(true));
+                            })),
+                    )
+            })
     }
 
     fn render_filter_chips(
@@ -1024,7 +1067,7 @@ impl ResourceCollectionView {
             .when_some(labels.turn_off, |bar, turn_off| {
                 bar.child(
                     app_button("resource-selection-turn-off", ButtonRole::Neutral)
-                        .icon(power_icon())
+                        .icon(off_icon())
                         .label(turn_off)
                         .disabled(turning_off)
                         .on_click(cx.listener(|_, _, _, cx| {

@@ -1121,3 +1121,77 @@ fn the_report_names_the_plugins_kitling_cannot_follow() -> Result<(), Box<dyn Er
     );
     Ok(())
 }
+
+/// Codex's bundled and runtime local marketplaces (`openai-bundled`, `openai-primary-runtime`)
+/// still count in the plugin inventory without appearing in the Settings › Harnesses report as
+/// unfollowable, whereas a user's own local marketplace does appear.
+#[test]
+fn codex_bundled_plugins_are_excluded_from_the_unfollowable_report() -> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    fs::create_dir_all(home.path().join(".codex"))?;
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        HarnessEnvironment::for_home(home.path()),
+        HarnessConfiguration::new(true, [HarnessId::Codex]),
+    ));
+    let fixture = AdoptionFixture {
+        library,
+        home,
+        coordinator,
+    };
+    let write_codex_skill = |marketplace: &str, plugin: &str| -> Result<(), Box<dyn Error>> {
+        let path = fixture
+            .home
+            .path()
+            .join(".codex/plugins/cache")
+            .join(marketplace)
+            .join(plugin)
+            .join("1.0.0/skills/release-notes/SKILL.md");
+        AdoptionFixture::write(&path, NOTES)
+    };
+    write_codex_skill("openai-bundled", "visualize")?;
+    write_codex_skill("openai-primary-runtime", "documents")?;
+    write_codex_skill("my-tools", "scratchpad")?;
+    AdoptionFixture::write(
+        &fixture.home.path().join(".codex/config.toml"),
+        &format!(
+            "[marketplaces.openai-bundled]\n\
+             source_type = \"local\"\n\
+             source = \"{bundled}\"\n\n\
+             [marketplaces.openai-primary-runtime]\n\
+             source_type = \"local\"\n\
+             source = \"/tmp/codex-primary-runtime/plugins/openai-primary-runtime\"\n\n\
+             [marketplaces.my-tools]\n\
+             source_type = \"local\"\n\
+             source = \"{local}\"\n\n\
+             [plugins.\"visualize@openai-bundled\"]\nenabled = true\n\
+             [plugins.\"documents@openai-primary-runtime\"]\nenabled = true\n\
+             [plugins.\"scratchpad@my-tools\"]\nenabled = true\n",
+            bundled = fixture
+                .home
+                .path()
+                .join(".codex/.tmp/bundled-marketplaces/openai-bundled")
+                .display(),
+            local = fixture.home.path().join("my-tools").display(),
+        ),
+    )?;
+
+    let _ = fixture.adopt()?;
+    let report = fixture.report(true)?;
+    assert_eq!(
+        report.harnesses,
+        [(
+            HarnessId::Codex,
+            engine::plugin_provision::HarnessPluginSummary {
+                in_library: 0,
+                unfollowable: vec![engine::plugin_provision::UnfollowablePlugin {
+                    plugin: "scratchpad".into(),
+                    marketplace: "my-tools".into(),
+                    reason: engine::plugin_provision::UnfollowableReason::NoRepository,
+                }],
+            }
+        )]
+    );
+    Ok(())
+}

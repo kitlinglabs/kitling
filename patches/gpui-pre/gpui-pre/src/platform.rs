@@ -1553,6 +1553,20 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Inform the adapter of updated window bounds.
     fn a11y_update_window_bounds(&self) {}
 
+    /// Presents a sheet window after its root view has been mounted and drawn once.
+    ///
+    /// Non-sheet windows and platforms without deferred sheet presentation leave this a no-op.
+    fn present_sheet(&self) {}
+
+    /// Begins dismissing a sheet window, invoking `on_complete` once the platform finishes
+    /// hiding it (for example after macOS's native `endSheet:` animation).
+    ///
+    /// Returns `true` when dismissal is asynchronous and `on_complete` will fire later;
+    /// returns `false` when the window may be dropped immediately.
+    fn begin_sheet_dismiss(&self, _on_complete: Box<dyn FnOnce()>) -> bool {
+        false
+    }
+
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
     fn as_test(&mut self) -> Option<&mut TestWindow> {
         None
@@ -2961,6 +2975,13 @@ pub struct TitlebarOptions {
     pub traffic_light_position: Option<Point<Pixels>>,
 }
 
+/// Options for a modal sheet attached to a specific parent window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetOptions {
+    /// The parent window the sheet attaches to.
+    pub parent: AnyWindowHandle,
+}
+
 /// The kind of window to create
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WindowKind {
@@ -2990,6 +3011,9 @@ pub enum WindowKind {
     /// A window that appears on top of its parent window and blocks interaction with it
     /// until the modal window is closed
     Dialog,
+
+    /// A modal sheet attached to a specific parent window (`-[NSWindow beginSheet:completionHandler:]` on macOS).
+    Sheet(SheetOptions),
 }
 
 /// The appearance of the window, as defined by the operating system.
@@ -3070,6 +3094,10 @@ pub enum WindowBackgroundAppearance {
     ///
     /// Unsupported platforms resolve this to [`WindowBackgroundAppearance::Opaque`].
     Sidebar,
+    /// A platform-native backdrop intended for modal sheets.
+    ///
+    /// Unsupported platforms resolve this to [`WindowBackgroundAppearance::Opaque`].
+    Sheet,
     /// The Mica backdrop material, supported on Windows 11.
     MicaBackdrop,
     /// The Mica Alt backdrop material, supported on Windows 11.
@@ -3078,9 +3106,9 @@ pub enum WindowBackgroundAppearance {
 
 impl WindowBackgroundAppearance {
     /// Resolves a requested appearance against the platform capabilities.
-    pub const fn effective(self, sidebar_supported: bool) -> Self {
-        match (self, sidebar_supported) {
-            (Self::Sidebar, false) => Self::Opaque,
+    pub const fn effective(self, native_backdrop_supported: bool) -> Self {
+        match (self, native_backdrop_supported) {
+            (Self::Sidebar | Self::Sheet, false) => Self::Opaque,
             (appearance, _) => appearance,
         }
     }
@@ -3103,6 +3131,22 @@ mod window_background_appearance_tests {
         assert_eq!(
             WindowBackgroundAppearance::Sidebar.effective(true),
             WindowBackgroundAppearance::Sidebar
+        );
+    }
+
+    #[test]
+    fn unsupported_sheet_falls_back_to_opaque() {
+        assert_eq!(
+            WindowBackgroundAppearance::Sheet.effective(false),
+            WindowBackgroundAppearance::Opaque
+        );
+    }
+
+    #[test]
+    fn supported_sheet_remains_native() {
+        assert_eq!(
+            WindowBackgroundAppearance::Sheet.effective(true),
+            WindowBackgroundAppearance::Sheet
         );
     }
 

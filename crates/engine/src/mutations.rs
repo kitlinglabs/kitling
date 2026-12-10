@@ -437,8 +437,6 @@ pub enum LibraryMutation {
         resource_id: ResourceId,
         target_ids: Vec<String>,
     },
-    /// Dismisses the one-time automatic-sync notice so it never shows again.
-    DismissAutoSyncNotice,
     InstallFromUpstream {
         kind: domain::upstream::UpstreamSourceKind,
         snapshot: Box<domain::upstream::UpstreamSnapshot>,
@@ -529,7 +527,6 @@ impl LibraryMutation {
                 | Self::ExcludeTarget { .. }
                 | Self::ReplaceInstructionFile { .. }
                 | Self::SyncCopies { .. }
-                | Self::DismissAutoSyncNotice
                 | Self::DeclineFiles { .. }
                 | Self::KeepResources { .. }
                 | Self::UnkeepResources { .. }

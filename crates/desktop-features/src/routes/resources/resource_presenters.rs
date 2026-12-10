@@ -78,12 +78,7 @@ fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> 
 }
 
 pub(crate) const fn resource_kind_label(kind: ResourceKind) -> &'static str {
-    match kind {
-        ResourceKind::Skill => "Skill",
-        ResourceKind::Agent => "Agent",
-        ResourceKind::Command => "Command",
-        ResourceKind::Instruction => "Instruction",
-    }
+    crate::features::resource_components::kind_label(kind)
 }
 
 pub(crate) const fn resource_model_invocation_description() -> &'static str {
@@ -348,6 +343,44 @@ pub(crate) fn installation_facts(
             .then_with(|| left.place.cmp(&right.place))
     });
     facts
+}
+
+/// The AI harnesses the Resource is currently available in: delivered copies, present native
+/// sources, and enabled harness plugins, deduplicated and sorted by display name.
+pub(crate) fn available_harnesses(
+    detail: &engine::read_models::ResourceDetail,
+) -> Vec<domain::harness::HarnessId> {
+    let mut harnesses = Vec::new();
+    for receipt in &detail.installation_receipts {
+        if !matches!(
+            receipt.status,
+            InstallationStatus::Missing | InstallationStatus::NotInstalled
+        ) {
+            harnesses.push(receipt.harness);
+        }
+    }
+    for source in &detail.resource.sources {
+        if source.status != SourceStatus::Missing {
+            harnesses.push(source.harness);
+        }
+    }
+    for provided in &detail.plugin_provided {
+        if let Some(target) = detail
+            .targets
+            .iter()
+            .find(|target| target.id.as_str() == provided.target_id.as_str())
+        {
+            harnesses.push(target.harness);
+        }
+    }
+    harnesses.sort_by_key(|harness| {
+        (
+            runtime::harness_catalog::display_name(*harness),
+            harness.wire_value(),
+        )
+    });
+    harnesses.dedup();
+    harnesses
 }
 
 /// One file on disk that holds a copy of the Resource, with every AI harness that reads it. Several
@@ -680,8 +713,6 @@ pub(crate) const OPEN_OTHER_RESOURCE: &str = "Open";
 pub(crate) const REVIEW_PROJECT: &str = "Review project";
 /// The action that shows an unreadable copy in Finder.
 pub(crate) const SHOW_COPY_IN_FINDER: &str = "Show in Finder";
-/// The quiet action on a saved-copy note under Versions.
-pub(crate) const VIEW_SAVED_COPY: &str = "View";
 /// Permissions row text when declined permissions were stripped cleanly.
 pub(crate) const ASKS_BEFORE_RUNNING: &str = "Asks before running";
 /// Permissions row text when declined permissions cannot be read or left out, so nothing is sent.
@@ -718,37 +749,6 @@ pub(crate) const fn permissions_fact(
     } else {
         PermissionsFact::AsksBeforeRunning
     })
-}
-
-/// One calm note under Versions for a harness copy Kitling backed up into Version history
-/// before syncing Kitling's current version over it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SavedCopyNoteLine {
-    /// "<Harness>'s copy was saved in Version history"
-    pub(crate) text: String,
-    /// "View <Harness>'s saved copy"
-    pub(crate) view_label: String,
-    /// Saved-copy revision opened when View is clicked.
-    pub(crate) revision_id: domain::identifiers::RevisionId,
-}
-
-/// The calm saved-copy notes under Versions, one per harness with a backup parented on the
-/// current head.
-pub(crate) fn saved_copy_notes(
-    detail: &engine::read_models::ResourceDetail,
-) -> Vec<SavedCopyNoteLine> {
-    detail
-        .recent_saved_copies
-        .iter()
-        .map(|note| {
-            let harness = runtime::harness_catalog::display_name(note.harness);
-            SavedCopyNoteLine {
-                text: format!("{harness}'s copy was saved in Version history"),
-                view_label: format!("View {harness}'s saved copy"),
-                revision_id: note.revision_id.clone(),
-            }
-        })
-        .collect()
 }
 
 /// The harnesses that read `copy`, each once, in the detail's Target order.
@@ -817,7 +817,7 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
                 }
                 engine::read_models::TakenCopyReason::UntrustedProject { project, .. } => {
                     let project = domain::trust::visible_text(project);
-                    format!("Not synced: trust {project} to sync its copy.")
+                    format!("Not synced: review {project} to sync its copy.")
                 }
             }
         })
@@ -1461,14 +1461,20 @@ pub(crate) const UPDATE_AVAILABLE: &str = "Update available";
 /// The banner's buttons.
 pub(crate) const USE_UPDATE: &str = "Use update";
 
-/// The Versions fact: "3 versions · changed 2m ago", "1 version · added 30m ago", or
-/// "32+ versions · …" when `more` says the count stopped at its limit.
-pub(crate) fn versions_fact(count: usize, more: bool, when: &str) -> String {
+/// The Versions fact: "3 versions · changed 2m ago", "1 version · added 30m ago",
+/// "1 version · 1 saved copy · added 30m ago", or "32+ versions · …" when `more` says the count
+/// stopped at its limit.
+pub(crate) fn versions_fact(count: usize, more: bool, saved_copies: usize, when: &str) -> String {
     let plus = if more { "+" } else { "" };
+    let saved = match saved_copies {
+        0 => String::new(),
+        1 => " · 1 saved copy".to_owned(),
+        saved_count => format!(" · {saved_count} saved copies"),
+    };
     if count == 1 && !more {
-        format!("1 version · added {when}")
+        format!("1 version{saved} · added {when}")
     } else {
-        format!("{count}{plus} versions · changed {when}")
+        format!("{count}{plus} versions{saved} · changed {when}")
     }
 }
 

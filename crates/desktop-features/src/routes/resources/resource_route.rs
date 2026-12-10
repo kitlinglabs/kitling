@@ -622,11 +622,6 @@ impl ResourceRoute {
             ResourceCollectionEvent::RowAction(action) => {
                 self.handle_row_action(action, window, cx);
             }
-            ResourceCollectionEvent::DismissAutoSyncNotice => {
-                self.library.update(cx, |library, cx| {
-                    library.dismiss_auto_sync_notice(window, cx);
-                });
-            }
             ResourceCollectionEvent::Select { .. }
             | ResourceCollectionEvent::Navigate { .. }
             | ResourceCollectionEvent::KindFilter { .. }
@@ -879,15 +874,37 @@ impl ResourceRoute {
                 });
             if selected_global_instruction {
                 selected
-            } else if let Some(entries) = view.page.as_ref().map(|page| &page.entries) {
+            } else if let Some(page) = view.page.as_ref() {
                 let listed = selected
                     .as_ref()
-                    .is_some_and(|selected| entries.iter().any(|entry| &entry.id == selected));
+                    .is_some_and(|selected| page.entries.iter().any(|entry| &entry.id == selected));
                 if listed {
                     revealed = self.awaiting_listing.take();
                 }
-                selected
-                    .filter(|selected| listed || self.awaiting_listing.as_ref() == Some(selected))
+                let inspected_off = self
+                    .selection
+                    .read(cx)
+                    .inspector_visible()
+                    .then(|| {
+                        let selected = selected.as_ref()?;
+                        match route.pending_changes().expected(selected, None) {
+                            Some(desktop_app::pending_changes::Expected::Deleted) => None,
+                            Some(desktop_app::pending_changes::Expected::Off(off)) => Some(off),
+                            _ => self
+                                .selected_detail()
+                                .filter(|detail| &detail.resource.id == selected)
+                                .map(|detail| detail.off),
+                        }
+                    })
+                    .flatten();
+                let filtered_by_off = matches!(
+                    (page.off_filter, inspected_off),
+                    (engine::queries::ResourceOffFilter::OnlyOn, Some(true))
+                        | (engine::queries::ResourceOffFilter::OnlyOff, Some(false))
+                );
+                selected.filter(|selected| {
+                    listed || self.awaiting_listing.as_ref() == Some(selected) || filtered_by_off
+                })
             } else {
                 None
             }
@@ -1355,6 +1372,9 @@ impl ResourceRoute {
 
     pub(crate) fn versions_fact(&self) -> Option<String> {
         let head = self.workflow.shown_head_origin()?;
+        let saved_copies = self
+            .selected_detail()
+            .map_or(0, |detail| detail.recent_saved_copies.len());
         let now = chrono::Local::now();
         let when = match &head.created_at {
             Ok(created) => super::version_history::parsed_version_date_label(*created, now),
@@ -1363,6 +1383,7 @@ impl ResourceRoute {
         Some(super::resource_presenters::versions_fact(
             head.versions,
             head.versions >= super::version_history::VERSION_HISTORY_LIMIT,
+            saved_copies,
             &when,
         ))
     }

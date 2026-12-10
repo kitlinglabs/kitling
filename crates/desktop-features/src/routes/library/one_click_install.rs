@@ -46,7 +46,7 @@ use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::one_click::{InstallChoices, NameAnswer, OneClickRefusal};
 use engine::upstream::{MemberChoice, UpstreamInstallPreview, UpstreamMemberPreview};
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Window};
-use gpui_component::{WindowExt as _, button::Button, notification::Notification};
+use gpui_component::{button::Button, notification::Notification};
 use runtime::outcomes::{LibraryMutationFailureKind, LibraryMutationUpdate};
 use runtime::sources::{GitPreview, SourceError, SourceErrorKind};
 use std::cell::RefCell;
@@ -411,43 +411,46 @@ impl LibrarySessionController {
         read: gpui::Task<Result<runtime::sources::GitPreview, runtime::sources::SourceError>>,
         then: PluginRead,
         window: &Window,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         let name = plugin.plugin.to_string();
         let started = self.session.begin_operation();
         let address = plugin_address(&plugin);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(started) {
-                    return;
-                }
-                let read = match upstream_read(result, &address, false, true) {
-                    Ok(Ok(git)) => Ok(GitInstall {
-                        git,
-                        request: None,
-                        plugin: Some(plugin),
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |this, cx| {
+                let result = read.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if !this.session.same_library(started) {
+                        return;
                     }
-                    .read_install()),
-                    Ok(Err(refusal)) => {
-                        this.collect_git_cache(cx);
-                        Err(UnreadPlugin {
-                            line: refusal_line(&refusal),
-                            retryable: false,
-                        })
-                    }
-                    Err(failure) => {
-                        this.collect_git_cache(cx);
-                        Err(UnreadPlugin {
-                            line: failure_line(&name, &failure),
-                            retryable: true,
-                        })
-                    }
-                };
-                then(this, read, window, cx);
-            });
-        })
-        .detach();
+                    let read = match upstream_read(result, &address, false, true) {
+                        Ok(Ok(git)) => Ok(GitInstall {
+                            git,
+                            request: None,
+                            plugin: Some(plugin),
+                        }
+                        .read_install()),
+                        Ok(Err(refusal)) => {
+                            this.collect_git_cache(cx);
+                            Err(UnreadPlugin {
+                                line: refusal_line(&refusal),
+                                retryable: false,
+                            })
+                        }
+                        Err(failure) => {
+                            this.collect_git_cache(cx);
+                            Err(UnreadPlugin {
+                                line: failure_line(&name, &failure),
+                                retryable: true,
+                            })
+                        }
+                    };
+                    then(this, read, window, cx);
+                });
+            })
+        {
+            task.detach();
+        }
     }
 
     pub(crate) fn install_git_source(
@@ -479,37 +482,40 @@ impl LibrarySessionController {
             cx,
         );
         let started = self.session.begin_operation();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(started) {
-                    return;
-                }
-                match upstream_read(result, &source, request.is_some(), false) {
-                    Ok(Ok(git)) => this.install_git(
-                        &GitInstall {
-                            git,
-                            request,
-                            plugin: None,
-                        },
-                        Some(retry),
-                        nothing_after(),
-                        window,
-                        cx,
-                    ),
-                    Ok(Err(refusal)) => {
-                        this.collect_git_cache(cx);
-                        Self::install_failed(&name, refusal_line(&refusal), None, window, cx);
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |this, cx| {
+                let result = read.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if !this.session.same_library(started) {
+                        return;
                     }
-                    Err(failure) => {
-                        this.collect_git_cache(cx);
-                        let line = failure_line(&name, &failure);
-                        Self::install_failed(&name, line, Some(retry), window, cx);
+                    match upstream_read(result, &source, request.is_some(), false) {
+                        Ok(Ok(git)) => this.install_git(
+                            &GitInstall {
+                                git,
+                                request,
+                                plugin: None,
+                            },
+                            Some(retry),
+                            nothing_after(),
+                            window,
+                            cx,
+                        ),
+                        Ok(Err(refusal)) => {
+                            this.collect_git_cache(cx);
+                            Self::install_failed(&name, refusal_line(&refusal), None, window, cx);
+                        }
+                        Err(failure) => {
+                            this.collect_git_cache(cx);
+                            let line = failure_line(&name, &failure);
+                            Self::install_failed(&name, line, Some(retry), window, cx);
+                        }
                     }
-                }
-            });
-        })
-        .detach();
+                });
+            })
+        {
+            task.detach();
+        }
     }
 
     pub(crate) fn install_git(
@@ -552,6 +558,7 @@ impl LibrarySessionController {
         );
     }
 
+    #[allow(clippy::too_many_lines)] // Review flow + native sheet wiring kept in one function.
     pub(crate) fn review_installs(
         &mut self,
         installs: Vec<ReadInstall>,
@@ -592,10 +599,13 @@ impl LibrarySessionController {
                         return;
                     };
                     let chosen = with_answers(installs, &questions, answers);
-                    let _ = controller.update(cx, |this, cx| {
-                        this.close_sheet(Sheet::InstallQuestions, window, cx);
-                        answered(this, Some(chosen), window, cx);
-                    });
+                    let _ =
+                        crate::shell::native_sheet::with_host_window(window, cx, |window, cx| {
+                            let _ = controller.update(cx, |this, cx| {
+                                this.close_sheet(Sheet::InstallQuestions, window, cx);
+                                answered(this, Some(chosen), window, cx);
+                            });
+                        });
                 },
             )
         };
@@ -603,11 +613,13 @@ impl LibrarySessionController {
             let pending = Rc::clone(&pending);
             Rc::new(move |window: &mut Window, cx: &mut gpui::App| {
                 let taken = pending.borrow_mut().take();
-                let _ = controller.update(cx, |this, cx| {
-                    this.close_sheet(Sheet::InstallQuestions, window, cx);
-                    if let Some((_, answered)) = taken {
-                        answered(this, None, window, cx);
-                    }
+                let _ = crate::shell::native_sheet::with_host_window(window, cx, |window, cx| {
+                    let _ = controller.update(cx, |this, cx| {
+                        this.close_sheet(Sheet::InstallQuestions, window, cx);
+                        if let Some((_, answered)) = taken {
+                            answered(this, None, window, cx);
+                        }
+                    });
                 });
             })
         };
@@ -616,9 +628,21 @@ impl LibrarySessionController {
         let focus = body.read(cx).focus_handle(cx);
         if let Some(reading) = reading {
             reading.update(cx, |sheet, cx| sheet.ask(title.to_string(), body, cx));
-            // The title is the dialog's own, drawn with the window.
-            window.refresh();
-            focus.focus(window, cx);
+            // The title is the sheet's own, drawn with the sheet window.
+            if let Some(handle) = self
+                .sheet_dialogs()
+                .read(cx)
+                .dialog(Sheet::InstallQuestions)
+                .cloned()
+            {
+                let _ = handle.window_handle().update(cx, |_, sheet_window, cx| {
+                    sheet_window.refresh();
+                    focus.focus(sheet_window, cx);
+                });
+            } else {
+                window.refresh();
+                focus.focus(window, cx);
+            }
             return;
         }
         let shown = body.clone();
@@ -630,6 +654,7 @@ impl LibrarySessionController {
             cx,
             body,
             footer.into(),
+            Some(focus),
             move |_| title.clone(),
             // Return adds, with the answers shown.
             move |window, cx| {
@@ -643,7 +668,6 @@ impl LibrarySessionController {
                 false
             },
         );
-        focus.focus(window, cx);
     }
 
     pub(crate) fn install_with_choices(
@@ -664,7 +688,8 @@ impl LibrarySessionController {
                 match refusal {
                     OneClickRefusal::NothingToAdd => {
                         if ended.report == Report::Notify {
-                            window.push_notification(
+                            crate::shell::native_sheet::push_host_notification(
+                                window,
                                 Notification::info(NOTHING_ADDED).id::<InstallNoticeId>(),
                                 cx,
                             );
@@ -714,28 +739,31 @@ impl LibrarySessionController {
             .handle()
             .preview_pick(&library, service, entry, project_id, cx);
         let started = self.session.begin_operation();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(started) {
-                    return;
-                }
-                match result {
-                    Ok(Ok(pick)) => {
-                        this.install_read(ReadInstall::pick(pick), retry, ended, window, cx);
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |this, cx| {
+                let result = read.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if !this.session.same_library(started) {
+                        return;
                     }
-                    Ok(Err(refusal)) => {
-                        let line = refusal_line(&plain_refusal(refusal));
-                        this.failed(&name, line, None, ended, window, cx);
+                    match result {
+                        Ok(Ok(pick)) => {
+                            this.install_read(ReadInstall::pick(pick), retry, ended, window, cx);
+                        }
+                        Ok(Err(refusal)) => {
+                            let line = refusal_line(&plain_refusal(refusal));
+                            this.failed(&name, line, None, ended, window, cx);
+                        }
+                        Err(failure) => {
+                            let line = failure_line(&name, &failure);
+                            this.failed(&name, line, retry, ended, window, cx);
+                        }
                     }
-                    Err(failure) => {
-                        let line = failure_line(&name, &failure);
-                        this.failed(&name, line, retry, ended, window, cx);
-                    }
-                }
-            });
-        })
-        .detach();
+                });
+            })
+        {
+            task.detach();
+        }
     }
 
     /// Submits one install through the write FIFO as the app, never optimistically, and ends it
@@ -765,88 +793,93 @@ impl LibrarySessionController {
         };
         let handle = self.request_handle();
         let (admission, receiver) = operation.into_parts();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = receiver.recv().await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(admission) {
-                    return;
-                }
-                if kind.git {
-                    // Records the new URL as this Library's at once, or lets an unused fetch go.
-                    this.collect_git_cache(cx);
-                }
-                let failure = match result {
-                    Ok(LibraryMutationUpdate::Completed {
-                        read_model,
-                        outcome,
-                        ..
-                    }) => {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.accept_status(read_model);
-                        });
-                        if kind.answers_request
-                            && let Some(handle) = &handle
-                        {
-                            handle.proposals_changed();
-                        }
-                        let items = match &outcome {
-                            MutationOutcome::UpstreamCommitted { resource_ids, .. } => {
-                                resource_ids.len()
-                            }
-                            MutationOutcome::Resource { .. } => 1,
-                            _ => 0,
-                        };
-                        let end = InstallEnd::Installed {
-                            whole: kind.whole,
-                            items,
-                            replaced: with_versions(replaced, &outcome),
-                        };
-                        if ended.report == Report::Notify {
-                            Self::notify_installed(&name, &end, window, cx);
-                        }
-                        (ended.then)(this, &end, window, cx);
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |this, cx| {
+                let result = receiver.recv().await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if !this.session.same_library(admission) {
                         return;
                     }
-                    // The Library already has this source: nothing changed.
-                    Ok(LibraryMutationUpdate::Error(error)) if error.already_added().is_some() => {
-                        tracing::info!(%error, "the source is already added");
-                        (ALREADY_ADDED.to_owned(), None)
+                    if kind.git {
+                        // Records the new URL as this Library's at once, or lets an unused fetch go.
+                        this.collect_git_cache(cx);
                     }
-                    // Refused for a reason no retry changes (an untrusted Project, a request's
-                    // scope).
-                    Ok(LibraryMutationUpdate::Error(error))
-                        if install_refusal(&error.to_string()).is_some() =>
-                    {
-                        tracing::info!(%error, "the install was refused");
-                        (
-                            install_refusal(&error.to_string())
-                                .unwrap_or(INSTALL_FAILED)
-                                .to_owned(),
-                            None,
-                        )
-                    }
-                    // The files changed since they were read, or a replaced skill's copy in a
-                    // harness changed while it moved: another try reads them again.
-                    Ok(LibraryMutationUpdate::Error(error))
-                        if error.kind() == LibraryMutationFailureKind::Conflict =>
-                    {
-                        tracing::info!(%error, "the source changed while it was installed");
-                        let line = copy_changed_line(&error.to_string(), &names)
-                            .unwrap_or_else(|| SOURCE_CHANGED.to_owned());
-                        (line, retry)
-                    }
-                    other => {
-                        if let Ok(LibraryMutationUpdate::Error(error)) = &other {
-                            tracing::warn!(%error, "an install changed nothing");
+                    let failure = match result {
+                        Ok(LibraryMutationUpdate::Completed {
+                            read_model,
+                            outcome,
+                            ..
+                        }) => {
+                            LibraryRoute::mutate(&this.library_route, cx, |route| {
+                                route.accept_status(read_model);
+                            });
+                            if kind.answers_request
+                                && let Some(handle) = &handle
+                            {
+                                handle.proposals_changed();
+                            }
+                            let items = match &outcome {
+                                MutationOutcome::UpstreamCommitted { resource_ids, .. } => {
+                                    resource_ids.len()
+                                }
+                                MutationOutcome::Resource { .. } => 1,
+                                _ => 0,
+                            };
+                            let end = InstallEnd::Installed {
+                                whole: kind.whole,
+                                items,
+                                replaced: with_versions(replaced, &outcome),
+                            };
+                            if ended.report == Report::Notify {
+                                Self::notify_installed(&name, &end, window, cx);
+                            }
+                            (ended.then)(this, &end, window, cx);
+                            return;
                         }
-                        (INSTALL_FAILED.to_owned(), retry)
-                    }
-                };
-                let (line, retry) = failure;
-                this.failed(&name, line, retry, ended, window, cx);
-            });
-        })
-        .detach();
+                        // The Library already has this source: nothing changed.
+                        Ok(LibraryMutationUpdate::Error(error))
+                            if error.already_added().is_some() =>
+                        {
+                            tracing::info!(%error, "the source is already added");
+                            (ALREADY_ADDED.to_owned(), None)
+                        }
+                        // Refused for a reason no retry changes (an untrusted Project, a request's
+                        // scope).
+                        Ok(LibraryMutationUpdate::Error(error))
+                            if install_refusal(&error.to_string()).is_some() =>
+                        {
+                            tracing::info!(%error, "the install was refused");
+                            (
+                                install_refusal(&error.to_string())
+                                    .unwrap_or(INSTALL_FAILED)
+                                    .to_owned(),
+                                None,
+                            )
+                        }
+                        // The files changed since they were read, or a replaced skill's copy in a
+                        // harness changed while it moved: another try reads them again.
+                        Ok(LibraryMutationUpdate::Error(error))
+                            if error.kind() == LibraryMutationFailureKind::Conflict =>
+                        {
+                            tracing::info!(%error, "the source changed while it was installed");
+                            let line = copy_changed_line(&error.to_string(), &names)
+                                .unwrap_or_else(|| SOURCE_CHANGED.to_owned());
+                            (line, retry)
+                        }
+                        other => {
+                            if let Ok(LibraryMutationUpdate::Error(error)) = &other {
+                                tracing::warn!(%error, "an install changed nothing");
+                            }
+                            (INSTALL_FAILED.to_owned(), retry)
+                        }
+                    };
+                    let (line, retry) = failure;
+                    this.failed(&name, line, retry, ended, window, cx);
+                });
+            })
+        {
+            task.detach();
+        }
     }
 
     fn notify_installed(name: &str, end: &InstallEnd, window: &mut Window, cx: &mut Context<Self>) {
@@ -859,7 +892,11 @@ impl LibrarySessionController {
         } else {
             Self::with_undo_replace(Notification::success(message), replaced.clone(), cx)
         };
-        window.push_notification(notification.id::<InstallNoticeId>(), cx);
+        crate::shell::native_sheet::push_host_notification(
+            window,
+            notification.id::<InstallNoticeId>(),
+            cx,
+        );
     }
 
     pub(crate) fn with_undo_replace(
@@ -942,37 +979,40 @@ impl LibrarySessionController {
             }
         };
         let (admission, receiver) = operation.into_parts();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = receiver.recv().await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if !this.session.same_library(admission) {
-                    return;
-                }
-                match result {
-                    Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.accept_status(read_model);
-                        });
-                        this.submit_restores(restores, done, window, cx);
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |this, cx| {
+                let result = receiver.recv().await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if !this.session.same_library(admission) {
+                        return;
                     }
-                    other => {
-                        let refused = match (&other, resource_id) {
-                            (Ok(LibraryMutationUpdate::Error(error)), Some(resource_id))
-                                if error.kind() == LibraryMutationFailureKind::Conflict =>
-                            {
-                                UndoRefused::ChangedSince(resource_id)
-                            }
-                            _ => UndoRefused::Failed,
-                        };
-                        if let Ok(LibraryMutationUpdate::Error(error)) = &other {
-                            tracing::warn!(%error, "an undo of a replace changed nothing");
+                    match result {
+                        Ok(LibraryMutationUpdate::Completed { read_model, .. }) => {
+                            LibraryRoute::mutate(&this.library_route, cx, |route| {
+                                route.accept_status(read_model);
+                            });
+                            this.submit_restores(restores, done, window, cx);
                         }
-                        done(this, Err(refused), window, cx);
+                        other => {
+                            let refused = match (&other, resource_id) {
+                                (Ok(LibraryMutationUpdate::Error(error)), Some(resource_id))
+                                    if error.kind() == LibraryMutationFailureKind::Conflict =>
+                                {
+                                    UndoRefused::ChangedSince(resource_id)
+                                }
+                                _ => UndoRefused::Failed,
+                            };
+                            if let Ok(LibraryMutationUpdate::Error(error)) = &other {
+                                tracing::warn!(%error, "an undo of a replace changed nothing");
+                            }
+                            done(this, Err(refused), window, cx);
+                        }
                     }
-                }
-            });
-        })
-        .detach();
+                });
+            })
+        {
+            task.detach();
+        }
     }
 
     fn failed(
@@ -1012,7 +1052,8 @@ impl LibrarySessionController {
                     })
             });
         }
-        window.push_notification(
+        crate::shell::native_sheet::push_host_notification(
+            window,
             notification.id1::<InstallNoticeId>(gpui::SharedString::from(name.to_owned())),
             cx,
         );
@@ -1035,7 +1076,11 @@ impl UndoRefused {
 }
 
 pub(crate) fn say_undo_refused(refused: UndoRefused, window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::warning(refused.line()), cx);
+    crate::shell::native_sheet::push_host_notification(
+        window,
+        Notification::warning(refused.line()),
+        cx,
+    );
     if let UndoRefused::ChangedSince(resource_id) = refused {
         window.dispatch_action(Box::new(ShowVersionHistory(resource_id)), cx);
     }

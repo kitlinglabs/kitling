@@ -28,7 +28,7 @@ use domain::resource::{InvocationPolicy, ResourceKind};
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::read_models::LibraryStatusReadModel;
 use gpui::{Context, Focusable as _, SharedString, Window};
-use gpui_component::{WindowExt as _, notification::Notification};
+use gpui_component::notification::Notification;
 use runtime::outcomes::{CreatedResourceDelivery, LibraryMutationError, LibraryMutationUpdate};
 
 use super::controller::{CreateResourceContext, submit_resource_mutation};
@@ -184,58 +184,62 @@ impl ResourceEditorController {
         // reaches the save's Library, and cannot reach another.
         let draft_handle = self.library.read(cx).request_handle();
 
-        cx.spawn_in(window, async move |view, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
-            let same_library = view
-                .update(cx, |this, cx| {
-                    this.library.read(cx).session().same_library(admission)
-                })
-                .unwrap_or(false);
-            if !same_library {
-                let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
-                return;
-            }
-            let completion_admission = view
-                .update(cx, |this, cx| {
-                    this.state.read(cx).admit_save_completion(&save.request)
-                })
-                .ok()
-                .flatten();
-            let Some(completion_admission) = completion_admission else {
-                let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
-                return;
-            };
-            let draft_cleanup_error = if let (
-                Some(draft_id),
-                Ok(LibraryMutationUpdate::Completed {
-                    outcome:
-                        MutationOutcome::Resource { resource_id }
-                        | MutationOutcome::ResourceCommitted { resource_id, .. },
-                    ..
-                }),
-            ) = (completion_admission.draft_to_clear, &result)
-            {
-                match clear_resource_draft(draft_handle, resource_id.clone(), draft_id) {
-                    Some(cleared) => cleared.await.err(),
-                    None => Some(
-                        "The Resource was saved, but its recovery draft was not cleared."
-                            .to_owned(),
-                    ),
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |view, cx| {
+                let result = receiver
+                    .recv()
+                    .await
+                    .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+                let same_library = view
+                    .update(cx, |this, cx| {
+                        this.library.read(cx).session().same_library(admission)
+                    })
+                    .unwrap_or(false);
+                if !same_library {
+                    let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
+                    return;
                 }
-            } else {
-                None
-            };
-            let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
-            let _ = view.update_in(cx, |this, window, cx| {
-                this.complete_save(save, result, draft_cleanup_error, window, cx);
-            });
-        })
-        .detach();
+                let completion_admission = view
+                    .update(cx, |this, cx| {
+                        this.state.read(cx).admit_save_completion(&save.request)
+                    })
+                    .ok()
+                    .flatten();
+                let Some(completion_admission) = completion_admission else {
+                    let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
+                    return;
+                };
+                let draft_cleanup_error = if let (
+                    Some(draft_id),
+                    Ok(LibraryMutationUpdate::Completed {
+                        outcome:
+                            MutationOutcome::Resource { resource_id }
+                            | MutationOutcome::ResourceCommitted { resource_id, .. },
+                        ..
+                    }),
+                ) = (completion_admission.draft_to_clear, &result)
+                {
+                    match clear_resource_draft(draft_handle, resource_id.clone(), draft_id) {
+                        Some(cleared) => cleared.await.err(),
+                        None => Some(
+                            "The Resource was saved, but its recovery draft was not cleared."
+                                .to_owned(),
+                        ),
+                    }
+                } else {
+                    None
+                };
+                let _ = view.update(cx, |this, cx| this.finish_mutation(ticket, cx));
+                let _ = view.update_in(cx, |this, window, cx| {
+                    this.complete_save(save, result, draft_cleanup_error, window, cx);
+                });
+            })
+        {
+            task.detach();
+        }
     }
 
+    #[allow(clippy::too_many_lines)] // Save completion branches (failure, newer edits, instructions, resource).
     fn complete_save(
         &mut self,
         save: AdmittedSave,
@@ -331,7 +335,11 @@ impl ResourceEditorController {
                     window,
                     cx,
                 ),
-                _ => window.push_notification(Notification::success("Instructions saved"), cx),
+                _ => crate::shell::native_sheet::push_host_notification(
+                    window,
+                    Notification::success("Instructions saved"),
+                    cx,
+                ),
             }
             return;
         }
@@ -368,7 +376,11 @@ impl ResourceEditorController {
         self.update_state(cx, |route| {
             route.clear_error();
         });
-        window.push_notification(Notification::info("Saved. Newer edits remain."), cx);
+        crate::shell::native_sheet::push_host_notification(
+            window,
+            Notification::info("Saved. Newer edits remain."),
+            cx,
+        );
     }
 
     fn close_saved_editor(
@@ -385,12 +397,14 @@ impl ResourceEditorController {
             route.clear();
             route.clear_error();
         });
-        if !self.close_resource_create_dialog(window, cx) {
-            window.close_sheet(cx);
-        }
+        self.close_active_sheet(cx);
         let draft_cleanup_succeeded = draft_cleanup_error.is_none();
         if let Some(error) = draft_cleanup_error {
-            window.push_notification(Notification::error(error), cx);
+            crate::shell::native_sheet::push_host_notification(
+                window,
+                Notification::error(error),
+                cx,
+            );
         }
         let created_with_active_harnesses = create_context.is_some().then(|| {
             !cx.global::<ApplicationSupervisor>()
@@ -403,10 +417,18 @@ impl ResourceEditorController {
             created_with_active_harnesses,
         ) {
             Some(SaveCompletionNotice::Warning(warning)) => {
-                window.push_notification(Notification::warning(warning), cx);
+                crate::shell::native_sheet::push_host_notification(
+                    window,
+                    Notification::warning(warning),
+                    cx,
+                );
             }
             Some(SaveCompletionNotice::Success(message)) => {
-                window.push_notification(Notification::success(message), cx);
+                crate::shell::native_sheet::push_host_notification(
+                    window,
+                    Notification::success(message),
+                    cx,
+                );
             }
             None => {}
         }
@@ -424,7 +446,14 @@ impl ResourceEditorController {
             route.clear_error();
             route.name_error = Some(message);
         });
-        name_input.read(cx).focus_handle(cx).focus(window, cx);
+        let focus = name_input.read(cx).focus_handle(cx);
+        if let Some(sheet) = self.active_sheet.as_ref().filter(|sheet| sheet.is_open(cx)) {
+            let _ = sheet
+                .window_handle()
+                .update(cx, |_, sheet_window, cx| focus.focus(sheet_window, cx));
+        } else {
+            focus.focus(window, cx);
+        }
     }
 
     fn reject_resource_save(
@@ -432,7 +461,7 @@ impl ResourceEditorController {
         creates_resource: bool,
         save_request: AuthoringSaveRequest,
         outcome: AuthoringSaveOutcome,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         self.update_state(cx, |route| {
@@ -446,7 +475,7 @@ impl ResourceEditorController {
                 route.set_error(message);
             }
         });
-        if creates_resource && !self.creation.create_dialog_open() {
+        if creates_resource && !self.has_open_sheet(cx) {
             self.open_resource_create_dialog(window, cx);
         }
     }

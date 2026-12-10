@@ -8,7 +8,10 @@
 //! the browser; a report too long for a link goes to the clipboard first. Copy report is the
 //! private way, and says Copied once it has.
 
-use desktop_app::help::{REPORT_LOG_LINES, UncleanExit, last_problem, readable_log_line, redact};
+use desktop_app::help::{
+    LastProblem, ProblemSeverity, REPORT_LOG_LINES, UncleanExit, last_problem, readable_log_line,
+    redact,
+};
 use desktop_app::host::Host;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
@@ -16,12 +19,12 @@ use desktop_ui::primitives::status::text_line;
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use engine::read_models::{HarnessVersionSummary, LibraryStatusReadModel};
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Role, SharedString, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, Role,
+    SharedString, Task, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _,
     checkbox::Checkbox,
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
@@ -62,6 +65,12 @@ impl ReportTrigger {
             Self::DeliveryError => None,
         }
     }
+    fn panic(&self) -> Option<String> {
+        match self {
+            Self::UnexpectedQuit(exit) => exit.panic.clone(),
+            Self::DeliveryError => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -72,7 +81,7 @@ struct Expanded {
 
 struct LogRead {
     lines: Vec<String>,
-    last_error: Option<String>,
+    last_problem: Option<LastProblem>,
     macos: Option<String>,
 }
 
@@ -84,6 +93,7 @@ pub(crate) struct ReportProblemSheet {
     include_logs: bool,
     shown: Expanded,
     copied: bool,
+    sheet_handle: Option<crate::shell::native_sheet::NativeSheetHandle>,
     _read: Task<()>,
     _description_changed: gpui::Subscription,
 }
@@ -100,14 +110,25 @@ impl ReportProblemSheet {
                 .rows(4)
                 .placeholder(DESCRIPTION_PLACEHOLDER)
         });
-        description.update(cx, |description, cx| description.focus(window, cx));
         let help = Host::get(cx).help;
         let session = trigger.as_ref().and_then(ReportTrigger::session);
+        let recorded_panic = trigger.as_ref().and_then(ReportTrigger::panic);
         let read = cx.background_spawn(async move {
             let raw = help.log_lines(session.as_deref(), REPORT_LOG_LINES);
             let home = help.home();
+            let last_problem = recorded_panic
+                .map(|panic| LastProblem {
+                    severity: ProblemSeverity::Error,
+                    message: redact(&panic, home.as_deref()),
+                })
+                .or_else(|| {
+                    last_problem(&raw).map(|problem| LastProblem {
+                        severity: problem.severity,
+                        message: redact(&problem.message, home.as_deref()),
+                    })
+                });
             LogRead {
-                last_error: last_problem(&raw).map(|problem| redact(&problem, home.as_deref())),
+                last_problem,
                 lines: raw
                     .iter()
                     .map(|line| redact(&readable_log_line(line), home.as_deref()))
@@ -118,7 +139,7 @@ impl ReportProblemSheet {
         let read = cx.spawn(async move |sheet, cx| {
             let read = read.await;
             let _ = sheet.update(cx, |sheet, cx| {
-                sheet.diagnostics.last_error = read.last_error;
+                sheet.diagnostics.last_problem = read.last_problem;
                 sheet.diagnostics.macos = read.macos;
                 sheet.log_lines = Some(read.lines);
                 cx.notify();
@@ -138,6 +159,7 @@ impl ReportProblemSheet {
             include_logs: true,
             shown: Expanded::default(),
             copied: false,
+            sheet_handle: None,
             _read: read,
             _description_changed: description_changed,
         }
@@ -179,14 +201,26 @@ impl ReportProblemSheet {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         }
         let opened = (Host::get(cx).open_browser)(&link.url);
-        window.close_dialog(cx);
+        if let Some(handle) = &self.sheet_handle {
+            handle.close(cx);
+        } else if window.sheet_parent().is_some() {
+            window.remove_window();
+        }
         match opened {
             Err(error) => {
                 tracing::warn!(%error, "the new issue couldn't be opened");
-                window.push_notification(Notification::warning(BROWSER_UNAVAILABLE), cx);
+                crate::shell::native_sheet::push_host_notification(
+                    window,
+                    Notification::warning(BROWSER_UNAVAILABLE),
+                    cx,
+                );
             }
             Ok(()) if link.clipboard.is_some() => {
-                window.push_notification(Notification::info(ON_CLIPBOARD), cx);
+                crate::shell::native_sheet::push_host_notification(
+                    window,
+                    Notification::info(ON_CLIPBOARD),
+                    cx,
+                );
             }
             Ok(()) => {}
         }
@@ -209,7 +243,7 @@ impl ReportProblemSheet {
             .child(
                 app_button("report-cancel", ButtonRole::Neutral)
                     .label(CANCEL)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                    .on_click(|_, window, _| window.remove_window()),
             )
             .child(
                 app_button("report-open-issue", ButtonRole::Primary)
@@ -376,7 +410,7 @@ fn diagnostics(status: Option<&LibraryStatusReadModel>, cx: &App) -> Diagnostics
         schema: runtime::library::LIBRARY_SCHEMA_VERSION,
         counts: status.map(|status| (status.resource_count, status.projects.len())),
         harnesses,
-        last_error: None,
+        last_problem: None,
     }
 }
 
@@ -477,19 +511,24 @@ pub(crate) fn open(
 ) -> Entity<ReportProblemSheet> {
     let sheet = cx.new(|cx| ReportProblemSheet::new(status, trigger, window, cx));
     let body = sheet.clone();
-    window.open_dialog(cx, move |dialog, _, cx| {
-        dialog
-            .title(REPORT_A_PROBLEM)
-            .bg(cx.theme().popover)
-            .border_color(cx.theme().window_border)
-            .w(px(SHEET_WIDTH))
-            .px(px(28.))
-            .py(px(28.))
-            .close_button(false)
-            .overlay_closable(false)
-            .child(body.clone())
-            .footer(ReportProblemSheet::footer(&body, cx))
-    });
+    let footer_body = body.clone();
+    let focus = sheet.read(cx).description.focus_handle(cx);
+    let spec = crate::shell::native_sheet::NativeSheetSpec::new(
+        REPORT_A_PROBLEM,
+        gpui::size(px(SHEET_WIDTH), px(460.)),
+        move |_, _| body.clone().into_any_element(),
+    )
+    .id("report-problem-sheet-window")
+    .min_size(gpui::size(px(440.), px(360.)))
+    .resizable(true)
+    .scrollable_body(true)
+    .initial_focus(move |_, _| Some(focus.clone()))
+    .footer(move |_, cx| ReportProblemSheet::footer(&footer_body, cx));
+    if let Ok(handle) = crate::shell::native_sheet::open_native_sheet(window, cx, spec) {
+        sheet.update(cx, |sheet, _| {
+            sheet.sheet_handle = Some(handle);
+        });
+    }
     sheet
 }
 

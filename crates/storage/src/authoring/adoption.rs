@@ -385,6 +385,15 @@ where
                                 (source.harness, source.scope),
                                 &bundle,
                             )
+                        }))
+                    || (kind == ResourceKind::Agent
+                        && sources.iter().any(|source| {
+                            self.holds_delivered_agent(
+                                (data_root, batch),
+                                &resource,
+                                (source.harness, source.scope),
+                                &bundle,
+                            )
                         })));
             let sources = sources
                 .into_iter()
@@ -440,16 +449,36 @@ where
             .any(|source| untrusted_project_source(source, &guards.trusted));
         if !candidate_untrusted
             && let Some(index) = snapshot.resources.iter().position(|resource| {
-                resource.kind == kind
+                (resource.kind == kind
                     && (bundle_manifests_match(&resource.files, &manifest)
                         || delivered_by_kitling(snapshot, resource, &manifest)
                         || (resource.slug == slug
-                            && self.holds_library_files(
+                            && (self.holds_library_files(
                                 (data_root, batch),
                                 resource,
                                 &entrypoint_path,
                                 &bundle,
-                            )))
+                            ) || (kind == ResourceKind::Agent
+                                && !sources.is_empty()
+                                && sources.iter().all(|source| {
+                                    self.holds_delivered_agent(
+                                        (data_root, batch),
+                                        resource,
+                                        (source.harness, source.scope),
+                                        &bundle,
+                                    )
+                                }))))))
+                    || (kind == ResourceKind::Skill
+                        && delivered_command_harness.is_some_and(|harness| {
+                            resource.kind == ResourceKind::Command
+                                && resource.slug == slug
+                                && self.holds_delivered_command(
+                                    (data_root, batch),
+                                    resource,
+                                    (harness, domain::resource::Scope::User),
+                                    &bundle,
+                                )
+                        }))
             })
         {
             return Ok(PreparedNativeAdoption {
@@ -558,6 +587,32 @@ where
         let mut command = command.clone();
         hydrate_for_write(data_root, &mut command).is_ok()
             && equivalence(&command, harness, scope, &copy)
+    }
+
+    /// Whether the copy `bundle` holds `agent` as delivery writes it into `harness`'s Agents at
+    /// `scope`: the version an earlier input of this `batch` adopted, or the Library's. An Agent
+    /// whose files cannot be read is not compared, and the copy stays apart from it.
+    fn holds_delivered_agent(
+        &self,
+        (data_root, batch): (&Path, &[PreparedNativeAdoption]),
+        agent: &Resource,
+        (harness, scope): (domain::harness::HarnessId, domain::resource::Scope),
+        bundle: &[BundleContent],
+    ) -> bool {
+        let Some(equivalence) = self.agent_copy_equivalence else {
+            return false;
+        };
+        let copy = pairs(bundle);
+        if let Some(written) = batch
+            .iter()
+            .rev()
+            .find(|adoption| adoption.writes_canonical && adoption.resource.id == agent.id)
+        {
+            return equivalence(&written.resource, harness, scope, &copy);
+        }
+        let mut agent = agent.clone();
+        hydrate_for_write(data_root, &mut agent).is_ok()
+            && equivalence(&agent, harness, scope, &copy)
     }
 }
 

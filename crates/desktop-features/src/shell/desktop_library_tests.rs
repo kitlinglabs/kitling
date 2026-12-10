@@ -1549,17 +1549,22 @@ fn the_editor_sheet_offers_no_history(cx: &mut gpui::TestAppContext) {
         });
         settle_library(cx);
         assert!(editor_sheet_open(&view, cx));
-        cx.update(|window, _| {
-            let labels = gpui_base::test_support::snapshots(window)
-                .into_iter()
-                .filter_map(|node| node.label().map(str::to_owned))
-                .collect::<Vec<_>>();
-            assert!(labels.iter().any(|label| label == "Preview"));
-            assert!(
-                !labels.iter().any(|label| label.starts_with("History")),
-                "{labels:?}"
-            );
-        });
+        let sheet =
+            crate::test_harness::topmost_sheet(cx).ok_or("the editor sheet window is open")?;
+        let labels = cx
+            .cx
+            .update_window(sheet, |_, window, _| {
+                gpui_base::test_support::snapshots(window)
+                    .into_iter()
+                    .filter_map(|node| node.label().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| format!("read sheet snapshots: {error}"))?;
+        assert!(labels.iter().any(|label| label == "Preview"));
+        assert!(
+            !labels.iter().any(|label| label.starts_with("History")),
+            "{labels:?}"
+        );
         Ok(())
     })());
 }

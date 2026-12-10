@@ -15,8 +15,8 @@ use crate::insights::{
     resource_ordering::ResourceSort,
 };
 use crate::queries::{
-    ResourceFilterOperator, ResourceInstructionFilter, ResourcePageRequest, ResourceScope,
-    ResourceTagFilter,
+    ResourceFilterOperator, ResourceInstructionFilter, ResourceOffFilter, ResourcePageRequest,
+    ResourceScope, ResourceTagFilter,
 };
 use crate::recovery::RecoveryOperationSummary;
 
@@ -166,10 +166,6 @@ pub struct LibraryStatusReadModel {
     pub running_operations: Vec<RunningOperationSummary>,
     pub tags: Vec<TagSummary>,
     pub untagged_count: usize,
-    /// Pending count for the one-time automatic-sync notice: how many differing harness
-    /// copies Kitling backed up into Version history and synced before the notice was dismissed
-    /// (`0` when nothing is pending or once dismissed).
-    pub auto_sync_notice_count: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -322,12 +318,13 @@ pub struct ResourcePage {
     /// Request ordering echoed for UI reconciliation.
     pub sort: ResourceSort,
     pub instruction_filter: ResourceInstructionFilter,
-    pub only_off: bool,
+    pub off_filter: ResourceOffFilter,
     pub tag: Option<ResourceTagFilter>,
     pub source: Option<domain::identifiers::UpstreamSourceId>,
     pub offset: usize,
     pub limit: usize,
     pub total_count: usize,
+    pub off_count: usize,
     pub kind_counts: [usize; 4],
     pub harness_counts: Vec<(HarnessId, usize)>,
     pub entries: Vec<ResourceListEntry>,
@@ -349,7 +346,7 @@ impl ResourcePage {
             && self.activity_window == request.activity_window
             && self.sort == request.sort
             && self.instruction_filter == request.instruction_filter
-            && self.only_off == request.only_off
+            && self.off_filter == request.off_filter
             && self.tag == request.tag
     }
 }
@@ -695,12 +692,13 @@ impl ResourcePage {
             activity_window: request.activity_window,
             sort: request.sort,
             instruction_filter: request.instruction_filter,
-            only_off: request.only_off,
+            off_filter: request.off_filter,
             tag: request.tag.clone(),
             source: request.source.clone(),
             offset: request.offset,
             limit: request.limit,
             total_count: 0,
+            off_count: 0,
             kind_counts: [0; 4],
             harness_counts: Vec::new(),
             entries: Vec::new(),
@@ -729,7 +727,6 @@ impl LibraryStatusReadModel {
             running_operations: Vec::new(),
             tags: Vec::new(),
             untagged_count: 0,
-            auto_sync_notice_count: 0,
         }
     }
 }

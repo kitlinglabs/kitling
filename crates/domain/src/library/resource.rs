@@ -241,15 +241,24 @@ pub struct NativeSourceRef {
 }
 
 impl NativeSourceRef {
-    /// Whether Kitling may write a Resource whose bundle is `bundle_digest` over this source:
-    /// always for uncommitted files. For committed ones, only the version the person saved in
-    /// Kitling, or the very version that was committed (writing it back changes nothing git
-    /// sees, and records the copy so the person's next save can update it in place).
+    /// Whether Kitling may record or write a Resource whose bundle is `bundle_digest` at this
+    /// source: always for uncommitted files. For committed ones, only the version the person saved
+    /// in Kitling, or the very version that was committed (recording an already-identical copy
+    /// without changing any bytes git sees, so the person's next save can update it in place).
     #[must_use]
     pub fn accepts_write_of(&self, bundle_digest: &str) -> bool {
         self.ownership.is_uncommitted()
             || self.approved_digest.as_deref() == Some(bundle_digest)
             || self.adopted_digest == bundle_digest
+    }
+
+    /// Whether Kitling may modify bytes on disk at this source for `bundle_digest`: always for
+    /// uncommitted files, and for committed ones only the version the person saved or restored in
+    /// Kitling (`approved_digest`). The adopted version alone may be recorded in place when the
+    /// rendered bytes already match, never rewritten.
+    #[must_use]
+    pub fn accepts_modification_of(&self, bundle_digest: &str) -> bool {
+        self.ownership.is_uncommitted() || self.approved_digest.as_deref() == Some(bundle_digest)
     }
 }
 

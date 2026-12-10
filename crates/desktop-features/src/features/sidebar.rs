@@ -33,6 +33,7 @@ pub fn sidebar_divided_section(
     SidebarGroup::new(name).show_label(false).child(
         SidebarMenu::new()
             .gap_1p5()
+            .mt_2()
             .pt_2()
             .border_t_1()
             .border_color(cx.theme().sidebar_border)

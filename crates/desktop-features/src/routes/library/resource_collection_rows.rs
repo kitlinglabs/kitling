@@ -3,8 +3,8 @@
 use super::{
     CollectionEmitter, ResourceCollectionEvent, ResourceCollectionView, ResourceRowAction,
 };
-use crate::features::{
-    resource_components::kind_tile as resource_kind_tile, resource_components::resource_kind_icon,
+use crate::features::resource_components::{
+    kind_label, kind_tile as resource_kind_tile, resource_kind_icon,
 };
 use crate::routes::library::library_presenters::{
     ResourceRowLabels, resource_grid_row_count, resource_sort_shows_usage, resource_usage_caption,
@@ -16,11 +16,12 @@ use crate::routes::library::request_presenters::WANTS_MORE_TOOLS;
 use crate::routes::library::share_sheet::{SHARE, SharedSkill};
 use crate::routes::library::tag_presenters::TAG;
 use crate::routes::resources::resource_presenters::{
-    COPY_INVOCATION, NOT_INSTALLED_ANYWHERE_LABEL, SHOW_IN_FINDER, current_plugin_name,
-    resource_invocation_command, resource_row_local_path, turn_off_label,
+    COPY_INVOCATION, NOT_INSTALLED_ANYWHERE_LABEL, OFF, SHOW_IN_FINDER, TURN_ON,
+    current_plugin_name, resource_invocation_command, resource_row_local_path, turn_off_label,
 };
 use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
 use crate::routes::resources::selection::SelectedResource;
+use desktop_ui::primitives::button::{ButtonRole, ClaimActivationKeys as _, button as app_button};
 use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
@@ -39,7 +40,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, StyledExt as _,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
     checkbox::Checkbox,
     h_flex,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
@@ -48,11 +49,28 @@ use gpui_component::{
 };
 use std::{ops::Range, rc::Rc};
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RowOffDisplay {
+    InlineBadge,
+    TurnOnAction,
+}
+
 #[derive(Clone, Copy)]
 struct RowDisplay {
     show_usage: bool,
     show_kind: bool,
     compact: bool,
+    off: RowOffDisplay,
+}
+
+impl RowDisplay {
+    const fn show_off_inline(self) -> bool {
+        matches!(self.off, RowOffDisplay::InlineBadge)
+    }
+
+    const fn show_row_turn_on(self) -> bool {
+        matches!(self.off, RowOffDisplay::TurnOnAction)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -67,7 +85,9 @@ const RESOURCE_DESCRIPTION_MAX_WIDTH: f32 = 960.;
 /// for a hover preview that never spans the window.
 const DESCRIPTION_TOOLTIP_MAX_WIDTH: f32 = 360.;
 const DESCRIPTION_TOOLTIP_MAX_LINES: usize = 8;
-const OFF_KIND_ICON_OPACITY: f32 = 0.4;
+const OFF_KIND_ICON_OPACITY: f32 = 0.6;
+const OFF_DESCRIPTION_OPACITY: f32 = 0.75;
+const OFF_PILL_TOOLTIP: &str = "In your Library only — not delivered to any AI harness";
 
 /// A row or card's element id, keyed by its Resource rather than its position, so element state
 /// (pressed, hovered, a tooltip) stays with the Resource when the page shifts.
@@ -145,6 +165,11 @@ impl ResourceCollectionView {
             show_usage: resource_sort_shows_usage(model.resource_sort),
             show_kind: rows_show_kind_icon(model.kind_filter, model.kind_operator),
             compact: model.preferred_collection_view == LibraryCollectionView::CompactList,
+            off: if model.only_off {
+                RowOffDisplay::TurnOnAction
+            } else {
+                RowOffDisplay::InlineBadge
+            },
         }
     }
 
@@ -312,6 +337,53 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
+    /// Neutral inline "Off" pill for a mixed list (Tag pages, Search) so Off resources stand
+    /// apart from active ones without colour alone.
+    fn render_off_pill(id: ElementId) -> gpui::AnyElement {
+        div()
+            .id((id.clone(), "tooltip"))
+            .flex_none()
+            .tooltip(|window, cx| Tooltip::new(OFF_PILL_TOOLTIP).build(window, cx))
+            .child(status_badge(id, OFF, StatusTone::Neutral))
+            .into_any_element()
+    }
+
+    fn render_row_turn_on(
+        &self,
+        id: &'static str,
+        row: &ResourceListEntry,
+        labels: &ResourceRowLabels,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let mutation_pending = self
+            .library_route
+            .read(cx)
+            .resource_mutation_pending(&row.id);
+        let target = TurnOffTarget {
+            resource_id: row.id.clone(),
+            name: row.name.clone(),
+            kind: row.kind,
+        };
+        let emit = CollectionEmitter::new(cx);
+        app_button(resource_item_id(id, labels), ButtonRole::Neutral)
+            .xsmall()
+            .label(TURN_ON)
+            .accessibility_label(format!("{TURN_ON} {}", labels.name))
+            .claim_activation_keys()
+            .disabled(mutation_pending)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                emit.emit(
+                    ResourceCollectionEvent::RowAction(ResourceRowAction::SetOff {
+                        target: target.clone(),
+                        turn_on: true,
+                    }),
+                    cx,
+                );
+            })
+            .into_any_element()
+    }
+
     fn row_label_with_marker(
         labels: &ResourceRowLabels,
         plugin: Option<&str>,
@@ -385,6 +457,43 @@ impl ResourceCollectionView {
         )
     }
 
+    fn render_row_name(
+        labels: &ResourceRowLabels,
+        dim_off: bool,
+        wants_more_tools: bool,
+        cx: &App,
+    ) -> gpui::Div {
+        let id = labels.accessibility_id.clone();
+        h_flex()
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .debug_selector(move || format!("resource-row-name-{id}"))
+                    .min_w_0()
+                    .text_sm()
+                    .map(|this| {
+                        if dim_off {
+                            this.font_medium().text_color(cx.theme().muted_foreground)
+                        } else {
+                            this.font_semibold()
+                        }
+                    })
+                    .truncate()
+                    .child(labels.name.clone()),
+            )
+            .when(dim_off, |this| {
+                this.child(Self::render_off_pill(resource_item_id(
+                    "resource-row-off",
+                    labels,
+                )))
+            })
+            .when(wants_more_tools, |this| {
+                this.child(Self::render_request_marker(cx))
+            })
+    }
+
     fn render_resource_row_copy(
         ProjectedRow(row, labels): ProjectedRow<'_>,
         plugin: Option<&str>,
@@ -392,22 +501,8 @@ impl ResourceCollectionView {
         display: RowDisplay,
         cx: &App,
     ) -> gpui::AnyElement {
-        let id = labels.accessibility_id.clone();
-        let name = h_flex()
-            .min_w_0()
-            .gap_2()
-            .child(
-                div()
-                    .debug_selector(move || format!("resource-row-name-{id}"))
-                    .min_w_0()
-                    .text_sm()
-                    .font_semibold()
-                    .truncate()
-                    .child(labels.name.clone()),
-            )
-            .when(wants_more_tools, |this| {
-                this.child(Self::render_request_marker(cx))
-            });
+        let dim_off = display.show_off_inline() && labels.off;
+        let name = Self::render_row_name(labels, dim_off, wants_more_tools, cx);
         // One muted line (about 70 characters in a compact row, about 100 in a regular one), so
         // the eye scans names; the tooltip previews more of the description. A row without one
         // draws none, so its name centres on the kind icon instead of an empty line.
@@ -423,7 +518,11 @@ impl ResourceCollectionView {
                     RESOURCE_DESCRIPTION_MAX_WIDTH
                 }))
                 .text_xs()
-                .text_color(cx.theme().muted_foreground)
+                .text_color(if dim_off {
+                    cx.theme().muted_foreground.opacity(OFF_DESCRIPTION_OPACITY)
+                } else {
+                    cx.theme().muted_foreground
+                })
                 .truncate()
                 .tooltip(move |window, cx| {
                     let full = full.clone();
@@ -618,7 +717,11 @@ impl ResourceCollectionView {
                     .min_w_0()
                     .text_xs()
                     .line_height(px(GRID_DESCRIPTION_LINE_HEIGHT))
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(if display.show_off_inline() && labels.off {
+                        cx.theme().muted_foreground.opacity(OFF_DESCRIPTION_OPACITY)
+                    } else {
+                        cx.theme().muted_foreground
+                    })
                     // A clamped line that still overflows ends in an ellipsis, not a cut glyph.
                     .line_clamp(2)
                     .text_ellipsis()
@@ -634,26 +737,47 @@ impl ResourceCollectionView {
                         },
                     )),
             )
-            .when(labels.metadata.is_some() || display.show_usage, |this| {
-                this.child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .truncate()
-                                .children(labels.metadata.clone()),
-                        )
-                        .when(display.show_usage, |this| {
-                            this.child(Self::render_usage(labels, &row.insights, None, cx))
-                        }),
-                )
-            })
+            .when(
+                labels.metadata.is_some()
+                    || display.show_usage
+                    || (display.show_row_turn_on()
+                        && !selecting
+                        && row.kind != ResourceKind::Instruction),
+                |this| {
+                    this.child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .children(labels.metadata.clone()),
+                            )
+                            .when(display.show_usage, |this| {
+                                this.child(Self::render_usage(labels, &row.insights, None, cx))
+                            })
+                            .when(
+                                display.show_row_turn_on()
+                                    && !selecting
+                                    && row.kind != ResourceKind::Instruction,
+                                |this| {
+                                    this.child(self.render_row_turn_on(
+                                        "resource-card-turn-on",
+                                        row,
+                                        labels,
+                                        cx,
+                                    ))
+                                },
+                            ),
+                    )
+                },
+            )
             .block_mouse_except_scroll()
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -684,6 +808,7 @@ impl ResourceCollectionView {
         wants_more_tools: bool,
         cx: &Context<Self>,
     ) -> gpui::Div {
+        let dim_off = display.show_off_inline() && labels.off;
         div()
             .flex()
             .items_center()
@@ -702,8 +827,13 @@ impl ResourceCollectionView {
                 this.child(
                     div()
                         .flex_none()
-                        .when(labels.off, |tile| tile.opacity(OFF_KIND_ICON_OPACITY))
-                        .child(resource_kind_tile(row.kind, selected, cx)),
+                        .when(dim_off, |tile| tile.opacity(OFF_KIND_ICON_OPACITY))
+                        .child(resource_kind_tile(
+                            resource_item_id("resource-card-kind", labels),
+                            row.kind,
+                            selected,
+                            cx,
+                        )),
                 )
             })
             .child(
@@ -711,11 +841,23 @@ impl ResourceCollectionView {
                     .flex_1()
                     .min_w_0()
                     .text_sm()
-                    .font_semibold()
+                    .map(|this| {
+                        if dim_off {
+                            this.font_medium().text_color(cx.theme().muted_foreground)
+                        } else {
+                            this.font_semibold()
+                        }
+                    })
                     .line_clamp(2)
                     .text_ellipsis()
                     .child(labels.name.clone()),
             )
+            .when(dim_off, |this| {
+                this.child(Self::render_off_pill(resource_item_id(
+                    "resource-card-off",
+                    labels,
+                )))
+            })
             .when(wants_more_tools, |this| {
                 this.child(Self::render_request_marker(cx))
             })
@@ -728,10 +870,12 @@ impl ResourceCollectionView {
         kind: ResourceKind,
         labels: &ResourceRowLabels,
         selected: bool,
+        dim_off: bool,
         cx: &App,
-    ) -> gpui::Div {
+    ) -> gpui::Stateful<gpui::Div> {
         let icon_selector = format!("resource-row-icon-{}", labels.accessibility_id);
         div()
+            .id(SharedString::from(icon_selector.clone()))
             .debug_selector(move || icon_selector)
             .flex()
             .items_center()
@@ -744,7 +888,8 @@ impl ResourceCollectionView {
             } else {
                 cx.theme().muted_foreground
             })
-            .when(labels.off, |this| this.opacity(OFF_KIND_ICON_OPACITY))
+            .when(dim_off, |this| this.opacity(OFF_KIND_ICON_OPACITY))
+            .tooltip(move |window, cx| Tooltip::new(kind_label(kind)).build(window, cx))
             .child(Icon::new(resource_kind_icon(kind)).size_4())
     }
 
@@ -813,9 +958,23 @@ impl ResourceCollectionView {
                     ))
                 })
                 .when(display.show_kind, |this| {
-                    this.child(Self::render_row_kind_icon(row.kind, labels, selected, cx))
+                    this.child(Self::render_row_kind_icon(
+                        row.kind,
+                        labels,
+                        selected,
+                        display.show_off_inline() && labels.off,
+                        cx,
+                    ))
                 })
                 .child(copy)
+                .when(
+                    display.show_row_turn_on()
+                        && !selecting
+                        && row.kind != ResourceKind::Instruction,
+                    |this| {
+                        this.child(self.render_row_turn_on("resource-row-turn-on", row, labels, cx))
+                    },
+                )
                 .when(labels.installed_nowhere, |this| {
                     this.child(
                         div()

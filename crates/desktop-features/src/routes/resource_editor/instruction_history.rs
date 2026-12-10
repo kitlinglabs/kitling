@@ -59,8 +59,16 @@ impl ResourceEditorController {
     pub(crate) fn close_instruction_history(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.update_state(cx, |state| state.instruction_history_open = false);
         let content = self.state.read(cx).content.clone();
-        content.read(cx).focus_handle(cx).focus(window, cx);
-        window.refresh();
+        let focus = content.read(cx).focus_handle(cx);
+        if let Some(sheet) = self.active_sheet.as_ref().filter(|sheet| sheet.is_open(cx)) {
+            let _ = sheet.window_handle().update(cx, |_, sheet_window, cx| {
+                focus.focus(sheet_window, cx);
+                sheet_window.refresh();
+            });
+        } else {
+            focus.focus(window, cx);
+            window.refresh();
+        }
     }
 
     pub(super) fn use_instruction_version(&self, window: &Window, cx: &mut Context<Self>) {
@@ -86,58 +94,61 @@ impl ResourceEditorController {
                 }
             };
         let ticket = self.begin_mutation(cx);
-        cx.spawn_in(window, async move |editor, cx| {
-            let result = receiver
-                .recv()
-                .await
-                .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
-            let _ = editor.update_in(cx, |this, window, cx| {
-                this.finish_mutation(ticket, cx);
-                if !this.library.read(cx).session().same_library(admission) {
-                    return;
-                }
-                let (message, stale) = match result {
-                    Ok(LibraryMutationUpdate::Completed {
-                        read_model,
-                        outcome:
-                            MutationOutcome::ResourceCommitted {
-                                head_revision_id, ..
-                            },
-                        ..
-                    }) => {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.accept_status(read_model);
-                        });
-                        this.instruction_history.update(cx, |history, cx| {
-                            history.finish_restore(&request, cx);
-                        });
-                        let change = InstructionChange {
-                            resource_id: request.resource_id.clone(),
-                            previous_head: request.expected_head_revision_id.clone(),
-                            new_head: *head_revision_id,
-                        };
-                        this.close_instruction_history(window, cx);
-                        this.reload_instruction(
-                            change.resource_id.clone(),
-                            change.new_head.clone(),
-                            window,
-                            cx,
-                        );
-                        this.notify_instruction_change(true, change, window, cx);
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |editor, cx| {
+                let result = receiver
+                    .recv()
+                    .await
+                    .map_err(|_| LibraryMutationError::rejected("This action was cancelled"));
+                let _ = editor.update_in(cx, |this, window, cx| {
+                    this.finish_mutation(ticket, cx);
+                    if !this.library.read(cx).session().same_library(admission) {
                         return;
                     }
-                    Ok(LibraryMutationUpdate::Completed { .. }) => (RESTORE_FAILED, false),
-                    Ok(LibraryMutationUpdate::Error(error)) | Err(error) => {
-                        restore_error_message(&error)
-                    }
-                };
-                this.instruction_history.update(cx, |history, cx| {
-                    history.fail_restore(&request, message, stale);
-                    cx.notify();
+                    let (message, stale) = match result {
+                        Ok(LibraryMutationUpdate::Completed {
+                            read_model,
+                            outcome:
+                                MutationOutcome::ResourceCommitted {
+                                    head_revision_id, ..
+                                },
+                            ..
+                        }) => {
+                            LibraryRoute::mutate(&this.library_route, cx, |route| {
+                                route.accept_status(read_model);
+                            });
+                            this.instruction_history.update(cx, |history, cx| {
+                                history.finish_restore(&request, cx);
+                            });
+                            let change = InstructionChange {
+                                resource_id: request.resource_id.clone(),
+                                previous_head: request.expected_head_revision_id.clone(),
+                                new_head: *head_revision_id,
+                            };
+                            this.close_instruction_history(window, cx);
+                            this.reload_instruction(
+                                change.resource_id.clone(),
+                                change.new_head.clone(),
+                                window,
+                                cx,
+                            );
+                            this.notify_instruction_change(true, change, window, cx);
+                            return;
+                        }
+                        Ok(LibraryMutationUpdate::Completed { .. }) => (RESTORE_FAILED, false),
+                        Ok(LibraryMutationUpdate::Error(error)) | Err(error) => {
+                            restore_error_message(&error)
+                        }
+                    };
+                    this.instruction_history.update(cx, |history, cx| {
+                        history.fail_restore(&request, message, stale);
+                        cx.notify();
+                    });
                 });
-            });
-        })
-        .detach();
+            })
+        {
+            task.detach();
+        }
     }
 
     pub(super) fn notify_instruction_change(
@@ -168,7 +179,11 @@ impl ResourceEditorController {
                     });
                 })
         });
-        window.push_notification(notification.id1::<InstructionChangeNoticeId>(key), cx);
+        crate::shell::native_sheet::push_host_notification(
+            window,
+            notification.id1::<InstructionChangeNoticeId>(key),
+            cx,
+        );
     }
 
     fn undo_instruction_change(

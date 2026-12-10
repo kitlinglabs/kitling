@@ -21,8 +21,8 @@ use super::{
     real_subfolders, repository_identity,
 };
 use domain::library::Project;
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use toml::Value;
 
 // The reader signature is shared with readers whose format can be unreadable.
@@ -69,6 +69,9 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
         marketplaces: user_config.as_ref().map_or_default(marketplaces),
         // Codex records no local marketplace clone.
         marketplace_clones: BTreeMap::new(),
+        bundled_marketplaces: user_config
+            .as_ref()
+            .map_or_default(|config| bundled_marketplaces(plugins, config)),
         user: user_config.as_ref().map_or_default(enabled),
         projects,
         unreadable_project,
@@ -111,6 +114,30 @@ fn marketplaces(config: &toml::Table) -> BTreeMap<String, String> {
                 .then(|| repository_identity(field("source")?))
                 .flatten()
                 .map(|repository| (name.clone(), repository))
+        })
+        .collect()
+}
+
+/// Local marketplaces Codex materializes inside `<CODEX_HOME>/.tmp/bundled-marketplaces/`.
+fn bundled_marketplaces(plugins: &HarnessPlugins, config: &toml::Table) -> BTreeSet<String> {
+    let bundled_root = plugins.root.join(".tmp").join("bundled-marketplaces");
+    let canonical_root = std::fs::canonicalize(&bundled_root).ok();
+    config
+        .get("marketplaces")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, marketplace)| {
+            let field = |key: &str| marketplace.get(key).and_then(Value::as_str);
+            if field("source_type")? != "local" {
+                return None;
+            }
+            let source = Path::new(field("source")?);
+            let inside_bundled = source.starts_with(&bundled_root)
+                || canonical_root
+                    .as_deref()
+                    .is_some_and(|root| source.starts_with(root));
+            inside_bundled.then(|| name.clone())
         })
         .collect()
 }

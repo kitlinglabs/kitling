@@ -365,7 +365,11 @@ pub(crate) fn plan_rendered_install(
             }),
     );
     let current_fingerprint = target_fingerprint(&current);
-    if current_fingerprint == target_fingerprint(&desired)
+    let desired_fingerprint = target_fingerprint(&desired);
+    if current_fingerprint != desired_fingerprint {
+        crate::project_ownership::refuse_committed_modification(resource, &artifact_root)?;
+    }
+    if current_fingerprint == desired_fingerprint
         && (shared_source.is_some()
             || receipt_matches_target(existing, target, &current_fingerprint))
     {
@@ -636,6 +640,7 @@ pub fn apply_install(
     let installed = if current_fp == desired_fp {
         current
     } else {
+        crate::project_ownership::refuse_committed_modification(resource, &artifact_root)?;
         let installed = apply_rendered(root, &artifact_root, &rendered, &current)?;
         if target_fingerprint(&installed) != desired_fp {
             return Err(HarnessError::RenderedResourceChanged);
@@ -667,7 +672,9 @@ pub fn apply_install(
             Path::new(&rendered.root_path),
         );
     }
-    if target.scope == domain::resource::Scope::Project {
+    if target.scope == domain::resource::Scope::Project
+        && !crate::project_ownership::overlaps_committed_source(resource, &artifact_root)
+    {
         let shape = if rendered.directory {
             crate::project_exclude::ArtifactShape::Folder
         } else {

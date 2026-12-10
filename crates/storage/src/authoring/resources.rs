@@ -34,6 +34,7 @@ where
             clock,
             copy_equivalence: None,
             command_copy_equivalence: None,
+            agent_copy_equivalence: None,
         }
     }
 
@@ -56,6 +57,18 @@ where
         equivalence: super::CommandCopyEquivalence,
     ) -> Self {
         self.command_copy_equivalence = Some(equivalence);
+        self
+    }
+
+    /// Adoption treats a copy in a Harness's Agents that `equivalence` finds is an existing
+    /// same-slug Agent as delivery writes it there (for example, Codex's TOML with a snake-case
+    /// `name`) as Kitling's own copy rather than a user-edited copy or a new duplicate Agent.
+    #[must_use]
+    pub const fn with_agent_copy_equivalence(
+        mut self,
+        equivalence: super::AgentCopyEquivalence,
+    ) -> Self {
+        self.agent_copy_equivalence = Some(equivalence);
         self
     }
 

@@ -255,7 +255,12 @@ pub(super) fn compact_panel_header(
                 .w_full()
                 .items_start()
                 .gap_3()
-                .child(resource_kind_tile(kind, false, cx))
+                .child(resource_kind_tile(
+                    SharedString::from(part("compact-kind")),
+                    kind,
+                    false,
+                    cx,
+                ))
                 .child(title),
         )
 }
@@ -271,7 +276,7 @@ fn wide_header(
 ) -> AnyElement {
     panel_header(
         "resource-detail-header",
-        resource_kind_tile(kind, false, cx).into_any_element(),
+        resource_kind_tile("resource-detail-kind", kind, false, cx).into_any_element(),
         identity,
     )
     .child(

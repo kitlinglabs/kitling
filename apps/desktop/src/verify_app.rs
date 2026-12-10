@@ -2011,6 +2011,7 @@ fn seed_help(seed: &Seed, home: &Path, cx: &mut App) -> Result<(), HookError> {
     desktop_app::help::CrashNotice::install(
         (help == Some(HelpSeed::CrashedLastTime)).then(|| desktop_app::help::UncleanExit {
             session_id: CRASHED_SESSION.to_owned(),
+            panic: None,
         }),
         cx,
     );
@@ -2208,7 +2209,7 @@ fn write_files(folder: &Path, files: &[(&str, &str)]) -> Result<(), HookError> {
 ///   clone of the marketplace and the commit it installed: Kitling brings it in. It holds the
 ///   skill `changelog`, a `Code Review` of its own (the fixture's stays the person's), hooks,
 ///   and an MCP server.
-/// - `scratchpad` from `my-tools`, a marketplace in a folder: it can't be followed.
+/// - `scratchpad` from `my-tools`, a marketplace in a folder: it stays in Claude Code.
 fn seed_claude_code_plugins(cx: &App) -> Result<(), HookError> {
     let home = cx
         .try_global::<desktop_app::supervisor::ApplicationSupervisor>()

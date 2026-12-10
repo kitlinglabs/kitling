@@ -1364,6 +1364,60 @@ fn a_committed_skill_is_mirrored_to_other_harnesses_and_left_unchanged() -> Test
 }
 
 #[test]
+fn a_committed_skill_with_tight_or_missing_frontmatter_is_never_dirtied_on_sync() -> TestResult {
+    let tight = "---\nname: tight-skill\ndescription: Tight frontmatter.\n---\n# Tight Skill\n";
+    let bare = "# Bare Skill\n\nNo frontmatter committed in git.\n";
+    let fixture = trust_fixture_with(|home, _| {
+        let project = home.parent().ok_or("home has no parent")?.join("comfy-app");
+        std::fs::create_dir_all(project.join(".claude/skills/tight-skill"))?;
+        std::fs::write(project.join(".claude/skills/tight-skill/SKILL.md"), tight)?;
+        std::fs::create_dir_all(project.join(".claude/skills/bare-skill"))?;
+        std::fs::write(project.join(".claude/skills/bare-skill/SKILL.md"), bare)?;
+        git(&project, &["init", "--quiet"])?;
+        git(&project, &["add", "."])?;
+        git(&project, &["commit", "--quiet", "-m", "Add skills"])?;
+        Ok(())
+    })?;
+    trust(&fixture)?;
+
+    assert_eq!(
+        std::fs::read_to_string(fixture.project.join(".claude/skills/tight-skill/SKILL.md"))?,
+        tight,
+        "tight frontmatter must stay byte-for-byte untouched"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.project.join(".claude/skills/bare-skill/SKILL.md"))?,
+        bare,
+        "committed skill without frontmatter must stay byte-for-byte untouched"
+    );
+    assert_eq!(
+        git_changes(&fixture.project)?,
+        "",
+        "syncing a committed project must leave git clean"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.project.join(".agents/skills/tight-skill/SKILL.md"))?,
+        tight,
+        "synced copy in .agents/skills keeps exact content"
+    );
+    assert!(
+        fixture
+            .project
+            .join(".agents/skills/bare-skill/SKILL.md")
+            .is_file(),
+        "other harnesses still receive their own copy"
+    );
+    let exclude = std::fs::read_to_string(fixture.project.join(".git/info/exclude"))?;
+    assert!(
+        exclude.contains("/.agents/skills/tight-skill/"),
+        "{exclude}"
+    );
+    assert!(exclude.contains("/.agents/skills/bare-skill/"), "{exclude}");
+    assert!(!exclude.contains("/.claude/skills/"), "{exclude}");
+    Ok(())
+}
+
+#[test]
 fn installing_over_a_committed_skill_is_refused() -> TestResult {
     let fixture = committed_trust_fixture()?;
     trust(&fixture)?;
@@ -1500,6 +1554,147 @@ fn trusting_a_project_delivers_its_skill_to_other_harnesses() -> TestResult {
     );
     assert!(codex_copy(&fixture).join("scripts/run.sh").is_file());
     assert!(!trust_summary(&fixture)?.needs_trust);
+    Ok(())
+}
+
+#[test]
+fn project_delivery_deduplicates_across_shared_agents_and_claude_folders() -> TestResult {
+    use domain::harness::HarnessId;
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    let library = root.path().join("library");
+    let project = root.path().join("ember");
+    for dir in [
+        ".claude",
+        ".codex",
+        ".cursor",
+        ".pi/agent",
+        ".dsh",
+        ".gemini",
+        ".copilot",
+    ] {
+        std::fs::create_dir_all(home.join(dir))?;
+    }
+    std::fs::create_dir_all(&library)?;
+    write_project_skill(&project, "#!/bin/sh\necho deploy\n")?;
+    let config = harnesses::configuration::HarnessConfiguration::new(
+        true,
+        [
+            HarnessId::ClaudeCode,
+            HarnessId::Codex,
+            HarnessId::Cursor,
+            HarnessId::Pi,
+            HarnessId::DeepSeek,
+            HarnessId::Gemini,
+            HarnessId::Copilot,
+        ],
+    );
+    let harness = CreateHarness::new(&home, &library, &config);
+    let ExecutionOutcome::Write(WriteOutcome::Mutation {
+        update: LibraryMutationUpdate::Completed { .. },
+        ..
+    }) = harness.create(skill_input(domain::resource::InvocationPolicy::default()))
+    else {
+        return Err("initial create did not complete".into());
+    };
+    let engine::mutations::MutationOutcome::Project { project_id, .. } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::AddProject {
+            input: domain::inputs::AddProjectInput {
+                name: "ember".into(),
+                path: project.display().to_string(),
+            },
+        },
+    )?
+    else {
+        return Err("project add returned another outcome".into());
+    };
+    observe_and_adopt(&harness)?;
+    let fixture = TrustFixture {
+        _root: root,
+        home,
+        library,
+        project: std::fs::canonicalize(project)?,
+        harness,
+        project_id,
+    };
+    trust(&fixture)?;
+
+    assert!(
+        fixture
+            .project
+            .join(".agents/skills/deploy/SKILL.md")
+            .is_file(),
+        "Codex should write .agents/skills/deploy for shared readers"
+    );
+    for redundant in [
+        ".cursor/skills",
+        ".pi/skills",
+        ".dsh/skills",
+        ".gemini/skills",
+        ".github/skills",
+    ] {
+        assert!(
+            !fixture.project.join(redundant).exists(),
+            "{redundant} should not be created when .claude/skills and .agents/skills cover its readers"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn project_delivery_writes_no_extra_folder_when_only_claude_readers_are_active() -> TestResult {
+    use domain::harness::HarnessId;
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    let library = root.path().join("library");
+    let project = root.path().join("ember");
+    for dir in [".claude", ".cursor", ".copilot"] {
+        std::fs::create_dir_all(home.join(dir))?;
+    }
+    std::fs::create_dir_all(&library)?;
+    write_project_skill(&project, "#!/bin/sh\necho deploy\n")?;
+    let config = harnesses::configuration::HarnessConfiguration::new(
+        true,
+        [HarnessId::ClaudeCode, HarnessId::Cursor, HarnessId::Copilot],
+    );
+    let harness = CreateHarness::new(&home, &library, &config);
+    let ExecutionOutcome::Write(WriteOutcome::Mutation {
+        update: LibraryMutationUpdate::Completed { .. },
+        ..
+    }) = harness.create(skill_input(domain::resource::InvocationPolicy::default()))
+    else {
+        return Err("initial create did not complete".into());
+    };
+    let engine::mutations::MutationOutcome::Project { project_id, .. } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::AddProject {
+            input: domain::inputs::AddProjectInput {
+                name: "ember".into(),
+                path: project.display().to_string(),
+            },
+        },
+    )?
+    else {
+        return Err("project add returned another outcome".into());
+    };
+    observe_and_adopt(&harness)?;
+    let fixture = TrustFixture {
+        _root: root,
+        home,
+        library,
+        project: std::fs::canonicalize(project)?,
+        harness,
+        project_id,
+    };
+    trust(&fixture)?;
+
+    for redundant in [".agents", ".cursor", ".github"] {
+        assert!(
+            !fixture.project.join(redundant).exists(),
+            "{redundant} should not be created when Cursor and Copilot already read .claude/skills"
+        );
+    }
     Ok(())
 }
 
@@ -3300,6 +3495,7 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
     std::fs::create_dir_all(&library)?;
     std::fs::create_dir_all(home.join(".codex"))?;
     std::fs::create_dir_all(home.join(".cursor"))?;
+    std::fs::create_dir_all(home.join(".config/opencode"))?;
     let resource_id = install_unreadable_ai_daily(&library)?;
 
     let config = HarnessConfiguration::new(
@@ -3307,6 +3503,7 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
         [
             domain::harness::HarnessId::Codex,
             domain::harness::HarnessId::Cursor,
+            domain::harness::HarnessId::OpenCode,
         ],
     );
     let coordinator = test_coordinator(&home, &library, &config);
@@ -3346,7 +3543,7 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
     assert_eq!(tally.failed, 0);
     assert!(!home.join(".codex/prompts/ai-daily.md").exists());
     assert!(!home.join(".cursor/commands/ai-daily.md").exists());
-
+    assert!(!home.join(".config/opencode/commands/ai-daily.md").exists());
     // Approving permissions clears the gate and delivers cleanly to both harnesses.
     let harness = CreateHarness::new(&home, &library, &config);
     let Ok(CommandResult::Resource { detail, .. }) =
@@ -3368,7 +3565,11 @@ fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved() 
         },
     )?;
     harness.runtime.run_until_idle();
-    assert!(home.join(".codex/prompts/ai-daily.md").exists());
+    assert!(
+        !home.join(".codex/prompts/ai-daily.md").exists(),
+        "deprecated ~/.codex/prompts is not delivered to"
+    );
     assert!(home.join(".cursor/commands/ai-daily.md").exists());
+    assert!(home.join(".config/opencode/commands/ai-daily.md").exists());
     Ok(())
 }

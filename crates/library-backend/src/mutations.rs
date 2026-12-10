@@ -50,7 +50,6 @@ pub(crate) const fn mutation_name(mutation: &LibraryMutation) -> &'static str {
         LibraryMutation::ExcludeTarget { .. } => "exclude_target",
         LibraryMutation::ReplaceInstructionFile { .. } => "replace_instruction_file",
         LibraryMutation::SyncCopies { .. } => "sync_copies",
-        LibraryMutation::DismissAutoSyncNotice => "dismiss_auto_sync_notice",
         LibraryMutation::InstallFromUpstream { .. } => "install_from_upstream",
         LibraryMutation::ResolveUpstream { .. } => "resolve_upstream",
         LibraryMutation::AddUpstreamMembers { .. } => "add_upstream_members",
@@ -295,10 +294,6 @@ pub(crate) fn mutation_ledger_details(
                 "a deletion run is recorded as each Resource's deletion",
             ));
         }
-        LibraryMutation::DismissAutoSyncNotice => (
-            operation_kinds::INCLUDE_TARGET,
-            serde_json::json!({"mutation": "dismiss-auto-sync-notice"}),
-        ),
         // Ledger details name the source by its identity (host and owner/repository) and the
         // reviewed commit, never fetched text.
         LibraryMutation::InstallFromUpstream {
@@ -807,10 +802,6 @@ impl SqliteLibraryBackend {
                 return Err(SqliteLibraryBackendError::invalid(
                     "a deletion run is applied as each Resource's deletion",
                 ));
-            }
-            LibraryMutation::DismissAutoSyncNotice => {
-                self.with_index_store(|store| store.dismiss_auto_sync_notice())?;
-                MutationOutcome::Completed
             }
             LibraryMutation::InstallFromUpstream {
                 kind,

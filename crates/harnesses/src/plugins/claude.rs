@@ -45,6 +45,7 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
         installs,
         marketplaces: known.as_ref().map_or_default(marketplace_repositories),
         marketplace_clones: known.as_ref().map_or_default(marketplace_clones),
+        bundled_marketplaces: std::collections::BTreeSet::new(),
         user,
         projects,
         unreadable_project,

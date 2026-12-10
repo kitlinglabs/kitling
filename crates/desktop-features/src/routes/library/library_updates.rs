@@ -139,6 +139,9 @@ impl LibrarySessionController {
                     }
                 });
                 tracing::warn!(error = %error, "could not check AI harnesses");
+                if !requested {
+                    self.clear_pending_auto_trust_projects(cx);
+                }
             }
         }
     }
@@ -158,6 +161,7 @@ impl LibrarySessionController {
         // A newly attached Library reads its own usage history.
         self.usage_history_read = false;
         self.usage_history_reading.clear();
+        self.auto_trust_in_flight.clear();
         self.library_route
             .update(cx, |route, _| route.clear_tasks());
         LibraryRoute::mutate(

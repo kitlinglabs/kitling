@@ -186,12 +186,17 @@ pub fn readers_to_recheck(
         .chain(&newly_active);
     let mut readers = Vec::new();
     for &harness in changed {
-        for reader in harnesses::inventory::skill_folder_readers(harness) {
-            if current_active.contains(&reader)
-                && previous_active.contains(&reader)
-                && !readers.contains(&reader)
-            {
-                readers.push(reader);
+        for scope in [
+            domain::resource::Scope::User,
+            domain::resource::Scope::Project,
+        ] {
+            for reader in harnesses::inventory::skill_folder_readers(harness, scope) {
+                if current_active.contains(&reader)
+                    && previous_active.contains(&reader)
+                    && !readers.contains(&reader)
+                {
+                    readers.push(reader);
+                }
             }
         }
     }

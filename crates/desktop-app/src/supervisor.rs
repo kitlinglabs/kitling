@@ -79,19 +79,6 @@ impl SupervisorRequestError {
     }
 }
 
-/// Runs once at quit, after the supervisor and the preference writer have drained, off the
-/// foreground. The composition root installs the log flush here, so shutdown is logged to the
-/// end.
-pub struct AfterShutdown(Option<Box<dyn FnOnce() + Send>>);
-
-impl Global for AfterShutdown {}
-
-impl AfterShutdown {
-    pub fn install(cx: &mut App, release: impl FnOnce() + Send + 'static) {
-        cx.set_global(Self(Some(Box::new(release))));
-    }
-}
-
 pub struct ApplicationSupervisor {
     handle: SupervisorHandle,
     harness_availability: Entity<HarnessAvailability>,
@@ -244,22 +231,11 @@ impl ApplicationSupervisor {
         // process lifetime. Quit first stops admission and requests cancellation, then awaits the
         // owned GPUI tasks within GPUI's bounded shutdown window.
         let quit_subscription = cx.on_app_quit(move |cx| {
-            let after_shutdown = if cx.has_global::<AfterShutdown>() {
-                cx.global_mut::<AfterShutdown>().0.take()
-            } else {
-                None
-            };
-            let preferences = crate::preference_writer::shutdown_completion(cx);
-            let executor = cx.background_executor().clone();
-            let handle = handle.clone();
+            let token = crate::shutdown::track(cx);
+            let work = handle.begin_shutdown(cx.background_executor());
             async move {
-                handle.shutdown_and_drain().await;
-                if let Some(preferences) = preferences {
-                    let _ = preferences.recv().await;
-                }
-                if let Some(after_shutdown) = after_shutdown {
-                    executor.spawn(async move { after_shutdown() }).await;
-                }
+                let _token = token;
+                work.drain().await;
             }
         });
         cx.global_mut::<Self>().quit_subscription = Some(quit_subscription);

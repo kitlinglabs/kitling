@@ -5,11 +5,12 @@ use crate::{
     PlatformKeyboardMapper, PlatformTextSystem, PromptButton, ScreenCaptureFrame,
     ScreenCaptureSource, ScreenCaptureStream, SharedString, SourceMetadata, SystemNotification,
     SystemNotificationResponse, Task, TestDisplay, TestWindow, ThermalState, WindowAppearance,
-    WindowParams, size,
+    WindowId, WindowParams, size,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::{DisplayId, NoopTextSystem, PathPromptOptions};
 use anyhow::Result;
+use collections::FxHashMap;
 #[cfg(any(test, feature = "test-support"))]
 use collections::VecDeque;
 use futures::channel::oneshot;
@@ -32,6 +33,7 @@ pub(crate) struct TestPlatform {
     foreground_executor: ForegroundExecutor,
 
     pub(crate) active_window: RefCell<Option<TestWindow>>,
+    pub(crate) windows: RefCell<FxHashMap<WindowId, Weak<Mutex<super::window::TestWindowState>>>>,
     displays: RefCell<Vec<TestDisplay>>,
     displays_changed_callback: RefCell<Option<Box<dyn FnMut()>>>,
     active_cursor: Mutex<CursorStyle>,
@@ -250,6 +252,7 @@ impl TestPlatform {
             displays: RefCell::new(vec![TestDisplay::new()]),
             displays_changed_callback: Default::default(),
             active_window: Default::default(),
+            windows: Default::default(),
             expect_restart: Default::default(),
             current_clipboard_item: Mutex::new(None),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -617,6 +620,9 @@ impl Platform for TestPlatform {
                 .unwrap_or_else(|| Rc::new(TestDisplay::new())),
             renderer,
         );
+        self.windows
+            .borrow_mut()
+            .insert(handle.window_id(), Rc::downgrade(&window.0));
         Ok(Box::new(window))
     }
 

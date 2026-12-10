@@ -374,7 +374,13 @@ impl Render for PluginPickerFooter {
                     .label(label)
                     .disabled(count == 0)
                     .on_click(move |_, window, cx| {
-                        PluginPickerView::add(&add_picker, &controller, window, cx);
+                        let _ = crate::shell::native_sheet::with_host_window(
+                            window,
+                            cx,
+                            |window, cx| {
+                                PluginPickerView::add(&add_picker, &controller, window, cx);
+                            },
+                        );
                     }),
             )
     }
@@ -521,7 +527,13 @@ impl Render for QueueSummaryFooter {
                     app_button("queue-summary-undo-replace", ButtonRole::Neutral)
                         .label(UNDO_REPLACE)
                         .on_click(move |_, window, cx| {
-                            Self::undo_replace(&footer, &undo_controller, window, cx);
+                            let _ = crate::shell::native_sheet::with_host_window(
+                                window,
+                                cx,
+                                |window, cx| {
+                                    Self::undo_replace(&footer, &undo_controller, window, cx);
+                                },
+                            );
                         }),
                 )
             })
@@ -544,14 +556,20 @@ impl Render for QueueSummaryFooter {
                         .label(TRY_AGAIN)
                         .accessibility_label(self.summary.retry_label())
                         .on_click(move |_, window, cx| {
-                            let _ = retry.update(cx, |controller, cx| {
-                                controller.close_sheet(
-                                    super::sheet_dialogs::Sheet::QueueSummary,
-                                    window,
-                                    cx,
-                                );
-                                controller.retry_plugin_queue(&summary, undo, window, cx);
-                            });
+                            let _ = crate::shell::native_sheet::with_host_window(
+                                window,
+                                cx,
+                                |window, cx| {
+                                    let _ = retry.update(cx, |controller, cx| {
+                                        controller.close_sheet(
+                                            super::sheet_dialogs::Sheet::QueueSummary,
+                                            window,
+                                            cx,
+                                        );
+                                        controller.retry_plugin_queue(&summary, undo, window, cx);
+                                    });
+                                },
+                            );
                         }),
                 )
             })

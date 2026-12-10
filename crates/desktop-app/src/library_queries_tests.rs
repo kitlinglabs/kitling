@@ -499,3 +499,45 @@ fn family_invalidation_retires_an_in_flight_attempt_before_publication() {
         ))),
     ));
 }
+
+#[test]
+fn resource_collection_key_distinguishes_off_filter_and_pages_preserve_off_count() {
+    use engine::queries::ResourceOffFilter;
+
+    let all_req = ResourcePageRequest::new(0, 10, "", None).with_off_filter(ResourceOffFilter::All);
+    let on_req =
+        ResourcePageRequest::new(0, 10, "", None).with_off_filter(ResourceOffFilter::OnlyOn);
+    let off_req =
+        ResourcePageRequest::new(0, 10, "", None).with_off_filter(ResourceOffFilter::OnlyOff);
+
+    let all_key = ResourceCollectionKey::from_request(&all_req);
+    let on_key = ResourceCollectionKey::from_request(&on_req);
+    let off_key = ResourceCollectionKey::from_request(&off_req);
+    assert_ne!(all_key, on_key);
+    assert_ne!(on_key, off_key);
+    assert_ne!(all_key, off_key);
+    assert_eq!(
+        on_key.page_request(0, 10).off_filter,
+        ResourceOffFilter::OnlyOn
+    );
+    assert_eq!(
+        off_key.page_request(0, 10).off_filter,
+        ResourceOffFilter::OnlyOff
+    );
+
+    let mut first = ResourcePage {
+        off_count: 3,
+        ..listed_page(&on_req, 2, &["a"])
+    };
+    let windowed = first.with_window(0, 1, first.entries.clone());
+    assert_eq!(windowed.off_filter, ResourceOffFilter::OnlyOn);
+    assert_eq!(windowed.off_count, 3);
+
+    let next = ResourcePage {
+        off_count: 5,
+        ..listed_page(&on_req, 2, &["b"])
+    };
+    assert!(first.continued_by(&next));
+    first.absorb(&next);
+    assert_eq!(first.off_count, 5);
+}

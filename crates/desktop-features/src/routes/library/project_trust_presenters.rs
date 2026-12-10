@@ -1,23 +1,65 @@
-//! Copy for the sheet that copies a Project's files to the user's other agents (design spec S1,
-//! a trust grant underneath), opened from the Project page's banner.
+//! Copy for the sheet that reviews and syncs a Project's files to the user's other AI harnesses
+//! (design spec S1, a trust grant underneath), opened from the Project page's banner.
 
+use crate::routes::discover::discover_presenters::harness_names;
+use crate::routes::library::install_sheet_presenters::permission_sentence;
 use domain::trust::visible_text;
 use engine::project_trust::ProjectTrustSummary;
 
-/// The sheet's one line of body text: what copying does, and what it never touches.
-pub(crate) const TRUST_PROJECT_LEAD: &str = "Your other AI harnesses get these files and keep \
-     them up to date. Your own copies are never changed.";
+/// Fallback body line when the summary names no specific source or destination folders.
+pub(crate) const TRUST_PROJECT_LEAD: &str = "Your other AI harnesses stay in sync with these \
+     files. Committed files stay untouched.";
 pub(crate) const TRUST_PROJECT_NOT_NOW: &str = "Not now";
-pub(crate) const TRUST_PROJECT_NOT_NOW_TOOLTIP: &str = "Nothing is copied";
-pub(crate) const TRUST_PROJECT_CONFIRM: &str = "Copy";
-pub(crate) const TRUST_PROJECT_BUSY: &str = "Copying";
-pub(crate) const TRUST_PROJECT_CONFIRM_TOOLTIP: &str = "Copy to your other AI harnesses";
+pub(crate) const TRUST_PROJECT_NOT_NOW_TOOLTIP: &str = "Nothing is synced";
+pub(crate) const TRUST_PROJECT_CONFIRM: &str = "Allow and sync";
+pub(crate) const TRUST_PROJECT_BUSY: &str = "Syncing";
+pub(crate) const TRUST_PROJECT_CONFIRM_TOOLTIP: &str = "Allow and sync to your other AI harnesses";
 pub(crate) const TRUST_PROJECT_RETRY: &str = "Try again";
 const MAX_SCRIPT_LINES: usize = 20;
 pub(crate) const TRUST_PROJECT_HONESTY: &str = "Flags are hints. Read what you install.";
 
 pub(crate) fn trust_project_title(name: &str) -> String {
-    format!("Copy {} to your other AI harnesses?", visible_text(name))
+    format!("Review and sync {}", visible_text(name))
+}
+
+pub(crate) fn trust_project_lead(summary: &ProjectTrustSummary) -> String {
+    let sources = folder_list(&summary.source_folders);
+    let targets = folder_list(&summary.target_folders);
+    let harnesses = harness_names(&summary.target_harnesses);
+    match (sources.as_deref(), harnesses.is_empty(), targets.as_deref()) {
+        (Some(sources), false, Some(targets)) => format!(
+            "Found in {sources}. Kitling will sync to {harnesses} in {targets} (kept out of git). Committed files stay untouched."
+        ),
+        (None, false, Some(targets)) => format!(
+            "Kitling will sync to {harnesses} in {targets} (kept out of git). Committed files stay untouched."
+        ),
+        (Some(sources), false, None) => format!(
+            "Found in {sources}. Kitling will sync to {harnesses} (kept out of git). Committed files stay untouched."
+        ),
+        (Some(sources), true, _) if summary.covered_by_source => format!(
+            "Found in {sources}. Your active AI harnesses already read these files, so no extra folders will be added. Committed files stay untouched."
+        ),
+        (Some(sources), true, _) => format!(
+            "Found in {sources}. Your other AI harnesses will stay in sync with these files. Committed files stay untouched."
+        ),
+        (None, false, None) => format!(
+            "Kitling will sync to {harnesses} (kept out of git). Committed files stay untouched."
+        ),
+        (None, true, _) => TRUST_PROJECT_LEAD.to_owned(),
+    }
+}
+
+fn folder_list(folders: &[String]) -> Option<String> {
+    let clean = folders
+        .iter()
+        .map(|folder| visible_text(folder))
+        .collect::<Vec<_>>();
+    match clean.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        [first, second] => Some(format!("{first} and {second}")),
+        [rest @ .., last] => Some(format!("{}, and {last}", rest.join(", "))),
+    }
 }
 
 pub(crate) fn trust_project_loading(name: &str) -> String {
@@ -32,11 +74,11 @@ pub(crate) const fn trust_project_details_label(open: bool) -> &'static str {
     if open { "Hide details" } else { "Show details" }
 }
 
-pub(crate) const TRUST_PROJECT_FAILED: &str = "Couldn't copy. Nothing changed.";
+pub(crate) const TRUST_PROJECT_FAILED: &str = "Couldn't sync. Nothing changed.";
 /// Shown after a grant was refused because the files changed since they were shown.
 pub(crate) const TRUST_PROJECT_FILES_CHANGED: &str = "Files changed. Review again.";
 /// Why Trust is unavailable while some files cannot be read.
-pub(crate) const TRUST_PROJECT_UNREADABLE_TOOLTIP: &str = "Can't copy while files are unreadable";
+pub(crate) const TRUST_PROJECT_UNREADABLE_TOOLTIP: &str = "Can't sync while files are unreadable";
 
 pub(crate) fn trust_project_unreadable(summary: &ProjectTrustSummary) -> Option<String> {
     (summary.unreadable > 0)
@@ -85,6 +127,26 @@ pub(crate) fn trust_project_script_lines(summary: &ProjectTrustSummary) -> Vec<S
         .map(|label| visible_text(label))
         .collect::<Vec<_>>();
     let more = summary.script_labels.len().saturating_sub(MAX_SCRIPT_LINES);
+    if more > 0 {
+        lines.push(format!("and {more} more"));
+    }
+    lines
+}
+
+pub(crate) fn trust_project_permission_lines(summary: &ProjectTrustSummary) -> Vec<String> {
+    let mut lines = summary
+        .permissions
+        .iter()
+        .take(MAX_SCRIPT_LINES)
+        .map(|permission| {
+            format!(
+                "{}: {}",
+                visible_text(&permission.resource_slug),
+                permission_sentence(&permission.ask)
+            )
+        })
+        .collect::<Vec<_>>();
+    let more = summary.permissions.len().saturating_sub(MAX_SCRIPT_LINES);
     if more > 0 {
         lines.push(format!("and {more} more"));
     }
@@ -155,7 +217,7 @@ mod tests {
         );
         assert_eq!(
             trust_project_title("comfy-app"),
-            "Copy comfy-app to your other AI harnesses?"
+            "Review and sync comfy-app"
         );
         assert_eq!(trust_project_loading("comfy-app"), "Looking at comfy-app");
         assert_eq!(trust_project_unreadable(&summary()), None);
@@ -173,7 +235,7 @@ mod tests {
     fn untrusted_text_is_shown_visibly_and_capped() {
         assert_eq!(
             trust_project_title("evil\u{202E}gpj.sh"),
-            "Copy evil⟦U+202E⟧gpj.sh to your other AI harnesses?"
+            "Review and sync evil⟦U+202E⟧gpj.sh"
         );
         assert_eq!(visible_text("a\u{200B}b\u{7}"), "a⟦U+200B⟧b⟦U+0007⟧");
         let many = ProjectTrustSummary {
@@ -201,5 +263,60 @@ mod tests {
                 assert!(!lower.contains(word), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn lead_names_source_destination_harnesses_and_folders() {
+        let mut sync = summary();
+        sync.source_folders = vec![".claude/skills".into()];
+        sync.target_harnesses = vec![
+            domain::harness::HarnessId::Codex,
+            domain::harness::HarnessId::Pi,
+        ];
+        sync.target_folders = vec![".agents/skills".into()];
+        assert_eq!(
+            trust_project_lead(&sync),
+            "Found in .claude/skills. Kitling will sync to Codex and Pi in .agents/skills (kept out of git). Committed files stay untouched."
+        );
+
+        let mut already_read = summary();
+        already_read.source_folders = vec![".claude/skills".into()];
+        already_read.covered_by_source = true;
+        assert_eq!(
+            trust_project_lead(&already_read),
+            "Found in .claude/skills. Your active AI harnesses already read these files, so no extra folders will be added. Committed files stay untouched."
+        );
+
+        let mut no_other_harness = summary();
+        no_other_harness.source_folders = vec![".claude/skills".into()];
+        assert_eq!(
+            trust_project_lead(&no_other_harness),
+            "Found in .claude/skills. Your other AI harnesses will stay in sync with these files. Committed files stay untouched."
+        );
+
+        assert_eq!(trust_project_lead(&summary()), TRUST_PROJECT_LEAD);
+    }
+
+    #[test]
+    fn permission_lines_describe_each_requested_capability() {
+        use engine::install_preview::{Permission, PermissionsAsk};
+        use engine::project_trust::ProjectPermission;
+        let with_permissions = ProjectTrustSummary {
+            permissions: vec![ProjectPermission {
+                resource_slug: "deploy".into(),
+                path: "SKILL.md".into(),
+                ask: PermissionsAsk::Fields(vec![Permission {
+                    field: "allowed-tools".into(),
+                    value: "Bash(git push:*)".into(),
+                    entries: Vec::new(),
+                }]),
+            }],
+            capability_fields: 1,
+            ..summary()
+        };
+        assert_eq!(
+            trust_project_permission_lines(&with_permissions),
+            vec!["deploy: Runs Bash(git push:*) without asking"]
+        );
     }
 }

@@ -418,7 +418,7 @@ mod asking {
         settle_library,
     };
     use domain::identifiers::ResourceId;
-    use gpui::{Entity, VisualTestContext};
+    use gpui::{AppContext as _, Entity, VisualTestContext};
 
     const THEIRS: &str = "---\nname: review\ndescription: Theirs.\n---\n# Theirs\n";
 
@@ -501,12 +501,13 @@ mod asking {
             let (view, cx) = open_library(cx, &library);
             install(&view, git, cx);
             let settled = |cx: &mut VisualTestContext| {
-                cx.executor().advance_clock(
-                    *gpui_component::dialog::ANIMATION_DURATION
-                        + std::time::Duration::from_millis(1),
-                );
                 redraw(cx);
-                cx.debug_bounds("dialog-0")
+                let sheet = crate::test_harness::topmost_sheet(cx)?;
+                let size = cx
+                    .cx
+                    .update_window(sheet, |_, window, _| window.viewport_size())
+                    .ok()?;
+                Some((sheet, size))
             };
             let opened = settled(cx);
             assert!(opened.is_some(), "the dialog that asks is open");
@@ -714,26 +715,31 @@ mod asking {
             cx.simulate_resize(viewport);
             install(&view, git, cx);
             assert!(asking(&view, cx), "the taken names ask");
-            let bounds = |cx: &mut VisualTestContext, id: &'static str| {
-                redraw(cx);
-                cx.update(|window, _| desktop_ui::rendered_node(window, id).bounds())
-            };
-            let dialog = cx
-                .debug_bounds("dialog-0")
-                .ok_or("the dialog that asks is painted")?;
+            let sheet =
+                crate::test_harness::topmost_sheet(cx).ok_or("the dialog that asks is painted")?;
+            redraw(cx);
+            let sheet_size = cx
+                .cx
+                .update_window(sheet, |_, window, _| window.viewport_size())
+                .map_err(|error| format!("sheet viewport: {error}"))?;
             assert!(
-                dialog.bottom() <= viewport.height,
-                "the dialog fits the window: {dialog:?}"
+                sheet_size.height <= viewport.height && sheet_size.width <= viewport.width,
+                "the sheet fits the window: {sheet_size:?} in {viewport:?}"
             );
             for id in ["install-questions-add", "install-questions-cancel"] {
-                let button = bounds(cx, id);
+                let button = cx
+                    .cx
+                    .update_window(sheet, |_, window, _| {
+                        desktop_ui::rendered_node(window, id).bounds()
+                    })
+                    .map_err(|error| format!("sheet button {id}: {error}"))?;
                 assert!(
-                    button.origin.y >= dialog.origin.y && button.bottom() <= dialog.bottom(),
-                    "{id} is inside the dialog: {button:?} in {dialog:?}"
+                    button.origin.y >= gpui::px(0.) && button.bottom() <= sheet_size.height,
+                    "{id} is inside the sheet: {button:?} in {sheet_size:?}"
                 );
                 assert!(
-                    button.bottom() <= viewport.height && button.right() <= viewport.width,
-                    "{id} is inside the window: {button:?}"
+                    button.right() <= sheet_size.width,
+                    "{id} fits horizontally in the sheet: {button:?} in {sheet_size:?}"
                 );
             }
             click("install-questions-add", cx);

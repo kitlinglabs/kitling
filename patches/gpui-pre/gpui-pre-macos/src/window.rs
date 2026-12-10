@@ -13,8 +13,9 @@ use gpui::{
     Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
-    SharedString, Size, SystemWindowTab, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
+    SharedString, SheetOptions, Size, SystemWindowTab, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowId, WindowKind,
+    WindowParams, WindowVisibility, point, px, size,
 };
 #[cfg(any(test, feature = "test-support"))]
 use image::RgbaImage;
@@ -29,7 +30,7 @@ use gpui_apple::display_link::DisplayLinkFrames;
 use gpui_util::ResultExt;
 use objc2::{
     AnyThread, MainThreadMarker, Message, class, msg_send,
-    rc::{Retained, autoreleasepool},
+    rc::{Retained, Weak as ObjcWeak, autoreleasepool},
     runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, ProtocolObject, Sel},
     sel,
 };
@@ -47,7 +48,7 @@ use objc2_app_kit::{
     NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
     NSWindowAnimationBehavior,
     NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
-    NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+    NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility, NSWorkspace,
 };
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{
@@ -86,6 +87,7 @@ static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
 
 static mut WINDOW_CLASS: *const AnyClass = ptr::null();
 static mut PANEL_CLASS: *const AnyClass = ptr::null();
+static mut SHEET_CLASS: *const AnyClass = ptr::null();
 static mut VIEW_CLASS: *const AnyClass = ptr::null();
 static mut BLURRED_VIEW_CLASS: *const AnyClass = ptr::null();
 static mut WINDOW_STATE_ARCHIVER_DELEGATE_CLASS: *const AnyClass = ptr::null();
@@ -108,8 +110,9 @@ pub enum UserTabbingPreference {
 #[ctor(unsafe)]
 unsafe fn build_classes() {
     unsafe {
-        WINDOW_CLASS = build_window_class(c"GPUIWindow", class!(NSWindow));
-        PANEL_CLASS = build_window_class(c"GPUIPanel", class!(NSPanel));
+        WINDOW_CLASS = build_window_class(c"GPUIWindow", class!(NSWindow), true);
+        PANEL_CLASS = build_window_class(c"GPUIPanel", class!(NSPanel), true);
+        SHEET_CLASS = build_window_class(c"GPUISheet", class!(NSPanel), false);
         VIEW_CLASS = {
             let mut decl = ClassBuilder::new(c"GPUIView", class!(NSView)).unwrap();
             decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
@@ -416,7 +419,11 @@ pub(crate) unsafe fn set_active_window_cursor_style(style: CursorStyle) {
     }
 }
 
-unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyClass {
+unsafe fn build_window_class(
+    name: &CStr,
+    superclass: &AnyClass,
+    can_become_main: bool,
+) -> *const AnyClass {
     unsafe {
         let mut decl = ClassBuilder::new(name, superclass).unwrap();
         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
@@ -426,7 +433,7 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
 
         decl.add_method(
             sel!(canBecomeMainWindow),
-            yes as extern "C" fn(_, Sel) -> Bool,
+            if can_become_main { yes } else { no } as extern "C" fn(_, Sel) -> Bool,
         );
         decl.add_method(
             sel!(canBecomeKeyWindow),
@@ -670,18 +677,21 @@ enum FrameSource {
 enum BackgroundEffect {
     Blurred(*mut AnyObject),
     Sidebar(Retained<NSVisualEffectView>),
+    Sheet(Retained<NSVisualEffectView>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BackgroundEffectKind {
     Blurred,
     Sidebar,
+    Sheet,
 }
 
 fn background_effect_kind(appearance: WindowBackgroundAppearance) -> Option<BackgroundEffectKind> {
     match appearance {
         WindowBackgroundAppearance::Blurred => Some(BackgroundEffectKind::Blurred),
         WindowBackgroundAppearance::Sidebar => Some(BackgroundEffectKind::Sidebar),
+        WindowBackgroundAppearance::Sheet => Some(BackgroundEffectKind::Sheet),
         _ => None,
     }
 }
@@ -697,20 +707,25 @@ fn resolve_sidebar_installation(
     appearance: WindowBackgroundAppearance,
     installed: bool,
 ) -> WindowBackgroundAppearance {
-    if appearance == WindowBackgroundAppearance::Sidebar && !installed {
+    if matches!(
+        appearance,
+        WindowBackgroundAppearance::Sidebar | WindowBackgroundAppearance::Sheet
+    ) && !installed
+    {
         WindowBackgroundAppearance::Opaque
     } else {
         appearance
     }
 }
 
-/// Adds the sidebar material behind the content view of `native_window`.
+/// Adds a semantic `NSVisualEffectView` backdrop behind the content view of `native_window`.
 ///
 /// # Safety
 ///
 /// `native_window` is a live `NSWindow`, used on the main thread.
-unsafe fn install_sidebar_effect(
+unsafe fn install_visual_effect(
     native_window: *mut AnyObject,
+    material: NSVisualEffectMaterial,
 ) -> Option<Retained<NSVisualEffectView>> {
     let main_thread = MainThreadMarker::new()?;
     unsafe {
@@ -718,7 +733,7 @@ unsafe fn install_sidebar_effect(
         let content_view = content_view.cast::<NSView>().as_ref()?;
         let effect_view =
             NSVisualEffectView::initWithFrame(main_thread.alloc(), content_view.bounds());
-        effect_view.setMaterial(NSVisualEffectMaterial::Sidebar);
+        effect_view.setMaterial(material);
         effect_view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
         effect_view.setState(NSVisualEffectState::FollowsWindowActiveState);
         effect_view.setAutoresizingMask(
@@ -732,6 +747,28 @@ unsafe fn install_sidebar_effect(
         );
         Some(effect_view)
     }
+}
+
+/// Adds the sidebar material behind the content view of `native_window`.
+///
+/// # Safety
+///
+/// `native_window` is a live `NSWindow`, used on the main thread.
+unsafe fn install_sidebar_effect(
+    native_window: *mut AnyObject,
+) -> Option<Retained<NSVisualEffectView>> {
+    unsafe { install_visual_effect(native_window, NSVisualEffectMaterial::Sidebar) }
+}
+
+/// Adds the native sheet material behind the content view of `native_window`.
+///
+/// # Safety
+///
+/// `native_window` is a live `NSWindow`, used on the main thread.
+unsafe fn install_sheet_effect(
+    native_window: *mut AnyObject,
+) -> Option<Retained<NSVisualEffectView>> {
+    unsafe { install_visual_effect(native_window, NSVisualEffectMaterial::Sheet) }
 }
 
 struct MacWindowState {
@@ -792,8 +829,12 @@ struct MacWindowState {
     activated_least_once: bool,
     closed: Arc<AtomicBool>,
     accesskit_adapter: Option<accesskit_macos::SubclassingAdapter>,
-    // The parent window if this window is a sheet (Dialog kind)
-    sheet_parent: Option<*mut AnyObject>,
+    // Sheet presentation state (for `WindowKind::Sheet` and legacy `WindowKind::Dialog`).
+    sheet_parent: Option<ObjcWeak<NSWindow>>,
+    sheet_presented: bool,
+    sheet_dismissing: bool,
+    sheet_offscreen: bool,
+    sheet_dismiss_callback: Option<Box<dyn FnOnce()>>,
     native_views: native_views::NativeViews,
 }
 
@@ -1132,8 +1173,32 @@ impl MacWindow {
                 let () = msg_send![class!(NSWindow), setAllowsAutomaticWindowTabbing: Bool::NO];
             }
 
+            let requested_sheet_parent = match &kind {
+                WindowKind::Sheet(SheetOptions { parent }) => {
+                    let parent_window = Self::find_native_window_by_id(parent.window_id())
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "cannot open sheet: parent window {:?} not found",
+                                parent.window_id()
+                            )
+                        })?;
+                    let parent_offscreen = is_unconstrained_window(&parent_window);
+                    Some((parent_window, parent_offscreen))
+                }
+                _ => None,
+            };
+            let is_sheet = requested_sheet_parent.is_some();
+            let sheet_offscreen = requested_sheet_parent
+                .as_ref()
+                .is_some_and(|(_, offscreen)| *offscreen);
+
             let mut style_mask;
-            if let Some(titlebar) = titlebar.as_ref() {
+            if is_sheet {
+                style_mask = NSWindowStyleMask::Titled | NSWindowStyleMask::FullSizeContentView;
+                if is_resizable {
+                    style_mask |= NSWindowStyleMask::Resizable;
+                }
+            } else if let Some(titlebar) = titlebar.as_ref() {
                 style_mask = NSWindowStyleMask::Closable | NSWindowStyleMask::Titled;
 
                 if is_resizable {
@@ -1164,14 +1229,17 @@ impl MacWindow {
                 WindowKind::Floating | WindowKind::Dialog => {
                     msg_send![PANEL_CLASS, alloc]
                 }
+                WindowKind::Sheet(_) => {
+                    msg_send![SHEET_CLASS, alloc]
+                }
             };
             // Set before `init…`, which may already constrain the frame to the screen.
             *(*native_window)
                 .class()
                 .instance_variable(UNCONSTRAINED_IVAR)
                 .expect("GPUI window constraint ivar")
-                .load_mut::<Bool>(&mut *native_window) = Bool::new(!constrain_to_screen);
-
+                .load_mut::<Bool>(&mut *native_window) =
+                Bool::new(!constrain_to_screen || sheet_offscreen);
             let display = display_id
                 .and_then(MacDisplay::find_by_id)
                 .unwrap_or_else(MacDisplay::primary);
@@ -1318,6 +1386,10 @@ impl MacWindow {
                     closed: Arc::new(AtomicBool::new(false)),
                     accesskit_adapter: None,
                     sheet_parent: None,
+                    sheet_presented: false,
+                    sheet_dismissing: false,
+                    sheet_offscreen,
+                    sheet_dismiss_callback: None,
                     native_views: native_views::NativeViews::default(),
                 })
             });
@@ -1345,7 +1417,7 @@ impl MacWindow {
                 window.set_title(title);
             }
 
-            let _: () = msg_send![native_window, setMovable: is_movable.to_objc()];
+            let _: () = msg_send![native_window, setMovable: (is_movable && !is_sheet).to_objc()];
 
             if let Some(window_min_size) = window_min_size {
                 let _: () = msg_send![native_window, setContentMinSize: NSSize {
@@ -1354,10 +1426,16 @@ impl MacWindow {
                 }];
             }
 
-            if titlebar.is_none_or(|titlebar| titlebar.appears_transparent) {
+            if is_sheet || titlebar.is_none_or(|titlebar| titlebar.appears_transparent) {
                 let _: () = msg_send![native_window, setTitlebarAppearsTransparent: Bool::YES];
                 let _: () =
                     msg_send![native_window, setTitleVisibility: NSWindowTitleVisibility::Hidden];
+            }
+
+            if is_sheet {
+                let _: () = msg_send![native_window, setHidesOnDeactivate: Bool::NO];
+                let _: () = msg_send![native_window, setBecomesKeyOnlyIfNeeded: Bool::NO];
+                let _: () = msg_send![native_window, setTabbingMode: NSWindowTabbingMode::Disallowed];
             }
 
             let _: () = msg_send![native_view, setAutoresizingMask: NSAutoresizingMaskOptions::ViewWidthSizable
@@ -1381,7 +1459,8 @@ impl MacWindow {
 
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let main_window: *mut AnyObject = msg_send![app, mainWindow];
-            let mut sheet_parent = None;
+            let mut sheet_parent: Option<ObjcWeak<NSWindow>> = None;
+            let mut sheet_presented = false;
 
             // SAFETY: This is the live GPUIView (an NSView subclass) added to the
             // content view above, and window creation runs on the main thread.
@@ -1420,6 +1499,7 @@ impl MacWindow {
                             | NSWindowCollectionBehavior::FullScreenAuxiliary];
                 }
                 WindowKind::Dialog => {
+                    add_mouse_tracking_area(tracking_view);
                     if !main_window.is_null() {
                         let parent = {
                             let active_sheet: *mut AnyObject =
@@ -1430,16 +1510,29 @@ impl MacWindow {
                                 active_sheet
                             }
                         };
-                        let _: () = msg_send![parent, beginSheet: native_window, completionHandler: None::<&block2::Block<dyn Fn(NSInteger)>>];
-                        sheet_parent = Some(parent);
+                        if let Some(parent_retained) =
+                            Retained::retain(parent.cast::<NSWindow>())
+                        {
+                            let _: () = msg_send![&*parent_retained, beginSheet: native_window, completionHandler: None::<&block2::Block<dyn Fn(NSInteger)>>];
+                            sheet_parent = Some(ObjcWeak::new(&parent_retained));
+                            sheet_presented = true;
+                        }
+                    }
+                }
+                WindowKind::Sheet(_) => {
+                    add_mouse_tracking_area(tracking_view);
+                    if let Some((parent_window, _)) = requested_sheet_parent.as_ref() {
+                        sheet_parent = Some(ObjcWeak::new(parent_window));
                     }
                 }
             }
-            if show {
+            if show && !is_sheet {
                 gpui::report_window_creation_step(gpui::WindowCreationStep::OrderedFront);
             }
 
-            if allows_automatic_window_tabbing
+            let attach_as_sheet = is_sheet || sheet_presented;
+            if !attach_as_sheet
+                && allows_automatic_window_tabbing
                 && !main_window.is_null()
                 && main_window != native_window
             {
@@ -1470,42 +1563,74 @@ impl MacWindow {
                 }
             }
 
-            if focus && show {
-                let _: () =
-                    msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
-            } else if show {
-                let _: () = msg_send![native_window, orderFront: ptr::null_mut::<AnyObject>()];
-            }
+            if !attach_as_sheet {
+                if focus && show {
+                    let _: () =
+                        msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+                } else if show {
+                    let _: () =
+                        msg_send![native_window, orderFront: ptr::null_mut::<AnyObject>()];
+                }
 
-            // Set the initial position of the window to the specified origin.
-            // Although we already specified the position using `initWithContentRect_styleMask_backing_defer_screen_`,
-            // the window position might be incorrect if the main screen (the screen that contains the window that has focus)
-            //  is different from the primary screen.
-            let _: () = msg_send![native_window, setFrameTopLeftPoint: window_rect.origin];
+                // Set the initial position of the window to the specified origin.
+                // Although we already specified the position using `initWithContentRect_styleMask_backing_defer_screen_`,
+                // the window position might be incorrect if the main screen (the screen that contains the window that has focus)
+                //  is different from the primary screen.
+                let _: () = msg_send![native_window, setFrameTopLeftPoint: window_rect.origin];
+            }
             {
                 let mut window_state = window.0.lock();
-                window_state.move_traffic_light();
+                if !is_sheet {
+                    window_state.move_traffic_light();
+                }
                 window_state.sheet_parent = sheet_parent;
+                window_state.sheet_presented = sheet_presented;
             }
-
             Ok(window)
         })
+    }
+
+    fn find_native_window_by_id(window_id: WindowId) -> Option<Retained<NSWindow>> {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let windows: *mut AnyObject = msg_send![app, windows];
+            if windows.is_null() {
+                return None;
+            }
+            let count: NSUInteger = msg_send![windows, count];
+            for i in 0..count {
+                let window: *mut AnyObject = msg_send![windows, objectAtIndex: i];
+                if !window.is_null()
+                    && is_gpui_window(window)
+                    && let Some(state) = window_state_if_set(&*window)
+                    && state.lock().handle.window_id() == window_id
+                {
+                    return Retained::retain(window.cast::<NSWindow>());
+                }
+            }
+            None
+        }
     }
 
     pub fn active_window() -> Option<AnyWindowHandle> {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let main_window: *mut AnyObject = msg_send![app, mainWindow];
-            if main_window.is_null() {
-                return None;
+            let key_window: *mut AnyObject = msg_send![app, keyWindow];
+            if !key_window.is_null()
+                && is_gpui_window(key_window)
+                && let Some(state) = window_state_if_set(&*key_window)
+            {
+                return Some(state.lock().handle);
             }
 
-            if msg_send![main_window, isKindOfClass: WINDOW_CLASS] {
-                let handle = get_window_state(&*main_window).lock().handle;
-                Some(handle)
-            } else {
-                None
+            let main_window: *mut AnyObject = msg_send![app, mainWindow];
+            if !main_window.is_null()
+                && is_gpui_window(main_window)
+                && let Some(state) = window_state_if_set(&*main_window)
+            {
+                return Some(state.lock().handle);
             }
+            None
         }
     }
 
@@ -1518,9 +1643,10 @@ impl MacWindow {
             let mut window_handles = Vec::new();
             for i in 0..count {
                 let window: *mut AnyObject = msg_send![windows, objectAtIndex:i];
-                if msg_send![window, isKindOfClass: WINDOW_CLASS] {
-                    let handle = get_window_state(&*window).lock().handle;
-                    window_handles.push(handle);
+                if is_gpui_window(window)
+                    && let Some(state) = window_state_if_set(&*window)
+                {
+                    window_handles.push(state.lock().handle);
                 }
             }
 
@@ -1570,7 +1696,14 @@ impl Drop for MacWindow {
         drop(this.accesskit_adapter.take());
         this.renderer.destroy();
         let window = this.native_window;
-        let sheet_parent = this.sheet_parent.take();
+        this.sheet_dismiss_callback = None;
+        let sheet_parent = if this.sheet_presented {
+            this.sheet_presented = false;
+            this.sheet_parent.take().and_then(|weak| weak.load())
+        } else {
+            this.sheet_parent.take();
+            None
+        };
         match &mut this.frame_source {
             FrameSource::View(link) => link.invalidate(),
             FrameSource::DisplayLink(frame_source) => drop(frame_source.take()),
@@ -1586,7 +1719,7 @@ impl Drop for MacWindow {
             .spawn(async move {
                 unsafe {
                     if let Some(parent) = sheet_parent {
-                        let _: () = msg_send![parent, endSheet: window];
+                        let _: () = msg_send![&*parent, endSheet: window];
                     }
                     let _: () = msg_send![window, close];
                     let _: *mut AnyObject = msg_send![window, autorelease];
@@ -2047,6 +2180,7 @@ impl PlatformWindow for MacWindow {
             let current_effect_kind = match &this.background_effect {
                 Some(BackgroundEffect::Blurred(_)) => Some(BackgroundEffectKind::Blurred),
                 Some(BackgroundEffect::Sidebar(_)) => Some(BackgroundEffectKind::Sidebar),
+                Some(BackgroundEffect::Sheet(_)) => Some(BackgroundEffectKind::Sheet),
                 None => None,
             };
             if should_replace_background_effect(current_effect_kind, effective_appearance) {
@@ -2054,7 +2188,8 @@ impl PlatformWindow for MacWindow {
                     Some(BackgroundEffect::Blurred(blur_view)) => {
                         let _: () = msg_send![blur_view, removeFromSuperview];
                     }
-                    Some(BackgroundEffect::Sidebar(effect_view)) => {
+                    Some(BackgroundEffect::Sidebar(effect_view))
+                    | Some(BackgroundEffect::Sheet(effect_view)) => {
                         effect_view.removeFromSuperview();
                     }
                     None => {}
@@ -2081,10 +2216,21 @@ impl PlatformWindow for MacWindow {
                     Some(BackgroundEffect::Blurred(msg_send![blur_view, autorelease]));
             }
 
-            if effective_appearance == WindowBackgroundAppearance::Sidebar
-                && this.background_effect.is_none()
+            if matches!(
+                effective_appearance,
+                WindowBackgroundAppearance::Sidebar | WindowBackgroundAppearance::Sheet
+            ) && this.background_effect.is_none()
             {
-                let Some(effect_view) = install_sidebar_effect(this.native_window) else {
+                let installed = match effective_appearance {
+                    WindowBackgroundAppearance::Sidebar => {
+                        install_sidebar_effect(this.native_window).map(BackgroundEffect::Sidebar)
+                    }
+                    WindowBackgroundAppearance::Sheet => {
+                        install_sheet_effect(this.native_window).map(BackgroundEffect::Sheet)
+                    }
+                    _ => None,
+                };
+                let Some(effect) = installed else {
                     this.background_appearance =
                         resolve_sidebar_installation(effective_appearance, false);
                     this.renderer.update_transparency(false);
@@ -2095,7 +2241,7 @@ impl PlatformWindow for MacWindow {
                         msg_send![this.native_window, setBackgroundColor: &*background_color];
                     return;
                 };
-                this.background_effect = Some(BackgroundEffect::Sidebar(effect_view));
+                this.background_effect = Some(effect);
             }
         }
     }
@@ -2697,6 +2843,68 @@ impl PlatformWindow for MacWindow {
         lock.accesskit_adapter = Some(adapter);
     }
 
+    fn present_sheet(&self) {
+        let mut lock = self.0.lock();
+        if lock.sheet_presented || lock.sheet_offscreen {
+            return;
+        }
+        let Some(parent) = lock.sheet_parent.as_ref().and_then(ObjcWeak::load) else {
+            return;
+        };
+        lock.sheet_presented = true;
+        let native_window = lock.native_window;
+        let weak_state = Rc::downgrade(&self.0);
+        drop(lock);
+
+        let block = RcBlock::new(move |_response: NSInteger| {
+            let callback = weak_state.upgrade().and_then(|state| {
+                let mut lock = state.lock();
+                lock.sheet_presented = false;
+                lock.sheet_dismissing = false;
+                lock.sheet_dismiss_callback.take()
+            });
+            if let Some(callback) = callback {
+                callback();
+            }
+        });
+        unsafe {
+            let _: () = msg_send![
+                &*parent,
+                beginSheet: native_window,
+                completionHandler: &*block
+            ];
+        }
+    }
+
+    fn begin_sheet_dismiss(&self, on_complete: Box<dyn FnOnce()>) -> bool {
+        let mut lock = self.0.lock();
+        if !lock.sheet_presented || lock.sheet_offscreen {
+            return false;
+        }
+        if lock.sheet_dismissing {
+            return true;
+        }
+        let Some(parent) = lock.sheet_parent.as_ref().and_then(ObjcWeak::load) else {
+            lock.sheet_presented = false;
+            return false;
+        };
+        let native_window = lock.native_window;
+        let attached: *mut AnyObject = unsafe { msg_send![&*parent, attachedSheet] };
+        if attached.is_null() {
+            lock.sheet_presented = false;
+            return false;
+        }
+        lock.sheet_dismissing = true;
+        lock.sheet_dismiss_callback = Some(on_complete);
+        lock.stop_display_link();
+        drop(lock);
+
+        unsafe {
+            let _: () = msg_send![&*parent, endSheet: native_window];
+        }
+        true
+    }
+
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
         let events = {
             let mut lock = self.0.lock();
@@ -2802,6 +3010,16 @@ unsafe fn is_gpui_window(window: *mut AnyObject) -> bool {
     unsafe {
         msg_send![window, isKindOfClass: WINDOW_CLASS]
             || msg_send![window, isKindOfClass: PANEL_CLASS]
+            || msg_send![window, isKindOfClass: SHEET_CLASS]
+    }
+}
+
+unsafe fn is_unconstrained_window(window: &NSWindow) -> bool {
+    unsafe {
+        let obj: &AnyObject = window.as_ref();
+        obj.class()
+            .instance_variable(UNCONSTRAINED_IVAR)
+            .is_some_and(|ivar| ivar.load::<Bool>(obj).as_bool())
     }
 }
 
@@ -2859,6 +3077,10 @@ extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
     Bool::YES
 }
 
+extern "C" fn no(_: &AnyObject, _: Sel) -> Bool {
+    Bool::NO
+}
+
 /// AppKit's `constrainFrameRect:toScreen:`, which moves a titled window onto the screen and
 /// shrinks it to the visible frame, unless the window opted out: then the frame is kept as asked.
 extern "C" fn constrain_frame_rect_to_screen(
@@ -2876,7 +3098,8 @@ extern "C" fn constrain_frame_rect_to_screen(
         if unconstrained.as_bool() {
             return frame;
         }
-        let is_panel: bool = msg_send![this, isKindOfClass: PANEL_CLASS];
+        let is_panel: bool = msg_send![this, isKindOfClass: PANEL_CLASS]
+            || msg_send![this, isKindOfClass: SHEET_CLASS];
         if is_panel {
             msg_send![super(this, class!(NSPanel)), constrainFrameRect: frame, toScreen: screen]
         } else {
@@ -3084,6 +3307,9 @@ extern "C" fn handle_key_event(
 ) -> Bool {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
+    if lock.sheet_dismissing {
+        return Bool::YES;
+    }
 
     let window_height = lock.content_size().height;
     let event = unsafe { platform_input_from_native(native_event, Some(window_height)) };
@@ -3234,6 +3460,9 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
     let window_state = unsafe { get_window_state(this) };
     let weak_window_state = Rc::downgrade(&window_state);
     let mut lock = window_state.as_ref().lock();
+    if lock.sheet_dismissing {
+        return;
+    }
     let window_height = lock.content_size().height;
     let native_event_type: NSEventType = unsafe { msg_send![native_event, type] };
     match native_event_type {
@@ -4594,6 +4823,14 @@ mod tests {
         assert_eq!(
             resolve_sidebar_installation(WindowBackgroundAppearance::Blurred, false),
             WindowBackgroundAppearance::Blurred
+        );
+        assert_eq!(
+            resolve_sidebar_installation(WindowBackgroundAppearance::Sheet, false),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            resolve_sidebar_installation(WindowBackgroundAppearance::Sheet, true),
+            WindowBackgroundAppearance::Sheet
         );
     }
 }

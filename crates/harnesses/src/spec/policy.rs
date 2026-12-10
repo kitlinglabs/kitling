@@ -453,6 +453,7 @@ impl HarnessSpec {
     pub(crate) fn skill_folder_readers(&self, scope: Scope) -> Vec<HarnessId> {
         match (scope, &self.skill) {
             (Scope::User, Some(skill)) => skill.user_readers.clone(),
+            (Scope::Project, Some(skill)) => skill.project_readers.clone(),
             _ => Vec::new(),
         }
     }

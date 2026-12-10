@@ -16,6 +16,7 @@ use crate::routes::search::global_search_view::GlobalSearchView;
 use desktop_app::library_queries::{CollectionPage, LibraryQueryKey, LibraryQueryStore};
 use desktop_app::query_state::{QueryLoadState, QuerySnapshot};
 use desktop_app::supervisor::LibraryRequestHandle;
+use desktop_ui::primitives::dialog::modal_dialog;
 use engine::{
     content::ContentPageRequest,
     contexts::ContextCollectionPage,
@@ -45,6 +46,7 @@ pub struct GlobalSearchEntry {
     pub name: SharedString,
     pub detail: SharedString,
     pub kind: Option<domain::resource::ResourceKind>,
+    pub off: bool,
 }
 
 impl GlobalSearchEntry {
@@ -53,6 +55,7 @@ impl GlobalSearchEntry {
         name: &str,
         description: &str,
         kind: Option<domain::resource::ResourceKind>,
+        off: bool,
     ) -> Self {
         let description = resource_description_summary(description);
         let detail = if description.is_empty() {
@@ -70,6 +73,7 @@ impl GlobalSearchEntry {
             name: SharedString::from(name.to_owned()),
             detail,
             kind,
+            off,
         }
     }
 }
@@ -419,9 +423,8 @@ impl GlobalSearchRoute {
         self.open(cx);
         cx.notify();
         let route = cx.entity();
-        window.open_dialog(cx, move |dialog, window, _| {
-            dialog
-                .close_button(false)
+        window.open_dialog(cx, move |dialog, window, cx| {
+            modal_dialog(dialog, cx)
                 // It has no title to name it; the palette's purpose does.
                 .accessibility_label("Search Library")
                 .width(px(600.))
@@ -535,6 +538,7 @@ impl GlobalSearchRoute {
                         &entry.name,
                         &entry.description,
                         Some(entry.kind),
+                        entry.off,
                     )
                 }),
             &query,
@@ -550,6 +554,7 @@ impl GlobalSearchRoute {
                         &entry.name,
                         &entry.description,
                         None,
+                        false,
                     )
                 }),
             &query,
@@ -565,6 +570,7 @@ impl GlobalSearchRoute {
                         &entry.title,
                         &entry.description,
                         None,
+                        false,
                     )
                 }),
             &query,
@@ -658,7 +664,7 @@ impl GlobalSearchRoute {
 /// ranked once, not on every comparison.
 fn ranked(entries: impl Iterator<Item = GlobalSearchEntry>, query: &str) -> Vec<GlobalSearchEntry> {
     let mut entries = entries.collect::<Vec<_>>();
-    entries.sort_by_cached_key(|entry| name_match_rank(&entry.name, query));
+    entries.sort_by_cached_key(|entry| (entry.off, name_match_rank(&entry.name, query)));
     entries
 }
 

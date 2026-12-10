@@ -2,16 +2,16 @@
 
 use domain::resource::ResourceKind;
 use gpui::{App, SharedString, div, prelude::*};
-use gpui_component::{ActiveTheme as _, Icon, IconName, IconNamed};
+use gpui_component::{ActiveTheme as _, Icon, IconName, IconNamed, tooltip::Tooltip};
 
-const SKILL_ICON_PATH: &str = "ui/graduation-cap.svg";
+const SKILL_ICON_PATH: &str = "ui/sparkles.svg";
 const COMMAND_ICON_PATH: &str = "ui/command.svg";
-const AGENT_ICON_PATH: &str = "ui/user-cog.svg";
+const AGENT_ICON_PATH: &str = "ui/bot.svg";
 pub(crate) const HARNESS_ICON_PATH: &str = "ui/app-window.svg";
-pub(crate) const POWER_ICON_PATH: &str = "ui/power.svg";
+pub(crate) const OFF_ICON_PATH: &str = "ui/toggle-left.svg";
 
-pub(crate) fn power_icon() -> Icon {
-    Icon::empty().path(POWER_ICON_PATH)
+pub(crate) fn off_icon() -> Icon {
+    Icon::empty().path(OFF_ICON_PATH)
 }
 
 pub(crate) const TAG_ICON_PATH: &str = "ui/tag.svg";
@@ -39,8 +39,25 @@ impl IconNamed for ResourceKindIcon {
     }
 }
 
-pub fn kind_tile(kind: ResourceKind, selected: bool, cx: &App) -> impl gpui::IntoElement {
+/// User-facing singular label for a Resource's kind.
+#[must_use]
+pub const fn kind_label(kind: ResourceKind) -> &'static str {
+    match kind {
+        ResourceKind::Skill => "Skill",
+        ResourceKind::Agent => "Agent",
+        ResourceKind::Command => "Command",
+        ResourceKind::Instruction => "Instruction",
+    }
+}
+
+pub fn kind_tile(
+    id: impl Into<gpui::ElementId>,
+    kind: ResourceKind,
+    selected: bool,
+    cx: &App,
+) -> impl gpui::IntoElement {
     div()
+        .id(id)
         .flex()
         .items_center()
         .justify_center()
@@ -53,6 +70,7 @@ pub fn kind_tile(kind: ResourceKind, selected: bool, cx: &App) -> impl gpui::Int
         } else {
             cx.theme().muted_foreground
         })
+        .tooltip(move |window, cx| Tooltip::new(kind_label(kind)).build(window, cx))
         .child(Icon::new(resource_kind_icon(kind)).size_4())
 }
 
@@ -70,6 +88,6 @@ mod tests {
         ] {
             crate::assert_theme_aware_icon(&resource_kind_icon(kind).path());
         }
-        crate::assert_theme_aware_icon(POWER_ICON_PATH);
+        crate::assert_theme_aware_icon(OFF_ICON_PATH);
     }
 }

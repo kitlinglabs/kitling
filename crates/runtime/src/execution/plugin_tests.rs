@@ -800,10 +800,15 @@ fn an_enabled_plugins_agent_and_command_are_not_delivered_to_claude_code_again()
             )],
             "{kind:?}"
         );
+        let expected_before: &[HarnessId] = match kind {
+            ResourceKind::Agent => &[HarnessId::Codex],
+            ResourceKind::Command => &[],
+            _ => unreachable!(),
+        };
         assert_eq!(
             PluginFixture::receipt_harnesses(&detail),
-            [HarnessId::Codex],
-            "{kind:?}: Codex only"
+            expected_before,
+            "{kind:?}: never delivered to Claude Code while the plugin provides it"
         );
     }
 
@@ -814,9 +819,13 @@ fn an_enabled_plugins_agent_and_command_are_not_delivered_to_claude_code_again()
         assert!(detail.plugin_provided.is_empty(), "{kind:?}");
         let mut harnesses = PluginFixture::receipt_harnesses(&detail);
         harnesses.sort();
+        let expected_after: &[HarnessId] = match kind {
+            ResourceKind::Agent => &[HarnessId::ClaudeCode, HarnessId::Codex],
+            ResourceKind::Command => &[HarnessId::ClaudeCode],
+            _ => unreachable!(),
+        };
         assert_eq!(
-            harnesses,
-            [HarnessId::ClaudeCode, HarnessId::Codex],
+            harnesses, expected_after,
             "{kind:?}: Kitling delivers it to Claude Code now"
         );
     }

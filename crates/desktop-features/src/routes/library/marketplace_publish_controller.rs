@@ -17,8 +17,7 @@ use crate::routes::library::sheet_dialogs::Sheet;
 use desktop_app::supervisor::{ApplicationSupervisor, SupervisorRequestError};
 use domain::identifiers::ResourceId;
 use engine::publication::OnChangedThere;
-use gpui::{App, AppContext as _, Context, Focusable as _, Task, Window};
-use gpui_component::WindowExt as _;
+use gpui::{App, AppContext as _, Context, Focusable as _, IntoElement as _, Task, Window};
 use runtime::marketplace_publish::{CandidateStatus, Destination, PublishFailure, Published};
 use std::path::{Path, PathBuf};
 
@@ -61,12 +60,7 @@ impl LibrarySessionController {
         &self.publications
     }
 
-    pub(crate) fn open_share(
-        &self,
-        skill: SharedSkill,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn open_share(&self, skill: SharedSkill, window: &Window, cx: &mut Context<Self>) {
         if self.sheet_open(cx) {
             return;
         }
@@ -75,7 +69,7 @@ impl LibrarySessionController {
         self.show_share_sheet(window, cx);
     }
 
-    fn show_share_sheet(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_share_sheet(&self, window: &Window, cx: &mut Context<Self>) {
         let controller = cx.entity();
         let sheet = self.share_sheet.clone();
         let body = cx.new(|cx| {
@@ -93,6 +87,7 @@ impl LibrarySessionController {
             cx,
             body,
             footer.into(),
+            Some(focus),
             move |cx| title.read(cx).title().into(),
             move |window, cx| {
                 controller.update(cx, |this, cx| this.share_return(window, cx));
@@ -104,7 +99,6 @@ impl LibrarySessionController {
                 true
             },
         );
-        focus.focus(window, cx);
     }
 
     fn share_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -362,7 +356,7 @@ impl LibrarySessionController {
         skill: SharedSkill,
         clone: PathBuf,
         action: PublicationAction,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let marketplace = clone
@@ -499,7 +493,7 @@ impl LibrarySessionController {
 
     // The changed-there dialog
 
-    fn open_replace(&self, target: &ReplaceTarget, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_replace(&self, target: &ReplaceTarget, window: &Window, cx: &mut Context<Self>) {
         let title = changed_title(&target.skill, &target.marketplace);
         let skill_folder = self
             .publications
@@ -555,26 +549,35 @@ impl LibrarySessionController {
             ReplaceDialogView::new(self.replace_dialog.clone(), controller.downgrade(), cx)
         });
         let dialogs = self.sheet_dialogs().clone();
-        let on_cancel = super::tracked_cancel(&dialogs, {
-            let dialog = self.replace_dialog.clone();
-            move |_: &mut Window, cx: &mut App| {
-                dialog.update(cx, ReplaceDialog::close);
-                true
+        let close_dialogs = dialogs.clone();
+        let slot: std::rc::Rc<std::cell::RefCell<Option<gpui::AnyWindowHandle>>> =
+            std::rc::Rc::default();
+        let close_slot = slot.clone();
+        let dialog_state = self.replace_dialog.clone();
+        let footer_body = body.clone();
+        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
+            title,
+            gpui::size(gpui::px(super::SHEET_WIDTH), gpui::px(260.)),
+            move |_, _| body.clone().into_any_element(),
+        )
+        .id("replace-published-sheet")
+        .min_size(gpui::size(gpui::px(400.), gpui::px(220.)))
+        .resizable(true)
+        .alert_dialog()
+        .scrollable_body(true)
+        .footer(move |_, cx| ReplaceDialogView::footer(&footer_body, cx))
+        .on_cancel(move |_, cx| {
+            dialog_state.update(cx, ReplaceDialog::close);
+            true
+        })
+        .on_close(move |cx| {
+            if let Some(handle) = close_slot.borrow_mut().take() {
+                close_dialogs.update(cx, |dialogs, _| dialogs.forget(handle));
             }
         });
-        let slot = on_cancel.dialog().clone();
-        let on_cancel = std::rc::Rc::new(on_cancel);
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            use gpui::{ParentElement as _, Styled as _};
-            let cancel = on_cancel.clone();
-            alert
-                .title(title.clone())
-                .w(gpui::px(super::SHEET_WIDTH))
-                .child(body.clone())
-                .footer(gpui::div())
-                .on_cancel(move |_, window, cx| cancel.call(window, cx))
-        });
-        super::track_dialog(&dialogs, Sheet::Replace, &slot, window, cx);
+        if let Ok(handle) = crate::shell::native_sheet::open_native_sheet(window, cx, spec) {
+            super::record_native_sheet(&dialogs, Sheet::Replace, &slot, handle, cx);
+        }
     }
 
     pub(crate) fn cancel_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -596,33 +599,36 @@ impl LibrarySessionController {
             ),
             None => Task::ready(Err(not_open())),
         };
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(published) => {
-                    this.replace_dialog.update(cx, ReplaceDialog::close);
-                    this.close_sheet(Sheet::Replace, window, cx);
-                    if target.from_sheet {
-                        this.share_sheet.update(cx, |sheet, cx| {
-                            if sheet.begin_publish(cx).is_some() {
-                                sheet.publish_ended(
-                                    &target.marketplace,
-                                    Ok((skill_folder(&published), true)),
-                                    cx,
-                                );
-                            }
-                        });
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |this, cx| {
+                let result = task.await;
+                let _ = this.update_in(cx, |this, window, cx| match result {
+                    Ok(published) => {
+                        this.replace_dialog.update(cx, ReplaceDialog::close);
+                        this.close_sheet(Sheet::Replace, window, cx);
+                        if target.from_sheet {
+                            this.share_sheet.update(cx, |sheet, cx| {
+                                if sheet.begin_publish(cx).is_some() {
+                                    sheet.publish_ended(
+                                        &target.marketplace,
+                                        Ok((skill_folder(&published), true)),
+                                        cx,
+                                    );
+                                }
+                            });
+                        }
+                        this.forget_then_reload(&target.resource_id, target.forgets.clone(), cx);
                     }
-                    this.forget_then_reload(&target.resource_id, target.forgets.clone(), cx);
-                }
-                Err(failure) => {
-                    let line = failure_line(&target.marketplace, &failure);
-                    this.replace_dialog
-                        .update(cx, |dialog, cx| dialog.failed(line, cx));
-                }
-            });
-        })
-        .detach();
+                    Err(failure) => {
+                        let line = failure_line(&target.marketplace, &failure);
+                        this.replace_dialog
+                            .update(cx, |dialog, cx| dialog.failed(line, cx));
+                    }
+                });
+            })
+        {
+            task.detach();
+        }
     }
 }
 

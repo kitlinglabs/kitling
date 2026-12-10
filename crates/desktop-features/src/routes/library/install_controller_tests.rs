@@ -173,7 +173,7 @@ fn an_install_answered_after_a_reopen_closes_the_sheet(cx: &mut gpui::TestAppCon
             .is_shown()),
         "the committed install's sheet stayed"
     );
-    assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
+    assert_eq!(crate::test_harness::dialog_layers(cx), 0);
     assert_eq!(resource_count(&view, cx), Some(1));
 }
 
@@ -233,7 +233,7 @@ fn an_install_answered_after_a_switch_does_not_reach_the_new_library(
             .is_shown()),
         "the old Library's sheet stayed over the new one"
     );
-    assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
+    assert_eq!(crate::test_harness::dialog_layers(cx), 0);
     assert_eq!(resource_count(&view, cx), Some(0));
 }
 
@@ -276,7 +276,7 @@ fn a_sheet_open_at_a_switch_to_a_twin_installs_nothing(cx: &mut gpui::TestAppCon
         "the old Library's sheet installed into the twin"
     );
     assert!(!sheet_shown(&view, cx), "the sheet stayed");
-    assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
+    assert_eq!(crate::test_harness::dialog_layers(cx), 0);
 }
 
 #[gpui::test]
@@ -294,7 +294,7 @@ fn a_sheet_open_at_a_switch_leaves_no_failure_line(cx: &mut gpui::TestAppContext
         !sheet_shown(&view, cx),
         "the old Library's sheet stayed over the new one"
     );
-    assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
+    assert_eq!(crate::test_harness::dialog_layers(cx), 0);
     assert_eq!(resource_count(&view, cx), Some(0));
 }
 
@@ -321,7 +321,7 @@ fn a_read_answered_after_a_switch_shows_nothing(cx: &mut gpui::TestAppContext) {
     settle_library(cx);
 
     assert!(!sheet_shown(&view, cx), "the old read's sheet stayed");
-    assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
+    assert_eq!(crate::test_harness::dialog_layers(cx), 0);
 }
 
 #[gpui::test]
@@ -492,8 +492,9 @@ fn an_old_decision_does_not_end_the_new_librarys_decision(cx: &mut gpui::TestApp
         sheet_phase_is_busy(&view, cx),
         "the old decision ended the new Library's"
     );
-    assert!(
-        cx.update(gpui_component::WindowExt::has_active_dialog),
+    assert_eq!(
+        crate::test_harness::dialog_layers(cx),
+        1,
         "the old decision closed the new Library's sheet"
     );
 }
@@ -515,7 +516,7 @@ fn previewed_project(
 #[gpui::test]
 fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
     use super::super::super::install_sheet::InstallPlace;
-    use crate::test_harness::{TempLibrary, open_library, redraw, settle_library};
+    use crate::test_harness::{TempLibrary, open_library, settle_library};
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     // Projects are added to an initialized Library, as after setup.
     library
@@ -571,13 +572,10 @@ fn the_sheet_installs_where_its_place_menu_says(cx: &mut gpui::TestAppContext) {
     });
     settle_library(cx);
     assert_eq!(previewed_project(&view, cx), None);
-    redraw(cx);
-    cx.update(|window, _| {
-        assert_eq!(
-            desktop_ui::rendered_node(window, "install-place").label(),
-            Some("Installs to All projects. Change where it goes")
-        );
-    });
+    assert_eq!(
+        crate::test_harness::label_of("install-place", cx).as_deref(),
+        Some("Installs to All projects. Change where it goes")
+    );
 
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {

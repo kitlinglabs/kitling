@@ -1,50 +1,10 @@
 //! Tests for `controller.rs`.
 
-use super::create_dialog_is_on_top;
+use super::*;
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{TempLibrary, open_library, settle_library};
 use domain::identifiers::ResourceId;
-use gpui::{Entity, FocusHandle, IntoElement};
-
-struct DialogStack {
-    create: FocusHandle,
-    foreign: FocusHandle,
-}
-
-impl Render for DialogStack {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div()
-            .child(div().id("create").track_focus(&self.create))
-            .child(div().id("foreign").track_focus(&self.foreign))
-    }
-}
-
-#[gpui::test]
-fn a_foreign_dialog_on_top_defers_closing_the_create_dialog(cx: &mut gpui::TestAppContext) {
-    let (stack, cx) = cx.add_window_view(|_, cx| DialogStack {
-        create: cx.focus_handle(),
-        foreign: cx.focus_handle(),
-    });
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let (create, foreign) = {
-            let stack = stack.read(cx);
-            (stack.create.clone(), stack.foreign.clone())
-        };
-        foreign.focus(window, cx);
-        window.draw(cx).clear(cx);
-        assert!(
-            !create_dialog_is_on_top(&create, window, cx),
-            "closing must not dismiss the foreign dialog on top"
-        );
-        create.focus(window, cx);
-        window.draw(cx).clear(cx);
-        assert!(create_dialog_is_on_top(&create, window, cx));
-    });
-}
-
-use super::*;
 use gpui::{Context, Render, TestAppContext, VisualTestContext, Window, div};
 use gpui_component::v_flex;
 

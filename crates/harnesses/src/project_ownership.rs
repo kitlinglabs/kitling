@@ -184,11 +184,54 @@ fn tracks_at_or_below(tracked: &BTreeSet<PathBuf>, path: &Path) -> bool {
 /// Refuses a write at `artifact` that would put an unapproved version over a committed file.
 ///
 /// A committed Project source of `resource` takes only the version the person saved in
-/// Kitling (or the very version committed), whether `artifact` is that source's own
-/// location, lies inside it, or holds it. This is the one check every delivery path (install,
-/// update, restore, shared and linked delivery) runs before it plans or writes, so a receipt is
-/// never recorded there either.
+/// Kitling (or the very version committed, when its bytes already match), whether `artifact` is
+/// that source's own location, lies inside it, or holds it. This is the one check every delivery
+/// path (install, update, restore, shared and linked delivery) runs before it plans or writes, so
+/// a receipt is never recorded there either.
 pub fn refuse_committed_files(resource: &Resource, artifact: &Path) -> Result<()> {
+    refuse_committed_sources(resource, artifact, |source| {
+        !source.accepts_write_of(resource.bundle_digest.as_str())
+    })
+}
+
+/// Refuses a write at `artifact` that would change bytes on disk in a committed Project source
+/// the person has not saved in Kitling.
+///
+/// Recording a receipt over an already-identical committed copy is allowed so a later save in
+/// Kitling can update it in place; changing even a single byte (for example, normalizing
+/// frontmatter or line endings) is refused unless `approved_digest` matches `bundle_digest`.
+pub fn refuse_committed_modification(resource: &Resource, artifact: &Path) -> Result<()> {
+    refuse_committed_sources(resource, artifact, |source| {
+        !source.accepts_modification_of(resource.bundle_digest.as_str())
+    })
+}
+
+/// Whether `artifact` overlaps any committed Project source of `resource`.
+#[must_use]
+pub fn overlaps_committed_source(resource: &Resource, artifact: &Path) -> bool {
+    overlaps_project_source(resource, artifact, |source| {
+        !source.ownership.is_uncommitted()
+    })
+}
+
+fn refuse_committed_sources(
+    resource: &Resource,
+    artifact: &Path,
+    is_refused: impl Fn(&domain::resource::NativeSourceRef) -> bool,
+) -> Result<()> {
+    if overlaps_project_source(resource, artifact, is_refused) {
+        return Err(HarnessError::CommittedFile {
+            path: artifact.to_path_buf(),
+        });
+    }
+    Ok(())
+}
+
+fn overlaps_project_source(
+    resource: &Resource,
+    artifact: &Path,
+    matches_source: impl Fn(&domain::resource::NativeSourceRef) -> bool,
+) -> bool {
     let artifact_spellings = spellings(artifact);
     let overlaps = |source: &Path| {
         spellings(source).iter().any(|source| {
@@ -197,18 +240,11 @@ pub fn refuse_committed_files(resource: &Resource, artifact: &Path) -> Result<()
                 .any(|artifact| artifact.starts_with(source) || source.starts_with(artifact))
         })
     };
-    // A committed source takes only the version the person saved in Kitling.
-    let refused = resource.sources.iter().any(|source| {
+    resource.sources.iter().any(|source| {
         source.scope == Scope::Project
-            && !source.accepts_write_of(resource.bundle_digest.as_str())
+            && matches_source(source)
             && (overlaps(Path::new(&source.logical_path)) || overlaps(Path::new(&source.real_path)))
-    });
-    if refused {
-        return Err(HarnessError::CommittedFile {
-            path: artifact.to_path_buf(),
-        });
-    }
-    Ok(())
+    })
 }
 
 fn spellings(path: &Path) -> Vec<PathBuf> {

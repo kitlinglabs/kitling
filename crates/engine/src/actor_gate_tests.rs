@@ -178,7 +178,6 @@ fn only_the_app_makes_the_users_other_decisions() -> Result<(), Box<dyn Error>> 
             resource_id: resource(),
             target_ids: vec![target_id],
         },
-        LibraryMutation::DismissAutoSyncNotice,
         LibraryMutation::DeclineFiles {
             resource_id: resource(),
             declines: Vec::new(),

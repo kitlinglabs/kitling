@@ -140,8 +140,12 @@ fn main() {
     // One id names this session in its first log record and in the session marker, so the next
     // launch can find the lines of a session that didn't quit cleanly.
     let session_id = uuid::Uuid::new_v4().to_string();
-    let logging = infrastructure::logging::initialize(&session_id);
     let session_marker = infrastructure::session_marker::SessionMarker::in_support_folder();
+    let panic_record_path = session_marker
+        .as_ref()
+        .map(infrastructure::session_marker::SessionMarker::panic_path);
+    let logging = infrastructure::logging::initialize(&session_id, panic_record_path);
+    let (signal_guard, termination_signals) = infrastructure::signals::install();
     let unclean_exit = std::thread::spawn(move || {
         infrastructure::session_marker::SessionMarker::in_support_folder()
             .and_then(|marker| marker.begin(&session_id))
@@ -197,14 +201,39 @@ fn main() {
         }
     });
     app.run(move |cx: &mut App| {
-        // Dropping the guard flushes the log, so it is the last step of shutdown; removing the
-        // session marker just before says this session quit cleanly.
-        desktop_app::supervisor::AfterShutdown::install(cx, move || {
-            if let Some(marker) = &session_marker {
-                marker.end();
+        // Every subsystem that drains background work on quit claims a token from `ShutdownDrain`.
+        // This single quit hook waits for all of them, then drops `CleanShutdownGuard` so the
+        // session marker is removed (even if `SHUTDOWN_TIMEOUT` cuts a slow drain short, unless
+        // panicking) and the log flushes last.
+        desktop_app::shutdown::ShutdownDrain::install(cx);
+        let mut clean_shutdown = Some(infrastructure::session_marker::CleanShutdownGuard::new(
+            session_marker,
+            logging,
+            signal_guard,
+        ));
+        cx.on_app_quit(move |cx| {
+            let wait = desktop_app::shutdown::prepare_wait(cx);
+            let mut guard = clean_shutdown.take();
+            if let Some(guard) = &mut guard {
+                guard.mark_clean_quit();
             }
-            drop(logging);
-        });
+            async move {
+                let _guard = guard;
+                if let Some(wait) = wait {
+                    wait.wait().await;
+                }
+            }
+        })
+        .detach();
+        // Route SIGINT / SIGTERM into GPUI's normal quit path so `cargo run` Ctrl-C and OS
+        // termination flush logs, unlink the CLI socket, and clear the session marker.
+        cx.spawn(async move |cx| {
+            if let Ok(signal) = termination_signals.recv().await {
+                tracing::info!(signal, "termination signal received; quitting Kitling");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         desktop_app::help::CrashNotice::install(
             unclean_exit
                 .join()
@@ -305,7 +334,6 @@ fn main() {
         }) && let Err(error) = open_main_window(data_root, initial_fresh_library, cx)
         {
             tracing::warn!(error = %error, "failed to open Kitling window");
-            MenuBarHost::prepare_for_quit(cx);
             cx.quit();
         }
         // Read for the process lifetime, so the task is detached.

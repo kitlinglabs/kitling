@@ -21,9 +21,12 @@ watch = [{ root = "config" }, { root = "shared_agents", when_primary_dir = true 
 layouts = [{ dir_name = ".agents", layout = "user-shared-skills" }]
 default_layout = "user"
 
+# Codex custom prompts (~/.codex/prompts) are deprecated; user Commands stay out of Codex
+# while legacy prompt files are still discovered into the Library.
 [[user.targets]]
 identity = "user"
 root = "config"
+kinds = ["skill", "agent", "instruction"]
 install = { skill = "home" }
 
 [project]
@@ -73,6 +76,7 @@ agent_extension = "toml"
 paths = { user = ".agents/skills/{slug}", project = ".agents/skills/{slug}" }
 description_limit = 1024
 user_readers = ["cursor", "deepseek", "pi", "gemini", "copilot", "amp"]
+project_readers = ["cursor", "deepseek", "pi", "gemini", "copilot"]
 capability_files = [{ path = "agents/openai.yaml", keys = ["dependencies"] }]
 
 [[skill.supplemental]]
@@ -126,6 +130,9 @@ cache = "plugins/cache"
 kinds = ["skill"]
 user_settings = "config.toml"
 project_settings = [".codex/config.toml"]
+# Codex ships and updates its own bundled/runtime marketplaces as local folders; Kitling still
+# reads their skills so it doesn't duplicate them, but never brings them into the Library.
+bundled_marketplaces = ["openai-bundled", "openai-primary-runtime"]
 
 # Headless eval trials (docs/evals-plan.md, Runner). CODEX_HOME and HOME both point into the
 # trial home, so neither ~/.codex nor ~/.agents loads; the login file is linked in.

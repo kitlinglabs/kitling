@@ -14,12 +14,12 @@ use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent
 use crate::routes::resources::version_history::{VersionHistory, VersionHistoryEvent};
 use crate::routes::settings::settings_route::{HeldNavigation, SettingsRoute};
 use crate::shell::desktop_shell::{MutationState, MutationTicket};
+use crate::shell::native_sheet::NativeSheetHandle;
 use crate::shell::shell_state::ShellState;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use domain::identifiers::ResourceId;
 use engine::read_models::LibraryStatusReadModel;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Window};
-use gpui_component::WindowExt as _;
 
 pub(crate) enum ResourceEditorEvent {
     Saved {
@@ -39,6 +39,7 @@ pub(crate) enum ResourceEditorEvent {
 pub(crate) struct ResourceEditorController {
     pub(super) state: Entity<ResourceEditorState>,
     pub(super) creation: ResourceCreation,
+    pub(super) active_sheet: Option<NativeSheetHandle>,
     pub(super) library: Entity<LibrarySessionController>,
     pub(super) library_route: Entity<LibraryRoute>,
     pub(super) resource_route: Entity<ResourceRoute>,
@@ -129,6 +130,7 @@ impl ResourceEditorController {
         Self {
             state,
             creation: ResourceCreation::default(),
+            active_sheet: None,
             library,
             library_route,
             resource_route,
@@ -182,16 +184,15 @@ impl ResourceEditorController {
         });
     }
 
-    pub(crate) fn reset_for_library_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sheet_open = self.intent(cx).is_some()
-            && !self.creation.create_dialog_open()
-            && self.settings_route.read(cx).instruction_target().is_none();
+    pub(crate) fn reset_for_library_switch(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The session ends first, so closing the sheet asks nothing.
         self.update_state(cx, ResourceEditorState::reset_for_library_switch);
         self.creation.end_creation();
         self.discard.end();
-        if !self.close_resource_create_dialog(window, cx) && sheet_open {
-            window.close_sheet(cx);
-        }
+        self.close_active_sheet(cx);
     }
 }

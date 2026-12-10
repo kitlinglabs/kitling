@@ -75,7 +75,7 @@ fn a_trust_grant_answered_after_a_reopen_closes_the_sheet(cx: &mut gpui::TestApp
         matches!(phase(&view, cx), ProjectTrustPhase::Closed),
         "the sheet did not end after its grant answered"
     );
-    assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
+    assert_eq!(crate::test_harness::dialog_layers(cx), 0);
 }
 
 #[gpui::test]
@@ -94,7 +94,7 @@ fn a_trust_grant_answered_after_a_switch_does_not_reach_the_new_library(
         matches!(phase(&view, cx), ProjectTrustPhase::Closed),
         "the old Library's sheet stayed over the new one"
     );
-    assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
+    assert_eq!(crate::test_harness::dialog_layers(cx), 0);
     assert_eq!(
         view.read_with(cx, |view, cx| {
             view.library_route.read(cx).model().projects.len()
@@ -140,7 +140,7 @@ fn trusted_after_reopening(
 }
 
 fn has_dialog(cx: &mut VisualTestContext) -> bool {
-    cx.update(gpui_component::WindowExt::has_active_dialog)
+    crate::test_harness::dialog_layers(cx) > 0
 }
 
 fn press_trust(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
@@ -502,4 +502,144 @@ fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::Tes
         "Change source folder stayed"
     );
     assert!(!has_dialog(cx), "Change source folder's dialog stayed");
+}
+
+#[gpui::test]
+fn adding_a_clean_project_in_the_app_auto_syncs_without_review(cx: &mut gpui::TestAppContext) {
+    use domain::harness::HarnessId;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let home = root.path().join("home");
+    for dir in [".claude", ".codex", ".cursor"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap_or_else(|error| panic!("{error}"));
+    }
+    let project = root.path().join("ember");
+    let skill = project.join(".claude/skills/ios-accessibility");
+    std::fs::create_dir_all(&skill).unwrap_or_else(|error| panic!("{error}"));
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: ios-accessibility\ndescription: Expert guidance on iOS accessibility\n---\n\n# iOS Accessibility\n",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+
+    let (view, cx) = crate::test_harness::open_library_at_home(
+        cx,
+        &library,
+        &home,
+        [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor],
+    );
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.add_project_from_path(&project, window, cx);
+        });
+    });
+    settle_library(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    settle_library(cx);
+
+    let summary = view.read_with(cx, |view, cx| {
+        view.library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .as_ref()
+            .and_then(|status| {
+                status
+                    .projects
+                    .iter()
+                    .find(|project| project.name == "ember")
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("ember project summary missing"))
+    });
+    assert!(summary.trusted, "a clean project should auto-trust on add");
+    assert!(
+        !summary.needs_trust,
+        "a clean project should not show the review banner"
+    );
+    assert_eq!(
+        crate::routes::library::project_page_header::ProjectBanner::of(&summary),
+        None
+    );
+    assert!(
+        project
+            .join(".agents/skills/ios-accessibility/SKILL.md")
+            .is_file(),
+        "Codex should receive the clean project skill immediately"
+    );
+    assert!(
+        !project.join(".cursor/skills").exists(),
+        "Cursor reads .claude/skills and .agents/skills, so no .cursor/skills folder should be created"
+    );
+}
+
+#[gpui::test]
+fn adding_a_project_with_permissions_stays_untrusted_for_review(cx: &mut gpui::TestAppContext) {
+    use domain::harness::HarnessId;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let home = root.path().join("home");
+    for dir in [".claude", ".codex", ".cursor"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap_or_else(|error| panic!("{error}"));
+    }
+    let project = root.path().join("deploy-app");
+    let skill = project.join(".claude/skills/deploy");
+    std::fs::create_dir_all(&skill).unwrap_or_else(|error| panic!("{error}"));
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: deploy\ndescription: Deploy the app\nallowed-tools: Bash(git push:*)\n---\n\n# Deploy\n",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+
+    let (view, cx) = crate::test_harness::open_library_at_home(
+        cx,
+        &library,
+        &home,
+        [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor],
+    );
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.add_project_from_path(&project, window, cx);
+        });
+    });
+    settle_library(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    settle_library(cx);
+
+    let summary = view.read_with(cx, |view, cx| {
+        view.library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .as_ref()
+            .and_then(|status| {
+                status
+                    .projects
+                    .iter()
+                    .find(|project| project.name == "deploy-app")
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("deploy-app project summary missing"))
+    });
+    assert!(
+        !summary.trusted,
+        "a project requesting tool permissions must not auto-trust"
+    );
+    assert!(summary.needs_trust);
+    assert_eq!(
+        crate::routes::library::project_page_header::ProjectBanner::of(&summary),
+        Some(crate::routes::library::project_page_header::ProjectBanner::NotCopied)
+    );
+    assert!(
+        !project.join(".agents/skills").exists(),
+        "flagged project skills stay withheld until reviewed"
+    );
 }

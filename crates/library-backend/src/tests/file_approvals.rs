@@ -126,10 +126,10 @@ pub(super) fn imported_id(result: CommandResult) -> Result<ResourceId, Box<dyn E
     Ok(resource_id)
 }
 
-fn cursor_target(fixture: &Fixture) -> Result<HarnessTarget, Box<dyn Error>> {
+fn harness_target(fixture: &Fixture, harness: HarnessId) -> Result<HarnessTarget, Box<dyn Error>> {
     let mut snapshot = load_test_snapshot(fixture.library.path())?;
     apply_harness_inventory(&mut snapshot, &fixture.environment);
-    user_target(&snapshot.targets, HarnessId::Cursor)
+    user_target(&snapshot.targets, harness)
 }
 
 pub(super) fn detail(
@@ -151,7 +151,15 @@ pub(super) fn deliver(
     fixture: &Fixture,
     resource_id: &ResourceId,
 ) -> Result<engine::target_application::TargetInstallPlan, Box<dyn Error>> {
-    let target = cursor_target(fixture)?;
+    deliver_to(fixture, resource_id, HarnessId::Cursor)
+}
+
+fn deliver_to(
+    fixture: &Fixture,
+    resource_id: &ResourceId,
+    harness: HarnessId,
+) -> Result<engine::target_application::TargetInstallPlan, Box<dyn Error>> {
+    let target = harness_target(fixture, harness)?;
     let detail = detail(fixture, resource_id)?;
     let CommandResult::TargetInstallPlan { plan } =
         fixture
@@ -460,7 +468,7 @@ fn deselected_targets_are_skipped_by_automatic_delivery() -> Result<(), Box<dyn 
         .collect();
     let resource_id = imported_id(import_as(&fixture, &folder, reviewed, Actor::app())?)?;
     let excluded = detail(&fixture, &resource_id)?;
-    let target = cursor_target(&fixture)?;
+    let target = harness_target(&fixture, HarnessId::Cursor)?;
     assert!(!engine::target_application::automatic_target_is_eligible(
         &excluded, &target
     ));
@@ -1069,14 +1077,17 @@ fn adopt_native_skill(
 #[test]
 fn a_natively_adopted_script_is_delivered_0755_without_an_approval() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
+    fs::create_dir_all(fixture.home.path().join(".codex"))?;
     let (adopted, _) = adopt_native_skill(&fixture, SKILL, true)?;
     assert!(
         approvals(&fixture, &adopted.id)?.is_empty(),
         "neither a script nor an entrypoint without capability fields has anything to approve"
     );
 
-    // Cursor reads the Claude Code folder, so delivery restores the shared native copy.
-    let plan = deliver(&fixture, &adopted.id)?;
+    // Cursor shares the untouched ~/.claude/skills copy (no rewrite needed), while Codex gets a
+    // fresh copy whose script lands 0755 without an approval.
+    assert!(deliver(&fixture, &adopted.id)?.plan.changes.is_empty());
+    let plan = deliver_to(&fixture, &adopted.id, HarnessId::Codex)?;
     let delivered = |name: &str| {
         plan.plan
             .changes
@@ -1096,6 +1107,7 @@ fn a_natively_adopted_script_is_delivered_0755_without_an_approval() -> Result<(
 #[test]
 fn natively_adopted_capability_fields_are_approved_and_delivered() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
+    fs::create_dir_all(fixture.home.path().join(".codex"))?;
     let (adopted, _) = adopt_native_skill(&fixture, SKILL_WITH_TOOLS, false)?;
     let approved = approvals(&fixture, &adopted.id)?;
     assert!(
@@ -1106,7 +1118,8 @@ fn natively_adopted_capability_fields_are_approved_and_delivered() -> Result<(),
         "the user's own capability fields are approved: {approved:?}"
     );
 
-    let plan = deliver(&fixture, &adopted.id)?;
+    assert!(deliver(&fixture, &adopted.id)?.plan.changes.is_empty());
+    let plan = deliver_to(&fixture, &adopted.id, HarnessId::Codex)?;
     let entrypoint = plan
         .plan
         .changes

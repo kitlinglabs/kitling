@@ -1232,6 +1232,8 @@ pub struct Window {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) invalidator: WindowInvalidator,
     pub(crate) removed: bool,
+    pub(crate) sheet_parent: Option<AnyWindowHandle>,
+    pub(crate) sheet_dismissing: bool,
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     pub(crate) display_id: Option<DisplayId>,
     pub(crate) display_observers: SingleSubscriberSet<AnyObserver>,
@@ -1676,6 +1678,10 @@ impl Window {
             constrain_to_screen,
         } = options;
 
+        let sheet_parent = match &kind {
+            crate::WindowKind::Sheet(sheet) => Some(sheet.parent),
+            _ => None,
+        };
         let initial_window_title = titlebar
             .as_ref()
             .and_then(|titlebar| titlebar.title.clone());
@@ -2441,6 +2447,8 @@ impl Window {
             handle,
             invalidator,
             removed: false,
+            sheet_parent,
+            sheet_dismissing: false,
             platform_window,
             display_id,
             display_observers: SingleSubscriberSet::new(),
@@ -2750,6 +2758,16 @@ impl Window {
     /// Close this window.
     pub fn remove_window(&mut self) {
         self.removed = true;
+    }
+
+    /// Returns the non-dismissing modal sheet currently attached to this window, if any.
+    pub fn attached_sheet(&self, cx: &App) -> Option<AnyWindowHandle> {
+        cx.attached_sheet(self.handle)
+    }
+
+    /// Returns the parent window this window is attached to as a modal sheet, if any.
+    pub fn sheet_parent(&self) -> Option<AnyWindowHandle> {
+        self.sheet_parent
     }
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.

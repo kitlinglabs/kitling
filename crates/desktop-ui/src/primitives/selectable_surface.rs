@@ -3,10 +3,11 @@
 use gpui::{App, StatefulInteractiveElement, Styled, prelude::FluentBuilder};
 use gpui_component::ActiveTheme as _;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SurfaceFill {
     Raised,
     Flush,
+    Transparent,
 }
 
 pub trait SelectableSurface: StatefulInteractiveElement + Styled + FluentBuilder + Sized {
@@ -26,11 +27,12 @@ pub trait SelectableSurface: StatefulInteractiveElement + Styled + FluentBuilder
                 (true, _) => theme.list_active,
                 (false, SurfaceFill::Raised) => theme.secondary,
                 (false, SurfaceFill::Flush) => theme.background,
+                (false, SurfaceFill::Transparent) => theme.transparent,
             })
             .when(disabled, |this| this.opacity(0.55))
             .when(!disabled, Styled::cursor_pointer)
             .when(!disabled && !selected, |this| {
-                this.hover(|style| style.bg(theme.list_hover))
+                this.hover(|style| style.bg(theme.list_hover).text_color(theme.foreground))
                     .active(|style| style.bg(theme.secondary_active))
             })
             // A band inside the ring border: a selected surface's border can be the color of

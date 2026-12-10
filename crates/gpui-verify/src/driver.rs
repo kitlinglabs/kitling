@@ -45,6 +45,10 @@ pub trait Driver {
         update: impl FnOnce(&mut Window, &mut App) -> T,
     ) -> Result<T, WindowGone>;
 
+    /// Draws the mounted window and any attached sheet so both stay current before capture.
+    fn draw_all(&mut self) -> Result<(), WindowGone> {
+        self.update_window(|window, cx| window.draw(cx).clear(cx))
+    }
     fn run_until_parked(&mut self);
 
     fn advance_clock(&mut self, by: Duration);
@@ -57,12 +61,23 @@ impl Driver for VisualTestContext {
         &mut self,
         update: impl FnOnce(&mut Window, &mut App) -> T,
     ) -> Result<T, WindowGone> {
-        let window = gpui::VisualContext::window_handle(self);
+        let parent = gpui::VisualContext::window_handle(self);
+        let target = self.cx.update(|cx| topmost_sheet_or_self(parent, cx));
         self.cx
-            .update_window(window, |_, window, cx| update(window, cx))
+            .update_window(target, |_, window, cx| update(window, cx))
             .map_err(|error| WindowGone::new(&error))
     }
 
+    fn draw_all(&mut self) -> Result<(), WindowGone> {
+        let parent = gpui::VisualContext::window_handle(self);
+        let windows = self.cx.update(|cx| sheet_chain(parent, cx));
+        for handle in windows {
+            self.cx
+                .update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                .map_err(|error| WindowGone::new(&error))?;
+        }
+        Ok(())
+    }
     fn run_until_parked(&mut self) {
         self.cx.run_until_parked();
     }
@@ -87,16 +102,50 @@ impl<'cx> PlatformWindow<'cx> {
     }
 }
 
+fn sheet_chain(root: AnyWindowHandle, cx: &App) -> Vec<AnyWindowHandle> {
+    let mut chain = vec![root];
+    let mut current = root;
+    while let Some(sheet) = cx.attached_sheet(current) {
+        if chain.contains(&sheet) {
+            break;
+        }
+        chain.push(sheet);
+        current = sheet;
+    }
+    chain
+}
+
+fn topmost_sheet_or_self(root: AnyWindowHandle, cx: &App) -> AnyWindowHandle {
+    let mut current = root;
+    while let Some(sheet) = cx.attached_sheet(current) {
+        if sheet == current {
+            break;
+        }
+        current = sheet;
+    }
+    current
+}
+
 impl Driver for PlatformWindow<'_> {
     fn update_window<T>(
         &mut self,
         update: impl FnOnce(&mut Window, &mut App) -> T,
     ) -> Result<T, WindowGone> {
+        let target = self.cx.update(|cx| topmost_sheet_or_self(self.window, cx));
         self.cx
-            .update_window(self.window, |_, window, cx| update(window, cx))
+            .update_window(target, |_, window, cx| update(window, cx))
             .map_err(|error| WindowGone::new(&error))
     }
 
+    fn draw_all(&mut self) -> Result<(), WindowGone> {
+        let windows = self.cx.update(|cx| sheet_chain(self.window, cx));
+        for handle in windows {
+            self.cx
+                .update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                .map_err(|error| WindowGone::new(&error))?;
+        }
+        Ok(())
+    }
     fn run_until_parked(&mut self) {
         self.cx.run_until_parked();
     }
@@ -137,14 +186,14 @@ fn settle_watching(
     for round in 1..=MAX_SETTLE_ROUNDS {
         if watch.is_empty() {
             driver.run_until_parked();
-            driver.update_window(|window, cx| window.draw(cx).clear(cx))?;
+            driver.draw_all()?;
         } else {
             observe(driver, watch, moment, round)?;
             let executor = driver.executor();
             while executor.tick() {
                 observe(driver, watch, moment, round)?;
             }
-            driver.update_window(|window, cx| window.draw(cx).clear(cx))?;
+            driver.draw_all()?;
             observe(driver, watch, moment, round)?;
         }
         queued = queued_tasks(&driver.executor());

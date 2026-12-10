@@ -163,6 +163,11 @@ fn an_added_project_starts_untrusted_and_summarises_its_harness_files() -> Resul
     assert_eq!(summary.capability_fields, 1);
     assert!(summary.needs_trust);
     assert!(project_needs_trust(&fixture)?);
+    assert_eq!(summary.source_folders, [".claude/skills"]);
+    assert_eq!(summary.target_harnesses, [HarnessId::Codex]);
+    assert_eq!(summary.target_folders, [".agents/skills"]);
+    assert_eq!(summary.permissions.len(), 1);
+    assert_eq!(summary.permissions[0].resource_slug, "deploy");
 
     let resource_id = load_test_snapshot(fixture.library.path())?
         .resources
@@ -506,5 +511,57 @@ fn removing_a_project_with_a_project_receipt() -> Result<(), Box<dyn Error>> {
         store.installations_for_resource(&resource.id)?,
         [] as [domain::installation::InstallationReceipt; 0]
     );
+    Ok(())
+}
+
+#[test]
+fn summary_reports_no_new_folders_when_active_harnesses_already_read_source_folder()
+-> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    let project_root = tempdir()?;
+    fs::create_dir_all(home.path().join(".claude"))?;
+    fs::create_dir_all(home.path().join(".cursor"))?;
+    write_skill(project_root.path(), "deploy", None)?;
+    ResourceAuthoring::default()
+        .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
+    let coordinator = test_coordinator(SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        HarnessEnvironment::for_home(home.path()),
+        HarnessConfiguration::new(true, [HarnessId::ClaudeCode, HarnessId::Cursor]),
+    ));
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::Project { project_id, .. },
+        ..
+    } = coordinator.mutate(LibraryMutation::AddProject {
+        input: AddProjectInput {
+            name: "ember".into(),
+            path: project_root.path().display().to_string(),
+        },
+    })?
+    else {
+        return Err("project add did not complete".into());
+    };
+    let fixture = ProjectFixture {
+        library,
+        home,
+        project_root,
+        coordinator,
+        project_id,
+    };
+    adopt_project_files(&fixture)?;
+    let summary = summary(&fixture)?;
+    assert_eq!(summary.source_folders, [".claude/skills"]);
+    assert!(
+        summary.target_harnesses.is_empty(),
+        "Cursor already reads .claude/skills: {:?}",
+        summary.target_harnesses
+    );
+    assert!(
+        summary.target_folders.is_empty(),
+        "no new folders should be written: {:?}",
+        summary.target_folders
+    );
+    assert!(summary.covered_by_source);
     Ok(())
 }

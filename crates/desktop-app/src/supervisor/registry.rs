@@ -29,7 +29,7 @@ use engine::{
     usage::ActivityScanRequest,
 };
 use futures::future::Shared;
-use gpui::{App, AppContext as _, Entity, Task};
+use gpui::{App, AppContext as _, BackgroundExecutor, Entity, Task};
 use runtime::harness_host::HarnessHost;
 use runtime::library::BackendCoordinator;
 use runtime::{
@@ -49,10 +49,24 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 pub(super) type OpeningLibrary = Shared<Task<Result<(), SupervisorError>>>;
+
+pub(super) enum OpenHandoff {
+    Pending,
+    Opening,
+    Ready(Box<OpenedLibrary>),
+    Taken,
+    ShuttingDown,
+}
+
+pub(super) struct OpeningEntry {
+    pub(super) task: OpeningLibrary,
+    pub(super) handoff: Arc<Mutex<OpenHandoff>>,
+    pub(super) background_done: Receiver<()>,
+}
 
 pub(super) type HarnessDetector =
     Arc<dyn Fn(&HarnessHost) -> HarnessConfigurationReadModel + Send + Sync>;
@@ -78,7 +92,7 @@ pub(super) struct LibraryRegistry {
     /// is only known once its owner has created or read it. Each open is one shared task the
     /// registry owns, so concurrent registrations of one folder await it instead of racing for
     /// its owner lock, and a caller dropping its registration never abandons a half-open Library.
-    pub(super) opening: HashMap<PathBuf, OpeningLibrary>,
+    pub(super) opening: HashMap<PathBuf, OpeningEntry>,
     pub(super) harness_availability: Option<Entity<HarnessAvailability>>,
     pub(super) root_changes: Vec<engine::harness_catalog::TargetRootChange>,
     #[cfg(any(test, feature = "test-support"))]
@@ -202,9 +216,24 @@ const AGENT_SERVER_DRAIN: std::time::Duration = std::time::Duration::from_millis
 
 #[derive(Default)]
 pub(super) struct ShutdownWork {
-    pub(super) opening: Vec<OpeningLibrary>,
-    pub(super) tasks: Vec<Task<()>>,
+    pub(super) opening_done: Vec<Receiver<()>>,
+    pub(super) background_drops: Vec<Task<()>>,
     pub(super) agent_server_drained: Option<Receiver<()>>,
+}
+
+impl ShutdownWork {
+    pub(super) async fn drain(self) {
+        for done in self.opening_done {
+            let _ = done.recv().await;
+        }
+        for drop_task in self.background_drops {
+            drop_task.await;
+        }
+        if let Some(drained) = self.agent_server_drained {
+            // Closed, never sent on, once the socket server finished draining.
+            let _ = drained.recv().await;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -885,19 +914,47 @@ impl LibraryRegistry {
     /// on a lane are answered with a cancellation before the server drains its sessions. The
     /// drain waits for those sessions, so it runs on its own thread: the returned receiver
     /// closes when it finishes, and the caller awaits it instead of blocking the main thread.
-    pub(super) fn take_shutdown_tasks(&mut self) -> ShutdownWork {
+    pub(super) fn take_shutdown_tasks(
+        &mut self,
+        background: Option<&BackgroundExecutor>,
+    ) -> ShutdownWork {
         if self.shutting_down {
             return ShutdownWork::default();
         }
         self.shutting_down = true;
         // Detection only reads; a pass in flight is cancelled rather than awaited.
         self.harness_detection_pass = None;
-        let opening = std::mem::take(&mut self.opening).into_values().collect();
+        let mut opening_done = Vec::new();
+        let mut background_drops = Vec::new();
+        for entry in std::mem::take(&mut self.opening).into_values() {
+            let previous = std::mem::replace(
+                &mut *entry.handoff.lock().unwrap_or_else(PoisonError::into_inner),
+                OpenHandoff::ShuttingDown,
+            );
+            match previous {
+                OpenHandoff::Opening => opening_done.push(entry.background_done),
+                OpenHandoff::Ready(opened) => {
+                    if let Some(background) = background {
+                        background_drops.push(background.spawn(async move { drop(opened) }));
+                    } else {
+                        drop(opened);
+                    }
+                }
+                OpenHandoff::Pending | OpenHandoff::Taken | OpenHandoff::ShuttingDown => {}
+            }
+            drop(entry.task);
+        }
         let registrations = std::mem::take(&mut self.libraries);
-        // Lane tasks and the watch task each hold a scheduler clone, so dropping the
-        // registration never closes their wake channels: each host's teardown closes them.
-        for library in registrations.keys() {
-            self.agent_hosts.remove(library);
+        // Close every host and scheduler before draining the socket server, so CLI requests
+        // waiting on a lane are answered with a cancellation first. Foreground lane and watch
+        // tasks are dropped rather than awaited: GPUI's native `App::shutdown` blocks the main
+        // thread without pumping foreground tasks, so awaiting them there deadlocks until
+        // `SHUTDOWN_TIMEOUT`. Watchers drop their native FSEvents handles off the foreground via
+        // `BackgroundDrop`.
+        for (library, registration) in registrations {
+            self.agent_hosts.remove(&library);
+            registration.scheduler.close();
+            drop(registration);
         }
         // A server still binding is stopped by its start task once it sees `shutting_down`.
         let agent_server_drained = match std::mem::take(&mut self.agent_server) {
@@ -905,11 +962,8 @@ impl LibraryRegistry {
             AgentServer::Stopped | AgentServer::Starting | AgentServer::Failed(_) => None,
         };
         ShutdownWork {
-            opening,
-            tasks: registrations
-                .into_values()
-                .flat_map(LibraryRegistration::into_tasks)
-                .collect(),
+            opening_done,
+            background_drops,
             agent_server_drained,
         }
     }

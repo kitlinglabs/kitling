@@ -634,24 +634,61 @@ impl LibraryBackend for SqliteLibraryBackend {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        let summary = self.with_projection_index_store(|store| {
-            let projects = store.projects()?;
-            let project = projects
-                .iter()
-                .find(|project| project.id == project_id)
-                .ok_or_else(|| {
-                    LibraryError::NotFound(format!("project {project_id} was not found"))
-                })?;
-            let trust = store
-                .project_trust_records(None)?
-                .into_iter()
-                .find(|trust| trust.project_id == project_id);
-            Ok(ProjectTrustSummary::build(
-                project,
-                trust.as_ref(),
-                &store.project_resource_reviews(&crate::RULES, project_id)?,
-            ))
-        })?;
+        let (project, projects, trust, reviews, delivery_states) = self
+            .with_projection_index_store(|store| {
+                let projects = store.projects()?;
+                let project = projects
+                    .iter()
+                    .find(|project| project.id == project_id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        LibraryError::NotFound(format!("project {project_id} was not found"))
+                    })?;
+                let trust = store
+                    .project_trust_records(None)?
+                    .into_iter()
+                    .find(|trust| trust.project_id == project_id);
+                let reviews = store.project_resource_reviews(&crate::RULES, project_id)?;
+                let mut delivery_states = Vec::with_capacity(reviews.len());
+                for review in &reviews {
+                    let id = review.resource.id.as_str();
+                    delivery_states.push(ProjectDeliveryState {
+                        head_revision_id: store
+                            .resource_head(&review.resource.id)?
+                            .map(|head| head.revision_id),
+                        off: store.is_off(id)?,
+                        excluded_target_ids: store.delivery_exclusions(id)?,
+                        installation_receipts: store.installations_for_resource(id)?,
+                    });
+                }
+                Ok((project, projects, trust, reviews, delivery_states))
+            })?;
+        let mut summary = ProjectTrustSummary::build(&project, trust.as_ref(), &reviews);
+        if !reviews.is_empty() {
+            let active_harnesses = self
+                .harness_configuration
+                .active_harnesses(&self.harness_environment);
+            let mut snapshot = LibrarySnapshot {
+                schema_version: domain::library::PortablePackageVersion,
+                resources: Vec::new(),
+                projects: projects.clone(),
+                targets: Vec::new(),
+                installation_receipts: Vec::new(),
+                history: Vec::new(),
+                harnesses: Vec::new(),
+                ignored_source_paths: None,
+            };
+            self.apply_inventory(&mut snapshot);
+            populate_project_trust_delivery(
+                &mut summary,
+                project_id,
+                &reviews,
+                &delivery_states,
+                &projects,
+                &snapshot.targets,
+                &active_harnesses,
+            );
+        }
         Ok(OperationResult::Completed(summary))
     }
 
@@ -2092,4 +2129,138 @@ fn can_alias_linked_delivery(alias: HarnessId) -> bool {
             .into_iter()
             .any(|kind| harnesses::spec::linked_delivery_eligible(owner, alias, kind))
         })
+}
+
+struct ProjectDeliveryState {
+    head_revision_id: Option<domain::identifiers::RevisionId>,
+    off: bool,
+    excluded_target_ids: Vec<String>,
+    installation_receipts: Vec<domain::installation::InstallationReceipt>,
+}
+
+fn project_trust_resource_detail(
+    resource: &domain::resource::Resource,
+    state: &ProjectDeliveryState,
+    projects: &[domain::library::Project],
+    project_targets: &[domain::installation::HarnessTarget],
+) -> Option<ResourceDetail> {
+    let head_revision_id = state.head_revision_id.clone()?;
+    Some(ResourceDetail {
+        resource: resource.clone(),
+        head_revision_id,
+        head_origin: None,
+        projects: projects.to_vec(),
+        targets: project_targets.to_vec(),
+        installation_receipts: state.installation_receipts.clone(),
+        withheld_by_project: false,
+        excluded_target_ids: state.excluded_target_ids.clone(),
+        off: state.off,
+        awaiting_approval: 0,
+        declined_permissions: Vec::new(),
+        permissions_unreadable: false,
+        plugin_provided: Vec::new(),
+        plugin_deferred: Vec::new(),
+        plugin_may_load: Vec::new(),
+        own_copy_targets: Vec::new(),
+        removable_copies: Vec::new(),
+        taken_instruction_files: Vec::new(),
+        instruction_overrides: Vec::new(),
+        taken_copies: Vec::new(),
+        recent_saved_copies: Vec::new(),
+    })
+}
+
+fn populate_project_trust_delivery(
+    summary: &mut ProjectTrustSummary,
+    project_id: &str,
+    reviews: &[engine::project_trust::ProjectResourceReview],
+    delivery_states: &[ProjectDeliveryState],
+    projects: &[domain::library::Project],
+    targets: &[domain::installation::HarnessTarget],
+    active_harnesses: &[HarnessId],
+) {
+    use domain::resource::{ResourceKind, Scope, SourceStatus};
+    let mut target_harnesses = Vec::new();
+    let mut target_folders = std::collections::BTreeSet::new();
+    let mut covered_by_source = false;
+    let project_targets = targets
+        .iter()
+        .filter(|target| {
+            target.scope == Scope::Project && target.project_id.as_deref() == Some(project_id)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    for (review, state) in reviews.iter().zip(delivery_states) {
+        let Some(detail) =
+            project_trust_resource_detail(&review.resource, state, projects, &project_targets)
+        else {
+            continue;
+        };
+        let live_source_harnesses = review
+            .resource
+            .sources
+            .iter()
+            .filter(|source| {
+                source.scope == Scope::Project
+                    && source.project_id.as_deref() == Some(project_id)
+                    && source.status != SourceStatus::Missing
+            })
+            .map(|source| source.harness)
+            .collect::<Vec<_>>();
+        let already_reads_source = |harness: HarnessId| {
+            live_source_harnesses.contains(&harness)
+                || (review.resource.kind == ResourceKind::Skill
+                    && live_source_harnesses.iter().any(|&source_harness| {
+                        harnesses::inventory::skill_folder_readers(source_harness, Scope::Project)
+                            .contains(&harness)
+                    }))
+        };
+        if review.resource.kind == ResourceKind::Skill {
+            let active_covering = active_harnesses
+                .iter()
+                .filter(|&&harness| already_reads_source(harness))
+                .count();
+            covered_by_source |= active_covering > 1
+                || active_harnesses.iter().any(|&harness| {
+                    !live_source_harnesses.contains(&harness) && already_reads_source(harness)
+                });
+        }
+        for target in &project_targets {
+            if !active_harnesses.contains(&target.harness)
+                || live_source_harnesses.contains(&target.harness)
+                || !engine::target_application::automatic_target_is_eligible(&detail, target)
+                || engine::target_application::served_through_a_reader(
+                    &detail,
+                    target,
+                    active_harnesses,
+                    harnesses::inventory::skill_folder_readers,
+                )
+            {
+                continue;
+            }
+            if !target_harnesses.contains(&target.harness) {
+                target_harnesses.push(target.harness);
+            }
+            if let Some(folder) =
+                harnesses::inventory::project_artifact_folder(target.harness, review.resource.kind)
+            {
+                target_folders.insert(folder);
+            }
+            if review.resource.kind == ResourceKind::Skill {
+                for reader in
+                    harnesses::inventory::skill_folder_readers(target.harness, Scope::Project)
+                {
+                    if active_harnesses.contains(&reader)
+                        && !already_reads_source(reader)
+                        && !target_harnesses.contains(&reader)
+                    {
+                        target_harnesses.push(reader);
+                    }
+                }
+            }
+        }
+    }
+    summary.target_harnesses = target_harnesses;
+    summary.target_folders = target_folders.into_iter().collect();
+    summary.covered_by_source = covered_by_source;
 }

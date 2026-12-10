@@ -60,6 +60,7 @@ paths = { user = "skills/{slug}", project = ".claude/skills/{slug}" }
 capability_fields = ["allowed-tools", "hooks", "model", "context", "agent"]
 description_limit = 1024
 user_readers = ["cursor", "amp"]
+project_readers = ["cursor", "copilot", "cline"]
 
 [agent]
 codec = "markdown-frontmatter"

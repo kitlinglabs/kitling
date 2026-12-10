@@ -102,17 +102,34 @@ pub(crate) fn delivered_command_harness(
         return None;
     }
     let locations = &candidate.item.locations;
-    locations
-        .iter()
-        .map(|location| location.harness)
-        .find(|&harness| {
-            locations.iter().all(|location| {
-                location.scope == domain::resource::Scope::User
-                    && harnesses::kitling_plugin::is_in_kitling_folder(
-                        environment,
-                        harness,
-                        std::path::Path::new(&location.logical_path),
-                    )
-            })
+    if locations.is_empty()
+        || !locations
+            .iter()
+            .all(|location| location.scope == domain::resource::Scope::User)
+    {
+        return None;
+    }
+    harnesses::spec::registry::HarnessRegistry::current()
+        .specs()
+        .find_map(|spec| {
+            let harness = domain::harness::HarnessId::parse(&spec.id).ok()?;
+            (spec.supports_kind(ResourceKind::Command)
+                && locations.iter().all(|location| {
+                    let logical = std::path::Path::new(&location.logical_path);
+                    let real = std::path::Path::new(&location.real_path);
+                    spec.is_in_plugin(environment, logical)
+                        || spec.is_in_plugin(environment, real)
+                        || harnesses::kitling_plugin::is_in_kitling_folder(
+                            environment,
+                            harness,
+                            logical,
+                        )
+                        || harnesses::kitling_plugin::is_in_kitling_folder(
+                            environment,
+                            harness,
+                            real,
+                        )
+                }))
+            .then_some(harness)
         })
 }

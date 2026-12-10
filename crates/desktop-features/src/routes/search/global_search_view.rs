@@ -3,11 +3,12 @@
 
 use crate::features::resource_components::resource_kind_icon;
 use crate::routes::paged_query_collection::TRY_AGAIN;
+use crate::routes::resources::resource_presenters::OFF;
 use crate::routes::search::global_search_route::{
     GlobalSearchEntry, GlobalSearchRoute, GlobalSearchRouteEvent, GlobalSearchTarget,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
-use desktop_ui::primitives::status::announce;
+use desktop_ui::primitives::status::{Tone as StatusTone, announce, badge as status_badge};
 use desktop_ui::tokens::SIDEBAR_ROW_HEIGHT;
 use gpui::{App, Entity, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
@@ -64,6 +65,12 @@ impl GlobalSearchView {
         let name = entry.name.clone();
         let detail = entry.detail.clone();
         let kind = entry.kind;
+        let off = entry.off;
+        let off_id: SharedString = match &entry.target {
+            GlobalSearchTarget::LibraryResource(id) => format!("global-search-off-{id}").into(),
+            GlobalSearchTarget::Prompt(id) => format!("global-search-off-prompt-{id}").into(),
+            GlobalSearchTarget::Context(id) => format!("global-search-off-context-{id}").into(),
+        };
         let is_context = matches!(entry.target, GlobalSearchTarget::Context(_));
         CommandItem::new().label(name.clone()).child(move |_, cx| {
             // The palette tints a selected row's text with the accent; as in the Library list,
@@ -74,17 +81,19 @@ impl GlobalSearchView {
                 .gap_3()
                 .child(
                     // The sidebar's marks: a folder for a Context, a page for a Prompt.
-                    kind.map_or_else(
-                        || {
-                            Icon::new(if is_context {
-                                IconName::FolderOpen
-                            } else {
-                                IconName::File
-                            })
-                        },
-                        |kind| Icon::new(resource_kind_icon(kind)),
-                    )
-                    .size_4(),
+                    div().flex_none().when(off, |icon| icon.opacity(0.6)).child(
+                        kind.map_or_else(
+                            || {
+                                Icon::new(if is_context {
+                                    IconName::FolderOpen
+                                } else {
+                                    IconName::File
+                                })
+                            },
+                            |kind| Icon::new(resource_kind_icon(kind)),
+                        )
+                        .size_4(),
+                    ),
                 )
                 .child(
                     v_flex()
@@ -92,10 +101,27 @@ impl GlobalSearchView {
                         .min_w_0()
                         .gap(px(1.))
                         .child(
-                            div()
-                                .truncate()
-                                .text_color(cx.theme().foreground)
-                                .child(name.clone()),
+                            h_flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(if off {
+                                            cx.theme().muted_foreground
+                                        } else {
+                                            cx.theme().foreground
+                                        })
+                                        .child(name.clone()),
+                                )
+                                .when(off, |this| {
+                                    this.child(
+                                        status_badge(off_id.clone(), OFF, StatusTone::Neutral)
+                                            .flex_none(),
+                                    )
+                                }),
                         )
                         .child(
                             div()

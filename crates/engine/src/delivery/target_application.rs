@@ -287,33 +287,60 @@ pub fn automatic_target_is_eligible(
         )
 }
 
-/// Whether `target` steps aside because another active Target already delivers this Skill into
-/// a folder `target`'s harness reads.
+/// Whether `target` steps aside because another active Target—or, at project scope, a live
+/// native copy in the repository—already delivers this Skill into a folder `target`'s harness
+/// reads.
 ///
-/// Decision 1: Pi and `DeepSeek` read Codex's
-/// `~/.agents/skills`, so they get no second copy of their own while Codex delivers it.
-/// `readers_of` names the harnesses that read a harness's user skills folder (spec
-/// `skill.user_readers`). Cursor always keeps its own `~/.cursor` copy, the folder Cursor Cloud
-/// Agents sync. Turning the other harness off brings the reader's own copy back, since only an
-/// active, eligible Target counts.
+/// At user scope, readers of `~/.agents/skills` (Pi, `DeepSeek`, Gemini CLI, GitHub Copilot, Amp)
+/// step aside while Codex delivers there, whereas Cursor keeps its own `~/.cursor` copy because
+/// Cursor Cloud Agents sync `~/.cursor`. At project scope, Kitling writes copies out of git via
+/// `.git/info/exclude`, so every reader of `.claude/skills` (Cursor, Copilot, Cline) or
+/// `.agents/skills` (Cursor, `DeepSeek`, Pi, Gemini CLI, Copilot) steps aside whenever that folder
+/// already holds the current Skill, leaving the repository with the fewest folders possible.
 #[must_use]
 pub fn served_through_a_reader(
     detail: &crate::read_models::ResourceDetail,
     target: &HarnessTarget,
     active_harnesses: &[HarnessId],
-    readers_of: impl Fn(HarnessId) -> Vec<HarnessId>,
+    readers_of: impl Fn(HarnessId, Scope) -> Vec<HarnessId>,
 ) -> bool {
-    detail.resource.kind == domain::resource::ResourceKind::Skill
-        && target.scope == Scope::User
-        && target.harness != HarnessId::Cursor
-        && detail.targets.iter().any(|other| {
-            other.id != target.id
-                && other.harness != target.harness
-                && other.scope == Scope::User
-                && active_harnesses.contains(&other.harness)
-                && readers_of(other.harness).contains(&target.harness)
-                && automatic_target_is_eligible(detail, other)
-        })
+    if detail.resource.kind != domain::resource::ResourceKind::Skill {
+        return false;
+    }
+    if target.scope == Scope::User && target.harness == HarnessId::Cursor {
+        return false;
+    }
+    let served_by_target = detail.targets.iter().any(|other| {
+        other.id != target.id
+            && other.harness != target.harness
+            && other.scope == target.scope
+            && other.project_id == target.project_id
+            && active_harnesses.contains(&other.harness)
+            && readers_of(other.harness, other.scope).contains(&target.harness)
+            && automatic_target_is_eligible(detail, other)
+    });
+    if served_by_target
+        || target.scope != Scope::Project
+        || detail.off
+        || detail.withheld_by_project
+    {
+        return served_by_target;
+    }
+    // A live Project copy already on disk at the Resource's current digest (for example, committed
+    // `.claude/skills/<slug>` even when Claude Code is not active on this Mac) already serves
+    // every harness that reads that folder.
+    detail.resource.sources.iter().any(|source| {
+        source.scope == Scope::Project
+            && source.project_id == target.project_id
+            && source.status != SourceStatus::Missing
+            && source.harness != target.harness
+            && source
+                .observed_digest
+                .as_deref()
+                .unwrap_or(&source.adopted_digest)
+                == detail.resource.bundle_digest.as_str()
+            && readers_of(source.harness, Scope::Project).contains(&target.harness)
+    })
 }
 
 /// Whether the repository's committed copy of `resource` already serves `target`: a Project
@@ -1743,10 +1770,22 @@ mod tests {
         }
     }
 
-    fn builtin_readers(harness: HarnessId) -> Vec<HarnessId> {
-        match harness {
-            HarnessId::ClaudeCode => vec![HarnessId::Cursor],
-            HarnessId::Codex => vec![HarnessId::Cursor, HarnessId::DeepSeek, HarnessId::Pi],
+    fn builtin_readers(harness: HarnessId, scope: Scope) -> Vec<HarnessId> {
+        match (harness, scope) {
+            (HarnessId::ClaudeCode, Scope::User) => vec![HarnessId::Cursor],
+            (HarnessId::ClaudeCode, Scope::Project) => {
+                vec![HarnessId::Cursor, HarnessId::Copilot, HarnessId::Cline]
+            }
+            (HarnessId::Codex, Scope::User) => {
+                vec![HarnessId::Cursor, HarnessId::DeepSeek, HarnessId::Pi]
+            }
+            (HarnessId::Codex, Scope::Project) => vec![
+                HarnessId::Cursor,
+                HarnessId::DeepSeek,
+                HarnessId::Pi,
+                HarnessId::Gemini,
+                HarnessId::Copilot,
+            ],
             _ => Vec::new(),
         }
     }
@@ -1826,6 +1865,116 @@ mod tests {
             &detail,
             &pi,
             &[HarnessId::Pi],
+            builtin_readers
+        ));
+    }
+
+    #[test]
+    fn project_readers_step_aside_for_claude_and_agents_folders() {
+        let project_id = "project-1";
+        let mut detail = reader_detail(&[
+            HarnessId::ClaudeCode,
+            HarnessId::Codex,
+            HarnessId::Cursor,
+            HarnessId::Pi,
+            HarnessId::Copilot,
+            HarnessId::OpenCode,
+        ]);
+        detail.projects = vec![Project {
+            id: project_id.into(),
+            name: "ember".into(),
+            path: "/ember".into(),
+            resource_ids: vec![detail.resource.id.to_string()],
+        }];
+        for target in &mut detail.targets {
+            target.scope = Scope::Project;
+            target.project_id = Some(project_id.into());
+        }
+        let active = [
+            HarnessId::ClaudeCode,
+            HarnessId::Codex,
+            HarnessId::Cursor,
+            HarnessId::Pi,
+            HarnessId::Copilot,
+            HarnessId::OpenCode,
+        ];
+        // Cursor, Pi, and Copilot step aside at project scope; Claude Code, Codex, and OpenCode
+        // keep their own project folders.
+        assert!(!served_through_a_reader(
+            &detail,
+            &target_of(&detail, HarnessId::ClaudeCode),
+            &active,
+            builtin_readers
+        ));
+        assert!(!served_through_a_reader(
+            &detail,
+            &target_of(&detail, HarnessId::Codex),
+            &active,
+            builtin_readers
+        ));
+        assert!(!served_through_a_reader(
+            &detail,
+            &target_of(&detail, HarnessId::OpenCode),
+            &active,
+            builtin_readers
+        ));
+        for reader in [HarnessId::Cursor, HarnessId::Pi, HarnessId::Copilot] {
+            assert!(
+                served_through_a_reader(
+                    &detail,
+                    &target_of(&detail, reader),
+                    &active,
+                    builtin_readers
+                ),
+                "{reader:?} should step aside at project scope"
+            );
+        }
+
+        // Even when Claude Code is not active on this Mac, a live `.claude/skills` native copy at
+        // the Resource's current digest still serves Cursor and Copilot.
+        let mut with_source = detail.clone();
+        let mut fields = test_resource().into_fields();
+        let digest = fields.bundle_digest.to_string();
+        fields.sources = vec![domain::resource::NativeSourceRef {
+            id: "src".into(),
+            harness: HarnessId::ClaudeCode,
+            scope: Scope::Project,
+            project_id: Some(project_id.into()),
+            logical_path: "/ember/.claude/skills/deploy".into(),
+            real_path: "/ember/.claude/skills/deploy".into(),
+            format: domain::resource::RepresentationFormat::AgentSkill,
+            adopted_digest: digest.clone(),
+            delivered_bundle_digest: None,
+            status: SourceStatus::InSync,
+            ownership: domain::resource::SourceOwnership::Committed,
+            approved_digest: None,
+            observed_digest: Some(digest),
+        }];
+        with_source.resource =
+            Resource::try_from_fields(fields).unwrap_or_else(|error| panic!("{error}"));
+        let cursor_only = [HarnessId::Cursor, HarnessId::Copilot];
+        assert!(served_through_a_reader(
+            &with_source,
+            &target_of(&with_source, HarnessId::Cursor),
+            &cursor_only,
+            builtin_readers
+        ));
+        assert!(served_through_a_reader(
+            &with_source,
+            &target_of(&with_source, HarnessId::Copilot),
+            &cursor_only,
+            builtin_readers
+        ));
+        // Once the Resource moves past the on-disk copy (for example after an edit while Claude
+        // Code is inactive), Cursor gets its own updated copy.
+        let mut stale_fields = with_source.resource.into_fields();
+        stale_fields.sources[0].observed_digest = Some("older-digest".into());
+        with_source.resource =
+            Resource::try_from_fields(stale_fields).unwrap_or_else(|error| panic!("{error}"));
+        assert!(!served_through_a_reader(
+            &with_source,
+            &target_of(&with_source, HarnessId::Cursor),
+            &cursor_only,
             builtin_readers
         ));
     }

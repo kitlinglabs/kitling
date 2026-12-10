@@ -27,9 +27,10 @@ use desktop_ui::primitives::setting_row::SettingRow;
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
 use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
+use engine::plugin_provision::UnfollowableReason;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, Context, Entity, EventEmitter, Role, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -78,7 +79,7 @@ pub(crate) struct HarnessesView {
     harness_availability: Option<Entity<HarnessAvailability>>,
     status: StatusLoad,
     plugins: Entity<HarnessPlugins>,
-    /// The harnesses whose plugins Kitling can't follow are listed, by Show details.
+    /// The harnesses whose plugin details disclosure is open.
     plugin_details_open: Vec<HarnessId>,
     /// Every known Harness and the skipped spec files, read once by the shell and shared with
     /// Setup rather than read on every render.
@@ -88,7 +89,7 @@ pub(crate) struct HarnessesView {
     changed: Vec<HarnessId>,
     removed: Vec<HarnessId>,
     sheet: Option<(Entity<AddHarnessSheet>, Subscription)>,
-    sheet_dialog: Option<FocusHandle>,
+    sheet_dialog: Option<crate::shell::native_sheet::NativeSheetHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -182,29 +183,28 @@ impl HarnessesView {
             });
         let view = cx.weak_entity();
         let body = sheet.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let view = view.clone();
-            dialog
-                .title(title.clone())
-                .w(px(SHEET_WIDTH))
-                .px(px(28.))
-                .py(px(28.))
-                .close_button(false)
-                .overlay_closable(false)
-                .child(body.clone())
-                .footer(AddHarnessSheet::footer(&body, cx))
-                // Return in a field never saves: Add harness takes a click.
-                .on_ok(|_, _, _| false)
-                .on_cancel(move |_, _, cx| {
-                    let _ = view.update(cx, |view, cx| {
-                        view.sheet = None;
-                        view.sheet_dialog = None;
-                        cx.notify();
-                    });
-                    true
-                })
+        let footer_body = body.clone();
+        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
+            title,
+            gpui::size(px(SHEET_WIDTH), px(390.)),
+            move |_, _| body.clone().into_any_element(),
+        )
+        .id("add-harness-sheet")
+        .min_size(gpui::size(px(420.), px(340.)))
+        .resizable(true)
+        .scrollable_body(true)
+        .footer(move |_, cx| AddHarnessSheet::footer(&footer_body, cx))
+        // Return in a field never saves: Add harness takes a click.
+        .on_ok(|_, _| false)
+        .on_cancel(move |_, cx| {
+            let _ = view.update(cx, |view, cx| {
+                view.sheet = None;
+                view.sheet_dialog = None;
+                cx.notify();
+            });
+            true
         });
-        self.sheet_dialog = window.focused(cx);
+        self.sheet_dialog = crate::shell::native_sheet::open_native_sheet(window, cx, spec).ok();
         self.sheet = Some((sheet, subscription));
         cx.notify();
     }
@@ -217,13 +217,14 @@ impl HarnessesView {
         cx: &mut Context<Self>,
     ) {
         if let Some(dialog) = self.sheet_dialog.take() {
-            window.close_dialog_by_focus(&dialog, cx);
+            dialog.close(cx);
         }
         self.sheet = None;
         if !added && !self.changed.contains(&harness.harness) {
             self.changed.push(harness.harness);
         }
-        window.push_notification(
+        crate::shell::native_sheet::push_host_notification(
+            window,
             Notification::success(copy::saved_notice(&harness.draft.name, added)),
             cx,
         );
@@ -348,6 +349,24 @@ impl HarnessesView {
             });
         })
         .detach();
+    }
+
+    fn enable_automatic_checks(&self, cx: &mut Context<Self>) {
+        if self
+            .settings_route
+            .read(cx)
+            .preferences()
+            .setup
+            .automatic_source_checks
+        {
+            return;
+        }
+        drop(self.settings_route.update(cx, |settings, cx| {
+            settings.change_setup(
+                desktop_app::preference_writer::SetupPreferenceChange::AutomaticSourceChecks(true),
+                cx,
+            )
+        }));
     }
 
     fn set_harness_enabled(
@@ -715,47 +734,36 @@ impl HarnessesView {
     }
 
     /// What Kitling did with the plugins `harness` loads, under its row: "22 plugins in your
-    /// Library · 2 can't be followed", and, when some can't be followed, that line opens to list
-    /// each with why. Nothing while it loads no plugin. Kitling brings plugins in on its own,
-    /// so there is nothing to do here. Pi, Kiro and Cline instead say how many plugins they
-    /// have whose skills Kitling can't see yet ([`Self::render_unread_line`]).
+    /// Library · 2 stay in Claude Code", and, when any are not in the Library, that line opens
+    /// to explain why once per reason with plugins grouped by marketplace. Plugins waiting on
+    /// Check automatically offer a button to turn it on in place. Pi, Kiro and Cline instead say
+    /// how many plugins they have whose skills Kitling can't see yet ([`Self::render_unread_line`]).
     fn render_plugin_line(&self, harness: HarnessId, cx: &Context<Self>) -> Option<AnyElement> {
         let report = self.plugins.read(cx).report()?;
         let id = harness.wire_value();
         let (_, summary) = report.harnesses.iter().find(|(id, _)| *id == harness)?;
-        let line = copy::plugins_line(summary)?;
-        if summary.unfollowable.is_empty() {
+        let line = copy::plugins_line(harness, summary)?;
+        let groups = copy::plugin_detail_groups(summary);
+        if groups.is_empty() {
             return Some(Self::note(format!("harness-plugins-{id}"), line, cx).into_any_element());
         }
         let open = self.plugin_details_open.contains(&harness);
-        let reasons = v_flex()
+        let automatic_checks = self
+            .settings_route
+            .read(cx)
+            .preferences()
+            .setup
+            .automatic_source_checks;
+        let details = v_flex()
             .id(SharedString::from(format!(
-                "harness-plugins-unfollowable-{id}"
+                "harness-plugins-details-body-{id}"
             )))
-            .test_support()
-            .role(Role::List)
-            .aria_label(copy::CANT_BE_FOLLOWED)
-            .gap_1()
-            .children(
-                summary
-                    .unfollowable
-                    .iter()
-                    .enumerate()
-                    .map(|(index, plugin)| {
-                        let text = copy::unfollowable_line(plugin);
-                        div()
-                            .id(SharedString::from(format!(
-                                "harness-plugins-unfollowable-{id}-{index}"
-                            )))
-                            .test_support()
-                            .role(Role::ListItem)
-                            .aria_label(text.clone())
-                            .pl(px(44.))
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(text)
-                    }),
-            );
+            .pl(px(44.))
+            .pb_1()
+            .gap_2()
+            .children(groups.into_iter().map(|group| {
+                Self::render_plugin_detail_group(harness, group, automatic_checks, cx)
+            }));
         Some(
             Collapsible::new()
                 .open(open)
@@ -785,9 +793,79 @@ impl HarnessesView {
                         })),
                     ),
                 )
-                .content(reasons)
+                .content(details)
                 .into_any_element(),
         )
+    }
+
+    fn render_plugin_detail_group(
+        harness: HarnessId,
+        group: copy::PluginDetailGroup,
+        automatic_checks: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = harness.wire_value();
+        let (kind, list_label) = match group.reason {
+            UnfollowableReason::NoCommit => ("waiting", copy::WAITING_FOR_CHECKS_LIST.to_owned()),
+            UnfollowableReason::NoRepository => ("staying", copy::staying_plugins_list(harness)),
+        };
+        let list = v_flex()
+            .id(SharedString::from(format!("harness-plugins-{kind}-{id}")))
+            .test_support()
+            .role(Role::List)
+            .aria_label(list_label)
+            .gap_1()
+            .children(
+                group
+                    .marketplaces
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, text)| {
+                        div()
+                            .id(SharedString::from(format!(
+                                "harness-plugins-{kind}-{id}-{index}"
+                            )))
+                            .test_support()
+                            .role(Role::ListItem)
+                            .aria_label(text.clone())
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(text)
+                    }),
+            );
+        let action =
+            (group.reason == UnfollowableReason::NoCommit && !automatic_checks).then(|| {
+                h_flex().pt_1().child(
+                    app_button(
+                        SharedString::from(format!("harness-plugins-enable-checks-{id}")),
+                        ButtonRole::Neutral,
+                    )
+                    .label(copy::TURN_ON_CHECK_AUTOMATICALLY)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.enable_automatic_checks(cx);
+                    })),
+                )
+            });
+        v_flex()
+            .gap_1()
+            .min_w_0()
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "harness-plugins-{kind}-note-{id}"
+                    )))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(group.explanation)
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(group.explanation),
+            )
+            .child(list)
+            .children(action)
+            .into_any_element()
     }
 
     /// Under Pi's, Kiro's, or Cline's row while it has plugins whose skills Kitling can't see
@@ -1343,6 +1421,139 @@ mod tests {
                 rendered_node(window, "harness-restart-custom:hermes").label(),
                 Some(crate::routes::settings::harness_presenters::RESTART_NOW)
             );
+        });
+    }
+
+    fn mixed_codex_plugins_read() -> Arc<desktop_app::library_queries::HarnessPluginsRead> {
+        use engine::plugin_provision::{
+            HarnessPluginSummary, HarnessPluginsReport, UnfollowablePlugin,
+        };
+        let item = |plugin: &str, marketplace: &str, reason| UnfollowablePlugin {
+            plugin: plugin.to_owned(),
+            marketplace: marketplace.to_owned(),
+            reason,
+        };
+        Arc::new(desktop_app::library_queries::HarnessPluginsRead {
+            report: HarnessPluginsReport {
+                harnesses: vec![(
+                    HarnessId::Codex,
+                    HarnessPluginSummary {
+                        in_library: 1,
+                        unfollowable: vec![
+                            item("pg", "aiguide", UnfollowableReason::NoCommit),
+                            item("sql", "aiguide", UnfollowableReason::NoCommit),
+                            item("scratchpad", "my-tools", UnfollowableReason::NoRepository),
+                        ],
+                    },
+                )],
+                ..Default::default()
+            },
+            sources: Vec::new(),
+        })
+    }
+
+    /// Opening a harness's plugin details shows one explanation per reason with plugins grouped
+    /// by marketplace, and offers Turn on Check automatically when git plugins are waiting on it.
+    #[gpui::test]
+    fn plugin_details_group_by_reason_and_turn_on_automatic_checks(cx: &mut TestAppContext) {
+        let handle = cx.update(|app| {
+            ApplicationSupervisor::install_for_test(app);
+            app.global::<ApplicationSupervisor>().handle()
+        });
+        cx.run_until_parked();
+        handle.set_harness_detector_for_test(move |_| HarnessConfigurationReadModel {
+            confirmed: true,
+            harnesses: vec![DeviceHarnessState {
+                harness: HarnessId::Codex,
+                detected: true,
+                enabled: true,
+                active: true,
+                folder: Some("~/.codex".to_owned()),
+                folder_from_env: None,
+            }],
+        });
+        let (shell, view, cx) = mount(cx, Route::Settings, 0, |shell, cx| Page::new(&shell, cx));
+        assert!(cx.update(|_, app| handle.configure_harnesses(app, true, [HarnessId::Codex])));
+        shell.update(cx, |shell, cx| {
+            drop(shell.settings_route.update(cx, |settings, cx| {
+                settings.change_setup(
+                    desktop_app::preference_writer::SetupPreferenceChange::AutomaticSourceChecks(
+                        false,
+                    ),
+                    cx,
+                )
+            }));
+            shell
+                .library
+                .read(cx)
+                .harness_plugins()
+                .clone()
+                .update(cx, |plugins, cx| {
+                    plugins.receive(mixed_codex_plugins_read(), cx);
+                });
+        });
+        settle(cx);
+
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let disclosure = rendered_node(window, "harness-plugins-details-codex");
+            assert_eq!(
+                disclosure.label(),
+                Some(
+                    "1 plugin in your Library · 2 waiting for automatic checks · 1 stays in Codex"
+                )
+            );
+            assert!(!present(window, "harness-plugins-waiting-codex-0"));
+        });
+
+        view.update(cx, |page, cx| {
+            page.harnesses.update(cx, |harnesses, cx| {
+                harnesses.plugin_details_open.push(HarnessId::Codex);
+                cx.notify();
+            });
+        });
+        settle(cx);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                rendered_node(window, "harness-plugins-waiting-note-codex").label(),
+                Some(copy::WAITING_FOR_CHECKS_NOTE)
+            );
+            assert_eq!(
+                rendered_node(window, "harness-plugins-waiting-codex-0").label(),
+                Some("aiguide: pg, sql")
+            );
+            assert_eq!(
+                rendered_node(window, "harness-plugins-staying-note-codex").label(),
+                Some(copy::LOCAL_MARKETPLACE_NOTE)
+            );
+            assert_eq!(
+                rendered_node(window, "harness-plugins-staying-codex-0").label(),
+                Some("my-tools: scratchpad")
+            );
+            assert_eq!(
+                rendered_node(window, "harness-plugins-enable-checks-codex").label(),
+                Some(copy::TURN_ON_CHECK_AUTOMATICALLY)
+            );
+        });
+
+        view.update(cx, |page, cx| {
+            page.harnesses.update(cx, |harnesses, cx| {
+                harnesses.enable_automatic_checks(cx);
+            });
+        });
+        settle(cx);
+        assert!(shell.read_with(cx, |shell, cx| {
+            shell
+                .settings_route
+                .read(cx)
+                .preferences()
+                .setup
+                .automatic_source_checks
+        }));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(!present(window, "harness-plugins-enable-checks-codex"));
         });
     }
 }

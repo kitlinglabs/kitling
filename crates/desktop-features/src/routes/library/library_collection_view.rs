@@ -7,7 +7,7 @@
 //! route notification draws only the visible rows.
 
 use crate::features::harness_icons::icon as harness_icon;
-use crate::features::resource_components::resource_kind_icon;
+use crate::features::resource_components::{off_icon, resource_kind_icon};
 use crate::features::retry::{load_failed, refresh_failed};
 use crate::routes::library::harness_line::{
     HarnessLine, NO_HARNESS_YET, SET_UP_HARNESSES, arrived_label,
@@ -21,7 +21,7 @@ use crate::routes::library::library_route::project_library_route_resources;
 use crate::routes::library::library_route::{LibraryCollectionView, LibraryRoute};
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::library::library_status::{
-    LibraryDataErrorBanner, RefreshFailureCopy, auto_sync_notice_label, refresh_failure_copy,
+    LibraryDataErrorBanner, RefreshFailureCopy, refresh_failure_copy,
 };
 use crate::routes::library::project_page_header::render_project_page_header;
 use crate::routes::library::tag_page_header::render_tag_page_header;
@@ -73,7 +73,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
+    ActiveTheme as _, Icon, IconName, h_flex,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -178,7 +178,6 @@ pub(crate) enum ResourceCollectionEvent {
     RenameTag,
     RemoveTag,
     RowAction(ResourceRowAction),
-    DismissAutoSyncNotice,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -277,19 +276,34 @@ enum NoResultsCriteria {
     Filters,
     SearchAndFilters(String),
     NothingOff,
+    AllOff(usize),
 }
 
 const NOTHING_OFF_TITLE: &str = "Nothing is off";
 const NOTHING_OFF_DESCRIPTION: &str =
     "A skill, agent or command you turn off stays here, and no AI harness loads it.";
+const ALL_OFF_TITLE: &str = "Everything is turned off";
+const SHOW_OFF: &str = "Show off";
+const OFF_BANNER: &str =
+    "Stored in your Library with history, evals, and tags. Not delivered to any AI harness.";
+
+fn all_off_description(count: usize) -> String {
+    if count == 1 {
+        "1 resource stays in your Library and isn’t delivered to any AI harness.".to_owned()
+    } else {
+        format!("{count} resources stay in your Library and aren’t delivered to any AI harness.")
+    }
+}
 
 impl NoResultsCriteria {
-    fn new(query: &str, filtered: bool, only_off: bool) -> Self {
+    fn new(query: &str, other_filters: bool, only_off: bool, off_count: usize) -> Self {
         let query = query.trim();
+        let filtered = other_filters || only_off;
         match (query.is_empty(), filtered) {
             (false, false) => Self::Search(query.to_owned()),
             (false, true) => Self::SearchAndFilters(query.to_owned()),
-            (true, _) if only_off => Self::NothingOff,
+            (true, _) if only_off && !other_filters => Self::NothingOff,
+            (true, _) if !only_off && off_count > 0 => Self::AllOff(off_count),
             (true, _) => Self::Filters,
         }
     }
@@ -302,6 +316,7 @@ impl NoResultsCriteria {
                 "Clear filters",
             ),
             Self::NothingOff => (NOTHING_OFF_DESCRIPTION.to_owned(), "Clear filters"),
+            Self::AllOff(count) => (all_off_description(*count), SHOW_OFF),
             Self::SearchAndFilters(query) => (
                 format!("No resources match “{query}” with these filters."),
                 "Clear search and filters",
@@ -321,6 +336,7 @@ fn library_is_genuinely_empty(
         && kind_filter == KindFilter::All
         && query.trim().is_empty()
         && view.total_count == 0
+        && view.off_count == 0
 }
 
 pub(crate) fn retry_refresh_button(
@@ -455,6 +471,14 @@ impl ResourceCollectionView {
             .text_color(cx.theme().muted_foreground)
     }
 
+    fn render_off_banner(cx: &App) -> gpui::AnyElement {
+        Self::notice_slot("resource-off-banner", cx)
+            .aria_label(OFF_BANNER)
+            .child(off_icon().size_3p5().flex_none())
+            .child(div().min_w_0().child(OFF_BANNER))
+            .into_any_element()
+    }
+
     fn render_harness_line(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         let line = Self::notice_slot("library-harness-line", cx);
         match &self.harness_line {
@@ -506,38 +530,6 @@ impl ResourceCollectionView {
                 )
             }
         }
-    }
-
-    fn render_auto_sync_notice(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        let count = self
-            .library_route
-            .read(cx)
-            .model()
-            .library_status_read_model
-            .as_deref()?
-            .auto_sync_notice_count;
-        let label = auto_sync_notice_label(count)?;
-        Some(
-            Self::notice_slot("library-auto-sync-notice", cx)
-                .aria_label(SharedString::from(label.clone()))
-                .child(Icon::new(IconName::Info).size_4().flex_none())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(cx.theme().foreground)
-                        .child(label),
-                )
-                .child(
-                    app_button("library-auto-sync-notice-dismiss", ButtonRole::Neutral)
-                        .label("Dismiss")
-                        .xsmall()
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ResourceCollectionEvent::DismissAutoSyncNotice);
-                        })),
-                )
-                .into_any_element(),
-        )
     }
 
     pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1142,13 +1134,14 @@ impl ResourceCollectionView {
     fn render_empty_state(
         library_is_empty: bool,
         on_project_page: bool,
+        other_filters: bool,
         harness: Option<HarnessId>,
         criteria: &NoResultsCriteria,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let (description, clear_label) = criteria.copy();
-        // A Project page with nothing of its own: its header already says everything in All
-        // resources works there, so the empty state says only where its own files come from.
+        // A Project page with nothing of its own: its header already says everything in Resources
+        // works there, so the empty state says only where its own files come from.
         if on_project_page && library_is_empty {
             return EmptyState::new(
                 "resource-empty-state",
@@ -1157,25 +1150,48 @@ impl ResourceCollectionView {
             )
             .into_any_element();
         }
-        let (empty_title, empty_description) = match harness {
-            Some(harness) => (
-                format!(
-                    "Nothing is available in {} yet",
-                    runtime::harness_catalog::display_name(harness)
+        let all_off = matches!(criteria, NoResultsCriteria::AllOff(_));
+        let (empty_title, empty_description) = if all_off {
+            (ALL_OFF_TITLE.to_owned(), description)
+        } else {
+            match harness {
+                Some(harness) => (
+                    format!(
+                        "Nothing is available in {} yet",
+                        runtime::harness_catalog::display_name(harness)
+                    ),
+                    "Create or update an item in your Library to make it available here."
+                        .to_owned(),
                 ),
-                "Create or update an item in your Library to make it available here.".to_owned(),
-            ),
-            None if library_is_empty => (
-                "Your Library is empty".to_owned(),
-                "Create a skill, agent, command, or import an existing file.".to_owned(),
-            ),
-            None if *criteria == NoResultsCriteria::NothingOff => {
-                (NOTHING_OFF_TITLE.to_owned(), description)
+                None if library_is_empty => (
+                    "Your Library is empty".to_owned(),
+                    "Create a skill, agent, command, or import an existing file.".to_owned(),
+                ),
+                None if *criteria == NoResultsCriteria::NothingOff => {
+                    (NOTHING_OFF_TITLE.to_owned(), description)
+                }
+                None => ("No resources found".to_owned(), description),
             }
-            None => ("No resources found".to_owned(), description),
         };
         let mut actions = h_flex().gap_2();
-        if !library_is_empty {
+        if all_off {
+            actions = actions.child(
+                app_button("show-off-resources", ButtonRole::Neutral)
+                    .label(SHOW_OFF)
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ResourceCollectionEvent::OffFilter(true));
+                    })),
+            );
+            if other_filters {
+                actions = actions.child(
+                    app_button("clear-library-filters", ButtonRole::Neutral)
+                        .label("Clear filters")
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ResourceCollectionEvent::ClearFilters);
+                        })),
+                );
+            }
+        } else if !library_is_empty {
             actions = actions.child(
                 app_button("clear-library-filters", ButtonRole::Neutral)
                     .label(clear_label)
@@ -1185,7 +1201,7 @@ impl ResourceCollectionView {
             );
         }
         // An empty Library, or a harness with nothing in it, leads to creating something.
-        if library_is_empty || harness.is_some() {
+        if library_is_empty || (harness.is_some() && !all_off) {
             actions = actions.child(Self::render_add_resource_button(
                 "empty-add-resource",
                 harness,
@@ -1227,8 +1243,9 @@ impl ResourceCollectionView {
             route.model().kind_filter != KindFilter::All || harness.is_some() || tag_chip;
         let no_results_criteria = NoResultsCriteria::new(
             route.model().search.read(cx).value().as_ref(),
-            other_filters || only_off,
-            only_off && !other_filters,
+            other_filters,
+            only_off,
+            view.off_count,
         );
         let resource_grid_rows = resource_grid_row_count(visible_count);
         let list_label = harness.map_or_else(
@@ -1245,11 +1262,15 @@ impl ResourceCollectionView {
             route.model().library_status_read_model.as_deref(),
         )
         .map(|project| {
+            let mut shown = project.clone();
+            if route.is_auto_trusting_project(&project.id) {
+                shown.needs_trust = false;
+            }
             let menu = selected_project_menu(
                 &route.model().workspace_selection,
                 route.model().library_status_read_model.as_deref(),
             );
-            render_project_page_header(project, menu, cx)
+            render_project_page_header(&shown, menu, cx)
         });
         let on_project_page = project_page.is_some();
         // A Turn off in flight shows on the header from the click.
@@ -1329,6 +1350,7 @@ impl ResourceCollectionView {
                                     presentation,
                                     (load_failed.is_none() && !initial_page_loading)
                                         .then_some(view.total_count),
+                                    view.off_count,
                                     library_is_empty,
                                     rows_shown,
                                     cx,
@@ -1339,7 +1361,9 @@ impl ResourceCollectionView {
             )
             .when_some(page_header, ParentElement::child)
             .children(self.render_harness_line(cx))
-            .children(self.render_auto_sync_notice(cx))
+            .when(only_off && rows_shown, |this| {
+                this.child(Self::render_off_banner(cx))
+            })
             .child(
                 div()
                     .id("resource-list")
@@ -1419,6 +1443,7 @@ impl ResourceCollectionView {
                             this.child(Self::render_empty_state(
                                 library_is_empty,
                                 on_project_page,
+                                other_filters,
                                 harness,
                                 &no_results_criteria,
                                 cx,
@@ -1504,25 +1529,25 @@ mod tests {
     #[test]
     fn no_results_copy_names_only_the_active_criteria() {
         assert_eq!(
-            NoResultsCriteria::new(" zzz ", false, false).copy(),
+            NoResultsCriteria::new(" zzz ", false, false, 0).copy(),
             ("No resources match “zzz”.".to_owned(), "Clear search")
         );
         assert_eq!(
-            NoResultsCriteria::new("", true, false).copy(),
+            NoResultsCriteria::new("", true, false, 0).copy(),
             (
                 "No resources match these filters.".to_owned(),
                 "Clear filters"
             )
         );
         assert_eq!(
-            NoResultsCriteria::new("zzz", true, false).copy(),
+            NoResultsCriteria::new("zzz", true, false, 0).copy(),
             (
                 "No resources match “zzz” with these filters.".to_owned(),
                 "Clear search and filters"
             )
         );
         assert_eq!(
-            NoResultsCriteria::new("", true, true).copy(),
+            NoResultsCriteria::new("", false, true, 0).copy(),
             (
                 "A skill, agent or command you turn off stays here, and no AI harness loads it."
                     .to_owned(),
@@ -1530,9 +1555,30 @@ mod tests {
             )
         );
         assert_eq!(
-            NoResultsCriteria::new("zzz", true, true),
+            NoResultsCriteria::new("zzz", false, true, 0),
             NoResultsCriteria::SearchAndFilters("zzz".to_owned()),
             "a search with the Off filter names the search"
+        );
+        assert_eq!(
+            NoResultsCriteria::new("", false, false, 1).copy(),
+            (
+                "1 resource stays in your Library and isn’t delivered to any AI harness."
+                    .to_owned(),
+                SHOW_OFF
+            )
+        );
+        assert_eq!(
+            NoResultsCriteria::new("", false, false, 3).copy(),
+            (
+                "3 resources stay in your Library and aren’t delivered to any AI harness."
+                    .to_owned(),
+                SHOW_OFF
+            )
+        );
+        assert_eq!(
+            NoResultsCriteria::new("", true, true, 2),
+            NoResultsCriteria::Filters,
+            "Off filter with another filter that matches nothing is Filters, never AllOff"
         );
     }
 
@@ -1591,6 +1637,15 @@ mod tests {
             KindFilter::All,
             ""
         ));
+
+        let all_off = ResourceListView {
+            off_count: 2,
+            ..ResourceListView::default()
+        };
+        assert!(
+            !library_is_genuinely_empty(&all_off, false, KindFilter::All, ""),
+            "turning off every resource must not read as an empty Library"
+        );
     }
 
     use crate::routes::route_state_tests::{ListStates, OpenRoute, list_state_tests};

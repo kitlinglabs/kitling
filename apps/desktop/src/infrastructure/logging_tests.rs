@@ -128,7 +128,8 @@ fn capture_child() {
     if std::env::var_os("KITLING_LOG_TEST_CHILD").is_none() {
         return;
     }
-    let _guard = initialize("child-session");
+    let panic_record_path = std::env::var_os("KITLING_PANIC_RECORD_PATH").map(PathBuf::from);
+    let _guard = initialize("child-session", panic_record_path);
     assert!(
         std::env::var_os("KITLING_LOG_TEST_PANIC").is_none(),
         "private-panic-sentinel"
@@ -212,6 +213,46 @@ fn process_startup_and_shutdown_are_captured() -> io::Result<()> {
             .iter()
             .any(|line| line.contains("structured capture evidence")),
         "{captured}"
+    );
+    Ok(())
+}
+
+#[test]
+fn panicking_child_persists_sync_panic_record_without_payload() -> io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let panic_path = directory.path().join("session.panic");
+    let result = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--ignored",
+            "--exact",
+            "infrastructure::logging::tests::capture_child",
+            "--nocapture",
+        ])
+        .env("KITLING_LOG_TEST_CHILD", "1")
+        .env("KITLING_LOG_TEST_PANIC", "1")
+        .env("KITLING_LOG_DIR", directory.path())
+        .env("KITLING_PANIC_RECORD_PATH", &panic_path)
+        .env("RUST_LOG", DEFAULT_FILTER)
+        .output()?;
+    assert!(!result.status.success(), "child should exit via panic");
+
+    let panic_record = fs::read_to_string(&panic_path)?;
+    let parsed: serde_json::Value = serde_json::from_str(panic_record.trim())?;
+    assert_eq!(parsed["session_id"], "child-session");
+    assert!(
+        parsed["location"]
+            .as_str()
+            .is_some_and(|location| location.contains("logging_tests.rs")),
+        "{panic_record}"
+    );
+    assert!(
+        !panic_record.contains("private-panic-sentinel"),
+        "panic payload must never be written to session.panic: {panic_record}"
+    );
+    let captured = fs::read_to_string(directory.path().join("kitling.log"))?;
+    assert!(
+        !captured.contains("private-panic-sentinel"),
+        "panic payload must never be written to kitling.log: {captured}"
     );
     Ok(())
 }

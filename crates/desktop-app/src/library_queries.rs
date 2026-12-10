@@ -28,7 +28,7 @@ pub struct ResourceCollectionKey {
     pub(crate) activity_window: engine::insights::activity::ActivityWindow,
     pub(crate) sort: engine::insights::resource_ordering::ResourceSort,
     pub(crate) instruction_filter: engine::queries::ResourceInstructionFilter,
-    pub(crate) only_off: bool,
+    pub(crate) off_filter: engine::queries::ResourceOffFilter,
     pub(crate) tag: Option<engine::queries::ResourceTagFilter>,
     pub(crate) source: Option<domain::identifiers::UpstreamSourceId>,
 }
@@ -46,7 +46,7 @@ impl ResourceCollectionKey {
             activity_window: request.activity_window,
             sort: request.sort,
             instruction_filter: request.instruction_filter,
-            only_off: request.only_off,
+            off_filter: request.off_filter,
             tag: request.tag.clone(),
             source: request.source.clone(),
         }
@@ -64,7 +64,7 @@ impl ResourceCollectionKey {
             activity_window: page.activity_window,
             sort: page.sort,
             instruction_filter: page.instruction_filter,
-            only_off: page.only_off,
+            off_filter: page.off_filter,
             tag: page.tag.clone(),
             source: page.source.clone(),
         }
@@ -79,7 +79,7 @@ impl ResourceCollectionKey {
             .with_activity_window(self.activity_window)
             .with_sort(self.sort)
             .with_instruction_filter(self.instruction_filter)
-            .with_only_off(self.only_off)
+            .with_off_filter(self.off_filter)
             .with_tag(self.tag.clone())
             .with_source(self.source.clone());
         if let Some(harness) = self.harness {
@@ -584,12 +584,13 @@ impl CollectionPage for ResourcePage {
             activity_window: self.activity_window,
             sort: self.sort,
             instruction_filter: self.instruction_filter,
-            only_off: self.only_off,
+            off_filter: self.off_filter,
             tag: self.tag.clone(),
             source: self.source.clone(),
             offset,
             limit,
             total_count: self.total_count,
+            off_count: self.off_count,
             kind_counts: self.kind_counts,
             harness_counts: self.harness_counts.clone(),
             entries,
@@ -604,6 +605,7 @@ impl CollectionPage for ResourcePage {
     fn absorb(&mut self, next: &Self) {
         self.generation = next.generation;
         self.total_count = next.total_count;
+        self.off_count = next.off_count;
         self.kind_counts = next.kind_counts;
         self.harness_counts.clone_from(&next.harness_counts);
     }

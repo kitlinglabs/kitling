@@ -3,7 +3,7 @@
 //! not yet copied to the other agents).
 //!
 //! A Project is a page, not a mode: the list under this header holds only what the repository
-//! adds, so the header says once that everything in All resources works there too.
+//! adds, so the header says once that everything in Resources works there too.
 
 use crate::actions::{RefreshStatus, RemoveSelectedProject, ReviewProjectTrust};
 use crate::features::menu::more_actions_button;
@@ -21,10 +21,10 @@ use gpui_base::TestSupportExt as _;
 use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, menu::DropdownMenu as _};
 
 pub(crate) const PROJECT_PAGE_LEAD: &str =
-    "Only what this project adds. Everything in All resources works here too.";
-pub(crate) const PROJECT_NOT_COPIED_TITLE: &str =
-    "Your other AI harnesses don’t have these files yet";
-pub(crate) const PROJECT_REVIEW_AND_COPY: &str = "Review and copy";
+    "Only what this project adds. Everything in Resources works here too.";
+pub(crate) const PROJECT_NOT_COPIED_TITLE: &str = "Review files before syncing";
+pub(crate) const PROJECT_NOT_COPIED_BODY: &str = "Review this project’s files to sync them to your other AI harnesses. Committed files stay untouched.";
+pub(crate) const PROJECT_REVIEW_AND_SYNC: &str = "Review and sync";
 pub(crate) const PROJECT_MISSING_TITLE: &str = "Folder not found";
 pub(crate) const PROJECT_MISSING_BODY: &str =
     "If the project moved, remove it here and add its new folder.";
@@ -143,9 +143,9 @@ fn render_banner(banner: ProjectBanner, project: &ProjectSummary) -> AnyElement 
         }
         ProjectBanner::NotCopied => (
             PROJECT_NOT_COPIED_TITLE.to_owned(),
-            None,
-            app_button("project-review-and-copy", ButtonRole::Primary)
-                .label(PROJECT_REVIEW_AND_COPY)
+            Some(PROJECT_NOT_COPIED_BODY.to_owned()),
+            app_button("project-review-and-sync", ButtonRole::Primary)
+                .label(PROJECT_REVIEW_AND_SYNC)
                 .on_click(|_, window, cx| {
                     window.dispatch_action(Box::new(ReviewProjectTrust), cx);
                 })

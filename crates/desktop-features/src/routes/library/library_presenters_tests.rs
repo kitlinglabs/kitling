@@ -198,7 +198,7 @@ fn row_labels_carry_the_badge_and_one_line_description() {
 }
 
 #[test]
-fn an_off_row_leads_its_description_with_off() {
+fn an_off_row_keeps_its_description_clean_and_announces_off() {
     use desktop_app::resource_test_support::{test_list_entry, test_resource_page};
     use engine::{queries::ResourcePageRequest, read_models::ResourceListEntry};
     let row = ResourceListEntry {
@@ -221,8 +221,8 @@ fn an_off_row_leads_its_description_with_off() {
         !off.installed_nowhere,
         "an Off row is in no harness on purpose, so it isn't flagged"
     );
-    assert_eq!(off.description, "Off · Drafts documentation.");
-    assert_eq!(off.full_description, "Off · Drafts documentation.");
+    assert_eq!(off.description, "Drafts documentation.");
+    assert_eq!(off.full_description, "Drafts documentation.");
     assert_eq!(
         off.accessible_label,
         "Docs Writer, Agent in the Library, Off"

@@ -9,13 +9,16 @@ use crate::routes::resource_editor::state::{ResourceEditorState, invocation_line
 use crate::routes::resources::resource_presenters::resource_kind_label;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
-use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
+use desktop_ui::primitives::sheet_window::{
+    grouped_form_divider, grouped_form_row, grouped_form_section,
+};
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
 use domain::resource::ResourceKind;
 use gpui::{
-    App, Axis, Entity, Focusable as _, IntoElement, Role, SharedString, Window, div, prelude::*, px,
+    App, Entity, Focusable as _, IntoElement, Role, SharedString, Window, div, prelude::*, px,
 };
-use gpui_base::{Radio, RadioGroup};
+use gpui_base::Radio;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
     alert::Alert,
@@ -80,14 +83,16 @@ pub(super) fn render_editor_input(
     }
 
     let ring = cx.theme().ring;
+    let hover_border = cx.theme().input.opacity(0.65);
     div()
         .id(id)
         .track_focus(focus_handle)
         .w_full()
         .rounded(cx.theme().radius)
         .border_1()
-        .border_color(cx.theme().input)
-        .bg(cx.theme().background)
+        .border_color(cx.theme().border)
+        .bg(cx.theme().background.opacity(0.65))
+        .hover(move |style| style.border_color(hover_border))
         .flex_shrink_0()
         .when(flexible, |this| this.flex_1().min_h_0())
         .when_some(tab_neighbors, |this, (previous, next)| {
@@ -100,7 +105,7 @@ pub(super) fn render_editor_input(
         .focus(move |style| {
             style
                 .border_color(ring)
-                .shadow(vec![box_shadow(0., 0., 4., 2., ring.opacity(0.3))])
+                .shadow(vec![box_shadow(0., 0., 3., 2., ring.opacity(0.28))])
         })
         .child(input)
         .into_any_element()
@@ -114,16 +119,21 @@ pub(super) fn render_editor_kind(
     kind: ResourceKind,
     cx: &App,
 ) -> Radio {
-    let icon = Icon::new(resource_kind_icon(kind));
+    let selected = selected_kind == kind;
+    let icon = Icon::new(resource_kind_icon(kind))
+        .size_4()
+        .when(selected, |this| {
+            this.text_color(cx.theme().accent_foreground)
+        });
     let view = view.clone();
-    choice(
+    segmented_choice(
         ("editor-kind", kind_index(kind)),
         label,
-        selected_kind == kind,
+        selected,
         disabled,
         cx,
     )
-    .h_9()
+    .h_8()
     .px_3()
     .flex()
     .items_center()
@@ -134,7 +144,7 @@ pub(super) fn render_editor_kind(
         });
     })
     .gap_2()
-    .child(icon.size_4())
+    .child(icon)
     .child(label)
 }
 
@@ -145,87 +155,87 @@ pub(super) fn render_editor_type_field(
     kind_is_locked: bool,
     cx: &App,
 ) -> gpui::AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(div().text_sm().font_semibold().child("Type"))
-        .when(kind_is_locked, |this| {
-            this.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .p_3()
-                    .rounded_md()
-                    .bg(cx.theme().muted.opacity(0.55))
-                    .child(
-                        h_flex()
-                            .px_3()
-                            .py_1()
-                            .gap_2()
-                            .rounded_md()
-                            .text_sm()
-                            .font_semibold()
-                            .bg(cx.theme().secondary)
-                            .child(Icon::new(resource_kind_icon(selected_kind)).size_4())
-                            .child(resource_kind_label(selected_kind)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("Type cannot be changed after saving."),
-                    ),
-            )
-        })
-        .when(!kind_is_locked, |this| {
-            this.child(
-                RadioGroup::new("editor-kind-group")
-                    .aria_label("Resource type")
-                    .axis(Axis::Horizontal)
-                    .w_auto()
-                    .self_start()
-                    .flex()
-                    .gap_1()
-                    .p_1()
-                    .rounded_lg()
-                    .bg(cx.theme().muted.opacity(0.5))
-                    .child(render_editor_kind(
-                        view,
-                        selected_kind,
-                        disabled,
-                        "Skill",
-                        ResourceKind::Skill,
-                        cx,
-                    ))
-                    .child(render_editor_kind(
-                        view,
-                        selected_kind,
-                        disabled,
-                        "Agent",
-                        ResourceKind::Agent,
-                        cx,
-                    ))
-                    .child(render_editor_kind(
-                        view,
-                        selected_kind,
-                        disabled,
-                        "Command",
-                        ResourceKind::Command,
-                        cx,
-                    ))
-                    .child(render_editor_kind(
-                        view,
-                        selected_kind,
-                        disabled,
-                        "Instruction",
-                        ResourceKind::Instruction,
-                        cx,
-                    )),
-            )
-        })
-        .into_any_element()
+    let row = if kind_is_locked {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().font_medium().child("Type"))
+    } else {
+        h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(div().text_sm().font_medium().child("Type"))
+    };
+    row.when(kind_is_locked, |this| {
+        this.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .p_3()
+                .rounded_md()
+                .bg(cx.theme().muted.opacity(0.55))
+                .child(
+                    h_flex()
+                        .px_3()
+                        .py_1()
+                        .gap_2()
+                        .rounded_md()
+                        .text_sm()
+                        .font_semibold()
+                        .bg(cx.theme().secondary)
+                        .child(Icon::new(resource_kind_icon(selected_kind)).size_4())
+                        .child(resource_kind_label(selected_kind)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Type cannot be changed after saving."),
+                ),
+        )
+    })
+    .when(!kind_is_locked, |this| {
+        this.child(
+            segmented_radio_group("editor-kind-group", "Resource type", cx)
+                .child(render_editor_kind(
+                    view,
+                    selected_kind,
+                    disabled,
+                    "Skill",
+                    ResourceKind::Skill,
+                    cx,
+                ))
+                .child(render_editor_kind(
+                    view,
+                    selected_kind,
+                    disabled,
+                    "Agent",
+                    ResourceKind::Agent,
+                    cx,
+                ))
+                .child(render_editor_kind(
+                    view,
+                    selected_kind,
+                    disabled,
+                    "Command",
+                    ResourceKind::Command,
+                    cx,
+                ))
+                .child(render_editor_kind(
+                    view,
+                    selected_kind,
+                    disabled,
+                    "Instruction",
+                    ResourceKind::Instruction,
+                    cx,
+                )),
+        )
+    })
+    .into_any_element()
 }
 
 pub(super) fn render_create_options(
@@ -243,8 +253,7 @@ pub(super) fn render_create_options(
         .role(Role::Group)
         .aria_label("Automatic invocation")
         .aria_description(invocation_description)
-        .min_h_8()
-        .pt_1()
+        .items_center()
         .justify_between()
         .gap_3()
         .child(
@@ -397,34 +406,82 @@ impl RenderOnce for EditorFields {
             })
             .flatten()
             .map(SharedString::from);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(if create_dialog { 12. } else { 16. }))
-            .when(create_dialog, gpui::Styled::flex_shrink_0)
-            .when(!create_dialog, |this| {
-                this.child(EditorStatuses::new(
-                    editor.intent(),
-                    editor.drafts().persistence(),
-                    editor.authoring.is_conflicted(),
+        let mut group = grouped_form_section("resource-editor-metadata-group", cx);
+        let form_row = |id: &'static str| {
+            let row = grouped_form_row(id);
+            if create_dialog {
+                row.py(px(7.)).gap_1()
+            } else {
+                row
+            }
+        };
+
+        if !create_dialog {
+            group = group
+                .child(
+                    form_row("editor-details-header")
+                        .child(details_heading(cx))
+                        .child(EditorStatuses::new(
+                            editor.intent(),
+                            editor.drafts().persistence(),
+                            editor.authoring.is_conflicted(),
+                        )),
+                )
+                .child(grouped_form_divider(cx));
+        }
+
+        if create_dialog {
+            group = group
+                .child(form_row("editor-type-row").child(type_field()))
+                .child(grouped_form_divider(cx));
+        }
+
+        group = group.child(
+            form_row("editor-name-row")
+                .child(name_field(
+                    editor,
+                    create_dialog,
+                    invocation,
+                    mutation_busy,
+                    cx,
                 ))
-                .child(details_heading(cx))
-            })
-            .when(create_dialog, |this| this.child(type_field()))
-            .child(name_field(
+                .when_some(editor.error.clone(), |this, error| {
+                    this.child(Alert::error("resource-editor-error", error))
+                }),
+        );
+
+        if !create_dialog {
+            group = group
+                .child(grouped_form_divider(cx))
+                .child(form_row("editor-type-row").child(type_field()));
+        }
+
+        group = group
+            .child(grouped_form_divider(cx))
+            .child(form_row("editor-description-row").child(description_field(
                 editor,
                 create_dialog,
-                invocation,
                 mutation_busy,
                 cx,
-            ))
-            .when_some(editor.error.clone(), |this, error| {
-                this.child(Alert::error("resource-editor-error", error))
-            })
-            .when(!create_dialog, |this| this.child(type_field()))
-            .child(description_field(editor, create_dialog, mutation_busy, cx))
-            .child(tags_field(editor, create_dialog, mutation_busy, cx))
-            .children(create_options)
+            )))
+            .child(grouped_form_divider(cx))
+            .child(form_row("editor-tags-row").child(tags_field(
+                editor,
+                create_dialog,
+                mutation_busy,
+                cx,
+            )));
+
+        if let Some(options) = create_options {
+            group = group
+                .child(grouped_form_divider(cx))
+                .child(form_row("editor-options-row").child(options));
+        }
+
+        div()
+            .w_full()
+            .when(create_dialog, gpui::Styled::flex_shrink_0)
+            .child(group)
     }
 }
 

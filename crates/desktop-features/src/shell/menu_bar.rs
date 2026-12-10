@@ -352,7 +352,7 @@ impl MenuBarHost {
     /// The opt-in `LaunchAgent` is intentionally preserved here: it represents the user's next
     /// login preference, not a keep-alive process. Disabling that preference is the only path
     /// that removes the user `LaunchAgent`.
-    pub fn prepare_for_quit(cx: &mut App) {
+    fn prepare_for_quit(cx: &mut App) {
         MenuEvent::set_event_handler::<fn(MenuEvent)>(None);
         if cx.has_global::<Self>() {
             cx.update_global::<Self, _>(|host, _| {

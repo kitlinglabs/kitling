@@ -66,6 +66,7 @@ pub(crate) mod sidebar_surface_policy {
                 WindowBackgroundAppearance::Blurred,
                 WindowBackgroundAppearance::MicaBackdrop,
                 WindowBackgroundAppearance::MicaAltBackdrop,
+                WindowBackgroundAppearance::Sheet,
             ] {
                 assert_eq!(
                     SidebarSurfaceMode::from_effective_appearance(appearance),
@@ -131,6 +132,7 @@ impl Render for AppFrame {
         // technology, as a modal's background is: a screen reader stays in the dialog.
         let modal_open = window.has_active_dialog(cx)
             || window.has_active_sheet(cx)
+            || window.attached_sheet(cx).is_some()
             || window.has_active_prompt();
         div()
             .size_full()

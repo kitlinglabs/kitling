@@ -36,7 +36,7 @@ Create-time delivery runs inside the create mutation (both desktop and CLI) so n
 
 ### Linked installs
 
-When both Codex and Claude Code are active at user scope for a Skill or Instruction, Kitling prefers writing the Codex Target as the owner and a verified symlink alias for Claude Code (`InstallLinkedGroup`), recording both receipts together. Planning and apply revalidate roots, owner bytes, and link text, reject ancestor/nested links, and remove aliases before their owner on deletion.
+When both Codex and Claude Code are active at user scope for a Skill or Instruction, Kitling prefers writing the Codex Target as the owner and a verified symlink alias for Claude Code (`InstallLinkedGroup`), recording both receipts together. Planning and apply revalidate roots, owner bytes, and link text, reject ancestor/nested links, and remove aliases before their owner on deletion. For Skills at both user and project scope, harnesses that natively read another active or committed folder (`user_readers` / `project_readers`, such as `.agents/skills` and `.claude/skills`) step aside so Kitling writes the fewest folders possible (and lists project-scoped copies in `.git/info/exclude`).
 
 ### Safe removal and Turn off
 

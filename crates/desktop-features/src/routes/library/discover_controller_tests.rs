@@ -296,16 +296,20 @@ fn add_from_git_filled_in_from_a_result_keeps_its_flags(cx: &mut TestAppContext)
             .discovered_at("https://github.com/acme/skills")
             .is_none()
     }));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    crate::test_harness::settle(cx);
     let pill = |cx: &mut VisualTestContext| {
-        cx.update(|window, _| {
-            desktop_ui::rendered_node(
-                window,
-                gpui::SharedString::from("add-from-git-url-flag-0-pill"),
-            )
-            .description()
-            .map(str::to_owned)
-        })
+        let sheet = crate::test_harness::topmost_sheet(cx)
+            .unwrap_or_else(|| panic!("Add from Git sheet open"));
+        cx.cx
+            .update_window(sheet, |_, window, _| {
+                desktop_ui::rendered_node(
+                    window,
+                    gpui::SharedString::from("add-from-git-url-flag-0-pill"),
+                )
+                .description()
+                .map(str::to_owned)
+            })
+            .unwrap_or_else(|error| panic!("read pill from sheet: {error}"))
     };
     assert_eq!(pill(cx).as_deref(), Some("Owner looks like anthropics"));
     let view = controller
@@ -316,14 +320,12 @@ fn add_from_git_filled_in_from_a_result_keeps_its_flags(cx: &mut TestAppContext)
             view.set_url("https://github.com/acme/skills", window, cx);
         });
     });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    crate::test_harness::redraw(cx);
     assert!(
-        cx.update(|window, _| gpui_base::test_support::find(
-            window,
-            &[],
-            &gpui::ElementId::from(gpui::SharedString::from("add-from-git-url-flag-0-pill")),
-        )
-        .is_none()),
+        !crate::test_harness::rendered(
+            gpui::SharedString::from("add-from-git-url-flag-0-pill"),
+            cx,
+        ),
         "another repository: no flags"
     );
 }

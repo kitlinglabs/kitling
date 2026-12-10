@@ -1,8 +1,8 @@
-//! Which Library sheets have a dialog open, as one value: each open sheet with its dialog's
-//! focus handle, the dialog's identity in the window's stack. Sheets close by that identity
-//! (`WindowExt::close_dialog_by_focus`), so a dialog over a sheet, the session's or not, stays.
+//! Which Library sheets have a native macOS sheet open, recorded by their [`NativeSheetHandle`].
+//! Sheets close by identity (`NativeSheetHandle::close`), so another sheet opened on top stays.
 
-use gpui::FocusHandle;
+use crate::shell::native_sheet::NativeSheetHandle;
+use gpui::AnyWindowHandle;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Sheet {
@@ -19,14 +19,32 @@ pub(crate) enum Sheet {
     NumberedCopies,
 }
 
+impl Sheet {
+    /// Preferred native sheet window size before clamping to the parent viewport.
+    pub(crate) const fn default_size(self) -> gpui::Size<gpui::Pixels> {
+        use gpui::{px, size};
+        match self {
+            Self::AddFromGit => size(px(480.), px(310.)),
+            Self::Delete => size(px(480.), px(320.)),
+            Self::NumberedCopies => size(px(480.), px(300.)),
+            Self::SourceFolder => size(px(480.), px(420.)),
+            Self::QueueSummary | Self::Install => size(px(480.), px(440.)),
+            Self::PluginPicker => size(px(480.), px(500.)),
+            Self::Share | Self::InstallQuestions => size(px(500.), px(620.)),
+            Self::ProjectTrust => size(px(480.), px(340.)),
+            Self::Replace => size(px(480.), px(260.)),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct SheetDialogs {
-    open: Vec<(Sheet, FocusHandle)>,
+    open: Vec<(Sheet, NativeSheetHandle)>,
 }
 
 impl SheetDialogs {
-    pub(crate) fn opened(&mut self, sheet: Sheet, dialog: FocusHandle) {
-        self.open.push((sheet, dialog));
+    pub(crate) fn opened(&mut self, sheet: Sheet, handle: NativeSheetHandle) {
+        self.open.push((sheet, handle));
     }
 
     pub(crate) const fn any_open(&self) -> bool {
@@ -37,34 +55,68 @@ impl SheetDialogs {
         self.open.iter().rev().map(|(sheet, _)| *sheet).collect()
     }
 
-    #[cfg(test)]
-    pub(crate) fn dialog(&self, sheet: Sheet) -> Option<&FocusHandle> {
+    pub(crate) fn dialog(&self, sheet: Sheet) -> Option<&NativeSheetHandle> {
         self.open
             .iter()
             .rev()
             .find(|(open, _)| *open == sheet)
-            .map(|(_, dialog)| dialog)
+            .map(|(_, handle)| handle)
     }
 
-    pub(crate) fn take(&mut self, sheet: Sheet) -> Option<FocusHandle> {
+    pub(crate) fn take(&mut self, sheet: Sheet) -> Option<NativeSheetHandle> {
         let index = self.open.iter().rposition(|(open, _)| *open == sheet)?;
         Some(self.open.remove(index).1)
     }
 
-    pub(crate) fn forget(&mut self, dialog: &FocusHandle) {
-        self.open.retain(|(_, open)| open != dialog);
+    pub(crate) fn forget(&mut self, window: AnyWindowHandle) {
+        self.open.retain(|(_, open)| open.window_handle() != window);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet};
+    use gpui::{
+        AppContext as _, Context, IntoElement, Render, TestAppContext, Window, div, px, size,
+    };
+    use gpui_component::Root;
+
+    struct Dummy;
+    impl Render for Dummy {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
 
     #[gpui::test]
-    #[allow(clippy::needless_pass_by_ref_mut)]
     fn a_sheet_is_open_until_taken_or_forgotten(cx: &mut TestAppContext) {
-        let (install, trust) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        cx.update(gpui_component::init);
+        let parent = cx.add_window(|window, cx| {
+            let view = cx.new(|_| Dummy);
+            Root::new(view, window, cx)
+        });
+        let (install, trust) = parent
+            .update(cx, |_, window, cx| {
+                let install = open_native_sheet(
+                    window,
+                    cx,
+                    NativeSheetSpec::new("Install", size(px(400.), px(300.)), |_, _| {
+                        div().into_any_element()
+                    }),
+                )
+                .unwrap_or_else(|error| panic!("open install: {error}"));
+                let trust = open_native_sheet(
+                    window,
+                    cx,
+                    NativeSheetSpec::new("Trust", size(px(400.), px(300.)), |_, _| {
+                        div().into_any_element()
+                    }),
+                )
+                .unwrap_or_else(|error| panic!("open trust: {error}"));
+                (install, trust)
+            })
+            .unwrap_or_else(|error| panic!("update parent: {error}"));
         let mut dialogs = SheetDialogs::default();
         dialogs.opened(Sheet::Install, install.clone());
         dialogs.opened(Sheet::ProjectTrust, trust.clone());
@@ -72,10 +124,13 @@ mod tests {
             dialogs.open_top_first(),
             vec![Sheet::ProjectTrust, Sheet::Install]
         );
-        assert_eq!(dialogs.take(Sheet::Install), Some(install));
-        assert_eq!(dialogs.take(Sheet::Install), None);
-        assert_eq!(dialogs.dialog(Sheet::ProjectTrust), Some(&trust));
-        dialogs.forget(&trust);
+        let taken = dialogs
+            .take(Sheet::Install)
+            .unwrap_or_else(|| panic!("install handle"));
+        assert_eq!(taken.window_handle(), install.window_handle());
+        assert!(dialogs.take(Sheet::Install).is_none());
+        assert!(dialogs.dialog(Sheet::ProjectTrust).is_some());
+        dialogs.forget(trust.window_handle());
         assert!(!dialogs.any_open());
     }
 }

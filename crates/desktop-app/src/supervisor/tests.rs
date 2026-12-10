@@ -817,8 +817,9 @@ fn shutdown_drain_completes_once_owned_tasks_observe_teardown(cx: &mut TestAppCo
     let drained = Rc::new(Cell::new(false));
     let observed = Rc::clone(&drained);
     cx.update(|app| {
+        let background = app.background_executor().clone();
         app.spawn(async move |_| {
-            handle.shutdown_and_drain().await;
+            handle.shutdown_and_drain(&background).await;
             observed.set(true);
         })
         .detach();
@@ -828,6 +829,81 @@ fn shutdown_drain_completes_once_owned_tasks_observe_teardown(cx: &mut TestAppCo
     assert!(
         drained.get(),
         "shutdown drain waited on tasks that can never observe teardown"
+    );
+    drop(subscription);
+}
+
+/// Mirrors GPUI's native `PlatformScheduler::block`: parks the current thread waiting on waker
+/// notifications without pumping GPUI's foreground executor. Any `on_app_quit` future that awaits
+/// a foreground task deadlocks here, just as it does on macOS during `App::shutdown`.
+fn block_without_pumping_foreground<F: Future>(
+    future: F,
+    timeout: std::time::Duration,
+) -> Option<F::Output> {
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct ThreadWaker(std::thread::Thread);
+    impl Wake for ThreadWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    let waker = Waker::from(Arc::new(ThreadWaker(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return Some(output);
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        std::thread::park_timeout(remaining);
+    }
+}
+
+#[gpui::test]
+fn shutdown_drain_completes_without_pumping_the_foreground_executor(cx: &mut TestAppContext) {
+    let root = temp_root();
+    let socket_dir = tempfile::tempdir().unwrap_or_else(|error| panic!("socket tempdir: {error}"));
+    let socket_path = socket_dir.path().join("run").join("k.sock");
+    let (handle, subscription) = cx.update(|app| {
+        ApplicationSupervisor::install_for_test(app);
+        let handle = app.global::<ApplicationSupervisor>().handle();
+        handle.state.borrow_mut().agent_socket_path = Some(socket_path.clone());
+        let subscription = handle
+            .register_library_blocking(app, root.path())
+            .unwrap_or_else(|error| panic!("library registration: {error}"));
+        (handle, subscription)
+    });
+    settle(cx);
+    assert_eq!(
+        cx.update(|app| app.global::<ApplicationSupervisor>().cli_socket_status()),
+        crate::supervisor::CliSocketStatus::Running
+    );
+    assert!(
+        socket_path.exists(),
+        "expected IPC socket to be bound before shutdown"
+    );
+    // Begin shutdown and drain without ever pumping GPUI's foreground executor: foreground lane
+    // and watch tasks must not block shutdown, and the background IPC drain thread must finish.
+    let work = cx.update(|app| handle.begin_shutdown(app.background_executor()));
+    let finished =
+        block_without_pumping_foreground(work.drain(), std::time::Duration::from_secs(2));
+    assert!(
+        finished.is_some(),
+        "shutdown drain deadlocked waiting on foreground tasks while the main thread was parked"
+    );
+    assert!(
+        !socket_path.exists(),
+        "IPC socket was not removed by background drain"
     );
     drop(subscription);
 }
@@ -2020,8 +2096,9 @@ fn quit_during_an_open_waits_for_the_open_to_release_the_library(cx: &mut TestAp
     let observed = Rc::clone(&drained);
     let quitting = handle;
     cx.update(|app| {
+        let background = app.background_executor().clone();
         app.spawn(async move |_| {
-            quitting.shutdown_and_drain().await;
+            quitting.shutdown_and_drain(&background).await;
             observed.set(true);
         })
         .detach();

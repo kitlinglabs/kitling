@@ -552,6 +552,77 @@ fn codex_counts_one_cached_version_with_an_explicit_enablement() -> TestResult {
     Ok(())
 }
 
+/// Codex's bundled and runtime local marketplaces are marked `bundled` (while still providing
+/// their skills), whereas a user's own local marketplace and any git marketplace are not.
+#[test]
+fn codex_marks_bundled_local_marketplaces_only() -> TestResult {
+    let fixture = Fixture::new()?;
+    let write_skill = |marketplace: &str, plugin: &str| -> TestResult {
+        let folder = fixture
+            .home
+            .join(".codex/plugins/cache")
+            .join(marketplace)
+            .join(plugin)
+            .join("1.0.0");
+        write(&folder.join("skills/release-notes/SKILL.md"), SKILL)
+    };
+    write_skill("openai-bundled", "visualize")?;
+    write_skill("openai-primary-runtime", "documents")?;
+    write_skill("openai-future", "helper")?;
+    write_skill("my-tools", "scratchpad")?;
+    let bundled_source = fixture
+        .home
+        .join(".codex/.tmp/bundled-marketplaces/openai-future");
+    let user_source = fixture.home.join("my-tools");
+    write(
+        &fixture.home.join(".codex/config.toml"),
+        &format!(
+            "[marketplaces.openai-bundled]\n\
+             source_type = \"local\"\n\
+             source = \"{bundled}\"\n\n\
+             [marketplaces.openai-primary-runtime]\n\
+             source_type = \"local\"\n\
+             source = \"/tmp/codex-primary-runtime/plugins/openai-primary-runtime\"\n\n\
+             [marketplaces.openai-future]\n\
+             source_type = \"local\"\n\
+             source = \"{future}\"\n\n\
+             [marketplaces.my-tools]\n\
+             source_type = \"local\"\n\
+             source = \"{user}\"\n\n\
+             [plugins.\"visualize@openai-bundled\"]\nenabled = true\n\
+             [plugins.\"documents@openai-primary-runtime\"]\nenabled = true\n\
+             [plugins.\"helper@openai-future\"]\nenabled = true\n\
+             [plugins.\"scratchpad@my-tools\"]\nenabled = true\n",
+            bundled = fixture
+                .home
+                .join(".codex/.tmp/bundled-marketplaces/openai-bundled")
+                .display(),
+            future = bundled_source.display(),
+            user = user_source.display(),
+        ),
+    )?;
+    let (_, inventory) = fixture.observe(&[]);
+    let bundled_of = |plugin: &str| {
+        inventory
+            .members()
+            .iter()
+            .find(|member| member.plugin == plugin)
+            .map(|member| member.bundled)
+    };
+    assert_eq!(bundled_of("visualize"), Some(true));
+    assert_eq!(bundled_of("documents"), Some(true));
+    assert_eq!(bundled_of("helper"), Some(true));
+    assert_eq!(bundled_of("scratchpad"), Some(false));
+    assert_eq!(
+        engine::plugin_provision::user_plugins(&inventory)
+            .into_iter()
+            .map(|plugin| plugin.plugin)
+            .collect::<Vec<_>>(),
+        ["scratchpad"]
+    );
+    Ok(())
+}
+
 fn enabled_user_plugin(fixture: &Fixture) -> TestResult<PathBuf> {
     let folder = fixture.plugin(SKILL)?;
     fixture.install(&folder, "user", None)?;

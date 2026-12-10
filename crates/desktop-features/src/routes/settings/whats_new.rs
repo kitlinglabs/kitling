@@ -14,7 +14,7 @@ use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use gpui::{App, FocusHandle, ObjectFit, Role, SharedString, Window, div, img, prelude::*, px};
 use gpui_base::TestSupportExt as _;
-use gpui_component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
 use super::help_presenters::{DONE, READ_ALL_CHANGES, release_notes_url, whats_new_title};
 
@@ -67,7 +67,7 @@ pub(crate) fn show_after_update(window: &Window, cx: &mut App) {
     });
 }
 
-pub(crate) fn show_current(window: &mut Window, cx: &mut App) {
+pub(crate) fn show_current(window: &Window, cx: &mut App) {
     if let Some(notes) = notes_for(VERSION) {
         open(notes, window, cx);
     }
@@ -76,24 +76,23 @@ pub(crate) fn show_current(window: &mut Window, cx: &mut App) {
 /// Opens `notes` in the What's new sheet, with Done focused: the dialog would otherwise focus
 /// its first tab stop, Read all changes, whose ring then competes with Done. Tab still reaches
 /// it, Return closes, and Escape closes as before.
-fn open(notes: &'static ReleaseNotes, window: &mut Window, cx: &mut App) {
+fn open(notes: &'static ReleaseNotes, window: &Window, cx: &mut App) {
     let title = SharedString::from(whats_new_title(notes.version));
     let done = cx.focus_handle();
-    let initial_focus = std::cell::Cell::new(true);
-    window.open_dialog(cx, move |dialog, window, cx| {
-        // Only on the first build: a later rebuild must not take focus back from Tab.
-        if initial_focus.replace(false) {
-            done.focus(window, cx);
-        }
-        dialog
-            .accessibility_label(title.clone())
-            .w(px(SHEET_WIDTH))
-            .px(px(28.))
-            .py(px(28.))
-            .close_button(false)
-            .child(body(notes, &title, cx))
-            .footer(footer(notes, &done))
-    });
+    let body_title = title.clone();
+    let footer_done = done.clone();
+    let spec = crate::shell::native_sheet::NativeSheetSpec::new(
+        title,
+        gpui::size(px(SHEET_WIDTH), px(340.)),
+        move |_, cx| body(notes, &body_title, cx).into_any_element(),
+    )
+    .id("whats-new-sheet")
+    .no_header()
+    .scrollable_body(true)
+    .footer(move |_, _| footer(notes, &footer_done).into_any_element())
+    .on_ok(|_, _| true)
+    .initial_focus(move |_, _| Some(done.clone()));
+    let _ = crate::shell::native_sheet::open_native_sheet(window, cx, spec);
 }
 
 fn body(notes: &ReleaseNotes, title: &SharedString, cx: &App) -> impl IntoElement {
@@ -179,7 +178,7 @@ fn footer(notes: &'static ReleaseNotes, done: &FocusHandle) -> impl IntoElement 
             app_button("whats-new-done", ButtonRole::Primary)
                 .label(DONE)
                 .track_focus(done)
-                .on_click(|_, window, cx| window.close_dialog(cx)),
+                .on_click(|_, window, _| window.remove_window()),
         )
 }
 

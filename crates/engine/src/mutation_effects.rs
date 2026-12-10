@@ -263,7 +263,6 @@ impl LibraryMutation {
             | Self::ExcludeTarget { .. }
             | Self::ReplaceInstructionFile { .. }
             | Self::SyncCopies { .. }
-            | Self::DismissAutoSyncNotice
             | Self::InstallFromUpstream { .. }
             | Self::ResolveUpstream { .. }
             | Self::AddUpstreamMembers { .. }
@@ -316,7 +315,6 @@ impl LibraryMutation {
             | Self::ExcludeTarget { .. }
             | Self::ReplaceInstructionFile { .. }
             | Self::SyncCopies { .. }
-            | Self::DismissAutoSyncNotice
             | Self::InstallFromUpstream { .. }
             | Self::AddUpstreamMembers { .. }
             | Self::StopUpstreamUpdates { .. }

@@ -492,7 +492,7 @@ impl SqliteLibraryBackend {
                         .project_id
                         .as_deref()
                         .is_none_or(|id| !trusted.contains(id)))
-                    || !source.accepts_write_of(resource.bundle_digest.as_str())
+                    || !source.accepts_modification_of(resource.bundle_digest.as_str())
                     || self.harness_environment.is_harness_managed_source(source)
                     || std::fs::symlink_metadata(&source.logical_path)
                         .is_ok_and(|metadata| metadata.file_type().is_symlink())

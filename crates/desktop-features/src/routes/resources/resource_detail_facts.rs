@@ -7,7 +7,7 @@ use super::{
     Banner, ResourceDetailEvent, ResourceDetailView, VERSION_HISTORY_LABEL, banner_action,
     emit_on_click,
 };
-use crate::features::resource_components::power_icon;
+use crate::features::{harness_stack::HarnessAvatarStack, resource_components::kind_label};
 use crate::routes::library::harness_line::SET_UP_HARNESSES;
 use crate::routes::library::library_collection_view::tag_popover::{
     TagAddHandler, TagToggleHandler, render_tag_picker_body,
@@ -18,12 +18,11 @@ use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     COPY_COMMAND, COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact,
-    KEEP_THEIRS, OPEN_OTHER_RESOURCE, PLUGIN_UNINSTALLED, PermissionsFact, PluginLine,
+    KEEP_THEIRS, OFF, OPEN_OTHER_RESOURCE, PLUGIN_UNINSTALLED, PermissionsFact, PluginLine,
     PluginLineState, PluginUninstallState, REMOVE_COPY, REMOVING_COPY, REVIEW_PROJECT,
-    SHOW_COPY_IN_FINDER, SavedCopyNoteLine, TURN_ON, TakenCopyKind, TakenFileChoice,
-    UNINSTALL_PLUGIN, UNINSTALLING_PLUGIN, USE_UPDATE, VIEW_SAVED_COPY, attention_locations,
-    attention_text, built_in_locations, built_in_text, delivery_exception_copy,
-    plugin_uninstall_failed,
+    SHOW_COPY_IN_FINDER, TURN_ON, TakenCopyKind, TakenFileChoice, UNINSTALL_PLUGIN,
+    UNINSTALLING_PLUGIN, USE_UPDATE, attention_locations, attention_text, built_in_locations,
+    built_in_text, delivery_exception_copy, plugin_uninstall_failed,
 };
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, quiet_open_button,
@@ -32,8 +31,8 @@ use desktop_ui::primitives::button::{
 use desktop_ui::primitives::copy::copy_button;
 use desktop_ui::primitives::feedback::busy_indicator;
 use desktop_ui::primitives::notice::Notice;
-use desktop_ui::primitives::status::announce;
-use desktop_ui::primitives::status::{Tone, status_line};
+use desktop_ui::primitives::status::{Tone, announce, badge as status_badge, status_line};
+use domain::{harness::HarnessId, resource::ResourceKind};
 use gpui::{
     AnyElement, App, Entity, Pixels, Role, SharedString, WeakEntity, Window, div, prelude::*, px,
 };
@@ -59,14 +58,16 @@ pub(super) struct DetailTagPicker {
 /// The Resource's facts, then the lines for its exceptions.
 #[derive(IntoElement)]
 pub(super) struct FactsStrip {
+    /// The Resource's kind (`Skill`, `Agent`, `Command`, `Instruction`).
+    pub(super) kind: ResourceKind,
+    /// The AI harnesses the Resource is currently available in, in display order.
+    pub(super) harnesses: Arc<[HarnessId]>,
     /// How Claude Code invokes this Resource (`/kitling:<slug>` or `kitling:<slug>`). `None` for
     /// Instructions, which have no invocation command.
     pub(super) invocation: Option<SharedString>,
     /// "3 versions · changed 2m ago": opens the version history. None until the count is read,
     /// when the row keeps its place with a placeholder.
     pub(super) versions: Option<String>,
-    /// Calm saved-copy notes under Versions, one per harness with a backup parented on head.
-    pub(super) saved_copies: Arc<[SavedCopyNoteLine]>,
     /// The Resource's tags: a row of chips, each opening its tag's page, then Add tag.
     pub(super) tags: Arc<[String]>,
     /// State for the inline tag picker popover alongside the tag chips.
@@ -108,9 +109,10 @@ impl RenderOnce for FactsStrip {
     #[allow(clippy::too_many_lines)]
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
+            kind,
+            harnesses,
             invocation,
             versions,
-            saved_copies,
             tags,
             tag_picker,
             publications,
@@ -146,7 +148,8 @@ impl RenderOnce for FactsStrip {
             || !taken_copies.lines.is_empty()
             || !override_files.is_empty()
             || exception.is_some();
-        let installed_nowhere = facts.is_empty()
+        let installed_nowhere = harnesses.is_empty()
+            && facts.is_empty()
             && plugin_lines.is_empty()
             && !library_says_no_harness
             && !permissions_unreadable
@@ -171,12 +174,20 @@ impl RenderOnce for FactsStrip {
             .when_some(off_line, |this, line| {
                 this.child(off_line_row(line, view.clone(), cx))
             })
-            // Every enabled harness has every Resource, so the row speaks only of exceptions.
-            .when(on && installed_nowhere, |this| {
-                // A Target the user deselected offers its own Send below; otherwise no harness
-                // is enabled, and enabling one is the way on.
-                let set_up = excluded_targets.is_empty().then(|| view.clone());
-                this.child(identity_row(set_up))
+            .child(type_row(kind, labels, cx))
+            .when(on, |this| {
+                let display = if !harnesses.is_empty() {
+                    HarnessesDisplay::Present(harnesses)
+                } else if installed_nowhere {
+                    // A Target the user deselected offers its own Send below; otherwise no harness
+                    // is enabled, and enabling one is the way on.
+                    HarnessesDisplay::InstalledNowhere {
+                        set_up: excluded_targets.is_empty().then(|| view.clone()),
+                    }
+                } else {
+                    HarnessesDisplay::None
+                };
+                this.child(harnesses_row(display, labels))
             })
             .when_some(invocation, |this, command| {
                 this.child(invocation_row(
@@ -195,7 +206,7 @@ impl RenderOnce for FactsStrip {
                     source_status_line(line, view.clone(), cx),
                 ))
             })
-            .child(versions_row(versions, &saved_copies, labels, &view, cx))
+            .child(versions_row(versions, labels, &view, cx))
             .child(tags_row(&tags, tag_picker, labels, &view, cx))
             .when_some(permissions_state, |this, state| {
                 this.child(permissions_row(state, labels, view.clone(), cx))
@@ -290,14 +301,25 @@ pub(super) struct OffLine {
     pub(super) busy: bool,
 }
 
-/// "⏻ Off · in your Library only · Turn on": the first line of an Off Resource's facts. The
-/// power symbol leads; the words carry the meaning.
+/// "[Off] In your Library only · Turn on": the first line of an Off Resource's facts.
+fn off_line_reason(text: &str) -> String {
+    let rest = text
+        .strip_prefix(OFF)
+        .and_then(|rest| rest.strip_prefix(" · "))
+        .unwrap_or(text);
+    let mut chars = rest.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 fn off_line_row(line: OffLine, view: WeakEntity<ResourceDetailView>, cx: &App) -> impl IntoElement {
+    let reason = SharedString::from(off_line_reason(&line.text));
     h_flex()
         .id("resource-off")
         .test_support()
         .role(Role::Group)
-        .aria_label(line.text.clone())
+        .aria_label(line.text)
         .flex_wrap()
         .items_center()
         .gap_2()
@@ -305,10 +327,10 @@ fn off_line_row(line: OffLine, view: WeakEntity<ResourceDetailView>, cx: &App) -
             h_flex()
                 .min_w_0()
                 .items_center()
-                .gap_1p5()
+                .gap_2()
                 .text_color(cx.theme().foreground)
-                .child(power_icon().size_3p5())
-                .child(div().min_w_0().child(line.text)),
+                .child(status_badge("resource-off-badge", OFF, Tone::Neutral))
+                .child(div().min_w_0().child(reason)),
         )
         .child(
             app_button("resource-turn-on", ButtonRole::Neutral)
@@ -416,7 +438,8 @@ fn publication_row(
 /// The Marketplace row's label: short enough for the facts' label column.
 const MARKETPLACE_LABEL: &str = "Shared";
 
-/// The width of a fact's label, so the values line up; the wider one fits Permissions.
+/// The width of a fact's label, so the values line up (fits "Harnesses" and "Command");
+/// the wider one fits "Permissions".
 const FACT_LABEL_WIDTH: f32 = 64.;
 const WIDE_FACT_LABEL_WIDTH: f32 = 76.;
 
@@ -576,17 +599,15 @@ fn tags_row(
     )
 }
 
-/// The Versions row: "3 versions · changed 2m ago ›", one quiet button that opens Version
-/// history; its tooltip says so. When Kitling backed up a harness copy against the current head,
-/// one calm note per harness sits directly under it ("Cursor's copy was saved in Version history ·
-/// View"), opening Version history on that saved revision.
+/// The Versions row: "3 versions · changed 2m ago ›" (or "1 version · 1 saved copy · added Dec 7
+/// ›" when pre-sync harness backups exist on the current head), one quiet button that opens
+/// Version history; its tooltip says so.
 fn versions_row(
     versions: Option<String>,
-    saved_copies: &[SavedCopyNoteLine],
     labels: Pixels,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
-) -> AnyElement {
+) -> impl IntoElement {
     let control = versions.map_or_else(
         || versions_placeholder(cx),
         |versions| {
@@ -601,62 +622,8 @@ fn versions_row(
                 .into_any_element()
         },
     );
-    if saved_copies.is_empty() {
-        return fact_row("resource-versions-fact-value", "Versions", labels, control)
-            .into_any_element();
-    }
-    h_flex()
-        .items_start()
-        .gap_2()
-        .min_w_0()
-        .child(
-            h_flex()
-                .flex_none()
-                .w(labels)
-                .h(px(CONTROL_HEIGHT))
-                .items_center()
-                .child("Versions"),
-        )
-        .child(
-            v_flex()
-                .id("resource-versions-fact-value")
-                .test_support()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(h_flex().min_w_0().child(control))
-                .children(saved_copies.iter().enumerate().map(|(index, note)| {
-                    let text = SharedString::from(note.text.clone());
-                    h_flex()
-                        .id(("resource-saved-copy", index))
-                        .test_support()
-                        .role(Role::Status)
-                        .aria_label(text.clone())
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1()
-                        .child(div().min_w_0().child(text))
-                        .child(div().flex_none().child("·"))
-                        .child(
-                            quiet_button(("resource-saved-copy-view", index), cx)
-                                .label(VIEW_SAVED_COPY)
-                                .accessibility_label(SharedString::from(note.view_label.clone()))
-                                .xsmall()
-                                .ml(px(-SEPARATOR_PULL))
-                                .on_click(emit_on_click(
-                                    view.clone(),
-                                    ResourceDetailEvent::ViewSavedCopy(note.revision_id.clone()),
-                                )),
-                        )
-                })),
-        )
-        .into_any_element()
+    fact_row("resource-versions-fact-value", "Versions", labels, control)
 }
-
-/// How far a button after a dot pulls back into the gap before it, leaving the 4 px it keeps
-/// after the dot.
-const SEPARATOR_PULL: f32 = 4.;
-
 /// See changes' glyph: a file with + and −.
 const SEE_CHANGES_ICON_PATH: &str = "ui/file-diff.svg";
 
@@ -878,38 +845,72 @@ pub(super) fn render_request_banner(
         .into_any_element()
 }
 
-/// The identity row's line for a Resource no AI harness has.
+/// The Harnesses row's accessible label for a Resource no AI harness has.
 const INSTALLED_NOWHERE: &str = "Not installed in any AI harness";
 
-/// The first row, shown only when the Resource is installed nowhere, with Set up harnesses
-/// when `set_up` is given.
-fn identity_row(set_up: Option<WeakEntity<ResourceDetailView>>) -> impl IntoElement {
-    h_flex()
-        .id("resource-identity-row")
-        .test_support()
-        .role(Role::Group)
-        .aria_label("Availability")
-        .flex_wrap()
-        .items_center()
-        .gap_x_3()
-        .gap_y_1()
-        .child(
-            div()
-                .id("resource-installed-in-none")
-                .test_support()
-                .role(Role::Label)
-                .aria_label(INSTALLED_NOWHERE)
-                .child(INSTALLED_NOWHERE),
-        )
-        .when_some(set_up, |this, view| {
-            this.child(
-                // It leads to Settings' Harnesses page.
-                app_button("resource-set-up-harnesses", ButtonRole::Neutral)
-                    .label(SET_UP_HARNESSES)
-                    .xsmall()
-                    .on_click(emit_on_click(view, ResourceDetailEvent::SetUpHarnesses)),
+/// The Type row: the Resource's kind (`Skill`, `Agent`, `Command`, `Instruction`).
+fn type_row(kind: ResourceKind, labels: Pixels, cx: &App) -> impl IntoElement {
+    let label = kind_label(kind);
+    fact_row(
+        "resource-type-fact-value",
+        "Type",
+        labels,
+        div()
+            .id("resource-type-fact")
+            .test_support()
+            .role(Role::Label)
+            .aria_label(label)
+            .text_color(cx.theme().foreground)
+            .child(label),
+    )
+}
+
+enum HarnessesDisplay {
+    Present(Arc<[HarnessId]>),
+    InstalledNowhere {
+        set_up: Option<WeakEntity<ResourceDetailView>>,
+    },
+    None,
+}
+
+/// The Harnesses row: an overlapping stack of harness brand marks when installed, or "None"
+/// (with Set up harnesses when the detail pane owns the empty-harness recovery action).
+fn harnesses_row(display: HarnessesDisplay, labels: Pixels) -> impl IntoElement {
+    let value = match display {
+        HarnessesDisplay::Present(harnesses) => {
+            HarnessAvatarStack::new("resource-harnesses-stack", harnesses).into_any_element()
+        }
+        HarnessesDisplay::InstalledNowhere { set_up } => h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .id("resource-installed-in-none")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(INSTALLED_NOWHERE)
+                    .child("None"),
             )
-        })
+            .when_some(set_up, |this, view| {
+                this.child(
+                    // It leads to Settings' Harnesses page.
+                    app_button("resource-set-up-harnesses", ButtonRole::Neutral)
+                        .label(SET_UP_HARNESSES)
+                        .xsmall()
+                        .on_click(emit_on_click(view, ResourceDetailEvent::SetUpHarnesses)),
+                )
+            })
+            .into_any_element(),
+        HarnessesDisplay::None => div()
+            .id("resource-harnesses-none")
+            .test_support()
+            .role(Role::Label)
+            .aria_label("None")
+            .child("None")
+            .into_any_element(),
+    };
+    fact_row("resource-harnesses-fact-value", "Harnesses", labels, value)
 }
 
 /// The source line (S4a): "✓ acme/skills" with Up to date on the ✓'s tooltip, "acme/skills ·

@@ -55,100 +55,67 @@ mod discover;
 pub(crate) mod requests;
 
 pub(crate) const SHEET_WIDTH: f32 = 480.;
+const SHEET_MIN_WIDTH: f32 = 400.;
+const SHEET_MIN_HEIGHT: f32 = 280.;
 
-/// Opens `sheet` (design spec, Shared patterns): a dialog of [`SHEET_WIDTH`] with 28 of padding
-/// around `body`, no close button, and the caller's Return and Escape handlers. Each handler
-/// says whether the dialog may close. `dialogs` records the dialog, which closes by identity.
-/// The `footer` holds the sheet's buttons and stays in view while the body scrolls, so a tall
-/// sheet never puts its actions below the fold.
+/// Opens `sheet` as a native macOS modal sheet around `body` with the caller's Return and Escape
+/// handlers. Each handler says whether the sheet may close. `dialogs` records the sheet, which
+/// closes by identity. The `footer` stays pinned below the scrolling body.
 #[allow(clippy::too_many_arguments)] // The sheet, its record, and the dialog's parts.
 pub(crate) fn open_sheet_dialog<V: gpui::Render>(
     dialogs: &Entity<SheetDialogs>,
     sheet: Sheet,
-    window: &mut Window,
+    window: &Window,
     cx: &mut App,
     body: Entity<V>,
     footer: gpui::AnyView,
+    initial_focus: Option<gpui::FocusHandle>,
     title: impl Fn(&App) -> gpui::SharedString + 'static,
     on_ok: impl Fn(&mut Window, &mut App) -> bool + 'static,
     on_cancel: impl Fn(&mut Window, &mut App) -> bool + 'static,
 ) {
-    use gpui::{ParentElement as _, Styled as _, px};
-    let on_ok = std::rc::Rc::new(on_ok);
-    let on_cancel = std::rc::Rc::new(tracked_cancel(dialogs, on_cancel));
-    let opened = on_cancel.clone();
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let ok = on_ok.clone();
-        let cancel = on_cancel.clone();
-        let title = title(cx);
-        dialog
-            .title(title)
-            .w(px(SHEET_WIDTH))
-            .px(px(28.))
-            .py(px(28.))
-            .close_button(false)
-            .overlay_closable(false)
-            .child(body.clone())
-            .footer(footer.clone())
-            .on_ok(move |_, window, cx| ok(window, cx))
-            .on_cancel(move |_, window, cx| cancel.call(window, cx))
-    });
-    track_dialog(dialogs, sheet, opened.dialog(), window, cx);
-}
+    use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet};
+    use gpui::{IntoElement as _, px, size};
 
-/// A sheet's Escape handler that closes the sheet's own dialog by identity when it lets it
-/// close, never whichever dialog is on top.
-pub(crate) struct TrackedCancel<C> {
-    dialogs: Entity<SheetDialogs>,
-    dialog: std::rc::Rc<std::cell::RefCell<Option<gpui::FocusHandle>>>,
-    on_cancel: C,
-}
-
-impl<C: Fn(&mut Window, &mut App) -> bool> TrackedCancel<C> {
-    pub(crate) const fn dialog(
-        &self,
-    ) -> &std::rc::Rc<std::cell::RefCell<Option<gpui::FocusHandle>>> {
-        &self.dialog
-    }
-
-    /// Returns whether the dialog layer must still close the top dialog: only for a dialog that
-    /// was never recorded.
-    pub(crate) fn call(&self, window: &mut Window, cx: &mut App) -> bool {
-        if !(self.on_cancel)(window, cx) {
-            return false;
+    let slot: std::rc::Rc<std::cell::RefCell<Option<gpui::AnyWindowHandle>>> =
+        std::rc::Rc::default();
+    let close_slot = slot.clone();
+    let close_dialogs = dialogs.clone();
+    let spec = NativeSheetSpec::with_dynamic_title(title, sheet.default_size(), move |_, _| {
+        body.clone().into_any_element()
+    })
+    .min_size(size(px(SHEET_MIN_WIDTH), px(SHEET_MIN_HEIGHT)))
+    .resizable(true)
+    .scrollable_body(true)
+    .footer(move |_, _| footer.clone().into_any_element())
+    .initial_focus(move |_, _| initial_focus.clone())
+    .on_ok(on_ok)
+    .on_cancel(on_cancel)
+    .on_close(move |cx| {
+        if let Some(handle) = close_slot.borrow_mut().take() {
+            close_dialogs.update(cx, |dialogs, _| dialogs.forget(handle));
         }
-        let Some(dialog) = self.dialog.borrow().clone() else {
-            return true;
-        };
-        self.dialogs
-            .update(cx, |dialogs, _| dialogs.forget(&dialog));
-        window.close_dialog_by_focus(&dialog, cx);
-        false
+    });
+    match open_native_sheet(window, cx, spec) {
+        Ok(handle) => {
+            *slot.borrow_mut() = Some(handle.window_handle());
+            dialogs.update(cx, |dialogs, _| dialogs.opened(sheet, handle));
+        }
+        Err(error) => {
+            tracing::warn!(?sheet, error = %error, "failed to open native sheet");
+        }
     }
 }
 
-pub(crate) fn tracked_cancel<C: Fn(&mut Window, &mut App) -> bool>(
-    dialogs: &Entity<SheetDialogs>,
-    on_cancel: C,
-) -> TrackedCancel<C> {
-    TrackedCancel {
-        dialogs: dialogs.clone(),
-        dialog: std::rc::Rc::default(),
-        on_cancel,
-    }
-}
-
-pub(crate) fn track_dialog(
+pub(crate) fn record_native_sheet(
     dialogs: &Entity<SheetDialogs>,
     sheet: Sheet,
-    slot: &std::rc::Rc<std::cell::RefCell<Option<gpui::FocusHandle>>>,
-    window: &Window,
+    slot: &std::rc::Rc<std::cell::RefCell<Option<gpui::AnyWindowHandle>>>,
+    handle: crate::shell::native_sheet::NativeSheetHandle,
     cx: &mut App,
 ) {
-    if let Some(dialog) = window.focused(cx) {
-        *slot.borrow_mut() = Some(dialog.clone());
-        dialogs.update(cx, |dialogs, _| dialogs.opened(sheet, dialog));
-    }
+    *slot.borrow_mut() = Some(handle.window_handle());
+    dialogs.update(cx, |dialogs, _| dialogs.opened(sheet, handle));
 }
 #[path = "change_watch.rs"]
 mod change_watch;
@@ -208,6 +175,7 @@ pub(crate) struct LibrarySessionController {
     requests: Entity<LibraryRequests>,
     changes: Entity<LibraryChanges>,
     project_trust: Entity<ProjectTrustSheet>,
+    auto_trust_in_flight: std::collections::BTreeSet<String>,
     install_sheet: Entity<InstallSheet>,
     discover_picks: Entity<DiscoverPicks>,
     harness_plugins: Entity<HarnessPlugins>,
@@ -338,6 +306,7 @@ impl LibrarySessionController {
             requests,
             changes: cx.new(|_| LibraryChanges::default()),
             project_trust: cx.new(|_| ProjectTrustSheet::default()),
+            auto_trust_in_flight: std::collections::BTreeSet::new(),
             seen_changes: None,
             #[cfg(test)]
             source_refreshes: std::cell::Cell::new(0),
@@ -572,6 +541,7 @@ impl LibrarySessionController {
     ) {
         self.session.switch_library();
         self.source_scan_wanted = false;
+        self.auto_trust_in_flight.clear();
         self.update_setup_session(cx, SetupSession::switch_library);
         // Marketplaces, a result, or an install from the old Library are not this Library's.
         self.discover_picks
@@ -619,12 +589,12 @@ impl LibrarySessionController {
         &self.sheet_dialogs
     }
 
-    pub(crate) fn close_sheet(&self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(dialog) = self
+    pub(crate) fn close_sheet(&self, sheet: Sheet, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handle) = self
             .sheet_dialogs
             .update(cx, |dialogs, _| dialogs.take(sheet))
         {
-            window.close_dialog_by_focus(&dialog, cx);
+            handle.close(cx);
         }
     }
 

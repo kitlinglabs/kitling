@@ -11,9 +11,9 @@
 = 444e4f7ef0c6999c0becd2fd static/cline
 = d3a7e3be17f97b6ca865d32d static/kiro
 = cf5b35e82fa1b64e9704d974 static/amp
-= f4ede8c3a13427acaddff9a6 env-empty
+= c61ebba0c8bb273964888c22 env-empty
 = 2b1d58160c0ff127c3275db2 env-empty/claude-code
-= 0df8ea7b70f2f49c843bd775 env-empty/codex
+= 1bd725985edef22f5c649176 env-empty/codex
 = b97db4c8d38d40fdc5c6c784 env-empty/cursor
 = e9eb9cac974955686f9259f1 env-empty/opencode
 = 03f6c094c246010b5b9ae894 env-empty/deepseek
@@ -24,9 +24,9 @@
 = f7ff171edceb37de87b895eb env-empty/kiro
 = 154922a2ffe1ed6ac8c70207 env-empty/amp
 = e3b0c44298fc1c149afbf4c8 env-empty/candidates
-= dcfb0cc165d96620e1618888 env-populated
+= 80439837dcc86f3cba4687b0 env-populated
 = 495930129fa1e7c6c0880370 env-populated/claude-code
-= 7f8fbc2197f5ab58595734cb env-populated/codex
+= 967dc84ee10685afae890358 env-populated/codex
 = 8c3e48eaead292ab11779525 env-populated/cursor
 = e7a2e8a0384b53561157860c env-populated/opencode
 = 7ff0649204ec57a79cb46bb5 env-populated/deepseek
@@ -37,9 +37,9 @@
 = f7ff171edceb37de87b895eb env-populated/kiro
 = 154922a2ffe1ed6ac8c70207 env-populated/amp
 = 365330140bb019eec53d7132 env-populated/candidates
-= 9ef06ec853be38a18dbbfae6 env-overrides
+= 70b0c21a29cceb412c5e7e5b env-overrides
 = 0d8e732f98ddc9f753aeebd9 env-overrides/claude-code
-= 2b32f5eef0aca490e401fed4 env-overrides/codex
+= 07e39037012847cadb12b1aa env-overrides/codex
 = 8c3e48eaead292ab11779525 env-overrides/cursor
 = 721fa229d5125249d5805865 env-overrides/opencode
 = b0cdb79e35e2678b66c59b96 env-overrides/deepseek
@@ -369,7 +369,7 @@
 = 709091a0b8a6e1af3b8b4e06 shared/skill-plain/m1-inherit/codex+opencode
 = f661e29f71ca9157cb4667f8 shared/skill-plain/m1-inherit/deepseek+claude-code
 = f1d38ada1f4dc9cedad38441 skill-plain/m1-allow/claude-code
-= 2cac1953125822681094987e skill-plain/m1-allow/codex
+= 57cc1249abe4fa1565e13bf3 skill-plain/m1-allow/codex
 = ed38d2c20f321893f61840b7 skill-plain/m1-allow/cursor
 = 08859036b925c83bd5030e52 skill-plain/m1-allow/opencode
 = 5a11845bc4190df2064929c7 skill-plain/m1-allow/deepseek
@@ -385,7 +385,7 @@
 = 3f9f26f964763c656b8fd99d shared/skill-plain/m1-allow/codex+opencode
 = 2418a771bd488a25b8abcc56 shared/skill-plain/m1-allow/deepseek+claude-code
 = feef690f2fff4950b66b0abc skill-plain/m1-deny/claude-code
-= d173fef77a0505a89185ca09 skill-plain/m1-deny/codex
+= 5c386a7b601000334c688d77 skill-plain/m1-deny/codex
 = ed38d2c20f321893f61840b7 skill-plain/m1-deny/cursor
 = 08859036b925c83bd5030e52 skill-plain/m1-deny/opencode
 = 3b0536a99ca053831d3493a3 skill-plain/m1-deny/deepseek
@@ -401,7 +401,7 @@
 = f145b2a874ef8058525f5a75 shared/skill-plain/m1-deny/codex+opencode
 = 312a62779ee3dd12c482a3c8 shared/skill-plain/m1-deny/deepseek+claude-code
 = fbfb3410b49ca6c10c8b440d skill-plain/m0-inherit/claude-code
-= 2d482a94e8e632f249031230 skill-plain/m0-inherit/codex
+= 31918c1fcc862d4c95b76b32 skill-plain/m0-inherit/codex
 = 7ec7015e3429f043b0536479 skill-plain/m0-inherit/cursor
 = 78c8bb90539901eeae57767d skill-plain/m0-inherit/opencode
 = 31e930950c3a3fdf1168aa76 skill-plain/m0-inherit/deepseek
@@ -417,7 +417,7 @@
 = 3864ae9a795b441a6e9530f3 shared/skill-plain/m0-inherit/codex+opencode
 = e7d330c2dee399d49c280fd5 shared/skill-plain/m0-inherit/deepseek+claude-code
 = 92b664a1140ca462f9a46d8a skill-plain/m0-allow/claude-code
-= 17fb86ab154ed4de9e9aea24 skill-plain/m0-allow/codex
+= 462e9db4f194686ed62f46cb skill-plain/m0-allow/codex
 = 7f41cb61c342ab1aaf492084 skill-plain/m0-allow/cursor
 = 0360a233d957a4c8b1a54e12 skill-plain/m0-allow/opencode
 = 0d8fddbc08d911183402fc57 skill-plain/m0-allow/deepseek
@@ -433,7 +433,7 @@
 = 958f6e255e322981e83ab86d shared/skill-plain/m0-allow/codex+opencode
 = 934b7ce9c48553f3b97a709c shared/skill-plain/m0-allow/deepseek+claude-code
 = 55b2ca41bf068b5fde87e41c skill-plain/m0-deny/claude-code
-= 01019b5eb9306b6a8d4b4c91 skill-plain/m0-deny/codex
+= a597b27bcf03c38eb6c94fc8 skill-plain/m0-deny/codex
 = 7f41cb61c342ab1aaf492084 skill-plain/m0-deny/cursor
 = 0360a233d957a4c8b1a54e12 skill-plain/m0-deny/opencode
 = 1009b5f62dc574666cfa6d60 skill-plain/m0-deny/deepseek
@@ -465,7 +465,7 @@
 = 1d568e2a6aadb82d193f0294 shared/skill-frontmatter/m1-inherit/codex+opencode
 = 763c4db8e08eb06ea672e785 shared/skill-frontmatter/m1-inherit/deepseek+claude-code
 = f0ba235ba2eac49e2bd3cd9a skill-frontmatter/m1-allow/claude-code
-= 6cccc0c0850fcbbcba177e37 skill-frontmatter/m1-allow/codex
+= bd6c8229a79283870d680c8a skill-frontmatter/m1-allow/codex
 = df57b8f8d7226348d6c3688d skill-frontmatter/m1-allow/cursor
 = 48380e6a9815e8fdba67d7fe skill-frontmatter/m1-allow/opencode
 = 6bb56ca1ef7b0935ef902ee9 skill-frontmatter/m1-allow/deepseek
@@ -497,7 +497,7 @@
 = c5b60a4122bcaaa6d838d277 shared/skill-frontmatter/m1-deny/codex+opencode
 = ce28ef6914151d236b9a6f62 shared/skill-frontmatter/m1-deny/deepseek+claude-code
 = d6e32de5b375a5e1df23b7a7 skill-frontmatter/m0-inherit/claude-code
-= 2c5c6f3d5e425d29067f3553 skill-frontmatter/m0-inherit/codex
+= 5bcabe10935c5db139876888 skill-frontmatter/m0-inherit/codex
 = 667e497a163fa235d1146621 skill-frontmatter/m0-inherit/cursor
 = 475c8f9aedbc268fae3cfbcd skill-frontmatter/m0-inherit/opencode
 = a29231bff8b7910ebac5075e skill-frontmatter/m0-inherit/deepseek
@@ -513,7 +513,7 @@
 = b034da794bdf81e32109055a shared/skill-frontmatter/m0-inherit/codex+opencode
 = 730c026167bac22508b04be5 shared/skill-frontmatter/m0-inherit/deepseek+claude-code
 = fa879165a6c1947477b04dbb skill-frontmatter/m0-allow/claude-code
-= eb8e59abfad6e17f82fef353 skill-frontmatter/m0-allow/codex
+= 3629edb59d73514d205b770e skill-frontmatter/m0-allow/codex
 = 02c2d0d7d98d66a34068fd09 skill-frontmatter/m0-allow/cursor
 = b341dcecb3007c7725d5b826 skill-frontmatter/m0-allow/opencode
 = bd89b128e304875232ecb1b3 skill-frontmatter/m0-allow/deepseek
@@ -529,7 +529,7 @@
 = 333b291ced372b51d2db79fc shared/skill-frontmatter/m0-allow/codex+opencode
 = 18c0be6e642ac2a288bf9932 shared/skill-frontmatter/m0-allow/deepseek+claude-code
 = 47ac2cfed142f6c54995e1af skill-frontmatter/m0-deny/claude-code
-= 4c6cc6c60b2f787b7557259d skill-frontmatter/m0-deny/codex
+= 65363288e1078090ea82a6f1 skill-frontmatter/m0-deny/codex
 = 02c2d0d7d98d66a34068fd09 skill-frontmatter/m0-deny/cursor
 = b341dcecb3007c7725d5b826 skill-frontmatter/m0-deny/opencode
 = 7a54e0169954d1279cad6c40 skill-frontmatter/m0-deny/deepseek
@@ -561,7 +561,7 @@
 = bfa390a9827b71dd50cb4ea3 shared/skill-partial-frontmatter/m1-inherit/codex+opencode
 = 70296d3f5bd85b8c8801f608 shared/skill-partial-frontmatter/m1-inherit/deepseek+claude-code
 = eed7e086a5f8f16bf7f532da skill-partial-frontmatter/m1-allow/claude-code
-= f8a2216e1ef041d4abad038c skill-partial-frontmatter/m1-allow/codex
+= 6f7021fa120a0815c7bc83e4 skill-partial-frontmatter/m1-allow/codex
 = 8ef381035d92b515252c8a25 skill-partial-frontmatter/m1-allow/cursor
 = 41977b6159d7878f18537589 skill-partial-frontmatter/m1-allow/opencode
 = 022ba8fb53e771a2528fcf53 skill-partial-frontmatter/m1-allow/deepseek
@@ -577,7 +577,7 @@
 = 3e81b0a431cc9ea680e39805 shared/skill-partial-frontmatter/m1-allow/codex+opencode
 = ffae1c9eaee2c91df2f45a3c shared/skill-partial-frontmatter/m1-allow/deepseek+claude-code
 = a4356364c302e6020d00641b skill-partial-frontmatter/m1-deny/claude-code
-= 005ec0bf1da4c770d2404379 skill-partial-frontmatter/m1-deny/codex
+= 437b2b2d771f311eeb1d79c7 skill-partial-frontmatter/m1-deny/codex
 = 8ef381035d92b515252c8a25 skill-partial-frontmatter/m1-deny/cursor
 = 41977b6159d7878f18537589 skill-partial-frontmatter/m1-deny/opencode
 = e8af9ad06bf404b5c20f0432 skill-partial-frontmatter/m1-deny/deepseek
@@ -593,7 +593,7 @@
 = 3be50b967ced0953bd1517f5 shared/skill-partial-frontmatter/m1-deny/codex+opencode
 = 76c140bebdee4b7ea53349e6 shared/skill-partial-frontmatter/m1-deny/deepseek+claude-code
 = 3e7679a5b8ad5e148bd55a81 skill-partial-frontmatter/m0-inherit/claude-code
-= 855ed66e5d1159ac1af310d9 skill-partial-frontmatter/m0-inherit/codex
+= 3efc602ce12b967ef0f611a0 skill-partial-frontmatter/m0-inherit/codex
 = f52589a0404f36e3d8f80743 skill-partial-frontmatter/m0-inherit/cursor
 = 1529f7d013b419ad4443b4ff skill-partial-frontmatter/m0-inherit/opencode
 = 0f8a7b8e1cde18c9becfa421 skill-partial-frontmatter/m0-inherit/deepseek
@@ -609,7 +609,7 @@
 = 69759167427fbf49196b5b3c shared/skill-partial-frontmatter/m0-inherit/codex+opencode
 = cefc208a044e1bd611dfc04f shared/skill-partial-frontmatter/m0-inherit/deepseek+claude-code
 = 55526dbaacbdfb469c737b95 skill-partial-frontmatter/m0-allow/claude-code
-= 49f58a51d2acb6251ba9c945 skill-partial-frontmatter/m0-allow/codex
+= 8fb49cc7948937fc898fc455 skill-partial-frontmatter/m0-allow/codex
 = 216d306e44fa40331bf1d059 skill-partial-frontmatter/m0-allow/cursor
 = 15e756b6f255b986d2819b83 skill-partial-frontmatter/m0-allow/opencode
 = 7ff36653de704f2f2e67c740 skill-partial-frontmatter/m0-allow/deepseek
@@ -625,7 +625,7 @@
 = 79d014c01d06aab2e422a0b7 shared/skill-partial-frontmatter/m0-allow/codex+opencode
 = 9082e15abd1d9b8942e5e5ce shared/skill-partial-frontmatter/m0-allow/deepseek+claude-code
 = 44d769b28dcab34cc6e293e8 skill-partial-frontmatter/m0-deny/claude-code
-= c89f269e2c5d9ef6b7a2a1ab skill-partial-frontmatter/m0-deny/codex
+= 22db8271a11f5bd7993a5fcd skill-partial-frontmatter/m0-deny/codex
 = 216d306e44fa40331bf1d059 skill-partial-frontmatter/m0-deny/cursor
 = 15e756b6f255b986d2819b83 skill-partial-frontmatter/m0-deny/opencode
 = e3bb2709c26746f9805c4a07 skill-partial-frontmatter/m0-deny/deepseek
@@ -657,7 +657,7 @@
 = a5426fb9feb91aa6f111c3a4 shared/skill-openai-no-policy/m1-inherit/codex+opencode
 = a3ec8812d8c9482485434f3d shared/skill-openai-no-policy/m1-inherit/deepseek+claude-code
 = b5b95c2a9c91d9d36564b6ac skill-openai-no-policy/m1-allow/claude-code
-= 9f9368b98423aecfe0a6607d skill-openai-no-policy/m1-allow/codex
+= 7f72b736cc781da69d4e7565 skill-openai-no-policy/m1-allow/codex
 = 234b74edfc670ccd6ee6b018 skill-openai-no-policy/m1-allow/cursor
 = 82d66f07405bcae25a095ee7 skill-openai-no-policy/m1-allow/opencode
 = 4d77b56ada621923624987f1 skill-openai-no-policy/m1-allow/deepseek
@@ -673,7 +673,7 @@
 = 8ea0e384582eab11fc754da6 shared/skill-openai-no-policy/m1-allow/codex+opencode
 = f084d78dec76fdb15dc0799c shared/skill-openai-no-policy/m1-allow/deepseek+claude-code
 = 3a99a26cab7aef26f36e4d11 skill-openai-no-policy/m1-deny/claude-code
-= c164c132fed56f93800a5744 skill-openai-no-policy/m1-deny/codex
+= 4c798ea21adb8f6a84717aab skill-openai-no-policy/m1-deny/codex
 = 234b74edfc670ccd6ee6b018 skill-openai-no-policy/m1-deny/cursor
 = 82d66f07405bcae25a095ee7 skill-openai-no-policy/m1-deny/opencode
 = 499be79bfe789ee20b7c42c2 skill-openai-no-policy/m1-deny/deepseek
@@ -689,7 +689,7 @@
 = 2901519e086c1ed4fd31251d shared/skill-openai-no-policy/m1-deny/codex+opencode
 = 2ee404301624160caf12e6bc shared/skill-openai-no-policy/m1-deny/deepseek+claude-code
 = a5f9ccf6fce19e46d5e0cb24 skill-openai-no-policy/m0-inherit/claude-code
-= 457dfe3073397115bc8d24a1 skill-openai-no-policy/m0-inherit/codex
+= 5c4a8006585efe60dca420ba skill-openai-no-policy/m0-inherit/codex
 = cbc33ae2ffed6bab4503e34d skill-openai-no-policy/m0-inherit/cursor
 = 66e292c148eba268e70d4e5d skill-openai-no-policy/m0-inherit/opencode
 = cfd6475df1a89ddcf8f2913f skill-openai-no-policy/m0-inherit/deepseek
@@ -705,7 +705,7 @@
 = 1cb9394c7e977a36da970d0d shared/skill-openai-no-policy/m0-inherit/codex+opencode
 = 2394a9f38282cf91e0c5a99f shared/skill-openai-no-policy/m0-inherit/deepseek+claude-code
 = 5eb9b0d57e92b4d007f3bbba skill-openai-no-policy/m0-allow/claude-code
-= 0d0f91ac460148129b4383d7 skill-openai-no-policy/m0-allow/codex
+= 5cba00e35d819e972aac85c8 skill-openai-no-policy/m0-allow/codex
 = 251ddbfaddfd67652894ac86 skill-openai-no-policy/m0-allow/cursor
 = 5eb99482cfb732e01e82c26d skill-openai-no-policy/m0-allow/opencode
 = d7bb9d67d490d4257b59d6da skill-openai-no-policy/m0-allow/deepseek
@@ -721,7 +721,7 @@
 = 6d0e6a77678ad743a23c6e03 shared/skill-openai-no-policy/m0-allow/codex+opencode
 = 90710470097c8e4514fafd03 shared/skill-openai-no-policy/m0-allow/deepseek+claude-code
 = 6c2a220fd7f23cba47fd113d skill-openai-no-policy/m0-deny/claude-code
-= c10490418fbd742f89487b53 skill-openai-no-policy/m0-deny/codex
+= 01d4b16f88ebfe94083c4428 skill-openai-no-policy/m0-deny/codex
 = 251ddbfaddfd67652894ac86 skill-openai-no-policy/m0-deny/cursor
 = 5eb99482cfb732e01e82c26d skill-openai-no-policy/m0-deny/opencode
 = b87f94aa42b29e3978aa3cac skill-openai-no-policy/m0-deny/deepseek
@@ -753,7 +753,7 @@
 = 4e227bfa30f31b0c255759b4 shared/skill-executable-extra/m1-inherit/codex+opencode
 = 62b3f243eb5e10187522e9ca shared/skill-executable-extra/m1-inherit/deepseek+claude-code
 = 921f51e60f4576f3f8d8777a skill-executable-extra/m1-allow/claude-code
-= eb93121d886615ed8a53b675 skill-executable-extra/m1-allow/codex
+= 0ac6a087d3405aed09aaa873 skill-executable-extra/m1-allow/codex
 = fb0b087b1ed0eaef507d87b3 skill-executable-extra/m1-allow/cursor
 = 5a7aba6b736d38b87f84e226 skill-executable-extra/m1-allow/opencode
 = d103b4f0e24c49585ed0c253 skill-executable-extra/m1-allow/deepseek
@@ -769,7 +769,7 @@
 = d789c006e07235521dfa1cb0 shared/skill-executable-extra/m1-allow/codex+opencode
 = 4684999065819986546fe3ac shared/skill-executable-extra/m1-allow/deepseek+claude-code
 = 61e637686a57e4a0328a085e skill-executable-extra/m1-deny/claude-code
-= 44347ac09768259c810c7bfa skill-executable-extra/m1-deny/codex
+= bbd50b3ea03c911c010147bd skill-executable-extra/m1-deny/codex
 = fb0b087b1ed0eaef507d87b3 skill-executable-extra/m1-deny/cursor
 = 5a7aba6b736d38b87f84e226 skill-executable-extra/m1-deny/opencode
 = 8f7f0cfddaa8c576a44fedca skill-executable-extra/m1-deny/deepseek
@@ -785,7 +785,7 @@
 = 45175c6a37f2d86d66cb1d81 shared/skill-executable-extra/m1-deny/codex+opencode
 = b64252f7e84ccd192b7a919a shared/skill-executable-extra/m1-deny/deepseek+claude-code
 = fce44b46e83307ffc749b92b skill-executable-extra/m0-inherit/claude-code
-= e7e82e077e2b17174e226d19 skill-executable-extra/m0-inherit/codex
+= 4e82b1a807bee9ead62243c9 skill-executable-extra/m0-inherit/codex
 = a60bf235adf09eb53bafcf6b skill-executable-extra/m0-inherit/cursor
 = 7beff5e46dc8cea5b7ca4778 skill-executable-extra/m0-inherit/opencode
 = 414c18373b8c54f3e6344acb skill-executable-extra/m0-inherit/deepseek
@@ -801,7 +801,7 @@
 = 033220d5029f4dba74048f45 shared/skill-executable-extra/m0-inherit/codex+opencode
 = 39783e5d67246bf5bfcc4717 shared/skill-executable-extra/m0-inherit/deepseek+claude-code
 = fe6aeaa4e59f863dbbe078a0 skill-executable-extra/m0-allow/claude-code
-= 04226dd3d0c0cd0c71cd6163 skill-executable-extra/m0-allow/codex
+= 5a02ad4eb9cf58d378862db7 skill-executable-extra/m0-allow/codex
 = 6071ced840b1c387585e0d0b skill-executable-extra/m0-allow/cursor
 = 458e6a22060a4da6a510033d skill-executable-extra/m0-allow/opencode
 = 5e272c9913e2a941e6e516e6 skill-executable-extra/m0-allow/deepseek
@@ -817,7 +817,7 @@
 = 3069543d24d52f9d0333e2fc shared/skill-executable-extra/m0-allow/codex+opencode
 = 1c7d4185aff68f4866ce540c shared/skill-executable-extra/m0-allow/deepseek+claude-code
 = bf9dd09315cbc12b94312abd skill-executable-extra/m0-deny/claude-code
-= 060b51a4e35f59ea8d18be3b skill-executable-extra/m0-deny/codex
+= f918332f8579a9ec28cb359d skill-executable-extra/m0-deny/codex
 = 6071ced840b1c387585e0d0b skill-executable-extra/m0-deny/cursor
 = 458e6a22060a4da6a510033d skill-executable-extra/m0-deny/opencode
 = d3321d1fbfcb22561b9bdd94 skill-executable-extra/m0-deny/deepseek
@@ -1697,9 +1697,9 @@
 = b89af10694be03d9a5153b9e command-opencode/m0-deny/cline
 = 93e5bb661a5b9c2a0eb9e74e command-opencode/m0-deny/kiro
 = c61f1a322ef59aaba23c9425 command-opencode/m0-deny/amp
-= 1ae59d80ac2105b2bbbd6dc5 command-frontmatter/m1-inherit/claude-code
+= 2495f382eb8b7a84555bec07 command-frontmatter/m1-inherit/claude-code
 = 939d95a2605ff5a044b449a1 command-frontmatter/m1-inherit/codex
-= c07bcdc0d25143ecd7ac9559 command-frontmatter/m1-inherit/cursor
+= cb524d2c2662457527861806 command-frontmatter/m1-inherit/cursor
 = 00d8a8ce443221ab4b6a2e71 command-frontmatter/m1-inherit/opencode
 = ed4d59cdd68b650f1882a69a command-frontmatter/m1-inherit/deepseek
 = 15f1984284b56b8c54889326 command-frontmatter/m1-inherit/pi
@@ -1710,7 +1710,7 @@
 = 494395e892be0a35cfa4c842 command-frontmatter/m1-inherit/amp
 = dc57d808ba7847419122d7f2 command-frontmatter/m1-allow/claude-code
 = 939d95a2605ff5a044b449a1 command-frontmatter/m1-allow/codex
-= c07bcdc0d25143ecd7ac9559 command-frontmatter/m1-allow/cursor
+= cb524d2c2662457527861806 command-frontmatter/m1-allow/cursor
 = 00d8a8ce443221ab4b6a2e71 command-frontmatter/m1-allow/opencode
 = ed4d59cdd68b650f1882a69a command-frontmatter/m1-allow/deepseek
 = 15f1984284b56b8c54889326 command-frontmatter/m1-allow/pi
@@ -1721,7 +1721,7 @@
 = 494395e892be0a35cfa4c842 command-frontmatter/m1-allow/amp
 = f0bfc5ad37fb06c6dc593495 command-frontmatter/m1-deny/claude-code
 = 939d95a2605ff5a044b449a1 command-frontmatter/m1-deny/codex
-= c07bcdc0d25143ecd7ac9559 command-frontmatter/m1-deny/cursor
+= cb524d2c2662457527861806 command-frontmatter/m1-deny/cursor
 = 00d8a8ce443221ab4b6a2e71 command-frontmatter/m1-deny/opencode
 = a4ddd0c067ab9a230800097b command-frontmatter/m1-deny/deepseek
 = 15f1984284b56b8c54889326 command-frontmatter/m1-deny/pi

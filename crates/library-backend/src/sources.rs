@@ -103,7 +103,8 @@ impl SqliteLibraryBackend {
     ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
         let authoring = storage::authoring::ResourceAuthoring::default()
             .with_copy_equivalence(harnesses::invocation_keys::same_apart_from_invocation_keys)
-            .with_command_copy_equivalence(harnesses::catalog::holds_delivered_command);
+            .with_command_copy_equivalence(harnesses::catalog::holds_delivered_command)
+            .with_agent_copy_equivalence(harnesses::catalog::holds_delivered_agent);
         let mut adopted_count = 0;
         let mut linked_count = 0;
         let mut failures = Vec::new();

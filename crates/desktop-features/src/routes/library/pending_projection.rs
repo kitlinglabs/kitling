@@ -16,6 +16,7 @@ use super::library_projection::kind_index;
 use desktop_app::pending_changes::{Commits, Expected, PendingResources};
 use domain::identifiers::ResourceId;
 use engine::insights::usage_overview::{HeldBack, UsageOverview, UsageVerdict};
+use engine::queries::ResourceOffFilter;
 use engine::read_models::{ResourceDetail, ResourcePage, TagSummary};
 use engine::upstream::UpstreamSourceStatus;
 use std::borrow::Cow;
@@ -40,15 +41,38 @@ pub(crate) fn project_page<'a>(
     }
     let mut page = page;
     let projected = page.to_mut();
+    let off_filter = projected.off_filter;
     let mut removed_kinds = [0_usize; 4];
+    let mut off_added = 0_usize;
+    let mut off_removed = 0_usize;
     projected.entries.retain_mut(|entry| {
         match pending.expected(&entry.id, None) {
             Some(Expected::Deleted) => {
                 removed_kinds[kind_index(entry.kind)] += 1;
+                if entry.off {
+                    off_removed += 1;
+                }
                 return false;
             }
-            Some(Expected::Off(off)) => entry.off = off,
-            Some(Expected::Kept(_) | Expected::Written) | None => {}
+            Some(Expected::Off(off)) if entry.off != off => {
+                if off {
+                    off_added += 1;
+                } else {
+                    off_removed += 1;
+                }
+                match off_filter {
+                    ResourceOffFilter::OnlyOn if off => {
+                        removed_kinds[kind_index(entry.kind)] += 1;
+                        return false;
+                    }
+                    ResourceOffFilter::OnlyOff if !off => {
+                        removed_kinds[kind_index(entry.kind)] += 1;
+                        return false;
+                    }
+                    _ => entry.off = off,
+                }
+            }
+            Some(Expected::Off(_) | Expected::Kept(_) | Expected::Written) | None => {}
         }
         true
     });
@@ -58,6 +82,10 @@ pub(crate) fn project_page<'a>(
     for (count, removed) in projected.kind_counts.iter_mut().zip(removed_kinds) {
         *count = count.saturating_sub(removed);
     }
+    projected.off_count = projected
+        .off_count
+        .saturating_add(off_added)
+        .saturating_sub(off_removed);
     page
 }
 

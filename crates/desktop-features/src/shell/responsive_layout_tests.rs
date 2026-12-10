@@ -440,14 +440,16 @@ fn collection_toolbars_take_the_top_row(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// Every modal dialog follows the dialog layer's one placement rule: centred across the window,
-/// its top edge a tenth of the window's height down, below the toolbar row rather than over it.
+/// Modal sheets open as native macOS sheet windows (`WindowKind::Sheet`) attached to the host
+/// window and sized within the host's margins at every width.
 /// "New resource" (the tallest) and "New context" (the smallest) are both checked at each width.
 #[gpui::test]
 fn modal_dialogs_share_one_placement(cx: &mut gpui::TestAppContext) {
     use crate::actions::{NewContext, NewResource};
+    use gpui::AppContext as _;
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
     let (_, cx) = open_library(cx, &library);
+    let parent = gpui::VisualContext::window_handle(cx);
     for width in [REGULAR, COMPACT] {
         resize(cx, width);
         for (route, action) in [
@@ -462,29 +464,36 @@ fn modal_dialogs_share_one_placement(cx: &mut gpui::TestAppContext) {
             let name = format!("{action:?}");
             cx.update(|window, cx| window.dispatch_action(action, cx));
             settle_library(cx);
-            // Past the dialog's slide-in.
-            cx.executor()
-                .advance_clock(std::time::Duration::from_secs(1));
-            settle_library(cx);
-            let dialog = cx
-                .debug_bounds("dialog-0")
-                .unwrap_or_else(|| panic!("{name} opened no dialog"));
-            let expected = width.height / 10.;
+            let sheet = cx
+                .cx
+                .update(|app| app.attached_sheet(parent))
+                .unwrap_or_else(|| panic!("{name} opened no native sheet"));
+            let sheet_size = cx
+                .cx
+                .update_window(sheet, |_, window, _| window.viewport_size())
+                .unwrap_or_else(|error| panic!("read sheet viewport: {error}"));
             assert!(
-                (dialog.top() - expected).abs() < px(1.),
-                "at {width:?} {name}'s dialog {dialog:?} does not start at {expected:?}"
+                sheet_size.width <= width.width,
+                "at {width:?} {name}'s sheet width {:?} exceeds host width {:?}",
+                sheet_size.width,
+                width.width
             );
             assert!(
-                ((dialog.left() + dialog.right()) / 2. - width.width / 2.).abs() < px(1.),
-                "at {width:?} {name}'s dialog {dialog:?} is not centred"
+                sheet_size.height <= width.height,
+                "at {width:?} {name}'s sheet height {:?} exceeds host height {:?}",
+                sheet_size.height,
+                width.height
             );
-            // Cancel closes the dialog through its owner, so the next one can open.
-            cx.update(|window, cx| {
+            // Cancel closes the sheet cleanly through its owner.
+            let _ = cx.cx.update_window(sheet, |_, window, cx| {
                 window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
             });
             settle_library(cx);
-            cx.update(gpui_component::WindowExt::close_all_dialogs);
-            settle_library(cx);
+            assert_eq!(
+                cx.cx.update(|app| app.attached_sheet(parent)),
+                None,
+                "at {width:?} {name}'s sheet stayed open after Cancel"
+            );
         }
     }
 }

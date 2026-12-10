@@ -3,9 +3,7 @@
 use crate::routes::library::library_projection::KindFilter;
 use crate::routes::library::library_route::LibraryCollectionView;
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{
-    ShellFrame, collection_pane, mount, redraw, rendered, select_resource, settle,
-};
+use crate::test_harness::{ShellFrame, collection_pane, mount, rendered, select_resource, settle};
 use crate::verify::mount::seed_resource_page_with;
 use desktop_app::navigation::Route;
 use gpui::prelude::*;
@@ -470,52 +468,6 @@ fn a_failed_library_refresh_retries_once(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// The one-time D1 Library sync notice renders when `auto_sync_notice_count > 0`, and clicking
-/// Dismiss submits `DismissAutoSyncNotice` and clears it permanently.
-#[gpui::test]
-fn auto_sync_notice_dismisses_and_clears_counter(cx: &mut gpui::TestAppContext) {
-    use crate::test_harness::{TempLibrary, open_library, settle_library};
-    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-    library
-        .create_skill("Review", "# Review")
-        .unwrap_or_else(|error| panic!("{error}"));
-    {
-        let store = storage::library_store::LibraryStore::open(library.path())
-            .unwrap_or_else(|error| panic!("{error}"));
-        store
-            .record_auto_sync_notice_copy()
-            .unwrap_or_else(|error| panic!("{error}"));
-        store
-            .record_auto_sync_notice_copy()
-            .unwrap_or_else(|error| panic!("{error}"));
-    }
-    let (_view, cx) = open_library(cx, &library);
-    redraw(cx);
-    let bounds = cx.update(|window, _| {
-        let notice = desktop_ui::rendered_node(window, "library-auto-sync-notice");
-        assert_eq!(notice.role(), Some(gpui::Role::Status));
-        assert_eq!(
-            notice.label(),
-            Some("Kitling synced 2 copies; their previous versions are in Version history")
-        );
-        let dismiss = desktop_ui::rendered_node(window, "library-auto-sync-notice-dismiss");
-        assert_eq!(dismiss.role(), Some(gpui::Role::Button));
-        assert_eq!(dismiss.label(), Some("Dismiss"));
-        dismiss.bounds()
-    });
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    settle_library(cx);
-    assert!(
-        !rendered("library-auto-sync-notice", cx),
-        "dismissing clears the notice"
-    );
-    let remaining = storage::library_store::LibraryStore::open(library.path())
-        .unwrap_or_else(|error| panic!("{error}"))
-        .pending_auto_sync_notice_count()
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(remaining, 0, "dismissal is persisted in workspace_meta");
-}
-
 fn resources_whose_every_copy_is_gone_show_a_not_installed_badge(
     collection_view: LibraryCollectionView,
     cx: &mut gpui::TestAppContext,
@@ -619,4 +571,144 @@ fn the_library_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::Test
     assert_ne!(first, second, "Right moves to the next control");
     cx.simulate_keystrokes("left");
     assert_eq!(in_bar(cx).map(|(id, _)| id), Some(first), "Left moves back");
+}
+
+#[gpui::test]
+fn toolbar_off_count_button_opens_off_filter_and_hides_when_empty_or_off_active(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, _, cx) = mount(cx, Route::Resources, 2, ShellFrame::uncached);
+    view.update(cx, |view, cx| {
+        view.library_route.update(cx, |route, cx| {
+            if let Some(page) = route.model().library_resource_page.clone() {
+                let mut updated = (*page).clone();
+                updated.off_count = 3;
+                let request = route.page_request(cx);
+                let _ = route.start_initial_resource_page_request(request);
+                route.accept_library_page(std::sync::Arc::new(updated));
+            }
+            cx.notify();
+        });
+    });
+    settle(cx);
+    let center = cx.update(|window, _| {
+        let button = desktop_ui::rendered_node(window, "resource-off-count");
+        assert_eq!(button.role(), Some(gpui::Role::Button));
+        assert_eq!(button.label(), Some("Show 3 off resources"));
+        button.bounds().center()
+    });
+    cx.simulate_click(center, gpui::Modifiers::none());
+    settle(cx);
+    assert!(
+        view.read_with(cx, |view, cx| view.library_route.read(cx).model().only_off),
+        "clicking the toolbar N off button enables the Off filter"
+    );
+    cx.update(|window, _| {
+        let snapshots = gpui_base::test_support::snapshots(window);
+        assert!(
+            !snapshots.iter().any(
+                |node| node.path().last() == Some(&gpui::ElementId::from("resource-off-count"))
+            ),
+            "the N off button hides while the Off filter is active"
+        );
+    });
+}
+
+#[gpui::test]
+fn all_off_empty_state_offers_show_off_instead_of_empty_library(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::uncached);
+    view.update(cx, |view, cx| {
+        view.library_route.update(cx, |route, cx| {
+            let request = route.page_request(cx);
+            let request = route.start_initial_resource_page_request(request);
+            let mut page = engine::read_models::ResourcePage::empty(
+                engine::ids::LibraryId::from_u128(1),
+                engine::ids::Generation::default(),
+                &request,
+            );
+            page.off_count = 2;
+            route.accept_library_page(std::sync::Arc::new(page));
+            cx.notify();
+        });
+    });
+    settle(cx);
+    cx.update(|window, _| {
+        let empty = desktop_ui::rendered_node(window, "resource-empty-state");
+        assert!(
+            empty
+                .label()
+                .is_some_and(|label| label.contains("Everything is turned off")),
+            "expected Everything is turned off, got {:?}",
+            empty.label()
+        );
+        let show_off = desktop_ui::rendered_node(window, "show-off-resources");
+        assert_eq!(show_off.role(), Some(gpui::Role::Button));
+        assert_eq!(show_off.label(), Some("Show off"));
+    });
+}
+
+#[gpui::test]
+fn off_view_shows_banner_and_turn_on_row_button_while_mixed_view_shows_off_pill(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::uncached);
+    // 1. Mixed search view shows the neutral inline Off pill and no Off banner or row Turn on.
+    view.update_in(cx, |view, window, cx| {
+        let search = view.library_route.read(cx).model().search.clone();
+        search.update(cx, |state, cx| state.set_value("resource", window, cx));
+        seed_resource_page_with(view, 1, |entry| entry.off = true, cx)
+            .unwrap_or_else(|error| panic!("seeding failed: {error}"));
+        view.library_route.update(cx, |_, cx| cx.notify());
+    });
+    settle(cx);
+    cx.update(|window, _| {
+        let snapshots = gpui_base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|node| node.role() == Some(gpui::Role::Label) && node.label() == Some("Off")),
+            "mixed search list should render an inline Off pill"
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|node| node.path().last()
+                    == Some(&gpui::ElementId::from("resource-off-banner"))),
+            "mixed view must not show the Off-only banner"
+        );
+    });
+
+    // 2. Filters -> Off view shows the banner + row Turn on button and omits the inline Off pill.
+    view.update_in(cx, |view, window, cx| {
+        let search = view.library_route.read(cx).model().search.clone();
+        search.update(cx, |state, cx| state.set_value("", window, cx));
+        view.library_route
+            .update(cx, |route, _| route.set_only_off(true));
+        seed_resource_page_with(view, 1, |entry| entry.off = true, cx)
+            .unwrap_or_else(|error| panic!("seeding failed: {error}"));
+        view.library_route.update(cx, |_, cx| cx.notify());
+    });
+    settle(cx);
+    cx.update(|window, _| {
+        let banner = desktop_ui::rendered_node(window, "resource-off-banner");
+        assert_eq!(banner.role(), Some(gpui::Role::Status));
+        assert_eq!(
+            banner.label(),
+            Some("Stored in your Library with history, evals, and tags. Not delivered to any AI harness.")
+        );
+        let snapshots = gpui_base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|node| {
+                node.role() == Some(gpui::Role::Button)
+                    && node.label() == Some("Turn on Resource 0")
+            }),
+            "Off view rows should offer an inline Turn on button"
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|node| node.role() == Some(gpui::Role::Label) && node.label() == Some("Off")),
+            "Off view rows must not repeat the inline Off pill"
+        );
+    });
 }

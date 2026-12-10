@@ -1170,7 +1170,7 @@ fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
             "Not synced: couldn't update the copy Codex and Cursor read",
             "Not synced: Claude Code's copy can't be read (its frontmatter isn't valid).",
             "Not synced: the skill “fix-lint” already uses this name in Claude Code",
-            "Not synced: trust comfy-app to sync its copy.",
+            "Not synced: review comfy-app to sync its copy.",
         ]
     );
     assert_eq!(
@@ -1196,39 +1196,6 @@ fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
         }]
     );
     assert!(taken_copy_keep_mutations(&detail, 99).is_empty());
-}
-
-/// Recent saved copies produce one calm note per harness pointing at its saved revision.
-#[test]
-fn saved_copy_notes_name_each_harness_and_revision() {
-    let mut detail = taken_copies_detail();
-    let cursor_rev = desktop_app::test_id::<domain::identifiers::RevisionId>("rev-cursor");
-    let pi_rev = desktop_app::test_id::<domain::identifiers::RevisionId>("rev-pi");
-    detail.recent_saved_copies = vec![
-        engine::read_models::SavedCopyNote {
-            harness: domain::harness::HarnessId::Cursor,
-            revision_id: cursor_rev.clone(),
-        },
-        engine::read_models::SavedCopyNote {
-            harness: domain::harness::HarnessId::Pi,
-            revision_id: pi_rev.clone(),
-        },
-    ];
-    assert_eq!(
-        saved_copy_notes(&detail),
-        [
-            SavedCopyNoteLine {
-                text: "Cursor's copy was saved in Version history".to_owned(),
-                view_label: "View Cursor's saved copy".to_owned(),
-                revision_id: cursor_rev,
-            },
-            SavedCopyNoteLine {
-                text: "Pi's copy was saved in Version history".to_owned(),
-                view_label: "View Pi's saved copy".to_owned(),
-                revision_id: pi_rev,
-            },
-        ]
-    );
 }
 
 /// A delivery choice that changed nothing says which, then the Library's reason.
@@ -1453,20 +1420,32 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
     );
 }
 
-/// The Versions fact counts the versions and says when the newest was made.
+/// The Versions fact counts versions, any saved harness copies, and says when the newest was made.
 #[test]
 fn the_versions_fact_counts_versions_and_the_last_change() {
     assert_eq!(
-        versions_fact(3, false, "2m ago"),
+        versions_fact(3, false, 0, "2m ago"),
         "3 versions · changed 2m ago"
     );
     assert_eq!(
-        versions_fact(1, false, "30m ago"),
+        versions_fact(1, false, 0, "30m ago"),
         "1 version · added 30m ago"
     );
     assert_eq!(
-        versions_fact(32, true, "yesterday"),
+        versions_fact(1, false, 1, "Dec 7"),
+        "1 version · 1 saved copy · added Dec 7"
+    );
+    assert_eq!(
+        versions_fact(2, false, 2, "2m ago"),
+        "2 versions · 2 saved copies · changed 2m ago"
+    );
+    assert_eq!(
+        versions_fact(32, true, 0, "yesterday"),
         "32+ versions · changed yesterday"
+    );
+    assert_eq!(
+        versions_fact(32, true, 1, "yesterday"),
+        "32+ versions · 1 saved copy · changed yesterday"
     );
 }
 
@@ -1589,4 +1568,79 @@ fn a_cursor_marketplace_plugin_line_says_cursor_may_load_it_and_offers_nothing()
     assert!(line.maybe);
     assert_eq!(line.uninstall, None);
     assert_eq!(line.state, PluginLineState::Settled);
+}
+
+#[test]
+fn available_harnesses_includes_present_receipts_sources_and_plugins_deduped_and_sorted() {
+    use domain::harness::HarnessId;
+
+    let mut detail = detail_with_copies(
+        &[
+            (HarnessId::Cursor, SourceStatus::InSync),
+            (HarnessId::Gemini, SourceStatus::Missing),
+            (HarnessId::Codex, SourceStatus::InSync),
+        ],
+        &[
+            (HarnessId::Codex, InstallationStatus::InSync),
+            (HarnessId::ClaudeCode, InstallationStatus::Modified),
+            (HarnessId::OpenCode, InstallationStatus::Missing),
+            (HarnessId::Kiro, InstallationStatus::NotInstalled),
+        ],
+    );
+    detail
+        .targets
+        .push(test_target("target-amp", HarnessId::Amp));
+    detail
+        .targets
+        .push(test_target("target-cursor", HarnessId::Cursor));
+    detail.plugin_provided = vec![
+        engine::read_models::PluginProvidedTarget {
+            target_id: "target-amp".into(),
+            plugin: "acme".into(),
+            marketplace_repository: None,
+            plugin_id: None,
+            switch: None,
+            from: None,
+        },
+        engine::read_models::PluginProvidedTarget {
+            target_id: "target-cursor".into(),
+            plugin: "acme".into(),
+            marketplace_repository: None,
+            plugin_id: None,
+            switch: None,
+            from: None,
+        },
+        engine::read_models::PluginProvidedTarget {
+            target_id: "target-unknown".into(),
+            plugin: "acme".into(),
+            marketplace_repository: None,
+            plugin_id: None,
+            switch: None,
+            from: None,
+        },
+    ];
+
+    assert_eq!(
+        available_harnesses(&detail),
+        vec![
+            HarnessId::Amp,
+            HarnessId::ClaudeCode,
+            HarnessId::Codex,
+            HarnessId::Cursor,
+        ]
+    );
+}
+
+#[test]
+fn available_harnesses_returns_empty_when_all_copies_are_missing_or_not_installed() {
+    use domain::harness::HarnessId;
+
+    let detail = detail_with_copies(
+        &[(HarnessId::ClaudeCode, SourceStatus::Missing)],
+        &[
+            (HarnessId::Codex, InstallationStatus::Missing),
+            (HarnessId::Cursor, InstallationStatus::NotInstalled),
+        ],
+    );
+    assert!(available_harnesses(&detail).is_empty());
 }

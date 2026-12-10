@@ -7,7 +7,9 @@
 //! that owned its receipt, so the others adopted it as a new Resource (`release-notes-2`), which
 //! was delivered again and found again.
 
-use super::upstream::{Fixture, NOTES, install, snapshot};
+use super::upstream::{
+    Fixture, NOTES, install, install_plugin, plugin_kind, plugin_preview, snapshot,
+};
 use super::*;
 use domain::discovery::DiscoveryCandidate;
 use domain::resource::Resource;
@@ -508,5 +510,323 @@ fn a_resource_with_a_linked_copy_cannot_be_replaced() -> Result<(), Box<dyn Erro
         "{refusal:?}"
     );
     assert_eq!(fs::read_link(&link)?, target);
+    Ok(())
+}
+
+fn install_plugin_members(fixture: &Fixture, files: &[(&str, &str)]) -> Result<(), Box<dyn Error>> {
+    let kind = plugin_kind("plugins/kit", None)?;
+    let mut all = vec![(
+        ".claude-plugin/plugin.json",
+        r#"{"name": "kit", "version": "1.0.0"}"#,
+        false,
+    )];
+    all.extend(files.iter().map(|(path, content)| (*path, *content, false)));
+    let snap = snapshot('a', &all)?;
+    let preview = plugin_preview(fixture, &kind, &snap)?;
+    let members = engine::one_click::one_click_members(
+        &preview,
+        &engine::one_click::InstallChoices {
+            allow_permissions: true,
+            ..engine::one_click::InstallChoices::default()
+        },
+    )?;
+    let reviewed = engine::upstream::ReviewedUpstream {
+        kind: kind.clone(),
+        base_pin: None,
+        commit: snap.commit.clone(),
+        upstream_digest: snap.upstream_digest.clone(),
+        members,
+        request_id: None,
+        project_id: None,
+        origin: engine::upstream::InstallOrigin::Reviewed,
+    };
+    install_plugin(fixture, &kind, &snap, reviewed)?;
+    Ok(())
+}
+
+/// Fix 1: A receiptless copy of an upstream Command delivered as a Skill inside Kitling's Claude
+/// Code plugin folder must never be adopted back as a duplicate Skill, and must leave the
+/// upstream Command's sources empty.
+#[test]
+fn a_receiptless_plugin_copy_of_an_upstream_command_is_not_adopted_as_a_skill()
+-> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    let command_doc = "---\ndescription: Display Stripe test cards\n---\n\nShow test cards.\n";
+    install_plugin_members(&fixture, &[("commands/test-cards.md", command_doc)])?;
+    let command = resource_named(&fixture, "test-cards")?;
+    assert_eq!(command.kind, ResourceKind::Command);
+
+    // Render via a throwaway delivery, then place the exact delivered SKILL.md into Kitling's
+    // plugin folder without any receipt in this Library.
+    let scratch = fixture_in(home_with_every_reader()?)?;
+    install_plugin_members(&scratch, &[("commands/test-cards.md", command_doc)])?;
+    let scratch_command = resource_named(&scratch, "test-cards")?;
+    deliver(&scratch, &scratch_command, HarnessId::ClaudeCode)?;
+    let delivered_skill = fs::read(
+        scratch
+            .home
+            .path()
+            .join(".claude/skills/kitling/skills/test-cards/SKILL.md"),
+    )?;
+
+    let plugin_copy = fixture
+        .home
+        .path()
+        .join(".claude/skills/kitling/skills/test-cards");
+    fs::create_dir_all(&plugin_copy)?;
+    fs::create_dir_all(
+        fixture
+            .home
+            .path()
+            .join(".claude/skills/kitling/.claude-plugin"),
+    )?;
+    let manifest = fs::read(
+        scratch
+            .home
+            .path()
+            .join(".claude/skills/kitling/.claude-plugin/plugin.json"),
+    )?;
+    fs::write(
+        fixture
+            .home
+            .path()
+            .join(".claude/skills/kitling/.claude-plugin/plugin.json"),
+        manifest,
+    )?;
+    fs::write(plugin_copy.join("SKILL.md"), delivered_skill)?;
+
+    let candidates = observe(&fixture)?;
+    adopt(&fixture, candidates)?;
+
+    let all = resources(&fixture)?;
+    assert_eq!(
+        all.iter()
+            .map(|r| (r.slug.to_string(), r.kind))
+            .collect::<Vec<_>>(),
+        vec![("test-cards".to_owned(), ResourceKind::Command)],
+        "upstream Command copy in Kitling's plugin folder must not spawn a Skill duplicate"
+    );
+    assert!(all[0].sources.is_empty());
+    Ok(())
+}
+
+/// Fix 2: A receiptless Codex Agent TOML (which renders `name = "{slug_snake}"` with underscores)
+/// matching an existing upstream hyphenated Agent is not adopted as an underscored duplicate.
+/// A user-edited TOML whose bytes differ IS still adopted.
+#[test]
+fn a_receiptless_rendered_codex_agent_is_not_adopted_as_an_underscored_duplicate()
+-> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    let agent_doc = "---\nname: security-auditor\ndescription: Audits changes for security issues.\n---\n\nAudit the diff carefully.\n";
+    install_plugin_members(&fixture, &[("agents/security-auditor.md", agent_doc)])?;
+    let agent = resource_named(&fixture, "security-auditor")?;
+    assert_eq!(agent.kind, ResourceKind::Agent);
+
+    let scratch = fixture_in(home_with_every_reader()?)?;
+    install_plugin_members(&scratch, &[("agents/security-auditor.md", agent_doc)])?;
+    let scratch_agent = resource_named(&scratch, "security-auditor")?;
+    deliver(&scratch, &scratch_agent, HarnessId::Codex)?;
+    let codex_toml = fs::read_to_string(
+        scratch
+            .home
+            .path()
+            .join(".codex/agents/security-auditor.toml"),
+    )?;
+    assert!(
+        codex_toml.contains("name = \"security_auditor\""),
+        "Codex renders snake_case name: {codex_toml}"
+    );
+
+    let target = fixture
+        .home
+        .path()
+        .join(".codex/agents/security-auditor.toml");
+    fs::create_dir_all(target.parent().ok_or("no parent")?)?;
+    fs::write(&target, &codex_toml)?;
+
+    adopt(&fixture, observe(&fixture)?)?;
+    let all = resources(&fixture)?;
+    assert_eq!(
+        all.iter()
+            .map(|r| (r.name.clone(), r.slug.to_string(), r.kind))
+            .collect::<Vec<_>>(),
+        vec![(
+            "security-auditor".to_owned(),
+            "security-auditor".to_owned(),
+            ResourceKind::Agent,
+        )],
+        "rendered Codex TOML must not spawn an underscored duplicate"
+    );
+    assert!(all[0].sources.is_empty());
+
+    // Once the user edits the TOML copy, it no longer matches Kitling's render and IS adopted.
+    fs::write(
+        &target,
+        codex_toml.replace(
+            "Audit the diff carefully.",
+            "Audit the diff and check auth.",
+        ),
+    )?;
+    adopt(&fixture, observe(&fixture)?)?;
+    assert_eq!(
+        resources(&fixture)?.len(),
+        2,
+        "a user-edited Codex agent copy must still be kept"
+    );
+    Ok(())
+}
+
+fn seed_plugin_command_echo(
+    fixture: &Fixture,
+    turn_command_off: bool,
+) -> Result<(Resource, PathBuf, PathBuf), Box<dyn Error>> {
+    let command_doc =
+        "---\ndescription: Update CLAUDE.md with session learnings\n---\n\nUpdate CLAUDE.md.\n";
+    install_plugin_members(fixture, &[("commands/revise-claude-md.md", command_doc)])?;
+    let command = resource_named(fixture, "revise-claude-md")?;
+    deliver(fixture, &command, HarnessId::ClaudeCode)?;
+    let plugin_copy = fixture
+        .home
+        .path()
+        .canonicalize()?
+        .join(".claude/skills/kitling/skills/revise-claude-md");
+    let skill_bytes = fs::read(plugin_copy.join("SKILL.md"))?;
+
+    // Seed the pre-fix echo Skill adopted from `~/.claude/skills/kitling/skills/revise-claude-md`.
+    let echo = ResourceAuthoring::default().adopt_native_resource(
+        fixture.library.path(),
+        storage::authoring::AdoptedResourceInput {
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+            instruction: None,
+            name: "revise-claude-md".into(),
+            description: "Update CLAUDE.md with session learnings".into(),
+            kind: ResourceKind::Skill,
+            format: domain::resource::RepresentationFormat::AgentSkill,
+            entrypoint_path: "SKILL.md".into(),
+            files: vec![storage::authoring::AdoptedResourceFile {
+                relative_path: "SKILL.md".into(),
+                content: skill_bytes.clone(),
+                executable: false,
+                media_type: "text/markdown".into(),
+            }],
+            sources: vec![source_ref(
+                "claude-plugin-echo",
+                HarnessId::ClaudeCode,
+                &plugin_copy.to_string_lossy(),
+            )],
+            linked_resource_id: None,
+            delivered_command_harness: None,
+            declared: domain::discovery::DeclaredMetadata::default(),
+        },
+    )?;
+    assert_eq!(echo.kind, ResourceKind::Skill);
+    deliver(fixture, &echo, HarnessId::Codex)?;
+    let codex_copy = fixture
+        .home
+        .path()
+        .canonicalize()?
+        .join(".agents/skills/revise-claude-md");
+    assert!(codex_copy.join("SKILL.md").is_file());
+
+    if turn_command_off {
+        let CommandResult::Mutation {
+            outcome: MutationOutcome::TurnedOff { refused, .. },
+            ..
+        } = fixture.coordinator.mutate(LibraryMutation::TurnOff {
+            resource_ids: vec![storage::test_support::test_id::<ResourceId>(
+                command.id.clone(),
+            )],
+        })?
+        else {
+            return Err("expected turned off outcome".into());
+        };
+        assert!(refused.is_empty(), "{refused:?}");
+        // Simulate the orphaned file left behind (or re-delivered by the live Skill echo).
+        fs::create_dir_all(&plugin_copy)?;
+        fs::write(plugin_copy.join("SKILL.md"), &skill_bytes)?;
+    }
+    Ok((command, plugin_copy, codex_copy))
+}
+
+/// Fix 3a: When the original Command is Off (no active receipt), `remove_delivery_echoes` still
+/// removes the pre-existing Skill echo in `~/.claude/skills/kitling/skills/` AND cleans up both
+/// its orphaned plugin copy and its own delivered copies.
+#[test]
+fn a_plugin_command_echo_leaves_when_the_command_is_off_and_clears_its_orphaned_copy()
+-> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    let (command, plugin_copy, codex_copy) = seed_plugin_command_echo(&fixture, true)?;
+
+    observe(&fixture)?;
+
+    let remaining = resources(&fixture)?;
+    assert_eq!(
+        remaining
+            .iter()
+            .map(|r| (r.id.clone(), r.kind))
+            .collect::<Vec<_>>(),
+        vec![(command.id.clone(), ResourceKind::Command)]
+    );
+    assert!(
+        !plugin_copy.exists(),
+        "orphaned plugin copy should be removed while the Command is Off"
+    );
+    assert!(
+        !codex_copy.exists(),
+        "echo's own Codex delivery should be removed"
+    );
+    Ok(())
+}
+
+/// Fix 3b: When the original Command is still On (owns the receipt in Kitling's plugin folder),
+/// `remove_delivery_echoes` removes the Skill echo and its other deliveries while keeping the
+/// Command's plugin file intact.
+#[test]
+fn a_plugin_command_echo_keeps_the_plugin_copy_while_the_command_is_on()
+-> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    let (command, plugin_copy, codex_copy) = seed_plugin_command_echo(&fixture, false)?;
+    let original_bytes = tree(&plugin_copy)?;
+
+    observe(&fixture)?;
+
+    let remaining = resources(&fixture)?;
+    assert_eq!(
+        remaining
+            .iter()
+            .map(|r| (r.id.clone(), r.kind))
+            .collect::<Vec<_>>(),
+        vec![(command.id.clone(), ResourceKind::Command)]
+    );
+    assert_eq!(
+        tree(&plugin_copy)?,
+        original_bytes,
+        "the On Command's plugin copy must stay intact"
+    );
+    assert!(
+        !codex_copy.exists(),
+        "echo's own Codex delivery should be removed"
+    );
+    Ok(())
+}
+
+/// Fix 3c: If the user edited the echo's file on disk, automatic echo cleanup refuses to delete
+/// it so user work is never lost.
+#[test]
+fn an_edited_plugin_command_echo_is_not_deleted_automatically() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    let (_, plugin_copy, _) = seed_plugin_command_echo(&fixture, true)?;
+    let edited = fs::read_to_string(plugin_copy.join("SKILL.md"))?
+        .replace("Update CLAUDE.md.", "Update CLAUDE.md and AGENTS.md.");
+    fs::write(plugin_copy.join("SKILL.md"), &edited)?;
+
+    observe(&fixture)?;
+
+    assert_eq!(
+        resources(&fixture)?.len(),
+        2,
+        "an echo modified on disk must not be removed automatically"
+    );
+    assert_eq!(fs::read_to_string(plugin_copy.join("SKILL.md"))?, edited);
     Ok(())
 }

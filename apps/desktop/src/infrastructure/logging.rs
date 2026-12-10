@@ -79,6 +79,15 @@ pub(crate) struct LoggingGuard {
     dropped: Option<ErrorCounter>,
 }
 
+impl LoggingGuard {
+    #[cfg(test)]
+    pub(crate) const fn inert() -> Self {
+        Self {
+            worker: None,
+            dropped: None,
+        }
+    }
+}
 impl Drop for LoggingGuard {
     fn drop(&mut self) {
         tracing::info!("logging shutdown requested");
@@ -102,7 +111,7 @@ pub(crate) fn log_directory() -> Option<PathBuf> {
         })
 }
 
-pub(crate) fn initialize(session_id: &str) -> LoggingGuard {
+pub(crate) fn initialize(session_id: &str, panic_record_path: Option<PathBuf>) -> LoggingGuard {
     let (filter, from_env) = match EnvFilter::try_from_default_env() {
         Ok(filter) => (filter, true),
         Err(error) => {
@@ -174,17 +183,7 @@ pub(crate) fn initialize(session_id: &str) -> LoggingGuard {
         guard.dropped = None;
         return guard;
     }
-    let previous_panic_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |panic| {
-        let thread = std::thread::current();
-        tracing::error!(
-            location = ?panic.location(),
-            thread_name = thread.name().unwrap_or("unnamed"),
-            backtrace = %std::backtrace::Backtrace::force_capture(),
-            "Rust panic observed"
-        );
-        previous_panic_hook(panic);
-    }));
+    install_panic_hook(session_id.to_owned(), panic_record_path);
     // `desktop_app::help::SESSION_START_MESSAGE` finds a session's lines by this message.
     tracing::info!(
         session_id,
@@ -196,6 +195,24 @@ pub(crate) fn initialize(session_id: &str) -> LoggingGuard {
         "Kitling logging initialized"
     );
     guard
+}
+
+fn install_panic_hook(session_id: String, panic_record_path: Option<PathBuf>) {
+    let previous_panic_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        let thread = std::thread::current();
+        let thread_name = thread.name().unwrap_or("unnamed");
+        if let Some(path) = &panic_record_path {
+            super::session_marker::record_panic(path, &session_id, panic.location(), thread_name);
+        }
+        tracing::error!(
+            location = ?panic.location(),
+            thread_name,
+            backtrace = %std::backtrace::Backtrace::force_capture(),
+            "Rust panic observed"
+        );
+        previous_panic_hook(panic);
+    }));
 }
 
 /// Whether file records carry every enclosing span, not just the current one: only when someone

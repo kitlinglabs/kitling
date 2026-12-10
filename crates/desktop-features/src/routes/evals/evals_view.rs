@@ -34,7 +34,8 @@ use engine::eval_run::ModelRefusal;
 use engine::mutations::LibraryMutation;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription, Task, Window, px,
+    IntoElement as _, ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription,
+    Task, Window, px,
 };
 use runtime::evals::{EvalHarness, EvalRunFailure, EvalRunFailureKind, EvalRunFinished};
 use runtime::outcomes::LibraryMutationUpdate;
@@ -52,7 +53,6 @@ use super::run_popover::{
 };
 use desktop_app::preference_writer;
 use gpui_component::VirtualListScrollHandle;
-use gpui_component::WindowExt as _;
 use gpui_component::command::CommandState;
 
 pub(crate) const TRY_VIEWER_CONTEXT: &str = "EvalsTryViewer";
@@ -136,7 +136,7 @@ pub(crate) struct EvalsView {
     pub(super) open: Disclosures,
     pub(super) more: BTreeSet<CaseId>,
     sheet: Option<(Entity<EvalSheet>, Subscription)>,
-    sheet_dialog: Option<FocusHandle>,
+    sheet_dialog: Option<crate::shell::native_sheet::NativeSheetHandle>,
     sheet_when_read: Option<(ResourceId, AnyWindowHandle)>,
     pub(super) setup: Option<(Entity<EvalSetupView>, Subscription)>,
     check_after_setup: Option<(ResourceId, CheckKind, CheckSwitch)>,
@@ -859,28 +859,29 @@ impl EvalsView {
             });
         let view = cx.weak_entity();
         let body = sheet.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let view = view.clone();
-            dialog
-                .title(title.clone())
-                .w(px(EVAL_SHEET_WIDTH))
-                .px(px(28.))
-                .py(px(28.))
-                .close_button(false)
-                .overlay_closable(false)
-                .child(body.clone())
-                .footer(
-                    gpui_component::v_flex()
-                        .w_full()
-                        .gap_3()
-                        .children(super::evals_render::automatic_runs(&view, cx))
-                        .child(EvalSheet::footer(&body, cx)),
-                )
-                // Return in a field never saves: Save takes a click.
-                .on_ok(|_, _, _| false)
-                .on_cancel(move |_, _, cx| view.update(cx, Self::sheet_cancelled).unwrap_or(true))
-        });
-        self.sheet_dialog = window.focused(cx);
+        let footer_view = view.clone();
+        let footer_body = body.clone();
+        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
+            title,
+            gpui::size(px(EVAL_SHEET_WIDTH), px(620.)),
+            move |_, _| body.clone().into_any_element(),
+        )
+        .id("eval-sheet")
+        .min_size(gpui::size(px(460.), px(420.)))
+        .resizable(true)
+        .scrollable_body(true)
+        .footer(move |_, cx| {
+            gpui_component::v_flex()
+                .w_full()
+                .gap_3()
+                .children(super::evals_render::automatic_runs(&footer_view, cx))
+                .child(EvalSheet::footer(&footer_body, cx))
+                .into_any_element()
+        })
+        // Return in a field never saves: Save takes a click.
+        .on_ok(|_, _| false)
+        .on_cancel(move |_, cx| view.update(cx, Self::sheet_cancelled).unwrap_or(true));
+        self.sheet_dialog = crate::shell::native_sheet::open_native_sheet(window, cx, spec).ok();
         self.sheet = Some((sheet, subscription));
         cx.notify();
     }
@@ -914,11 +915,11 @@ impl EvalsView {
         resource_id: ResourceId,
         (version, _): (u32, usize),
         then: AfterSave,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(dialog) = self.sheet_dialog.take() {
-            window.close_dialog_by_focus(&dialog, cx);
+            dialog.close(cx);
         }
         self.sheet = None;
         self.sheet_from_library = false;

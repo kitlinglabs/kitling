@@ -405,10 +405,12 @@ impl EvalRuns {
         // Quitting stops the run and waits for its thread, bounded, so no harness child
         // outlives the app.
         let quit = cx.on_app_quit(|runs, cx| {
+            let token = crate::shutdown::track(cx);
             runs.stop(cx);
             let done = runs.run.as_ref().and_then(|run| run.done.clone());
             let timer = cx.background_executor().timer(EVAL_QUIT_WAIT);
             async move {
+                let _token = token;
                 if let Some(done) = done {
                     let ended = done.recv();
                     futures::pin_mut!(ended);

@@ -86,3 +86,16 @@ fn the_anchor_survives_filtering() {
     assert_eq!(selection.anchor(), Some(&id("b")));
     assert_eq!(selected(&selection), ids(&["c", "e", "b"]));
 }
+
+#[test]
+fn retain_prunes_removed_ids_and_reports_when_empty() {
+    let mut selection = ManySelection::new(ids(&["a", "b", "c"]), Some(id("b")));
+    assert!(selection.retain(|candidate| *candidate != id("b")));
+    assert_eq!(selected(&selection), ids(&["a", "c"]));
+    assert_eq!(selection.anchor(), Some(&id("c")));
+    assert_eq!(selection.cursor(), Some(&id("c")));
+    assert!(!selection.retain(|_| false));
+    assert!(selected(&selection).is_empty());
+    assert_eq!(selection.anchor(), None);
+    assert_eq!(selection.cursor(), None);
+}

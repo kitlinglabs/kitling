@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use desktop_app::help::{HelpFiles, UncleanExit};
 use desktop_app::host::Host;
-use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Entity, Focusable as _, TestAppContext, VisualTestContext};
 
 use super::{ReportProblemSheet, ReportTrigger, open};
 use crate::routes::settings::help_presenters::{
@@ -94,7 +94,7 @@ fn the_report_carries_redacted_logs_only_while_included(cx: &mut TestAppContext)
     assert!(lines[0].ends_with("· macOS 26.1"), "{lines:?}");
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("Last error: failed to read: permission denied at ~/.codex")
+        Some("Last warning: failed to read: permission denied at ~/.codex")
     );
     assert!(
         report.contains(
@@ -122,6 +122,7 @@ fn a_crash_report_reads_that_sessions_lines(cx: &mut TestAppContext) {
     open_sheet(
         Some(ReportTrigger::UnexpectedQuit(UncleanExit {
             session_id: "s-1".to_owned(),
+            panic: None,
         })),
         cx,
     );
@@ -132,6 +133,29 @@ fn a_crash_report_reads_that_sessions_lines(cx: &mut TestAppContext) {
             .lock()
             .unwrap_or_else(|error| panic!("{error}")),
         vec![Some("s-1".to_owned()), None]
+    );
+}
+
+#[gpui::test]
+fn a_recorded_panic_appears_as_last_error_even_when_logs_missed_it(cx: &mut TestAppContext) {
+    let help = Arc::new(FakeHelp {
+        lines: vec![WARNING.to_owned()],
+        sessions: Mutex::default(),
+    });
+    let (cx, _) = window(help, cx);
+    let sheet = open_sheet(
+        Some(ReportTrigger::UnexpectedQuit(UncleanExit {
+            session_id: "s-panic".to_owned(),
+            panic: Some(
+                "Rust panic observed at /Users/sam/src/kitling.rs:42:9 (thread main)".to_owned(),
+            ),
+        })),
+        cx,
+    );
+    let lines = cx.update(|_, cx| sheet.read(cx).diagnostics_lines());
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("Last error: Rust panic observed at ~/src/kitling.rs:42:9 (thread main)")
     );
 }
 
@@ -164,35 +188,64 @@ fn a_long_report_opens_an_issue_that_says_to_paste_it(cx: &mut TestAppContext) {
         cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
         Some(report)
     );
-    assert!(
-        !cx.update(gpui_component::WindowExt::has_active_dialog),
+    assert_eq!(
+        crate::test_harness::dialog_layers(cx),
+        0,
         "the sheet closed"
     );
 }
 
 fn labels(cx: &mut VisualTestContext) -> Vec<String> {
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_base::test_support::snapshots(window)
-            .iter()
-            .filter_map(|node| node.label().map(str::to_owned))
-            .collect()
-    })
+    crate::test_harness::settle(cx);
+    let mut out = Vec::new();
+    for handle in crate::test_harness::sheet_chain(cx) {
+        if let Ok(nodes) = cx.cx.update_window(handle, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::snapshots(window)
+                .iter()
+                .filter_map(|node| node.label().map(str::to_owned))
+                .collect::<Vec<_>>()
+        }) {
+            out.extend(nodes);
+        }
+    }
+    out
 }
 
 fn click(label: &str, cx: &mut VisualTestContext) {
-    let center = cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_base::test_support::snapshots(window)
-            .iter()
-            .find(|node| node.label() == Some(label))
-            .unwrap_or_else(|| panic!("no {label}"))
-            .bounds()
-            .center()
-    });
-    cx.simulate_click(center, gpui::Modifiers::default());
-    cx.run_until_parked();
+    crate::test_harness::redraw(cx);
+    for handle in crate::test_harness::sheet_chain(cx).into_iter().rev() {
+        if let Ok(Some(center)) = cx.cx.update_window(handle, |_, window, _| {
+            gpui_base::test_support::snapshots(window)
+                .iter()
+                .find(|node| node.label() == Some(label))
+                .map(|node| node.bounds().center())
+        }) {
+            let _ = cx.cx.update_window(handle, |_, window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position: center,
+                        button: gpui::MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position: center,
+                        button: gpui::MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            });
+            crate::test_harness::settle(cx);
+            return;
+        }
+    }
+    panic!("no {label}");
 }
 
 #[gpui::test]
@@ -204,7 +257,10 @@ fn the_pill_names_what_happened_only_when_opened_from_a_toast(cx: &mut TestAppCo
     let (cx, _) = window(help, cx);
     open_sheet(None, cx);
     assert!(!labels(cx).iter().any(|label| label == DELIVERY_ERROR));
-    cx.update(gpui_component::WindowExt::close_dialog);
+    if let Some(sheet) = crate::test_harness::topmost_sheet(cx) {
+        let _ = cx.cx.update(|app| app.remove_sheet(sheet));
+    }
+    crate::test_harness::settle(cx);
     open_sheet(Some(ReportTrigger::DeliveryError), cx);
     assert!(labels(cx).iter().any(|label| label == DELIVERY_ERROR));
 }
@@ -222,7 +278,7 @@ fn the_diagnostics_are_one_row_until_previewed(cx: &mut TestAppContext) {
     assert_eq!(
         summary,
         format!(
-            "Kitling {}, macOS 26.1, last error, 1 log line",
+            "Kitling {}, macOS 26.1, last warning, 1 log line",
             super::VERSION
         )
     );
@@ -255,15 +311,16 @@ fn copy_report_says_copied_until_the_report_changes(cx: &mut TestAppContext) {
         shown.iter().any(|label| label == COPIED_REPORT),
         "{shown:?}"
     );
-    assert!(
-        cx.update(gpui_component::WindowExt::has_active_dialog),
-        "still open"
-    );
+    assert_eq!(crate::test_harness::dialog_layers(cx), 1, "still open");
 
-    cx.update(|window, cx| {
-        let field = sheet.read(cx).description.focus_handle(cx);
-        field.focus(window, cx);
-    });
+    if let Some(sheet_window) = crate::test_harness::topmost_sheet(cx) {
+        let field = cx
+            .cx
+            .update(|app| sheet.read(app).description.focus_handle(app));
+        let _ = cx.cx.update_window(sheet_window, |_, window, cx| {
+            field.focus(window, cx);
+        });
+    }
     cx.simulate_input("It froze");
     assert!(labels(cx).iter().any(|label| label == COPY_REPORT));
 }

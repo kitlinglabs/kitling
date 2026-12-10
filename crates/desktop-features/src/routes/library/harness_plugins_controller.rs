@@ -351,7 +351,10 @@ impl LibrarySessionController {
                     window.push_notification(Notification::info(NO_TEAM_PLUGINS), cx);
                     return;
                 }
-                if !this.sheet_open(cx) && !window.has_active_dialog(cx) {
+                if !this.sheet_open(cx)
+                    && !window.has_active_dialog(cx)
+                    && window.attached_sheet(cx).is_none()
+                {
                     this.show_plugin_picker(offers, others, window, cx);
                 }
             });
@@ -372,7 +375,7 @@ impl LibrarySessionController {
         &self,
         offers: Vec<PluginOffer>,
         to: Vec<HarnessId>,
-        window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let picker = cx.new(|_| PluginPicker::new(offers, to));
@@ -388,14 +391,16 @@ impl LibrarySessionController {
             cx,
             body,
             footer.into(),
+            Some(focus),
             move |cx| titled.read(cx).title().into(),
             move |window, cx| {
-                PluginPickerView::add(&picker, &controller, window, cx);
+                let _ = crate::shell::native_sheet::with_host_window(window, cx, |window, cx| {
+                    PluginPickerView::add(&picker, &controller, window, cx);
+                });
                 false
             },
             |_, _| true,
         );
-        focus.focus(window, cx);
     }
 
     pub(crate) fn start_plugin_queue(
@@ -446,7 +451,10 @@ impl LibrarySessionController {
         let Some(queue) = self.plugin_queue.as_ref().filter(|queue| queue.opens_sheet) else {
             return;
         };
-        if self.sheet_open(cx) || window.has_active_dialog(cx) {
+        if self.sheet_open(cx)
+            || window.has_active_dialog(cx)
+            || window.attached_sheet(cx).is_some()
+        {
             return;
         }
         let (title, reading) = (queue.title(), queue.reading());
@@ -457,6 +465,7 @@ impl LibrarySessionController {
         let sheet = cx.new(|cx| ReviewSheet::new(title, reading, on_cancel, cx));
         let footer = cx.new(|cx| ReviewSheetFooter::new(sheet.clone(), cx));
         let (titled, add, cancel) = (sheet.clone(), sheet.clone(), sheet.clone());
+        let focus = sheet.read(cx).focus_handle(cx);
         open_sheet_dialog(
             self.sheet_dialogs(),
             super::super::sheet_dialogs::Sheet::InstallQuestions,
@@ -464,6 +473,7 @@ impl LibrarySessionController {
             cx,
             sheet.clone(),
             footer.into(),
+            Some(focus),
             move |cx| titled.read(cx).title(),
             // Return adds once the questions show; nothing while the plugins are read.
             move |window, cx| {
@@ -475,7 +485,6 @@ impl LibrarySessionController {
                 false
             },
         );
-        sheet.read(cx).focus_handle(cx).focus(window, cx);
         if let Some(queue) = self.plugin_queue.as_mut() {
             queue.sheet = Some(sheet);
         }
@@ -718,16 +727,11 @@ impl LibrarySessionController {
             } else {
                 Self::with_undo_replace(notification, summary.replaced, cx)
             };
-            window.push_notification(notification, cx);
+            crate::shell::native_sheet::push_host_notification(window, notification, cx);
         }
     }
 
-    fn show_queue_summary(
-        &self,
-        summary: QueueSummary,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn show_queue_summary(&self, summary: QueueSummary, window: &Window, cx: &mut Context<Self>) {
         let controller = cx.entity().downgrade();
         let body = cx.new(|cx| QueueSummaryView::new(summary.clone(), cx));
         let footer = cx.new(|_| QueueSummaryFooter::new(summary, controller.clone()));
@@ -739,6 +743,7 @@ impl LibrarySessionController {
             cx,
             body,
             footer.into(),
+            Some(focus),
             move |_| ADD_PLUGINS_TITLE.into(),
             move |window, cx| {
                 let _ = controller.update(cx, |this, cx| {
@@ -748,7 +753,6 @@ impl LibrarySessionController {
             },
             |_, _| true,
         );
-        focus.focus(window, cx);
     }
 }
 

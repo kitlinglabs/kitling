@@ -9,6 +9,7 @@ pub mod desktop_shell;
 pub(crate) mod editor_lifecycle;
 pub(crate) mod layout;
 pub mod menu_bar;
+pub(crate) mod native_sheet;
 pub(crate) mod navigation;
 pub(crate) mod navigation_controller;
 pub mod notifications;

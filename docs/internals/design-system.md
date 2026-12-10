@@ -86,7 +86,7 @@ Use flare sparingly so Kitling stays focused:
   - `button::tag_button` — pill label (`text_xs`, muted fill, no border, full radius) that opens its tag while remaining keyboard focusable.
 - **Segmented controls & tabs:** Muted container with a raised selected item (`TabBar` for view switches, `RadioGroup` of `choice` tiles for single-choice options; single Tab stop with arrow-key navigation).
 - **Settings panels:** One raised panel per conceptual group, inline errors, no modals for routine preferences.
-- **Harness marks:** Always render through the shared harness icon component (which handles light/dark variants) paired with the harness's name—never standalone. Because active harnesses receive every eligible Resource, rows highlight only exceptions rather than repeating every harness icon.
+- **Harness marks:** Always render through the shared harness icon component (which handles light/dark variants) paired with the harness's name—never standalone. The Resource detail pane's `Harnesses` row is the sole exception, rendering a compact overlapping avatar stack with per-disc hover tooltips and a comma-joined group accessible label; list rows continue to highlight only exceptions rather than repeating every harness icon.
 
 ## Light and dark mode
 
@@ -115,7 +115,7 @@ The native window exposes macOS sidebar translucency (`WindowBackgroundAppearanc
 
 ## Avoid
 
-- Blue or purple AI gradients, sparkles, magic wands, or robots.
+- Blue or purple AI gradients.
 - Pure black dark mode or stark white light mode everywhere.
 - Teal primary buttons or competing accent CTAs.
 - Mascot art in list rows, alerts, or status badges.

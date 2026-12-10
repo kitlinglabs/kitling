@@ -20,7 +20,7 @@ use domain::{
 use engine::insights::activity::{
     ActivityCoverage, ActivityCoverageStatus, ActivityWindow, ResourceInsightSummary,
 };
-use engine::queries::{ResourceInstructionFilter, ResourceTagFilter};
+use engine::queries::{ResourceInstructionFilter, ResourceOffFilter, ResourceTagFilter};
 use engine::read_models::{ListedHead, ResourceListEntry};
 use rusqlite::{Connection, Row, ToSql, params};
 use serde_json::from_str;
@@ -47,7 +47,7 @@ const EDITED_IN_SQL: &str = "CASE WHEN json_extract(listed_revision.origin_json,
 #[derive(Debug, Default)]
 pub(super) struct PageCache {
     generation: Option<(i64, i64)>,
-    counts: HashMap<FilterKey, [usize; 4]>,
+    counts: HashMap<FilterKey, ([usize; 4], usize)>,
     harness_counts: HashMap<HarnessCountsKey, Vec<(HarnessId, usize)>>,
     name_cursors: HashMap<FilterKey, NameCursor>,
 }
@@ -78,7 +78,7 @@ struct FilterKey {
     harness_wire: Option<&'static str>,
     harness_operator: engine::queries::ResourceFilterOperator,
     exclude_global_instructions: bool,
-    only_off: bool,
+    off_filter: ResourceOffFilter,
     tag: Option<ResourceTagFilter>,
     source: Option<String>,
     project_id: Option<String>,
@@ -87,6 +87,7 @@ struct FilterKey {
 
 struct PageCounts {
     total_count: usize,
+    off_count: usize,
     kind_counts: [usize; 4],
     harness_counts: Vec<(HarnessId, usize)>,
 }
@@ -150,7 +151,7 @@ impl<'a> ResourcePageQuery<'a> {
             harness_wire: self.harness_wire,
             harness_operator: self.request.harness_operator,
             exclude_global_instructions: self.exclude_global_instructions,
-            only_off: self.request.only_off,
+            off_filter: self.request.off_filter,
             tag: self.request.tag.clone(),
             source: self.source_value.clone(),
             project_id: self.project_id.map(str::to_owned),
@@ -209,11 +210,13 @@ impl<'a> ResourcePageQuery<'a> {
         let key = self.filter_key();
         let PageCounts {
             total_count,
+            off_count,
             kind_counts,
             harness_counts,
         } = self.cached_counts(store, &key)?;
         let name_sort = self.request.sort == ResourceSort::Name;
-        let seek = if name_sort && !self.ranks_by_relevance() && self.request.offset > 0 {
+        let seeks_by_name = name_sort && !self.ranks_by_relevance() && !self.orders_on_before_off();
+        let seek = if seeks_by_name && self.request.offset > 0 {
             store
                 .page_cache
                 .name_cursors
@@ -227,10 +230,7 @@ impl<'a> ResourcePageQuery<'a> {
             Some(cursor) => self.entries(store, limit_i64, 0, Some(cursor))?,
             None => self.entries(store, limit_i64, offset_i64, None)?,
         };
-        if name_sort
-            && !self.ranks_by_relevance()
-            && let Some(last) = entries.last()
-        {
+        if seeks_by_name && let Some(last) = entries.last() {
             if store.page_cache.name_cursors.len() >= MAX_CACHED_FILTERS {
                 store.page_cache.name_cursors.clear();
             }
@@ -275,6 +275,7 @@ impl<'a> ResourcePageQuery<'a> {
 
         Ok(LibraryResourcePage {
             total_count,
+            off_count,
             kind_counts,
             harness_counts,
             entries,
@@ -302,7 +303,7 @@ impl<'a> ResourcePageQuery<'a> {
                 project_parameter: "?3",
                 project_lens: self.project_lens,
                 global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
-                only_off: false,
+                off_filter: ResourceOffFilter::All,
                 tag: None,
                 source: None,
             })
@@ -333,7 +334,7 @@ impl<'a> ResourcePageQuery<'a> {
         store: &mut LibraryStore,
         key: &FilterKey,
     ) -> Result<PageCounts, LibraryError> {
-        let kind_counts = if let Some(&counts) = store.page_cache.counts.get(key) {
+        let (kind_counts, off_count) = if let Some(&counts) = store.page_cache.counts.get(key) {
             counts
         } else {
             let counts = self.kind_counts(store)?;
@@ -365,6 +366,7 @@ impl<'a> ResourcePageQuery<'a> {
         };
         Ok(PageCounts {
             total_count,
+            off_count,
             kind_counts,
             harness_counts,
         })
@@ -383,11 +385,16 @@ impl<'a> ResourcePageQuery<'a> {
         }
     }
 
-    fn kind_counts(&self, store: &LibraryStore) -> Result<[usize; 4], LibraryError> {
+    fn kind_counts(&self, store: &LibraryStore) -> Result<([usize; 4], usize), LibraryError> {
         let tag_parameter = self.tag_parameter(4);
         let source_parameter = self.source_parameter(4);
         let sql = format!(
-            "SELECT resource.kind, COUNT(*) FROM resources AS resource WHERE {} GROUP BY resource.kind",
+            "SELECT resource.kind,
+                    EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id) AS is_off,
+                    COUNT(*)
+             FROM resources AS resource
+             WHERE {}
+             GROUP BY resource.kind, is_off",
             resource_filters(ResourceFilterSql {
                 resource_alias: "resource",
                 kind_all_parameter: "1 = 1",
@@ -400,7 +407,7 @@ impl<'a> ResourcePageQuery<'a> {
                 project_parameter: "?4",
                 project_lens: self.project_lens,
                 global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
-                only_off: self.request.only_off,
+                off_filter: ResourceOffFilter::All,
                 tag: self.tag_filter(tag_parameter.as_deref()),
                 source: source_parameter.as_deref(),
             })
@@ -412,19 +419,39 @@ impl<'a> ResourcePageQuery<'a> {
             &self.project_id,
         ];
         self.push_filter_values(&mut values);
-        let mut kind_counts = [0; 4];
-        for (kind, count) in super::query_vec(
+        let mut on_kind_counts = [0; 4];
+        let mut off_kind_counts = [0; 4];
+        for (kind, is_off, count) in super::query_vec(
             &store.connection,
             &sql,
             values.as_slice(),
             "query indexed kind counts",
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
         )? {
             if let Some(index) = resource_kind_index_wire(&kind) {
-                kind_counts[index] = usize_from_i64(count, "indexed kind count")?;
+                let count = usize_from_i64(count, "indexed kind count")?;
+                if is_off {
+                    off_kind_counts[index] = count;
+                } else {
+                    on_kind_counts[index] = count;
+                }
             }
         }
-        Ok(kind_counts)
+        let kind_counts = match self.request.off_filter {
+            ResourceOffFilter::All => {
+                std::array::from_fn(|index| on_kind_counts[index] + off_kind_counts[index])
+            }
+            ResourceOffFilter::OnlyOn => on_kind_counts,
+            ResourceOffFilter::OnlyOff => off_kind_counts,
+        };
+        let off_count = self.total_count_from_kinds(off_kind_counts);
+        Ok((kind_counts, off_count))
     }
 
     fn entries(
@@ -494,7 +521,7 @@ impl<'a> ResourcePageQuery<'a> {
             project_parameter: "?11",
             project_lens: self.project_lens,
             global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
-            only_off: self.request.only_off,
+            off_filter: self.request.off_filter,
             tag: self.tag_filter(tag_parameter.as_deref()),
             source: source_parameter.as_deref(),
         });
@@ -577,6 +604,12 @@ impl<'a> ResourcePageQuery<'a> {
     fn page_ctes(&self, filter: &str) -> (String, String, String) {
         let order_by = resource_sort_order(self.request.sort);
         let relevance = self.ranks_by_relevance();
+        let on_before_off = self.orders_on_before_off();
+        let off_order = if on_before_off {
+            "EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id) ASC, "
+        } else {
+            ""
+        };
         let filtered = if relevance {
             // The name itself, then names starting with the query, then `bm25` over the
             // indexed fields with the weights Prompt search uses (no slug column here).
@@ -613,7 +646,7 @@ impl<'a> ResourcePageQuery<'a> {
                      JOIN filtered ON filtered.id = resource.id
                      WHERE ?12 IS NULL
                         OR (resource.name COLLATE NOCASE, resource.id) > (?12, ?13)
-                     ORDER BY {order}resource.name COLLATE NOCASE ASC, resource.id ASC
+                     ORDER BY {off_order}{order}resource.name COLLATE NOCASE ASC, resource.id ASC
                      LIMIT ?9 OFFSET ?10
                  )"
             )
@@ -621,15 +654,19 @@ impl<'a> ResourcePageQuery<'a> {
             String::new()
         };
         let order_by = if relevance {
-            format!("selected.name_tier ASC, selected.relevance ASC, {order_by}")
+            format!("{off_order}selected.name_tier ASC, selected.relevance ASC, {order_by}")
         } else {
-            order_by.to_owned()
+            format!("{off_order}{order_by}")
         };
         (filtered, selected, order_by)
     }
 
     fn ranks_by_relevance(&self) -> bool {
         self.search_query.is_some() && self.request.sort == ResourceSort::Name
+    }
+
+    fn orders_on_before_off(&self) -> bool {
+        self.search_query.is_some() && self.request.off_filter == ResourceOffFilter::All
     }
 }
 
@@ -646,7 +683,7 @@ struct ResourceFilterSql<'a> {
     project_parameter: &'a str,
     project_lens: ProjectLens,
     global_instruction_sql: &'a str,
-    only_off: bool,
+    off_filter: ResourceOffFilter,
     tag: Option<TagFilterSql<'a>>,
     source: Option<&'a str>,
 }
@@ -670,16 +707,20 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         project_parameter,
         project_lens,
         global_instruction_sql,
-        only_off,
+        off_filter,
         tag,
         source,
     } = filter;
     let global_instruction_sql =
         global_instruction_sql.replace("resources.", &format!("{resource_alias}."));
-    let off_filter = if only_off {
-        format!("{resource_alias}.id IN (SELECT resource_id FROM resource_off)")
-    } else {
-        "1 = 1".to_owned()
+    let off_filter = match off_filter {
+        ResourceOffFilter::All => "1 = 1".to_owned(),
+        ResourceOffFilter::OnlyOn => {
+            format!("{resource_alias}.id NOT IN (SELECT resource_id FROM resource_off)")
+        }
+        ResourceOffFilter::OnlyOff => {
+            format!("{resource_alias}.id IN (SELECT resource_id FROM resource_off)")
+        }
     };
     let tag_filter = match tag {
         Some(TagFilterSql::Tag(parameter)) => format!(

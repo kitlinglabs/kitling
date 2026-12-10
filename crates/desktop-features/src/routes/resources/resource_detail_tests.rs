@@ -277,15 +277,21 @@ fn installed_nowhere_detail_offers_delete_from_library(cx: &mut gpui::TestAppCon
     );
 }
 
-/// Every enabled harness has every Resource, so a Resource installed as usual shows no harness
-/// marks and no identity row under its title; usage lives in the list's activity bars.
+/// An installed Resource shows its Type and Harnesses avatar stack in the facts strip, and no
+/// legacy identity or usage row.
 #[gpui::test]
-fn an_installed_resource_shows_no_harness_marks(cx: &mut gpui::TestAppContext) {
+fn an_installed_resource_shows_type_and_harness_stack(cx: &mut gpui::TestAppContext) {
     let (_, cx) = show_detail_pane(
         detail_with_sources(&[domain::resource::SourceStatus::InSync]),
         cx,
     );
     cx.update(|window, _| {
+        let kind = desktop_ui::rendered_node(window, "resource-type-fact");
+        assert_eq!(kind.role(), Some(gpui::Role::Label));
+        assert_eq!(kind.label(), Some("Skill"));
+        let stack = desktop_ui::rendered_node(window, "resource-harnesses-stack");
+        assert_eq!(stack.role(), Some(gpui::Role::Group));
+        assert_eq!(stack.label(), Some("Claude Code"));
         for id in [
             "resource-availability-claude-code",
             "resource-identity-row",
@@ -393,58 +399,37 @@ fn replace_and_keep_send_their_own_intent(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// A saved-copy note renders calmly under Versions ("Cursor's copy was saved in Version
-/// history · View") and clicking View emits `ViewSavedCopy` for that saved revision.
+/// Saved harness copies stay quiet inside Version history (reflected in the Versions trigger)
+/// rather than adding inline status rows under Versions.
 #[gpui::test]
-fn saved_copy_note_under_versions_opens_version_history_on_that_revision(
-    cx: &mut gpui::TestAppContext,
-) {
-    use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
-    let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
-    let saved_revision =
-        desktop_app::test_id::<domain::identifiers::RevisionId>("rev-saved-cursor");
+fn saved_copies_render_no_inline_note_under_versions(cx: &mut gpui::TestAppContext) {
     let mut detail = provided_detail(None, false);
     detail.recent_saved_copies = vec![engine::read_models::SavedCopyNote {
         harness: domain::harness::HarnessId::Cursor,
-        revision_id: saved_revision.clone(),
+        revision_id: desktop_app::test_id::<domain::identifiers::RevisionId>("rev-saved-cursor"),
     }];
-    view.update_in(cx, |view, window, cx| {
-        select_resource(view, "resource-1", Some(true), cx);
-        view.resource_route.update(cx, |route, cx| {
-            route.replace_detail(detail, window, cx);
-        });
-    });
-    let detail_view = harness.update_in(cx, ResourceDetailHarness::detail);
-    settle(cx);
-    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    cx.update({
-        let events = events.clone();
-        |_, cx| {
-            cx.subscribe(&detail_view, move |_, event: &ResourceDetailEvent, _| {
-                events.borrow_mut().push(event.clone());
-            })
-            .detach();
-        }
-    });
+    let (_, cx) = show_detail_pane(detail, cx);
     redraw(cx);
-    let bounds = cx.update(|window, _| {
-        let note = desktop_ui::rendered_node(window, ("resource-saved-copy", 0_usize));
-        assert_eq!(note.role(), Some(gpui::Role::Status));
-        assert_eq!(
-            note.label(),
-            Some("Cursor's copy was saved in Version history")
+    cx.update(|window, _| {
+        assert!(
+            gpui_base::test_support::find(
+                window,
+                &[],
+                &gpui::ElementId::from(("resource-saved-copy", 0_usize)),
+            )
+            .is_none(),
+            "saved copies must not render an inline note under Versions"
         );
-        let view_btn = desktop_ui::rendered_node(window, ("resource-saved-copy-view", 0_usize));
-        assert_eq!(view_btn.role(), Some(gpui::Role::Button));
-        assert_eq!(view_btn.label(), Some("View Cursor's saved copy"));
-        view_btn.bounds()
+        assert!(
+            gpui_base::test_support::find(
+                window,
+                &[],
+                &gpui::ElementId::from(("resource-saved-copy-view", 0_usize)),
+            )
+            .is_none(),
+            "saved copies must not render an inline View button under Versions"
+        );
     });
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    settle(cx);
-    assert_eq!(
-        *events.borrow(),
-        [ResourceDetailEvent::ViewSavedCopy(saved_revision)]
-    );
 }
 
 /// A Target a plugin provides reads as installed there (S4b) without a line of its own: the
@@ -929,4 +914,143 @@ fn no_uninstall_is_offered_for_a_plugin_id_that_is_not_plain(cx: &mut gpui::Test
     detail.plugin_provided[0].plugin_id = Some("--all@acme".into());
     let (_, cx) = show_detail_pane(detail, cx);
     assert!(!has_line("resource-plugin-provided-uninstall", cx));
+}
+
+#[gpui::test]
+fn off_resource_details_show_neutral_off_pill_and_keep_off_line_label(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut detail = desktop_app::resource_test_support::test_resource_detail(
+        "resource-1",
+        "revision",
+        "Read me",
+    );
+    detail.off = true;
+    let (_, cx) = show_detail_pane(detail, cx);
+    cx.update(|window, _| {
+        let line = desktop_ui::rendered_node(window, "resource-off");
+        assert_eq!(line.role(), Some(gpui::Role::Group));
+        assert_eq!(line.label(), Some("Off · in your Library only"));
+        let badge = desktop_ui::rendered_node(window, "resource-off-badge");
+        assert_eq!(badge.role(), Some(gpui::Role::Label));
+        assert_eq!(badge.label(), Some("Off"));
+        let turn_on = desktop_ui::rendered_node(window, "resource-turn-on");
+        assert_eq!(turn_on.role(), Some(gpui::Role::Button));
+    });
+}
+
+#[gpui::test]
+fn instruction_detail_shows_instruction_type_and_omits_command_row(cx: &mut gpui::TestAppContext) {
+    let mut detail = detail_with_sources(&[domain::resource::SourceStatus::InSync]);
+    let mut fields = (*detail.resource).clone();
+    fields.kind = domain::resource::ResourceKind::Instruction;
+    detail.resource = domain::resource::Resource::try_from_fields(fields)
+        .unwrap_or_else(|error| panic!("test resource should be valid: {error}"));
+    let (_, cx) = show_detail_pane(detail, cx);
+    cx.update(|window, _| {
+        let kind = desktop_ui::rendered_node(window, "resource-type-fact");
+        assert_eq!(kind.role(), Some(gpui::Role::Label));
+        assert_eq!(kind.label(), Some("Instruction"));
+        assert!(
+            gpui_base::test_support::find(window, &[], &"resource-invocation-fact".into())
+                .is_none(),
+            "Instructions have no Command row"
+        );
+    });
+}
+
+#[gpui::test]
+fn detail_with_multiple_harnesses_shows_sorted_harness_stack(cx: &mut gpui::TestAppContext) {
+    use desktop_app::resource_test_support::test_receipt;
+    use domain::harness::HarnessId;
+    use domain::installation::InstallationStatus;
+
+    let mut detail = detail_with_sources(&[domain::resource::SourceStatus::InSync]);
+    detail.installation_receipts = vec![
+        test_receipt(
+            "cursor",
+            HarnessId::Cursor,
+            "/installed/.cursor/skills/review",
+            InstallationStatus::InSync,
+        ),
+        test_receipt(
+            "codex",
+            HarnessId::Codex,
+            "/installed/.codex/skills/review",
+            InstallationStatus::InSync,
+        ),
+    ];
+    let (_, cx) = show_detail_pane(detail, cx);
+    cx.update(|window, _| {
+        let stack = desktop_ui::rendered_node(window, "resource-harnesses-stack");
+        assert_eq!(stack.role(), Some(gpui::Role::Group));
+        assert_eq!(stack.label(), Some("Claude Code, Codex, Cursor"));
+    });
+}
+
+#[gpui::test]
+fn off_resource_shows_type_and_hides_harnesses(cx: &mut gpui::TestAppContext) {
+    let mut detail = detail_with_sources(&[domain::resource::SourceStatus::InSync]);
+    detail.off = true;
+    let (_, cx) = show_detail_pane(detail, cx);
+    cx.update(|window, _| {
+        let kind = desktop_ui::rendered_node(window, "resource-type-fact");
+        assert_eq!(kind.role(), Some(gpui::Role::Label));
+        assert_eq!(kind.label(), Some("Skill"));
+        for id in [
+            "resource-harnesses-fact-value",
+            "resource-harnesses-stack",
+            "resource-installed-in-none",
+            "resource-harnesses-none",
+        ] {
+            assert!(
+                gpui_base::test_support::find(window, &[], &id.into()).is_none(),
+                "{id} is hidden when Resource is Off"
+            );
+        }
+    });
+}
+
+#[gpui::test]
+fn active_resource_with_no_harnesses_shows_none_and_set_up_action(cx: &mut gpui::TestAppContext) {
+    use crate::test_harness::{TempLibrary, open_library_at_home, select, settle_library};
+
+    let library = TempLibrary::new()
+        .unwrap_or_else(|error| panic!("temp library should initialize: {error}"));
+    let home =
+        tempfile::tempdir().unwrap_or_else(|error| panic!("temp home should initialize: {error}"));
+    let review = library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("skill should be created: {error}"));
+    let (view, cx) = open_library_at_home(cx, &library, home.path(), []);
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1000.)));
+    select(&view, &review, cx);
+    // In regular width the Library already announces no active harness, so Harnesses shows plain
+    // "None" with no duplicate Set up harnesses button.
+    cx.update(|window, _| {
+        let none = desktop_ui::rendered_node(window, "resource-harnesses-none");
+        assert_eq!(none.role(), Some(gpui::Role::Label));
+        assert_eq!(none.label(), Some("None"));
+        assert!(
+            gpui_base::test_support::find(window, &[], &"resource-installed-in-none".into())
+                .is_none(),
+            "no duplicate installed-nowhere label when Library says no harness"
+        );
+        assert!(
+            gpui_base::test_support::find(window, &[], &"resource-set-up-harnesses".into())
+                .is_none(),
+            "no Set up harnesses button when Library says no harness"
+        );
+    });
+
+    // In compact width the details pane takes the list's place and shows the recovery button.
+    cx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(800.)));
+    settle_library(cx);
+    cx.update(|window, _| {
+        let none = desktop_ui::rendered_node(window, "resource-installed-in-none");
+        assert_eq!(none.role(), Some(gpui::Role::Label));
+        assert_eq!(none.label(), Some("Not installed in any AI harness"));
+        let set_up = desktop_ui::rendered_node(window, "resource-set-up-harnesses");
+        assert_eq!(set_up.role(), Some(gpui::Role::Button));
+    });
 }

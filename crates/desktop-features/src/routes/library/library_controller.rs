@@ -109,6 +109,7 @@ impl LibrarySessionController {
                         LibraryRoute::mutate(&this.library_route, cx, |route| {
                             route.accept_project(project);
                             route.accept_status(read_model);
+                            route.begin_auto_trust_project(project_id.clone());
                         });
                         this.refresh_project_suggestions(cx);
                         cx.emit(LibrarySessionEvent::ProjectAdded(
@@ -247,7 +248,8 @@ impl LibrarySessionController {
         // once. After that, each delivery fires the watcher and scans come in bursts: background
         // adoption waits for them to pause (`AUTO_ADOPTION_QUIET`), or at the latest
         // `AUTO_ADOPTION_MAX_WAIT` after the first.
-        if self.setup_session(cx, SetupSession::is_settled) {
+        let pending_project_auto_trust = self.library_route.read(cx).has_auto_trusting_projects();
+        if self.setup_session(cx, SetupSession::is_settled) && !pending_project_auto_trust {
             self.auto_adoption.request(
                 cx,
                 |this| &mut this.auto_adoption,
@@ -256,6 +258,11 @@ impl LibrarySessionController {
         } else {
             self.auto_adoption.cancel();
             self.auto_adopt_discovered_resources(cx);
+            if pending_project_auto_trust
+                && self.setup_session(cx, |session| session.adoption_batch().is_none())
+            {
+                self.settle_pending_auto_trust_projects(cx);
+            }
         }
     }
 
@@ -385,6 +392,9 @@ impl LibrarySessionController {
                 });
                 this.receive_setup_adoption_batch_result(batch, &candidate_ids, Ok(outcome), cx);
                 this.auto_adopt_discovered_resources(cx);
+                if this.setup_session(cx, |session| session.adoption_batch().is_none()) {
+                    this.settle_pending_auto_trust_projects(cx);
+                }
             });
         })
         .detach();

@@ -933,16 +933,50 @@ impl VisualTestContext {
             .clone()
     }
 
+    fn active_sheet_or_window(&self) -> AnyWindowHandle {
+        self.cx.read(|app| {
+            let mut current = self.window;
+            while let Some(sheet) = app.attached_sheet(current) {
+                if sheet == current {
+                    break;
+                }
+                current = sheet;
+            }
+            current
+        })
+    }
+
     /// Simulate a sequence of keystrokes `cx.simulate_keystrokes("cmd-p escape")`
-    /// Automatically runs until parked.
+    /// Automatically runs until parked. When a modal sheet is attached to this window,
+    /// keystrokes route to the topmost attached sheet, matching macOS key-window behavior.
     pub fn simulate_keystrokes(&mut self, keystrokes: &str) {
-        self.cx.simulate_keystrokes(self.window, keystrokes)
+        let os = self.cx.read(|cx| cx.platform_info().os);
+        for keystroke in keystrokes
+            .split(' ')
+            .map(|source| Keystroke::parse_with_os(source, os))
+            .map(Result::unwrap)
+        {
+            let target = self.active_sheet_or_window();
+            self.cx.dispatch_keystroke(target, keystroke);
+        }
+
+        self.cx.background_executor.run_until_parked()
     }
 
     /// Simulate typing text `cx.simulate_input("hello")`
-    /// Automatically runs until parked.
+    /// Automatically runs until parked. Routes to the topmost attached modal sheet when present.
     pub fn simulate_input(&mut self, input: &str) {
-        self.cx.simulate_input(self.window, input)
+        let os = self.cx.read(|cx| cx.platform_info().os);
+        for keystroke in input
+            .split("")
+            .map(|source| Keystroke::parse_with_os(source, os))
+            .map(Result::unwrap)
+        {
+            let target = self.active_sheet_or_window();
+            self.cx.dispatch_keystroke(target, keystroke);
+        }
+
+        self.cx.background_executor.run_until_parked()
     }
 
     /// Simulate a mouse move event to the given point

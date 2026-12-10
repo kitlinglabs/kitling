@@ -591,8 +591,30 @@ fn user_artifact_path(target: &HarnessTarget, kind: ResourceKind) -> Option<Path
 }
 
 #[must_use]
-pub fn skill_folder_readers(harness: HarnessId) -> Vec<HarnessId> {
-    spec(harness).skill_folder_readers(Scope::User)
+pub fn skill_folder_readers(harness: HarnessId, scope: Scope) -> Vec<HarnessId> {
+    spec(harness).skill_folder_readers(scope)
+}
+
+/// The project-relative folder a harness writes artifacts of `kind` into (for example
+/// `.agents/skills` or `.codex/agents`), or `None` when the harness has no project path for it.
+#[must_use]
+pub fn project_artifact_folder(harness: HarnessId, kind: ResourceKind) -> Option<String> {
+    let adapter = spec(harness);
+    if !adapter.supports_kind(kind) {
+        return None;
+    }
+    let relative = match kind {
+        ResourceKind::Skill => adapter.skill_path(Scope::Project, "{slug}"),
+        ResourceKind::Agent => adapter.agent_path(Scope::Project, "{slug}"),
+        ResourceKind::Command => adapter.command_path(Scope::Project, "{slug}").0,
+        ResourceKind::Instruction => adapter.instruction_path(Scope::Project, "{slug}", None),
+    };
+    if relative.is_empty() {
+        return None;
+    }
+    let parent = Path::new(&relative).parent()?;
+    let folder = parent.to_string_lossy();
+    (!folder.is_empty()).then(|| folder.into_owned())
 }
 
 /// The known harness, other than `except`, whose user skills folder `folder` is or lies inside.

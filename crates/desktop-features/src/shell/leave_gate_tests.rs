@@ -304,13 +304,14 @@ fn a_library_switch_closes_the_editor_overlay(cx: &mut gpui::TestAppContext) {
             view.new_resource_of_kind(ResourceKind::Skill, window, cx);
         });
         settle_library(cx);
-        assert!(cx.update(gpui_component::WindowExt::has_active_dialog));
+        assert_eq!(crate::test_harness::dialog_layers(cx), 1);
         view.update_in(cx, |view, window, cx| {
             view.switch_to_library(other.path(), window, cx);
         });
         settle_library(cx);
-        assert!(
-            !cx.update(gpui_component::WindowExt::has_active_dialog),
+        assert_eq!(
+            crate::test_harness::dialog_layers(cx),
+            0,
             "the create dialog closed"
         );
 
@@ -330,13 +331,14 @@ fn a_library_switch_closes_the_editor_overlay(cx: &mut gpui::TestAppContext) {
             assert!(editor.open_resource_editor(false, window, cx));
         });
         settle_library(cx);
-        assert!(cx.update(gpui_component::WindowExt::has_active_sheet));
+        assert_eq!(crate::test_harness::dialog_layers(cx), 1);
         view.update_in(cx, |view, window, cx| {
             view.switch_to_library(other.path(), window, cx);
         });
         settle_library(cx);
-        assert!(
-            !cx.update(gpui_component::WindowExt::has_active_sheet),
+        assert_eq!(
+            crate::test_harness::dialog_layers(cx),
+            0,
             "the editor sheet closed"
         );
         Ok(())

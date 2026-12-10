@@ -222,11 +222,8 @@ fn identical_commands_adopted_from_other_harnesses_are_taken_over_without_asking
         );
         deliver(&fixture, &id_of(&after)?)?;
     }
-    assert_eq!(
-        listing(&fixture, ".codex/prompts")?,
-        ["refs.md", "search.md"]
-    );
-    assert_eq!(home_text(&fixture, ".codex/prompts/search.md")?, SEARCH);
+    // Codex custom prompts are deprecated: Replace removes the old source and never delivers back.
+    assert!(listing(&fixture, ".codex/prompts")?.is_empty());
     assert_eq!(
         listing(&fixture, ".cursor/commands")?,
         ["refs.md", "search.md"]
@@ -304,11 +301,7 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
     );
 
     deliver(&fixture, &search)?;
-    for folder in [
-        ".codex/prompts",
-        ".cursor/commands",
-        ".config/opencode/commands",
-    ] {
+    for folder in [".cursor/commands", ".config/opencode/commands"] {
         assert_eq!(listing(&fixture, folder)?, ["search.md"], "{folder}");
         let text = home_text(&fixture, &format!("{folder}/search.md"))?;
         assert!(text.contains("Search for $ARGUMENTS."), "{folder}: {text}");
@@ -318,6 +311,10 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
         home_text(&fixture, ".claude/skills/kitling/skills/search/SKILL.md")?
             .contains("Search for $ARGUMENTS."),
         "Claude Code gets it in Kitling's plugin"
+    );
+    assert!(
+        listing(&fixture, ".codex/prompts")?.is_empty(),
+        "deprecated ~/.codex/prompts is not delivered to"
     );
 
     // The next update applies against the new files.
@@ -343,8 +340,10 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
     assert_eq!(restored.entrypoint_content, OLD_SEARCH);
     assert_eq!(restored.format, RepresentationFormat::ClaudeCommandMarkdown);
     deliver(&fixture, &search)?;
-    assert_eq!(listing(&fixture, ".codex/prompts")?, ["search.md"]);
-    assert!(home_text(&fixture, ".codex/prompts/search.md")?.contains("Grep for"));
+    for folder in [".cursor/commands", ".config/opencode/commands"] {
+        assert_eq!(listing(&fixture, folder)?, ["search.md"], "{folder}");
+        assert!(home_text(&fixture, &format!("{folder}/search.md"))?.contains("Grep for"));
+    }
     Ok(())
 }
 

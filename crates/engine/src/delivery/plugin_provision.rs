@@ -47,6 +47,10 @@ pub struct PluginMember {
     /// The harness whose plugin this is, when the harness that loads it reads another harness's
     /// plugins (Cursor loads Claude Code's).
     pub from: Option<HarnessId>,
+    /// Whether the plugin comes from a local marketplace bundled with the harness itself
+    /// (such as Codex's `openai-bundled` or `openai-primary-runtime`): it still provides its
+    /// skills, but Kitling never brings it into the Library or flags it as unfollowable.
+    pub bundled: bool,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -193,7 +197,7 @@ pub fn user_plugins(inventory: &PluginInventory) -> Vec<UserPlugin> {
     for member in inventory
         .members()
         .iter()
-        .filter(|member| member.user && BRINGS_IN_FROM.contains(&member.harness))
+        .filter(|member| member.user && !member.bundled && BRINGS_IN_FROM.contains(&member.harness))
     {
         plugins
             .entry((
@@ -530,6 +534,7 @@ mod tests {
             marketplace_clone: None,
             switch: None,
             from: None,
+            bundled: false,
         }
     }
 
@@ -592,5 +597,35 @@ mod tests {
             [HarnessId::ClaudeCode]
         );
         assert!(user_plugin_harnesses(&inventory, ResourceKind::Skill, &digest(), None).is_empty());
+    }
+
+    /// A bundled harness plugin still provides its skill to its Target, while `user_plugins`
+    /// leaves it out so Kitling never flags or tries to adopt it.
+    #[test]
+    fn a_bundled_plugin_provides_its_target_without_entering_user_plugins() {
+        let mut member = installed(
+            HarnessId::Codex,
+            "documents",
+            None,
+            "skills/documents",
+            true,
+        );
+        member.marketplace = "openai-primary-runtime".to_owned();
+        member.bundled = true;
+        let inventory = observed(vec![member]);
+        let targets = [target(HarnessId::Codex)];
+        let provided = plugin_targets(
+            &inventory,
+            &[HarnessId::Codex],
+            ResourceKind::Skill,
+            &digest(),
+            None,
+            &targets,
+            &[],
+        )
+        .provided;
+        assert_eq!(provided.len(), 1);
+        assert_eq!(provided[0].target_id, "codex-user");
+        assert!(user_plugins(&inventory).is_empty());
     }
 }

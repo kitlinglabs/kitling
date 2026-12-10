@@ -19,11 +19,10 @@ use engine::mutations::{LibraryMutation, TagChange};
 use engine::queries::ResourceTagFilter;
 use engine::read_models::TagSummary;
 use gpui::{
-    Context, Entity, PromptButton, PromptLevel, Role, Subscription, WeakEntity, Window, div,
-    prelude::*, px,
+    Context, Entity, Focusable as _, PromptButton, PromptLevel, Role, Subscription, WeakEntity,
+    Window, div, prelude::*, px,
 };
 use gpui_component::{
-    WindowExt as _,
     input::{Input, InputState},
     notification::Notification,
 };
@@ -146,23 +145,27 @@ impl ResourceRoute {
         let library_route = self.library_route.clone();
         let picker = cx.new(|cx| RowTagDialog::new(resource_id, route, library_route, window, cx));
         let title = format!("{TAG} “{}”", domain::trust::visible_text(name));
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .title(title.clone())
-                .w(px(328.))
-                .close_button(false)
-                .child(picker.clone())
-                .footer(
-                    div().flex().justify_end().child(
-                        app_button("close-row-tag-dialog", ButtonRole::Neutral)
-                            .label("Done")
-                            .on_click(|_, window, cx| {
-                                window
-                                    .dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
-                            }),
-                    ),
+        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
+            title,
+            gpui::size(px(360.), px(360.)),
+            move |_, _| picker.clone().into_any_element(),
+        )
+        .id("row-tag-sheet")
+        .scrollable_body(true)
+        .footer(|_, _| {
+            div()
+                .flex()
+                .justify_end()
+                .child(
+                    app_button("close-row-tag-dialog", ButtonRole::Neutral)
+                        .label("Done")
+                        .on_click(|_, window, _| {
+                            window.remove_window();
+                        }),
                 )
+                .into_any_element()
         });
+        let _ = crate::shell::native_sheet::open_native_sheet(window, cx, spec);
     }
 
     pub(crate) fn tag_selected(
@@ -202,73 +205,71 @@ impl ResourceRoute {
         });
         let route = cx.entity();
         let focused = input.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let input = input.clone();
-            let route = route.clone();
-            let from = tag.name.clone();
-            dialog
-                .title(RENAME_TAG)
-                .w(px(360.))
-                .close_button(false)
+        let body_input = input.clone();
+        let from = tag.name.clone();
+        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
+            RENAME_TAG,
+            gpui::size(px(380.), px(200.)),
+            move |_, _| {
+                div()
+                    .id("rename-tag-dialog")
+                    .role(Role::Group)
+                    .aria_label(RENAME_TAG)
+                    .py_1()
+                    .child(Input::new(&body_input).aria_label(TAG_NAME))
+                    .into_any_element()
+            },
+        )
+        .id("rename-tag-sheet")
+        .footer(|_, _| {
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
                 .child(
-                    div()
-                        .id("rename-tag-dialog")
-                        .role(Role::Group)
-                        .aria_label(RENAME_TAG)
-                        .py_1()
-                        .child(Input::new(&input).aria_label(TAG_NAME)),
+                    app_button("cancel-rename-tag", ButtonRole::Neutral)
+                        .label(CANCEL)
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
+                        }),
                 )
-                .footer(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            app_button("cancel-rename-tag", ButtonRole::Neutral)
-                                .label(CANCEL)
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(gpui_component::dialog::Cancel),
-                                        cx,
-                                    );
-                                }),
-                        )
-                        .child(
-                            app_button("confirm-rename-tag", ButtonRole::Primary)
-                                .label(RENAME)
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(gpui_component::dialog::Confirm {
-                                            secondary: false,
-                                        }),
-                                        cx,
-                                    );
-                                }),
-                        ),
-                )
-                .on_ok(move |_, window, cx| {
-                    let Some(to) = domain::identifiers::tag_name(&input.read(cx).value()) else {
-                        input.update(cx, |input, cx| input.focus(window, cx));
-                        return false;
-                    };
-                    let from = from.clone();
-                    route.update(cx, |route, cx| {
-                        if to != from {
-                            route.submit_tag_change(
-                                TagChange::Rename {
-                                    tag: from,
-                                    to: to.clone(),
-                                },
-                                window,
+                .child(
+                    app_button("confirm-rename-tag", ButtonRole::Primary)
+                        .label(RENAME)
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(gpui_component::dialog::Confirm { secondary: false }),
                                 cx,
                             );
-                            route.set_tag_filter(Some(ResourceTagFilter::Tag(to)), true, cx);
-                        }
+                        }),
+                )
+                .into_any_element()
+        })
+        .on_ok(move |window, cx| {
+            let Some(to) = domain::identifiers::tag_name(&input.read(cx).value()) else {
+                input.update(cx, |input, cx| input.focus(window, cx));
+                return false;
+            };
+            let from = from.clone();
+            if to != from {
+                crate::shell::native_sheet::with_host_window(window, cx, |host_window, cx| {
+                    route.update(cx, |route, cx| {
+                        route.submit_tag_change(
+                            TagChange::Rename {
+                                tag: from,
+                                to: to.clone(),
+                            },
+                            host_window,
+                            cx,
+                        );
+                        route.set_tag_filter(Some(ResourceTagFilter::Tag(to)), true, cx);
                     });
-                    true
-                })
-        });
-        focused.update(cx, |input, cx| input.focus(window, cx));
+                });
+            }
+            true
+        })
+        .initial_focus(move |_, cx| Some(focused.read(cx).focus_handle(cx)));
+        let _ = crate::shell::native_sheet::open_native_sheet(window, cx, spec);
     }
 
     pub(crate) fn remove_tag(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -302,21 +303,32 @@ impl ResourceRoute {
         ) {
             Ok((_, receiver)) => receiver,
             Err(error) => {
-                window.push_notification(Notification::error(submission_error_message(error)), cx);
+                crate::shell::native_sheet::push_host_notification(
+                    window,
+                    Notification::error(submission_error_message(error)),
+                    cx,
+                );
                 return;
             }
         };
-        cx.spawn_in(window, async move |_, cx| {
-            let reason = match receiver.recv().await {
-                Ok(LibraryMutationUpdate::Completed { .. }) => return,
-                Ok(LibraryMutationUpdate::Error(error)) => error.to_string(),
-                Err(_) => String::new(),
-            };
-            let _ = cx.update(|window, cx| {
-                window.push_notification(Notification::error(tag_change_failed(&reason)), cx);
-            });
-        })
-        .detach();
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |_, cx| {
+                let reason = match receiver.recv().await {
+                    Ok(LibraryMutationUpdate::Completed { .. }) => return,
+                    Ok(LibraryMutationUpdate::Error(error)) => error.to_string(),
+                    Err(_) => String::new(),
+                };
+                let _ = cx.update(|window, cx| {
+                    crate::shell::native_sheet::push_host_notification(
+                        window,
+                        Notification::error(tag_change_failed(&reason)),
+                        cx,
+                    );
+                });
+            })
+        {
+            task.detach();
+        }
     }
 }
 

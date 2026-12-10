@@ -443,3 +443,74 @@ fn is_dirty_tracks_edits_and_reverts_in_every_input(cx: &mut gpui::TestAppContex
         "tag text that parses to the saved tags is clean"
     );
 }
+
+#[gpui::test]
+fn new_resource_sheet_tab_leaves_instructions_to_cancel(cx: &mut gpui::TestAppContext) {
+    use crate::test_harness::{TempLibrary, open_library, settle_library, topmost_sheet};
+    use gpui::AppContext as _;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (_view, cx) = open_library(cx, &library);
+    cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::NewResource), cx));
+    settle_library(cx);
+    let sheet = topmost_sheet(cx).unwrap_or_else(|| panic!("New resource sheet open"));
+    let (viewport, inst_bounds) = cx
+        .cx
+        .update_window(sheet, |_, window, _| {
+            let b = gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| node.label() == Some("Instructions"))
+                .unwrap_or_else(|| panic!("Instructions rendered"))
+                .bounds();
+            (window.viewport_size(), b)
+        })
+        .unwrap_or_else(|error| panic!("read Instructions bounds: {error}"));
+    let center = inst_bounds.center();
+    let _ = cx.cx.update_window(sheet, |_, window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: center,
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: center,
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    settle_library(cx);
+    let before = cx
+        .cx
+        .update_window(sheet, |_, window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|node| node.focused() == Some(true))
+                .map(|node| format!("{:?}:{:?}", node.role(), node.label()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|error| panic!("read focused before tab: {error}"));
+    cx.simulate_keystrokes("tab");
+    settle_library(cx);
+    let after = cx
+        .cx
+        .update_window(sheet, |_, window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|node| node.focused() == Some(true))
+                .map(|node| format!("{:?}:{:?}", node.role(), node.label()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|error| panic!("read focused after tab: {error}"));
+    assert_eq!(
+        after,
+        vec!["Some(Button):Some(\"Cancel\")"],
+        "viewport={viewport:?} inst_bounds={inst_bounds:?} before={before:?} after={after:?}"
+    );
+}

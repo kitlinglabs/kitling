@@ -10,8 +10,7 @@ use super::LibrarySessionController;
 use crate::routes::library::library_route::LibraryRoute;
 use desktop_app::supervisor::{ApplicationSupervisor, SupervisorRequestError};
 use engine::mutations::{LibraryMutation, MutationOutcome};
-use gpui::{AppContext as _, Context, Focusable as _, ParentElement as _, Styled as _, Window, px};
-use gpui_component::WindowExt as _;
+use gpui::{AppContext as _, Context, Focusable as _, IntoElement as _, Window, px};
 use runtime::outcomes::{LibraryMutationFailureKind, LibraryMutationUpdate};
 
 impl LibrarySessionController {
@@ -104,36 +103,39 @@ impl LibrarySessionController {
             cx.new(|cx| ProjectTrustSheetView::new(sheet, controller.downgrade(), window, cx));
         let title = trust_project_title(name);
         let focus = body.read(cx).focus_handle(cx);
+        let dialogs = self.sheet_dialogs().clone();
+        let close_dialogs = dialogs.clone();
+        let slot: std::rc::Rc<std::cell::RefCell<Option<gpui::AnyWindowHandle>>> =
+            std::rc::Rc::default();
+        let close_slot = slot.clone();
         // Escape cancels, except while a trust grant is in flight.
-        let cancel = std::rc::Rc::new(super::tracked_cancel(self.sheet_dialogs(), move |_, cx| {
+        let footer_body = body.clone();
+        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
+            title,
+            gpui::size(px(PROJECT_TRUST_SHEET_WIDTH), px(340.)),
+            move |_, _| body.clone().into_any_element(),
+        )
+        .id("project-trust-sheet-window")
+        .min_size(gpui::size(px(400.), px(260.)))
+        .resizable(true)
+        .scrollable_body(true)
+        .footer(move |_, cx| ProjectTrustSheetView::footer_element(&footer_body, cx))
+        .on_ok(|_, _| false)
+        .on_cancel(move |_, cx| {
             controller.update(cx, |this, cx| {
                 this.project_trust.update(cx, ProjectTrustSheet::close);
                 !this.project_trust.read(cx).is_shown()
             })
-        }));
-        let opened = cancel.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let cancel = cancel.clone();
-            dialog
-                .title(title.clone())
-                .w(px(PROJECT_TRUST_SHEET_WIDTH))
-                .px(px(28.))
-                .py(px(28.))
-                .close_button(false)
-                .overlay_closable(false)
-                .child(body.clone())
-                // A bare Return never grants trust: Trust takes a click, Space, or ⌘Return.
-                .on_ok(|_, _, _| false)
-                .on_cancel(move |_, window, cx| cancel.call(window, cx))
-        });
-        super::track_dialog(
-            self.sheet_dialogs(),
-            Sheet::ProjectTrust,
-            opened.dialog(),
-            window,
-            cx,
-        );
-        focus.focus(window, cx);
+        })
+        .on_close(move |cx| {
+            if let Some(handle) = close_slot.borrow_mut().take() {
+                close_dialogs.update(cx, |dialogs, _| dialogs.forget(handle));
+            }
+        })
+        .initial_focus(move |_, _| Some(focus.clone()));
+        if let Ok(handle) = crate::shell::native_sheet::open_native_sheet(window, cx, spec) {
+            super::record_native_sheet(&dialogs, Sheet::ProjectTrust, &slot, handle, cx);
+        }
     }
 
     /// "Not now": closes the sheet; the Project stays untrusted and nothing is copied.
@@ -166,49 +168,162 @@ impl LibrarySessionController {
             }
         };
         let (admission, receiver) = operation.into_parts();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = receiver.recv().await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                // The switch closed this grant's sheet. A sheet open now is the new Library's.
-                if !this.session.same_library(admission) {
-                    return;
-                }
-                match result {
-                    Ok(LibraryMutationUpdate::Completed {
-                        read_model,
-                        outcome: MutationOutcome::ProjectTrusted { .. },
-                        ..
-                    }) => {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.accept_project_catalog(&read_model.projects);
-                            route.accept_status(read_model);
+        if let Some(task) =
+            crate::shell::native_sheet::spawn_in_host(window, cx, async move |this, cx| {
+                let result = receiver.recv().await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    // The switch closed this grant's sheet. A sheet open now is the new Library's.
+                    if !this.session.same_library(admission) {
+                        return;
+                    }
+                    match result {
+                        Ok(LibraryMutationUpdate::Completed {
+                            read_model,
+                            outcome: MutationOutcome::ProjectTrusted { .. },
+                            ..
+                        }) => {
+                            LibraryRoute::mutate(&this.library_route, cx, |route| {
+                                route.accept_project_catalog(&read_model.projects);
+                                route.accept_status(read_model);
+                            });
+                            this.project_trust.update(cx, ProjectTrustSheet::trusted);
+                            this.close_sheet(Sheet::ProjectTrust, window, cx);
+                        }
+                        // The files changed since they were shown: show them again, and say so.
+                        Ok(LibraryMutationUpdate::Error(error))
+                            if error.kind() == LibraryMutationFailureKind::Conflict =>
+                        {
+                            tracing::info!(%error, "a Project changed while it was reviewed");
+                            let reload = this
+                                .project_trust
+                                .update(cx, ProjectTrustSheet::files_changed_since_review);
+                            if let Some(project) = reload {
+                                this.read_project_trust(project, window, cx);
+                            }
+                        }
+                        other => {
+                            if let Ok(LibraryMutationUpdate::Error(error)) = &other {
+                                tracing::warn!(%error, "could not trust a Project");
+                            }
+                            this.project_trust
+                                .update(cx, ProjectTrustSheet::trust_failed);
+                        }
+                    }
+                });
+            })
+        {
+            task.detach();
+        }
+    }
+    pub(super) fn clear_pending_auto_trust_projects(&mut self, cx: &mut Context<Self>) {
+        self.auto_trust_in_flight.clear();
+        LibraryRoute::mutate(
+            &self.library_route,
+            cx,
+            LibraryRoute::clear_auto_trust_projects,
+        );
+    }
+
+    fn finish_auto_trust_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        self.auto_trust_in_flight.remove(project_id);
+        LibraryRoute::mutate(&self.library_route, cx, |route| {
+            route.finish_auto_trust_project(project_id);
+        });
+    }
+
+    pub(super) fn settle_pending_auto_trust_projects(&mut self, cx: &Context<Self>) {
+        let Some(library) = self
+            .session
+            .subscription()
+            .map(|subscription| subscription.library_id().clone())
+        else {
+            return;
+        };
+        let pending = self.library_route.read(cx).auto_trusting_project_ids();
+        if pending.is_empty() {
+            return;
+        }
+        let handle = cx.global::<ApplicationSupervisor>().handle();
+        for project_id in pending {
+            if !self.auto_trust_in_flight.insert(project_id.clone()) {
+                continue;
+            }
+            let read = handle.read_project_trust(&library, project_id.clone(), cx);
+            let started = self.session.begin_operation();
+            cx.spawn(async move |this, cx| {
+                let result = read.await;
+                let _ = this.update(cx, |this, cx| {
+                    if !this.session.same_library(started) {
+                        return;
+                    }
+                    let Ok(summary) = result else {
+                        this.finish_auto_trust_project(&project_id, cx);
+                        return;
+                    };
+                    // Wait if the refresh queued for this Project is still pending and no
+                    // resources have been adopted yet.
+                    if !summary.needs_trust {
+                        let scan_pending = this.source_scan_wanted
+                            || this.session.subscription().is_some_and(|subscription| {
+                                subscription.source_check_progress().pending
+                            });
+                        this.auto_trust_in_flight.remove(&project_id);
+                        if !scan_pending {
+                            LibraryRoute::mutate(&this.library_route, cx, |route| {
+                                route.finish_auto_trust_project(&project_id);
+                            });
+                        }
+                        return;
+                    }
+                    // Clean projects (no scripts, capability fields, or unreadable files) sync
+                    // automatically; flagged ones stay withheld for explicit review.
+                    if !summary.is_clean() {
+                        this.finish_auto_trust_project(&project_id, cx);
+                        return;
+                    }
+                    let operation =
+                        match this.session.submit_mutation(LibraryMutation::TrustProject {
+                            project_id: summary.project_id,
+                            resources: summary.resources,
+                            scripts: summary.scripts,
+                        }) {
+                            Ok(operation) => operation,
+                            Err(error) => {
+                                tracing::warn!(?error, "could not auto-sync clean project");
+                                this.finish_auto_trust_project(&project_id, cx);
+                                return;
+                            }
+                        };
+                    let (admission, receiver) = operation.into_parts();
+                    let project_id_done = project_id.clone();
+                    cx.spawn(async move |this, cx| {
+                        let answer = receiver.recv().await;
+                        let _ = this.update(cx, |this, cx| {
+                            if !this.session.same_library(admission) {
+                                return;
+                            }
+                            if let Ok(LibraryMutationUpdate::Completed {
+                                read_model,
+                                outcome: MutationOutcome::ProjectTrusted { .. },
+                                ..
+                            }) = answer
+                            {
+                                LibraryRoute::mutate(&this.library_route, cx, |route| {
+                                    route.accept_project_catalog(&read_model.projects);
+                                    route.accept_status(read_model);
+                                    route.finish_auto_trust_project(&project_id_done);
+                                });
+                                this.auto_trust_in_flight.remove(&project_id_done);
+                            } else {
+                                this.finish_auto_trust_project(&project_id_done, cx);
+                            }
                         });
-                        this.project_trust.update(cx, ProjectTrustSheet::trusted);
-                        this.close_sheet(Sheet::ProjectTrust, window, cx);
-                    }
-                    // The files changed since they were shown: show them again, and say so.
-                    Ok(LibraryMutationUpdate::Error(error))
-                        if error.kind() == LibraryMutationFailureKind::Conflict =>
-                    {
-                        tracing::info!(%error, "a Project changed while it was reviewed");
-                        let reload = this
-                            .project_trust
-                            .update(cx, ProjectTrustSheet::files_changed_since_review);
-                        if let Some(project) = reload {
-                            this.read_project_trust(project, window, cx);
-                        }
-                    }
-                    other => {
-                        if let Ok(LibraryMutationUpdate::Error(error)) = &other {
-                            tracing::warn!(%error, "could not trust a Project");
-                        }
-                        this.project_trust
-                            .update(cx, ProjectTrustSheet::trust_failed);
-                    }
-                }
-            });
-        })
-        .detach();
+                    })
+                    .detach();
+                });
+            })
+            .detach();
+        }
     }
 }
 

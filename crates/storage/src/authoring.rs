@@ -240,12 +240,22 @@ pub type CopyEquivalence = fn(&str, &[(&str, &[u8])], &[(&str, &[u8])]) -> bool;
 pub type CommandCopyEquivalence =
     fn(&Resource, domain::harness::HarnessId, domain::resource::Scope, &[(&str, &[u8])]) -> bool;
 
+/// Whether a copy in a Harness's Agents at a scope holds what delivery writes there for an Agent
+/// (it carries its entrypoint).
+///
+/// The arguments are `(Agent, Harness, scope, copy files)`, each file `(relative path, bytes)`;
+/// `false` for a Harness that takes no Agents. The backend supplies it
+/// (`harnesses::catalog::holds_delivered_agent`).
+pub type AgentCopyEquivalence =
+    fn(&Resource, domain::harness::HarnessId, domain::resource::Scope, &[(&str, &[u8])]) -> bool;
+
 #[derive(Clone, Debug)]
 pub struct ResourceAuthoring<I = SystemDependencies, C = SystemDependencies> {
     ids: I,
     clock: C,
     copy_equivalence: Option<CopyEquivalence>,
     command_copy_equivalence: Option<CommandCopyEquivalence>,
+    agent_copy_equivalence: Option<AgentCopyEquivalence>,
 }
 
 impl Default for ResourceAuthoring {

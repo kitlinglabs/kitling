@@ -72,6 +72,9 @@ descriptions in `test_support` snapshots.
   `test_support`, so verify's `alert` queries and the alert-beside-empty-state rule see it;
   `Skeleton` holds still under reduced motion; `Checkbox::track_focus`.
 - `src/title_bar.rs`: a fullscreen macOS window keeps no left padding for the traffic lights.
+- `src/tab/tab.rs`, `src/tab/tab_bar.rs`: `TabVariant::Segmented` paints its active pill and
+  indicator with `tokens.tab_active` instead of `tokens.background`, so dark themes lift the
+  selected pill above `tab_bar.segmented.background` instead of punching a canvas-colored hole.
 - `Cargo.toml`, `src/theme/registry.rs`: the `theme-watch` feature (see [Features](#features)).
 
 Kitling owns, in `crates/desktop-ui/src/primitives/`, what earlier versions of this patch added

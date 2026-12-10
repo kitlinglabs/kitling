@@ -5,7 +5,7 @@
 
 use crate::features::menu::{more_actions_button, view_item};
 use crate::features::page_header::PageHeader;
-use crate::features::resource_components::{power_icon, tag_icon};
+use crate::features::resource_components::{off_icon, tag_icon};
 use crate::routes::library::library_collection_view::{
     ResourceCollectionEvent, ResourceCollectionView,
 };
@@ -64,7 +64,7 @@ pub(crate) fn render_tag_page_header(
             })
             .child(
                 app_button("tag-page-turn-off", ButtonRole::Neutral)
-                    .icon(power_icon())
+                    .icon(off_icon())
                     .label(switch.action)
                     .disabled(busy)
                     .on_click(emit(ResourceCollectionEvent::SwitchTag {

@@ -37,8 +37,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
-    sidebar::{Sidebar, SidebarCollapsible, SidebarItem as _, SidebarMenuItem},
-    v_flex,
+    sidebar::{Sidebar, SidebarCollapsible, SidebarMenuItem},
 };
 use gpui_updater::{UpdateStatus, Updater};
 use std::path::PathBuf;
@@ -190,7 +189,15 @@ impl PrimarySidebarView {
                 name: project.name.clone(),
                 attention: status
                     .and_then(|status| status.projects.iter().find(|item| item.id == project.id))
-                    .and_then(project_attention),
+                    .and_then(|summary| {
+                        if route.is_auto_trusting_project(&project.id) {
+                            let mut shown = summary.clone();
+                            shown.needs_trust = false;
+                            project_attention(&shown)
+                        } else {
+                            project_attention(summary)
+                        }
+                    }),
             })
             .collect::<Vec<_>>();
         let suggestions = model
@@ -543,7 +550,7 @@ impl PrimarySidebarView {
 }
 
 impl Render for PrimarySidebarView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (route, collapsed, surface_mode) = {
             let state = self.shell_state.read(cx);
             (
@@ -563,7 +570,7 @@ impl Render for PrimarySidebarView {
                 cx,
             );
         }
-        let sidebar = self.render_sidebar_content(route, background, window, cx);
+        let sidebar = self.render_sidebar_content(route, background, cx);
         sidebar_frame(
             "primary-navigation-frame",
             "Kitling sidebar",
@@ -580,8 +587,7 @@ impl PrimarySidebarView {
         &self,
         route: Route,
         background: gpui::Hsla,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let root_focus = self.shell_state.read(cx).root_focus().clone();
 
@@ -593,7 +599,7 @@ impl PrimarySidebarView {
             on_library
                 && self.workspace == WorkspaceSelection::GlobalVault
                 && self.tag_page.is_none(),
-            "All resources",
+            "Resources",
             "primary-nav-resources",
             Icon::new(IconName::LayoutDashboard),
             ShowResources,
@@ -640,20 +646,8 @@ impl PrimarySidebarView {
             .gap_1()
             .child(self.render_settings_button(root_focus.clone(), cx))
             .child(self.render_help_button(root_focus, cx));
-        // Keep Insights (Usage, Evals) pinned above Settings/Help so expanding Tags or Projects
-        // never pushes primary navigation routes out of the sidebar at 800 pt.
-        let footer = v_flex()
-            .w_full()
-            .gap_1()
-            .child(
-                sidebar_divided_section("Insights", [usage_item, evals_item], cx).render(
-                    "primary-nav-insights",
-                    window,
-                    cx,
-                ),
-            )
-            .child(footer_buttons);
-
+        // Keep Insights (Usage, Evals) in primary navigation directly below Discover and above
+        // Projects/Tags so growing lists scroll underneath without stranding routes in the footer.
         Sidebar::new("primary-navigation")
             .w(SIDEBAR_MEASUREMENTS.width(false))
             .collapsible(SidebarCollapsible::Offcanvas)
@@ -666,6 +660,11 @@ impl PrimarySidebarView {
                 "Library navigation",
                 [resource_item, prompts_item, contexts_item, discover_item],
             ))
+            .child(sidebar_divided_section(
+                "Insights",
+                [usage_item, evals_item],
+                cx,
+            ))
             .child(sidebar_labeled_section("Projects", projects))
             .when(!suggestions.is_empty(), |sidebar| {
                 sidebar.child(sidebar_labeled_section(SUGGESTED_LABEL, suggestions))
@@ -675,7 +674,7 @@ impl PrimarySidebarView {
                     TAGS, tags,
                 ))
             })
-            .footer(footer)
+            .footer(footer_buttons)
     }
 }
 
@@ -776,7 +775,7 @@ mod tests {
         use super::Route;
         // Top to bottom. The first is open at launch, so it is clicked last.
         const ITEMS: [(&str, &str, Route); 6] = [
-            ("primary-nav-resources", "All resources", Route::Resources),
+            ("primary-nav-resources", "Resources", Route::Resources),
             ("primary-nav-prompts", "Prompts", Route::Prompts),
             ("primary-nav-contexts", "Contexts", Route::Contexts),
             ("primary-nav-discover", "Discover", Route::Discover),
@@ -807,10 +806,29 @@ mod tests {
         for pair in drawn.windows(2) {
             assert!(pair[0].bounds().top() < pair[1].bounds().top());
         }
+        let add_project = cx.update(|window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| {
+                    node.path().ends_with(&[
+                        gpui::ElementId::from("primary-nav-add-project"),
+                        gpui::ElementId::from("sidebar-item"),
+                    ])
+                })
+                .unwrap_or_else(|| panic!("primary-nav-add-project is not rendered"))
+        });
+        let settings = settings_item(cx);
+        assert!(
+            drawn[5].bounds().bottom() <= add_project.bounds().top(),
+            "Evals sits above Projects"
+        );
+        assert!(
+            add_project.bounds().bottom() <= settings.bounds().top(),
+            "Settings stays pinned in the footer below Projects"
+        );
         for (item, (_, label, _)) in drawn.iter().zip(ITEMS) {
             assert_eq!(item.label(), Some(label));
         }
-
         for opened in (1..ITEMS.len()).chain([0]) {
             let item = &items(cx)[opened];
             cx.simulate_click(item.bounds().center(), gpui::Modifiers::default());

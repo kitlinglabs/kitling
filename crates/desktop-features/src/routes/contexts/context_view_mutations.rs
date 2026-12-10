@@ -10,10 +10,11 @@ use domain::content_proposal::ContextSave;
 use engine::context_import::{FolderImport, LARGE_IMPORT_TOKENS};
 use engine::contexts::{ContextMutation, ContextMutationOutcome};
 use gpui::{
-    Context, Entity, PathPromptOptions, Render, Role, Subscription, Window, div, prelude::*, px,
+    Context, Entity, Focusable as _, PathPromptOptions, Render, Role, Subscription, Window, div,
+    prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, StyledExt as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, StyledExt as _,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -160,76 +161,72 @@ impl ContextView {
         // The dialog outlives a Library switch; its Save acts only on the Library it opened in.
         let library = self.authoring.library();
         let focused_input = body.read(cx).input.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let body_for_ok = body.clone();
-            let view = view.clone();
-            let mutation = mutation.clone();
-            let save_disabled = body.read(cx).is_missing_required(cx);
-            dialog
-                .title(title)
-                .bg(cx.theme().popover)
-                .border_color(cx.theme().window_border)
-                .w(px(440.))
-                .close_button(false)
-                .overlay_closable(false)
-                .child(body.clone())
-                .footer(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            app_button("cancel-context-text", ButtonRole::Neutral)
-                                .label("Cancel")
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(gpui_component::dialog::Cancel),
-                                        cx,
-                                    );
-                                }),
-                        )
-                        .child(
-                            app_button("save-context-text", ButtonRole::Primary)
-                                .label("Save")
-                                .disabled(save_disabled)
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(
-                                        Box::new(gpui_component::dialog::Confirm {
-                                            secondary: false,
-                                        }),
-                                        cx,
-                                    );
-                                }),
-                        ),
+        let footer_body = body.clone();
+        let body_for_ok = body.clone();
+        let spec = crate::shell::native_sheet::NativeSheetSpec::new(
+            title,
+            gpui::size(px(440.), px(230.)),
+            move |_, _| body.clone().into_any_element(),
+        )
+        .id("context-text-sheet")
+        .scrollable_body(true)
+        .footer(move |_, cx| {
+            let save_disabled = footer_body.read(cx).is_missing_required(cx);
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    app_button("cancel-context-text", ButtonRole::Neutral)
+                        .label("Cancel")
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
+                        }),
                 )
-                .on_ok(move |_, window, cx| {
-                    let text = body_for_ok.read(cx).trimmed(cx);
-                    if required && text.is_empty() {
-                        let input = body_for_ok.update(cx, |this, cx| {
-                            this.attempted = true;
-                            cx.notify();
-                            this.input.clone()
-                        });
-                        input.update(cx, |input, cx| input.focus(window, cx));
-                        return false;
-                    }
-                    view.update(cx, |this, cx| {
-                        if !this.authoring.is_library(library) {
-                            // Kept open, so the typed text can still be copied before Cancel.
-                            window.push_notification(
-                                gpui_component::notification::Notification::error(
-                                    "You switched to another Library. Nothing was saved.",
-                                ),
+                .child(
+                    app_button("save-context-text", ButtonRole::Primary)
+                        .label("Save")
+                        .disabled(save_disabled)
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(gpui_component::dialog::Confirm { secondary: false }),
                                 cx,
                             );
-                            return false;
-                        }
-                        this.submit_mutation(mutation(text), window, cx)
-                    })
+                        }),
+                )
+                .into_any_element()
+        })
+        .on_ok(move |window, cx| {
+            let text = body_for_ok.read(cx).trimmed(cx);
+            if required && text.is_empty() {
+                let input = body_for_ok.update(cx, |this, cx| {
+                    this.attempted = true;
+                    cx.notify();
+                    this.input.clone()
+                });
+                input.update(cx, |input, cx| input.focus(window, cx));
+                return false;
+            }
+            if !view.read(cx).authoring.is_library(library) {
+                // Kept open, so the typed text can still be copied before Cancel.
+                crate::shell::native_sheet::push_host_notification(
+                    window,
+                    gpui_component::notification::Notification::error(
+                        "You switched to another Library. Nothing was saved.",
+                    ),
+                    cx,
+                );
+                return false;
+            }
+            crate::shell::native_sheet::with_host_window(window, cx, |host_window, cx| {
+                view.update(cx, |this, cx| {
+                    this.submit_mutation(mutation(text), host_window, cx)
                 })
-        });
-        // The field takes focus as the dialog opens, so typing goes straight into it.
-        focused_input.update(cx, |input, cx| input.focus(window, cx));
+            })
+            .unwrap_or(false)
+        })
+        .initial_focus(move |_, cx| Some(focused_input.read(cx).focus_handle(cx)));
+        let _ = crate::shell::native_sheet::open_native_sheet(window, cx, spec);
     }
 
     pub(super) fn delete_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {

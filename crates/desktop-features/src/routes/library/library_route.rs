@@ -138,6 +138,7 @@ pub struct LibraryRoute {
     /// The GPUI task draining the process-owned Library subscription mailbox.
     subscription_task: Option<Task<()>>,
     registration_task: Option<Task<()>>,
+    auto_trusting_projects: std::collections::BTreeSet<String>,
     _input_subscriptions: Vec<Subscription>,
 }
 
@@ -172,6 +173,7 @@ impl LibraryRoute {
         self.model.library_status_read_model = None;
         self.model.activity_coverage_unavailable = false;
         self.reset_resource_page_state();
+        self.auto_trusting_projects.clear();
     }
 
     pub(crate) const fn clear_activity_coverage_error(&mut self) {
@@ -243,10 +245,18 @@ impl LibraryRoute {
     }
 
     pub(crate) fn page_request(&self, cx: &gpui::App) -> ResourcePageRequest {
+        let query = self.model.search.read(cx).value();
+        let off_filter = if self.model.only_off {
+            engine::queries::ResourceOffFilter::OnlyOff
+        } else if self.model.tag_page || !query.trim().is_empty() {
+            engine::queries::ResourceOffFilter::All
+        } else {
+            engine::queries::ResourceOffFilter::OnlyOn
+        };
         let request = ResourcePageRequest::new(
             0,
             RESOURCE_FIRST_PAGE_SIZE,
-            self.model.search.read(cx).value(),
+            query,
             self.model.kind_filter.resource_kind(),
         )
         .with_activity_window(self.model.activity_window)
@@ -256,7 +266,7 @@ impl LibraryRoute {
         .with_instruction_filter(
             crate::routes::library::library_projection::LIBRARY_RESOURCE_INSTRUCTION_FILTER,
         )
-        .with_only_off(self.model.only_off)
+        .with_off_filter(off_filter)
         .with_tag(self.model.tag_filter.clone())
         .with_source(
             self.model
@@ -320,6 +330,7 @@ impl LibraryRoute {
             query_debounce: Debounced::default(),
             subscription_task: None,
             registration_task: None,
+            auto_trusting_projects: std::collections::BTreeSet::new(),
             _input_subscriptions: vec![search_subscription],
         }
     }
@@ -343,6 +354,32 @@ impl LibraryRoute {
         } else {
             self.model.projects.push(project);
         }
+    }
+
+    pub(crate) fn begin_auto_trust_project(&mut self, project_id: String) {
+        self.auto_trusting_projects.insert(project_id);
+    }
+
+    pub(crate) fn finish_auto_trust_project(&mut self, project_id: &str) -> bool {
+        self.auto_trusting_projects.remove(project_id)
+    }
+
+    pub(crate) fn clear_auto_trust_projects(&mut self) -> bool {
+        let had = !self.auto_trusting_projects.is_empty();
+        self.auto_trusting_projects.clear();
+        had
+    }
+
+    pub(crate) fn is_auto_trusting_project(&self, project_id: &str) -> bool {
+        self.auto_trusting_projects.contains(project_id)
+    }
+
+    pub(crate) fn has_auto_trusting_projects(&self) -> bool {
+        !self.auto_trusting_projects.is_empty()
+    }
+
+    pub(crate) fn auto_trusting_project_ids(&self) -> Vec<String> {
+        self.auto_trusting_projects.iter().cloned().collect()
     }
 
     pub(crate) fn accept_project_suggestions(

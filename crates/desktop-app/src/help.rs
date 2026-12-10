@@ -53,8 +53,24 @@ impl HelpFiles for InertHelpFiles {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UncleanExit {
     pub session_id: String,
+    /// Location and thread captured synchronously by the panic hook if the session panicked,
+    /// never the panic payload message.
+    pub panic: Option<String>,
 }
 
+/// Whether a reported problem line came from an `ERROR` or a `WARN` record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProblemSeverity {
+    Error,
+    Warning,
+}
+
+/// The most relevant problem record from a session's log lines.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LastProblem {
+    pub severity: ProblemSeverity,
+    pub message: String,
+}
 /// "Kitling quit unexpectedly last time": the session that didn't quit cleanly.
 ///
 /// It waits until the notice is dismissed or reported. The composition root installs it once
@@ -285,22 +301,47 @@ pub fn readable_log_line(raw: &str) -> String {
 }
 
 #[must_use]
-pub fn last_problem(lines: &[String]) -> Option<String> {
-    lines.iter().rev().find_map(|raw| {
-        let record = serde_json::from_str::<serde_json::Value>(raw).ok()?;
-        let level = record.get("level")?.as_str()?;
-        if !matches!(level, "ERROR" | "WARN") {
-            return None;
+pub fn last_problem(lines: &[String]) -> Option<LastProblem> {
+    let mut last_warning = None;
+    for raw in lines.iter().rev() {
+        let Ok(record) = serde_json::from_str::<serde_json::Value>(raw) else {
+            continue;
+        };
+        let Some(level) = record.get("level").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let severity = match level {
+            "ERROR" => ProblemSeverity::Error,
+            "WARN" => ProblemSeverity::Warning,
+            _ => continue,
+        };
+        let Some(fields) = record.get("fields") else {
+            continue;
+        };
+        let Some(message) = fields.get("message").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let summary = fields
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .map_or_else(|| message.to_owned(), |error| format!("{message}: {error}"));
+        match severity {
+            ProblemSeverity::Error => {
+                return Some(LastProblem {
+                    severity,
+                    message: summary,
+                });
+            }
+            ProblemSeverity::Warning if last_warning.is_none() => {
+                last_warning = Some(LastProblem {
+                    severity,
+                    message: summary,
+                });
+            }
+            ProblemSeverity::Warning => {}
         }
-        let fields = record.get("fields")?;
-        let message = fields.get("message")?.as_str()?;
-        Some(
-            fields
-                .get("error")
-                .and_then(serde_json::Value::as_str)
-                .map_or_else(|| message.to_owned(), |error| format!("{message}: {error}")),
-        )
-    })
+    }
+    last_warning
 }
 
 #[cfg(test)]
@@ -385,7 +426,8 @@ mod tests {
     }
 
     #[test]
-    fn log_records_read_as_text_and_the_last_problem_is_found() {
+    fn log_records_read_as_text_and_the_last_problem_prefers_errors_over_warnings() {
+        let error = r#"{"timestamp":"2026-11-30T09:59:00Z","level":"ERROR","fields":{"message":"Rust panic observed","location":"crates/runtime/src/library.rs:412:9"},"target":"kitling::infrastructure::logging"}"#;
         let warn = r#"{"timestamp":"2026-11-30T10:00:00Z","level":"WARN","fields":{"message":"failed to read a harness folder","error":"permission denied","harness":"codex"},"target":"kitling::harnesses"}"#;
         let info = r#"{"timestamp":"2026-11-30T10:00:01Z","level":"INFO","fields":{"message":"ready","count":2},"target":"kitling"}"#;
         assert_eq!(
@@ -393,18 +435,32 @@ mod tests {
             "2026-11-30T10:00:01Z INFO kitling: ready count=2"
         );
         assert_eq!(readable_log_line("not json\n"), "not json");
-        let lines = vec![warn.to_owned(), info.to_owned()];
+        // An ERROR is surfaced even when a routine WARN appears later in the same session.
+        let mixed = vec![error.to_owned(), warn.to_owned(), info.to_owned()];
         assert_eq!(
-            last_problem(&lines).as_deref(),
-            Some("failed to read a harness folder: permission denied")
+            last_problem(&mixed),
+            Some(LastProblem {
+                severity: ProblemSeverity::Error,
+                message: "Rust panic observed".to_owned(),
+            })
         );
-        assert_eq!(last_problem(&lines[1..]), None);
+        // Without an ERROR, the latest WARN is surfaced as a warning.
+        let warn_only = vec![warn.to_owned(), info.to_owned()];
+        assert_eq!(
+            last_problem(&warn_only),
+            Some(LastProblem {
+                severity: ProblemSeverity::Warning,
+                message: "failed to read a harness folder: permission denied".to_owned(),
+            })
+        );
+        assert_eq!(last_problem(&warn_only[1..]), None);
     }
 
     #[gpui::test]
     fn the_crash_notice_shows_until_it_is_dismissed(cx: &gpui::TestAppContext) {
         let exit = UncleanExit {
             session_id: "s-1".to_owned(),
+            panic: None,
         };
         cx.update(|cx| {
             assert_eq!(CrashNotice::pending(cx), None, "none installed");

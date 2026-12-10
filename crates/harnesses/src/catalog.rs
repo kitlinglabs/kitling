@@ -94,27 +94,31 @@ fn policy_document(resource: &Resource, harness: HarnessId, document: String) ->
     if fields.is_empty() {
         return document;
     }
-    let (mut header, body) =
+    let (header, body) =
         split_skill_frontmatter(&document).unwrap_or_else(|| (Vec::new(), document.clone()));
+    let mut updated = header.clone();
     for field in fields {
-        set_frontmatter_field(&mut header, field.name, field.value);
+        set_frontmatter_field(&mut updated, field.name, field.value);
     }
-    if header.is_empty() {
+    if updated == header || updated.is_empty() {
         return document;
     }
-    format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim())
+    format!("---\n{}\n---\n\n{}\n", updated.join("\n"), body.trim())
 }
 
 fn command_as_skill_document(resource: &Resource, harness: HarnessId) -> String {
     let mut document = framed_skill_document(resource, false);
     let default_fields = spec(harness).command_skill_default_fields(resource.invocation_policy);
     if !default_fields.is_empty()
-        && let Some((mut header, body)) = split_skill_frontmatter(&document)
+        && let Some((header, body)) = split_skill_frontmatter(&document)
     {
+        let mut updated = header.clone();
         for field in default_fields {
-            set_frontmatter_field(&mut header, field.name, field.value);
+            set_frontmatter_field(&mut updated, field.name, field.value);
         }
-        document = format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim());
+        if updated != header {
+            document = format!("---\n{}\n---\n\n{}\n", updated.join("\n"), body.trim());
+        }
     }
     policy_document(resource, harness, document)
 }
@@ -161,6 +165,30 @@ pub fn holds_delivered_command(
         &[(entrypoint, delivered.as_bytes())],
         copy,
     )
+}
+
+/// Whether `copy` holds what delivery writes for `agent` into `harness`'s Agents at `scope`.
+///
+/// `agent` carries its entrypoint. `false` when `harness` takes no Agents.
+#[must_use]
+pub fn holds_delivered_agent(
+    agent: &Resource,
+    harness: HarnessId,
+    scope: domain::resource::Scope,
+    copy: &[(&str, &[u8])],
+) -> bool {
+    let adapter = spec(harness);
+    if agent.kind != ResourceKind::Agent || !adapter.supports_kind(agent.kind) {
+        return false;
+    }
+    let path = adapter.agent_path(scope, &agent.slug);
+    let Some(entrypoint) = Path::new(&path).file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let Some(document) = adapter.agent_document(agent) else {
+        return false;
+    };
+    copy.len() == 1 && copy[0].0 == entrypoint && copy[0].1 == document.content.as_bytes()
 }
 
 fn render_instruction(resource: &Resource, target: &HarnessTarget) -> Result<TargetArtifact> {
@@ -293,9 +321,10 @@ fn render_skill_for_harnesses(
     harnesses: &[HarnessId],
 ) -> Result<TargetArtifact> {
     let artifact_relative_path = spec(target.harness).skill_path(target.scope, &resource.slug);
-    // Harnesses that read the Target's folder without writing it (spec `user_readers`) add the
-    // fields the policy sets for them, so each reads the same policy from the same bytes. They
-    // remove nothing: a Skill that sets nothing for them renders exactly as for the writer.
+    // Harnesses that read the Target's folder without writing it (spec `user_readers` /
+    // `project_readers`) add the fields the policy sets for them, so each reads the same policy
+    // from the same bytes. They remove nothing: a Skill that sets nothing for them renders
+    // exactly as for the writer.
     let sharing = harnesses.len();
     let mut harnesses = harnesses.to_vec();
     for reader in spec(target.harness).skill_folder_readers(target.scope) {
@@ -307,12 +336,15 @@ fn render_skill_for_harnesses(
     let fields = invocation_fields(resource, harnesses, sharing, &artifact_relative_path)?;
     let mut document = skill_document(resource);
     if !fields.is_empty() {
-        let (mut header, body) =
+        let (header, body) =
             split_skill_frontmatter(&document).unwrap_or_else(|| (Vec::new(), document.clone()));
+        let mut updated = header.clone();
         for (name, (_, value)) in fields {
-            set_frontmatter_field(&mut header, name, value);
+            set_frontmatter_field(&mut updated, name, value);
         }
-        document = format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim());
+        if updated != header {
+            document = format!("---\n{}\n---\n\n{}\n", updated.join("\n"), body.trim());
+        }
     }
     let mut files = replace_entrypoint(resource, bundle, &document);
     // A skill's eval cases travel with it but are never delivered.

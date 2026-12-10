@@ -286,9 +286,7 @@ impl UpdateProblem {
 
     const fn message(self) -> &'static str {
         match self {
-            Self::FeedNotPublished => {
-                "Kitling’s release feed isn’t available yet. Check again after the first release."
-            }
+            Self::FeedNotPublished => "Updates will be available after the first release.",
             Self::RateLimited => "GitHub is limiting update requests right now. Try again later.",
             Self::DownloadMissing => {
                 "The update download is missing from this release. Try again later."
@@ -1216,28 +1214,67 @@ impl SettingsView {
         }
     }
 
-    fn render_about_settings(&self, cx: &Context<Self>) -> impl IntoElement {
-        let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
-        let settings = self.settings_route.read(cx);
-        let update_status = settings.update_status(cx);
-        let description = update_description(&update_status, settings.update_notes(cx));
-        // The description is the status, announced as it changes; a failure also reads as one.
-        let status_element = match &update_status {
+    fn update_status_description(
+        status: &UpdateStatus,
+        description: SharedString,
+        cx: &App,
+    ) -> gpui::AnyElement {
+        // The description is the status, announced as it changes; only real failures show an
+        // error mark, aligned to the first line at the same text_sm() size as every other row.
+        let error_tone = match status {
             UpdateStatus::Errored(error) => {
                 let tone = UpdateProblem::from_error(error).tone();
-                status_line("about-update-status", description, tone, tone.icon(), cx)
-                    .into_any_element()
+                (tone != StatusTone::Neutral).then_some(tone)
             }
-            _ => div()
+            _ => None,
+        };
+        match error_tone {
+            Some(tone) => h_flex()
                 .id("about-update-status")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(description.clone())
+                .items_start()
+                .gap_1p5()
+                .text_sm()
+                .child(announce("about-update-status", description.clone()))
+                .child(
+                    Icon::new(tone.icon())
+                        .size_4()
+                        .flex_none()
+                        .mt_0p5()
+                        .text_color(tone.text_color(cx)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_color(tone.text_color(cx))
+                        .child(description),
+                )
+                .into_any_element(),
+            None => div()
+                .id("about-update-status")
+                .test_support()
                 .role(Role::Status)
                 .aria_label(description.clone())
                 .child(announce("about-update-status", description.clone()))
                 .child(description)
                 .into_any_element(),
-        };
+        }
+    }
+
+    fn render_about_settings(&self, cx: &Context<Self>) -> impl IntoElement {
+        let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
+        let settings = self.settings_route.read(cx);
+        let update_status = settings.update_status(cx);
+        let description = update_description(&update_status, settings.update_notes(cx));
         let update_row = SettingRow::new("about-updates-status", "Software update")
-            .description(status_element)
+            .wide_description(true)
+            .description(Self::update_status_description(
+                &update_status,
+                description,
+                cx,
+            ))
             .field(
                 h_flex()
                     .items_center()
@@ -1289,6 +1326,7 @@ impl SettingsView {
         let whats_new = super::whats_new::notes_for(super::whats_new::VERSION).map(|notes| {
             let released = help::released_on(notes.released);
             SettingRow::new("about-whats-new", help::whats_new_row_title(notes.version))
+                .wide_description(true)
                 .description(released.clone())
                 .accessibility_description(released)
                 .field(
@@ -1327,7 +1365,8 @@ impl SettingsView {
                 .label(help::REPORT)
                 .accessibility_label(help::REPORT_A_PROBLEM)
                 .on_click(cx.listener(|this, _, window, cx| this.report_problem(window, cx))),
-        );
+        )
+        .wide_description(true);
         let save = |label: &'static str, saving: bool| {
             app_button("about-save-logs", ButtonRole::Neutral)
                 .label(label)
@@ -1374,6 +1413,7 @@ impl SettingsView {
             ),
         };
         let logs = SettingRow::new("about-logs-row", help::LOGS)
+            .wide_description(true)
             .description(
                 v_flex()
                     .gap_1()
@@ -1607,7 +1647,7 @@ mod tests {
         let cases = [
             (
                 format!("http error: GET {FEED} -> 404"),
-                "Kitling’s release feed isn’t available yet. Check again after the first release.",
+                "Updates will be available after the first release.",
             ),
             (
                 format!("http error: GET {ASSET} -> 404"),

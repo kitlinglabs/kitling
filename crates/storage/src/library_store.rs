@@ -307,6 +307,7 @@ pub struct OperationRecord {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryResourcePage {
     pub total_count: usize,
+    pub off_count: usize,
     pub kind_counts: [usize; 4],
     pub harness_counts: Vec<(domain::harness::HarnessId, usize)>,
     pub entries: Vec<engine::read_models::ResourceListEntry>,
@@ -392,7 +393,6 @@ pub struct LibraryReadModel {
     pub running_operations: Vec<engine::read_models::RunningOperationSummary>,
     pub tags: Vec<engine::read_models::TagSummary>,
     pub untagged_count: usize,
-    pub auto_sync_notice_count: u64,
 }
 
 /// `SQLite` metadata/index state for one local library.

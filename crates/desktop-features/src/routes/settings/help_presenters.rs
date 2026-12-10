@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 
+use desktop_app::help::{LastProblem, ProblemSeverity};
 #[must_use]
 pub(crate) fn whats_new_row_title(version: &str) -> String {
     format!("What’s new in {version}")
@@ -85,7 +86,7 @@ pub(crate) struct Diagnostics {
     pub(crate) schema: u32,
     pub(crate) counts: Option<(usize, usize)>,
     pub(crate) harnesses: Vec<(String, Option<String>)>,
-    pub(crate) last_error: Option<String>,
+    pub(crate) last_problem: Option<LastProblem>,
 }
 
 /// The processor as macOS names it: Rust's `aarch64` is `arm64`.
@@ -129,8 +130,12 @@ pub(crate) fn diagnostics_lines(diagnostics: &Diagnostics) -> Vec<String> {
             .join(", ")
     };
     let mut lines = vec![kitling, library, format!("AI harnesses: {harnesses}")];
-    if let Some(error) = &diagnostics.last_error {
-        lines.push(format!("Last error: {error}"));
+    if let Some(problem) = &diagnostics.last_problem {
+        let prefix = match problem.severity {
+            ProblemSeverity::Error => "Last error",
+            ProblemSeverity::Warning => "Last warning",
+        };
+        lines.push(format!("{prefix}: {}", problem.message));
     }
     lines
 }
@@ -143,8 +148,14 @@ pub(crate) fn diagnostics_summary(diagnostics: &Diagnostics, log_lines: Option<u
     if let Some(macos) = &diagnostics.macos {
         parts.push(format!("macOS {macos}"));
     }
-    if diagnostics.last_error.is_some() {
-        parts.push("last error".to_owned());
+    if let Some(problem) = &diagnostics.last_problem {
+        parts.push(
+            match problem.severity {
+                ProblemSeverity::Error => "last error",
+                ProblemSeverity::Warning => "last warning",
+            }
+            .to_owned(),
+        );
     }
     if let Some(count) = log_lines.filter(|count| *count > 0) {
         parts.push(counted(count, "log line", "log lines"));
@@ -252,7 +263,10 @@ mod tests {
                 ("Claude Code".to_owned(), Some("2.1.330".to_owned())),
                 ("Codex".to_owned(), None),
             ],
-            last_error: Some("Couldn't read Codex's folder (~/.codex)".to_owned()),
+            last_problem: Some(LastProblem {
+                severity: ProblemSeverity::Error,
+                message: "Couldn't read Codex's folder (~/.codex)".to_owned(),
+            }),
         }
     }
 
@@ -269,11 +283,22 @@ mod tests {
                 "Last error: Couldn't read Codex's folder (~/.codex)",
             ]
         );
+        let warning = Diagnostics {
+            last_problem: Some(LastProblem {
+                severity: ProblemSeverity::Warning,
+                message: "library writer lock unavailable".to_owned(),
+            }),
+            ..diagnostics()
+        };
+        assert_eq!(
+            diagnostics_lines(&warning).last().map(String::as_str),
+            Some("Last warning: library writer lock unavailable")
+        );
         let unknown = Diagnostics {
             macos: None,
             counts: Some((1, 1)),
             harnesses: Vec::new(),
-            last_error: None,
+            last_problem: None,
             ..diagnostics()
         };
         assert_eq!(
@@ -292,9 +317,20 @@ mod tests {
             diagnostics_summary(&diagnostics(), Some(200)),
             "Kitling 0.2.0, macOS 26.1, last error, 200 log lines"
         );
+        let warning = Diagnostics {
+            last_problem: Some(LastProblem {
+                severity: ProblemSeverity::Warning,
+                message: "transient lock busy".to_owned(),
+            }),
+            ..diagnostics()
+        };
+        assert_eq!(
+            diagnostics_summary(&warning, Some(20)),
+            "Kitling 0.2.0, macOS 26.1, last warning, 20 log lines"
+        );
         let unknown = Diagnostics {
             macos: None,
-            last_error: None,
+            last_problem: None,
             ..diagnostics()
         };
         assert_eq!(

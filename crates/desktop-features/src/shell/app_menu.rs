@@ -55,7 +55,8 @@ pub fn install_menus(cx: &mut App) {
     #[cfg(feature = "dev-fps")]
     cx.on_action(|_: &ToggleFps, _| {});
 
-    cx.set_menus(app_menus(false));
+    cx.default_global::<MenuBarState>().installed = true;
+    refresh_menus(cx);
 }
 
 /// "Checking Sources": the File menu's item while a check of every source runs (design A1).
@@ -63,49 +64,87 @@ pub fn install_menus(cx: &mut App) {
 pub(crate) const CHECKING_SOURCES: &str = "Checking Sources";
 
 #[derive(Default)]
-struct SourceChecks {
-    running: usize,
+struct MenuBarState {
+    installed: bool,
+    source_checks_running: usize,
+    open_sheets: usize,
 }
 
-impl Global for SourceChecks {}
+impl Global for MenuBarState {}
+
+fn refresh_menus(cx: &mut App) {
+    let (installed, checking_sources, sheet_open) = {
+        let state = cx.default_global::<MenuBarState>();
+        (
+            state.installed,
+            state.source_checks_running > 0,
+            state.open_sheets > 0,
+        )
+    };
+    if installed {
+        cx.set_menus(app_menus(checking_sources, sheet_open));
+    }
+}
+
+pub(crate) fn sheet_opened(cx: &mut App) {
+    let count = {
+        let state = cx.default_global::<MenuBarState>();
+        state.open_sheets += 1;
+        state.open_sheets
+    };
+    if count == 1 {
+        refresh_menus(cx);
+    }
+}
+
+pub(crate) fn sheet_closed(cx: &mut App) {
+    let count = {
+        let state = cx.default_global::<MenuBarState>();
+        state.open_sheets = state.open_sheets.saturating_sub(1);
+        state.open_sheets
+    };
+    if count == 0 {
+        refresh_menus(cx);
+    }
+}
 
 pub(crate) fn source_check_started(cx: &mut App) {
     let running = {
-        let checks = cx.default_global::<SourceChecks>();
-        checks.running += 1;
-        checks.running
+        let state = cx.default_global::<MenuBarState>();
+        state.source_checks_running += 1;
+        state.source_checks_running
     };
     if running == 1 {
-        cx.set_menus(app_menus(true));
+        refresh_menus(cx);
     }
 }
 
 #[cfg(test)]
 pub(crate) fn source_checks_running(cx: &mut App) -> usize {
-    cx.default_global::<SourceChecks>().running
+    cx.default_global::<MenuBarState>().source_checks_running
 }
 
 pub(crate) fn source_check_finished(cx: &mut App) {
     let running = {
-        let checks = cx.default_global::<SourceChecks>();
-        checks.running = checks.running.saturating_sub(1);
-        checks.running
+        let state = cx.default_global::<MenuBarState>();
+        state.source_checks_running = state.source_checks_running.saturating_sub(1);
+        state.source_checks_running
     };
     if running == 0 {
-        cx.set_menus(app_menus(false));
+        refresh_menus(cx);
     }
 }
 
-fn app_menus(checking_sources: bool) -> Vec<Menu> {
+fn app_menus(checking_sources: bool, sheet_open: bool) -> Vec<Menu> {
     vec![
         Menu {
             name: "Kitling".into(),
             disabled: false,
             items: vec![
-                MenuItem::action("About Kitling", ShowAbout),
-                MenuItem::action("Check for Updates", CheckForUpdates),
+                MenuItem::action("About Kitling", ShowAbout).disabled(sheet_open),
+                MenuItem::action("Check for Updates", CheckForUpdates).disabled(sheet_open),
                 MenuItem::separator(),
-                MenuItem::action("Settings", ShowSettings),
+                MenuItem::action("Settings", ShowSettings).disabled(sheet_open),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
@@ -120,18 +159,19 @@ fn app_menus(checking_sources: bool) -> Vec<Menu> {
             name: "File".into(),
             disabled: false,
             items: vec![
-                MenuItem::action("New", NewResource),
-                MenuItem::action("New Agent", NewAgent),
-                MenuItem::action("New Command", NewCommand),
-                MenuItem::action("New Prompt", NewPrompt),
-                MenuItem::action("New Context", NewContext),
-                MenuItem::action("Run Setup Again", ShowSetup),
-                MenuItem::action("Import", ImportResource),
-                MenuItem::action("Add from Git", AddFromGit),
+                MenuItem::action("New", NewResource).disabled(sheet_open),
+                MenuItem::action("New Agent", NewAgent).disabled(sheet_open),
+                MenuItem::action("New Command", NewCommand).disabled(sheet_open),
+                MenuItem::action("New Prompt", NewPrompt).disabled(sheet_open),
+                MenuItem::action("New Context", NewContext).disabled(sheet_open),
+                MenuItem::action("Run Setup Again", ShowSetup).disabled(sheet_open),
+                MenuItem::action("Import", ImportResource).disabled(sheet_open),
+                MenuItem::action("Add from Git", AddFromGit).disabled(sheet_open),
                 if checking_sources {
                     MenuItem::action(CHECKING_SOURCES, CheckSourcesForUpdates).disabled(true)
                 } else {
                     MenuItem::action("Check Sources for Updates", CheckSourcesForUpdates)
+                        .disabled(sheet_open)
                 },
                 MenuItem::separator(),
                 MenuItem::action("Save", SaveResource),
@@ -152,21 +192,21 @@ fn app_menus(checking_sources: bool) -> Vec<Menu> {
                 MenuItem::os_action("Paste", Paste, OsAction::Paste),
                 MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
                 MenuItem::separator(),
-                MenuItem::action("Find", FocusSearch),
-                MenuItem::action("Search Library", OpenGlobalSearch),
+                MenuItem::action("Find", FocusSearch).disabled(sheet_open),
+                MenuItem::action("Search Library", OpenGlobalSearch).disabled(sheet_open),
             ],
         },
         Menu {
             name: "View".into(),
             disabled: false,
-            items: view_menu_items(),
+            items: view_menu_items(sheet_open),
         },
         Menu {
             name: "Window".into(),
             disabled: false,
             items: vec![
-                MenuItem::action("Minimize", MinimizeWindow),
-                MenuItem::action("Zoom", ZoomWindow),
+                MenuItem::action("Minimize", MinimizeWindow).disabled(sheet_open),
+                MenuItem::action("Zoom", ZoomWindow).disabled(sheet_open),
                 MenuItem::separator(),
                 MenuItem::action("Close Window", CloseWindow),
             ],
@@ -175,26 +215,26 @@ fn app_menus(checking_sources: bool) -> Vec<Menu> {
             name: "Help".into(),
             disabled: false,
             items: vec![
-                MenuItem::action("What’s New in Kitling", ShowWhatsNew),
-                MenuItem::action("Report a Problem…", ReportProblem),
-                MenuItem::action("Check for Updates", CheckForUpdates),
+                MenuItem::action("What’s New in Kitling", ShowWhatsNew).disabled(sheet_open),
+                MenuItem::action("Report a Problem…", ReportProblem).disabled(sheet_open),
+                MenuItem::action("Check for Updates", CheckForUpdates).disabled(sheet_open),
                 MenuItem::separator(),
-                MenuItem::action("About Kitling", ShowAbout),
+                MenuItem::action("About Kitling", ShowAbout).disabled(sheet_open),
             ],
         },
     ]
 }
 
-fn view_menu_items() -> Vec<MenuItem> {
+fn view_menu_items(sheet_open: bool) -> Vec<MenuItem> {
     let items = vec![
-        MenuItem::action("All Resources", ShowResources),
-        MenuItem::action("Prompts", ShowPrompts),
-        MenuItem::action("Contexts", ShowContexts),
-        MenuItem::action("Discover", ShowDiscover),
-        MenuItem::action("Usage", ShowUsage),
-        MenuItem::action("Evals", ShowEvals),
+        MenuItem::action("All Resources", ShowResources).disabled(sheet_open),
+        MenuItem::action("Prompts", ShowPrompts).disabled(sheet_open),
+        MenuItem::action("Contexts", ShowContexts).disabled(sheet_open),
+        MenuItem::action("Discover", ShowDiscover).disabled(sheet_open),
+        MenuItem::action("Usage", ShowUsage).disabled(sheet_open),
+        MenuItem::action("Evals", ShowEvals).disabled(sheet_open),
         MenuItem::separator(),
-        MenuItem::action("Refresh Status", RefreshStatus),
+        MenuItem::action("Refresh Status", RefreshStatus).disabled(sheet_open),
     ];
     #[cfg(feature = "dev-fps")]
     let mut items = items;
@@ -211,7 +251,7 @@ mod tests {
     use super::*;
 
     fn menu_actions() -> Vec<(String, String, String)> {
-        app_menus(false)
+        app_menus(false, false)
             .into_iter()
             .flat_map(|menu| {
                 let menu_name = menu.name.to_string();
@@ -237,7 +277,7 @@ mod tests {
     /// start another.
     #[test]
     fn the_file_menu_says_when_sources_are_checked() {
-        let file = app_menus(true)
+        let file = app_menus(true, false)
             .into_iter()
             .find(|menu| menu.name == "File")
             .unwrap_or_else(|| panic!("a File menu"));
@@ -305,5 +345,31 @@ mod tests {
                 .any(|(_, name, _)| name == "Find in Library"),
             "search covers Prompts and Contexts, not only the Library"
         );
+    }
+
+    #[test]
+    fn open_sheet_disables_parent_window_menu_items_but_keeps_edit_and_save() {
+        let menus = app_menus(false, true);
+        let is_disabled = |menu_name: &str, item_name: &str| {
+            menus
+                .iter()
+                .find(|m| m.name == menu_name)
+                .and_then(|m| {
+                    m.items.iter().find_map(|item| match item {
+                        MenuItem::Action { name, disabled, .. } if name == item_name => {
+                            Some(*disabled)
+                        }
+                        _ => None,
+                    })
+                })
+                .unwrap_or_else(|| panic!("missing {menu_name} -> {item_name}"))
+        };
+        assert!(is_disabled("File", "New"));
+        assert!(is_disabled("Edit", "Search Library"));
+        assert!(is_disabled("View", "Prompts"));
+        assert!(!is_disabled("File", "Save"));
+        assert!(!is_disabled("File", "Cancel Editing"));
+        assert!(!is_disabled("Edit", "Copy"));
+        assert!(!is_disabled("Edit", "Paste"));
     }
 }

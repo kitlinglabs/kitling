@@ -13,8 +13,11 @@ use domain::{
     library::{ProjectTrust, ReviewedFile, ReviewedResource},
     resource::Resource,
 };
+use engine::install_preview::PermissionsAsk;
 use engine::ports::DeliveryRules;
-use engine::project_trust::{ProjectResourceReview, source_project_ids, withholding_projects};
+use engine::project_trust::{
+    ProjectPermission, ProjectResourceReview, source_project_ids, withholding_projects,
+};
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
@@ -198,18 +201,40 @@ impl LibraryStore {
             .into_iter()
             .filter(|resource| ids.contains(resource.id.as_str()))
         {
-            let review = match self.resource(metadata.id.as_str()) {
-                Ok(Some(resource)) => {
+            let review = match self.resource_with_files(metadata.id.as_str()) {
+                Ok(Some((resource, bundle))) => {
                     let scripts = self.resource_scripts(&resource, None);
                     let script_labels = scripts
                         .iter()
                         .flatten()
                         .map(|script| format!("{}/{}", resource.slug, script.path))
                         .collect();
+                    let permissions = rules
+                        .approvable_files(&resource, &bundle)
+                        .into_iter()
+                        .filter_map(|decision| {
+                            Some(ProjectPermission {
+                                resource_slug: resource.slug.to_string(),
+                                path: decision.path,
+                                ask: decision.permissions?,
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    let capability_fields = permissions
+                        .iter()
+                        .map(|permission| match &permission.ask {
+                            PermissionsAsk::Fields(fields) => fields.len(),
+                            PermissionsAsk::Unreadable => 1,
+                        })
+                        .sum::<usize>()
+                        .max(
+                            rules
+                                .capability_fields(resource.kind, &resource.entrypoint_content)
+                                .len(),
+                        );
                     ProjectResourceReview {
-                        capability_fields: rules
-                            .capability_fields(resource.kind, &resource.entrypoint_content)
-                            .len(),
+                        capability_fields,
+                        permissions,
                         resource,
                         scripts,
                         script_labels,
@@ -223,6 +248,7 @@ impl LibraryStore {
                         scripts: None,
                         script_labels: Vec::new(),
                         capability_fields: 0,
+                        permissions: Vec::new(),
                     }
                 }
             };

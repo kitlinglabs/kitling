@@ -30,7 +30,9 @@ fn on(
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     let route = route.clone();
     move |_, window, cx| {
-        let _ = route.update(cx, |route, cx| action(route, window, cx));
+        let _ = crate::shell::native_sheet::with_host_window(window, cx, |window, cx| {
+            let _ = route.update(cx, |route, cx| action(route, window, cx));
+        });
     }
 }
 
@@ -324,7 +326,7 @@ impl DeleteSheetView {
         let busy = sheet.busy();
         let action = match sheet.action() {
             SheetAction::Delete { label, enabled } => {
-                app_button("delete-sheet-delete", ButtonRole::Destructive)
+                app_button("delete-sheet-delete", ButtonRole::DestructivePrimary)
                     .label(label)
                     .loading(busy)
                     .disabled(!enabled || busy)

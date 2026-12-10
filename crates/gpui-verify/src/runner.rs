@@ -420,7 +420,16 @@ impl<R, S, F> Frame<'_, R, S, F> {
         cx: &mut VisualTestAppContext,
         window: AnyWindowHandle,
     ) -> Result<Shot, FrameError> {
-        let image = cx.capture_screenshot(window)?;
+        let mut image = cx.capture_screenshot(window)?;
+        let mut current = window;
+        while let Some(sheet) = cx.update(|cx| cx.attached_sheet(current)) {
+            let sheet_image = cx.capture_screenshot(sheet)?;
+            let scale = cx
+                .update_window(sheet, |_, window, _| window.scale_factor())
+                .unwrap_or(1.0);
+            composite_sheet_over_parent(&mut image, &sheet_image, scale);
+            current = sheet;
+        }
         let path = self.sandbox.out.join(format!("{}.png", self.name()));
         let shot = Shot {
             path: path.display().to_string(),
@@ -429,6 +438,104 @@ impl<R, S, F> Frame<'_, R, S, F> {
         };
         self.pending_shot.set(Some(PendingShot { path, image }));
         Ok(shot)
+    }
+}
+
+/// Composites an offscreen native sheet capture centered over its dimmed parent window so
+/// verification screenshots show both the parent context and the floating macOS sheet.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::suboptimal_flops,
+    clippy::too_many_lines
+)] // Pixel-level SDF and Porter-Duff compositing over bounded screenshot dimensions.
+fn composite_sheet_over_parent(parent: &mut RgbaImage, sheet: &RgbaImage, scale: f32) {
+    let (pw, ph) = (parent.width() as i32, parent.height() as i32);
+    let (sw, sh) = (sheet.width() as i32, sheet.height() as i32);
+    if pw == 0 || ph == 0 || sw == 0 || sh == 0 {
+        return;
+    }
+
+    // Soft macOS parent dimming (~25%).
+    for pixel in parent.pixels_mut() {
+        pixel[0] = (f32::from(pixel[0]) * 0.75).round() as u8;
+        pixel[1] = (f32::from(pixel[1]) * 0.75).round() as u8;
+        pixel[2] = (f32::from(pixel[2]) * 0.75).round() as u8;
+    }
+
+    let ox = (pw - sw) / 2;
+    let oy = (ph - sh) / 2;
+    let half_w = sw as f32 * 0.5;
+    let half_h = sh as f32 * 0.5;
+    let radius = (20.0 * scale.max(1.0)).min(half_w).min(half_h);
+    let cx = ox as f32 + half_w;
+    let cy = oy as f32 + half_h;
+
+    let rounded_rect_sdf = |px: f32, py: f32, center_x: f32, center_y: f32| -> f32 {
+        let qx = (px - center_x).abs() - (half_w - radius);
+        let qy = (py - center_y).abs() - (half_h - radius);
+        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius
+    };
+
+    // Elevation shadow matching native macOS dark/light sheets.
+    let shadow_offset_y = 14.0 * scale.max(1.0);
+    let shadow_blur = 28.0 * scale.max(1.0);
+    let shadow_pad = (shadow_blur * 1.5).ceil() as i32;
+    let sx0 = (ox - shadow_pad).max(0);
+    let sy0 = (oy - shadow_pad).max(0);
+    let sx1 = (ox + sw + shadow_pad).min(pw);
+    let sy1 = (oy + sh + shadow_pad + shadow_offset_y.ceil() as i32).min(ph);
+    for y in sy0..sy1 {
+        for x in sx0..sx1 {
+            let sdf = rounded_rect_sdf(x as f32 + 0.5, y as f32 + 0.5, cx, cy + shadow_offset_y);
+            if sdf < shadow_blur * 1.5 {
+                let d = sdf.max(0.0);
+                let t = (1.0 - d / (shadow_blur * 1.5)).clamp(0.0, 1.0);
+                let alpha = 0.42 * t * t;
+                let out = parent.get_pixel_mut(x as u32, y as u32);
+                let inv = 1.0 - alpha;
+                out[0] = (f32::from(out[0]) * inv).round() as u8;
+                out[1] = (f32::from(out[1]) * inv).round() as u8;
+                out[2] = (f32::from(out[2]) * inv).round() as u8;
+            }
+        }
+    }
+
+    // Blit rounded sheet with anti-aliased corner coverage and subtle 1 px rim.
+    let x0 = ox.max(0);
+    let y0 = oy.max(0);
+    let x1 = (ox + sw).min(pw);
+    let y1 = (oy + sh).min(ph);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let sdf = rounded_rect_sdf(x as f32 + 0.5, y as f32 + 0.5, cx, cy);
+            let coverage = (0.5 - sdf).clamp(0.0, 1.0);
+            if coverage <= 0.0 {
+                continue;
+            }
+            let src = sheet.get_pixel((x - ox) as u32, (y - oy) as u32);
+            let src_a = f32::from(src[3]) / 255.0;
+            let eff_a = src_a * coverage;
+            let out = parent.get_pixel_mut(x as u32, y as u32);
+            let inv = 1.0 - eff_a;
+            // Metal captures carry premultiplied RGBA; blend with rounded-rect coverage.
+            let mut r = f32::from(src[0]) * coverage + f32::from(out[0]) * inv;
+            let mut g = f32::from(src[1]) * coverage + f32::from(out[1]) * inv;
+            let mut b = f32::from(src[2]) * coverage + f32::from(out[2]) * inv;
+            // Subtle specular hairline rim inside the sheet edge.
+            if sdf > -1.2 * scale.max(1.0) && sdf <= 0.0 {
+                let rim = 0.14 * coverage;
+                r = r * (1.0 - rim) + 255.0 * rim;
+                g = g * (1.0 - rim) + 255.0 * rim;
+                b = b * (1.0 - rim) + 255.0 * rim;
+            }
+            out[0] = r.round().clamp(0.0, 255.0) as u8;
+            out[1] = g.round().clamp(0.0, 255.0) as u8;
+            out[2] = b.round().clamp(0.0, 255.0) as u8;
+            out[3] = 255;
+        }
     }
 }
 
@@ -581,5 +688,37 @@ mod tests {
         let fingerprint = fingerprint(Some(2.0));
         assert_eq!(fingerprint.split('/').count(), 3, "{fingerprint}");
         assert!(fingerprint.ends_with("/2x"), "{fingerprint}");
+    }
+
+    #[test]
+    fn compositing_sheet_dims_parent_and_centers_sheet() {
+        let mut parent = RgbaImage::from_pixel(120, 120, image::Rgba([200, 200, 200, 255]));
+        let sheet = RgbaImage::from_pixel(40, 40, image::Rgba([40, 80, 120, 255]));
+        composite_sheet_over_parent(&mut parent, &sheet, 1.0);
+        // Corner far from the sheet is dimmed to ~75%.
+        assert_eq!(parent.get_pixel(0, 0)[0], 150);
+        // Center inside the sheet carries the sheet's exact color.
+        assert_eq!(*parent.get_pixel(60, 60), image::Rgba([40, 80, 120, 255]));
+        // Immediately beneath the sheet's bottom edge (y = 80), the drop shadow is continuous
+        // (no bright gap between the sheet edge and the offset shadow).
+        assert!(
+            parent.get_pixel(60, 81)[0] < 100,
+            "expected shadow beneath sheet edge, got {:?}",
+            parent.get_pixel(60, 81)
+        );
+        // Premultiplied translucent sheet pixels composite without double-darkening.
+        let mut translucent_parent =
+            RgbaImage::from_pixel(120, 120, image::Rgba([200, 200, 200, 255]));
+        let translucent_sheet = RgbaImage::from_pixel(40, 40, image::Rgba([240, 240, 240, 240]));
+        composite_sheet_over_parent(&mut translucent_parent, &translucent_sheet, 1.0);
+        assert!(
+            translucent_parent.get_pixel(60, 60)[0] >= 245,
+            "expected premultiplied light sheet near 249, got {:?}",
+            translucent_parent.get_pixel(60, 60)
+        );
+        // Larger-than-parent sheet clips cleanly without panicking.
+        let huge = RgbaImage::from_pixel(160, 160, image::Rgba([10, 20, 30, 255]));
+        composite_sheet_over_parent(&mut parent, &huge, 1.0);
+        assert_eq!(*parent.get_pixel(60, 60), image::Rgba([10, 20, 30, 255]));
     }
 }

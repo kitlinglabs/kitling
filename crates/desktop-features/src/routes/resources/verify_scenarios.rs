@@ -217,7 +217,8 @@ fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::button(SHOW_COPY_IN_FINDER)))
         .expect(Expectation::Absent(Query::button("Use Kitling's version")))
         .expect(Expectation::Absent(Query::button("Keep Cursor's"))),
-        // A copy backed up before syncing leaves one calm note under Versions with View.
+        // A copy backed up before syncing is reflected quietly in the Versions trigger without an
+        // inline note or Library-level sync banner.
         Scenario::new(
             ScenarioRoute::Resources,
             "detail-saved-copy-note",
@@ -225,28 +226,18 @@ fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .act(Act::Click(row("Code Review, Skill in the Library")))
         .act(Act::WaitMs(500))
-        .expect(Expectation::Present(Query::status(
+        .expect(Expectation::Present(
+            Query::button("2 versions · 1 saved copy · changed just now")
+                .with_id("resource-versions-fact"),
+        ))
+        .expect(Expectation::Absent(Query::status(
             "Cursor's copy was saved in Version history",
         )))
-        .expect(Expectation::Present(Query::button(
+        .expect(Expectation::Absent(Query::button(
             "View Cursor's saved copy",
         )))
         .expect(Expectation::Absent(Query::button("Use Kitling's version")))
         .expect(Expectation::Absent(Query::button(KEEP_THEIRS))),
-        // One-time D1 Library sync notice when automatic sync backed up differing copies, with
-        // Dismiss to silence it permanently.
-        Scenario::new(
-            ScenarioRoute::Resources,
-            "auto-sync-notice",
-            Seed::HarnessEdit(HarnessEditSeed::Synced),
-        )?
-        .act(Act::WaitMs(500))
-        .expect(Expectation::Present(Query::status(
-            "Kitling synced 2 copies; their previous versions are in Version history",
-        )))
-        .expect(Expectation::Present(
-            Query::button("Dismiss").with_id("library-auto-sync-notice-dismiss"),
-        )),
     ])
 }
 
@@ -453,8 +444,8 @@ fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(off_line(
             "Off · Cursor still has your own copy",
         ))),
-        // An Off row keeps its name and says Off before its description; Filters › Off lists
-        // only Off Resources, with a chip beside Filters.
+        // Filters › Off lists only Off Resources with a quiet context banner, a chip beside
+        // Filters, full contrast, and an inline Turn on button on each row.
         turned_off("off-row-and-filter", Seed::fixture())?
             // Back to the whole list, as a compact window shows the details in its place.
             .act(Act::keys("escape"))
@@ -464,9 +455,13 @@ fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group)).named("Off filter"),
             ))
+            .expect(Expectation::Present(Query::status(
+                "Stored in your Library with history, evals, and tags. Not delivered to any AI harness.",
+            )))
             .expect(Expectation::Present(row(
                 "Code Review, Skill in the Library, Off",
             )))
+            .expect(Expectation::Present(Query::button("Turn on Code Review")))
             .expect(Expectation::Count {
                 query: Query::role(RoleName::Listitem),
                 count: 1,
@@ -475,17 +470,23 @@ fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
         selecting_with_instruction("select-turn-off")?
             .expect(Expectation::Present(Query::button("Turn off 2")))
             .expect(Expectation::Present(Query::button("Delete 3 resources"))),
-        // Turn off acts on those two; once they are off it reads Turn on.
+        // Turn off removes the two Skills from active Resources and prunes them from selection,
+        // leaving only the Instruction selected.
         selecting_with_instruction("select-turned-off")?
             .act(Act::Click(Query::button("Turn off 2")))
             .act(Act::WaitMs(1_500))
-            .expect(Expectation::Present(Query::button("Turn on 2")))
-            .expect(Expectation::Present(row(
-                "Code Review, Skill in the Library, Off",
+            .expect(Expectation::Absent(row(
+                "Code Review, Skill in the Library",
             )))
-            .expect(Expectation::Present(row(
-                "SQL Review, Skill in the Library, Off",
-            ))),
+            .expect(Expectation::Absent(row("SQL Review, Skill in the Library")))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: FIXTURE_RESOURCES - 2,
+            })
+            .expect(Expectation::Present(Query::status("1 selected")))
+            .expect(Expectation::Present(Query::button("Delete 1 instruction")))
+            .expect(Expectation::Absent(Query::button("Turn off 2")))
+            .expect(Expectation::Absent(Query::button("Turn on 2"))),
     ])
 }
 
@@ -497,13 +498,14 @@ fn pending_changes() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .fault(write(FaultAnswer::Hold))
             .act(Act::Click(Query::button("Turn off 2")))
             .act(Act::WaitMs(500))
-            .expect(Expectation::Present(row(
-                "Code Review, Skill in the Library, Off",
+            .expect(Expectation::Absent(row(
+                "Code Review, Skill in the Library",
             )))
-            .expect(Expectation::Present(row(
-                "SQL Review, Skill in the Library, Off",
-            )))
-            .expect(Expectation::Present(Query::button("Turn on 2"))),
+            .expect(Expectation::Absent(row("SQL Review, Skill in the Library")))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: FIXTURE_RESOURCES - 2,
+            }),
         selecting_two("pending-delete")?
             .fault(write(FaultAnswer::Hold))
             .act(Act::Click(Query::button("Delete 2 skills")))
@@ -907,20 +909,23 @@ fn open_archive() -> Result<Vec<Scenario>, InvalidScenarioId> {
 }
 
 fn projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    use crate::routes::library::project_page_header::PROJECT_REVIEW_AND_COPY;
+    use crate::routes::library::project_page_header::PROJECT_REVIEW_AND_SYNC;
+    use crate::routes::library::project_trust_presenters::{
+        TRUST_PROJECT_CONFIRM, TRUST_PROJECT_NOT_NOW,
+    };
     let heading = Query::heading("comfy-app");
     Ok(vec![
         Scenario::new(ScenarioRoute::Resources, "project", Seed::Project)?
             .expect(Expectation::Present(heading))
             .expect(Expectation::Absent(Query::heading("Resources")))
             .expect(Expectation::Present(Query::id("project-page-banner")))
-            .expect(Expectation::Present(Query::button(PROJECT_REVIEW_AND_COPY)))
+            .expect(Expectation::Present(Query::button(PROJECT_REVIEW_AND_SYNC)))
             .expect(Expectation::Count {
                 query: Query::role(RoleName::Listitem),
                 count: 1,
             }),
         // A Project whose folder is gone says so first and offers removing it; nothing can be
-        // copied from a folder that is not there.
+        // synced from a folder that is not there.
         Scenario::new(
             ScenarioRoute::Resources,
             "project-folder-missing",
@@ -928,7 +933,7 @@ fn projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .expect(Expectation::Present(Query::heading("comfy-app")))
         .expect(Expectation::Present(Query::button("Remove project")))
-        .expect(Expectation::Absent(Query::button(PROJECT_REVIEW_AND_COPY))),
+        .expect(Expectation::Absent(Query::button(PROJECT_REVIEW_AND_SYNC))),
         // A Project whose folder is there but not readable asks for access, and checks again;
         // Remove project stays in the More menu, since the folder is still there.
         Scenario::new(
@@ -946,7 +951,7 @@ fn projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::button("Open Privacy settings")))
         .expect(Expectation::Present(Query::button("Check again")))
         .expect(Expectation::Absent(Query::button("Remove project")))
-        .expect(Expectation::Absent(Query::button(PROJECT_REVIEW_AND_COPY))),
+        .expect(Expectation::Absent(Query::button(PROJECT_REVIEW_AND_SYNC))),
         // A committed skill changed since: the page says a change waits in git, names it,
         // and offers the folder where it is committed.
         Scenario::new(
@@ -958,11 +963,11 @@ fn projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Query::name("1 change to commit. deploy changed").with_id("project-page-banner"),
         ))
         .expect(Expectation::Present(Query::button("Show in Finder"))),
-        // The banner's review opens the copy sheet over the page.
+        // The banner's review opens the sync review sheet over the page.
         Scenario::new(ScenarioRoute::Resources, "project-copy", Seed::Project)?
-            .act(Act::Click(Query::button(PROJECT_REVIEW_AND_COPY)))
-            .expect(Expectation::Present(Query::button("Copy")))
-            .expect(Expectation::Present(Query::button("Not now"))),
+            .act(Act::Click(Query::button(PROJECT_REVIEW_AND_SYNC)))
+            .expect(Expectation::Present(Query::button(TRUST_PROJECT_CONFIRM)))
+            .expect(Expectation::Present(Query::button(TRUST_PROJECT_NOT_NOW))),
     ])
 }
 
@@ -1102,7 +1107,7 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::button(TRY_AGAIN)))
         .expect(Expectation::Present(Query::button("Start a new Library…")))
         .expect(Expectation::Present(Query::button("Show details")))
-        .expect(Expectation::Absent(Query::button("All resources"))),
+        .expect(Expectation::Absent(Query::button("Resources"))),
         // Show details names the failure and the folder, to copy for support.
         Scenario::new(
             ScenarioRoute::Resources,
