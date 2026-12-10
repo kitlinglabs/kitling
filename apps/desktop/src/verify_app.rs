@@ -2022,7 +2022,8 @@ struct UnpublishedReleaseFeed;
 impl gpui_updater::UpdateSource for UnpublishedReleaseFeed {
     fn fetch_latest(&self) -> gpui_updater::Result<gpui_updater::Release> {
         Err(gpui_updater::Error::Http(
-            "GET https://api.github.com/repos/kitling/releases/releases/latest -> 404".to_owned(),
+            "GET https://api.github.com/repos/kitlinglabs/kitling/releases/latest -> 404"
+                .to_owned(),
         ))
     }
 }

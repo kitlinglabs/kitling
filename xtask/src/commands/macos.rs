@@ -10,7 +10,7 @@ pub enum Command {
     Bundle,
     /// Verify the assembled bundle.
     Verify,
-    /// Bundle, then write the release ZIP, DMG, and dSYM ZIP under target/.
+    /// Bundle, then write the release DMG and dSYM ZIP under target/.
     Package,
 }
 

@@ -6,7 +6,7 @@ real Library or Harness folders.
 
 ```sh
 cargo xtask verify --changed --json   # finishing a task: gates scoped to the change
-cargo xtask verify --full --json      # CI and before merging: the whole workspace
+cargo xtask verify --full --json      # locally before merging: the whole workspace
 ```
 
 Runs never share a sandbox, but each worktree gets its own ~30 GB build in its `target/`
@@ -436,10 +436,10 @@ cargo xtask verify --full [--update-baselines] [--no-shots] [--no-cache] [--json
 2. Gates, failing fast, at one of two levels. `--skip-gates` skips them while iterating on one
    scenario (such a run never stamps).
 
-   | Default (`--changed`, or no flag) | `--full` (CI, before merging) |
+   | Default (`--changed`, or no flag) | `--full` (locally, before merging) |
    |---|---|
    | `cargo fmt --all --check` | same |
-   | `cargo xtask arch`: dependencies point inward ([ddd-architecture-plan.md](ddd-architecture-plan.md)); known violations are ratcheted in `xtask/arch-allowlist.toml`, so after a fix run `cargo xtask arch --prune` | same |
+   | `cargo xtask arch`: dependencies point inward ([01-architecture.md](internals/01-architecture.md)); known violations are ratcheted in `xtask/arch-allowlist.toml`, so after a fix run `cargo xtask arch --prune` | same |
    | `cargo xtask refusals`: no new test assert accepts any error (`assert!(x.is_err())`, [testing.md](testing.md)); the count left is ratcheted in `xtask/src/commands/refusals.rs` (`KNOWN`), so after a fix lower it to the count the check prints | same |
    | `cargo xtask skills`: the agent skills in `.claude/skills` match the repository (a copied upstream guide is from the pinned `gpui-component` rev, and the repository paths and Rust items the skills name exist); after a gpui-component bump run `.claude/skills/kitling-gpui/scripts/sync-upstream.sh` | same |
    | `cargo clippy -p <changed packages> --all-targets --locked -- -D warnings` | `cargo clippy --workspace --all-targets …` |
@@ -599,7 +599,7 @@ removing harness copies goes unmeasured.
   shots in seconds, and filtered tests: `cargo test -p kitling <name>` or
   `cargo nextest run -p kitling -E 'test(/<module path>/)'`.
 - Finishing: one `cargo xtask verify --changed`, which stamps `last-pass` (scope `changed`).
-- CI and before merging: `cargo xtask verify --full`.
+- Before merging: `cargo xtask verify --full` locally.
 
 ## Agent integration
 
@@ -616,9 +616,10 @@ removing harness copies goes unmeasured.
   Records live in `target/verify/sessions/<session>/`. Without a session id (an old hook, or
   `cargo xtask verify-stamp --gate` run by hand) a stop is decided on the tree alone, with the
   counter in `target/verify/gate-blocks`.
-- CI installs cargo-nextest (`taiki-e/install-action`, pinned by commit), runs
-  `cargo xtask verify --full --json`, lints the `dev-fps` and `verify` feature builds, and
-  uploads the report and shots.
+- Visual verification (`cargo xtask verify`) runs locally only. CI (`.github/workflows/ci.yml`)
+  installs cargo-nextest (`taiki-e/install-action`, pinned by commit) and runs `cargo fmt`,
+  `cargo clippy` (workspace + `dev-fps`), `cargo xtask arch`/`refusals`/`skills`, `cargo nextest`,
+  and `cargo deny`.
 
 ## Later
 

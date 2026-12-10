@@ -1,11 +1,13 @@
 # Kitling desktop
 
 The native GPUI app (`kitling` package). The Cargo binary is `kitling-desktop`; the bundle
-executable is `Kitling`. It opens a `database-schema-v22` `workspace.db` Library through the GPUI-free
-`runtime` crate, hosts the `kitling` CLI socket, and handles schema-v5 portable packages at an
-explicit boundary. For run, validate, bundle, and release
-commands, see the [root README](../../README.md). For design, see
-[architecture.md](../../architecture.md).
+executable is `Kitling`. It opens the local SQLite Library (`workspace.db`) through the GPUI-free
+`runtime` crate, hosts the `kitling` CLI socket, and handles portable packages at an explicit
+boundary. For run, validate, bundle, and release commands, see
+[docs/development.md](../../docs/development.md) and [docs/release.md](../../docs/release.md).
+For architecture and storage invariants, see
+[01-architecture.md](../../docs/internals/01-architecture.md) and
+[02-storage-and-schema.md](../../docs/internals/02-storage-and-schema.md).
 
 ## Development FPS monitor
 
@@ -34,7 +36,7 @@ Toggle it with Command-Option-F or **View > FPS Monitor**.
 
 ## Visual system
 
-[`src/presentation/theme.json`](./src/presentation/theme.json) is the source of truth for the
-light and dark tokens. In renderers, use semantic tokens from `cx.theme()`, not local hex colors.
-For design guidance, see [DESIGN.md](../../DESIGN.md). For component conventions, see
-[src/presentation/components/README.md](./src/presentation/components/README.md).
+[`crates/desktop-ui/src/theme.json`](../../crates/desktop-ui/src/theme.json) is the source of truth
+for the light and dark tokens. In renderers, use semantic tokens from `cx.theme()`, not local hex
+colors. For design guidance, see [design-system.md](../../docs/internals/design-system.md). For
+component conventions, see [crates/desktop-ui/README.md](../../crates/desktop-ui/README.md).

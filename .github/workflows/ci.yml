@@ -1,12 +1,14 @@
 name: CI
 
-# Pull requests run no CI for now: verify locally (`cargo xtask verify --changed`), or run
-# this workflow by hand from the Actions tab. Pushes to main still run it.
+# Visual verification (`cargo xtask verify`) runs locally only. CI runs fast formatting, lint,
+# repository checks, unit/integration tests, and `cargo-deny`.
 on:
   push:
     branches:
       - main
-  workflow_call:
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -22,7 +24,7 @@ env:
 
 jobs:
   check:
-    name: verify (fmt, clippy, test, scenarios)
+    name: fmt, clippy, tests
     # Kitling is a macOS-only GPUI app; match the release runner.
     runs-on: macos-latest
     steps:
@@ -43,26 +45,26 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
 
-      # The full gate (docs/agent-verification.md): fmt, clippy on every target and on the plain
-      # build, every test under nextest with a throwaway HOME (so none can reach the runner's
-      # real Harness folders), then every scenario in the verify sandbox.
-      - name: Verify (full gate and scenarios)
-        run: cargo xtask verify --full --json
-
-      - name: Clippy (feature builds)
+      - name: Format and clippy
         run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy -p kitling --all-targets --locked --features dev-fps -- -D warnings
-          cargo clippy -p kitling --all-targets --locked --features verify -- -D warnings
 
-      - name: Upload verify report and shots
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: verify-report
-          path: |
-            target/verify/**/report.json
-            target/verify/**/*.png
-          if-no-files-found: ignore
+      - name: Repository checks
+        run: |
+          cargo xtask arch
+          cargo xtask refusals
+          cargo xtask skills
+          ./scripts/check-docs-sync.sh
+
+      - name: Tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch_home=$(mktemp -d)
+          trap 'rm -rf "$scratch_home"' EXIT
+          HOME="$scratch_home" cargo nextest run --workspace --locked
 
   deny:
     name: cargo-deny

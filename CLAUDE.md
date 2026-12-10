@@ -50,18 +50,20 @@ not change; only verify changes your own session made.
 Kitling builds against patched, pinned GPUI (`patches/gpui-pre`) and gpui-component
 (`patches/gpui-component`). Before writing, changing, or reviewing UI code, load the `kitling-gpui`
 skill and answer API questions from the vendored source it points to. Never answer from memory,
-gpui-kit.com, or the `../zed` and `../gpui-kit` clones: they describe other versions.
+gpui-kit.com, or upstream HEAD clones of Zed or GPUI Kit: they describe other versions.
 <!-- kitling-gpui:end -->
 
-## Product docs: which one to trust
+## Product docs and documentation rules
 
 - `vision.md`: what Kitling is for. Unbuilt parts are marked **(planned)** or **(later)**.
-- `architecture.md`: how the built parts work. If it disagrees with the code, the code wins; fix
-  the doc.
-- `glossary.md`: the words to use in code and product copy.
-- `docs/*-plan.md`: planned work, each with a dated Status section saying what is built.
-- Removed plans live only in git history (most were removed in `1dc5073f`). Never cite one as
-  current, and never describe a feature from memory or an old plan: read the code first.
+- `docs/internals/01-architecture.md` (and sibling `02`–`05` docs): durable boundaries, invariants,
+  and cross-cutting traps. If a doc disagrees with code, the code wins; rewrite or remove stale text.
+- `docs/internals/00-glossary.md`: shared domain vocabulary for code and product copy.
+- `docs/internals/design-system.md`: brand, color, typography, and UI primitive rules.
+- `docs/development.md` and `docs/release.md`: local dev, MCP testing, and macOS release runbooks.
+- Keep internal docs lean: do not enumerate struct fields, methods, schema version numbers,
+  control flow, or per-PR changelogs in prose, and do not commit new implementation plans or
+  scratch notes (track work in GitHub Issues/Discussions).
 
 ## Website (kitling.app)
 

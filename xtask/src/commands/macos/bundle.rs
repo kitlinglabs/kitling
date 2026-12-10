@@ -61,38 +61,64 @@ impl BundleIdentity {
 }
 
 /// How the assembled bundle is signed. Developer ID signing is selected by
-/// setting `KITLING_SIGNING_IDENTITY` to a keychain identity such as
-/// `Developer ID Application: Name (TEAMID)`; otherwise the bundle is
-/// ad-hoc signed for local use.
+/// setting `KITLING_SIGNING_IDENTITY` to a keychain identity (name or SHA-1
+/// fingerprint); otherwise local development builds are ad-hoc signed.
+/// Production bundles (`KITLING_BUNDLE_IDENTITY=production`) fail closed unless
+/// a Developer ID identity is provided and `KITLING_SKIP_CODESIGN` is unset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Signing {
+    Skipped,
     AdHoc,
     DeveloperId(String),
 }
 
 impl Signing {
-    fn from_environment() -> Self {
-        Self::from_identity(env::var(SIGNING_IDENTITY_ENV).ok())
+    fn from_environment(identity: BundleIdentity) -> Result<Self> {
+        let skip_codesign = env::var("KITLING_SKIP_CODESIGN").as_deref() == Ok("1");
+        Self::resolve(identity, skip_codesign, env::var(SIGNING_IDENTITY_ENV).ok())
     }
 
-    fn from_identity(identity: Option<String>) -> Self {
-        match identity {
-            Some(identity) if !identity.trim().is_empty() => Self::DeveloperId(identity),
-            _ => Self::AdHoc,
+    fn resolve(
+        identity: BundleIdentity,
+        skip_codesign: bool,
+        signing_identity: Option<String>,
+    ) -> Result<Self> {
+        if skip_codesign {
+            if identity == BundleIdentity::Production {
+                bail!(
+                    "KITLING_SKIP_CODESIGN=1 is not allowed when {BUNDLE_IDENTITY_ENV}=production"
+                );
+            }
+            return Ok(Self::Skipped);
+        }
+        match signing_identity.map(|value| value.trim().to_owned()) {
+            Some(value) if !value.is_empty() => Ok(Self::DeveloperId(value)),
+            _ if identity == BundleIdentity::Production => {
+                bail!("{SIGNING_IDENTITY_ENV} must be set when {BUNDLE_IDENTITY_ENV}=production")
+            }
+            _ => Ok(Self::AdHoc),
         }
     }
 
     const fn label(&self) -> &'static str {
         match self {
+            Self::Skipped => "codesign",
             Self::AdHoc => "ad-hoc codesign",
             Self::DeveloperId(_) => "Developer ID codesign",
+        }
+    }
+
+    const fn developer_id(&self) -> Option<&str> {
+        match self {
+            Self::DeveloperId(identity) => Some(identity.as_str()),
+            Self::Skipped | Self::AdHoc => None,
         }
     }
 
     fn codesign_args(&self, entitlements: &Path, app: &Path) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec!["--force".into()];
         match self {
-            Self::AdHoc => args.extend(["--sign".into(), "-".into()]),
+            Self::Skipped | Self::AdHoc => args.extend(["--sign".into(), "-".into()]),
             Self::DeveloperId(identity) => args.extend([
                 "--options".into(),
                 "runtime".into(),
@@ -110,7 +136,7 @@ impl Signing {
     fn helper_codesign_args(&self, helper: &Path) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec!["--force".into()];
         match self {
-            Self::AdHoc => args.extend(["--sign".into(), "-".into()]),
+            Self::Skipped | Self::AdHoc => args.extend(["--sign".into(), "-".into()]),
             Self::DeveloperId(identity) => args.extend([
                 "--options".into(),
                 "runtime".into(),
@@ -124,11 +150,22 @@ impl Signing {
     }
 }
 
+pub(super) fn dmg_codesign_args(identity: &str, dmg: &Path) -> Vec<OsString> {
+    vec![
+        "--force".into(),
+        "--timestamp".into(),
+        "--sign".into(),
+        identity.into(),
+        dmg.into(),
+    ]
+}
+
 #[derive(Debug, Clone)]
 pub struct VerifiedBundle {
     pub path: PathBuf,
     pub version: String,
     pub debug_symbols: Option<PathBuf>,
+    pub(super) signing_identity: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -198,7 +235,7 @@ pub fn build(root: &Path) -> Result<VerifiedBundle> {
     let paths = BundlePaths::new(&metadata);
     let profile = BuildProfile::from_environment()?;
     let identity = BundleIdentity::from_environment()?;
-    let signing = Signing::from_environment();
+    let signing = Signing::from_environment(identity)?;
     let binary = metadata
         .target_directory
         .join(profile.directory())
@@ -214,40 +251,14 @@ pub fn build(root: &Path) -> Result<VerifiedBundle> {
     ensure_file(&info_source)?;
     ensure_file(&icon_source)?;
 
-    println!("==> build kitling ({})", profile.label());
-    let mut build_args = vec![
-        "build",
-        "--locked",
-        "-p",
-        "kitling",
-        "--bin",
-        CARGO_BINARY_NAME,
-    ];
-    if profile.is_release() {
-        // Release bundles precompile the Metal shaders instead of compiling them at launch.
-        build_args.extend(["--release", "--no-default-features"]);
-    }
-    run_command(root, "cargo", &build_args)?;
+    println!("==> build kitling desktop and cli ({})", profile.label());
+    run_command(root, "cargo", &cargo_build_args(profile))?;
     ensure_file(&binary).with_context(|| {
         format!(
             "optimized GPUI binary was not produced at {}",
             binary.display()
         )
     })?;
-
-    println!("==> build kitling command ({})", profile.label());
-    let mut cli_build_args = vec![
-        "build",
-        "--locked",
-        "-p",
-        CLI_PACKAGE,
-        "--bin",
-        CLI_BINARY_NAME,
-    ];
-    if profile.is_release() {
-        cli_build_args.push("--release");
-    }
-    run_command(root, "cargo", &cli_build_args)?;
     ensure_file(&cli_binary).with_context(|| {
         format!(
             "kitling command was not produced at {}",
@@ -283,7 +294,9 @@ pub fn build(root: &Path) -> Result<VerifiedBundle> {
     stamp_info_plist(&paths.info_plist, identity, &cargo_version(&metadata)?)?;
     sign_bundle_if_available(root, &paths, &signing)?;
 
-    verify_paths(root, &metadata, &paths)
+    let mut bundle = verify_paths(root, &metadata, &paths)?;
+    bundle.signing_identity = signing.developer_id().map(str::to_owned);
+    Ok(bundle)
 }
 
 pub fn verify_existing(root: &Path) -> Result<VerifiedBundle> {
@@ -352,7 +365,9 @@ fn verify_paths(
     }
     ensure_executable(&paths.binary)?;
     ensure_executable(&paths.cli)?;
-    verify_code_signature_if_present(&paths.app)?;
+    validate_info_plist(&paths.info_plist)?;
+    let require_signature = identifier == BundleIdentity::Production.identifier();
+    verify_code_signature(&paths.app, require_signature)?;
 
     let debug_symbols = fs::symlink_metadata(&paths.debug_symbols)
         .is_ok_and(|metadata| metadata.is_dir())
@@ -362,7 +377,28 @@ fn verify_paths(
         path: paths.app.clone(),
         version,
         debug_symbols,
+        signing_identity: None,
     })
+}
+
+fn cargo_build_args(profile: BuildProfile) -> Vec<&'static str> {
+    let mut args = vec![
+        "build",
+        "--locked",
+        "-p",
+        "kitling",
+        "--bin",
+        CARGO_BINARY_NAME,
+        "-p",
+        CLI_PACKAGE,
+        "--bin",
+        CLI_BINARY_NAME,
+    ];
+    if profile.is_release() {
+        // Release bundles precompile the Metal shaders instead of compiling them at launch.
+        args.extend(["--release", "--no-default-features"]);
+    }
+    args
 }
 
 fn cargo_metadata(root: &Path) -> Result<CargoMetadata> {
@@ -402,10 +438,8 @@ fn run_command(root: &Path, program: &str, args: &[&str]) -> Result<()> {
 }
 
 fn sign_bundle_if_available(root: &Path, paths: &BundlePaths, signing: &Signing) -> Result<()> {
-    // Notarization (`xcrun notarytool submit` + `xcrun stapler staple`) runs
-    // after packaging and needs Apple credentials; see README "Release signing".
     let label = signing.label();
-    if env::var("KITLING_SKIP_CODESIGN").as_deref() == Ok("1") {
+    if matches!(signing, Signing::Skipped) {
         println!("==> {label}: skipped (KITLING_SKIP_CODESIGN=1)");
         return Ok(());
     }
@@ -443,13 +477,37 @@ fn sign_bundle_if_available(root: &Path, paths: &BundlePaths, signing: &Signing)
     Ok(())
 }
 
-fn verify_code_signature_if_present(app: &Path) -> Result<()> {
+fn validate_info_plist(path: &Path) -> Result<()> {
+    if !command_available("plutil") {
+        return Ok(());
+    }
+    let status = Command::new("plutil")
+        .args(["-lint", "-s"])
+        .arg(path)
+        .status()
+        .context("could not run plutil")?;
+    if !status.success() {
+        bail!("Info.plist failed plutil -lint: {}", path.display());
+    }
+    Ok(())
+}
+
+fn verify_code_signature(app: &Path, required: bool) -> Result<()> {
     let signature = app.join("Contents/_CodeSignature");
     if fs::symlink_metadata(&signature).is_err() {
+        if required {
+            bail!(
+                "production bundle is unsigned: missing {}",
+                signature.display()
+            );
+        }
         return Ok(());
     }
     ensure_dir(&signature)?;
     if !command_available("codesign") {
+        if required {
+            bail!("production bundle requires codesign verification but codesign is unavailable");
+        }
         println!("warning: bundle signature present but codesign is unavailable");
         return Ok(());
     }
@@ -611,8 +669,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        BundleIdentity, Signing, cf_bundle_build_version, ensure_url_scheme, plist_url_schemes,
-        replace_plist_string,
+        BuildProfile, BundleIdentity, Signing, cargo_build_args, cf_bundle_build_version,
+        dmg_codesign_args, ensure_url_scheme, plist_url_schemes, replace_plist_string,
     };
 
     #[test]
@@ -637,11 +695,18 @@ mod tests {
     }
 
     #[test]
-    fn signing_falls_back_to_ad_hoc_without_an_identity() {
-        assert_eq!(Signing::from_identity(None), Signing::AdHoc);
+    fn development_signing_falls_back_to_ad_hoc_or_skips() -> anyhow::Result<()> {
         assert_eq!(
-            Signing::from_identity(Some("  ".to_owned())),
+            Signing::resolve(BundleIdentity::Development, false, None)?,
             Signing::AdHoc
+        );
+        assert_eq!(
+            Signing::resolve(BundleIdentity::Development, false, Some("  ".to_owned()))?,
+            Signing::AdHoc
+        );
+        assert_eq!(
+            Signing::resolve(BundleIdentity::Development, true, None)?,
+            Signing::Skipped
         );
         let args = Signing::AdHoc.codesign_args(Path::new("e.plist"), Path::new("K.app"));
         assert_eq!(
@@ -650,11 +715,49 @@ mod tests {
                 .map(OsString::from)
                 .to_vec()
         );
+        Ok(())
     }
 
     #[test]
-    fn developer_id_signing_uses_hardened_runtime_and_entitlements() {
-        let signing = Signing::from_identity(Some("Developer ID Application: K (T)".to_owned()));
+    fn production_signing_fails_closed_without_developer_id() {
+        let missing = Signing::resolve(BundleIdentity::Production, false, None)
+            .err()
+            .map(|error| error.to_string());
+        assert_eq!(
+            missing.as_deref(),
+            Some("KITLING_SIGNING_IDENTITY must be set when KITLING_BUNDLE_IDENTITY=production")
+        );
+        let blank = Signing::resolve(BundleIdentity::Production, false, Some("   ".to_owned()))
+            .err()
+            .map(|error| error.to_string());
+        assert_eq!(
+            blank.as_deref(),
+            Some("KITLING_SIGNING_IDENTITY must be set when KITLING_BUNDLE_IDENTITY=production")
+        );
+        let skipped = Signing::resolve(
+            BundleIdentity::Production,
+            true,
+            Some("Developer ID Application: K (T)".to_owned()),
+        )
+        .err()
+        .map(|error| error.to_string());
+        assert_eq!(
+            skipped.as_deref(),
+            Some("KITLING_SKIP_CODESIGN=1 is not allowed when KITLING_BUNDLE_IDENTITY=production")
+        );
+    }
+
+    #[test]
+    fn developer_id_signing_uses_hardened_runtime_and_entitlements() -> anyhow::Result<()> {
+        let signing = Signing::resolve(
+            BundleIdentity::Production,
+            false,
+            Some("  Developer ID Application: K (T)  ".to_owned()),
+        )?;
+        assert_eq!(
+            signing.developer_id(),
+            Some("Developer ID Application: K (T)")
+        );
         let args = signing.codesign_args(Path::new("e.plist"), Path::new("K.app"));
         assert_eq!(
             args,
@@ -672,11 +775,28 @@ mod tests {
             .map(OsString::from)
             .to_vec()
         );
+        assert_eq!(
+            dmg_codesign_args("Developer ID Application: K (T)", Path::new("K.dmg")),
+            [
+                "--force",
+                "--timestamp",
+                "--sign",
+                "Developer ID Application: K (T)",
+                "K.dmg",
+            ]
+            .map(OsString::from)
+            .to_vec()
+        );
+        Ok(())
     }
 
     #[test]
-    fn the_helper_is_signed_like_the_app_without_its_entitlements() {
-        let signing = Signing::from_identity(Some("Developer ID Application: K (T)".to_owned()));
+    fn the_helper_is_signed_like_the_app_without_its_entitlements() -> anyhow::Result<()> {
+        let signing = Signing::resolve(
+            BundleIdentity::Production,
+            false,
+            Some("Developer ID Application: K (T)".to_owned()),
+        )?;
         let args = signing.helper_codesign_args(Path::new("K.app/Contents/Helpers/kitling"));
         assert_eq!(
             args,
@@ -697,6 +817,43 @@ mod tests {
             ["--force", "--sign", "-", "kitling"]
                 .map(OsString::from)
                 .to_vec()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn release_build_compiles_desktop_and_cli_together_without_default_features() {
+        assert_eq!(
+            cargo_build_args(BuildProfile::Release),
+            [
+                "build",
+                "--locked",
+                "-p",
+                "kitling",
+                "--bin",
+                "kitling-desktop",
+                "-p",
+                "kitling-cli",
+                "--bin",
+                "kitling",
+                "--release",
+                "--no-default-features",
+            ]
+        );
+        assert_eq!(
+            cargo_build_args(BuildProfile::Debug),
+            [
+                "build",
+                "--locked",
+                "-p",
+                "kitling",
+                "--bin",
+                "kitling-desktop",
+                "-p",
+                "kitling-cli",
+                "--bin",
+                "kitling",
+            ]
         );
     }
 

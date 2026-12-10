@@ -1,7 +1,6 @@
 # Testing
 
 How tests are written here, so the suite stays fast and every test can fail for a reason.
-Background and measurements: [dev-loop-optimisation-plan.md](dev-loop-optimisation-plan.md).
 
 ## What a test is for
 
@@ -35,9 +34,8 @@ Background and measurements: [dev-loop-optimisation-plan.md](dev-loop-optimisati
 
 ## Routes that read data
 
-Every route view that reads data has a test for each of these transitions
-([ui-states-plan.md](ui-states-plan.md)), asserting on the rendered nodes, not only on the
-view's fields:
+Every route view that reads data has a test for each of these transitions, asserting on the rendered
+nodes, not only on the view's fields:
 
 - **A failed refresh keeps the content.** Content shown, a re-read fails: the content is still
   drawn, with an inline refresh-failed status and its retry, and no full-page error.

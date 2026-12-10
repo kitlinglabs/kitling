@@ -6,9 +6,8 @@ app. A new listing reaches people only with a desktop release, and the website o
 `bun run sync:kitling` and a deploy. This plan has the app fetch a signed directory from
 kitling.app, keeping the bundled file as a snapshot for first launch and offline use.
 
-The directory is built and published by the Kitling service (the private `cloud` repository, its
-`docs/directory-publishing-plan.md`). This document holds only what the desktop relies on: the
-contract below, and the desktop's own work.
+The directory is built and published by the Kitling service. This document holds only what the
+desktop relies on: the contract below, and the desktop's own work.
 
 ## Status (2026-12-06)
 
@@ -115,11 +114,11 @@ listed, not as a maker) was added to it on 2026-12-06 for `janestreet/agent_skil
 
 ## Phase 5: documents
 
-1. `architecture.md` (Discovery) and the `discovery.rs` module docs: the directory is fetched
+1. `docs/internals/04-sources-and-trust.md` and `discovery.rs` module docs: the directory is fetched
    from kitling.app, signed, with the bundled snapshot as the floor; search stays local.
-2. `glossary.md`, **Kitling directory**: "shipped with each release" becomes "published by
-   Kitling and refreshed by the app; each release bundles a snapshot".
-3. The privacy note (`website-release-plan.md` in the service repository) names this request.
+2. `docs/internals/00-glossary.md`, **Kitling directory**: "shipped with each release" becomes
+   "published by Kitling and refreshed by the app; each release bundles a snapshot".
+3. The website privacy note documents this request.
 
 ## Ground rules
 

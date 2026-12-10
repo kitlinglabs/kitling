@@ -7,9 +7,8 @@ user's skills, names or usage. A new, empty device signs in, is approved, and ge
 Library, history included. People without an account can move a Library to another device once
 with **Export Library** and **Import Library**.
 
-Sync is not sharing. It never reaches another person: sharing goes through marketplaces
-([marketplace-publishing-plan.md](marketplace-publishing-plan.md)) and, later, an organisation's
-library ([vision.md](../vision.md), Longer term). Git is never part of sync.
+Sync is not sharing. It never reaches another person: sharing goes through git marketplaces and,
+later, an organisation's library ([vision.md](../vision.md)). Git is never part of sync.
 
 ## Status (2026-11-25)
 
@@ -63,7 +62,7 @@ Phase 1 (the one-time move) is built; nothing of sync is. What exists:
 - **Usage and eval results sync too.** Each device's Usage and eval results become records
   tagged with the device that observed them, so the Usage and Evals pages can show every
   device's numbers. Eval transcripts stay on the device that ran them
-  ([evals-plan.md](evals-plan.md): transcripts are never synced).
+  ([05-evals.md](internals/05-evals.md): transcripts are never synced).
 - **The sync service is separate from the desktop,** and the account and sign-in server becomes
   part of it. How the service is built and run is planned with the service;
   [The service](#the-service) is the contract the desktop relies on.
@@ -111,7 +110,7 @@ Phase 1 (the one-time move) is built; nothing of sync is. What exists:
 - **Sync needs a full account with a verified email.** A guest account is upgraded first.
 - **Turning on sync makes old history portable once** (see
   [Old Revisions with machine paths](#old-revisions-with-machine-paths)). This changes
-  architecture.md's "never rewritten" rule for that one case.
+  [02-storage-and-schema.md](internals/02-storage-and-schema.md)'s "never rewritten" rule for that one case.
 - **Synced content never skips approval.** File approvals, declines and Project trust stay
   machine-local, so an executable file or tool permission that arrives by sync waits for approval
   on each Mac, like any other new content.
@@ -427,10 +426,9 @@ local change, and every 15 minutes.
 
 ### Screens
 
-Wireframes: [design/sync/wireframes.html](../design/sync/wireframes.html) (ids Y1–Y13), drawn on
-the shipped app: `theme.json` tokens, the Settings group and row style, the Setup screens, the
-in-app dialog and the decision card on a Resource page. Copy follows the simple, answer-first rule
-and DESIGN.md, and says "Mac", never "device".
+Screens (ids Y1–Y13) follow the shipped app's `theme.json` tokens, Settings group and row style,
+Setup screens, in-app dialogs, and Resource decision cards. Copy follows
+[design-system.md](internals/design-system.md) and says "Mac", never "device".
 
 - **Turn on sync** (Y1–Y3): a Settings › Sync page, shown only when sync is offered, with one
   row and one button, **Turn on sync**, in every state (signed out or on a guest account it signs
@@ -560,20 +558,18 @@ production. An end-to-end test runs two Libraries against staging.
 
 ### Phase 5: desktop
 
-Build the screens in [design/sync/wireframes.html](../design/sync/wireframes.html) (Y1–Y13; see
-[Screens](#screens)): Settings › Sync, the sidebar mark, Setup's **Sync from another Mac**, adding
-a Mac (both sides and with the recovery key), the recovery key, the conflict card. Verify
-scenarios for each state: signed out, up to date, waiting to send, waiting for another Mac,
-storage full, adding a Mac (both sides), a conflict, removing a Mac, turning sync off. Run the
-ui-ux-review audit on each, comparing the rendered screen with its wireframe.
+Build the sync screens (Y1–Y13; see [Screens](#screens)): Settings › Sync, the sidebar mark,
+Setup's **Sync from another Mac**, adding a Mac (both sides and with the recovery key), the
+recovery key, and the conflict card. Verify scenarios for each state: signed out, up to date,
+waiting to send, waiting for another Mac, storage full, adding a Mac (both sides), a conflict,
+removing a Mac, turning sync off.
 
 ### Phase 6: documents
 
-architecture.md (Local and cloud: the security model, and that turning on sync makes old
-history portable once), glossary.md (Personal sync, Device, Recovery key), vision.md (remove
-**(planned)** from what shipped), a short public security page drawn from this plan's
-[Threat model](#threat-model) and [Records and encryption](#records-and-encryption), and this
-plan's Status.
+[01-architecture.md](internals/01-architecture.md) (Local and cloud invariants),
+[00-glossary.md](internals/00-glossary.md) (Personal sync, Device, Recovery key),
+[vision.md](../vision.md) (remove **(planned)** from what shipped), [SECURITY.md](../SECURITY.md)
+(sync threat model and encryption), and this plan's Status.
 
 ## Ground rules
 

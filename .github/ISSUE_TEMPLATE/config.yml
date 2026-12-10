@@ -1,0 +1,10 @@
+# Keep blank issues enabled so Kitling's in-app Help › Report a problem link
+# (issues/new?title=...&body=...) continues to prefill reports cleanly.
+blank_issues_enabled: true
+contact_links:
+  - name: Feature request or new harness
+    url: https://github.com/kitlinglabs/kitling/discussions
+    about: Propose a new feature, workflow, or AI harness integration in Discussions.
+  - name: Security vulnerability
+    url: https://github.com/kitlinglabs/kitling/security/advisories/new
+    about: Report a security issue privately through GitHub Security Advisories.

@@ -64,7 +64,7 @@ Kitling's own public-API helpers that earlier patches provided (`RovingFocus`, `
 
 ## Guidance Kitling replaces
 
-- **Design Guides** (`gpui-kit-design-guides`): Kitling follows `DESIGN.md`, `theme.json`, and
+- **Design Guides** (`gpui-kit-design-guides`): Kitling follows `docs/internals/design-system.md`, `theme.json`, and
   `crates/desktop-ui/README.md` instead.
 - **gpui-kit.com and `llms.txt`**: they document the latest release; use the vendored source.
 - **Upstream contribution rules** in the coding guides (public API sections in PR descriptions,

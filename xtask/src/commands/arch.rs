@@ -1,5 +1,5 @@
 //! `cargo xtask arch`: checks that dependencies point inward, as the layer rules in
-//! `architecture.md` ("Crates and dependency direction") require.
+//! `docs/internals/01-architecture.md` ("Crates and dependency direction") require.
 //!
 //! Two checks:
 //!
@@ -160,7 +160,7 @@ pub fn run(options: &Options) -> Result<()> {
         return Err(failure(
             EXIT_REGRESSION,
             format!(
-                "architecture check failed: {} new, {} stale (see architecture.md)",
+                "architecture check failed: {} new, {} stale (see docs/internals/01-architecture.md)",
                 report.new.len(),
                 report.stale.len()
             ),
@@ -242,7 +242,7 @@ fn write_allowlist(path: &Path, entries: &BTreeMap<Key, usize>) -> Result<()> {
     };
     let body = toml::to_string(&list).context("could not serialize the allowlist")?;
     let text = format!(
-        "# Known violations of the layer rules in architecture.md, checked by\n\
+        "# Known violations of the layer rules in docs/internals/01-architecture.md, checked by\n\
          # `cargo xtask arch`. This list may only shrink: fix a violation, then run\n\
          # `cargo xtask arch --prune`. Never add an entry.\n\n{body}"
     );

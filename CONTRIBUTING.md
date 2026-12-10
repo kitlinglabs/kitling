@@ -1,45 +1,57 @@
-# Contributing
+# Contributing to Kitling
 
-Setup, validation and packaging are in the [README](./README.md#run-locally). Agent verification is
-in [docs/agent-verification.md](./docs/agent-verification.md), and test conventions are in
-[docs/testing.md](./docs/testing.md).
+Thanks for your interest in contributing to Kitling. Kitling is a local-first macOS desktop app and CLI written in Rust (GPUI). We keep the codebase lean and review carefully, so focused, well-verified changes are the fastest way to land a PR.
 
-## Test the MCP server against a dev build
+## Ways to help
 
-Agents reach Kitling through `kitling mcp`, which is the CLI in the `kitling-cli` package. Without
-`--library`, it uses the Library last selected in the app, or
-`~/Library/Application Support/Kitling/Library` when none is saved. It does not use the dev app's
-`--data-dir`. When the running app doesn't serve that Library, the CLI opens the Library in its own
-process instead. So a dev session can quietly read and write your real Library, and fail on its
-schema version.
+- **Report bugs** in [GitHub Issues](https://github.com/kitlinglabs/kitling/issues) with concrete repro steps, your macOS/Kitling version, and which harnesses are involved.
+- **Propose features or new harnesses** in [GitHub Discussions](https://github.com/kitlinglabs/kitling/discussions) before writing code.
+- **Triage and test** existing issues and PRs—reproducing a bug or confirming a fix on another harness setup is hugely helpful.
+- **Submit pull requests** for bug fixes, documentation fixes, tests, and agreed improvements.
 
-1. Run the dev app on a fixed Library path:
+## Before you open a PR
 
-   ```console
-   KITLING_GITHUB_CLIENT_ID=Iv23liI7aWxnqYBIhdVX KITLING_GITHUB_APP_SLUG=kitling-dev \
-     cargo run -p kitling --bin kitling-desktop -- --data-dir /tmp/kitling-dev
+- **Discuss larger changes first.** Small bug fixes, test additions, and doc fixes need no prior discussion. For new features, UI changes, schema migrations, or architectural changes, start a Discussion or issue first so we agree on direction before you spend time implementing.
+- **One problem per PR.** Keep each PR focused on a single bug or change, including the tests and doc updates that change requires. Put unrelated cleanups or refactors in separate PRs.
+- **Follow the repo conventions:**
+  - Read the [architecture overview](./docs/internals/01-architecture.md) and [glossary](./docs/internals/00-glossary.md) for crate boundaries and domain terminology.
+  - Follow the [design system](./docs/internals/design-system.md) and [component conventions](./crates/desktop-ui/README.md) for desktop UI changes.
+  - Follow [docs/testing.md](./docs/testing.md) for test patterns (exact error assertions, no real wall-clock waits).
+  - Never edit `crates/storage/src/library_store/schema.sql` without a matching migration step in `crates/storage/src/library_store/migrations.rs` (see [storage & schema](./docs/internals/02-storage-and-schema.md)).
+
+## Local development safely
+
+Never run a dev build against your real Library or real harness folders unless you intend to modify them. Passing `--data-dir` only isolates the Library—set `KITLING_HARNESS_HOME` too so Kitling does not write into `~/.claude`, `~/.codex`, or other real tool folders:
+
+```sh
+mkdir -p /tmp/kitling-library /tmp/kitling-harness-home
+KITLING_HARNESS_HOME=/tmp/kitling-harness-home \
+  cargo run --locked -p kitling -- --data-dir /tmp/kitling-library
+```
+
+Full setup instructions—including fixtures, MCP dev testing, and build caches—are in [docs/development.md](./docs/development.md).
+
+## Verification expectations
+
+In your PR description, describe how you verified the change and what you observed. "Tests pass" alone is not enough.
+
+1. Run formatting, lints, repository checks, and tests covering your change:
+   ```sh
+   cargo fmt --all --check
+   cargo clippy --workspace --all-targets --locked -- -D warnings
+   cargo xtask arch
+   cargo xtask refusals
+   cargo xtask skills
+   ./scripts/check-docs-sync.sh
+   cargo nextest run --workspace --locked   # or scoped to the crate(s) you changed
    ```
+2. **Desktop UI changes:** Run `cargo xtask verify --changed` (see [docs/agent-verification.md](./docs/agent-verification.md)) and include clear before/after screenshots uploaded directly to the PR description. Do not commit PR-only screenshots.
+3. **AI-assisted contributions:** If a coding agent helped write your PR, note that in the PR description and make sure you personally reviewed, understood, and tested the final diff.
 
-   For a fresh Library, run `rm -rf /tmp/kitling-dev` first.
+## Security issues
 
-2. Build the CLI from the same tree. `cargo run -p kitling` builds only the app, so the CLI
-   can fall behind the app's schema:
+Do not open a public issue or PR for security vulnerabilities. Follow [SECURITY.md](./SECURITY.md) to report them privately.
 
-   ```console
-   cargo build -p kitling-cli
-   ```
+## Forks and branding
 
-3. From the repository root, register a dev MCP server that targets the dev Library:
-
-   ```console
-   claude mcp add kitling-dev -- "$PWD/target/debug/kitling" --library /tmp/kitling-dev --require-app mcp
-   ```
-
-   With `--require-app`, the server fails with "app unavailable" when the dev app isn't running,
-   instead of opening the Library itself. Disable any other `kitling` MCP server in `/mcp` while
-   you test.
-
-4. Start a new agent session (MCP servers load at startup) and call the tools.
-
-The dev app and an installed Kitling use the same socket,
-`~/Library/Application Support/Kitling/run/kitling.sock`. Run only one of them at a time.
+Kitling's source code is [MIT-licensed](./LICENSE), which does not cover the Kitling name, wordmark, fox artwork, or app icon. If you distribute a fork or custom build, use your own branding and state clearly that it is unofficial. See [TRADEMARK.md](./TRADEMARK.md).

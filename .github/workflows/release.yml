@@ -1,4 +1,4 @@
-name: Tester Release
+name: Release
 
 on:
   push:
@@ -16,26 +16,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: tester-release-${{ github.ref_name }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
-jobs:
-  ci:
-    name: CI
-    uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
 
+jobs:
   macos:
-    name: macOS tester release
-    needs: ci
+    name: macOS release
     runs-on: macos-latest
     permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      tag: ${{ steps.version.outputs.tag }}
-      arch: ${{ steps.version.outputs.arch }}
+      contents: write
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -48,10 +41,15 @@ jobs:
           rustup toolchain install
           rustc --version
 
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: release-macos
+
       - name: Resolve and validate version
         id: version
         shell: bash
         run: |
+          set -euo pipefail
           version=$(cargo metadata --locked --format-version 1 --no-deps \
             | jq -r '.packages[] | select(.name == "kitling") | .version')
 
@@ -71,53 +69,167 @@ jobs:
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "arch=$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
-      # Unsigned tester build. For a Developer ID build, import the certificate
-      # into a temporary keychain and set KITLING_SIGNING_IDENTITY and
-      # KITLING_BUNDLE_IDENTITY=production instead of KITLING_SKIP_CODESIGN
-      # (see README "Release signing").
       # Release bundles precompile the Metal shaders (no `runtime-shaders` feature).
-      - name: Install Metal toolchain
-        run: xcodebuild -downloadComponent MetalToolchain
+      - name: Install Metal toolchain if missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! xcrun --find metal >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
 
-      - name: Build and package unsigned tester app
+      - name: Import Developer ID certificate
+        shell: bash
         env:
-          KITLING_SKIP_CODESIGN: "1"
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          for name in APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required secret: $name"
+              exit 1
+            fi
+          done
+
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          cert_path="$RUNNER_TEMP/signing.p12"
+          keychain_pass=$(openssl rand -base64 32)
+          echo "::add-mask::$keychain_pass"
+
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$cert_path"
+          chmod 600 "$cert_path"
+
+          security create-keychain -p "$keychain_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_pass" "$keychain"
+          security import "$cert_path" \
+            -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_pass" \
+            "$keychain"
+
+          existing_keychains=()
+          while IFS= read -r line; do
+            trimmed=$(echo "$line" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')
+            [[ -n "$trimmed" ]] && existing_keychains+=("$trimmed")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$keychain" "${existing_keychains[@]}"
+
+          rm -f "$cert_path"
+
+          if ! security find-identity -v -p codesigning "$keychain" | grep -Fq "$APPLE_SIGNING_IDENTITY"; then
+            echo "::error::Signing identity not found in temporary keychain"
+            security find-identity -v -p codesigning "$keychain"
+            exit 1
+          fi
+
+      - name: Build, sign, and package DMG
+        env:
+          KITLING_BUNDLE_IDENTITY: production
+          KITLING_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: cargo xtask macos package
 
-      - name: Prepare release assets
+      - name: Notarize, staple, and verify DMG
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          for name in APPLE_NOTARY_KEY_P8_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required secret: $name"
+              exit 1
+            fi
+          done
+
+          dmg="target/Kitling-${VERSION}-macos.dmg"
+          key_path="$RUNNER_TEMP/notary.p8"
+          printf '%s' "$APPLE_NOTARY_KEY_P8_BASE64" | tr -d '[:space:]' | base64 --decode > "$key_path"
+          chmod 600 "$key_path"
+
+          result=$(xcrun notarytool submit "$dmg" \
+            --key "$key_path" \
+            --key-id "$APPLE_NOTARY_KEY_ID" \
+            --issuer "$APPLE_NOTARY_ISSUER_ID" \
+            --wait \
+            --output-format json)
+          echo "$result"
+
+          status=$(printf '%s' "$result" | jq -r '.status // empty')
+          submission_id=$(printf '%s' "$result" | jq -r '.id // empty')
+          if [[ "$status" != "Accepted" ]]; then
+            echo "::error::Notarization failed with status '${status:-unknown}' (submission ${submission_id:-none})"
+            if [[ -n "$submission_id" ]]; then
+              xcrun notarytool log "$submission_id" \
+                --key "$key_path" \
+                --key-id "$APPLE_NOTARY_KEY_ID" \
+                --issuer "$APPLE_NOTARY_ISSUER_ID" || true
+            fi
+            exit 1
+          fi
+
+          rm -f "$key_path"
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+
+      - name: Prepare release assets, checksums, and minisign signatures
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
           ARCH: ${{ steps.version.outputs.arch }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
         run: |
           set -euo pipefail
-          mkdir -p release-assets
-          source="target/Kitling-${VERSION}-macos.zip"
-          disk_image="target/Kitling-${VERSION}-macos.dmg"
-          versioned="release-assets/Kitling-${VERSION}-macos-${ARCH}.zip"
-          versioned_dmg="release-assets/Kitling-${VERSION}-macos-${ARCH}.dmg"
-          latest="release-assets/Kitling-macos-${ARCH}.zip"
-          latest_dmg="release-assets/Kitling-macos-${ARCH}.dmg"
+          for name in MINISIGN_SECRET_KEY MINISIGN_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required secret: $name"
+              exit 1
+            fi
+          done
 
-          test -s "$source"
+          if ! command -v minisign >/dev/null 2>&1; then
+            brew install minisign
+          fi
+
+          mkdir -p release-assets
+          disk_image="target/Kitling-${VERSION}-macos.dmg"
+          versioned_dmg="release-assets/Kitling-${VERSION}-macos-${ARCH}.dmg"
           test -s "$disk_image"
-          cp "$source" "$versioned"
           cp "$disk_image" "$versioned_dmg"
-          cp "$source" "$latest"
-          cp "$disk_image" "$latest_dmg"
+
           (
             cd release-assets
-            shasum -a 256 "$(basename "$versioned")" > "$(basename "$versioned").sha256"
-            shasum -a 256 "$(basename "$versioned_dmg")" > "$(basename "$versioned_dmg").sha256"
-            shasum -a 256 "$(basename "$latest")" > "$(basename "$latest").sha256"
-            shasum -a 256 "$(basename "$latest_dmg")" > "$(basename "$latest_dmg").sha256"
-            shasum -a 256 *.zip *.dmg > SHA256SUMS
+            dmg_name=$(basename "$versioned_dmg")
+            shasum -a 256 "$dmg_name" > "${dmg_name}.sha256"
+            shasum -a 256 "$dmg_name" > SHA256SUMS
           )
+
+          minisign_key="$RUNNER_TEMP/minisign.key"
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$minisign_key"
+          chmod 600 "$minisign_key"
+
+          printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$minisign_key" -m "$versioned_dmg" -x "${versioned_dmg}.minisig"
+          printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$minisign_key" -m "release-assets/SHA256SUMS" -x "release-assets/SHA256SUMS.minisig"
+          rm -f "$minisign_key"
+
+          minisign_pub="RWQURBWE/9iVB3XGfB+cXnpip1/ukODm6CvT7zGbMX4PD7uHPXBvKehW"
+          minisign -V -P "$minisign_pub" -m "$versioned_dmg" -x "${versioned_dmg}.minisig"
+          minisign -V -P "$minisign_pub" -m "release-assets/SHA256SUMS" -x "release-assets/SHA256SUMS.minisig"
 
       - name: Upload release assets
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: kitling-tester-release-${{ steps.version.outputs.version }}-${{ steps.version.outputs.arch }}
+          name: kitling-release-${{ steps.version.outputs.version }}-${{ steps.version.outputs.arch }}
           path: release-assets/*
           if-no-files-found: error
 
@@ -131,33 +243,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-  publish:
-    name: Publish GitHub Release
-    needs: macos
-    if: github.event_name == 'push' || inputs.publish_release == true
-    runs-on: ubuntu-latest
-    # Publishing uses RELEASES_TOKEN, not GITHUB_TOKEN, so this job needs no write access here.
-    permissions:
-      contents: read
-
-    steps:
-      - name: Download release assets
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: kitling-tester-release-${{ needs.macos.outputs.version }}-${{ needs.macos.outputs.arch }}
-          path: release-assets
-
-      # Releases go to the public kitling/releases repository, which the updater
-      # (apps/desktop/src/infrastructure/releases.rs), the tester install script and the landing
-      # download link read; this source repository is private, so its releases 404 for them.
-      # RELEASES_TOKEN is a fine-grained personal access token scoped to kitling/releases only,
-      # with Contents: read and write. The tag is created on that repository's default branch:
-      # this repository's commits don't exist there.
       - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.publish_release == true
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          repository: kitling/releases
-          token: ${{ secrets.RELEASES_TOKEN }}
-          tag_name: ${{ needs.macos.outputs.tag }}
+          tag_name: ${{ steps.version.outputs.tag }}
           generate_release_notes: true
           files: release-assets/*
+
+      - name: Clean up signing credentials
+        if: always()
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/minisign.key"

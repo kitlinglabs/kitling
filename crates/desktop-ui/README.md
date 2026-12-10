@@ -1,6 +1,6 @@
 # Kitling components
 
-How the native GPUI interface is composed and extended. Visual language and brand rules live in [DESIGN.md](../../DESIGN.md); colors live in [theme.json](src/theme.json); measurements live in [tokens.rs](src/tokens.rs).
+How the native GPUI interface is composed and extended. Visual language and brand rules live in [design-system.md](../../docs/internals/design-system.md); colors live in [theme.json](src/theme.json); measurements live in [tokens.rs](src/tokens.rs).
 
 Kitling keeps a small, typed, source-owned component layer on top of `gpui-component` and GPUI. The useful idea borrowed from shadcn is behavior primitives, semantic variants, composition, and source-owned customization, not React or Tailwind syntax.
 
@@ -108,4 +108,4 @@ Repeated code is a signal to investigate, not proof that two components should b
 - Focused Rust tests and native visual and accessibility checks pass.
 - The change removes a repeated contract rather than just moving markup.
 
-See also [apps/desktop/README.md](../../../README.md) and [architecture.md](../../../../../architecture.md).
+See also [apps/desktop/README.md](../../apps/desktop/README.md) and [01-architecture.md](../../docs/internals/01-architecture.md).

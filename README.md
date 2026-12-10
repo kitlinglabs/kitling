@@ -1,184 +1,117 @@
-# Kitling
+<p align="center">
+  <a href="https://kitling.app">
+    <img src="./apps/desktop/brand/kitling-app-icon.png" width="84" height="84" alt="Kitling app icon" />
+  </a>
+</p>
 
-Kitling is a local-first native macOS app, written in Rust with GPUI, for managing reusable AI
-skills, agents, commands, prompts, and context across Claude Code, Codex, Cursor, OpenCode,
-DeepSeek, and Pi; skills also reach Gemini CLI, GitHub Copilot, Cline, Kiro, Amp, and any app
-added in Settings › Harnesses › Add a harness (or as a user-defined Harness spec). Agents and
-scripts use the `kitling` CLI or `kitling mcp`.
-The local Library is a `workspace.db` using `database-schema-v22`. Portable packages use the
-schema-v5 contract. [architecture.md](./architecture.md) describes both.
+<h1 align="center">Kitling</h1>
 
-- [architecture.md](./architecture.md): design, crates, and safety model
-- [glossary.md](./glossary.md): domain vocabulary
-- [vision.md](./vision.md): product direction
-- [DESIGN.md](./DESIGN.md): visual design
-- [apps/desktop/README.md](./apps/desktop/README.md): desktop app specifics
-- [apps/cli/README.md](./apps/cli/README.md): the `kitling` CLI and MCP server
+<p align="center">Your AI kit, everywhere.</p>
 
-## Repository
+<p align="center">
+  <a href="https://github.com/kitlinglabs/kitling/releases/latest"><strong>Download (macOS)</strong></a> ·
+  <a href="https://kitling.app">Website</a> ·
+  <a href="./docs/README.md">Docs</a> ·
+  <a href="./apps/cli/README.md">CLI &amp; MCP</a> ·
+  <a href="https://github.com/kitlinglabs/kitling/discussions">Discussions</a>
+</p>
 
-- `apps/desktop`: the GPUI app (`kitling` package, Cargo bin `kitling-desktop`, bundled as
-  `Kitling.app/Contents/MacOS/Kitling`)
-- `apps/cli`: the `kitling` CLI and MCP server (`kitling-cli` package, bundled as
-  `Kitling.app/Contents/Helpers/kitling`)
-- `crates/`: `domain`, `engine`, `storage`, `harnesses`, `runtime`, `protocol`
-- `xtask/`: macOS bundle and package, fixture, perf, and size tooling (`cargo xtask`)
-- `scripts/`: tester installer and docs drift check
-- `patches/`: vendored, patched GPUI ([README](./patches/gpui-pre/README.md)) and
-  `gpui-component` ([README](./patches/gpui-component/README.md))
+<p align="center">
+  <a href="https://kitling.app">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/hero-dark.webp" />
+      <source media="(prefers-color-scheme: light)" srcset="./.github/readme/hero-light.webp" />
+      <img src="./.github/readme/hero-light.webp" width="100%" alt="Kitling desktop app showing the Library of skills, agents, commands, and instructions delivered across AI coding harnesses" />
+    </picture>
+  </a>
+</p>
 
-The website at `kitling.app`, account sign-in and the planned sync service are developed outside
-this repository; [docs/personal-sync-plan.md](./docs/personal-sync-plan.md) (The service) is the
-contract the desktop relies on. The website copies `crates/runtime/catalog/kitling-directory.json`
-and the brand files in `apps/desktop/brand/`; tell the website's maintainers when either changes.
+Kitling is a local-first native macOS app—written in Rust with GPUI—and companion CLI/MCP server for managing your reusable AI **skills**, **agents**, **commands**, **instructions**, **prompts**, and **contexts** across every coding harness you use.
 
-## Run locally
+Keep one Library on your Mac, and Kitling delivers native files straight into each harness's own folders so switching tools never means rebuilding your setup.
 
-Requirements: macOS and the Rust toolchain pinned in [rust-toolchain.toml](./rust-toolchain.toml)
-(`rustup` installs it automatically).
+## Why Kitling
 
-```console
-mkdir -p /tmp/kitling-library
-cargo run --locked -p kitling -- --data-dir /tmp/kitling-library
+Every AI coding harness expects different folders, frontmatter fields, and plugin layouts. If you use more than one—say Claude Code, Codex, and Cursor—you end up copying files by hand, forgetting which copy is newest, and losing track of what is actually loaded into every session.
+
+Kitling solves this without inserting itself between you and your tools:
+
+- **Native files, not side channels.** Each harness loads Kitling resources through its own native loader, exactly as if you wrote the files by hand.
+- **One canonical Library with version history.** Edit in Kitling (or in a harness folder), compare versions, undo changes, or turn a skill off across every harness in one click.
+- **No silent overwrites.** Kitling adopts your existing setup on first launch, tracks only what it writes via verified receipts, and reports compatibility plainly (`exact`, `mapped`, `lossy`, or `unsupported`).
+
+## What you get
+
+- **Multi-harness delivery.** Full support (skills, agents, commands, instructions) for **Claude Code**, **Codex**, **Cursor**, **OpenCode**, **DeepSeek**, and **Pi**; skills delivery for **Gemini CLI**, **GitHub Copilot**, **Cline**, **Kiro**, and **Amp**; plus custom harnesses via **Settings › Harnesses › Add a harness** or user TOML specs.
+- **Follow sources & share with teams.** Install from local folders, git repositories pinned to a commit, marketplace plugins, or curated picks—and publish skills back into your team's git marketplace repository.
+- **Built-in safety gates.** Heuristic trust flags highlight scripts, hidden instructions, or lookalike names. Capability fields that grant tool permissions stay off until you explicitly approve them.
+- **Usage & cross-harness evals.** See what your skills cost in idle context tokens, which ones go unused, and run repeatable trigger and task evals across harnesses before accepting an edit or update.
+- **CLI & MCP server.** Drive your Library from scripts or coding agents with `kitling` and `kitling mcp`, governed by a configurable agent write policy.
+- **Local-first, zero lock-in.** Works completely offline with no account and no git required. Export your entire Library as a portable `.kitling-library` archive anytime.
+
+## Install
+
+### Desktop app (macOS, Apple Silicon)
+
+Download the signed, notarized DMG from [GitHub Releases](https://github.com/kitlinglabs/kitling/releases/latest) (macOS 13+, Apple Silicon).
+
+On first launch, Kitling adopts your existing harness resources into your local Library (`~/Library/Application Support/Kitling/Library`) and keeps them in sync across your enabled harnesses.
+
+### Command-line tool & MCP server
+
+The desktop bundle includes the `kitling` binary. Link it into `/usr/local/bin/kitling` from **Settings › General › Command-line tool**, or install it from source:
+
+```sh
+cargo install --path apps/cli --locked
 ```
 
-Without `--data-dir`, the app opens the Library on this Mac
-(`~/Library/Application Support/Kitling/Library`), creating it on first launch.
+Connect your agents over MCP (see [apps/cli/README.md](./apps/cli/README.md) for full CLI commands and write-policy details):
 
-The fixture library at `apps/desktop/tests/fixtures/library` is not checked in. Generate it from
-`apps/desktop/tests/fixtures/library-source` with `cargo xtask fixtures`; edit the source, not the
-database. Copy it before passing it to `--data-dir`, because opening it in place rewrites it.
-
-`--data-dir` only chooses the Library. Kitling still finds and delivers to the harness folders in
-your home (`~/.claude`, `~/.codex`, …), so a test Library writes its skills and commands into your
-real tools. Point `KITLING_HARNESS_HOME` at a scratch home to keep them there:
-
-```console
-cargo xtask fixtures
-cp -R apps/desktop/tests/fixtures/library /tmp/kitling-fixture
-mkdir -p /tmp/kitling-fixture-home
-KITLING_HARNESS_HOME=/tmp/kitling-fixture-home cargo run --locked -p kitling -- --data-dir /tmp/kitling-fixture
+```sh
+# Claude Code
+claude mcp add --scope user kitling -- kitling mcp --agent claude-code
 ```
 
-Besides the library and the install targets you choose, the app writes:
-
-- preferences, user Harness specs (`harnesses/*.toml`), and the CLI socket (`run/kitling.sock`)
-  under `~/Library/Application Support/Kitling`
-- logs under `~/Library/Logs/Kitling` (override with `KITLING_LOG_DIR`)
-- the account credential to the macOS Keychain
-- a LaunchAgent, if launch at login is enabled
-
-One runtime owns a Library at a time (`.kitling-runtime.lock`). While the app is open, the
-`kitling` CLI sends requests through the app's socket so they share its write queue; otherwise it
-opens the Library in process. Don't write to a Library from any other tool.
-
-## Validate
-
-```console
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+```toml
+# Codex (~/.codex/config.toml)
+[mcp_servers.kitling]
+command = "kitling"
+args = ["mcp", "--agent", "codex"]
 ```
 
-CI ([ci.yml](./.github/workflows/ci.yml)) runs these three on macOS, with tests under a throwaway
-`HOME` so they can't reach real Harness folders, and runs `cargo deny check` on Linux.
+### Build from source
 
-`scripts/check-docs-sync.sh` checks documentation links and schema version names. CI doesn't run
-it; run it locally. The Codex stop hook runs the same docs drift check. You have to trust new or
-changed project hooks through Codex's `/hooks` command before they run.
+Requires macOS and the Rust toolchain pinned in [rust-toolchain.toml](./rust-toolchain.toml) (`rustup` installs it automatically):
 
-## Build and package
-
-```console
-cargo xtask macos bundle    # build and assemble target/Kitling.app
-cargo xtask macos verify    # verify the bundle
-cargo xtask macos package   # bundle, then write a ZIP, a DMG, and a dSYM ZIP under target/
+```sh
+mkdir -p /tmp/kitling-library /tmp/kitling-harness-home
+KITLING_HARNESS_HOME=/tmp/kitling-harness-home \
+  cargo run --locked -p kitling -- --data-dir /tmp/kitling-library
 ```
 
-Bundles use the release profile unless `KITLING_PROFILE=debug` is set. Local bundles are stamped
-`ai.kitling.desktop.dev` and ad-hoc signed when `codesign` is available. Set
-`KITLING_SKIP_CODESIGN=1` to skip signing. Use `target/Kitling-<version>-macos-dSYM.zip` with
-`atos` to symbolicate crash reports.
+Always set `KITLING_HARNESS_HOME` when testing locally so a scratch Library never writes into your real `~/.claude` or `~/.codex` folders. See the [development guide](./docs/development.md) for fixtures, validation, MCP dev setup, and packaging.
 
-Launch a bundle against a specific library:
+## Documentation
 
-```console
-open -n target/Kitling.app --args --data-dir /path/to/kitling-library
-```
+- [Documentation index](./docs/README.md)
+- [Product vision & non-goals](./vision.md)
+- [CLI & MCP reference](./apps/cli/README.md)
+- [Architecture overview](./docs/internals/01-architecture.md) and [Glossary](./docs/internals/00-glossary.md)
+- [Design system](./docs/internals/design-system.md)
+- [Development guide](./docs/development.md) and [Release guide](./docs/release.md)
 
-## Tester releases
+## Contributing
 
-[release.yml](./.github/workflows/release.yml) runs CI, then builds on one `macos-latest` runner.
-It publishes Apple Silicon (ARM64) ZIP and DMG assets with SHA-256 checksums to the public
-[kitling/releases](https://github.com/kitling/releases) repository, using the `RELEASES_TOKEN`
-secret (a fine-grained token with Contents read and write on that repository only). It doesn't
-publish Intel builds. The assets are unsigned and not notarized. Tester builds update themselves
-from those GitHub Releases through `gpui-updater-pre`, which checks the published checksum.
+Bug reports, focused fixes, documentation improvements, and new harness specs are welcome.
 
-To cut a release, set the workspace `version` in [Cargo.toml](./Cargo.toml), push that commit,
-then push a matching tag. The workflow fails if the tag doesn't match the Cargo version:
+- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request.
+- Report bugs in [Issues](https://github.com/kitlinglabs/kitling/issues) and share feature ideas or harness requests in [Discussions](https://github.com/kitlinglabs/kitling/discussions).
+- Report security issues privately via [SECURITY.md](./SECURITY.md).
 
-```console
-git tag v0.1.0
-git push origin v0.1.0
-```
+## License
 
-To test the hosted build without publishing, run the `Tester Release` workflow manually and
-leave "Publish a GitHub Release after the build succeeds" unchecked. The workflow uploads the
-ZIPs, DMGs, and checksums as a workflow artifact, and the dSYM as a separate artifact.
+The source code in this repository is licensed under the [MIT License](./LICENSE).
 
-Testers install with [scripts/install-kitling-tester.sh](./scripts/install-kitling-tester.sh):
+## Trademarks and forks
 
-```console
-chmod +x install-kitling-tester.sh
-./install-kitling-tester.sh
-```
-
-The script downloads the latest release ZIP for the Mac's architecture and verifies its checksum.
-After confirmation, it installs `Kitling.app` to `/Applications`, or to `~/Applications` when
-`/Applications` isn't writable. It then removes the quarantine attribute and opens the app.
-
-## Release signing
-
-Before distributing beyond testers:
-
-1. Generate a minisign key pair (`minisign -G`). Store the secret key and password as CI secrets,
-   and sign `SHA256SUMS` and the assets in the release workflow.
-2. Embed the public key in the app, and switch
-   [updater.rs](./crates/desktop-app/src/updater.rs) from `Verification::Checksum` to
-   `Verification::Strict`.
-3. Add a Developer ID Application certificate (`.p12` and password) as CI secrets, and import it
-   into a temporary keychain. Build with
-   `KITLING_SIGNING_IDENTITY="Developer ID Application: <Name> (<TEAMID>)"` and
-   `KITLING_BUNDLE_IDENTITY=production` instead of `KITLING_SKIP_CODESIGN=1`. The xtask then
-   signs with `--options runtime --timestamp` and `apps/desktop/macos/Kitling.entitlements`.
-4. Add App Store Connect API credentials (key ID, issuer ID, `.p8` key) as CI secrets. Before
-   computing checksums, run `xcrun notarytool submit --wait` on the DMG, then
-   `xcrun stapler staple`.
-
-## Build cache
-
-Each worktree builds into its own `target/` (final outputs and compiler intermediates), so
-removing a worktree frees its build. For parallel agents or CI workers, give each one its own
-target directory:
-
-```console
-CARGO_TARGET_DIR="${TMPDIR:-/tmp/}kitling-cargo-target-$AGENT_ID" \
-CARGO_INCREMENTAL=0 \
-cargo test --locked --workspace --all-targets
-```
-
-Before you delete build caches, stop any running Cargo processes.
-
-## Dependencies and size
-
-```console
-cargo tree --locked -p kitling --duplicates
-cargo tree --locked -p kitling --features dev-fps -e features
-cargo build --locked -p kitling --timings
-```
-
-`cargo tree -d` must not show a `gpui` crate twice. For how GPUI and `gpui-component` are sourced,
-patched and bumped, see [patches/gpui-pre/README.md](./patches/gpui-pre/README.md) and
-[patches/gpui-component/README.md](./patches/gpui-component/README.md). For release-bundle size
-reports, see [docs/performance.md](./docs/performance.md).
+The MIT License covers **only the source code**. It does not grant rights to the **Kitling** name, wordmark, orange fox mascot, or application icon. If you fork or redistribute Kitling, replace the branding with your own and make it clear that your build is unofficial. See [TRADEMARK.md](./TRADEMARK.md) for details.

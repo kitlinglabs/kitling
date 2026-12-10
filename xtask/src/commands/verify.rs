@@ -88,7 +88,7 @@ pub const CONFIG: Config = Config {
         Check {
             name: "arch",
             args: &["xtask", "arch"],
-            hint: "make the dependency point inward (architecture.md); after a fix, \
+            hint: "make the dependency point inward (docs/internals/01-architecture.md); after a fix, \
                    run `cargo xtask arch --prune`",
         },
         Check {

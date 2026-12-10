@@ -9,30 +9,26 @@ The rule it follows ([personal-sync-plan.md](personal-sync-plan.md), Releasing w
 service): **the desktop app ships on its own.** No part of the first release needs the sync service,
 sync or the organisation service.
 
-## Status (2026-11-23)
+## Status (2026-12-10)
 
-R3's upgrade framework is built (2026-11-23); nothing else in this plan is. What already
-exists, from a survey of the repository:
+R3's upgrade framework is built (2026-11-23), and R1's macOS Developer ID signing, DMG signing,
+notarization, stapling, `spctl` verification, minisign signing with `Verification::Strict`, and
+direct single-repo publishing from `kitlinglabs/kitling` are wired into `xtask`, `updater.rs`,
+`releases.rs`, and `.github/workflows/release.yml` (2026-12-10).
 
 - **Packaging:** `cargo xtask macos bundle | verify | package` (`xtask/src/commands/macos/`)
-  builds `Kitling.app`, a ZIP, a DMG and a dSYM, from `apps/desktop/macos/` (`Info.plist`,
-  `Kitling.entitlements`, icons). Minimum macOS 13; bundle id `ai.kitling.desktop`, or `.dev`
-  unless `KITLING_BUNDLE_IDENTITY=production`; version from the workspace `Cargo.toml` (`0.1.0`).
-- **Signing:** Developer ID signing with the hardened runtime is coded (`macos/bundle.rs`) and
-  runs when `KITLING_SIGNING_IDENTITY` is set; the bundled `kitling` CLI is signed too.
-- **Release workflow:** `.github/workflows/release.yml` ("Tester Release") builds on a `v*` tag,
-  checks the tag against the Cargo version, packages, writes `SHA256SUMS`, keeps the dSYM as a
-  90-day artifact and publishes a GitHub Release to the public `kitling/releases` with the
-  `RELEASES_TOKEN` secret (a fine-grained token with Contents read and write on that repository
-  only; changed 2026-11-25). It builds **unsigned** (`KITLING_SKIP_CODESIGN=1`) and ARM64 only.
-- **Updater:** `gpui-updater-pre` with GitHub Releases on `kitling/releases` as the feed
-  (`RELEASE_OWNER`/`RELEASE_REPOSITORY` in `apps/desktop/src/infrastructure/releases.rs`, set
-  2026-11-25; a test holds them to the repository `release.yml` publishes to), choosing an asset
-  containing `macos` and `.dmg` and checking it against `SHA256SUMS` (`Verification::Checksum`
-  in `crates/desktop-app/src/updater.rs`). Settings names a failure by phase and cause: an
-  unreachable feed, a missing download, rate limiting, a release that can't be installed on this
-  Mac, failed verification, a failed install, or the connection. Tester builds made before
-  2026-11-25 read `adamthewilliam/comfyai` and never see a new release; testers reinstall once.
+  builds `Kitling.app` (single cargo build for desktop + CLI), stages a DMG with an `Applications`
+  symlink, signs the DMG when Developer ID signing is active, and writes a dSYM ZIP. Production
+  builds (`KITLING_BUNDLE_IDENTITY=production`) fail closed without `KITLING_SIGNING_IDENTITY`.
+- **Release workflow:** `.github/workflows/release.yml` ("Release") builds on a `v*` tag (or manual
+  dispatch) on one cached `macos-latest` runner, signs + notarizes + staples + `spctl`-checks the
+  ARM64 DMG, signs and verifies the DMG and `SHA256SUMS` with minisign, keeps the dSYM as a 90-day
+  artifact, and publishes directly to `kitlinglabs/kitling` via `GITHUB_TOKEN`. Visual verification
+  runs locally only (`ci.yml` runs fmt, clippy, repo checks, nextest, and cargo-deny).
+- **Updater:** `gpui-updater-pre` reads GitHub Releases on `kitlinglabs/kitling`
+  (`RELEASE_OWNER`/`RELEASE_REPOSITORY` in `apps/desktop/src/infrastructure/releases.rs`), matching
+  `macos` + `ARM64` + `.dmg` with `SHA256SUMS` and `.minisig` (`Verification::Strict` against the
+  embedded Ed25519 public key in `crates/desktop-app/src/updater.rs`).
 - **CLI:** shipped inside the app at `Kitling.app/Contents/Helpers/kitling` and linked to
   `/usr/local/bin/kitling` from Settings.
 - **Sign-in:** against `https://kitling.app/api/auth/…` (`DEFAULT_ACCOUNT_API_BASE` in
@@ -42,8 +38,7 @@ exists, from a survey of the repository:
 
 What is missing for a public release:
 
-- **Notarization:** not implemented; `notarytool` and `stapler` appear only in comments and in
-  README.md's "Release signing" steps. Unsigned, unnotarized builds are blocked by Gatekeeper.
+- **Notarization:** implemented in `release.yml` (see [release.md](release.md)); unsigned, unnotarized builds are blocked by Gatekeeper.
 - **Update trust:** downloads are verified by checksum only, from the same release that serves
   them. Both the versioned DMG and the `Kitling-macos-<arch>.dmg` copy match the asset filter.
 - **Release fixture:** the upgrade framework (R3) is built, but there is no Library from a
@@ -53,17 +48,15 @@ What is missing for a public release:
   (R0); the website's repository link points at the private `github.com/kitlinglabs/kitling`, to
   be confirmed before launch. Tester builds before 2026-11-25 sign in at `kitling.com`, which
   does not serve sign-in.
-- **Legal:** `Cargo.toml` says MIT, but there is no `LICENSE` file, no third-party notices, and no
-  privacy note on the website.
+- **Legal:** root `LICENSE` (MIT) and `TRADEMARK.md` are added; third-party notices and the website privacy note remain for R4.
 - **Product work** this plan schedules: the marketplace publishing plan and sync Phase 1.
 
 ## Decisions
 
 Proposed 2026-11-23. The ones marked **(you)** need an answer before Phase R1 can finish.
 
-1. **Scope of the first release:** everything built today, plus
-   [marketplace-publishing-plan.md](marketplace-publishing-plan.md) Phases 0–5, plus
-   [personal-sync-plan.md](personal-sync-plan.md) Phase 1 (Export Library and Import Library).
+1. **Scope of the first release:** everything built today (including marketplace publishing and
+   [personal-sync-plan.md](personal-sync-plan.md) Phase 1: Export Library and Import Library).
    Sync Phases 2–6 and their service, the "fewest copies" delivery change and the organisation work
    come after.
 2. **The cut line**, if time runs short: the release must include the safety fix for today's
@@ -88,20 +81,9 @@ Proposed 2026-11-23. The ones marked **(you)** need an answer before Phase R1 ca
    redirect. `DEFAULT_ACCOUNT_API_BASE` in `apps/desktop/src/infrastructure/hosted_account.rs`
    is `https://kitling.app` (changed 2026-11-25), and so is the website's `siteUrl`. Tester builds
    that call `kitling.com` keep working only if that domain redirects to `kitling.app`.
-   - **A `kitling` GitHub organisation owns everything** (decided 2026-11-23). Before the release,
-     the code repository moves from `adamthewilliam/comfyai` to `kitling/kitling` and stays
-     private while open source is undecided. GitHub redirects the old address, but the git
-     remote, CI secrets and any links are updated to the new one.
-   - **Releases are published from a separate public repository, `kitling/releases`**, holding
-     only release files. The updater reads GitHub Releases, which public users cannot reach on a
-     private repository; a separate repository works whether or not the code is ever opened.
-     `RELEASE_OWNER = "kitling"` and `RELEASE_REPOSITORY = "releases"` in `releases.rs` are fixed
-     in every released app from then on.
-   - **Open source is undecided (you, later).** Until it is decided, nothing claims a licence the
-     code does not have: `license = "MIT"` in `Cargo.toml` and `licenseName = "MIT"` on the
-     website are removed or made neutral in R4. Opening the code later stays possible; if it
-     happens, the source-available Functional Source License (Apache 2.0 after two years) is the
-     option to weigh against MIT.
+   - **The `kitlinglabs` GitHub organisation owns the repository** (`github.com/kitlinglabs/kitling`).
+   - **Releases** are published directly to `github.com/kitlinglabs/kitling/releases` once the repository is public.
+   - **License:** MIT (`LICENSE` + `Cargo.toml`) for source code, paired with `TRADEMARK.md` for brand assets.
 8. **ARM64 only** (decided 2026-11-23), as the release workflow builds today; no Intel or
    universal build. The website's download button says it needs a Mac with Apple silicon.
 
@@ -180,7 +162,7 @@ Built 2026-11-23 except the first fixture, which comes with R5. The freeze start
    31 builds stay supported): `schema.sql` never changes in place. Every change bumps
    `DATABASE_SCHEMA_VERSION` and adds a step that starts from the frozen previous version. Version
    31 is kept as `crates/storage/tests/fixtures/schemas/v31.sql`, which the upgrade tests build
-   from until the first release fixture exists. CLAUDE.md and architecture.md describe the rule.
+   from until the first release fixture exists. `CLAUDE.md` and [02-storage-and-schema.md](internals/02-storage-and-schema.md) describe the rule.
 
 ### R4: legal and the website
 
@@ -235,17 +217,13 @@ and the one-rendering check (marketplace plan, Later); the organisation work
 ([vision.md](../vision.md), Longer term). Every schema change from here is a numbered migration
 with a fixture test.
 
-## Other plans to settle before the first tag
+## Pre-tag checklist items
 
-These belong to other plans; this plan only needs their answer by R5:
+Confirm before tagging R5:
 
-- [mcp-agent-ux-plan.md](mcp-agent-ux-plan.md): its tool surface "may break" before the first
-  release; any breaking change must land before R5.
-- [evals-plan.md](evals-plan.md): which of its not-yet-built parts, if any, are in the first
-  release.
-- [native-release-test-plan.md](native-release-test-plan.md): its Phase 1 (Claude's synced
-  skills deleted, description edits not delivered, adopted copies never updated, plugin skill
-  uses not counted, the launch-time CPU burst) blocks R5; Phase 2 should land before testers.
+- MCP tool surface stability (any intentional breaking changes land before R5).
+- Evals scope for the first public release.
+- Native release smoke checks on a fresh Mac (R5 step 4).
 
 ## Ground rules
 

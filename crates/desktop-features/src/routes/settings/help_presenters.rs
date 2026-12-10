@@ -63,11 +63,11 @@ pub(crate) fn whats_new_title(version: &str) -> String {
 pub(crate) const READ_ALL_CHANGES: &str = "Read all changes";
 pub(crate) const DONE: &str = "Done";
 
-pub(crate) const NEW_ISSUE_URL: &str = "https://github.com/kitling/releases/issues/new";
+pub(crate) const NEW_ISSUE_URL: &str = "https://github.com/kitlinglabs/kitling/issues/new";
 
 #[must_use]
 pub(crate) fn release_notes_url(version: &str) -> String {
-    format!("https://github.com/kitling/releases/releases/tag/v{version}")
+    format!("https://github.com/kitlinglabs/kitling/releases/tag/v{version}")
 }
 
 pub(crate) const ISSUE_URL_LIMIT: usize = 7_500;
@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(
             short,
             IssueLink {
-                url: "https://github.com/kitling/releases/issues/new?title=It%20froze&body=a%20b%26c%3Dd%0A~%C3%A9".to_owned(),
+                url: "https://github.com/kitlinglabs/kitling/issues/new?title=It%20froze&body=a%20b%26c%3Dd%0A~%C3%A9".to_owned(),
                 clipboard: None,
             }
         );

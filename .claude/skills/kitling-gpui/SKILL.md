@@ -14,7 +14,7 @@ memory.
 
 1. **Kitling's own code.** Find an existing route, feature, or primitive that already does the
    thing, and follow it. Composition rules: `crates/desktop-ui/README.md`. Visual language:
-   `DESIGN.md`. Words: `glossary.md`.
+   `docs/internals/design-system.md`. Words: `docs/internals/00-glossary.md`.
 2. **The vendored crates Kitling compiles.**
    - GPUI: `patches/gpui-pre/gpui-pre/src` (macOS backend: `patches/gpui-pre/gpui-pre-macos`).
    - gpui-component: `patches/gpui-component/gpui-component/src`.
@@ -61,7 +61,7 @@ section describes GPUI, and none of its repository rules apply in Kitling.
   dependency or write `gpui_kit::` paths.
 - `crates/desktop-ui` imports nothing from routes, the shell, features, or the application.
   `cargo xtask arch` enforces it.
-- Visual decisions follow `DESIGN.md` and `theme.json`, not GPUI Kit's Design Guides. Use semantic
+- Visual decisions follow `docs/internals/design-system.md` and `theme.json`, not GPUI Kit's Design Guides. Use semantic
   theme roles only; add a token to both Kitling themes when a new meaning is needed.
 - Interactive elements meet the accessibility contract in `crates/desktop-ui/README.md`
   ("Accessibility contract"): stable ID, role, accessible name, keyboard activation, focus ring.

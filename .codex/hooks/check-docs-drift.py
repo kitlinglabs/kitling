@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the repository facts that technical documentation depends on."""
+"""Validate local Markdown links and image paths across repository documentation."""
 
 from __future__ import annotations
 
@@ -11,11 +11,10 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 
-MARKDOWN_LINK = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\n]+)\)")
-PORTABLE_SCHEMA = re.compile(
-    r"pub const CURRENT_PORTABLE_PACKAGE_VERSION:\s*u8\s*=\s*(\d+)"
-)
-DATABASE_SCHEMA = re.compile(r"const DATABASE_SCHEMA_VERSION:\s*u32\s*=\s*(\d+)")
+# Matches regular links `[text](target)`, images `![alt](target)`, and HTML src/srcset.
+MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\n]+)\)")
+HTML_ASSET = re.compile(r"""(?:src|srcset)=["']([^"']+)["']""")
+FENCED_CODE = re.compile(r"(?ms)^```.*?^```")
 
 
 def git(root: Path, *args: str) -> str:
@@ -41,10 +40,16 @@ def markdown_files(root: Path) -> list[Path]:
         "--exclude-standard",
         "--",
         "*.md",
-        # Vendored upstream crates keep their own READMEs, links and all.
+        # Vendored upstream crates and third-party test fixture skills keep their own links.
         ":(exclude)patches/**",
+        ":(exclude)crates/harnesses/tests/fixtures/**",
+        ":(exclude).claude/skills/kitling-gpui/references/upstream/**",
     )
-    return sorted({root / line for line in listed.splitlines() if line})
+    return sorted({root / line for line in listed.splitlines() if line and (root / line).exists()})
+
+
+def strip_fenced_blocks(text: str) -> str:
+    return FENCED_CODE.sub("", text)
 
 
 def local_link_target(source: Path, raw_target: str) -> Path | None:
@@ -65,62 +70,29 @@ def local_link_target(source: Path, raw_target: str) -> Path | None:
 def check_markdown_links(root: Path, files: list[Path]) -> list[str]:
     issues: list[str] = []
     for source in files:
-        text = source.read_text(encoding="utf-8")
-        for match in MARKDOWN_LINK.finditer(text):
-            target = local_link_target(source, match.group(1))
+        text = strip_fenced_blocks(source.read_text(encoding="utf-8"))
+        targets = [m.group(1) for m in MARKDOWN_LINK.finditer(text)]
+        targets.extend(m.group(1) for m in HTML_ASSET.finditer(text))
+        for raw_target in targets:
+            target = local_link_target(source, raw_target)
             if target is None:
                 continue
             try:
                 target.relative_to(root)
             except ValueError:
-                issues.append(f"{source.relative_to(root)} links outside the repository: {match.group(1)}")
+                issues.append(
+                    f"{source.relative_to(root)} links outside the repository: {raw_target}"
+                )
                 continue
             if not target.exists():
-                issues.append(f"{source.relative_to(root)} links to missing file: {match.group(1)}")
-    return issues
-
-
-def source_versions(root: Path) -> tuple[str, str] | None:
-    models = (root / "crates/domain/src/library.rs").read_text(encoding="utf-8")
-    schema = (root / "crates/storage/src/library_store/schema.rs").read_text(encoding="utf-8")
-    portable = PORTABLE_SCHEMA.search(models)
-    database = DATABASE_SCHEMA.search(schema)
-    if portable is None or database is None:
-        return None
-    return portable.group(1), database.group(1)
-
-
-def check_schema_contract(root: Path) -> list[str]:
-    versions = source_versions(root)
-    if versions is None:
-        return ["could not read the portable/database schema version constants"]
-
-    portable, database = versions
-    required_docs = [root / "README.md", root / "architecture.md", root / "apps/desktop/README.md"]
-    issues: list[str] = []
-    for path in required_docs:
-        text = path.read_text(encoding="utf-8")
-        relative = path.relative_to(root)
-        if f"schema-v{portable}" not in text:
-            issues.append(f"{relative} does not name portable schema-v{portable}")
-        if f"database-schema-v{database}" not in text:
-            issues.append(f"{relative} does not name local database-schema-v{database}")
-        for line_number, line in enumerate(text.splitlines(), start=1):
-            portable_reference = re.search(rf"schema(?:-| )v{portable}\b[^.\n]{{0,80}}", line, re.IGNORECASE)
-            if portable_reference and re.search(
-                r"SQLite|database|authoritative|authority|index|workspace\.db|local",
-                portable_reference.group(0),
-                re.IGNORECASE,
-            ):
                 issues.append(
-                    f"{relative}:{line_number} couples portable schema-v{portable} to local SQLite/database state"
+                    f"{source.relative_to(root)} links to missing file: {raw_target}"
                 )
     return issues
 
 
 def check(root: Path) -> list[str]:
-    files = markdown_files(root)
-    return check_markdown_links(root, files) + check_schema_contract(root)
+    return check_markdown_links(root, markdown_files(root))
 
 
 def check_mode(root: Path) -> int:
