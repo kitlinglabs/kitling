@@ -69,7 +69,10 @@ pub(crate) enum SourceState {
         reason: NotAddedReason,
         before: Box<Self>,
     },
-    Failed(String),
+    Failed {
+        message: String,
+        retryable: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,7 +110,9 @@ pub(crate) const fn row_action(state: &SourceState) -> Option<RowAction> {
     match state {
         SourceState::Repository(_) => Some(RowAction::Add),
         SourceState::NotAdded { .. } => Some(RowAction::AddAgain),
-        SourceState::Failed(_) => Some(RowAction::TryAgain),
+        SourceState::Failed {
+            retryable: true, ..
+        } => Some(RowAction::TryAgain),
         SourceState::Added {
             replaced,
             undo: UndoReplace::Offered | UndoReplace::Failed,
@@ -118,7 +123,10 @@ pub(crate) const fn row_action(state: &SourceState) -> Option<RowAction> {
 }
 
 pub(crate) const fn removable(state: &SourceState) -> bool {
-    matches!(state, SourceState::Failed(_) | SourceState::NotAdded { .. })
+    matches!(
+        state,
+        SourceState::Failed { .. } | SourceState::NotAdded { .. }
+    )
 }
 
 pub(crate) fn remove_label(name: &str) -> String {
@@ -156,7 +164,10 @@ pub(crate) fn state_after(ends: Vec<InstallEnd>, before: SourceState) -> SourceS
             replaced,
             undo: UndoReplace::Offered,
         },
-        (false, Some(line)) => SourceState::Failed(line),
+        (false, Some(line)) => SourceState::Failed {
+            message: line,
+            retryable: true,
+        },
         (false, None) => SourceState::NotAdded {
             reason,
             before: Box::new(before),
@@ -213,7 +224,10 @@ pub(crate) fn bring_to_top(rows: &mut Vec<SourceRow>, source: ProposedSource) ->
                     SourceState::Checking { add } => *add = true,
                     _ => {}
                 }
-                let fetch = matches!(row.state, SourceState::Suggested | SourceState::Failed(_));
+                let fetch = matches!(
+                    row.state,
+                    SourceState::Suggested | SourceState::Failed { .. }
+                );
                 (row, fetch)
             },
         );
@@ -309,7 +323,7 @@ pub(crate) fn row_status(row: &SourceRow) -> (String, Tone) {
             .to_owned(),
             Tone::Warning,
         ),
-        SourceState::Failed(message) => (message.clone(), Tone::Error),
+        SourceState::Failed { message, .. } => (message.clone(), Tone::Error),
     }
 }
 
@@ -656,6 +670,9 @@ mod tests {
         assert!(is_busy(&SourceState::Installing(Adding::Plugins(1))));
         assert!(!is_busy(&SourceState::Suggested));
         assert!(!is_busy(&added(1, Vec::new())));
-        assert!(!is_busy(&SourceState::Failed("offline".to_owned())));
+        assert!(!is_busy(&SourceState::Failed {
+            message: "offline".to_owned(),
+            retryable: true,
+        }));
     }
 }

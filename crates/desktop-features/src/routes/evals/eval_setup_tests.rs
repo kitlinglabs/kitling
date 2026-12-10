@@ -82,7 +82,10 @@ fn the_form_lists_installed_harnesses_with_versions_and_no_model() {
     );
     assert_eq!(form.drafting, ModelPick::Chosen("haiku".into()));
     assert_eq!(form.drafting_menu.as_ref(), Some(&form.rows[0].catalog));
-    assert_eq!(form.drafting_line(&nothing_typed), "Claude Code · haiku");
+    assert_eq!(
+        form.drafting_line(&nothing_typed),
+        "Claude Code (Haiku 5.5)"
+    );
 }
 
 #[test]
@@ -200,7 +203,7 @@ fn other_model_id_takes_what_was_typed() {
         form.rows[0].catalog.label(&form.rows[0].value()),
         OTHER_MODEL
     );
-    assert_eq!(form.drafting_line(&typed), "Claude Code · claude-opus-4-1");
+    assert_eq!(form.drafting_line(&typed), "Claude Code (claude-opus-4-1)");
 }
 
 #[test]

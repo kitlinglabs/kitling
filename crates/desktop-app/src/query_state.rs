@@ -190,6 +190,10 @@ where
             .retain(|key, entry| entry.attempt.is_some() || !drop(key));
     }
 
+    pub(crate) fn remove(&mut self, key: &K) -> bool {
+        self.entries.remove(key).is_some()
+    }
+
     pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
         self.entries.keys()
     }

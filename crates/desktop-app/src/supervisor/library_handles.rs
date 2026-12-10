@@ -357,6 +357,19 @@ impl LibrarySubscription {
         }
     }
 
+    pub(crate) fn clear_resource_detail(&self) {
+        if let Some(mailbox) = self
+            .handle
+            .state
+            .borrow_mut()
+            .libraries
+            .get_mut(&self.library)
+            .and_then(|registration| registration.subscribers.get_mut(&self.subscriber))
+        {
+            mailbox.shown_resource = None;
+        }
+    }
+
     #[must_use]
     pub fn request_refresh(&self) -> bool {
         self.handle.request_refresh(&self.library)

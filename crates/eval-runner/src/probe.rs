@@ -70,12 +70,18 @@ fn probe_within(
                 command: spec.command.clone(),
             }
         })?;
+    let probe_home = tempfile::tempdir().map_err(|source| ProbeError::VersionCommand {
+        harness,
+        source: Arc::new(source),
+    })?;
     let mut version_command = Command::new(&command);
-    version_command.args(&spec.version_args).env_clear().envs(
-        ["PATH", "HOME"]
-            .iter()
-            .filter_map(|key| env(key).map(|value| (*key, value))),
-    );
+    version_command
+        .args(&spec.version_args)
+        .env_clear()
+        .envs(env("PATH").map(|value| ("PATH", value)))
+        .env("HOME", probe_home.path())
+        .env("XDG_CONFIG_HOME", probe_home.path().join(".config"))
+        .env("XDG_DATA_HOME", probe_home.path().join(".local/share"));
     let mut stdout = String::new();
     let finished = process::run(
         &mut version_command,
@@ -250,6 +256,30 @@ mod tests {
             "{result:?}"
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+        Ok(())
+    }
+
+    #[test]
+    fn a_probe_does_not_write_to_the_real_home() -> Result<(), Box<dyn std::error::Error>> {
+        let bin = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        fake_codex(
+            bin.path(),
+            "/bin/mkdir -p \"$HOME/.codex/tmp\" && echo 'codex-cli 0.144.5'",
+        )?;
+        let env = |name: &str| -> Option<std::ffi::OsString> {
+            match name {
+                "PATH" => Some(bin.path().as_os_str().to_owned()),
+                "HOME" => Some(home.path().as_os_str().to_owned()),
+                _ => None,
+            }
+        };
+        let setup = probe(HarnessId::Codex, &env)?;
+        assert_eq!(setup.version, "0.144.5");
+        assert!(
+            !home.path().join(".codex").exists(),
+            "version probe polluted real HOME"
+        );
         Ok(())
     }
 }

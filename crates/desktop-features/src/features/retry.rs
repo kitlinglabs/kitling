@@ -5,8 +5,7 @@ use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use gpui::{App, ClickEvent, ElementId, SharedString, Window};
-use gpui_component::button::Button;
-
+use gpui_component::Sizable as _;
 /// A route or pane whose first read failed: an [`ErrorState`] with [`LOAD_FAILED_DESCRIPTION`]
 /// and a neutral [`TRY_AGAIN`] action.
 pub(crate) fn load_failed(
@@ -33,6 +32,9 @@ pub(crate) fn refresh_failed(
     RefreshStatus::failed(
         id,
         message,
-        Button::new(retry_id).label(TRY_AGAIN).on_click(on_retry),
+        app_button(retry_id, ButtonRole::Neutral)
+            .xsmall()
+            .label(TRY_AGAIN)
+            .on_click(on_retry),
     )
 }

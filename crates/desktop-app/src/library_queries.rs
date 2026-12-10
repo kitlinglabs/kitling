@@ -455,6 +455,10 @@ impl LibraryQueryStore {
         self.cache.invalidate(key)
     }
 
+    pub(crate) fn remove(&mut self, key: &LibraryQueryKey) -> bool {
+        self.cache.remove(key)
+    }
+
     pub(crate) fn needs_revalidation(&self, key: &LibraryQueryKey) -> bool {
         self.cache.needs_revalidation(key)
     }

@@ -156,6 +156,7 @@ pub struct PromptView {
     list_scroll: UniformListScrollHandle,
     pub(super) window_drag: WindowDrag,
     list_focus_handle: FocusHandle,
+    empty_action_focus: FocusHandle,
     list_focus_index: Option<usize>,
     prompts: PagedQueryCollection<PromptPage>,
     /// Row names, projected once per accepted page rather than every frame.
@@ -323,6 +324,7 @@ impl PromptView {
             list_scroll: UniformListScrollHandle::new(),
             window_drag: WindowDrag::default(),
             list_focus_handle: cx.focus_handle(),
+            empty_action_focus: cx.focus_handle(),
             list_focus_index: None,
             prompts: PagedQueryCollection::new(PROMPT_PAGE_SIZE, request_handle),
             prompt_rows: Vec::new(),
@@ -829,6 +831,17 @@ impl PromptView {
                     );
                 }
                 self.refresh(cx);
+                // Keep keyboard focus in the editor after Save (clicking Save removes that button).
+                let in_editor = self.title.read(cx).focus_handle(cx).is_focused(window)
+                    || self
+                        .description
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                    || self.body.read(cx).focus_handle(cx).is_focused(window);
+                if !in_editor {
+                    self.body.read(cx).focus_handle(cx).focus(window, cx);
+                }
             }
             AuthoringCompletion::NewerEdits
             | AuthoringCompletion::Conflict
@@ -860,6 +873,11 @@ impl PromptView {
             return;
         }
         self.discard_confirmed(window, cx);
+        if self.pane.is_editing() {
+            self.body.read(cx).focus_handle(cx).focus(window, cx);
+        } else {
+            self.show_list(window, cx);
+        }
     }
 
     /// Escape on unsaved edits: asks first, then throws them away as Cancel does and shows and
@@ -1011,7 +1029,14 @@ impl PromptView {
 
     fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stacked_pane = StackedPane::List;
-        self.list_focus_handle.focus(window, cx);
+        if self.prompts.entries().is_empty()
+            && matches!(self.pane, PromptPane::Empty)
+            && self.query.read(cx).value().trim().is_empty()
+        {
+            self.empty_action_focus.focus(window, cx);
+        } else {
+            self.list_focus_handle.focus(window, cx);
+        }
         cx.notify();
     }
 }

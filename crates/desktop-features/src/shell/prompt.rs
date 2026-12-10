@@ -10,7 +10,7 @@
 //! named by its label, so a scenario act can answer it. Enter picks the OK choice and Escape the
 //! cancel choice, as a native alert does.
 
-use desktop_ui::primitives::button::{ButtonRole, button};
+use desktop_ui::primitives::button::{ButtonRole, ClaimActivationKeys as _, button};
 use gpui::{
     App, Context, ElementId, EventEmitter, FocusHandle, Focusable, KeyDownEvent, PromptButton,
     PromptHandle, PromptLevel, PromptResponse, RenderablePromptHandle, Role, SharedString, Window,
@@ -35,14 +35,36 @@ pub fn render_prompt(
     window: &mut Window,
     cx: &mut App,
 ) -> RenderablePromptHandle {
+    let initial_focus_index = initial_focus_index(level, actions);
     let prompt = cx.new(|cx| ConfirmationPrompt {
         level,
         message: SharedString::from(message.to_owned()),
         detail: detail.map(|detail| SharedString::from(detail.to_owned())),
         actions: actions.to_vec(),
         focus: cx.focus_handle(),
+        initial_focus: cx.focus_handle(),
+        initial_focus_index,
     });
     handle.with_view(prompt, window, cx)
+}
+
+/// The safe button that takes initial focus when a confirmation opens: Cancel for destructive or
+/// warning alerts (so Return never destroys data by surprise), OK for informational confirmations.
+fn initial_focus_index(level: PromptLevel, actions: &[PromptButton]) -> Option<usize> {
+    match level {
+        PromptLevel::Critical | PromptLevel::Warning => actions
+            .iter()
+            .position(PromptButton::is_cancel)
+            .or_else(|| {
+                actions
+                    .iter()
+                    .position(|action| matches!(action, PromptButton::Ok(_)))
+            }),
+        PromptLevel::Info => actions
+            .iter()
+            .position(|action| matches!(action, PromptButton::Ok(_)))
+            .or_else(|| actions.iter().position(PromptButton::is_cancel)),
+    }
 }
 
 struct ConfirmationPrompt {
@@ -51,8 +73,9 @@ struct ConfirmationPrompt {
     detail: Option<SharedString>,
     actions: Vec<PromptButton>,
     focus: FocusHandle,
+    initial_focus: FocusHandle,
+    initial_focus_index: Option<usize>,
 }
-
 impl ConfirmationPrompt {
     /// The index of the action Enter (`Ok`) or Escape (`Cancel`) picks, if the prompt has one.
     fn index_of(&self, wanted: fn(&PromptButton) -> bool) -> Option<usize> {
@@ -91,7 +114,11 @@ impl EventEmitter<PromptResponse> for ConfirmationPrompt {}
 
 impl Focusable for ConfirmationPrompt {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        if self.initial_focus_index.is_some() {
+            self.initial_focus.clone()
+        } else {
+            self.focus.clone()
+        }
     }
 }
 
@@ -112,7 +139,16 @@ impl Render for ConfirmationPrompt {
                 action if action.is_cancel() => 2,
                 _ => 1,
             });
+        } else {
+            // Two choices follow macOS HIG: Cancel on the left, the confirming action on the right.
+            order.sort_by_key(|&index| match &self.actions[index] {
+                action if action.is_cancel() => 0,
+                PromptButton::Ok(_) => 2,
+                _ => 1,
+            });
         }
+        let initial_focus_index = self.initial_focus_index;
+        let initial_focus = self.initial_focus.clone();
         let buttons = order.into_iter().map(|index| {
             let action = &self.actions[index];
             button(
@@ -120,6 +156,10 @@ impl Render for ConfirmationPrompt {
                 self.role_of(action),
             )
             .label(action.label().clone())
+            .claim_activation_keys()
+            .when(Some(index) == initial_focus_index, |this| {
+                this.track_focus(&initial_focus)
+            })
             .when(stacked, Styled::w_full)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(PromptResponse(index));
@@ -150,10 +190,10 @@ impl Render for ConfirmationPrompt {
             .max_w_full()
             .p_6()
             .gap_4()
-            .bg(theme.background)
+            .bg(theme.popover)
             .text_color(theme.foreground)
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.window_border)
             .rounded(theme.radius_lg)
             .shadow_xl()
             .child(
@@ -227,13 +267,16 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let prompt = cx.update(|window, _| desktop_ui::rendered_node(window, "prompt"));
         assert_eq!(
-            (prompt.role(), prompt.label(), prompt.focused()),
+            (prompt.role(), prompt.label()),
             (
                 Some(accesskit::Role::AlertDialog),
                 Some("Clear usage history?"),
-                Some(true)
             )
         );
+        let cancel = cx.update(|window, _| {
+            desktop_ui::rendered_node(window, ElementId::from(("prompt-action", 0usize)))
+        });
+        assert_eq!(cancel.focused(), Some(true));
         cx.simulate_keystrokes("escape");
         assert_eq!(answer.try_recv().ok().flatten(), Some(0));
     }
@@ -265,8 +308,6 @@ mod tests {
         cx.simulate_keystrokes("cmd-enter");
         assert_eq!(answer.try_recv().ok().flatten(), None);
 
-        cx.update(Window::focus_next);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
         let cancel = cx.update(|window, _| {
             desktop_ui::rendered_node(window, ElementId::from(("prompt-action", 0usize)))
         });
@@ -285,6 +326,8 @@ mod tests {
             detail: Some("This can't be undone.".into()),
             actions: vec![PromptButton::ok("Delete"), PromptButton::cancel("Cancel")],
             focus: cx.focus_handle(),
+            initial_focus: cx.focus_handle(),
+            initial_focus_index: Some(1),
         });
         for window in [size(px(1280.), px(800.)), size(px(720.), px(800.))] {
             cx.simulate_resize(window);

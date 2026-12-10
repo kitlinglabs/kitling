@@ -70,7 +70,7 @@ pub(super) struct RunningStrip {
 
 pub(super) fn clock_time(at_ms: i64, zone: chrono::FixedOffset) -> String {
     chrono::DateTime::from_timestamp_millis(at_ms)
-        .map_or_default(|at| at.with_timezone(&zone).format("%H:%M").to_string())
+        .map_or_default(|at| at.with_timezone(&zone).format("%-I:%M %p").to_string())
 }
 
 fn pause_reason(pause: &RunPause, zone: chrono::FixedOffset) -> String {

@@ -449,6 +449,8 @@ impl Render for ShareSheetView {
         match self.part {
             SheetPart::Body => div()
                 .id("share-sheet")
+                .role(Role::Group)
+                .aria_label("Share")
                 .track_focus(&self.focus)
                 .w_full()
                 .child(body),

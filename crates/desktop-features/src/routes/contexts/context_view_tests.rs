@@ -416,7 +416,7 @@ fn sizes_agree_with_the_header_and_say_they_are_tokens(cx: &mut TestAppContext) 
         assert_eq!(node("copy-context".into()).label(), Some("Copy context"));
         assert_eq!(
             node("copy-context-command".into()).label(),
-            Some("Copy command")
+            Some("In Claude Code: /mcp__kitling__ctx-work, copy command")
         );
     });
 }

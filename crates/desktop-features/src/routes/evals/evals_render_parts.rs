@@ -237,7 +237,7 @@ pub(super) fn score_tile(
         .rounded(cx.theme().radius)
         .border_1()
         .border_color(color.opacity(0.5))
-        .bg(color.opacity(0.08))
+        .bg(cx.theme().colors.list.blend(color.opacity(0.08)))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)

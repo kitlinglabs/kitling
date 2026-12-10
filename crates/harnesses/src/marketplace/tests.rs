@@ -528,6 +528,38 @@ fn a_catalog_entry_that_defines_its_plugin_is_read_with_it() -> Result<(), Catal
 }
 
 #[test]
+fn a_non_strict_catalog_entry_with_root_source_imports_only_its_listed_skills()
+-> Result<(), CatalogError> {
+    let catalog = parse_catalog(
+        br#"{"name": "anthropic-agent-skills", "plugins": [
+            {"name": "claude-api", "source": "./", "strict": false,
+             "skills": ["./skills/claude-api"]},
+            {"name": "document-skills", "source": "./", "strict": false,
+             "skills": ["./skills/docx", "./skills/pdf"]}
+        ]}"#,
+        "github.com/anthropics/skills",
+    )?;
+    let claude_api = catalog
+        .plugin(&name("claude-api"))
+        .ok_or(CatalogError::Missing)?;
+    let files = [
+        file("skills/claude-api/SKILL.md", "api"),
+        file("skills/docx/SKILL.md", "docx"),
+        file("skills/pdf/SKILL.md", "pdf"),
+        file("skills/other/SKILL.md", "other"),
+    ];
+    let contents = plugin_contents(
+        &files,
+        claude_api.definition.as_ref().map(PluginDefinition::as_str),
+    )?;
+    assert_eq!(
+        contents.members,
+        [(Some(path("skills/claude-api")), ResourceKind::Skill)]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_catalog_reads_at_most_a_thousand_plugins() -> Result<(), CatalogError> {
     let plugins = (0..MAX_CATALOG_PLUGINS + 5)
         .map(|index| format!(r#"{{"name": "p{index}", "source": "./p{index}"}}"#))

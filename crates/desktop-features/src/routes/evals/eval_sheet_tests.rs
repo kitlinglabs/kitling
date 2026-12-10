@@ -115,7 +115,7 @@ fn the_sheet_s_words() {
     assert_eq!(save_label(13), "Save 13 cases");
     assert_eq!(save_label(1), "Save 1 case");
     assert_eq!(save_label(0), "Save");
-    assert_eq!(saving_makes(3), "Saving makes v3");
+    assert_eq!(saving_makes(3), "Saving creates v3");
     assert_eq!(
         CaseSection::ALL.map(|section| remove_label(section, 1)),
         [
@@ -174,7 +174,7 @@ fn the_sheet_s_words() {
 fn drafting_says_how_long_it_has_taken() {
     assert_eq!(
         drafting_line(Duration::from_secs(4)),
-        "Drafting cases from SKILL.md…"
+        "Drafting cases from SKILL.md"
     );
     assert_eq!(
         drafting_line(Duration::from_secs(24)),
@@ -185,8 +185,8 @@ fn drafting_says_how_long_it_has_taken() {
         "Drafting cases from SKILL.md · 1:12"
     );
     assert_eq!(
-        drafting_note(Duration::from_secs(24), Some("haiku")),
-        "Usually under a minute, on Claude Code · haiku."
+        drafting_note(Duration::from_secs(24), Some("Haiku 5.5")),
+        "Usually under a minute, on Claude Code (Haiku 5.5)."
     );
     assert_eq!(
         drafting_note(Duration::from_secs(24), None),
@@ -244,7 +244,7 @@ fn reading_and_drafting_show_a_busy_line_and_no_save() {
         sheet
             .drafting_note(Duration::from_secs(24), Some("haiku"))
             .as_deref(),
-        Some("Usually under a minute, on Claude Code · haiku.")
+        Some("Usually under a minute, on Claude Code (haiku).")
     );
     assert!(sheet.offers_write_own());
     assert!(!sheet.shows_cases());

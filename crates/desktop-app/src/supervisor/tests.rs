@@ -461,6 +461,30 @@ fn filesystem_invalidation_preserves_unrelated_resource_details() {
         subscriber_delivery::deliver_query_update(&mut state, library, &key);
     }
     assert_eq!(next_detail_read(&state, library), None);
+
+    // Deleting a Resource evicts its cached detail and clears any subscriber's shown_resource
+    // so subsequent reconciles never re-enqueue a ReadResource for the deleted ID.
+    show_detail(registration(&mut state, library), Some("first"));
+    let delete_keys = subscriber_delivery::invalidate_mutation_queries(
+        registration(&mut state, library),
+        &engine::mutations::MutationOutcome::ResourceDeleted {
+            resource_id: crate::test_id::<domain::identifiers::ResourceId>("first"),
+            native_artifact_count: 0,
+        },
+    );
+    assert!(
+        !delete_keys.contains(&LibraryQueryKey::ResourceDetail(crate::test_id::<
+            domain::identifiers::ResourceId,
+        >("first")))
+    );
+    assert_eq!(
+        detail_state(&state, library, "first"),
+        QueryLoadState::NeverLoaded
+    );
+    for key in delete_keys {
+        subscriber_delivery::deliver_query_update(&mut state, library, &key);
+    }
+    assert_eq!(next_detail_read(&state, library), None);
 }
 
 #[test]

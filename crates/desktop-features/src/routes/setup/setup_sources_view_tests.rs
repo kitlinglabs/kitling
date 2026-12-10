@@ -28,13 +28,16 @@ fn typing_a_suggestion_being_read_keeps_it_when_the_read_fails(cx: &mut TestAppC
             let identity = view.rows[0].identity();
             view.apply_read(
                 &identity,
-                SetupSourceRead::Failed("Not found".to_owned()),
+                SetupSourceRead::Failed {
+                    message: "Not found".to_owned(),
+                    retryable: false,
+                },
                 window,
                 cx,
             );
             assert_eq!(view.rows.len(), 1);
             assert_eq!(view.rows[0].origin, SourceOrigin::Typed);
-            assert!(matches!(&view.rows[0].state, SourceState::Failed(message) if message == "Not found"));
+            assert!(matches!(&view.rows[0].state, SourceState::Failed { message, .. } if message == "Not found"));
         });
     });
 }
@@ -51,7 +54,10 @@ fn a_failed_row_can_be_removed(cx: &mut TestAppContext) {
         .expect("a GitHub address");
     view.update(cx, |view, cx| {
         let mut row = SourceRow::new(source, SourceOrigin::Typed);
-        row.state = SourceState::Failed("Repository not found".to_owned());
+        row.state = SourceState::Failed {
+            message: "Repository not found".to_owned(),
+            retryable: false,
+        };
         view.rows.push(row);
         cx.notify();
     });

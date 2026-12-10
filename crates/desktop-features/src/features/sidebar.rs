@@ -33,8 +33,7 @@ pub fn sidebar_divided_section(
     SidebarGroup::new(name).show_label(false).child(
         SidebarMenu::new()
             .gap_1p5()
-            .mt_3()
-            .pt_3()
+            .pt_2()
             .border_t_1()
             .border_color(cx.theme().sidebar_border)
             .children(items),
@@ -46,6 +45,13 @@ pub fn sidebar_labeled_section(
     items: impl IntoIterator<Item = SidebarMenuItem>,
 ) -> SidebarGroup<SidebarMenu> {
     SidebarGroup::new(name).child(SidebarMenu::new().gap_1p5().children(items))
+}
+
+pub fn sidebar_compact_labeled_section(
+    name: impl Into<SharedString>,
+    items: impl IntoIterator<Item = SidebarMenuItem>,
+) -> SidebarGroup<SidebarMenu> {
+    SidebarGroup::new(name).child(SidebarMenu::new().gap_0p5().children(items))
 }
 
 /// Keeps Kitling's native macOS sidebar geometry around a gpui-component sidebar.

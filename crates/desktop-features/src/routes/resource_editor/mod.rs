@@ -147,8 +147,8 @@ pub(crate) fn render_resource_editor_body(
         .flex()
         .flex_col()
         .gap(px(if create_dialog { 12. } else { 20. }))
-        .pb(if create_dialog { px(16.) } else { px(24.) })
-        .when(create_dialog, |this| this.flex_1().min_h(px(560.)))
+        .pb(if create_dialog { px(4.) } else { px(24.) })
+        .when(create_dialog, |this| this.flex_1().min_h_0())
         .child(EditorFields {
             view: view.clone(),
             create_dialog,
@@ -348,7 +348,7 @@ fn render_editor_content(
         .flex_col()
         .when(!create_dialog, gpui::Styled::flex_shrink_0)
         // Low enough that the whole form fits the dialog in an 800 px window.
-        .when(create_dialog, |this| this.flex_1().min_h(px(192.)))
+        .when(create_dialog, |this| this.flex_1().min_h(px(120.)))
         .gap(px(if create_dialog { 12. } else { 16. }))
         .child(
             div()

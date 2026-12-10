@@ -53,6 +53,11 @@ pub fn supports_kind(harness: HarnessId, kind: ResourceKind) -> bool {
     harnesses::adapter::supports_resource_kind(harness, kind)
 }
 
+#[must_use]
+pub fn supports_usage(harness: HarnessId) -> bool {
+    !harnesses::spec::spec(harness).usage.is_empty()
+}
+
 fn rejected(error: &SpecError) -> RejectedHarnessSpec {
     match error {
         SpecError::Io { path, .. } => RejectedHarnessSpec::Unreadable { path: path.clone() },

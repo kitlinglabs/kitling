@@ -36,7 +36,7 @@ pub(crate) fn prompt_draft_recovery(
     let (title, detail, restore_label) = if compatible {
         (
             "Restore unsaved changes?",
-            "Kitling found a local draft for this version of the Resource.",
+            "Kitling found a local draft for this version of the resource.",
             "Restore draft",
         )
     } else {

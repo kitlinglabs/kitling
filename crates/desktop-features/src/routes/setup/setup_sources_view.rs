@@ -316,11 +316,11 @@ impl SetupSourcesView {
             }
             // A suggestion nobody asked for is dropped; an organization's repository says why
             // it can't be read, since it is the person's own.
-            SetupSourceRead::Failed(_) if !add && origin == SourceOrigin::Suggested => {
+            SetupSourceRead::Failed { .. } if !add && origin == SourceOrigin::Suggested => {
                 self.rows.remove(index);
             }
-            SetupSourceRead::Failed(message) => {
-                self.rows[index].state = SourceState::Failed(message);
+            SetupSourceRead::Failed { message, retryable } => {
+                self.rows[index].state = SourceState::Failed { message, retryable };
             }
         }
         cx.notify();
@@ -558,16 +558,18 @@ impl SetupSourcesView {
                 status_line(("setup-source-status", index), status, tone, icon, cx)
                     .into_any_element()
             },
-            action
-                .map(IntoElement::into_any_element)
-                .map(|action| match remove {
-                    Some(remove) => h_flex()
+            match (action.map(IntoElement::into_any_element), remove) {
+                (Some(action), Some(remove)) => Some(
+                    h_flex()
                         .gap_1()
                         .child(action)
                         .child(remove)
                         .into_any_element(),
-                    None => action,
-                }),
+                ),
+                (Some(action), None) => Some(action),
+                (None, Some(remove)) => Some(remove),
+                (None, None) => None,
+            },
             cx,
         );
         let picker = match &row.state {
@@ -892,7 +894,9 @@ impl Render for SetupSourcesView {
                     .items_start()
                     .child(
                         v_flex()
-                            .w(px(560.))
+                            .flex_1()
+                            .min_w_0()
+                            .max_w(px(560.))
                             .gap_1p5()
                             .child(Input::new(&input).aria_label(FIELD_LABEL))
                             .child(hint),
@@ -900,6 +904,7 @@ impl Render for SetupSourcesView {
                     .child(
                         app_button("setup-source-add", ButtonRole::Neutral)
                             .label("Add")
+                            .h(px(32.))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_typed(window, cx)),
                             ),

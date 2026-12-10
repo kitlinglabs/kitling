@@ -77,12 +77,21 @@ impl LibraryLock {
         let identity = (metadata.dev(), metadata.ino());
         let this_thread = thread::current().id();
         let unavailable = |in_process: bool| {
-            tracing::warn!(
-                path = %path.display(),
-                process_id = std::process::id(),
-                in_process,
-                "library writer lock unavailable"
-            );
+            if in_process && in_process_holder == InProcessHolder::Fail {
+                tracing::debug!(
+                    path = %path.display(),
+                    process_id = std::process::id(),
+                    in_process,
+                    "library writer lock busy; skipping non-blocking acquire"
+                );
+            } else {
+                tracing::warn!(
+                    path = %path.display(),
+                    process_id = std::process::id(),
+                    in_process,
+                    "library writer lock unavailable"
+                );
+            }
             AuthoringError::Locked { path: path.clone() }
         };
         // Writers of this process queue: execution lanes run concurrently, so a read lane that

@@ -31,7 +31,6 @@ use gpui::{
 use gpui_base::{TestSupportExt as _, Toolbar};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
-    alert::Alert,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     group_box::{GroupBox, GroupBoxVariants as _},
@@ -50,7 +49,7 @@ const PAGE_MAX_WIDTH: f32 = 960.;
 const ROW_NAME_WIDTH: f32 = 240.;
 const ROW_TOKENS_WIDTH: f32 = 104.;
 const TRIM_SELECT_WIDTH: f32 = 36.;
-const TRIM_DETAIL_WIDTH: f32 = 140.;
+const TRIM_DETAIL_WIDTH: f32 = 112.;
 const TRIM_EVERY_SESSION_WIDTH: f32 = 112.;
 const TRIM_EACH_USE_WIDTH: f32 = 128.;
 const MENU_WIDTH: f32 = 44.;
@@ -95,11 +94,22 @@ enum PeriodControl {
 }
 
 impl PeriodControl {
-    fn for_page(has_library: bool, page: Option<&UsagePage>) -> Self {
-        if !has_library || page.is_some_and(|page| page.notice == Some(UsageNotice::Unavailable)) {
-            Self::Hidden
-        } else {
-            Self::Shown
+    const fn for_page(has_library: bool, page: Option<&UsagePage>, has_shown: bool) -> Self {
+        if !has_library {
+            return Self::Hidden;
+        }
+        match page {
+            Some(page)
+                if matches!(
+                    page.notice,
+                    Some(UsageNotice::Unavailable | UsageNotice::NoSessionsYet)
+                ) =>
+            {
+                Self::Hidden
+            }
+            Some(_) => Self::Shown,
+            None if has_shown => Self::Shown,
+            None => Self::Hidden,
         }
     }
 }
@@ -974,7 +984,7 @@ impl UsageView {
     fn content(&self, page: &UsagePage, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut content = Vec::new();
         if let Some(notice) = page.notice {
-            content.push(notice_alert(notice));
+            content.push(notice_alert(notice, cx));
         }
         if page.headline.is_some() || page.context.is_some() {
             content.push(Self::context(
@@ -1043,13 +1053,13 @@ impl UsageView {
                             cx,
                         )),
                 )
-                .child(section(
-                    "usage-trim",
-                    copy::TRIM_HEADING,
-                    copy::TRIM_DESCRIPTION,
-                    rows,
-                    cx,
-                ))
+                .child(
+                    v_flex()
+                        .id("usage-trim")
+                        .gap_3()
+                        .child(Skeleton::new().w(px(160.)).h_4())
+                        .child(rows),
+                )
                 .into_any_element(),
         ]
     }
@@ -1081,7 +1091,11 @@ impl Render for UsageView {
         } else {
             Self::loading(cx)
         };
-        let period_control = PeriodControl::for_page(self.has_library(), page.as_deref());
+        let period_control = PeriodControl::for_page(
+            self.has_library(),
+            page.as_deref(),
+            self.read.shown().is_some(),
+        );
         v_flex()
             .id("usage-route")
             .test_support()
@@ -1253,6 +1267,7 @@ fn open_link(
     let view = cx.weak_entity();
     let resource_id = resource_id.clone();
     quiet_open_button(id, name.to_owned(), cx)
+        .text_color(cx.theme().foreground)
         .max_w_full()
         .when_some(evidence.map(str::to_owned), Button::tooltip)
         .on_click(move |_, _, cx| {
@@ -1446,8 +1461,37 @@ fn label_on(fill: Hsla) -> Hsla {
     }
 }
 
-fn notice_alert(notice: UsageNotice) -> AnyElement {
-    Alert::info("usage-notice", notice.description())
-        .title(notice.title())
+fn notice_alert(notice: UsageNotice, cx: &App) -> AnyElement {
+    let title = notice.title();
+    let description = notice.description();
+    let theme = cx.theme();
+    h_flex()
+        .id("usage-notice")
+        .test_support()
+        .role(Role::Note)
+        .aria_label(format!("{title}. {description}"))
+        .w_full()
+        .gap_3()
+        .items_start()
+        .px_4()
+        .py_3()
+        .rounded(theme.radius_lg)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.colors.list)
+        .child(
+            Icon::new(IconName::Info)
+                .small()
+                .mt_0p5()
+                .text_color(theme.info),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().text_color(theme.muted_foreground).child(description)),
+        )
         .into_any_element()
 }

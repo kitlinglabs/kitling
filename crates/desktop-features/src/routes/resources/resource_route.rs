@@ -1190,6 +1190,9 @@ impl ResourceRoute {
 
     pub(crate) fn clear_detail(&mut self, cx: &mut Context<Self>) {
         self.workflow.inspector.clear_detail();
+        self.library.update(cx, |library, _| {
+            library.session_mut().unbind_resource_detail_query();
+        });
         self.loading_delay.cancel();
         self.write_inspector_pending(cx);
         self.update_resource_inspector(cx, ResourceInspectorView::clear_detail);

@@ -68,6 +68,7 @@ impl Styled for ErrorState {
 impl RenderOnce for ErrorState {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let label = self.label();
+        let title_id = SharedString::from(format!("{}-title", self.id));
         let muted = cx.theme().muted_foreground;
         let empty = Empty::new()
             .header(
@@ -82,7 +83,7 @@ impl RenderOnce for ErrorState {
                         EmptyTitle::new()
                             .text_lg()
                             .font_semibold()
-                            .child(self.title),
+                            .child(super::heading::heading(title_id, self.title, 2)),
                     )
                     .when(!self.description.is_empty(), |header| {
                         header.description(EmptyDescription::new().child(self.description))

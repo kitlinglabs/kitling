@@ -56,7 +56,7 @@ fn the_sidebar_says_a_run_is_going_its_time_left_or_why_it_waits(cx: &mut gpui::
         read(live_run(false), FOUR_MIN, Some(limit()), cx),
         SidebarRun {
             time: Some("Paused".to_owned()),
-            label: "Evals, a run is paused: Claude Code usage limit. Resumes at 15:00".to_owned(),
+            label: "Evals, a run is paused: Claude Code usage limit. Resumes at 3:00 PM".to_owned(),
             paused: true,
         }
     );
@@ -304,9 +304,9 @@ fn a_later_pass_keeps_counting_and_a_long_run_stops_guessing(cx: &mut gpui::Test
     let (strip, tries) = strip.unwrap_or_else(|| panic!("the person's run has a strip"));
     assert_eq!(
         (strip.line.as_ref(), strip.time, strip.percent, tries.len()),
-        ("Starting…", None, 0, 0)
+        ("Starting", None, 0, 0)
     );
-    assert_eq!(row, "Running…");
+    assert_eq!(row, "Running");
 }
 
 #[test]
@@ -329,7 +329,7 @@ fn the_last_result_says_which_version_and_when() {
 fn a_paused_run_says_where_it_stopped_why_and_what_it_waits_for(cx: &mut gpui::TestAppContext) {
     let (strip, row, _) = read_run(live_run(false), FOUR_MIN, Some(limit()), cx);
     let (strip, _) = strip.unwrap_or_else(|| panic!("the person's run has a strip"));
-    let line = "Paused at 3 of 6 trials: Claude Code usage limit. Resumes at 15:00.";
+    let line = "Paused at 3 of 6 trials: Claude Code usage limit. Resumes at 3:00 PM.";
     assert_eq!(
         (
             strip.line.as_ref(),
@@ -348,7 +348,7 @@ fn a_paused_run_says_where_it_stopped_why_and_what_it_waits_for(cx: &mut gpui::T
             Some("Triggers 1 of 1 so far · Task 1 of 2 so far"),
         )
     );
-    assert_eq!(row, "Paused · resumes 15:00");
+    assert_eq!(row, "Paused · resumes 3:00 PM");
 
     let table = [
         (

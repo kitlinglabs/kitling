@@ -149,6 +149,12 @@ impl ShellState {
         current: NavigationLocation,
         cx: &mut Context<Self>,
     ) {
+        // Setup is never kept in Back/Forward history once the person leaves it.
+        if previous.route == Route::Setup && current.route != Route::Setup {
+            self.history.replace_and_truncate(current);
+            cx.notify();
+            return;
+        }
         let replaced = self.history.current() != &previous;
         if replaced {
             self.history.replace(previous);
@@ -168,7 +174,22 @@ impl ShellState {
     }
 
     pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) -> Option<NavigationLocation> {
-        let location = self.history.go_back();
+        let location = if self.history.current().route == Route::Setup {
+            self.history.pop_current_and_go_back()
+        } else {
+            self.history.go_back()
+        };
+        if location.is_some() {
+            cx.notify();
+        }
+        location
+    }
+
+    pub(crate) fn discard_current_and_go_back(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<NavigationLocation> {
+        let location = self.history.pop_current_and_go_back();
         if location.is_some() {
             cx.notify();
         }

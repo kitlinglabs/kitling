@@ -56,6 +56,29 @@ where
         self.entries[self.index] = entry;
     }
 
+    /// Replaces the current entry with `entry`, drops any forward branch, and collapses a
+    /// duplicate if the entry right before it already equals `entry`.
+    pub fn replace_and_truncate(&mut self, entry: T) {
+        self.entries.truncate(self.index + 1);
+        if self.index > 0 && self.entries[self.index - 1] == entry {
+            self.entries.pop();
+            self.index -= 1;
+        } else {
+            self.entries[self.index] = entry;
+        }
+    }
+
+    /// Moves back one entry and drops the entry being left (plus any forward branch).
+    pub fn pop_current_and_go_back(&mut self) -> Option<T> {
+        if !self.can_go_back() {
+            return None;
+        }
+
+        self.index -= 1;
+        self.entries.truncate(self.index + 1);
+        Some(self.current().clone())
+    }
+
     pub fn go_back(&mut self) -> Option<T> {
         if !self.can_go_back() {
             return None;
@@ -111,5 +134,33 @@ mod tests {
         assert_eq!(history.go_back(), None);
         assert_eq!(history.go_forward(), Some("resource"));
         assert_eq!(history.go_forward(), None);
+    }
+
+    #[test]
+    fn replace_and_truncate_replaces_current_and_collapses_duplicate_previous() {
+        let mut first_run = NavigationHistory::new("setup");
+        first_run.replace_and_truncate("resources");
+        assert_eq!(first_run.current(), &"resources");
+        assert!(!first_run.can_go_back());
+        assert!(!first_run.can_go_forward());
+
+        let mut rerun = NavigationHistory::new("resources");
+        rerun.push("setup");
+        rerun.replace_and_truncate("resources");
+        assert_eq!(rerun.current(), &"resources");
+        assert!(!rerun.can_go_back());
+        assert!(!rerun.can_go_forward());
+    }
+
+    #[test]
+    fn pop_current_and_go_back_drops_the_left_entry_from_forward_history() {
+        let mut history = NavigationHistory::new("resources");
+        history.push("settings");
+        history.push("setup");
+
+        assert_eq!(history.pop_current_and_go_back(), Some("settings"));
+        assert!(!history.can_go_forward());
+        assert!(history.can_go_back());
+        assert_eq!(history.current(), &"settings");
     }
 }

@@ -44,15 +44,15 @@ pub(crate) fn on_github(page: &str) -> bool {
     page.starts_with("https://github.com/")
 }
 pub(crate) const ADDED: &str = "Added";
-pub(crate) const COULDNT_REFRESH: &str = "Couldn't refresh picks";
-pub(crate) const COULDNT_LOAD: &str = "Couldn't load picks";
+pub(crate) const COULDNT_REFRESH: &str = "Couldn’t refresh picks";
+pub(crate) const COULDNT_LOAD: &str = "Couldn’t load picks";
 pub(crate) const REFRESH_PICKS: &str = "Refresh picks";
 pub(crate) const NOTHING_HERE: &str = "Nothing here yet";
 pub(crate) const LOADING_PICKS: &str = "Loading picks";
 pub(crate) const REFRESHING_PICKS: &str = "Refreshing picks";
 pub(crate) const INSTRUCTIONS: &str = "Instructions";
 pub(crate) const LOADING_INSTRUCTIONS: &str = "Loading instructions";
-pub(crate) const COULDNT_LOAD_INSTRUCTIONS: &str = "Couldn't load the instructions";
+pub(crate) const COULDNT_LOAD_INSTRUCTIONS: &str = "Couldn’t load the instructions";
 pub(crate) const INSTRUCTIONS_SHORTENED: &str = "Shortened here. The source has the rest.";
 
 pub(crate) const PLUGINS: &str = "Plugins";
@@ -421,8 +421,8 @@ pub(crate) fn install_label(entry: &CatalogEntry) -> String {
 
 // Search (design spec S7b)
 
-pub(crate) const SEARCH_LABEL: &str = "Search";
-pub(crate) const SEARCH_PLACEHOLDER: &str = SEARCH_LABEL;
+pub(crate) const SEARCH_LABEL: &str = "Search Discover";
+pub(crate) const SEARCH_PLACEHOLDER: &str = "Search skills";
 pub(crate) const RESULTS: &str = "Results";
 pub(crate) const NO_MATCHES: &str = "No matches";
 pub(crate) const SHOW_PLUGINS: &str = "Show plugins";

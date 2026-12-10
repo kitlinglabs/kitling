@@ -74,15 +74,16 @@ impl Styled for EmptyState {
 impl RenderOnce for EmptyState {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let label = format!("{}. {}", self.title, self.description);
+        let title_id = SharedString::from(format!("{}-title", self.id));
         let empty = Empty::new()
             .header(
                 EmptyHeader::new()
-                    // Kitling's route-level empty title keeps the heading scale.
+                    // Kitling's route-level empty title keeps the heading scale and Heading role.
                     .title(
                         EmptyTitle::new()
                             .text_2xl()
                             .font_semibold()
-                            .child(self.title),
+                            .child(super::heading::heading(title_id, self.title, 2)),
                     )
                     .description(EmptyDescription::new().child(self.description)),
             )

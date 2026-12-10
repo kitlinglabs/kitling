@@ -202,6 +202,8 @@ impl Render for SourceFolderView {
         };
         v_flex()
             .id("source-folder")
+            .role(Role::Group)
+            .aria_label("Choose a folder")
             .track_focus(&self.focus)
             .gap(px(16.))
             .child(body)

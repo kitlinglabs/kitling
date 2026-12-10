@@ -27,8 +27,13 @@ const POPOVER_WIDTH: f32 = 440.;
 const ROW_LABEL_WIDTH: f32 = 100.;
 
 impl EvalsView {
-    pub(super) fn render_run_action(&self, cx: &Context<Self>) -> AnyElement {
-        let button = app_button("evals-run", ButtonRole::Primary)
+    pub(super) fn render_run_action(&self, primary: bool, cx: &Context<Self>) -> AnyElement {
+        let role = if primary {
+            ButtonRole::Primary
+        } else {
+            ButtonRole::Neutral
+        };
+        let button = app_button("evals-run", role)
             .label(copy::RUN)
             .icon(Icon::empty().path(crate::features::sidebar::EVALS_ICON_PATH));
         if !self.can_run(cx) {
@@ -206,6 +211,23 @@ fn popover_content(
     body.child(buttons(model, view)).into_any_element()
 }
 
+fn radio_dot(selected: bool, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .size(px(14.))
+        .flex_none()
+        .rounded_full()
+        .border_1()
+        .border_color(if selected { theme.primary } else { theme.input })
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(selected, |this| {
+            this.child(div().size(px(6.)).rounded_full().bg(theme.primary))
+        })
+        .into_any_element()
+}
+
 fn depth_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> AnyElement {
     RadioGroup::new("evals-run-popover-depth")
         .aria_label(run_popover::TRIALS_ROW)
@@ -221,10 +243,12 @@ fn depth_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> 
                 false,
                 cx,
             )
-            // Selected by its active background, not a brand-colored outline (DESIGN.md).
-            .border_color(cx.theme().border)
             .px_2()
             .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(radio_dot(option.selected, cx))
             .child(option.label.clone())
             .on_change(move |_, _, _, cx| {
                 let _ = view.update(cx, |view, cx| {
@@ -250,9 +274,12 @@ fn case_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> A
                 false,
                 cx,
             )
-            .border_color(cx.theme().border)
             .px_2()
             .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(radio_dot(option.selected, cx))
             .child(option.label.clone())
             .on_change(move |_, _, _, cx| {
                 let _ = view.update(cx, |view, cx| {

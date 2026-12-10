@@ -37,7 +37,8 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
-    sidebar::{Sidebar, SidebarCollapsible, SidebarMenuItem},
+    sidebar::{Sidebar, SidebarCollapsible, SidebarItem as _, SidebarMenuItem},
+    v_flex,
 };
 use gpui_updater::{UpdateStatus, Updater};
 use std::path::PathBuf;
@@ -230,6 +231,7 @@ impl PrimarySidebarView {
                 let count = SharedString::from(tag.resource_count.to_string());
                 SidebarMenuItem::new(tag.name.clone())
                     .id(keyed_id("primary-nav-tag", tag.name.clone()))
+                    .py_1()
                     .icon(tag_icon())
                     .accessibility_label(sidebar_tag_label(tag))
                     .active(on_library && self.tag_page.as_deref() == Some(tag.name.as_str()))
@@ -253,20 +255,24 @@ impl PrimarySidebarView {
             } else {
                 IconName::ChevronDown
             };
-            items.push(
-                SidebarMenuItem::new(toggle)
-                    .id("primary-nav-tags-toggle")
-                    .icon(Icon::new(icon).text_color(cx.theme().muted_foreground))
-                    .label_style(
-                        gpui::StyleRefinement::default().text_color(cx.theme().muted_foreground),
-                    )
-                    .on_click(move |_, _, cx| {
-                        let _ = sidebar.update(cx, |sidebar, cx| {
-                            sidebar.tags_expanded = !sidebar.tags_expanded;
-                            cx.notify();
-                        });
-                    }),
-            );
+            let item = SidebarMenuItem::new(toggle)
+                .id("primary-nav-tags-toggle")
+                .py_1()
+                .icon(Icon::new(icon).text_color(cx.theme().muted_foreground))
+                .label_style(
+                    gpui::StyleRefinement::default().text_color(cx.theme().muted_foreground),
+                )
+                .on_click(move |_, _, cx| {
+                    let _ = sidebar.update(cx, |sidebar, cx| {
+                        sidebar.tags_expanded = !sidebar.tags_expanded;
+                        cx.notify();
+                    });
+                });
+            if self.tags_expanded {
+                items.insert(0, item);
+            } else {
+                items.push(item);
+            }
         }
         items
     }
@@ -537,7 +543,7 @@ impl PrimarySidebarView {
 }
 
 impl Render for PrimarySidebarView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (route, collapsed, surface_mode) = {
             let state = self.shell_state.read(cx);
             (
@@ -557,7 +563,7 @@ impl Render for PrimarySidebarView {
                 cx,
             );
         }
-        let sidebar = self.render_sidebar_content(route, background, cx);
+        let sidebar = self.render_sidebar_content(route, background, window, cx);
         sidebar_frame(
             "primary-navigation-frame",
             "Kitling sidebar",
@@ -574,8 +580,9 @@ impl PrimarySidebarView {
         &self,
         route: Route,
         background: gpui::Hsla,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let root_focus = self.shell_state.read(cx).root_focus().clone();
 
         let on_library = route == Route::Resources;
@@ -626,13 +633,26 @@ impl PrimarySidebarView {
         );
         let evals_item = self.render_evals_item(route, root_focus.clone(), cx);
 
-        let footer = h_flex()
+        let footer_buttons = h_flex()
             .id("primary-sidebar-footer")
             .w_full()
             .px_1()
             .gap_1()
             .child(self.render_settings_button(root_focus.clone(), cx))
             .child(self.render_help_button(root_focus, cx));
+        // Keep Insights (Usage, Evals) pinned above Settings/Help so expanding Tags or Projects
+        // never pushes primary navigation routes out of the sidebar at 800 pt.
+        let footer = v_flex()
+            .w_full()
+            .gap_1()
+            .child(
+                sidebar_divided_section("Insights", [usage_item, evals_item], cx).render(
+                    "primary-nav-insights",
+                    window,
+                    cx,
+                ),
+            )
+            .child(footer_buttons);
 
         Sidebar::new("primary-navigation")
             .w(SIDEBAR_MEASUREMENTS.width(false))
@@ -651,13 +671,10 @@ impl PrimarySidebarView {
                 sidebar.child(sidebar_labeled_section(SUGGESTED_LABEL, suggestions))
             })
             .when(!tags.is_empty(), |sidebar| {
-                sidebar.child(sidebar_labeled_section(TAGS, tags))
+                sidebar.child(crate::features::sidebar::sidebar_compact_labeled_section(
+                    TAGS, tags,
+                ))
             })
-            .child(sidebar_divided_section(
-                "Insights",
-                [usage_item, evals_item],
-                cx,
-            ))
             .footer(footer)
     }
 }

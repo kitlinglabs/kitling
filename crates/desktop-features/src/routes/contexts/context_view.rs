@@ -107,6 +107,8 @@ pub struct ContextView {
     list_scroll: UniformListScrollHandle,
     pub(super) window_drag: WindowDrag,
     list_focus_handle: FocusHandle,
+    detail_title_focus: FocusHandle,
+    empty_action_focus: FocusHandle,
     list_focus_index: Option<usize>,
     collections: PagedQueryCollection<ContextCollectionPage>,
     visible: Vec<usize>,
@@ -322,6 +324,8 @@ impl ContextView {
             list_scroll: UniformListScrollHandle::new(),
             window_drag: WindowDrag::default(),
             list_focus_handle: cx.focus_handle(),
+            detail_title_focus: cx.focus_handle(),
+            empty_action_focus: cx.focus_handle(),
             list_focus_index: None,
             collections: PagedQueryCollection::new(CONTEXT_PAGE_SIZE, request_handle),
             visible: Vec::new(),
@@ -846,7 +850,14 @@ impl ContextView {
 
     fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stacked_pane = StackedPane::List;
-        self.list_focus_handle.focus(window, cx);
+        if self.collections.entries().is_empty()
+            && self.detail.is_none()
+            && self.query.read(cx).value().trim().is_empty()
+        {
+            self.empty_action_focus.focus(window, cx);
+        } else {
+            self.list_focus_handle.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -1013,6 +1024,7 @@ impl ContextView {
         let initial = collection.description.clone();
         self.open_text_dialog(
             "Describe this context",
+            "Description",
             "What a session uses it for",
             &initial,
             false,

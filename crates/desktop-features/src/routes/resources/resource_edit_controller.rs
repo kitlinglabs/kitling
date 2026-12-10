@@ -531,6 +531,12 @@ impl ResourceRoute {
             .edit
             .session
             .as_ref()
+            .filter(|session| {
+                !matches!(
+                    session.status(),
+                    ResourceEditStatus::Clean | ResourceEditStatus::Saving
+                )
+            })
             .map(|session| session.current_snapshot().clone())
         else {
             return;
@@ -595,6 +601,7 @@ impl ResourceRoute {
         draft_id: Option<DraftId>,
         cx: &mut Context<Self>,
     ) {
+        self.workflow.edit.draft_write.cancel();
         let mutation = LibraryMutation::UpdateResource {
             input: UpdateResourceInput {
                 id: request.resource_id().clone(),
@@ -734,9 +741,12 @@ impl ResourceRoute {
             head_revision_id,
         );
         cx.notify();
-        if clean && let Some(draft_id) = draft_id {
-            self.workflow.edit.drafts.set(DraftPersistence::Clean);
-            self.clear_resource_edit_draft(resource_id.clone(), draft_id, draft_handle, cx);
+        if clean {
+            self.workflow.edit.draft_write.cancel();
+            if let Some(draft_id) = draft_id {
+                self.workflow.edit.drafts.set(DraftPersistence::Clean);
+                self.clear_resource_edit_draft(resource_id.clone(), draft_id, draft_handle, cx);
+            }
         }
         self.library
             .update(cx, LibrarySessionController::request_library_resource_page);

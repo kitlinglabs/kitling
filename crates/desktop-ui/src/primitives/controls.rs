@@ -28,7 +28,12 @@ pub fn choice(
         .disabled(disabled)
         .selectable_surface(SurfaceFill::Flush, checked, disabled, cx)
         .text_color(cx.theme().foreground)
-        .when(checked, |this| this.border_color(cx.theme().primary))
+        .when(checked, |this| {
+            // Neutral raised selection so persimmon stays reserved for keyboard focus (`ring`).
+            this.bg(cx.theme().tab_active)
+                .border_color(cx.theme().input)
+                .font_weight(gpui::FontWeight::MEDIUM)
+        })
 }
 
 #[cfg(test)]

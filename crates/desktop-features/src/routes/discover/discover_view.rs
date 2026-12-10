@@ -143,7 +143,7 @@ const THREE_COLUMNS_FROM: f32 = 1040.;
 pub(super) const DETAIL_WIDTH: f32 = 680.;
 /// Follow's width, Follow or Unfollow, so the source link beside it never moves.
 const FOLLOW_WIDTH: f32 = 96.;
-const TWO_COLUMNS_FROM: f32 = 760.;
+const TWO_COLUMNS_FROM: f32 = 640.;
 
 /// The key context that binds Escape to [`CloseDiscoverDetail`] while a detail, a marketplace,
 /// or a search shows.

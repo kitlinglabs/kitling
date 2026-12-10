@@ -238,8 +238,8 @@ fn a_stopped_run_offers_to_finish_and_shows_no_score() {
         assert_eq!(row_label(&card), "frontend-design, Stopped at 7 of 13");
         assert_eq!(
             group_of(&card),
-            EvalGroup::NotTested,
-            "with no score shown, it isn't listed under Scored"
+            EvalGroup::Stopped,
+            "a stopped run has its own group rather than Scored or Not run yet"
         );
     }
 
@@ -2030,7 +2030,7 @@ fn turning_an_automatic_run_on_says_what_each_run_does_and_costs() {
     assert_eq!(on_save.title, "Run after each save");
     assert_eq!(
         on_save.does,
-        "Runs the cases v6 passed every time, as a quick check in Claude Code, sonnet."
+        "Runs the cases v6 passed every time, as a quick check in Claude Code (sonnet)."
     );
     assert_eq!(on_save.costs.as_deref(), Some(AUTOMATIC_RUN_COSTS));
     let before = automatic_run_ask(&tested, CheckKind::BeforeUpdate, &claude, &stats);
@@ -2038,12 +2038,12 @@ fn turning_an_automatic_run_on_says_what_each_run_does_and_costs() {
     assert_eq!(
         before.does,
         "Runs the cases v6 passed every time on each incoming update, as a quick check in \
-         Claude Code, sonnet."
+         Claude Code (sonnet)."
     );
     tested.head_regression_cases.clear();
     assert_eq!(
         automatic_run_ask(&tested, CheckKind::OnSave, &claude, &stats).does,
-        "Runs every case, as a quick check in Claude Code, sonnet."
+        "Runs every case, as a quick check in Claude Code (sonnet)."
     );
 }
 

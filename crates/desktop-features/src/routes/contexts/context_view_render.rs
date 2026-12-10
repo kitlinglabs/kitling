@@ -24,6 +24,7 @@ use desktop_ui::primitives::button::{
 use desktop_ui::primitives::copy::{COPIED, copy_button};
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
+use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::{Tone, badge, text_line};
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
@@ -70,8 +71,14 @@ impl ContextView {
         let theme = cx.theme();
         let id = item.id.to_string();
         let title: SharedString = item.title.clone().into();
+        let has_content = item.document_count > 0 || item.file_count > 0;
         let tokens = self.listed_token_count(item);
         let slug = item.slug.clone();
+        let row_label = if has_content {
+            format!("{title}, ~{}", token_label(tokens))
+        } else {
+            title.to_string()
+        };
         Some(
             div()
                 .id(keyed_id("context-row", id.clone()))
@@ -81,7 +88,7 @@ impl ContextView {
                 .child(
                     collection_row(
                         keyed_id("context-row-item", id.clone()),
-                        format!("{title}, ~{}", token_label(tokens)),
+                        row_label,
                         title,
                         selected,
                         unsaved,
@@ -96,11 +103,13 @@ impl ContextView {
                         this.list_focus_index = Some(index);
                         this.open_collection(&id, window, cx);
                     }))
-                    .child(token_count_badge(
-                        keyed_id("context-row-tokens", item.id.to_string()),
-                        tokens,
-                        cx,
-                    ))
+                    .when(has_content, |this| {
+                        this.child(token_count_badge(
+                            keyed_id("context-row-tokens", item.id.to_string()),
+                            tokens,
+                            cx,
+                        ))
+                    })
                     .context_menu(Self::row_context_menu(slug, cx)),
                 ),
         )
@@ -261,33 +270,41 @@ impl ContextView {
                     .tooltip("Copy the context as it loads into a session")
                     .on_click(cx.listener(|this, _, _, cx| this.copy_context(cx))),
                 )
-                .child(
+                .child({
                     // The command itself is the label, so the page says how to use the context
-                    // without a click; the click copies it.
+                    // without a click; the click copies it. Accessible name includes the visible
+                    // label (WCAG 2.5.3).
+                    let copied = self.shows_copied(Copied::Command);
+                    let command_text = self
+                        .detail
+                        .as_ref()
+                        .and_then(|detail| load_command(self.load_client(), &detail.slug))
+                        .map(|command| format!("In {}: {command}", self.load_client().label()));
+                    let visible_label: SharedString = if copied {
+                        COPIED.into()
+                    } else {
+                        command_text
+                            .clone()
+                            .map_or_else(|| "Copy command".into(), SharedString::from)
+                    };
+                    let accessible_label: SharedString = if copied {
+                        COPIED.into()
+                    } else {
+                        command_text.as_ref().map_or_else(
+                            || "Copy command".into(),
+                            |text| format!("{text}, copy command").into(),
+                        )
+                    };
                     app_button("copy-context-command", ButtonRole::Neutral)
                         .small()
-                        .label(if self.shows_copied(Copied::Command) {
-                            gpui::SharedString::from(COPIED)
-                        } else {
-                            self.detail
-                                .as_ref()
-                                .and_then(|detail| load_command(self.load_client(), &detail.slug))
-                                .map_or_else(
-                                    || gpui::SharedString::from("Copy command"),
-                                    |command| {
-                                        format!("In {}: {command}", self.load_client().label())
-                                            .into()
-                                    },
-                                )
+                        .when(command_text.is_some() && !copied, |this| {
+                            this.font_family(cx.theme().mono_font_family.clone())
                         })
-                        .accessibility_label(if self.shows_copied(Copied::Command) {
-                            COPIED
-                        } else {
-                            "Copy command"
-                        })
+                        .label(visible_label)
+                        .accessibility_label(accessible_label)
                         .tooltip(format!("Copy the {} command", self.load_client().label()))
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_load_command(cx))),
-                )
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_load_command(cx)))
+                })
                 .child(self.render_context_menu(cx))
         } else {
             actions
@@ -323,7 +340,12 @@ impl ContextView {
             .join(" · ");
         v_flex()
             .gap_1()
-            .child(div().text_2xl().font_semibold().child(title))
+            .child(
+                heading("context-detail-title", title, 2)
+                    .text_2xl()
+                    .font_semibold()
+                    .track_focus(&self.detail_title_focus),
+            )
             .when(!description.trim().is_empty(), |this| {
                 this.child(
                     div()
@@ -832,7 +854,7 @@ impl ContextView {
             .into_any_element()
     }
 
-    fn render_empty_library(cx: &Context<Self>) -> Div {
+    fn render_empty_library(&self, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         v_flex()
             .items_center()
@@ -858,6 +880,7 @@ impl ContextView {
                             app_button("create-first-context", ButtonRole::Neutral)
                                 .icon(IconName::Plus)
                                 .label("New context")
+                                .track_focus(&self.empty_action_focus)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.create_collection(window, cx);
                                 })),
@@ -926,7 +949,7 @@ impl Render for ContextView {
         let has_contexts = !self.collections.entries().is_empty();
         let searching = !self.query.read(cx).value().trim().is_empty();
         let route = route_root("contexts-route", "contexts-page-heading", "Contexts");
-        if !has_contexts && self.collections.is_loading() && !searching {
+        if !has_contexts && self.collections.is_loading() && !searching && self.detail.is_none() {
             return first_read_loading(
                 route,
                 "contexts-titlebar",
@@ -951,7 +974,7 @@ impl Render for ContextView {
                 ),
             );
         }
-        if !has_library || (!has_contexts && !searching) {
+        if !has_library || (!has_contexts && !searching && self.detail.is_none()) {
             // An action's message (an import that failed, say) stays above the invitation.
             let banner = self.error.clone().map(|error| {
                 div()
@@ -964,7 +987,7 @@ impl Render for ContextView {
                 "contexts-titlebar",
                 &self.window_drag,
                 banner,
-                Self::render_empty_library(cx),
+                self.render_empty_library(cx),
             );
         }
         let show_detail =
@@ -984,14 +1007,15 @@ impl Render for ContextView {
 
 fn token_count_badge(id: impl Into<gpui::ElementId>, count: u64, cx: &App) -> impl IntoElement {
     let label: SharedString = format!("~{}", token_label(count)).into();
+    let tooltip_label = label.clone();
     div()
         .id(id)
         .test_support()
         .role(Role::Label)
         .aria_label(label.clone())
-        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
         .flex_none()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
-        .child(token_label(count))
+        .child(label)
 }

@@ -42,12 +42,12 @@ use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::announce;
-use desktop_ui::primitives::status::{Tone, muted_line, plain_status_line};
+use desktop_ui::primitives::status::{Tone, muted_line, status_line};
 use domain::trust::visible_text;
 use gpui::{AnyElement, Context, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _, h_flex,
+    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, h_flex,
     skeleton::Skeleton,
     tab::{Tab, TabBar},
     v_flex,
@@ -716,15 +716,13 @@ impl DiscoverView {
                 h_flex()
                     .gap(px(8.))
                     .items_center()
-                    .child(
-                        plain_status_line(
-                            "discover-instructions-failed",
-                            COULDNT_LOAD_INSTRUCTIONS,
-                            Tone::Neutral,
-                            cx,
-                        )
-                        .text_sm(),
-                    )
+                    .child(status_line(
+                        "discover-instructions-failed",
+                        COULDNT_LOAD_INSTRUCTIONS,
+                        Tone::Warning,
+                        IconName::TriangleAlert,
+                        cx,
+                    ))
                     .child(
                         app_button("discover-instructions-retry", ButtonRole::Neutral)
                             .label(RETRY)

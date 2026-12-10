@@ -97,7 +97,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::Click(Query::button("Search Discover for ‘qqqq’")))
         .expect(Expectation::Absent(palette_field()))
         .expect(Expectation::Focused(
-            Query::role(RoleName::Textbox).named("Search"),
+            Query::role(RoleName::Textbox).named("Search Discover"),
         ))
         // Discover searched for the words: none of its directory matches them.
         .expect(Expectation::Present(Query::status(

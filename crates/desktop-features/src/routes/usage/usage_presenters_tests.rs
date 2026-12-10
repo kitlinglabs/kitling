@@ -373,6 +373,8 @@ fn the_page_notices_missing_support_and_thin_history() {
     overview
         .harnesses
         .retain(|context| context.support == UsageSupport::Unsupported);
+    assert_eq!(notice(&overview), Some(UsageNotice::NoSessionsYet));
+    overview.harnesses = vec![context(HarnessId::DeepSeek, UsageSupport::Unsupported, 0)];
     assert_eq!(notice(&overview), Some(UsageNotice::Unavailable));
     overview.harnesses.clear();
     assert_eq!(notice(&overview), Some(UsageNotice::Unavailable));
@@ -381,6 +383,14 @@ fn the_page_notices_missing_support_and_thin_history() {
     assert_eq!(
         UsageNotice::Unavailable.description(),
         "None of your AI harnesses report what they load yet. Turn on one that does, such as Claude Code or Codex, in Settings › Harnesses."
+    );
+    assert_eq!(
+        UsageNotice::NoSessionsYet.title(),
+        "No sessions recorded yet"
+    );
+    assert_eq!(
+        UsageNotice::NoSessionsYet.description(),
+        "Use your skills in a connected AI harness, and usage will appear here as you work."
     );
     assert_eq!(
         UsageNotice::NotEnoughHistory.title(),
@@ -1477,6 +1487,11 @@ fn reading_history_holds_back_the_thin_history_notice() {
     );
     thin.harnesses
         .retain(|context| context.support == UsageSupport::Unsupported);
+    assert_eq!(
+        usage_page(&thin, &UsageHistory::reading(), NOW).notice,
+        None
+    );
+    thin.harnesses = vec![context(HarnessId::DeepSeek, UsageSupport::Unsupported, 0)];
     assert_eq!(
         usage_page(&thin, &UsageHistory::reading(), NOW).notice,
         Some(UsageNotice::Unavailable)

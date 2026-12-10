@@ -460,6 +460,11 @@ fn edit_actions(
         app_button("save-resource-edit", ButtonRole::Primary)
             .label("Save")
             .disabled(!can_save)
+            .when(!can_save, |button| {
+                button
+                    .tooltip("Enter a name and instructions to save")
+                    .aria_description("Enter a name and instructions to save")
+            })
             .when_some(save_shortcut, |button, keystroke| {
                 button
                     .aria_keyshortcuts(keystroke.unparse(os))

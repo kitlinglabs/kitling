@@ -15,13 +15,13 @@ const CODE_REVIEW: &str =
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let offline = Scenario::new(ScenarioRoute::Discover, "offline", Seed::EmptyLibrary)?
         .expect(Expectation::Present(
-            Query::role(RoleName::Textbox).named("Search"),
+            Query::role(RoleName::Textbox).named("Search Discover"),
         ))
         .expect(Expectation::Absent(Query::name("Loading picks")))
         .expect(Expectation::Present(Query::heading("Popular")))
         // Screen readers find the page by its heading, which is not drawn.
         .expect(Expectation::Present(Query::heading("Discover")));
-    let search = || Query::role(RoleName::Textbox).named("Search");
+    let search = || Query::role(RoleName::Textbox).named("Search Discover");
     Ok(vec![
         offline,
         // An install that cannot fetch says why on its card, as an alert, in plain words: here
@@ -140,7 +140,7 @@ fn link_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
 }
 
 fn page_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    let search = || Query::role(RoleName::Textbox).named("Search");
+    let search = || Query::role(RoleName::Textbox).named("Search Discover");
     Ok(vec![
         // A skill's card opens its page: crumbs back to Discover in the toolbar beside the
         // search field, its name, and a side panel with Install, where it goes, the trust note, and its facts.

@@ -237,8 +237,13 @@ pub(super) fn settle_resource_change(
                     .changes
                     .record_own_writes(&resources, std::time::Instant::now());
                 let mut keys = invalidate_mutation_queries(registration, outcome);
+                let deleted = deleted_resource_ids(outcome);
                 for key in invalidate_resource_details(registration, Some(&resources)) {
-                    if !keys.contains(&key) {
+                    let is_deleted = matches!(
+                        &key,
+                        LibraryQueryKey::ResourceDetail(id) if deleted.contains(id)
+                    );
+                    if !is_deleted && !keys.contains(&key) {
                         keys.push(key);
                     }
                 }
@@ -351,6 +356,10 @@ pub(super) fn invalidate_mutation_queries(
         || registration
             .queries
             .sources_name_a_member(effects.resources.named());
+    let deleted = deleted_resource_ids(outcome);
+    if !deleted.is_empty() {
+        evict_deleted_resource_details(registration, &deleted);
+    }
     let mut keys = match &effects.resources {
         ChangedResources::None => invalidate_query_families(registration, [QueryFamily::Status]),
         ChangedResources::Lists => invalidate_query_families(
@@ -358,7 +367,19 @@ pub(super) fn invalidate_mutation_queries(
             [QueryFamily::Status, QueryFamily::ResourceCollection],
         ),
         ChangedResources::These(resource_ids) => {
-            invalidate_resource_ids(registration, Some(resource_ids))
+            let remaining: Vec<_> = resource_ids
+                .iter()
+                .filter(|id| !deleted.contains(*id))
+                .cloned()
+                .collect();
+            if remaining.is_empty() {
+                invalidate_query_families(
+                    registration,
+                    [QueryFamily::Status, QueryFamily::ResourceCollection],
+                )
+            } else {
+                invalidate_resource_ids(registration, Some(&remaining))
+            }
         }
         ChangedResources::All => invalidate_query_families(
             registration,
@@ -377,6 +398,41 @@ pub(super) fn invalidate_mutation_queries(
         }
     }
     keys
+}
+
+fn deleted_resource_ids(
+    outcome: &engine::mutations::MutationOutcome,
+) -> Vec<domain::identifiers::ResourceId> {
+    match outcome {
+        engine::mutations::MutationOutcome::ResourceDeleted { resource_id, .. } => {
+            vec![resource_id.clone()]
+        }
+        engine::mutations::MutationOutcome::ResourcesDeleted { deleted, .. } => deleted
+            .iter()
+            .map(|entry| entry.resource_id.clone())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn evict_deleted_resource_details(
+    registration: &mut LibraryRegistration,
+    deleted: &[domain::identifiers::ResourceId],
+) {
+    for id in deleted {
+        registration
+            .queries
+            .remove(&LibraryQueryKey::ResourceDetail(id.clone()));
+    }
+    for mailbox in registration.subscribers.values_mut() {
+        if mailbox
+            .shown_resource
+            .as_ref()
+            .is_some_and(|shown| deleted.contains(shown))
+        {
+            mailbox.shown_resource = None;
+        }
+    }
 }
 
 pub(super) fn invalidate_sources(state: &mut LibraryRegistry, library: &LibraryId) {

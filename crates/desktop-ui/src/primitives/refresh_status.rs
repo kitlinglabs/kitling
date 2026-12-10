@@ -3,10 +3,7 @@
 use gpui::{App, ElementId, IntoElement, RenderOnce, Role, SharedString, Window, prelude::*};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    spinner::Spinner,
+    ActiveTheme as _, Icon, IconName, Sizable as _, button::Button, h_flex, spinner::Spinner,
 };
 
 enum State {
@@ -67,12 +64,15 @@ impl RenderOnce for RefreshStatus {
                 .gap_1p5()
                 .child(Spinner::new().small().color(muted))
                 .child(format!("{}…", self.message)),
-            // The retry has the quiet look: its words in the message's colour, so the line reads
-            // as one quiet sentence, and the hover fill marks it as the action.
             State::Failed { retry } => line
-                .gap_1()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .xsmall()
+                        .text_color(cx.theme().warning),
+                )
                 .child(self.message)
-                .child((*retry).custom(super::button::quiet_variant(cx)).small()),
+                .child(*retry),
         }
     }
 }

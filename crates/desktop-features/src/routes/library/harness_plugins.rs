@@ -309,6 +309,8 @@ impl Render for PluginPickerView {
         let intro = picker.intro();
         v_flex()
             .id("plugin-picker")
+            .role(Role::Group)
+            .aria_label("Plugins")
             .track_focus(&self.focus)
             .gap(px(16.))
             .child(muted_line("plugin-picker-intro", intro, cx))
@@ -412,6 +414,8 @@ impl Render for QueueSummaryView {
         let added = self.summary.added_lines();
         v_flex()
             .id("queue-summary")
+            .role(Role::Group)
+            .aria_label("Summary")
             .track_focus(&self.focus)
             .gap(px(16.))
             .child(muted_line("queue-summary-line", line, cx))

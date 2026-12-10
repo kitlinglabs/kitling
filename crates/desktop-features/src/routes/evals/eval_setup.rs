@@ -24,7 +24,7 @@ pub(crate) const DRAFTING_DETAIL: &str = "Writes draft cases and checks task res
 pub(crate) const CHANGE: &str = "Change";
 pub(crate) const SAVE: &str = "Save and continue";
 pub(crate) const CHOOSE_MODEL: &str = "Choose a model";
-pub(crate) const OTHER_MODEL: &str = "Other model ID…";
+pub(crate) const OTHER_MODEL: &str = "Other model ID";
 /// Names every harness evals can run in, from their specs, so a new one is named here too.
 pub(crate) fn no_harness() -> String {
     let names: Vec<_> = runtime::evals::headless_harnesses()
@@ -39,9 +39,9 @@ pub(crate) const CHECK_AGAIN: &str = "Check again";
 pub(crate) const NO_CLAUDE_CODE: &str =
     "Drafting and judging need Claude Code. You can still write cases yourself.";
 pub(crate) const CHOOSE_HARNESS: &str = "Choose an AI harness for evals to run in.";
-pub(crate) const CHECKING: &str = "Looking for AI harnesses…";
+pub(crate) const CHECKING: &str = "Looking for AI harnesses";
 pub(crate) const REFRESH: &str = "Refresh";
-pub(crate) const REFRESH_LABEL: &str = "Look for AI harnesses again";
+pub(crate) const REFRESH_LABEL: &str = "Refresh AI harnesses";
 pub(crate) const OTHER_MODEL_PLACEHOLDER: &str = "Model ID";
 pub(crate) const NEW_EVALS_RUN_ON: &str = "New evals run on";
 
@@ -58,7 +58,7 @@ pub(crate) fn choose_model_for(name: &str) -> String {
 
 #[must_use]
 pub(crate) fn drafting_line(model: &str) -> String {
-    format!("{} · {model}", display_name(HarnessId::ClaudeCode))
+    format!("{} ({model})", display_name(HarnessId::ClaudeCode))
 }
 
 #[must_use]
@@ -302,7 +302,7 @@ impl SetupForm {
     #[must_use]
     pub(crate) fn drafting_line(&self, typed: &dyn Fn(ModelSlot) -> String) -> String {
         drafting_line(&match &self.drafting {
-            ModelPick::Chosen(model) => model.clone(),
+            ModelPick::Chosen(_) => self.drafting_label(),
             ModelPick::Other => typed(ModelSlot::Drafting).trim().to_owned(),
             ModelPick::Unchosen => CHOOSE_MODEL.to_owned(),
         })

@@ -932,7 +932,11 @@ impl EvalSheet {
         let elapsed = self.draft_elapsed(cx);
         let model = desktop_app::preference_writer::current_eval_setup(cx)
             .0
-            .map(|setup| setup.drafting_model().as_str().to_owned());
+            .map(|setup| {
+                self.catalogs
+                    .name(HarnessId::ClaudeCode, setup.drafting_model().as_str())
+                    .to_owned()
+            });
         let note = self.model.drafting_note(elapsed, model.as_deref())?;
         Some(
             v_flex()

@@ -24,9 +24,10 @@ use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
 use domain::identifiers::PromptId;
 use gpui::{
-    AnyElement, Context, Div, Focusable as _, IntoElement, Render, SharedString, Stateful, Window,
-    div, prelude::*, px,
+    AnyElement, Context, Div, Focusable as _, IntoElement, Render, Role, SharedString, Stateful,
+    Window, div, prelude::*, px,
 };
+use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _,
     alert::Alert,
@@ -448,12 +449,23 @@ impl PromptView {
 
     fn render_usage(&self, cx: &Context<Self>) -> Option<Div> {
         let prompt = self.authoring.baseline()?;
+        let mono = cx.theme().mono_font_family.clone();
         let commands = self.prompt_clients.iter().filter_map(|client| {
             let command = client.prompt_command(prompt.slug.as_str())?;
-            Some(text_line(
-                SharedString::from(format!("prompt-command-{}", client.harness().wire_value())),
-                format!("In {}: {command}", client.label()),
-            ))
+            let prefix = format!("In {}: ", client.label());
+            let label: SharedString = format!("{prefix}{command}").into();
+            Some(
+                h_flex()
+                    .id(SharedString::from(format!(
+                        "prompt-command-{}",
+                        client.harness().wire_value()
+                    )))
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(label)
+                    .child(prefix)
+                    .child(div().font_family(mono.clone()).child(command)),
+            )
         });
         Some(
             div()
@@ -491,7 +503,7 @@ impl PromptView {
         )
     }
 
-    fn render_empty_library(cx: &Context<Self>) -> EmptyState {
+    fn render_empty_library(&self, cx: &Context<Self>) -> EmptyState {
         EmptyState::new(
             "prompts-empty-state",
             "No prompts yet",
@@ -501,6 +513,7 @@ impl PromptView {
             app_button("create-first-prompt", ButtonRole::Primary)
                 .icon(IconName::Plus)
                 .label("New prompt")
+                .track_focus(&self.empty_action_focus)
                 .on_click(cx.listener(|this, _, window, cx| this.new_prompt(window, cx))),
         )
     }
@@ -512,7 +525,7 @@ impl Render for PromptView {
         let has_prompts = !self.prompts.entries().is_empty();
         let searching = !self.query.read(cx).value().trim().is_empty();
         let route = route_root("prompts-route", "prompts-page-heading", "Prompts");
-        if !has_prompts && self.prompts.is_loading() && !searching {
+        if !has_prompts && self.prompts.is_loading() && !searching && !self.pane.is_editing() {
             return first_read_loading(
                 route,
                 "prompts-titlebar",
@@ -548,7 +561,7 @@ impl Render for PromptView {
                 "prompts-titlebar",
                 &self.window_drag,
                 None,
-                Self::render_empty_library(cx),
+                self.render_empty_library(cx),
             );
         }
         let show_detail =

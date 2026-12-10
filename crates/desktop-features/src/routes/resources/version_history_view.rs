@@ -253,6 +253,8 @@ impl Render for VersionHistory {
         v_flex()
             .id("version-history")
             .test_support()
+            .role(Role::Region)
+            .aria_label("Version history")
             .track_focus(&self.focus_handle)
             .flex_1()
             .min_h_0()

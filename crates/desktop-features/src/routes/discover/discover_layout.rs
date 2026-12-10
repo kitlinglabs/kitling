@@ -400,7 +400,15 @@ impl DiscoverView {
             .when(!first, |this| this.border_t_1().border_color(theme.border))
             .cursor_pointer()
             .hover(|style| style.bg(theme.list_hover))
-            .focus_visible(|style| style.bg(theme.list_active))
+            .focus(|style| {
+                style.bg(theme.list_active).shadow(vec![gpui::BoxShadow {
+                    color: theme.ring,
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(1.5),
+                    inset: true,
+                }])
+            })
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .child(
                 v_flex()

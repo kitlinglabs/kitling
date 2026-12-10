@@ -359,6 +359,13 @@ impl LibrarySession {
         }
     }
 
+    pub fn unbind_resource_detail_query(&mut self) {
+        if let Some(subscription) = self.subscription.as_ref() {
+            subscription.clear_resource_detail();
+        }
+        self.resource_detail = None;
+    }
+
     #[must_use]
     pub fn resource_detail_snapshot(
         &self,

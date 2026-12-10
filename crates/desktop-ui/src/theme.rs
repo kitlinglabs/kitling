@@ -143,4 +143,52 @@ mod tests {
         }
         Ok(())
     }
+
+    fn rgba(hex: &str) -> [f32; 4] {
+        let rgb = rgb(hex);
+        let alpha = if hex.len() >= 9 {
+            f32::from(
+                u8::from_str_radix(&hex[7..9], 16)
+                    .unwrap_or_else(|error| panic!("{hex} alpha is not hex: {error}")),
+            ) / 255.
+        } else {
+            1.
+        };
+        [rgb[0], rgb[1], rgb[2], alpha]
+    }
+
+    fn blend(fg: [f32; 4], bg: [f32; 3]) -> [f32; 3] {
+        let a = fg[3];
+        [
+            fg[0].mul_add(a, bg[0] * (1. - a)),
+            fg[1].mul_add(a, bg[1] * (1. - a)),
+            fg[2].mul_add(a, bg[2] * (1. - a)),
+        ]
+    }
+
+    #[test]
+    fn ui_component_boundaries_meet_3_to_1_contrast() -> Result<()> {
+        for (name, colors) in theme_colors()? {
+            for boundary in ["input.border", "switch.background"] {
+                let fg = colors[boundary]
+                    .as_str()
+                    .map(rgba)
+                    .context(boundary.to_owned())?;
+                for surface in ["background", "list.background", "group_box.background"] {
+                    let bg = colors[surface]
+                        .as_str()
+                        .map(rgb)
+                        .context(surface.to_owned())?;
+                    let over = luminance(blend(fg, bg));
+                    let under = luminance(bg);
+                    let ratio = (over.max(under) + 0.05) / (over.min(under) + 0.05);
+                    assert!(
+                        ratio >= 3.0,
+                        "{name}: {boundary} on {surface} contrast {ratio:.2}:1 (< 3.0:1)"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }

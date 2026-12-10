@@ -32,11 +32,11 @@ use super::model_picker::ModelCatalogs;
 pub(super) const DRAFTED: &str = "Drafted from SKILL.md. Edit or remove any before saving.";
 /// Why the sheet opens on an empty case rather than drafting: nothing can draft here.
 pub(super) const NO_DRAFTER: &str = "Drafting needs Claude Code, which isn't installed here.";
-pub(super) const READING: &str = "Reading the skill…";
+pub(super) const READING: &str = "Reading the skill";
 pub(super) const TAKING_LONGER: &str = "Taking longer than usual.";
 pub(super) const WRITE_YOUR_OWN: &str = "Write your own cases";
 pub(super) use crate::presenters::{CANCEL, TRY_AGAIN};
-pub(super) const SAVING: &str = "Saving…";
+pub(super) const SAVING: &str = "Saving";
 pub(super) const SAVE_AND_RUN_QUICK_CHECK: &str = "Save and run quick check";
 pub(super) const ADD_CASE: &str = "Add a case";
 pub(super) const ADD_TASK: &str = "Add a task";
@@ -54,7 +54,7 @@ pub(super) fn title(name: &str) -> String {
     format!("Eval for {name}")
 }
 
-pub(super) const DRAFTING: &str = "Drafting cases from SKILL.md…";
+pub(super) const DRAFTING: &str = "Drafting cases from SKILL.md";
 
 pub(super) fn drafting_line(elapsed: Duration) -> String {
     if elapsed < ELAPSED_AFTER {
@@ -76,7 +76,7 @@ pub(super) fn drafting_note(elapsed: Duration, model: Option<&str>) -> String {
         || "Usually under a minute.".to_owned(),
         |model| {
             format!(
-                "Usually under a minute, on {} · {model}.",
+                "Usually under a minute, on {} ({model}).",
                 display_name(HarnessId::ClaudeCode)
             )
         },
@@ -100,7 +100,7 @@ fn sentence(reason: &str) -> &str {
 }
 
 pub(super) fn saving_makes(next_version: u32) -> String {
-    format!("Saving makes v{next_version}")
+    format!("Saving creates v{next_version}")
 }
 
 pub(super) fn save_label(count: usize) -> String {

@@ -46,7 +46,7 @@ use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone as StatusTone, status_line};
-use desktop_ui::tokens::{SIDEBAR_EXPANDED_WIDTH, SIDEBAR_MEASUREMENTS};
+use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
 use domain::harness::HarnessId;
 use gpui::{
     App, Axis, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement, ObjectFit, Role,
@@ -1294,7 +1294,11 @@ impl SettingsView {
                 .field(
                     app_button("about-whats-new-show", ButtonRole::Neutral)
                         .label(help::SHOW)
-                        .accessibility_label(help::whats_new_title(notes.version))
+                        .accessibility_label(format!(
+                            "{} {}",
+                            help::SHOW,
+                            help::whats_new_title(notes.version)
+                        ))
                         .on_click(|_, window, cx| super::whats_new::show_current(window, cx)),
                 )
         });
@@ -1500,8 +1504,16 @@ impl SettingsSidebarView {
     }
 }
 
+pub(crate) fn settings_sidebar_width(window: &Window) -> gpui::Pixels {
+    if window.viewport_size().width < px(crate::shell::shell_state::SIDEBAR_AUTO_HIDE_WIDTH) {
+        px(200.)
+    } else {
+        SIDEBAR_MEASUREMENTS.width(false)
+    }
+}
+
 impl Render for SettingsSidebarView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = self.surface_mode.background(cx.theme().sidebar);
         let (current_page, return_route) = {
             let settings = self.settings_route.read(cx);
@@ -1523,8 +1535,9 @@ impl Render for SettingsSidebarView {
             .into_iter()
             .map(|page| self.render_nav_item(page, page == current_page))
             .collect::<Vec<_>>();
+        let sidebar_width = settings_sidebar_width(window);
         let sidebar = Sidebar::new("settings-navigation")
-            .w(px(SIDEBAR_EXPANDED_WIDTH))
+            .w(sidebar_width)
             .collapsible(false)
             .bg(background)
             .text_color(cx.theme().sidebar_foreground)
@@ -1538,7 +1551,7 @@ impl Render for SettingsSidebarView {
         sidebar_frame(
             "settings-navigation-frame",
             "Settings navigation",
-            SIDEBAR_MEASUREMENTS.width(false),
+            sidebar_width,
             background,
             sidebar,
             cx,
@@ -1557,7 +1570,7 @@ mod tests {
 
     #[test]
     fn a_feed_not_published_yet_is_calm_and_real_failures_are_errors() {
-        const FEED: &str = "https://api.github.com/repos/kitling/releases/releases/latest";
+        const FEED: &str = "https://api.github.com/repos/kitlinglabs/kitling/releases/latest";
         let not_published = UpdateProblem::from_error(&format!("http error: GET {FEED} -> 404"));
         assert_eq!(not_published, UpdateProblem::FeedNotPublished);
         assert_eq!(not_published.tone(), StatusTone::Neutral);
@@ -1587,10 +1600,10 @@ mod tests {
     /// `gpui_updater_core::Error`'s `Display` text, which is all the status carries.
     #[test]
     fn update_errors_name_their_phase_and_cause() {
-        const FEED: &str = "https://api.github.com/repos/kitling/releases/releases/latest";
-        const ASSET: &str = "https://github.com/kitling/releases/releases/download/v0.2.0/Kitling-0.2.0-macos-ARM64.dmg";
+        const FEED: &str = "https://api.github.com/repos/kitlinglabs/kitling/releases/latest";
+        const ASSET: &str = "https://github.com/kitlinglabs/kitling/releases/download/v0.2.0/Kitling-0.2.0-macos-ARM64.dmg";
         const SUMS: &str =
-            "https://github.com/kitling/releases/releases/download/v0.2.0/SHA256SUMS";
+            "https://github.com/kitlinglabs/kitling/releases/download/v0.2.0/SHA256SUMS";
         let cases = [
             (
                 format!("http error: GET {FEED} -> 404"),

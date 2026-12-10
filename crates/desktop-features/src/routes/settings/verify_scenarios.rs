@@ -391,9 +391,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))
             .expect(Expectation::Present(Query::button("Model for Claude Code")))
             .expect(Expectation::Absent(Query::button("Model for Codex")))
-            .expect(Expectation::Present(Query::button(
-                "Look for AI harnesses again",
-            )))
+            .expect(Expectation::Present(Query::button("Refresh AI harnesses")))
             .expect(Expectation::Present(Query::heading("Drafting and judging")))
             .expect(Expectation::Present(Query::heading(evals_settings::RUNS)))
             .expect(Expectation::Present(Query::button(
@@ -506,7 +504,8 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // The first read fails: the failure and its retry, never "No sources yet".
         page("sources-load-failed", "Sources")?
             .fault(sources(FaultAnswer::Fail))
-            .expect(Expectation::Present(failed()))
+            .expect(Expectation::Present(Query::heading(COULDNT_READ)))
+            .expect(Expectation::Present(Query::id("sources-failed")))
             .expect(Expectation::Present(Query::button(TRY_AGAIN)))
             .expect(Expectation::Absent(Query::id("sources-empty-text"))),
         // A busy Library is retried quietly until it answers (the fixture has no sources).
@@ -549,8 +548,9 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // What's new, Report a problem and Save logs, above Troubleshooting.
         about("about-help")?
-            .expect(Expectation::Present(Query::button(whats_new_title(
-                VERSION,
+            .expect(Expectation::Present(Query::button(format!(
+                "Show {}",
+                whats_new_title(VERSION)
             ))))
             .expect(Expectation::Present(Query::button(REPORT_A_PROBLEM)))
             .expect(Expectation::Present(Query::button(SAVE_LOGS)))

@@ -51,7 +51,6 @@ const LOGO_PATH: &str = "brand/kitling-avatar.png";
 pub(crate) const SMALL_LOGO_PATH: &str = "brand/kitling-avatar-128.png";
 const FOX_SIZE: f32 = 88.;
 pub(crate) const CONTENT_MAX_WIDTH: f32 = 960.;
-const INSTALL_LIST_MAX_WIDTH: f32 = 720.;
 const HARNESSES_PLACE: &str = "Settings → Harnesses";
 pub(crate) const NONE_FOUND_HEADING: &str = "No AI harness on this Mac yet";
 const NONE_FOUND_DETAIL: &str =
@@ -389,7 +388,7 @@ impl SetupView {
             .text_sm()
             .into_any_element()
         } else {
-            self.render_tool_cards(&choices, is_dark, cx)
+            self.render_tool_cards(&choices, is_dark, window, cx)
         };
         let first_run = !self.route.read(cx).is_rerun();
         let announcement = self
@@ -432,16 +431,22 @@ impl SetupView {
         &self,
         choices: &ToolChoices,
         is_dark: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let first_tool_focus = self.first_tool_focus.clone();
         let preselected = choices.chosen.clone();
+        let cols = if window.viewport_size().width < px(860.) {
+            2
+        } else {
+            3
+        };
         div()
             .id("setup-tools")
             .role(Role::Group)
             .aria_label("AI harnesses on this Mac")
             .grid()
-            .grid_cols(3)
+            .grid_cols(cols)
             .gap_3()
             .children(choices.detected.iter().enumerate().map(|(index, harness)| {
                 let harness = *harness;
@@ -496,10 +501,9 @@ impl SetupView {
             .role(Role::List)
             .aria_label("AI harnesses Kitling works with")
             .w_full()
-            .max_w(px(INSTALL_LIST_MAX_WIDTH))
             .grid()
             .grid_cols(2)
-            .gap_1p5()
+            .gap_1()
             .children(
                 self.installable
                     .iter()
@@ -516,7 +520,7 @@ impl SetupView {
                             } else {
                                 name.to_owned()
                             })
-                            .min_h(px(44.))
+                            .min_h(px(38.))
                             .px_3()
                             .gap_3()
                             .items_center()
@@ -806,6 +810,11 @@ impl Render for SetupView {
         let plan = self.plan(cx);
         let finds_none = Self::finds_none(cx);
         let footer = self.render_footer(step, plan, finds_none, cx);
+        let pad_x = px(if window.viewport_size().width < px(860.) {
+            32.
+        } else {
+            72.
+        });
         div()
             .id("setup-route")
             .role(Role::Main)
@@ -815,19 +824,33 @@ impl Render for SetupView {
             .on_action(cx.listener(|this, _: &ContinueSetup, window, cx| this.advance(window, cx)))
             .size_full()
             .min_h_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .items_center()
             .bg(cx.theme().background)
             .child(
                 v_flex()
-                    .size_full()
+                    .flex_1()
                     .min_h_0()
-                    .max_w(px(CONTENT_MAX_WIDTH + 144.))
-                    .px(px(72.))
+                    .w_full()
+                    .max_w(px(CONTENT_MAX_WIDTH) + pad_x * 2.)
+                    .px(pad_x)
                     .pt_6()
-                    .child(brand_row(cx))
-                    .child(step_indicator(step, plan, cx))
+                    .child(div().flex_shrink_0().child(brand_row(cx)))
+                    .when(step == SetupStep::Tools, |this| {
+                        this.child(
+                            div()
+                                .flex_shrink_0()
+                                .mt_2()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(
+                                    "Keep your skills, agents, and commands in one Library across your AI harnesses.",
+                                ),
+                        )
+                    })
+                    .child(div().flex_shrink_0().child(step_indicator(step, plan, cx)))
                     .child(
                         div()
                             .id("setup-step-content")
@@ -835,11 +858,11 @@ impl Render for SetupView {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .pt_8()
+                            .pt_5()
                             .pb_6()
                             .child(content),
                     )
-                    .child(footer),
+                    .child(div().flex_shrink_0().w_full().child(footer)),
             )
             .into_any_element()
     }
@@ -986,7 +1009,7 @@ fn check_mark(checked: bool, cx: &App) -> AnyElement {
         div()
             .size(px(20.))
             .flex_none()
-            .rounded_full()
+            .rounded(px(5.))
             .bg(cx.theme().primary)
             .flex()
             .items_center()
@@ -1001,7 +1024,7 @@ fn check_mark(checked: bool, cx: &App) -> AnyElement {
         div()
             .size(px(20.))
             .flex_none()
-            .rounded_full()
+            .rounded(px(5.))
             .border_1()
             .border_color(cx.theme().muted_foreground)
             .into_any_element()

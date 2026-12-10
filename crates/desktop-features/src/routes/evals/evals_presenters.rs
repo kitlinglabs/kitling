@@ -55,7 +55,7 @@ pub(super) const PICKER_NOTE: &str =
     "Skills with cases aren't listed. Open one and choose Edit eval.";
 pub(super) const ADD_EVAL: &str = "Add eval";
 pub(super) const EDIT_EVAL: &str = "Edit eval";
-pub(super) const LOADING: &str = "Reading eval results…";
+pub(super) const LOADING: &str = "Reading eval results";
 pub(super) const LOAD_FAILED: &str = "Couldn’t load eval results";
 pub(super) const RUN: &str = "Run eval";
 pub(super) const STOP: &str = "Stop run";
@@ -81,9 +81,9 @@ pub(super) const NO_STEPS: &str = "No steps were recorded for this trial.";
 pub(super) const HOW_SCORE_WORKS_TITLE: &str = "How the score works";
 pub(super) const DETAILS: &str = "Details";
 pub(super) const LIST_LABEL: &str = "Skills with evals";
-pub(super) const RUNNING: &str = "Running…";
-pub(super) const STARTING: &str = "Starting…";
-pub(super) const STOPPING: &str = "Stopping the run…";
+pub(super) const RUNNING: &str = "Running";
+pub(super) const STARTING: &str = "Starting";
+pub(super) const STOPPING: &str = "Stopping the run";
 pub(super) const BY_HARNESS: &str = "By harness";
 pub(super) const COMPARE_WITH: &str = "Compare with";
 pub(super) const MORE: &str = "More";
@@ -280,8 +280,10 @@ pub(super) fn case_tag(card: &EvalSkillCard, case_id: &CaseId) -> &'static str {
 pub(super) enum EvalGroup {
     Running,
     NeedsYou,
+    Stopped,
     QuickChecks,
     Tested,
+    NotScored,
     NotTested,
 }
 
@@ -290,8 +292,10 @@ impl EvalGroup {
         match self {
             Self::Running => "Running",
             Self::NeedsYou => "Needs you",
+            Self::Stopped => "Stopped",
             Self::QuickChecks => "Quick checks",
             Self::Tested => "Scored",
+            Self::NotScored => "Not scored",
             Self::NotTested => "Not run yet",
         }
     }
@@ -300,8 +304,10 @@ impl EvalGroup {
         match self {
             Self::Running => "evals-group-running",
             Self::NeedsYou => "evals-group-needs-you",
+            Self::Stopped => "evals-group-stopped",
             Self::QuickChecks => "evals-group-quick-checks",
             Self::Tested => "evals-group-tested",
+            Self::NotScored => "evals-group-not-scored",
             Self::NotTested => "evals-group-not-tested",
         }
     }
@@ -310,9 +316,13 @@ impl EvalGroup {
 pub(super) fn group_of(card: &EvalSkillCard) -> EvalGroup {
     if card.needs_you() {
         EvalGroup::NeedsYou
+    } else if stopped_run(card).is_some() {
+        EvalGroup::Stopped
+    } else if card.suite_error.is_some() {
+        EvalGroup::NotScored
     } else if is_quick_check(card) {
         EvalGroup::QuickChecks
-    } else if card.summary.scored.is_some() && stopped_run(card).is_none() {
+    } else if card.summary.scored.is_some() {
         EvalGroup::Tested
     } else {
         EvalGroup::NotTested
@@ -2057,7 +2067,10 @@ pub(super) fn automatic_run_ask(
     ));
     let on = models
         .iter()
-        .map(|(harness, model)| format!("{}, {model}", display_name(*harness)))
+        .map(|(harness, model)| {
+            let model = setup.catalogs.name(*harness, model);
+            format!("{} ({model})", display_name(*harness))
+        })
         .collect::<Vec<_>>()
         .join(" and ");
     let (title, when) = match check {
@@ -2496,8 +2509,16 @@ fn row_groups(overview: &EvalOverview, runs: &PageRuns<'_>, now_ms: i64) -> Vec<
         .skills
         .iter()
         .map(|card| {
+            let queued = runs
+                .queued
+                .iter()
+                .any(|(resource_id, _)| *resource_id == card.resource_id);
             let group = if running(card) {
                 EvalGroup::Running
+            } else if card.update_waiting == Some(engine::upstream::PauseReason::Checking)
+                && !queued
+            {
+                EvalGroup::NeedsYou
             } else {
                 group_of(card)
             };

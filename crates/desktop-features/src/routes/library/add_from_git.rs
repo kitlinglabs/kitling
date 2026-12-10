@@ -151,6 +151,10 @@ pub(crate) fn fetch_error(
 /// text), and its one recovery: the copy Add from Git shows under its field and the Install
 /// sheet shows for a git source or plugin it could not read. A proposed source (`proposed`)
 /// that cannot be reached names its host.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one exhaustive match arm per SourceErrorKind"
+)]
 pub(crate) fn source_error_line(
     source: &ProposedSource,
     error: &SourceError,
@@ -250,9 +254,15 @@ pub(crate) fn source_error_line(
             Some(Recovery::ChangeUrl),
         ),
         SourceErrorKind::DigestMismatch => ("Files differ from the pinned ones".to_owned(), None),
-        SourceErrorKind::NotInCatalog | SourceErrorKind::Unsupported | SourceErrorKind::Other => {
-            ("Couldn't get files".to_owned(), Some(Recovery::Retry))
-        }
+        SourceErrorKind::NotInCatalog => (
+            "Not listed in this marketplace".to_owned(),
+            Some(Recovery::ChangeUrl),
+        ),
+        SourceErrorKind::Unsupported => (
+            "Git sources aren’t available here".to_owned(),
+            Some(Recovery::Retry),
+        ),
+        SourceErrorKind::Other => ("Couldn’t get files".to_owned(), Some(Recovery::Retry)),
     }
 }
 

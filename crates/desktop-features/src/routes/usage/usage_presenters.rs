@@ -350,7 +350,9 @@ pub(crate) fn headline(overview: &UsageOverview) -> Option<Headline> {
     }
     let part = largest_part(largest);
     let (subject, verb) = PART_SUBJECTS[part];
-    let amount = if part_tokens(largest)[part] * 2 > largest.idle_tokens {
+    let amount = if part_tokens(largest)[part] == largest.idle_tokens {
+        "all"
+    } else if part_tokens(largest)[part] * 2 > largest.idle_tokens {
         "most"
     } else {
         "the largest part"
@@ -925,6 +927,7 @@ pub(crate) fn join_names(names: &[&str]) -> String {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UsageNotice {
     Unavailable,
+    NoSessionsYet,
     NotEnoughHistory,
 }
 
@@ -932,6 +935,7 @@ impl UsageNotice {
     pub(crate) const fn title(self) -> &'static str {
         match self {
             Self::Unavailable => "Usage isn’t available",
+            Self::NoSessionsYet => "No sessions recorded yet",
             Self::NotEnoughHistory => "Not enough history yet",
         }
     }
@@ -940,6 +944,10 @@ impl UsageNotice {
         match self {
             Self::Unavailable => {
                 "None of your AI harnesses report what they load yet. Turn on one that does, such as Claude Code or Codex, in Settings › Harnesses."
+                    .to_owned()
+            }
+            Self::NoSessionsYet => {
+                "Use your skills in a connected AI harness, and usage will appear here as you work."
                     .to_owned()
             }
             Self::NotEnoughHistory => format!(
@@ -957,7 +965,15 @@ pub(crate) fn notice(overview: &UsageOverview) -> Option<UsageNotice> {
         .filter(|context| context.support == UsageSupport::Supported)
         .peekable();
     if reporting.peek().is_none() {
-        return Some(UsageNotice::Unavailable);
+        let has_supported_harness = overview
+            .harnesses
+            .iter()
+            .any(|context| runtime::harness_catalog::supports_usage(context.harness));
+        return Some(if has_supported_harness {
+            UsageNotice::NoSessionsYet
+        } else {
+            UsageNotice::Unavailable
+        });
     }
     reporting
         .all(|context| context.sessions.unwrap_or(0) < MIN_SESSIONS_FOR_VERDICT)
@@ -1571,7 +1587,11 @@ pub(crate) fn usage_page(
 ) -> UsagePage {
     // "Fewer than 10 sessions so far" can't be said while the sessions are still being read.
     let notice = notice(overview).filter(|notice| {
-        *history == UsageHistory::Read || *notice != UsageNotice::NotEnoughHistory
+        *history == UsageHistory::Read
+            || !matches!(
+                notice,
+                UsageNotice::NotEnoughHistory | UsageNotice::NoSessionsYet
+            )
     });
     UsagePage {
         notice,

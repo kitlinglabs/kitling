@@ -118,7 +118,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(continue_setup())
         .act(continue_setup())
         .expect(Expectation::Present(Query::status(
-            "2 skills, agents and commands, shared with Claude Code",
+            "2 resources, shared with Claude Code",
         )))
         .expect(Expectation::Present(Query::name(
             "Try it in Claude Code: type /kitling:deploy",

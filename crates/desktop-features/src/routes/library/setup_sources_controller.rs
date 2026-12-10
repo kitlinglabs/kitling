@@ -8,7 +8,7 @@
 use super::LibrarySessionController;
 use super::harness_plugins_queue::PluginQueue;
 use super::one_click::{Ended, GitInstall, InstallEnd, git_retry};
-use crate::routes::library::add_from_git::source_error_line;
+use crate::routes::library::add_from_git::{Recovery, source_error_line};
 use crate::routes::library::git_sheet_preview::PluginRef;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService};
@@ -20,7 +20,7 @@ use std::sync::Arc;
 pub(crate) enum SetupSourceRead {
     Repository(Box<GitPreview>),
     Marketplace(Arc<Marketplace>),
-    Failed(String),
+    Failed { message: String, retryable: bool },
 }
 
 pub(crate) type SetupInstallDone = Box<dyn FnOnce(Vec<InstallEnd>, &mut App)>;
@@ -33,9 +33,19 @@ impl LibrarySessionController {
         cx: &Context<Self>,
     ) -> Task<SetupSourceRead> {
         let failed = |source: &ProposedSource, error: &SourceError| {
-            SetupSourceRead::Failed(source_error_line(source, error, false).0)
+            let (message, recovery) = source_error_line(source, error, false);
+            SetupSourceRead::Failed {
+                message,
+                retryable: recovery == Some(Recovery::Retry),
+            }
         };
-        let (Some(library), Some(git)) = (self.library_id(), GitService::get(cx)) else {
+        let Some(git) = GitService::get(cx) else {
+            return Task::ready(failed(
+                &source,
+                &SourceError::Git(runtime::git::GitError::Missing),
+            ));
+        };
+        let Some(library) = self.library_id() else {
             return Task::ready(failed(&source, &SourceError::Unsupported));
         };
         let preview = cx.global::<ApplicationSupervisor>().handle().preview_git(
@@ -50,9 +60,10 @@ impl LibrarySessionController {
         cx.spawn(async move |_, cx| match preview.await {
             Ok(preview) => match engine::one_click::installable(&preview.preview) {
                 Ok(()) => SetupSourceRead::Repository(Box::new(preview)),
-                Err(refusal) => {
-                    SetupSourceRead::Failed(domain::trust::visible_text(&refusal.to_string()))
-                }
+                Err(refusal) => SetupSourceRead::Failed {
+                    message: domain::trust::visible_text(&refusal.to_string()),
+                    retryable: false,
+                },
             },
             Err(SourceError::Marketplace) => {
                 let read = cx.update(|cx| {

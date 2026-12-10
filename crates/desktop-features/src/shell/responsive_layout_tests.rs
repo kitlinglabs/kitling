@@ -415,7 +415,7 @@ fn collection_toolbars_take_the_top_row(cx: &mut gpui::TestAppContext) {
         (Box::new(ShowResources), "Search resources"),
         (Box::new(ShowPrompts), "Search prompts"),
         (Box::new(ShowContexts), "Search contexts"),
-        (Box::new(ShowDiscover), "Search"),
+        (Box::new(ShowDiscover), "Search Discover"),
     ];
     let row = px(WINDOW_TOOLBAR_HEIGHT);
     for (width, expected_row) in [(REGULAR, 0.), (COMPACT, 1.)] {

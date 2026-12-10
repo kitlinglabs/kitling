@@ -31,9 +31,9 @@ pub(crate) fn adoption_progress_percent(progress: SetupAdoptionProgress) -> Opti
 
 pub(crate) fn library_size_label(count: usize) -> String {
     match count {
-        0 => "No skills, agents or commands yet".to_owned(),
-        1 => "1 skill, agent or command".to_owned(),
-        count => format!("{count} skills, agents and commands"),
+        0 => "No resources yet".to_owned(),
+        1 => "1 resource".to_owned(),
+        count => format!("{count} resources"),
     }
 }
 
@@ -121,16 +121,13 @@ mod tests {
     fn the_ready_line_counts_the_library_and_names_who_shares_it() {
         assert_eq!(
             ready_summary_label(149, &["Claude Code", "Codex", "Cursor"]),
-            "149 skills, agents and commands, shared with Claude Code, Codex and Cursor"
+            "149 resources, shared with Claude Code, Codex and Cursor"
         );
         assert_eq!(
             ready_summary_label(1, &["Codex"]),
-            "1 skill, agent or command, shared with Codex"
+            "1 resource, shared with Codex"
         );
-        assert_eq!(
-            ready_summary_label(0, &[]),
-            "No skills, agents or commands yet"
-        );
+        assert_eq!(ready_summary_label(0, &[]), "No resources yet");
     }
 
     #[test]

@@ -400,6 +400,7 @@ impl KitlingDesktop {
         cx: &mut Context<Self>,
     ) {
         match self.route(cx) {
+            Route::Setup | Route::Settings => (),
             Route::Prompts => self.new_prompt(&NewPrompt, window, cx),
             Route::Contexts => self
                 .context_view(window, cx)
@@ -526,7 +527,11 @@ impl KitlingDesktop {
                     cached_unless_a11y(
                         view.read(cx).sidebar().clone(),
                         StyleRefinement::default()
-                            .w(SIDEBAR_MEASUREMENTS.width(false))
+                            .w(
+                                crate::routes::settings::settings_view::settings_sidebar_width(
+                                    window,
+                                ),
+                            )
                             .h_full()
                             .flex_shrink_0(),
                         window,
@@ -585,6 +590,8 @@ impl KitlingDesktop {
                     "setup-window"
                 })
                 .size_full()
+                .min_h_0()
+                .overflow_hidden()
                 .flex()
                 .flex_col()
                 // Opaque, so it reads the same on every desktop instead of tinting with it.
@@ -595,7 +602,14 @@ impl KitlingDesktop {
                         .bg(gpui::transparent_black())
                         .border_0(),
                 )
-                .child(content)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_hidden()
+                        .child(content),
+                )
                 .into_any_element();
         }
         let content = self.render_route_content(route, window, cx);

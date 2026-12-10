@@ -141,10 +141,16 @@ impl RenderOnce for FactsStrip {
         // the Library at all, the Library's own line says so once, not every Resource. When
         // delivery is held by unreadable permissions, the Permissions row or request banner
         // already explains why it is not sent.
+        let has_delivery_exception = !excluded_targets.is_empty()
+            || !taken_files.is_empty()
+            || !taken_copies.lines.is_empty()
+            || !override_files.is_empty()
+            || exception.is_some();
         let installed_nowhere = facts.is_empty()
             && plugin_lines.is_empty()
             && !library_says_no_harness
-            && !permissions_unreadable;
+            && !permissions_unreadable
+            && !has_delivery_exception;
         let permissions_state = on.then_some(permissions).flatten();
         // Every label column widens to fit Permissions when it shows, so the values line up.
         let labels = px(if permissions_state.is_some() {

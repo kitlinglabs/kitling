@@ -286,9 +286,16 @@ pub fn plugin_contents(
     if root_skill {
         members.push((None, ResourceKind::Skill));
     } else {
-        // `skills/` is always scanned; the manifest adds folders.
-        let mut roots = vec![UpstreamPath::parse("skills").ok()];
-        roots.extend(manifest_paths(manifest.field("skills"))?);
+        // When a `strict: false` catalog entry explicitly lists `skills`, scan only those paths
+        // so multi-plugin repositories sharing `"source": "./"` do not sweep sibling plugins.
+        // Otherwise `skills/` is scanned alongside any paths declared in `plugin.json`.
+        let roots = if let Some(defined_skills) = manifest.definition.get("skills") {
+            manifest_paths(Some(defined_skills))?
+        } else {
+            let mut roots = vec![UpstreamPath::parse("skills").ok()];
+            roots.extend(manifest_paths(manifest.field("skills"))?);
+            roots
+        };
         let roots = roots.into_iter().flatten().collect::<Vec<_>>();
         let mut taken = BTreeSet::new();
         for (path, kind) in skill_folders(files, &roots)

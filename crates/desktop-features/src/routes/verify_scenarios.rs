@@ -56,7 +56,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Act::Click(Query::role(RoleName::Menuitem).named("Delete context")),
                 Act::Click(Query::button("Delete")),
             ],
-            Query::role(RoleName::Option).named("Release prep, ~7 tokens"),
+            Query::role(RoleName::Option).named("Release prep"),
         )
         // No other row: the deleted Context is not listed.
         .expect(Expectation::Count {
@@ -296,7 +296,9 @@ fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )
         .expect(Expectation::Present(Query::button("Note")))
         .expect(Expectation::Present(Query::button("Choose project")))
-        .expect(Expectation::Present(Query::button("Copy command"))),
+        .expect(Expectation::Present(
+            Query::role(RoleName::Button).with_id("copy-context-command"),
+        )),
     ])
 }
 

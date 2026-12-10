@@ -4,7 +4,7 @@
 //! optional description, then everything that goes with it: the diagnostics, collapsed to one
 //! row with Preview, and, when included, the last 200 log lines (read off the foreground
 //! through [`desktop_app::host::Host::help`], home spelled `~` and tokens removed). Never a
-//! Resource's name or contents. Open GitHub issue opens a new issue on `kitling/releases` in
+//! Resource's name or contents. Open GitHub issue opens a new issue on `kitlinglabs/kitling` in
 //! the browser; a report too long for a link goes to the clipboard first. Copy report is the
 //! private way, and says Copied once it has.
 
@@ -13,6 +13,7 @@ use desktop_app::host::Host;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::sheet_footer::sheet_footer;
 use desktop_ui::primitives::status::text_line;
+use desktop_ui::primitives::tab_focus::tab_moves_focus;
 use engine::read_models::{HarnessVersionSummary, LibraryStatusReadModel};
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Role, SharedString, Task,
@@ -387,6 +388,10 @@ impl gpui::Render for ReportProblemSheet {
             .id("report-problem-sheet")
             .role(Role::Group)
             .aria_label(REPORT_A_PROBLEM)
+            .map(tab_moves_focus)
+            .on_action(|_: &gpui_component::input::Escape, window, cx| {
+                window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
+            })
             .gap_4()
             // Room for the field's focus ring, which the dialog body would clip.
             .py_1()
@@ -475,6 +480,8 @@ pub(crate) fn open(
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .title(REPORT_A_PROBLEM)
+            .bg(cx.theme().popover)
+            .border_color(cx.theme().window_border)
             .w(px(SHEET_WIDTH))
             .px(px(28.))
             .py(px(28.))

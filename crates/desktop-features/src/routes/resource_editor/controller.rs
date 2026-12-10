@@ -297,8 +297,9 @@ impl ResourceEditorController {
             dialog
                 // The plain-text title names the dialog.
                 .title("New resource")
+                .bg(cx.theme().popover)
+                .border_color(cx.theme().window_border)
                 .w(px(RESOURCE_EDITOR_DIALOG_WIDTH))
-                .max_w(window.bounds().size.width - px(32.))
                 // Placed by the dialog layer's rule, as every dialog is: a tenth of the window
                 // down, below the toolbar row. It fills the window below that, short of the
                 // layer's margin, so its scrolling body and footer stay whole.

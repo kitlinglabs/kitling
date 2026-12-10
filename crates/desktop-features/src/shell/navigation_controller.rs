@@ -852,7 +852,10 @@ impl KitlingDesktop {
 
     pub(crate) fn leave_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings_return = self.setup_route.read(cx).settings_return();
-        match self.shell_state().update(cx, ShellState::go_back) {
+        match self
+            .shell_state()
+            .update(cx, ShellState::discard_current_and_go_back)
+        {
             Some(location) => self.restore_navigation_location(location, window, cx),
             None => self.show_resources(&ShowResources, window, cx),
         }

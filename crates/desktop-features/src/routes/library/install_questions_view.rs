@@ -578,6 +578,8 @@ impl Render for BatchInstallQuestionsView {
         };
         v_flex()
             .id("install-questions")
+            .role(Role::Group)
+            .aria_label("Review items")
             .track_focus(&self.focus)
             .gap(px(24.))
             .children(children)
@@ -710,6 +712,8 @@ impl Render for ReviewSheet {
             Some(questions) => questions.clone().into_any_element(),
             None => v_flex()
                 .id("review-sheet")
+                .role(Role::Group)
+                .aria_label("Review items")
                 .track_focus(&self.focus)
                 .child(loading_panel(
                     "review-sheet-reading",

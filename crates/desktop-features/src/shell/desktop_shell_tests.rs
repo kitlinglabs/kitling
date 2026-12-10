@@ -706,6 +706,17 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
             )
         })
     };
+    // Cmd+N does not open the New resource editor on Settings (or Setup).
+    cx.update(|window, cx| window.dispatch_action(Box::new(NewResource), cx));
+    settle(cx);
+    assert_eq!(
+        editing(cx),
+        (false, false),
+        "NewResource is gated away from Settings"
+    );
+    cx.simulate_keystrokes("cmd-1");
+    settle(cx);
+    assert_eq!(route(cx), Route::Resources);
     cx.update(|window, cx| window.dispatch_action(Box::new(NewResource), cx));
     settle(cx);
     assert_eq!(editing(cx), (true, true), "the New resource editor is open");

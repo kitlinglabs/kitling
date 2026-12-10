@@ -403,11 +403,14 @@ impl KitlingDesktop {
             Some(&format!(
                 "Kitling moves this one to “{aside}” beside it and starts an empty one. Nothing is deleted."
             )),
-            &["Start a new Library", "Cancel"],
+            &[
+                gpui::PromptButton::cancel("Cancel"),
+                gpui::PromptButton::ok("Start a new Library"),
+            ],
             cx,
         );
         cx.spawn_in(window, async move |view, cx| {
-            if !matches!(answer.await, Ok(0)) {
+            if !matches!(answer.await, Ok(1)) {
                 return;
             }
             let moved = {
@@ -505,7 +508,11 @@ fn prompt_transition(window: &mut Window, cx: &mut App) -> Task<TransitionChoice
         PromptLevel::Warning,
         "Save your changes?",
         Some("Your unsaved edits will be lost if you discard them."),
-        &["Save", "Cancel", "Discard"],
+        &[
+            gpui::PromptButton::ok("Save"),
+            gpui::PromptButton::cancel("Cancel"),
+            gpui::PromptButton::from("Discard"),
+        ],
         cx,
     );
     cx.spawn(async move |_| match prompt.await {

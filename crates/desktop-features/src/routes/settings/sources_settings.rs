@@ -16,7 +16,7 @@ use crate::features::github_connection::{
     DISCONNECT_TITLE, GITHUB_ICON_PATH, GitHubAction, Place, code_chip, github_line, perform,
 };
 use crate::features::menu::{more_actions_button, view_item};
-use crate::features::retry::refresh_failed;
+use crate::features::retry::{load_failed, refresh_failed};
 use crate::features::settings_layout::settings_group;
 use crate::routes::library::add_from_git::ADD_TITLE;
 use crate::routes::library::harness_plugins::HarnessPlugins;
@@ -777,6 +777,19 @@ fn confirm_disconnect(session: &Entity<GitHubSession>, window: &mut Window, cx: 
 }
 
 impl SourcesSettingsView {
+    fn load_failed(&self) -> gpui::AnyElement {
+        let library = self.library.clone();
+        load_failed(
+            "sources-failed",
+            COULDNT_READ,
+            "sources-retry",
+            move |_, _, cx| {
+                library.update(cx, LibrarySessionController::retry_sources);
+            },
+        )
+        .into_any_element()
+    }
+
     fn read_failed(&self) -> gpui::AnyElement {
         let library = self.library.clone();
         refresh_failed(
@@ -857,7 +870,7 @@ impl Render for SourcesSettingsView {
                 .gap_2()
                 .children((0..2).map(|_| Skeleton::new().h(px(40.))))
                 .into_any_element(),
-            SourcesLoad::Failed if rows.is_empty() => self.read_failed(),
+            SourcesLoad::Failed if rows.is_empty() => self.load_failed(),
             // A refresh that fails keeps the rows already shown, with Retry under them.
             SourcesLoad::Failed => v_flex()
                 .gap_3()
@@ -894,9 +907,11 @@ impl Render for SourcesSettingsView {
             ))
             .child(
                 settings_group("settings-section-source-list")
-                    .when_some(self.last_checked(cx), |this, checked| {
-                        this.child(muted_line("sources-checked", checked, cx))
-                    })
+                    .when_some(
+                        self.last_checked(cx)
+                            .filter(|_| load != SourcesLoad::Failed),
+                        |this, checked| this.child(muted_line("sources-checked", checked, cx)),
+                    )
                     .child(list)
                     .when(check_failed, |this| this.child(self.check_failed())),
             )

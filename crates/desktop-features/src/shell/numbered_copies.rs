@@ -152,6 +152,8 @@ impl Render for NumberedCopiesView {
         let line = SharedString::from(numbered_copies_line(&self.copies));
         v_flex()
             .id("numbered-copies")
+            .role(Role::Group)
+            .aria_label("Extra copies")
             .track_focus(&self.focus)
             .gap(px(16.))
             .child(muted_line("numbered-copies-line", line, cx))

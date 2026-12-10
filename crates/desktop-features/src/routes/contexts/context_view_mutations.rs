@@ -9,12 +9,101 @@ use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use domain::content_proposal::ContextSave;
 use engine::context_import::{FolderImport, LARGE_IMPORT_TOKENS};
 use engine::contexts::{ContextMutation, ContextMutationOutcome};
-use gpui::{Context, PathPromptOptions, Role, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, PathPromptOptions, Render, Role, Subscription, Window, div, prelude::*, px,
+};
 use gpui_component::{
-    WindowExt as _,
-    input::{Input, InputState},
+    ActiveTheme as _, Disableable as _, StyledExt as _, WindowExt as _,
+    input::{Input, InputEvent, InputState},
+    v_flex,
 };
 use std::path::{Path, PathBuf};
+
+struct ContextTextDialog {
+    title: &'static str,
+    field_label: &'static str,
+    placeholder: &'static str,
+    required: bool,
+    attempted: bool,
+    input: Entity<InputState>,
+    _subscription: Subscription,
+}
+
+impl ContextTextDialog {
+    fn new(
+        title: &'static str,
+        field_label: &'static str,
+        placeholder: &'static str,
+        initial: &str,
+        required: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(initial)
+                .placeholder(placeholder)
+        });
+        let subscription = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.attempted = false;
+                window.refresh();
+                cx.notify();
+            }
+        });
+        Self {
+            title,
+            field_label,
+            placeholder,
+            required,
+            attempted: false,
+            input,
+            _subscription: subscription,
+        }
+    }
+
+    fn trimmed(&self, cx: &gpui::App) -> String {
+        self.input.read(cx).value().trim().to_owned()
+    }
+
+    fn is_missing_required(&self, cx: &gpui::App) -> bool {
+        self.required && self.trimmed(cx).is_empty()
+    }
+}
+
+impl Render for ContextTextDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let invalid = self.attempted && self.is_missing_required(cx);
+        v_flex()
+            .id("context-text-dialog")
+            .role(Role::Group)
+            .aria_label(self.title)
+            .on_action(|_: &gpui_component::input::Escape, window, cx| {
+                window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
+            })
+            .gap_1p5()
+            // Room for the field's focus ring, which the dialog body would clip.
+            .py_1()
+            .child(
+                div()
+                    .text_xs()
+                    .font_medium()
+                    .text_color(cx.theme().foreground)
+                    .child(self.field_label),
+            )
+            .child(Input::new(&self.input).aria_label(self.placeholder))
+            .when(invalid, |this| {
+                this.child(
+                    div()
+                        .id("context-text-error")
+                        .role(Role::Alert)
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child("Enter a name."),
+                )
+            })
+    }
+}
 
 impl ContextView {
     pub(super) fn open_name_dialog(
@@ -27,6 +116,7 @@ impl ContextView {
     ) {
         self.open_text_dialog(
             title,
+            "Name",
             "Name (required)",
             initial,
             true,
@@ -43,6 +133,7 @@ impl ContextView {
     pub(super) fn open_text_dialog(
         &mut self,
         title: &'static str,
+        field_label: &'static str,
         placeholder: &'static str,
         initial: &str,
         required: bool,
@@ -53,34 +144,35 @@ impl ContextView {
         if self.block_navigation_for_pending_edits(cx) {
             return;
         }
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(initial)
-                .placeholder(placeholder)
+        let body = cx.new(|cx| {
+            ContextTextDialog::new(
+                title,
+                field_label,
+                placeholder,
+                initial,
+                required,
+                window,
+                cx,
+            )
         });
         let view = cx.entity();
         let mutation = std::rc::Rc::new(mutation);
         // The dialog outlives a Library switch; its Save acts only on the Library it opened in.
         let library = self.authoring.library();
-        let focused_input = input.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let input_for_save = input.clone();
+        let focused_input = body.read(cx).input.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let body_for_ok = body.clone();
             let view = view.clone();
             let mutation = mutation.clone();
+            let save_disabled = body.read(cx).is_missing_required(cx);
             dialog
                 .title(title)
+                .bg(cx.theme().popover)
+                .border_color(cx.theme().window_border)
                 .w(px(440.))
                 .close_button(false)
                 .overlay_closable(false)
-                .child(
-                    div()
-                        .id("context-text-dialog")
-                        .role(Role::Group)
-                        .aria_label(title)
-                        // Room for the field's focus ring, which the dialog body would clip.
-                        .py_1()
-                        .child(Input::new(&input).aria_label(placeholder)),
-                )
+                .child(body.clone())
                 .footer(
                     div()
                         .flex()
@@ -99,6 +191,7 @@ impl ContextView {
                         .child(
                             app_button("save-context-text", ButtonRole::Primary)
                                 .label("Save")
+                                .disabled(save_disabled)
                                 .on_click(|_, window, cx| {
                                     window.dispatch_action(
                                         Box::new(gpui_component::dialog::Confirm {
@@ -110,9 +203,14 @@ impl ContextView {
                         ),
                 )
                 .on_ok(move |_, window, cx| {
-                    let text = input_for_save.read(cx).value().trim().to_owned();
+                    let text = body_for_ok.read(cx).trimmed(cx);
                     if required && text.is_empty() {
-                        input_for_save.update(cx, |input, cx| input.focus(window, cx));
+                        let input = body_for_ok.update(cx, |this, cx| {
+                            this.attempted = true;
+                            cx.notify();
+                            this.input.clone()
+                        });
+                        input.update(cx, |input, cx| input.focus(window, cx));
                         return false;
                     }
                     view.update(cx, |this, cx| {
@@ -248,6 +346,7 @@ impl ContextView {
                             this.stacked_pane = StackedPane::Detail;
                         }
                         this.set_detail(Some(std::sync::Arc::new(collection)));
+                        this.detail_title_focus.focus(window, cx);
                         this.refresh_open_collection(cx);
                     }
                     Ok(ContextMutationOutcome::Document(document)) => {

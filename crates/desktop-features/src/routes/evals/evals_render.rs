@@ -269,7 +269,12 @@ impl EvalsView {
             .into_any_element()
     }
 
-    fn render_toolbar(&self, inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
+    fn render_toolbar(
+        &self,
+        inspector: &Inspector,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let running_here = self
             .current_run(cx)
             .filter(|run| run.resource_id == inspector.resource_id);
@@ -285,7 +290,7 @@ impl EvalsView {
                 Self::sheet_button(inspector, ButtonRole::Primary, cx)
             }
             None if !inspector.has_tests => div().into_any_element(),
-            None => self.render_run_action(cx),
+            None => self.render_run_action(inspector.stopped.is_none(), cx),
         };
         h_flex()
             .id("evals-toolbar")
@@ -305,11 +310,21 @@ impl EvalsView {
             .when(inspector.sheet_action == Some(SheetAction::Edit), |this| {
                 this.child(Self::sheet_button(inspector, ButtonRole::Neutral, cx))
             })
-            .child(
+            .child(if compact {
+                icon_button(
+                    "evals-open-in-library",
+                    copy::OPEN_IN_LIBRARY,
+                    IconName::ArrowRight,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_selected(cx)))
+                .into_any_element()
+            } else {
                 app_button("evals-open-in-library", ButtonRole::Neutral)
                     .label(copy::OPEN_IN_LIBRARY)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_selected(cx))),
-            )
+                    .on_click(cx.listener(|this, _, _, cx| this.open_selected(cx)))
+                    .into_any_element()
+            })
             .child(action)
             .into_any_element()
     }
@@ -773,7 +788,7 @@ impl EvalsView {
             let value = if stat.id == "evals-quality" && breakdown.see_checks {
                 // Quality is advice, its checks one click away, under the bar.
                 disclosure_button("evals-see-checks", stat.value.clone(), self.open.checks, cx)
-                    .accessibility_label(copy::SEE_CHECKS)
+                    .accessibility_label(format!("{}, {}", stat.value, copy::SEE_CHECKS))
                     .ml_neg_2p5()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open.checks = !this.open.checks;
@@ -1611,7 +1626,7 @@ impl EvalsView {
         body
     }
 
-    fn render_inspector(&self, page: &EvalsPage, cx: &Context<Self>) -> AnyElement {
+    fn render_inspector(&self, page: &EvalsPage, compact: bool, cx: &Context<Self>) -> AnyElement {
         let Some(inspector) = &page.inspector else {
             return div().flex_1().into_any_element();
         };
@@ -1630,7 +1645,7 @@ impl EvalsView {
             .min_w_0()
             .h_full()
             .when(!covered, |this| {
-                this.child(self.render_toolbar(inspector, cx))
+                this.child(self.render_toolbar(inspector, compact, cx))
             })
             .when(!covered, |this| {
                 this.child(
@@ -1658,7 +1673,7 @@ impl EvalsView {
             .into_any_element()
     }
 
-    fn render_body(&self, cx: &Context<Self>) -> AnyElement {
+    fn render_body(&self, compact: bool, cx: &Context<Self>) -> AnyElement {
         // Not set up: Set up evals comes first, whichever way the person came in.
         if let Some((setup, _)) = &self.setup {
             return setup.clone().into_any_element();
@@ -1678,7 +1693,7 @@ impl EvalsView {
                 .child(loading_panel("evals-loading", copy::LOADING, cx))
                 .into_any_element();
         };
-        let body = self.render_page(&page, cx);
+        let body = self.render_page(&page, compact, cx);
         // A re-read that failed keeps the page and says so above it.
         if !self.read_failed {
             return body;
@@ -1696,7 +1711,7 @@ impl EvalsView {
             .into_any_element()
     }
 
-    fn render_page(&self, page: &EvalsPage, cx: &Context<Self>) -> AnyElement {
+    fn render_page(&self, page: &EvalsPage, compact: bool, cx: &Context<Self>) -> AnyElement {
         if page.groups.is_empty() {
             if !page.picker.is_empty() {
                 return self.render_picker_page(page, cx);
@@ -1708,7 +1723,7 @@ impl EvalsView {
             .size_full()
             .min_h_0()
             .child(self.render_list(page, cx))
-            .child(self.render_inspector(page, cx))
+            .child(self.render_inspector(page, compact, cx))
             .into_any_element()
     }
 
@@ -1757,6 +1772,6 @@ impl Render for EvalsView {
             .size_full()
             .text_sm()
             .bg(cx.theme().background)
-            .child(self.render_body(cx))
+            .child(self.render_body(window.viewport_size().width < px(860.), cx))
     }
 }

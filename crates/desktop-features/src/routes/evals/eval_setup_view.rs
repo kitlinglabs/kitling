@@ -563,11 +563,12 @@ fn drafting_button(
             view.pick(ModelSlot::Drafting, value, window, cx);
         });
     });
+    let accessible = format!("{label}, {}", model_menu_label(ModelSlot::Drafting));
     app_button("eval-setup-drafting-change", ButtonRole::Neutral)
         .label(label)
         .outline()
         .dropdown_caret(mode == SetupMode::Settings)
-        .accessibility_label(model_menu_label(ModelSlot::Drafting))
+        .accessibility_label(accessible)
         .dropdown_menu(move |popup, _, _| {
             let item = |popup: PopupMenu, label: &str, pick: ModelPick| {
                 let on_pick = Rc::clone(&on_pick);

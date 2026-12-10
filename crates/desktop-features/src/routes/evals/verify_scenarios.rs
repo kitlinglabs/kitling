@@ -123,11 +123,11 @@ fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .fault(ReadFault::draft_eval(FaultAnswer::Hold))
             .act(Act::WaitMs(24_000))
             .expect(Expectation::Present(Query::status(
-                "Drafting cases from SKILL.md…",
+                "Drafting cases from SKILL.md",
             )))
             .expect(Expectation::Present(native(
                 gpui::Role::Label,
-                "Usually under a minute, on Claude Code · haiku.",
+                "Usually under a minute, on Claude Code (Haiku 5.5).",
             )))
             .expect(Expectation::Present(Query::button("Write your own cases")))
             .expect(Expectation::Present(Query::button("Cancel")))
@@ -150,7 +150,7 @@ fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .fault(ReadFault::draft_eval(FaultAnswer::Hold))
             .act(Act::Click(Query::button("Write your own cases")))
             .expect(Expectation::Present(Query::status(
-                "Drafting cases from SKILL.md…",
+                "Drafting cases from SKILL.md",
             )))
             .expect(Expectation::Present(
                 Query::role(RoleName::Textbox).named("Should-load case 1"),
@@ -231,7 +231,7 @@ fn saved_sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Textbox).named("Search Claude Code models"),
             ))
             .expect(Expectation::Present(option("Opus 5.5")))
-            .expect(Expectation::Present(option("Other model ID…")))
+            .expect(Expectation::Present(option("Other model ID")))
             .expect(Expectation::Selected(effort("Default"))),
         // An effort picked for this eval: the footer line names it with the model, and Save
         // writes it beside the model.
@@ -364,7 +364,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Group)).named("Security Clean"),
             ))
             .expect(Expectation::Present(
-                Query::button("See checks"),
+                Query::button("8/10, See checks"),
             ))
             .act(Act::Click(Query::role(RoleName::Tab).named("All (3)")))
             .expect(Expectation::Present(
@@ -582,7 +582,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
                     .named("Code Review, 100 Great, First run"),
             ))
-            .act(Act::Click(Query::button("See checks")))
+            .act(Act::Click(Query::button("8/10, See checks")))
             .expect(Expectation::Present(native(
                 gpui::Role::Group,
                 "Quality checks to fix",
@@ -652,7 +652,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Evals, "agent-running", Seed::AgentEvalRunning)?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Commit Message, Running…"),
+                    .named("Commit Message, Running"),
             ))
             .expect(Expectation::Present(Query::button("Stop run")))
             .expect(Expectation::Present(Query::name("Started by Claude"))),
@@ -660,7 +660,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Evals, "agent-running-stop", Seed::AgentEvalRunning)?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Commit Message, Running…"),
+                    .named("Commit Message, Running"),
             ))
             .act(Act::Click(Query::button("Stop run")))
             .expect(Expectation::Disabled(Query::button("Stop run"))),
@@ -713,10 +713,10 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Evals, "paused", Seed::EvalsPaused)?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Commit Message, Paused · resumes 00:30"),
+                    .named("Commit Message, Paused · resumes 12:30 AM"),
             ))
             .expect(Expectation::Present(Query::name(
-                "Paused at 3 of 6 trials: Claude Code usage limit. Resumes at 00:30.",
+                "Paused at 3 of 6 trials: Claude Code usage limit. Resumes at 12:30 AM.",
             )))
             .expect(Expectation::Present(Query::name(
                 "Triggers 1 of 1 so far · Task 1 of 2 so far",
@@ -786,7 +786,7 @@ fn setup_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Checkbox).named("Codex"),
             ))
             .expect(Expectation::Absent(Query::button("Model for Claude Code")))
-            .expect(Expectation::Present(Query::name("Claude Code · haiku")))
+            .expect(Expectation::Present(Query::name("Claude Code (Haiku 5.5)")))
             .expect(Expectation::Present(Query::button("Save and continue"))),
         // Ticked, Claude Code's model picker: its own models by name with what each is for,
         // Other model ID…, and the efforts it takes (Default until one is chosen).
@@ -799,7 +799,7 @@ fn setup_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::Click(Query::button("Model for Claude Code")))
         .expect(Expectation::Present(option("Opus 5.5")))
         .expect(Expectation::Present(option("Haiku 5.5")))
-        .expect(Expectation::Present(option("Other model ID…")))
+        .expect(Expectation::Present(option("Other model ID")))
         .expect(Expectation::Selected(effort("Default")))
         .expect(Expectation::Present(effort("Extra high"))),
         // A model and an effort chosen: the picker stays open for the effort, and its button

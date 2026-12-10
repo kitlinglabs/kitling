@@ -67,10 +67,10 @@ fn an_update_waiting_on_its_running_check_says_what_runs_and_how_long(
     assert_eq!(
         read(&checking, EvalTrigger::BeforeUpdate, Some(limit), cx),
         (
-            Some("Update waits: check paused until 15:00".to_owned()),
+            Some("Update waits: check paused until 3:00 PM".to_owned()),
             Some(UpdateCheckBanner {
                 title: "Update to v6 waits for its check".to_owned(),
-                body: "Update waits: check paused until 15:00 (Claude Code usage limit)."
+                body: "Update waits: check paused until 3:00 PM (Claude Code usage limit)."
                     .to_owned(),
                 checking: false,
                 actions: Vec::new(),
