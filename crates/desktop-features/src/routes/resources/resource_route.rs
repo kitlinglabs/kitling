@@ -1415,10 +1415,11 @@ impl ResourceRoute {
                 .bind_resource_detail_query(&resource_id);
         });
         let detail_snapshot = self.selected_detail_snapshot(cx);
-        let clean_cached_detail = detail_snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot.state == desktop_app::query_state::QueryLoadState::Ready
-        });
-        if let Some(detail) = detail_snapshot.and_then(|snapshot| snapshot.data)
+        let clean_cached_detail = detail_snapshot
+            .as_ref()
+            .is_some_and(desktop_app::query_state::QuerySnapshot::is_ready);
+        if let Some(detail) =
+            detail_snapshot.and_then(desktop_app::query_state::QuerySnapshot::into_data)
             && (self.workflow.inspector.detail() != Some(&*detail)
                 || self.workflow.inspector.loading()
                 || self.workflow.inspector.error().is_some())
@@ -1517,12 +1518,11 @@ impl ResourceRoute {
         let Some(snapshot) = self.selected_detail_snapshot(cx) else {
             return;
         };
-        match snapshot.state {
-            desktop_app::query_state::QueryLoadState::Ready => {
-                if let Some(detail) = snapshot.data
-                    && (self.workflow.inspector.loading()
-                        || self.workflow.inspector.detail() != Some(&*detail)
-                        || self.workflow.inspector.error().is_some())
+        match snapshot {
+            desktop_app::query_state::QuerySnapshot::Ready(detail) => {
+                if self.workflow.inspector.loading()
+                    || self.workflow.inspector.detail() != Some(&*detail)
+                    || self.workflow.inspector.error().is_some()
                 {
                     self.workflow
                         .inspector
@@ -1531,34 +1531,30 @@ impl ResourceRoute {
                     self.receive_detail(detail, window, cx);
                 }
             }
-            desktop_app::query_state::QueryLoadState::Failed
-            | desktop_app::query_state::QueryLoadState::RefreshFailed => {
-                if let Some(message) = snapshot.error {
-                    if matches!(message, SupervisorError::Request(RequestError::Busy { .. }))
-                        && self.workflow.inspector.loading()
-                        && self.retry_busy_detail(id, cx)
-                    {
-                        return;
-                    }
-                    tracing::warn!(error = %message, "resource detail read failed");
-                    cx.emit(ResourceRouteEvent::DetailFailed {
-                        resource_id: id.clone(),
-                    });
-                    self.finish_detail_error(
-                        crate::presenters::supervisor_error_message(&message),
-                        cx,
-                    );
+            desktop_app::query_state::QuerySnapshot::Failed { error: message, .. } => {
+                if matches!(message, SupervisorError::Request(RequestError::Busy { .. }))
+                    && self.workflow.inspector.loading()
+                    && self.retry_busy_detail(id, cx)
+                {
+                    return;
                 }
+                tracing::warn!(error = %message, "resource detail read failed");
+                cx.emit(ResourceRouteEvent::DetailFailed {
+                    resource_id: id.clone(),
+                });
+                self.finish_detail_error(crate::presenters::supervisor_error_message(&message), cx);
             }
             // Neither state has a read in flight: a change retired the read the inspector waits
             // for, and with automatic work paused nothing reads it again. Ask again.
-            desktop_app::query_state::QueryLoadState::Stale
-            | desktop_app::query_state::QueryLoadState::NeverLoaded
+            desktop_app::query_state::QuerySnapshot::Stale { .. }
+            | desktop_app::query_state::QuerySnapshot::Unrequested
                 if self.workflow.inspector.loading() =>
             {
                 self.read_detail(id.clone(), cx);
             }
-            _ => {}
+            desktop_app::query_state::QuerySnapshot::Loading { .. }
+            | desktop_app::query_state::QuerySnapshot::Stale { .. }
+            | desktop_app::query_state::QuerySnapshot::Unrequested => {}
         }
     }
 }

@@ -3,7 +3,7 @@
 //! Resource page's source line observe this entity; the Library session controller fills it
 //! from the Library's query store.
 
-use desktop_app::query_state::{QueryLoadState, QuerySnapshot};
+use desktop_app::query_state::QuerySnapshot;
 use domain::identifiers::{ResourceId, UpstreamSourceId};
 use domain::upstream::UpstreamSourceKind;
 use engine::upstream::{UpdateCheckErrorKind, UpstreamSourceStatus};
@@ -448,25 +448,30 @@ impl SourcesState {
         snapshot: QuerySnapshot<Arc<Vec<UpstreamSourceStatus>>>,
         cx: &mut Context<Self>,
     ) {
-        let current = snapshot.state == QueryLoadState::Ready;
-        let replaced = snapshot
-            .data
-            .is_some_and(|statuses| self.set_statuses(statuses));
-        if replaced && current {
-            desktop_app::diagnostics::event(desktop_app::diagnostics::Milestone::SourcesCurrent);
-        }
-        let load = match snapshot.state {
-            QueryLoadState::Failed | QueryLoadState::RefreshFailed => {
-                if let Some(error) = &snapshot.error {
-                    tracing::warn!(%error, "could not read the sources");
+        let (replaced, load) = match snapshot {
+            QuerySnapshot::Ready(statuses) => {
+                let replaced = self.set_statuses(statuses);
+                if replaced {
+                    desktop_app::diagnostics::event(
+                        desktop_app::diagnostics::Milestone::SourcesCurrent,
+                    );
                 }
-                SourcesLoad::Failed
+                (replaced, SourcesLoad::Ready)
             }
-            // Each holds a list: one read, perhaps being read again.
-            QueryLoadState::Ready | QueryLoadState::Stale | QueryLoadState::Refreshing => {
-                SourcesLoad::Ready
+            QuerySnapshot::Stale {
+                retained: Some(statuses),
             }
-            QueryLoadState::NeverLoaded | QueryLoadState::Loading => self.load,
+            | QuerySnapshot::Loading {
+                retained: Some(statuses),
+            } => (self.set_statuses(statuses), SourcesLoad::Ready),
+            QuerySnapshot::Unrequested
+            | QuerySnapshot::Loading { retained: None }
+            | QuerySnapshot::Stale { retained: None } => (false, self.load),
+            QuerySnapshot::Failed { retained, error } => {
+                tracing::warn!(%error, "could not read the sources");
+                let replaced = retained.is_some_and(|statuses| self.set_statuses(statuses));
+                (replaced, SourcesLoad::Failed)
+            }
         };
         if replaced || load != self.load {
             self.load = load;

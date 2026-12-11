@@ -18,7 +18,10 @@ fn listed_page(request: &ResourcePageRequest, total_count: usize, ids: &[&str]) 
 
 fn publish(store: &mut LibraryQueryStore, value: CachedQueryValue) {
     let admission = store.admit_read(value.key());
-    assert!(store.complete_read(&admission, Ok(value)));
+    assert_eq!(
+        store.complete_read(&admission, Ok(value)),
+        ReadCompletion::Published
+    );
 }
 
 #[test]
@@ -33,8 +36,7 @@ fn admitted_content_reads_publish_ready_data() {
         CachedQueryValue::Prompt(Arc::new(prompt.clone())),
     );
     let snapshot = store.snapshot::<Prompt>(&prompt_key);
-    assert_eq!(snapshot.state, QueryLoadState::Ready);
-    assert_eq!(snapshot.data.as_deref(), Some(&prompt));
+    assert_eq!(snapshot, QuerySnapshot::Ready(Arc::new(prompt)));
 
     let document = crate::content_authoring::fixtures::document("context body");
     let document_key = LibraryQueryKey::ContextDocument(document.id.to_string());
@@ -44,8 +46,7 @@ fn admitted_content_reads_publish_ready_data() {
         CachedQueryValue::ContextDocument(Arc::new(document.clone())),
     );
     let snapshot = store.snapshot::<ContextDocument>(&document_key);
-    assert_eq!(snapshot.state, QueryLoadState::Ready);
-    assert_eq!(snapshot.data.as_deref(), Some(&document));
+    assert_eq!(snapshot, QuerySnapshot::Ready(Arc::new(document)));
 }
 
 #[test]
@@ -54,10 +55,18 @@ fn a_read_that_answers_another_key_fails_as_a_mismatched_query() {
     let key = LibraryQueryKey::PromptDetail("expected".into());
     let admission = store.admit_read(key.clone());
     let other = crate::content_authoring::fixtures::prompt("other body");
-    assert!(store.complete_read(&admission, Ok(CachedQueryValue::Prompt(Arc::new(other)))));
+    assert_eq!(
+        store.complete_read(&admission, Ok(CachedQueryValue::Prompt(Arc::new(other)))),
+        ReadCompletion::Published
+    );
     let snapshot = store.snapshot::<Prompt>(&key);
-    assert_eq!(snapshot.state, QueryLoadState::Failed);
-    assert_eq!(snapshot.error, Some(SupervisorError::MismatchedQuery));
+    assert_eq!(
+        snapshot,
+        QuerySnapshot::Failed {
+            retained: None,
+            error: SupervisorError::MismatchedQuery,
+        }
+    );
 }
 
 #[test]
@@ -83,10 +92,7 @@ fn each_family_keeps_only_its_most_recently_requested_settled_key() {
         store.keys_for_family(QueryFamily::PromptCollection),
         [collection]
     );
-    assert_eq!(
-        store.snapshot::<Prompt>(&first).state,
-        QueryLoadState::NeverLoaded
-    );
+    assert_eq!(store.snapshot::<Prompt>(&first), QuerySnapshot::Unrequested);
 
     assert!(store.fail_key(&in_flight, failure("settled")));
     assert!(store.fail_key(&second, failure("settled")));
@@ -107,10 +113,7 @@ fn inflight_resource_pages_publish_one_prefix_to_independent_consumers() {
     assert!(!store.begin_key(&LibraryQueryStore::resource_key(&first)));
     let page = listed_page(&first, 4, &["a", "b"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
-    assert_eq!(
-        store.snapshot::<ResourcePage>(&key).state,
-        QueryLoadState::Ready
-    );
+    assert!(store.snapshot::<ResourcePage>(&key).is_ready());
     assert!(store.begin_key(&LibraryQueryStore::resource_key(&second)));
     let page = listed_page(&second, 4, &["c", "d"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
@@ -118,14 +121,13 @@ fn inflight_resource_pages_publish_one_prefix_to_independent_consumers() {
     // Every reader of the key shares the one retained prefix.
     assert!(
         snapshot
-            .data
-            .as_ref()
-            .zip(store.snapshot::<ResourcePage>(&key).data)
-            .is_some_and(|(first, second)| Arc::ptr_eq(first, &second))
+            .data()
+            .zip(store.snapshot::<ResourcePage>(&key).data())
+            .is_some_and(|(first, second)| Arc::ptr_eq(first, second))
     );
     assert_eq!(
         snapshot
-            .data
+            .into_data()
             .unwrap_or_else(|| panic!("prefix"))
             .entries
             .iter()
@@ -135,7 +137,7 @@ fn inflight_resource_pages_publish_one_prefix_to_independent_consumers() {
     );
     let bounded = store
         .page_snapshot_for_request::<ResourcePage>(&second)
-        .data
+        .into_data()
         .unwrap_or_else(|| panic!("second page"));
     assert_eq!(bounded.entries[0].id, "c");
     assert_eq!(bounded.offset, 2);
@@ -153,10 +155,13 @@ fn appended_pages_extend_the_retained_prefix_without_copying_it() {
     let page = listed_page(&first, 2, &["a"]);
     publish(&mut store, CachedQueryValue::ResourcePage(Arc::new(page)));
     let retained_name = |store: &LibraryQueryStore| {
-        store.snapshot::<ResourcePage>(&key).data.map_or_else(
-            || panic!("retained resource prefix"),
-            |page| page.entries[0].name.as_ptr(),
-        )
+        store
+            .snapshot::<ResourcePage>(&key)
+            .into_data()
+            .map_or_else(
+                || panic!("retained resource prefix"),
+                |page| page.entries[0].name.as_ptr(),
+            )
     };
     let before = retained_name(&store);
     let page = listed_page(&second, 2, &["b"]);
@@ -185,17 +190,15 @@ fn failed_resource_continuation_retains_prefix_and_can_restart() {
         CachedQueryValue::ResourcePage(Arc::new(test_resource_page(&gap, Vec::new()))),
     );
     let failed = store.snapshot::<ResourcePage>(&key);
-    assert_eq!(failed.state, QueryLoadState::RefreshFailed);
-    assert_eq!(failed.data.as_deref(), Some(&first));
     assert!(
         matches!(
-            &failed.error,
-            Some(SupervisorError::Request(
-                engine::errors::RequestError::Stale { .. }
-            ))
+            &failed,
+            QuerySnapshot::Failed {
+                retained: Some(retained),
+                error: SupervisorError::Request(engine::errors::RequestError::Stale { .. }),
+            } if retained.as_ref() == &first
         ),
-        "a page past the retained prefix is a stale continuation: {:?}",
-        failed.error
+        "a page past the retained prefix is a stale continuation: {failed:?}"
     );
     assert!(store.begin_key(&LibraryQueryStore::resource_key(&request)));
     let replacement = test_resource_page(&request, Vec::new());
@@ -204,9 +207,7 @@ fn failed_resource_continuation_retains_prefix_and_can_restart() {
         CachedQueryValue::ResourcePage(Arc::new(replacement.clone())),
     );
     let refreshed = store.snapshot::<ResourcePage>(&key);
-    assert_eq!(refreshed.data.as_deref(), Some(&replacement));
-    assert!(refreshed.error.is_none());
-    assert_eq!(refreshed.state, QueryLoadState::Ready);
+    assert_eq!(refreshed, QuerySnapshot::Ready(Arc::new(replacement)));
 }
 
 #[test]
@@ -247,23 +248,32 @@ fn completion_uses_its_captured_attempt_for_success_and_failure() {
     store.invalidate_family(QueryFamily::ResourceCollection);
     let current = store.admit_read(key.clone());
     let page = test_resource_page(&request, Vec::new());
-    assert!(!store.complete_read(&first, Err(failure("old failure"))));
-    assert!(!store.complete_read(
-        &first,
-        Ok(CachedQueryValue::ResourcePage(Arc::new(page.clone())))
-    ));
+    assert_eq!(
+        store.complete_read(&first, Err(failure("old failure"))),
+        ReadCompletion::Ignored
+    );
+    assert_eq!(
+        store.complete_read(
+            &first,
+            Ok(CachedQueryValue::ResourcePage(Arc::new(page.clone())))
+        ),
+        ReadCompletion::Ignored
+    );
     let loading = store.snapshot::<ResourcePage>(&key);
-    assert_eq!(loading.state, QueryLoadState::Loading);
-    assert!(loading.error.is_none());
-    assert!(store.complete_read(
-        &current,
-        Ok(CachedQueryValue::ResourcePage(Arc::new(page.clone())))
-    ));
-    assert!(!store.complete_read(&current, Err(failure("duplicate failure"))));
+    assert_eq!(loading, QuerySnapshot::Loading { retained: None });
+    assert_eq!(
+        store.complete_read(
+            &current,
+            Ok(CachedQueryValue::ResourcePage(Arc::new(page.clone())))
+        ),
+        ReadCompletion::Published
+    );
+    assert_eq!(
+        store.complete_read(&current, Err(failure("duplicate failure"))),
+        ReadCompletion::Ignored
+    );
     let ready = store.snapshot::<ResourcePage>(&key);
-    assert_eq!(ready.data.as_deref(), Some(&page));
-    assert_eq!(ready.state, QueryLoadState::Ready);
-    assert!(ready.error.is_none());
+    assert_eq!(ready, QuerySnapshot::Ready(Arc::new(page)));
 }
 
 #[test]
@@ -327,16 +337,14 @@ fn typed_snapshot_keeps_data_and_state_together() {
         CachedQueryValue::ResourcePage(Arc::new(page.clone())),
     );
     let snapshot = store.snapshot::<ResourcePage>(&LibraryQueryStore::resource_key(&request));
-    assert_eq!(snapshot.data.as_deref(), Some(&page));
-    assert_eq!(snapshot.state, QueryLoadState::Ready);
-    assert!(snapshot.error.is_none());
+    assert_eq!(snapshot, QuerySnapshot::Ready(Arc::new(page)));
     // Snapshots share the retained page instead of copying it.
     let shared = store
         .page_snapshot_for_request::<ResourcePage>(&request)
-        .data;
+        .into_data();
     assert!(
         snapshot
-            .data
+            .into_data()
             .zip(shared)
             .is_some_and(|(first, second)| Arc::ptr_eq(&first, &second))
     );
@@ -359,8 +367,12 @@ fn request_snapshot_retains_data_while_exposing_stale_state_after_invalidation()
 
     assert!(!store.page_ready::<ResourcePage>(&request));
     let snapshot = store.page_snapshot_for_request::<ResourcePage>(&request);
-    assert_eq!(snapshot.data.as_deref(), Some(&page));
-    assert_eq!(snapshot.state, QueryLoadState::Stale);
+    assert_eq!(
+        snapshot,
+        QuerySnapshot::Stale {
+            retained: Some(Arc::new(page)),
+        }
+    );
 }
 
 #[test]
@@ -383,7 +395,7 @@ fn contiguous_pages_share_one_prefix_and_can_be_requested_again() {
     assert!(store.page_ready::<ResourcePage>(&second));
     let snapshot = store.page_snapshot_for_request::<ResourcePage>(&second);
     assert_eq!(
-        snapshot.data.as_ref().map(|page| page
+        snapshot.data().map(|page| page
             .entries
             .iter()
             .map(|entry| entry.id.as_str())
@@ -410,7 +422,14 @@ fn noncontiguous_pages_do_not_create_a_false_prefix() {
 
     assert!(!store.page_ready::<ResourcePage>(&skipped));
     let snapshot = store.page_snapshot_for_request::<ResourcePage>(&skipped);
-    assert!(snapshot.data.is_none());
+    assert!(snapshot.data().is_none());
+    assert!(matches!(
+        snapshot,
+        QuerySnapshot::Failed {
+            retained: None,
+            error: SupervisorError::Request(engine::errors::RequestError::Stale { .. }),
+        }
+    ));
 }
 
 fn assert_contiguous_pages_merge<P>(first: &P, second: &P, second_request: &P::Request)
@@ -492,12 +511,81 @@ fn family_invalidation_retires_an_in_flight_attempt_before_publication() {
     let admission = store.admit_read(key);
 
     assert_eq!(store.invalidate_family(QueryFamily::ResourceCollection), 1);
-    assert!(!store.complete_read(
-        &admission,
-        Ok(CachedQueryValue::ResourcePage(Arc::new(
-            test_resource_page(&request, Vec::new())
-        ))),
-    ));
+    assert_eq!(
+        store.complete_read(
+            &admission,
+            Ok(CachedQueryValue::ResourcePage(Arc::new(
+                test_resource_page(&request, Vec::new())
+            ))),
+        ),
+        ReadCompletion::RerunNeeded
+    );
+    assert_eq!(
+        store.snapshot::<ResourcePage>(&LibraryQueryStore::resource_key(&request)),
+        QuerySnapshot::Stale {
+            retained: Some(Arc::new(test_resource_page(&request, Vec::new()))),
+        }
+    );
+}
+
+#[test]
+fn invalidating_an_in_flight_first_read_stays_stale_and_requests_a_single_rerun() {
+    let mut store = LibraryQueryStore::default();
+    let key = LibraryQueryKey::Sources;
+    assert_eq!(
+        store.snapshot::<Vec<UpstreamSourceStatus>>(&key),
+        QuerySnapshot::Unrequested
+    );
+    assert!(!store.needs_revalidation(&key));
+    assert!(!store.awaits_read(&key));
+
+    let first = store.admit_read(key.clone());
+    assert_eq!(
+        store.snapshot::<Vec<UpstreamSourceStatus>>(&key),
+        QuerySnapshot::Loading { retained: None }
+    );
+    assert!(store.awaits_read(&key));
+
+    // Repeated invalidations while the first read is in flight coalesce and never degrade the
+    // entry back to `Unrequested`.
+    assert_eq!(store.invalidate_family(QueryFamily::Sources), 1);
+    assert_eq!(store.invalidate_family(QueryFamily::Sources), 1);
+    assert_eq!(
+        store.snapshot::<Vec<UpstreamSourceStatus>>(&key),
+        QuerySnapshot::Stale { retained: None }
+    );
+    assert!(store.needs_revalidation(&key));
+    assert!(store.awaits_read(&key));
+    assert!(store.wants_read(&key));
+    assert!(!store.accepts_read(&first));
+
+    // When the retired first attempt finishes, its stale payload is discarded and it signals
+    // `RerunNeeded` once so the supervisor starts a fresh attempt.
+    assert_eq!(
+        store.complete_read(&first, Ok(CachedQueryValue::Sources(Arc::new(Vec::new())))),
+        ReadCompletion::RerunNeeded
+    );
+    assert_eq!(
+        store.complete_read(&first, Ok(CachedQueryValue::Sources(Arc::new(Vec::new())))),
+        ReadCompletion::Ignored
+    );
+    assert_eq!(
+        store.snapshot::<Vec<UpstreamSourceStatus>>(&key),
+        QuerySnapshot::Stale { retained: None }
+    );
+
+    // The fresh attempt settles the key cleanly to `Ready`.
+    let rerun = store.admit_read(key.clone());
+    assert_eq!(
+        store.complete_read(&rerun, Ok(CachedQueryValue::Sources(Arc::new(Vec::new())))),
+        ReadCompletion::Published
+    );
+    assert_eq!(
+        store.snapshot::<Vec<UpstreamSourceStatus>>(&key),
+        QuerySnapshot::Ready(Arc::new(Vec::new()))
+    );
+    assert!(!store.needs_revalidation(&key));
+    assert!(!store.awaits_read(&key));
 }
 
 #[test]

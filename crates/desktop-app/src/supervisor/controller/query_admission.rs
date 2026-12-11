@@ -5,6 +5,7 @@
 
 use super::ControllerLane;
 use crate::library_queries::{LibraryQueryKey, LibraryQueryStore, QueryReadAdmission};
+use crate::query_state::ReadCompletion;
 use crate::supervisor::subscriber_delivery::deliver_query_update;
 use engine::{
     contexts::ContextCommand, errors::RequestError, library_runtime::InteractiveLibraryRead,
@@ -66,7 +67,7 @@ impl ControllerLane {
         let Some(error) = answer.query_error() else {
             return Some(QuerySettlement::Settled);
         };
-        if registration.queries.complete_read(admission, Err(error)) {
+        if registration.queries.complete_read(admission, Err(error)) == ReadCompletion::Published {
             deliver_query_update(&mut registry, &self.library, admission.key());
         }
         Some(QuerySettlement::Settled)
@@ -85,6 +86,10 @@ impl ControllerLane {
         let Some(registration) = registry.libraries.get_mut(&self.library) else {
             return QuerySettlement::Stop;
         };
+        if registration.queries.retire_invalidated(admission) {
+            deliver_query_update(&mut registry, &self.library, admission.key());
+            return QuerySettlement::Settled;
+        }
         if !registration.queries.accepts_read(admission) {
             tracing::debug!("query result belongs to a retired attempt or registration");
             return QuerySettlement::Settled;
@@ -102,7 +107,8 @@ impl ControllerLane {
                         detail: "the read panicked".to_owned(),
                     }
                     .into()),
-                ) {
+                ) == ReadCompletion::Published
+                {
                     deliver_query_update(&mut registry, &self.library, admission.key());
                 }
                 QuerySettlement::Settled

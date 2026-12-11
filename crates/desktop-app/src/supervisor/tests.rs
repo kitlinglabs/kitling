@@ -7,7 +7,7 @@ use super::*;
 use crate::library_queries::{LibraryQueryKey, LibraryQueryStore};
 use crate::library_watch::WatchMessage;
 use crate::library_watch::{LibraryWatchChange, WatchInvalidation};
-use crate::query_state::QueryLoadState;
+use crate::query_state::{QuerySnapshot, ReadCompletion};
 use engine::read_models::LibraryStatusReadModel;
 use engine::{
     ids::LibraryId, library_runtime::BackgroundLibraryMaintenance, queries::ResourcePageRequest,
@@ -306,23 +306,29 @@ fn publish_detail(registration: &mut LibraryRegistration, id: &str) {
         .admit_read(LibraryQueryKey::ResourceDetail(crate::test_id::<
             domain::identifiers::ResourceId,
         >(id)));
-    assert!(registration.queries.complete_read(
-        &admission,
-        Ok(crate::library_queries::CachedQueryValue::ResourceDetail(
-            Arc::new(crate::resource_test_support::test_resource_detail(
-                id, "revision", "Read me"
+    assert_eq!(
+        registration.queries.complete_read(
+            &admission,
+            Ok(crate::library_queries::CachedQueryValue::ResourceDetail(
+                Arc::new(crate::resource_test_support::test_resource_detail(
+                    id, "revision", "Read me"
+                ))
             ))
-        ))
-    ));
+        ),
+        ReadCompletion::Published
+    );
 }
 
-fn detail_state(state: &LibraryRegistry, library: &LibraryId, id: &str) -> QueryLoadState {
+fn detail_snapshot(
+    state: &LibraryRegistry,
+    library: &LibraryId,
+    id: &str,
+) -> QuerySnapshot<Arc<engine::read_models::ResourceDetail>> {
     state.libraries[library]
         .queries
         .snapshot::<engine::read_models::ResourceDetail>(&LibraryQueryKey::ResourceDetail(
             crate::test_id::<domain::identifiers::ResourceId>(id),
         ))
-        .state
 }
 
 fn next_detail_read(state: &LibraryRegistry, library: &LibraryId) -> Option<String> {
@@ -411,18 +417,12 @@ fn filesystem_invalidation_preserves_unrelated_resource_details() {
     }
     let canonical = crate::library_watch::fixtures::canonical_write("second");
     deliver_batch(&mut state, library, &[WatchMessage::Event(canonical)]);
-    assert_eq!(
-        detail_state(&state, library, "first"),
-        QueryLoadState::Ready
-    );
+    assert!(detail_snapshot(&state, library, "first").is_ready());
 
     let source = Path::new("/native");
     let native = crate::library_watch::fixtures::source_change(source, &[source.join("SKILL.md")]);
     deliver_batch(&mut state, library, &[WatchMessage::Event(native)]);
-    assert_eq!(
-        detail_state(&state, library, "first"),
-        QueryLoadState::Ready
-    );
+    assert!(detail_snapshot(&state, library, "first").is_ready());
     assert_eq!(next_detail_read(&state, library), None);
 
     let keys = subscriber_delivery::invalidate_mutation_queries(
@@ -436,20 +436,14 @@ fn filesystem_invalidation_preserves_unrelated_resource_details() {
             domain::identifiers::ResourceId,
         >("first")))
     );
-    assert_eq!(
-        detail_state(&state, library, "first"),
-        QueryLoadState::Ready
-    );
+    assert!(detail_snapshot(&state, library, "first").is_ready());
 
     deliver_batch(
         &mut state,
         library,
         &[WatchMessage::Error("continuity lost".into())],
     );
-    assert_eq!(
-        detail_state(&state, library, "first"),
-        QueryLoadState::Stale
-    );
+    assert!(detail_snapshot(&state, library, "first").is_stale());
     assert_eq!(next_detail_read(&state, library).as_deref(), Some("first"));
 
     // A stale detail no window shows is left for whoever selects it next.
@@ -478,8 +472,8 @@ fn filesystem_invalidation_preserves_unrelated_resource_details() {
         >("first")))
     );
     assert_eq!(
-        detail_state(&state, library, "first"),
-        QueryLoadState::NeverLoaded
+        detail_snapshot(&state, library, "first"),
+        QuerySnapshot::Unrequested
     );
     for key in delete_keys {
         subscriber_delivery::deliver_query_update(&mut state, library, &key);
@@ -507,10 +501,7 @@ fn explicit_refresh_revalidates_the_shown_detail_while_automatic_work_is_paused(
 
     show_detail(registration(&mut state, library), None);
     state.invalidate_resource_queries(library, true);
-    assert_eq!(
-        detail_state(&state, library, "active"),
-        QueryLoadState::Stale
-    );
+    assert!(detail_snapshot(&state, library, "active").is_stale());
     assert!(next_detail_read(&state, library).is_none());
 }
 
@@ -589,10 +580,13 @@ fn missing_source_observation_invalidates_only_changed_resource_details() {
             .admit_read(LibraryQueryKey::ResourceDetail(crate::test_id::<
                 domain::identifiers::ResourceId,
             >("second")));
-        assert!(registration.queries.complete_read(
-            &admission,
-            Ok(CachedQueryValue::ResourceDetail(Arc::new(detail.clone())))
-        ));
+        assert_eq!(
+            registration.queries.complete_read(
+                &admission,
+                Ok(CachedQueryValue::ResourceDetail(Arc::new(detail.clone())))
+            ),
+            ReadCompletion::Published
+        );
         show_detail(registration, Some("second"));
     }
     // Evidence about another Resource leaves the shown detail current.
@@ -601,10 +595,7 @@ fn missing_source_observation_invalidates_only_changed_resource_details() {
         library,
         &LibrarySourceUpdate::Updated(Arc::new(missing_source_observation("first"))),
     );
-    assert_eq!(
-        detail_state(&state, library, "second"),
-        QueryLoadState::Ready
-    );
+    assert!(detail_snapshot(&state, library, "second").is_ready());
     assert_eq!(next_detail_read(&state, library), None);
 
     let mut observation = missing_source_observation("second");
@@ -613,10 +604,7 @@ fn missing_source_observation_invalidates_only_changed_resource_details() {
         library,
         &LibrarySourceUpdate::Updated(Arc::new(observation.clone())),
     );
-    assert_eq!(
-        detail_state(&state, library, "second"),
-        QueryLoadState::Stale
-    );
+    assert!(detail_snapshot(&state, library, "second").is_stale());
     assert_eq!(next_detail_read(&state, library).as_deref(), Some("second"));
 
     // A later scan with identical evidence must not restart the same detail request.
@@ -638,8 +626,12 @@ fn missing_source_observation_invalidates_only_changed_resource_details() {
         .snapshot::<engine::read_models::ResourceDetail>(&LibraryQueryKey::ResourceDetail(
             crate::test_id::<domain::identifiers::ResourceId>("second"),
         ));
-    assert_eq!(snapshot.data.as_deref(), Some(&detail));
-    assert_eq!(snapshot.state, QueryLoadState::Stale);
+    assert_eq!(
+        snapshot,
+        QuerySnapshot::Stale {
+            retained: Some(Arc::new(detail)),
+        }
+    );
     assert_eq!(next_detail_read(&state, library), None);
 }
 
@@ -1748,7 +1740,11 @@ fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAp
         let waiting = requests
             .page_snapshot_for_request::<ResourcePage>(request)
             .unwrap_or_else(|| panic!("registered Library"));
-        assert_eq!(waiting.error, None, "a read during a change must not fail");
+        assert_eq!(
+            waiting.error(),
+            None,
+            "a read during a change must not fail"
+        );
     }
 
     settle(cx);
@@ -1772,9 +1768,9 @@ fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAp
     let settled = requests
         .page_snapshot_for_request::<ResourcePage>(&shown)
         .unwrap_or_else(|| panic!("registered Library"));
-    assert_eq!(settled.error, None);
-    assert_eq!(settled.state, QueryLoadState::Ready);
-    assert_eq!(settled.data.map(|page| page.total_count), Some(1));
+    assert_eq!(settled.error(), None);
+    assert!(settled.is_ready());
+    assert_eq!(settled.into_data().map(|page| page.total_count), Some(1));
 
     subscription.unregister();
 }
@@ -1945,7 +1941,7 @@ fn opening_a_library_looks_for_no_git(cx: &mut TestAppContext) {
     let read = subscription
         .request_handle()
         .snapshot::<Vec<engine::upstream::UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
-        .and_then(|snapshot| snapshot.data);
+        .and_then(QuerySnapshot::into_data);
     assert_eq!(read.map(|sources| sources.len()), Some(0));
     let git = cx
         .update(|app| crate::supervisor::sources::GitService::get(app))
@@ -1954,6 +1950,86 @@ fn opening_a_library_looks_for_no_git(cx: &mut TestAppContext) {
         !git.looked_for_git(),
         "git was looked for when a Library opened"
     );
+    drop(subscription);
+}
+
+/// Invalidating `Sources` while its first read is still in flight must not strand it in an
+/// unrequested state: the store still marks it as needing revalidation, and a follow-up read
+/// settles it to ready.
+#[gpui::test]
+fn invalidating_an_in_flight_first_sources_read_still_revalidates(cx: &mut TestAppContext) {
+    use crate::verify_faults::{FaultAnswer, ReadFault, VerifyFaults};
+    use engine::commands::OperationKind;
+
+    let root = temp_root();
+    cx.update(|app| {
+        VerifyFaults::install(
+            app,
+            &[ReadFault::new(OperationKind::ReadUpstream, FaultAnswer::Hold).times(1)],
+        );
+    });
+    let (handle, subscription) = register(cx, root.path());
+    cx.run_until_parked();
+    let library = subscription.library_id().clone();
+    cx.update(|app| handle.request_sources(&library, app));
+    cx.run_until_parked();
+
+    // First read is held in flight; invalidate sources before it can complete.
+    {
+        let mut state = handle.state.borrow_mut();
+        subscriber_delivery::invalidate_sources(&mut state, &library);
+        let registration = state
+            .libraries
+            .get(&library)
+            .unwrap_or_else(|| panic!("library is registered"));
+        assert!(
+            registration
+                .queries
+                .needs_revalidation(&LibraryQueryKey::Sources),
+            "an invalidated in-flight read must still need revalidation"
+        );
+    }
+
+    // Re-requesting sources starts the fresh attempt and settles the query to ready.
+    cx.update(|app| handle.request_sources(&library, app));
+    cx.run_until_parked();
+    let snapshot = subscription
+        .request_handle()
+        .snapshot::<Vec<engine::upstream::UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
+        .unwrap_or_else(|| panic!("sources snapshot exists"));
+    assert_eq!(snapshot, QuerySnapshot::Ready(Arc::new(Vec::new())));
+    drop(subscription);
+}
+
+/// When an in-flight store read is invalidated and no caller has replaced it before the
+/// retired attempt finishes, `request_store_read` automatically starts the follow-up read on
+/// `ReadCompletion::RerunNeeded` and settles the key to `Ready`.
+#[gpui::test]
+fn completing_an_invalidated_in_flight_sources_read_reruns_automatically(cx: &mut TestAppContext) {
+    let root = temp_root();
+    let (handle, subscription) = register(cx, root.path());
+    cx.run_until_parked();
+    let library = subscription.library_id().clone();
+
+    // Start the first read, then invalidate before it runs so it transitions to
+    // `InvalidatedInFlight` without any second `request_sources` call.
+    cx.update(|app| handle.request_sources(&library, app));
+    {
+        let mut state = handle.state.borrow_mut();
+        subscriber_delivery::invalidate_sources(&mut state, &library);
+        let snapshot = state.libraries[&library]
+            .queries
+            .snapshot::<Vec<engine::upstream::UpstreamSourceStatus>>(&LibraryQueryKey::Sources);
+        assert_eq!(snapshot, QuerySnapshot::Stale { retained: None });
+    }
+
+    // Letting the retired attempt finish must automatically re-run and settle to `Ready`.
+    cx.run_until_parked();
+    let snapshot = subscription
+        .request_handle()
+        .snapshot::<Vec<engine::upstream::UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
+        .unwrap_or_else(|| panic!("sources snapshot exists"));
+    assert_eq!(snapshot, QuerySnapshot::Ready(Arc::new(Vec::new())));
     drop(subscription);
 }
 

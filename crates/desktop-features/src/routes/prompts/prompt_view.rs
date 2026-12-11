@@ -26,7 +26,7 @@ use desktop_app::content_authoring::{
 };
 use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::paged_collection::PageAcceptance;
-use desktop_app::query_state::QueryLoadState;
+use desktop_app::query_state::QuerySnapshot;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_ui::primitives::copy::CopiedFeedback;
 use desktop_ui::primitives::window_drag::WindowDrag;
@@ -196,22 +196,33 @@ impl PromptView {
         let Some(handle) = self.prompts.request_handle().cloned() else {
             return;
         };
-        if matches!(key, LibraryQueryKey::PromptDetail(id)
-                if self.pending_copy.as_ref().is_some_and(|copy| copy.as_str() == id))
+        if let LibraryQueryKey::PromptDetail(id) = key
+            && let Some(copy_id) = self
+                .pending_copy
+                .as_ref()
+                .filter(|copy| copy.as_str() == id)
+                .cloned()
             && let Some(snapshot) = handle.snapshot::<Prompt>(key)
         {
-            if let Some(error) = snapshot.error {
-                if is_busy(&error) {
-                    self.copy_busy_or_fail(cx);
-                } else {
-                    tracing::warn!(%error, "a copied prompt could not be read");
-                    self.fail_copy(cx);
+            match snapshot {
+                QuerySnapshot::Failed { error, .. } => {
+                    if is_busy(&error) {
+                        self.copy_busy_or_fail(cx);
+                    } else {
+                        tracing::warn!(%error, "a copied prompt could not be read");
+                        self.fail_copy(cx);
+                    }
                 }
-            } else if snapshot.state == QueryLoadState::Ready
-                && let Some(prompt) = snapshot.data
-            {
-                self.pending_copy = None;
-                copy_prompt_from_list(&prompt, window, cx);
+                QuerySnapshot::Ready(prompt) => {
+                    self.pending_copy = None;
+                    copy_prompt_from_list(&prompt, window, cx);
+                }
+                QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
+                    if !handle.request_prompt_detail(&copy_id) {
+                        self.copy_busy_or_fail(cx);
+                    }
+                }
+                QuerySnapshot::Loading { .. } => {}
             }
         }
         let follows = match &self.pane {
@@ -227,25 +238,30 @@ impl PromptView {
             let Some(snapshot) = handle.snapshot::<Prompt>(key) else {
                 return;
             };
-            if let Some(error) = snapshot.error {
-                if is_busy(&error) {
-                    self.detail_busy(&id, cx);
-                } else if matches!(error.failure_class(), FailureClass::NotFound) {
-                    // Deleted elsewhere, so this page never saw it go: it closes as a delete
-                    // here closes it.
-                    self.close_editor(cx);
-                    cx.emit(PromptViewEvent::OpenChanged);
-                } else {
-                    tracing::warn!(%error, "the chosen prompt could not be read");
-                    self.fail_detail(id);
+            match snapshot {
+                QuerySnapshot::Failed { error, .. } => {
+                    if is_busy(&error) {
+                        self.detail_busy(&id, cx);
+                    } else if matches!(error.failure_class(), FailureClass::NotFound) {
+                        // Deleted elsewhere, so this page never saw it go: it closes as a delete
+                        // here closes it.
+                        self.close_editor(cx);
+                        cx.emit(PromptViewEvent::OpenChanged);
+                    } else {
+                        tracing::warn!(%error, "the chosen prompt could not be read");
+                        self.fail_detail(id);
+                    }
+                    cx.notify();
                 }
-                cx.notify();
-            } else if snapshot.state == QueryLoadState::Ready
-                && let Some(prompt) = snapshot.data
-            {
-                self.detail_busy.reset();
-                self.accept_prompt(Arc::unwrap_or_clone(prompt), window, cx);
-                cx.notify();
+                QuerySnapshot::Ready(prompt) => {
+                    self.detail_busy.reset();
+                    self.accept_prompt(Arc::unwrap_or_clone(prompt), window, cx);
+                    cx.notify();
+                }
+                QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
+                    self.request_detail(&id, &handle, cx);
+                }
+                QuerySnapshot::Loading { .. } => {}
             }
         }
     }
@@ -641,13 +657,10 @@ impl PromptView {
         };
         let key = LibraryQueryKey::PromptDetail(id.as_str().to_owned());
         let cached_snapshot = request_handle.snapshot::<Prompt>(&key);
-        let cached_prompt = cached_snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.data.clone());
         let can_reuse_clean_cache = cached_snapshot
             .as_ref()
-            .is_some_and(|snapshot| snapshot.state == QueryLoadState::Ready)
-            && cached_prompt.is_some();
+            .is_some_and(QuerySnapshot::is_ready);
+        let cached_prompt = cached_snapshot.and_then(QuerySnapshot::into_data);
         self.authoring.close();
         self.pane = PromptPane::loading(id.clone());
         self.error = None;
@@ -668,8 +681,7 @@ impl PromptView {
         let key = LibraryQueryKey::PromptDetail(id.as_str().to_owned());
         if let Some(prompt) = request_handle
             .snapshot::<Prompt>(&key)
-            .filter(|snapshot| snapshot.state == QueryLoadState::Ready)
-            .and_then(|snapshot| snapshot.data)
+            .and_then(QuerySnapshot::ready_data)
         {
             copy_prompt_from_list(&prompt, window, cx);
             return;

@@ -7,7 +7,6 @@ use super::subscriber_mailbox::SubscriberMailboxReceiver;
 use super::tests::{subscribed_delivery_registry, test_library};
 use crate::library_queries::LibraryQueryStore;
 use crate::pending_changes::{Expected, PendingChangeError};
-use crate::query_state::QueryLoadState;
 use crate::resource_test_support::{test_list_entry, test_resource_page};
 use domain::identifiers::ResourceId;
 use engine::{
@@ -126,9 +125,11 @@ fn a_turn_off_in_flight_holds_back_neither_reads_nor_other_resources() {
     );
 
     let key = LibraryQueryStore::resource_key(&request());
-    assert_eq!(
-        registry.libraries[&test_library()].queries.load_state(&key),
-        QueryLoadState::Ready,
+    assert!(
+        registry.libraries[&test_library()]
+            .queries
+            .snapshot::<ResourcePage>(&key)
+            .is_ready(),
         "the page read during the Turn off was published"
     );
     let deliveries = drain(&mailbox);
@@ -290,5 +291,86 @@ fn a_late_answer_for_an_abandoned_change_does_nothing() {
     assert_eq!(
         changes.snapshot().expected(&id("a"), None),
         Some(Expected::Off(true))
+    );
+}
+
+#[test]
+fn a_change_still_waits_when_an_in_flight_first_sources_read_is_invalidated() {
+    use crate::library_queries::{CachedQueryValue, LibraryQueryKey};
+    use crate::query_state::ReadCompletion;
+    use crate::supervisor::subscriber_delivery::deliver_query_update;
+
+    let (mut registry, _mailbox) = subscribed_delivery_registry();
+    let sources_first = registry
+        .libraries
+        .get_mut(&test_library())
+        .unwrap_or_else(|| panic!("registration"))
+        .queries
+        .admit_read(LibraryQueryKey::Sources);
+    let change = submit(&mut registry, &["a"], Expected::Deleted);
+    settle_resource_change(
+        &mut registry,
+        &test_library(),
+        change,
+        &completed(MutationOutcome::UpstreamUpdatesStopped {
+            resource_id: id("a"),
+        }),
+    );
+    assert!(
+        registry.libraries[&test_library()]
+            .changes
+            .get(change)
+            .is_some(),
+        "change must wait while invalidated in-flight sources read has not rerun"
+    );
+
+    // Completing the invalidated first attempt returns RerunNeeded and still keeps waiting.
+    assert_eq!(
+        registry
+            .libraries
+            .get_mut(&test_library())
+            .unwrap_or_else(|| panic!("registration"))
+            .queries
+            .complete_read(
+                &sources_first,
+                Ok(CachedQueryValue::Sources(Arc::new(Vec::new()))),
+            ),
+        ReadCompletion::RerunNeeded
+    );
+    deliver_query_update(&mut registry, &test_library(), &LibraryQueryKey::Sources);
+    assert!(
+        registry.libraries[&test_library()]
+            .changes
+            .get(change)
+            .is_some(),
+        "change must keep waiting until the replacement sources read publishes"
+    );
+
+    // Once the replacement read publishes, the change settles.
+    let sources_rerun = registry
+        .libraries
+        .get_mut(&test_library())
+        .unwrap_or_else(|| panic!("registration"))
+        .queries
+        .admit_read(LibraryQueryKey::Sources);
+    assert_eq!(
+        registry
+            .libraries
+            .get_mut(&test_library())
+            .unwrap_or_else(|| panic!("registration"))
+            .queries
+            .complete_read(
+                &sources_rerun,
+                Ok(CachedQueryValue::Sources(Arc::new(Vec::new()))),
+            ),
+        ReadCompletion::Published
+    );
+    deliver_query_update(&mut registry, &test_library(), &LibraryQueryKey::Sources);
+    assert!(
+        registry.libraries[&test_library()]
+            .changes
+            .get(change)
+            .is_none(),
+        "change settles once the fresh sources read publishes"
     );
 }

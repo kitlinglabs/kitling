@@ -22,7 +22,6 @@ use crate::routes::library::install_questions_view::{
     CancelAction, ReviewSheet, ReviewSheetFooter,
 };
 use desktop_app::library_queries::{HarnessPluginsRead, LibraryQueryKey};
-use desktop_app::query_state::QueryLoadState;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::GitService;
 use domain::harness::HarnessId;
@@ -308,15 +307,15 @@ impl LibrarySessionController {
         else {
             return;
         };
-        if snapshot.state == QueryLoadState::Stale {
+        if snapshot.needs_read() {
             cx.global::<ApplicationSupervisor>()
                 .handle()
                 .request_harness_plugins(&library, cx);
         }
-        if let Some(error) = &snapshot.error {
+        if let Some(error) = snapshot.error() {
             tracing::warn!(%error, "could not read the harnesses' plugins");
         }
-        if let Some(read) = snapshot.data {
+        if let Some(read) = snapshot.into_data() {
             self.harness_plugins
                 .update(cx, |plugins, cx| plugins.receive(read, cx));
         }

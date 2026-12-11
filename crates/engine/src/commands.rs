@@ -127,6 +127,13 @@ macro_rules! library_commands {
         impl OperationKind {
             pub const ALL: &[Self] = &[$(Self::$command,)*];
 
+            /// Whether this command runs on the read-only interactive lane without writing to
+            /// the Library.
+            #[must_use]
+            pub const fn is_interactive_read(self) -> bool {
+                matches!(self.execution_class(), OperationExecutionClass::InteractiveRead)
+            }
+
             pub(crate) const fn execution_class(self) -> OperationExecutionClass {
                 match self {
                     $(Self::$command => OperationExecutionClass::$class,)*
@@ -140,6 +147,13 @@ macro_rules! library_commands {
                 match self {
                     $(Self::$command { generation, .. } => (*generation, OperationKind::$command),)*
                 }
+            }
+
+            /// Whether this command runs on the read-only interactive lane without writing to
+            /// the Library.
+            #[must_use]
+            pub const fn is_interactive_read(&self) -> bool {
+                self.execution_descriptor().1.is_interactive_read()
             }
 
             pub(crate) const fn expected_execution_result_kind(&self) -> ExecutionResultKind {

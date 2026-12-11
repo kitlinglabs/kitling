@@ -12,7 +12,7 @@ use desktop_app::library_queries::{LibraryQueryKey, LibraryQueryStore};
 use desktop_app::library_session::{
     LibrarySessionEpoch, LibraryWatchStatus, LibraryWatchStatusError,
 };
-use desktop_app::query_state::QueryLoadState;
+use desktop_app::query_state::QuerySnapshot;
 use desktop_app::setup::{SetupError, SetupSession, SetupState};
 use desktop_app::supervisor::subscriber_mailbox::{SubscriberDelivery, SubscriberMailboxReceiver};
 use desktop_app::supervisor::{ApplicationSupervisor, LibrarySubscription};
@@ -94,12 +94,7 @@ impl LibrarySessionController {
         let held = self
             .session
             .resource_collection_snapshot(&request)
-            .is_some_and(|snapshot| {
-                matches!(
-                    snapshot.state,
-                    QueryLoadState::Ready | QueryLoadState::Loading | QueryLoadState::Refreshing
-                )
-            });
+            .is_some_and(|snapshot| snapshot.is_ready() || snapshot.is_loading());
         if !held {
             self.request_library_resource_page(cx);
         }
@@ -259,7 +254,11 @@ impl LibrarySessionController {
         if let Some(status) = status_handle
             .snapshot::<engine::read_models::LibraryStatusReadModel>(&LibraryQueryKey::Status)
         {
-            if let Some(read_model) = status.data {
+            let (read_model, error) = match status {
+                QuerySnapshot::Failed { retained, error } => (retained, Some(error)),
+                other => (other.into_data(), None),
+            };
+            if let Some(read_model) = read_model {
                 LibraryRoute::mutate(&self.library_route, cx, |route| {
                     route.accept_project_catalog(&read_model.projects);
                     route.accept_status(read_model);
@@ -268,7 +267,7 @@ impl LibrarySessionController {
             }
             // The latest status failed before this window attached: say so as an attached
             // window was told.
-            match status.error {
+            match error {
                 Some(SupervisorError::Request(RequestError::Unusable)) => {
                     self.mark_library_unusable(cx);
                 }
@@ -390,53 +389,48 @@ impl LibrarySessionController {
         let Some(snapshot) = self.session.resource_collection_snapshot(&request) else {
             return;
         };
-        if let Some(message) = snapshot.error {
-            // An unusable lane fails every read alike: the Library shows its notice, not a retry.
-            if matches!(message, SupervisorError::Request(RequestError::Unusable)) {
-                // The request ends, so nothing shows as still loading.
-                LibraryRoute::mutate(&self.library_route, cx, |route| {
-                    route.fail_resource_page_query(key)
-                });
-                self.mark_library_unusable(cx);
-                return;
-            }
-            // A busy Library is asked again quietly; a request its queue refused already was,
-            // where it was refused.
-            let pending = self.library_route.read(cx).pending_resource_page_for(key);
-            match (&message, pending) {
-                (SupervisorError::QueueFull(_), Some(_)) => return,
-                (SupervisorError::Request(RequestError::Busy { .. }), Some(pending))
-                    if self.retry_busy_resource_page(&pending, cx) =>
-                {
+        let page = match snapshot {
+            QuerySnapshot::Failed { error: message, .. } => {
+                // An unusable lane fails every read alike: the Library shows its notice, not a retry.
+                if matches!(message, SupervisorError::Request(RequestError::Unusable)) {
+                    // The request ends, so nothing shows as still loading.
+                    LibraryRoute::mutate(&self.library_route, cx, |route| {
+                        route.fail_resource_page_query(key)
+                    });
+                    self.mark_library_unusable(cx);
                     return;
                 }
-                _ => {}
+                // A busy Library is asked again quietly; a request its queue refused already was,
+                // where it was refused.
+                let pending = self.library_route.read(cx).pending_resource_page_for(key);
+                match (&message, pending) {
+                    (SupervisorError::QueueFull(_), Some(_)) => return,
+                    (SupervisorError::Request(RequestError::Busy { .. }), Some(pending))
+                        if self.retry_busy_resource_page(&pending, cx) =>
+                    {
+                        return;
+                    }
+                    _ => {}
+                }
+                let accepted = LibraryRoute::mutate(&self.library_route, cx, |route| {
+                    route.fail_resource_page_query(key)
+                });
+                if accepted {
+                    tracing::warn!(error = %message, offset = request.offset, "resource page load failed");
+                }
+                // The refresh that asked for the page ends with it, so the list shows the failure and
+                // its retry rather than a refresh still running.
+                if matches!(self.session.status(), LibraryWatchStatus::Pending) {
+                    self.set_status(LibraryWatchStatus::Watching, cx);
+                }
+                return;
             }
-            let accepted = LibraryRoute::mutate(&self.library_route, cx, |route| {
-                route.fail_resource_page_query(key)
-            });
-            if accepted {
-                tracing::warn!(error = %message, offset = request.offset, "resource page load failed");
+            QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
+                self.request_library_resource_page(cx);
+                return;
             }
-            // The refresh that asked for the page ends with it, so the list shows the failure and
-            // its retry rather than a refresh still running.
-            if matches!(self.session.status(), LibraryWatchStatus::Pending) {
-                self.set_status(LibraryWatchStatus::Watching, cx);
-            }
-            return;
-        }
-        if matches!(
-            snapshot.state,
-            QueryLoadState::Stale | QueryLoadState::NeverLoaded
-        ) {
-            self.request_library_resource_page(cx);
-            return;
-        }
-        if snapshot.state != QueryLoadState::Ready {
-            return;
-        }
-        let Some(page) = snapshot.data else {
-            return;
+            QuerySnapshot::Loading { .. } => return,
+            QuerySnapshot::Ready(page) => page,
         };
         let acceptance = LibraryRoute::mutate(&self.library_route, cx, |route| {
             route.accept_library_page(page)
@@ -583,7 +577,7 @@ mod tests {
             let read_model = subscription
                 .request_handle()
                 .snapshot::<engine::read_models::LibraryStatusReadModel>(&LibraryQueryKey::Status)
-                .and_then(|status| status.data)
+                .and_then(QuerySnapshot::into_data)
                 .unwrap_or_else(|| panic!("no status"));
             (subscription.library_id().clone(), read_model)
         });

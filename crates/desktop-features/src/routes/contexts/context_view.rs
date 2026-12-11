@@ -26,7 +26,7 @@ use desktop_app::agent_setup::McpClient;
 use desktop_app::content_authoring::{AuthoringCompletion, ContextAuthoringSession};
 use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::paged_collection::PageAcceptance;
-use desktop_app::query_state::QueryLoadState;
+use desktop_app::query_state::QuerySnapshot;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::primitives::copy::CopiedFeedback;
@@ -161,89 +161,150 @@ impl ContextView {
         let Some(handle) = self.collections.request_handle().cloned() else {
             return;
         };
-        let selected = self.selected_collection_id.clone();
         match key {
-            LibraryQueryKey::ContextCollectionDetail(id) if selected.as_ref() == Some(id) => {
-                let Some(snapshot) = handle.snapshot::<ContextCollection>(key) else {
-                    return;
-                };
-                if snapshot.state == QueryLoadState::Stale {
-                    self.read_detail(id, &handle, cx);
+            LibraryQueryKey::ContextCollectionDetail(id)
+                if self.selected_collection_id.as_deref() == Some(id.as_str()) =>
+            {
+                if let Some(snapshot) = handle.snapshot::<ContextCollection>(key) {
+                    self.receive_collection_detail_snapshot(id, &handle, snapshot, cx);
                 }
-                if let Some(error) = snapshot.error {
-                    if is_busy(&error) {
-                        self.detail_busy(id, cx);
-                    } else if matches!(error.failure_class(), FailureClass::NotFound)
-                        && self.pending_edits_message().is_none()
-                    {
-                        // Deleted elsewhere, so this page never saw it go: it closes as a
-                        // delete here closes it. A note with edits stays open instead.
-                        self.forget_deleted_collection(id.clone());
-                        cx.emit(ContextViewEvent::OpenChanged);
-                    } else {
-                        tracing::warn!(%error, "the chosen Context could not be read");
-                        self.fail_detail();
-                    }
-                } else if let Some(detail) = snapshot.data {
-                    self.detail_failure = None;
-                    self.detail_busy.reset();
-                    self.set_detail(Some(detail));
-                }
-                cx.notify();
             }
-            LibraryQueryKey::ContextRendered(id) if selected.as_ref() == Some(id) => {
-                let Some(snapshot) = handle.snapshot::<RenderedContext>(key) else {
-                    return;
-                };
-                if snapshot.state == QueryLoadState::Stale
-                    && !handle.request_context_render(id.clone())
-                {
-                    self.copy_busy_or_fail(cx);
+            LibraryQueryKey::ContextRendered(id)
+                if self.selected_collection_id.as_deref() == Some(id.as_str()) =>
+            {
+                if let Some(snapshot) = handle.snapshot::<RenderedContext>(key) {
+                    self.receive_rendered_snapshot(id, &handle, snapshot, cx);
                 }
-                // A copy whose render failed ends here, so no later render copies unasked.
-                if self.pending_copy
-                    && let Some(error) = &snapshot.error
-                {
-                    if is_busy(error) {
-                        self.copy_busy_or_fail(cx);
-                    } else {
-                        tracing::warn!(%error, "the Context could not be rendered to copy");
-                        self.fail_copy(cx);
-                    }
-                }
-                if let Some(rendered) = snapshot.data {
-                    if self.pending_copy && snapshot.state == QueryLoadState::Ready {
-                        self.pending_copy = false;
-                        self.copy_text(rendered.text.clone(), Some(Copied::Context), cx);
-                    }
-                    self.set_rendered(Some(rendered));
-                }
-                cx.notify();
             }
             LibraryQueryKey::ContextDocument(id)
                 if self.document_key.as_ref() == Some(key)
                     && self.selected_document_id.as_deref() == Some(id.as_str())
                     && self.authoring.can_refresh() =>
             {
-                let Some(snapshot) = handle.snapshot::<ContextDocument>(key) else {
-                    return;
-                };
-                if let Some(error) = snapshot.error {
-                    if is_busy(&error) {
-                        self.document_busy(id, cx);
-                    } else {
-                        tracing::warn!(%error, "the chosen note could not be read");
-                        self.fail_document(id);
-                    }
-                    cx.notify();
-                } else if snapshot.state == QueryLoadState::Ready
-                    && let Some(document) = snapshot.data
-                {
-                    self.accept_document(Arc::unwrap_or_clone(document), window, cx);
-                    cx.notify();
+                if let Some(snapshot) = handle.snapshot::<ContextDocument>(key) {
+                    self.receive_document_snapshot(id, snapshot, window, cx);
                 }
             }
             _ => {}
+        }
+    }
+
+    fn receive_collection_detail_snapshot(
+        &mut self,
+        id: &str,
+        handle: &LibraryRequestHandle,
+        snapshot: QuerySnapshot<Arc<ContextCollection>>,
+        cx: &mut Context<Self>,
+    ) {
+        if snapshot.needs_read() {
+            self.read_detail(id, handle, cx);
+        }
+        match snapshot {
+            QuerySnapshot::Failed { error, .. } => {
+                if is_busy(&error) {
+                    self.detail_busy(id, cx);
+                } else if matches!(error.failure_class(), FailureClass::NotFound)
+                    && self.pending_edits_message().is_none()
+                {
+                    // Deleted elsewhere, so this page never saw it go: it closes as a
+                    // delete here closes it. A note with edits stays open instead.
+                    self.forget_deleted_collection(id.to_owned());
+                    cx.emit(ContextViewEvent::OpenChanged);
+                } else {
+                    tracing::warn!(%error, "the chosen Context could not be read");
+                    self.fail_detail();
+                }
+            }
+            QuerySnapshot::Ready(detail)
+            | QuerySnapshot::Loading {
+                retained: Some(detail),
+            }
+            | QuerySnapshot::Stale {
+                retained: Some(detail),
+            } => {
+                self.detail_failure = None;
+                self.detail_busy.reset();
+                self.set_detail(Some(detail));
+            }
+            QuerySnapshot::Unrequested
+            | QuerySnapshot::Loading { retained: None }
+            | QuerySnapshot::Stale { retained: None } => {}
+        }
+        cx.notify();
+    }
+
+    fn receive_rendered_snapshot(
+        &mut self,
+        id: &str,
+        handle: &LibraryRequestHandle,
+        snapshot: QuerySnapshot<Arc<RenderedContext>>,
+        cx: &mut Context<Self>,
+    ) {
+        if snapshot.needs_read() && !handle.request_context_render(id.to_owned()) {
+            self.copy_busy_or_fail(cx);
+        }
+        match snapshot {
+            QuerySnapshot::Failed { retained, error } => {
+                // A copy whose render failed ends here, so no later render copies unasked.
+                if self.pending_copy {
+                    if is_busy(&error) {
+                        self.copy_busy_or_fail(cx);
+                    } else {
+                        tracing::warn!(%error, "the Context could not be rendered to copy");
+                        self.fail_copy(cx);
+                    }
+                }
+                if let Some(rendered) = retained {
+                    self.set_rendered(Some(rendered));
+                }
+            }
+            QuerySnapshot::Ready(rendered) => {
+                if self.pending_copy {
+                    self.pending_copy = false;
+                    self.copy_text(rendered.text.clone(), Some(Copied::Context), cx);
+                }
+                self.set_rendered(Some(rendered));
+            }
+            QuerySnapshot::Loading {
+                retained: Some(rendered),
+            }
+            | QuerySnapshot::Stale {
+                retained: Some(rendered),
+            } => {
+                self.set_rendered(Some(rendered));
+            }
+            QuerySnapshot::Unrequested
+            | QuerySnapshot::Loading { retained: None }
+            | QuerySnapshot::Stale { retained: None } => {}
+        }
+        cx.notify();
+    }
+
+    fn receive_document_snapshot(
+        &mut self,
+        id: &str,
+        snapshot: QuerySnapshot<Arc<ContextDocument>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match snapshot {
+            QuerySnapshot::Failed { error, .. } => {
+                if is_busy(&error) {
+                    self.document_busy(id, cx);
+                } else {
+                    tracing::warn!(%error, "the chosen note could not be read");
+                    self.fail_document(id);
+                }
+                cx.notify();
+            }
+            QuerySnapshot::Ready(document) => {
+                self.accept_document(Arc::unwrap_or_clone(document), window, cx);
+                cx.notify();
+            }
+            QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
+                self.read_document(id, cx);
+            }
+            QuerySnapshot::Loading { .. } => {}
         }
     }
 
@@ -738,11 +799,11 @@ impl ContextView {
             let detail_key = LibraryQueryKey::ContextCollectionDetail(id.to_owned());
             let detail = handle
                 .snapshot::<ContextCollection>(&detail_key)
-                .and_then(|snapshot| snapshot.data);
+                .and_then(QuerySnapshot::into_data);
             let render_key = LibraryQueryKey::ContextRendered(id.to_owned());
             let rendered = handle
                 .snapshot::<RenderedContext>(&render_key)
-                .and_then(|snapshot| snapshot.data);
+                .and_then(QuerySnapshot::into_data);
             self.detail = detail;
             self.rendered = rendered;
             self.rebuild_rows();
@@ -800,13 +861,10 @@ impl ContextView {
         let key = LibraryQueryKey::ContextDocument(id.to_owned());
         let cached_snapshot = request_handle.snapshot::<ContextDocument>(&key);
         self.document_key = Some(key);
-        let cached_document = cached_snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.data.clone());
         let can_reuse_clean_cache = cached_snapshot
             .as_ref()
-            .is_some_and(|snapshot| snapshot.state == QueryLoadState::Ready)
-            && cached_document.is_some();
+            .is_some_and(QuerySnapshot::is_ready);
+        let cached_document = cached_snapshot.and_then(QuerySnapshot::into_data);
         self.selected_document_id = Some(id.to_owned());
         if let Some(document) = cached_document {
             self.accept_document(Arc::unwrap_or_clone(document), window, cx);

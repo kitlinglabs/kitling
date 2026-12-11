@@ -14,7 +14,7 @@ use crate::routes::resources::resource_presenters::{
 };
 use crate::routes::search::global_search_view::GlobalSearchView;
 use desktop_app::library_queries::{CollectionPage, LibraryQueryKey, LibraryQueryStore};
-use desktop_app::query_state::{QueryLoadState, QuerySnapshot};
+use desktop_app::query_state::QuerySnapshot;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_ui::primitives::dialog::modal_dialog;
 use engine::{
@@ -136,10 +136,15 @@ impl<P> Source<P> {
         self.status = SourceStatus::Loading;
         self.page = None;
         if let Some(held) = held {
-            if held.error.is_none() && !GlobalSearchRoute::is_loading(held.state) {
-                self.status = SourceStatus::Ready;
+            match held {
+                QuerySnapshot::Ready(page) => {
+                    self.status = SourceStatus::Ready;
+                    self.page = Some(page);
+                }
+                other => {
+                    self.page = other.into_data();
+                }
             }
-            self.page = held.data;
         }
     }
 
@@ -153,16 +158,27 @@ impl<P> Source<P> {
         failure: &'static str,
         cx: &Context<GlobalSearchRoute>,
     ) {
-        self.page = snapshot.data;
-        self.status = match snapshot.error {
-            Some(error) if is_busy(&error) => return self.busy(failure, cx),
-            Some(error) => {
-                tracing::warn!(%error, "a search source could not be read");
-                SourceStatus::Failed(failure.into())
+        match snapshot {
+            QuerySnapshot::Failed { retained, error } => {
+                self.page = retained;
+                if is_busy(&error) {
+                    self.busy(failure, cx);
+                } else {
+                    tracing::warn!(%error, "a search source could not be read");
+                    self.status = SourceStatus::Failed(failure.into());
+                }
             }
-            None if GlobalSearchRoute::is_loading(snapshot.state) => SourceStatus::Loading,
-            None => SourceStatus::Ready,
-        };
+            QuerySnapshot::Ready(page) => {
+                self.page = Some(page);
+                self.status = SourceStatus::Ready;
+            }
+            QuerySnapshot::Unrequested
+            | QuerySnapshot::Loading { .. }
+            | QuerySnapshot::Stale { .. } => {
+                self.page = snapshot.into_data();
+                self.status = SourceStatus::Loading;
+            }
+        }
     }
 
     fn busy(&mut self, failure: &'static str, cx: &Context<GlobalSearchRoute>) {
@@ -267,8 +283,7 @@ impl GlobalSearchRoute {
             return None;
         }
         let snapshot = handle.page_snapshot_for_request::<P>(request)?;
-        let should_request =
-            Self::should_request_prompt_after_observation(snapshot.state, snapshot.error.is_some());
+        let should_request = snapshot.needs_read();
         source.observe(snapshot, failure, cx);
         Some(should_request)
     }
@@ -293,7 +308,7 @@ impl GlobalSearchRoute {
         if let Some(snapshot) = handle.page_snapshot_for_request::<ResourcePage>(&request) {
             // Nothing retained and nothing in flight: a newer Resource query dropped this one
             // before the palette read it, so ask again.
-            if snapshot.state == QueryLoadState::NeverLoaded {
+            if snapshot.needs_read() {
                 cx.emit(GlobalSearchRouteEvent::QueryChanged);
             }
             self.resources.observe(snapshot, RESOURCE_SEARCH_FAILED, cx);
@@ -625,11 +640,10 @@ impl GlobalSearchRoute {
     ) -> bool {
         let previous_page = source.page.take();
         let cached_snapshot = handle.page_snapshot_for_request::<P>(request);
-        let cache_is_clean = cached_snapshot
+        let can_reuse_clean_cache = cached_snapshot
             .as_ref()
-            .is_some_and(|snapshot| snapshot.state == QueryLoadState::Ready);
-        let cached_page = cached_snapshot.and_then(|snapshot| snapshot.data);
-        let can_reuse_clean_cache = cache_is_clean && cached_page.is_some();
+            .is_some_and(QuerySnapshot::is_ready);
+        let cached_page = cached_snapshot.and_then(QuerySnapshot::into_data);
         source.key = Some(P::key(request));
         source.page = cached_page.or(previous_page);
         if can_reuse_clean_cache {
@@ -640,23 +654,6 @@ impl GlobalSearchRoute {
         // admitted again here; receive_query_update settles terminal snapshots without asking.
         source.status = SourceStatus::Loading;
         submit(handle, request)
-    }
-
-    const fn is_loading(state: QueryLoadState) -> bool {
-        matches!(
-            state,
-            QueryLoadState::NeverLoaded
-                | QueryLoadState::Loading
-                | QueryLoadState::Stale
-                | QueryLoadState::Refreshing
-        )
-    }
-
-    const fn should_request_prompt_after_observation(
-        state: QueryLoadState,
-        has_error: bool,
-    ) -> bool {
-        !has_error && matches!(state, QueryLoadState::NeverLoaded | QueryLoadState::Stale)
     }
 }
 

@@ -6,6 +6,7 @@ use super::subscriber_mailbox::SubscriberMailbox;
 use crate::{
     library_queries::{CachedQueryValue, LibraryQueryKey, QueryFamily, QueryReadAdmission},
     library_watch::{WatchInvalidation, WatchMessage},
+    query_state::ReadCompletion,
 };
 use engine::{ids::LibraryId, read_models::LibraryStatusReadModel};
 use runtime::errors::SupervisorError;
@@ -101,8 +102,11 @@ pub(super) fn deliver_page(
         LibraryPageUpdate::Updated(page) => Ok(CachedQueryValue::ResourcePage(Arc::new(page))),
         LibraryPageUpdate::Error { error } => Err(error.into()),
     };
-    if registration.queries.complete_read(admission, result) {
-        deliver_query_update(state, library, admission.key());
+    match registration.queries.complete_read(admission, result) {
+        ReadCompletion::Published | ReadCompletion::RerunNeeded => {
+            deliver_query_update(state, library, admission.key());
+        }
+        ReadCompletion::Ignored => {}
     }
 }
 
@@ -127,8 +131,11 @@ pub(super) fn deliver_resource(
         }
         LibraryResourceUpdate::Error { error, .. } => Err(error.into()),
     };
-    if registration.queries.complete_read(admission, result) {
-        deliver_query_update(state, library, admission.key());
+    match registration.queries.complete_read(admission, result) {
+        ReadCompletion::Published | ReadCompletion::RerunNeeded => {
+            deliver_query_update(state, library, admission.key());
+        }
+        ReadCompletion::Ignored => {}
     }
 }
 
@@ -183,19 +190,16 @@ fn reads_caught_up<'a>(
     mut subscribers: impl Iterator<Item = &'a super::subscriber_mailbox::SubscriberMailbox>,
     change: &crate::pending_changes::PendingChange,
 ) -> bool {
-    use crate::query_state::QueryLoadState;
-    let waiting = |key: &LibraryQueryKey| {
-        matches!(
-            queries.load_state(key),
-            QueryLoadState::Stale | QueryLoadState::Loading | QueryLoadState::Refreshing
-        )
-    };
-    !waiting(&LibraryQueryKey::Sources)
+    !queries.awaits_read(&LibraryQueryKey::Sources)
         && subscribers.all(|mailbox| {
-            mailbox.shown_page.as_ref().is_none_or(|key| !waiting(key))
+            mailbox
+                .shown_page
+                .as_ref()
+                .is_none_or(|key| !queries.awaits_read(key))
                 && mailbox.shown_resource.as_ref().is_none_or(|resource_id| {
                     !change.resources().contains(resource_id)
-                        || !waiting(&LibraryQueryKey::ResourceDetail(resource_id.clone()))
+                        || !queries
+                            .awaits_read(&LibraryQueryKey::ResourceDetail(resource_id.clone()))
                 })
         })
 }
@@ -312,7 +316,7 @@ pub(super) fn recount_attention_after_delivery(state: &mut LibraryRegistry, libr
     let waited_on_delivery = registration
         .queries
         .snapshot::<LibraryStatusReadModel>(&LibraryQueryKey::Status)
-        .data
+        .into_data()
         .is_some_and(|status| status.awaiting_delivery_count > 0);
     if !waited_on_delivery || registration.scheduler.awaits_delivery() {
         return;
@@ -534,11 +538,17 @@ fn publish_query(
     let Some(registration) = state.libraries.get_mut(library) else {
         return;
     };
-    if registration.queries.complete_read(admission, result) {
-        deliver_query_update(state, library, admission.key());
-    }
-    if let Some(family) = stale_list {
-        invalidate_stale_list(state, library, family);
+    match registration.queries.complete_read(admission, result) {
+        ReadCompletion::Published => {
+            deliver_query_update(state, library, admission.key());
+            if let Some(family) = stale_list {
+                invalidate_stale_list(state, library, family);
+            }
+        }
+        ReadCompletion::RerunNeeded => {
+            deliver_query_update(state, library, admission.key());
+        }
+        ReadCompletion::Ignored => {}
     }
 }
 

@@ -16,6 +16,7 @@ use super::{SupervisorHandle, SupervisorRequestError};
 use crate::catalog::CatalogService;
 use crate::diagnostics::{self, Milestone};
 use crate::library_queries::{CachedQueryValue, HarnessPluginsRead, LibraryQueryKey};
+use crate::query_state::ReadCompletion;
 use domain::identifiers::UpstreamSourceId;
 use domain::upstream::{ProposedSource, UpstreamPath};
 use engine::{
@@ -655,7 +656,7 @@ impl SupervisorHandle {
                 Arc::clone(&registration.runtime),
             )
         };
-        let read = cx.background_spawn(async move {
+        let read_task = cx.background_spawn(async move {
             #[cfg(any(test, feature = "test-support", feature = "verify"))]
             if let Some(answer) = fault {
                 return Err(answer.failure().await);
@@ -665,8 +666,8 @@ impl SupervisorHandle {
         });
         let state = std::rc::Rc::downgrade(&self.state);
         let library = library.clone();
-        cx.spawn(async move |_| {
-            let result = read.await.map_err(|failure| {
+        cx.spawn(async move |cx| {
+            let result = read_task.await.map_err(|failure| {
                 let detail = failure.detail;
                 runtime::errors::SupervisorError::Request(match failure.class {
                     // Asked again quietly, so it keeps its class.
@@ -679,17 +680,28 @@ impl SupervisorHandle {
             let Some(state) = state.upgrade() else {
                 return;
             };
-            let mut state = state.borrow_mut();
-            let accepted = state
-                .libraries
-                .get_mut(&library)
-                .is_some_and(|registration| registration.queries.complete_read(&admission, result));
-            if accepted {
-                super::subscriber_delivery::deliver_query_update(
-                    &mut state,
-                    &library,
-                    admission.key(),
-                );
+            let completion = {
+                let mut registry = state.borrow_mut();
+                let completion = registry
+                    .libraries
+                    .get_mut(&library)
+                    .map_or(ReadCompletion::Ignored, |registration| {
+                        registration.queries.complete_read(&admission, result)
+                    });
+                if completion == ReadCompletion::Published {
+                    super::subscriber_delivery::deliver_query_update(
+                        &mut registry,
+                        &library,
+                        admission.key(),
+                    );
+                }
+                completion
+            };
+            if completion == ReadCompletion::RerunNeeded {
+                let handle = Self { state };
+                cx.update(|cx| {
+                    handle.request_store_read(&library, admission.into_key(), milestone, read, cx);
+                });
             }
         })
         .detach();

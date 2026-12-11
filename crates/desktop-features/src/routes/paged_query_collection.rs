@@ -12,7 +12,7 @@ use desktop_app::library_queries::{CollectionPage, LibraryQueryKey};
 use desktop_app::paged_collection::{
     CollectionPageContents, PageAcceptance, PagedCollection, PagedCollectionRequest,
 };
-use desktop_app::query_state::QueryLoadState;
+use desktop_app::query_state::QuerySnapshot;
 use desktop_app::supervisor::LibraryRequestHandle;
 use engine::content::ContentPageRequest;
 use engine::contexts::ContextCollectionPage;
@@ -286,21 +286,18 @@ impl<P: QueriedPage> PagedQueryCollection<P> {
         let Some(snapshot) = handle.snapshot::<P>(key) else {
             return PageUpdate::default();
         };
-        match snapshot.state {
-            QueryLoadState::Ready | QueryLoadState::RefreshFailed | QueryLoadState::Failed => {
-                self.accept_snapshot(&handle)
-            }
+        match snapshot {
+            QuerySnapshot::Ready(_) | QuerySnapshot::Failed { .. } => self.accept_snapshot(&handle),
             // Neither state has a read in flight: the key was dropped for a newer key of its
-            // family, or a change retired the read this collection waits for and its answer
-            // will never be published. Ask again even while loading.
-            QueryLoadState::NeverLoaded | QueryLoadState::Stale => {
+            // family, or a change invalidated the read this collection waits for. Ask again.
+            QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } => {
                 self.begin_read();
                 let request = self
                     .collection
                     .first_page(self.collection.query().to_owned());
                 self.request_page(&request)
             }
-            QueryLoadState::Loading | QueryLoadState::Refreshing => PageUpdate::default(),
+            QuerySnapshot::Loading { .. } => PageUpdate::default(),
         }
     }
 
@@ -321,7 +318,7 @@ impl<P: QueriedPage> PagedQueryCollection<P> {
         // Until the read lands, show what the store retained for this query rather than nothing.
         let retained_page = handle
             .snapshot::<P>(&key)
-            .and_then(|snapshot| snapshot.data);
+            .and_then(QuerySnapshot::into_data);
         self.key = Some(key);
         let mut update = PageUpdate::default();
         if let Some(page) = retained_page
@@ -347,20 +344,20 @@ impl<P: QueriedPage> PagedQueryCollection<P> {
         let Some(snapshot) = handle.snapshot::<P>(key) else {
             return PageUpdate::default();
         };
-        if let Some(error) = snapshot.error {
-            let message = crate::presenters::supervisor_error_message(&error).into();
-            if is_busy(&error) {
-                return self.busy(message);
+        let page = match snapshot {
+            QuerySnapshot::Failed { error, .. } => {
+                let message = crate::presenters::supervisor_error_message(&error).into();
+                if is_busy(&error) {
+                    return self.busy(message);
+                }
+                self.loading = false;
+                self.error = Some(message);
+                return PageUpdate::render();
             }
-            self.loading = false;
-            self.error = Some(message);
-            return PageUpdate::render();
-        }
-        if snapshot.state != QueryLoadState::Ready {
-            return PageUpdate::default();
-        }
-        let Some(page) = snapshot.data else {
-            return PageUpdate::default();
+            QuerySnapshot::Ready(page) => page,
+            QuerySnapshot::Unrequested
+            | QuerySnapshot::Loading { .. }
+            | QuerySnapshot::Stale { .. } => return PageUpdate::default(),
         };
         let acceptance = self.collection.accept(page);
         self.loading = false;

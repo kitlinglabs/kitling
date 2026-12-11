@@ -320,7 +320,7 @@ impl LibraryRuntime {
         command: LibraryCommand,
         actor: Actor,
     ) -> Result<CommandResult, CommandFailure> {
-        let _writer_guard = (!is_interactive_read(&command)).then(|| {
+        let _writer_guard = (!command.is_interactive_read()).then(|| {
             self.writer_gate
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -530,44 +530,6 @@ impl LibraryRuntime {
         self.coordinator.close();
         self.scheduler.close();
     }
-}
-
-const fn is_interactive_read(command: &LibraryCommand) -> bool {
-    matches!(
-        command,
-        LibraryCommand::ReadResourcePage { .. }
-            | LibraryCommand::ReadResourceIds { .. }
-            | LibraryCommand::ReadResource { .. }
-            | LibraryCommand::ReadResourceReview { .. }
-            | LibraryCommand::ResolveResource { .. }
-            | LibraryCommand::ReadResourceDraft { .. }
-            | LibraryCommand::ReadResourceDrafts { .. }
-            | LibraryCommand::ReadResourceRevisions { .. }
-            | LibraryCommand::ReadRevisionFiles { .. }
-            | LibraryCommand::ReadRevisionChanges { .. }
-            | LibraryCommand::ReadResourceActivity { .. }
-            | LibraryCommand::ReadUsageOverview { .. }
-            | LibraryCommand::ReadEvalRuns { .. }
-            | LibraryCommand::ReadEvalLatestResults { .. }
-            | LibraryCommand::ReadEvalStoredResults { .. }
-            | LibraryCommand::ReadEvalSkills { .. }
-            | LibraryCommand::ReadEvalRevision { .. }
-            | LibraryCommand::ReadEvalIncoming { .. }
-            | LibraryCommand::ReadEvalTranscript { .. }
-            | LibraryCommand::ReadMostUsedHarness { .. }
-            | LibraryCommand::ReadRecentLoads { .. }
-            | LibraryCommand::ReadTargetArtifactPreview { .. }
-            | LibraryCommand::PrepareInstallPlan { .. }
-            | LibraryCommand::PrepareLinkedInstallPlan { .. }
-            | LibraryCommand::PrepareResourceDeletion { .. }
-            | LibraryCommand::InspectRecovery { .. }
-            // An install preview reads the Library and the snapshot it is given; it writes
-            // nothing, so it never queues behind a long write or scan.
-            | LibraryCommand::ReadUpstream {
-                query: engine::upstream::UpstreamQuery::PreviewInstall { .. },
-                ..
-            }
-    )
 }
 
 pub trait SubmittedMutation {

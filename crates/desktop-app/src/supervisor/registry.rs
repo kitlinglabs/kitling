@@ -341,7 +341,7 @@ impl LibraryRegistry {
             } else if let Some(cached) = existing
                 .queries
                 .snapshot::<LibraryStatusReadModel>(&LibraryQueryKey::Status)
-                .data
+                .into_data()
                 .filter(|_| {
                     !existing
                         .queries

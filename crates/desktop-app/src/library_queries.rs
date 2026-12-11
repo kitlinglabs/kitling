@@ -1,6 +1,6 @@
 //! Typed keys, the per-Library query store, and contiguous paging over its collection pages.
 
-use crate::query_state::{QueryAttemptToken, QueryCache, QueryLoadState, QuerySnapshot};
+use crate::query_state::{QueryAttemptToken, QueryCache, QuerySnapshot, ReadCompletion};
 use domain::{
     identifiers::ResourceId,
     prompt_context::{ContextCollection, ContextCollectionSummary, ContextDocument, Prompt},
@@ -267,6 +267,10 @@ impl QueryReadAdmission {
     pub(crate) const fn key(&self) -> &LibraryQueryKey {
         &self.key
     }
+
+    pub(crate) fn into_key(self) -> LibraryQueryKey {
+        self.key
+    }
 }
 
 /// The single shared query owner attached to one registered Library.
@@ -317,7 +321,15 @@ impl LibraryQueryStore {
     }
 
     pub(crate) fn retire_read(&mut self, admission: &QueryReadAdmission) -> bool {
-        self.accepts_read(admission) && self.cache.invalidate(&admission.key)
+        self.registration == admission.registration
+            && self.cache.retire_current(&admission.key, admission.attempt)
+    }
+
+    pub(crate) fn retire_invalidated(&mut self, admission: &QueryReadAdmission) -> bool {
+        self.registration == admission.registration
+            && self
+                .cache
+                .retire_invalidated(&admission.key, admission.attempt)
     }
 
     #[must_use]
@@ -361,11 +373,8 @@ impl LibraryQueryStore {
     /// A failed read is tried again only when asked, never when its failure is delivered.
     pub(crate) fn wants_read(&self, key: &LibraryQueryKey) -> bool {
         matches!(
-            self.cache.snapshot(key).state,
-            QueryLoadState::NeverLoaded
-                | QueryLoadState::Stale
-                | QueryLoadState::Failed
-                | QueryLoadState::RefreshFailed
+            self.cache.snapshot(key),
+            QuerySnapshot::Unrequested | QuerySnapshot::Stale { .. } | QuerySnapshot::Failed { .. }
         )
     }
 
@@ -373,7 +382,7 @@ impl LibraryQueryStore {
         !resource_ids.is_empty()
             && self
                 .snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
-                .data
+                .into_data()
                 .is_some_and(|sources| {
                     sources.iter().any(|source| {
                         source
@@ -394,9 +403,15 @@ impl LibraryQueryStore {
         &mut self,
         admission: &QueryReadAdmission,
         result: Result<CachedQueryValue, SupervisorError>,
-    ) -> bool {
+    ) -> ReadCompletion {
+        if self.registration != admission.registration {
+            return ReadCompletion::Ignored;
+        }
+        if self.retire_invalidated(admission) {
+            return ReadCompletion::RerunNeeded;
+        }
         if !self.accepts_read(admission) {
-            return false;
+            return ReadCompletion::Ignored;
         }
         let key = &admission.key;
         let result = result.and_then(|value| {
@@ -424,11 +439,10 @@ impl LibraryQueryStore {
     }
 
     pub(crate) fn page_ready<P: CollectionPage>(&self, request: &P::Request) -> bool {
-        let snapshot = self.snapshot::<P>(&P::key(request));
-        snapshot.state == QueryLoadState::Ready
-            && snapshot
-                .data
-                .is_some_and(|page| page_serves_request(page.as_ref(), request))
+        matches!(
+            self.snapshot::<P>(&P::key(request)),
+            QuerySnapshot::Ready(page) if page_serves_request(page.as_ref(), request)
+        )
     }
 
     pub(crate) fn page_snapshot_for_request<P: CollectionPage>(
@@ -471,13 +485,13 @@ impl LibraryQueryStore {
             .collect()
     }
 
-    pub(crate) fn load_state(&self, key: &LibraryQueryKey) -> QueryLoadState {
-        self.cache.snapshot(key).state
+    pub(crate) fn awaits_read(&self, key: &LibraryQueryKey) -> bool {
+        self.cache.awaits_read(key)
     }
 
     pub(crate) fn status_generation(&self) -> u64 {
         self.snapshot::<LibraryStatusReadModel>(&LibraryQueryKey::Status)
-            .data
+            .into_data()
             .map_or(0, |status| status.generation.get())
     }
 
@@ -490,7 +504,7 @@ impl LibraryQueryStore {
         fn page_rows<P: CollectionPage>(store: &LibraryQueryStore, key: &LibraryQueryKey) -> bool {
             store
                 .snapshot::<P>(key)
-                .data
+                .into_data()
                 .is_some_and(|page| !page.entries().is_empty())
         }
         match key {
@@ -499,13 +513,13 @@ impl LibraryQueryStore {
             LibraryQueryKey::ContextCollection { .. } => {
                 page_rows::<ContextCollectionPage>(self, key)
             }
-            _ => self.cache.snapshot(key).data.is_some(),
+            _ => self.cache.snapshot(key).data().is_some(),
         }
     }
 
     pub(crate) fn fail_key(&mut self, key: &LibraryQueryKey, error: SupervisorError) -> bool {
         let attempt = self.attempt(key);
-        self.cache.fail(key, attempt, error)
+        self.cache.fail(key, attempt, error) == ReadCompletion::Published
     }
 }
 

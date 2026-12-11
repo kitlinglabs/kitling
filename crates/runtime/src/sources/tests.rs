@@ -4007,6 +4007,38 @@ fn a_preview_reads_the_library_once_without_the_writer_gate() -> TestResult {
     Ok(())
 }
 
+/// Reading the sources list or Library skills never waits behind a long write or maintenance
+/// scan holding the writer gate.
+#[test]
+fn source_statuses_and_library_skills_read_without_the_writer_gate() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let library = temp.path().join("library");
+    fs::create_dir_all(&library)?;
+    let runtime = Arc::new(LibraryRuntime::open(
+        resolve_library_location(&library)?,
+        HarnessConfiguration::default(),
+        HarnessEnvironment::for_home(temp.path()),
+    )?);
+    let gate = runtime.hold_writer_gate();
+    let (sender, answer) = std::sync::mpsc::channel();
+    let reader = {
+        let runtime = Arc::clone(&runtime);
+        std::thread::spawn(move || {
+            let statuses = source_statuses(&runtime);
+            let skills = library_skills(&runtime);
+            let _ = sender.send((statuses, skills));
+        })
+    };
+    let answered = answer.recv_timeout(std::time::Duration::from_secs(5));
+    drop(gate);
+    let _ = reader.join();
+    let (statuses, skills) =
+        answered.map_err(|_| "source_statuses or library_skills waited for the writer gate")?;
+    assert!(statuses.map_err(|failure| failure.detail)?.is_empty());
+    assert!(skills.map_err(|failure| failure.detail)?.is_empty());
+    Ok(())
+}
+
 fn catalog_reads(folders: &[String]) -> usize {
     folders
         .iter()

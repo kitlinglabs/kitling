@@ -180,8 +180,7 @@ impl ControllerLane {
                 .is_some_and(|registration| {
                     registration
                         .queries
-                        .load_state(&crate::library_queries::LibraryQueryKey::Sources)
-                        == crate::query_state::QueryLoadState::Stale
+                        .needs_revalidation(&crate::library_queries::LibraryQueryKey::Sources)
                 });
         if sources_stale {
             let handle = SupervisorHandle { state };

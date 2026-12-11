@@ -24,7 +24,7 @@ use crate::routes::settings::sources_settings::{
     stop_member_title,
 };
 use desktop_app::library_queries::LibraryQueryKey;
-use desktop_app::query_state::{QueryLoadState, QuerySnapshot};
+use desktop_app::query_state::QuerySnapshot;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService, SourceAccess};
 use domain::identifiers::{ResourceId, UpstreamSourceId};
@@ -88,21 +88,23 @@ impl LibrarySessionController {
         else {
             return;
         };
-        if snapshot.state == QueryLoadState::Stale {
+        if snapshot.needs_read() {
             cx.global::<ApplicationSupervisor>()
                 .handle()
                 .request_sources(&library, cx);
         }
         // A busy Library is asked again quietly, with what the page shows left as it is.
-        match snapshot.state {
-            QueryLoadState::Failed | QueryLoadState::RefreshFailed
-                if snapshot.error.as_ref().is_some_and(is_busy)
-                    && self.sources_busy_retry.schedule(cx, Self::read_sources) =>
+        match &snapshot {
+            QuerySnapshot::Failed { error, .. }
+                if is_busy(error) && self.sources_busy_retry.schedule(cx, Self::read_sources) =>
             {
                 return;
             }
-            QueryLoadState::Ready => self.sources_busy_retry.reset(),
-            _ => {}
+            QuerySnapshot::Ready(_) => self.sources_busy_retry.reset(),
+            QuerySnapshot::Unrequested
+            | QuerySnapshot::Loading { .. }
+            | QuerySnapshot::Stale { .. }
+            | QuerySnapshot::Failed { .. } => {}
         }
         self.sources
             .update(cx, |sources, cx| sources.show(snapshot, cx));
@@ -114,15 +116,15 @@ impl LibrarySessionController {
         else {
             return;
         };
-        if snapshot.state == QueryLoadState::Stale {
+        if snapshot.needs_read() {
             cx.global::<ApplicationSupervisor>()
                 .handle()
                 .request_library_skills(&library, cx);
         }
-        if let Some(error) = &snapshot.error {
+        if let Some(error) = snapshot.error() {
             tracing::warn!(%error, "could not read the Library's skills");
         }
-        if let Some(skills) = snapshot.data {
+        if let Some(skills) = snapshot.into_data() {
             self.sources
                 .update(cx, |sources, cx| sources.show_skills(skills, cx));
         }

@@ -474,16 +474,19 @@ mod tests {
                 ..LibraryStatusReadModel::empty(library.clone())
             }));
             let admission = queries.admit_read(list.clone());
-            assert!(queries.complete_read(
-                &admission,
-                Ok(CachedQueryValue::ResourcePage(Arc::new(
-                    ResourcePage::empty(
-                        library.clone(),
-                        engine::ids::Generation::default(),
-                        &resource_page,
-                    )
-                )))
-            ));
+            assert_eq!(
+                queries.complete_read(
+                    &admission,
+                    Ok(CachedQueryValue::ResourcePage(Arc::new(
+                        ResourcePage::empty(
+                            library.clone(),
+                            engine::ids::Generation::default(),
+                            &resource_page,
+                        )
+                    )))
+                ),
+                crate::query_state::ReadCompletion::Published
+            );
         }
         let list_is_stale = || {
             state.borrow().libraries[&library]
