@@ -1169,7 +1169,7 @@ impl SettingsView {
         };
         let preference_description = match self.settings_route.read(cx).preferences().theme {
             ThemePreference::System => {
-                format!("Matches macOS — currently {resolved_label}.")
+                format!("Matches macOS (currently {resolved_label}).")
             }
             ThemePreference::Light => "Always light.".to_owned(),
             ThemePreference::Dark => "Always dark.".to_owned(),

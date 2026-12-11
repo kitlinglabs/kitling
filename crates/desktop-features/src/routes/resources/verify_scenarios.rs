@@ -1620,7 +1620,7 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             crate::shell::numbered_copies::NUMBERED_COPIES_TITLE,
         )))
         .expect(Expectation::Present(Query::name(
-            "impact — ~/.codex/skills/impact-2",
+            "impact · ~/.codex/skills/impact-2",
         )))
         .expect(Expectation::Present(Query::button("Keep")))
         .expect(Expectation::Present(Query::button("Remove 2 extra copies"))),

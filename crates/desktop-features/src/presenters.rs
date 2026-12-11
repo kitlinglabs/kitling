@@ -197,7 +197,7 @@ pub(crate) fn still_gets_skills_line(
     Some(if reader.enabled {
         format!("Also reads {folders}.")
     } else {
-        format!("Reads {folders} — toggle on to manage directly.")
+        format!("Reads {folders}. Toggle on to manage directly.")
     })
 }
 
@@ -608,7 +608,7 @@ mod tests {
         };
         assert_eq!(
             line(HarnessId::Cursor, &codex_on).as_deref(),
-            Some("Reads ~/.agents/skills (shared with Codex) — toggle on to manage directly.")
+            Some("Reads ~/.agents/skills (shared with Codex). Toggle on to manage directly.")
         );
         // The writer, a reader that is on, and a reader not installed say nothing.
         for harness in [HarnessId::Codex, HarnessId::DeepSeek, HarnessId::Pi] {
@@ -672,7 +672,7 @@ mod tests {
             still_gets_skills_line(HarnessId::Cursor, &catalog, &read_model).as_deref(),
             Some(
                 "Reads ~/.claude/skills (shared with Claude Code) and ~/.agents/skills \
-                 (shared with Codex) — toggle on to manage directly."
+                 (shared with Codex). Toggle on to manage directly."
             )
         );
     }

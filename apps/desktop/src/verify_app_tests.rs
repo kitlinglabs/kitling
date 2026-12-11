@@ -384,7 +384,7 @@ fn scenarios_never_see_each_others_home(cx: &TestAppContext) {
         .act(Act::WaitMs(3_000))
         .expect(Expectation::Present(Query::name(REVIEW)))
         .expect(Expectation::Present(Query::name(
-            "impact — ~/.codex/skills/impact-2",
+            "impact · ~/.codex/skills/impact-2",
         )));
     assert_passes(&numbered, &bench.pristine, cx);
 

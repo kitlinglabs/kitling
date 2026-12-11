@@ -716,7 +716,7 @@ pub(crate) const SHOW_COPY_IN_FINDER: &str = "Show in Finder";
 /// Permissions row text when declined permissions were stripped cleanly.
 pub(crate) const ASKS_BEFORE_RUNNING: &str = "Asks before running";
 /// Permissions row text when declined permissions cannot be read or left out, so nothing is sent.
-pub(crate) const PERMISSIONS_UNREADABLE: &str = "Can't be read — not sent until allowed";
+pub(crate) const PERMISSIONS_UNREADABLE: &str = "Can't be read · not sent until allowed";
 
 /// What the Permissions row shows while the Resource has declined permissions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1680,8 +1680,8 @@ pub(crate) fn resource_edit_status_label(
         ResourceEditStatus::Dirty => "Unsaved changes",
         ResourceEditStatus::Invalid => "Needs attention: fix the highlighted fields",
         ResourceEditStatus::Saving => "Saving changes",
-        ResourceEditStatus::Error => "Save failed — retry",
-        ResourceEditStatus::Conflict => "Changed on disk — review",
+        ResourceEditStatus::Error => "Save failed: retry",
+        ResourceEditStatus::Conflict => "Changed on disk: review",
     }
 }
 

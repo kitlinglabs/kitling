@@ -1392,7 +1392,7 @@ fn a_used_row_says_its_rate_and_trend() {
     let untimed = rate(4, 140, Vec::new());
     assert_eq!(untimed.trend, Trend::None);
     assert_eq!(untimed.trend_label, None);
-    assert_eq!(untimed.each_use, "—");
+    assert_eq!(untimed.each_use, "-");
     assert_eq!(
         (
             untimed.detail_label.as_str(),
@@ -1404,7 +1404,7 @@ fn a_used_row_says_its_rate_and_trend() {
     let mut unknown = row("orphan", ResourceKind::Skill, 0, Some(400));
     unknown.load_buckets = Vec::new();
     let unknown = trim(&unknown);
-    assert_eq!(unknown.listing, "—");
+    assert_eq!(unknown.listing, "-");
     assert!(unknown.fraction.abs() < f32::EPSILON);
     assert_eq!(unknown.listing_label, "listing size not known");
 }

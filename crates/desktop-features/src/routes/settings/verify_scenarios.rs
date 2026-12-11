@@ -709,7 +709,7 @@ fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 "Also reads ~/.agents/skills (shared with Codex).",
             )))
             .expect(Expectation::Present(note(
-                "Reads ~/.agents/skills (shared with Codex) — toggle on to manage directly.",
+                "Reads ~/.agents/skills (shared with Codex). Toggle on to manage directly.",
             ))),
         // The sheet: three fields, Choose, and where it saves once the name makes a file name.
         harnesses_page("add-harness", Seed::MoreHarnesses)?

@@ -1088,7 +1088,7 @@ fn source_status_line(
 
 /// The Permissions row:
 /// - `AsksBeforeRunning`: "Asks before running · Allow", quiet button like the Versions row's;
-/// - `Unreadable`: warning icon + "Can't be read — not sent until allowed" + neutral Allow button.
+/// - `Unreadable`: warning icon + "Can't be read · not sent until allowed" + neutral Allow button.
 fn permissions_row(
     state: PermissionsFact,
     labels: Pixels,

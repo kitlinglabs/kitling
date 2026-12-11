@@ -87,7 +87,7 @@ const DESCRIPTION_TOOLTIP_MAX_WIDTH: f32 = 360.;
 const DESCRIPTION_TOOLTIP_MAX_LINES: usize = 8;
 const OFF_KIND_ICON_OPACITY: f32 = 0.6;
 const OFF_DESCRIPTION_OPACITY: f32 = 0.75;
-const OFF_PILL_TOOLTIP: &str = "In your Library only — not delivered to any AI harness";
+const OFF_PILL_TOOLTIP: &str = "In your Library only, not delivered to any AI harness";
 
 /// A row or card's element id, keyed by its Resource rather than its position, so element state
 /// (pressed, hovered, a tooltip) stays with the Resource when the page shifts.

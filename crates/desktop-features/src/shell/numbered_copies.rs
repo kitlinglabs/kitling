@@ -165,7 +165,7 @@ impl Render for NumberedCopiesView {
                     .aria_label("Extra copies")
                     .gap_2()
                     .children(self.copies.iter().enumerate().map(|(index, copy)| {
-                        let label = SharedString::from(format!("{} — {}", copy.name, copy.path));
+                        let label = SharedString::from(format!("{} · {}", copy.name, copy.path));
                         gpui::div()
                             .id(("numbered-copy", index))
                             .test_support()
