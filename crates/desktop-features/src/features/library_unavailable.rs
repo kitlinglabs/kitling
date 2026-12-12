@@ -17,6 +17,7 @@ use gpui::{
     AnyElement, ClipboardItem, Context, Entity, FocusHandle, Render, Role, SharedString,
     Subscription, Window, div, prelude::*, px,
 };
+use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt as _, h_flex, spinner::Spinner, v_flex,
 };
@@ -62,26 +63,90 @@ pub(crate) enum UnavailableScreen {
     CouldNotOpen,
 }
 
-impl UnavailableScreen {
-    /// The screen for the window's open. While an open runs it keeps `previous`, the screen of
-    /// the failure being retried, so Try again or a wait never flashes the pages in between.
+/// What the desktop shell renders for the Library's open state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LibraryGate {
+    /// Registration is in flight within [`SLOW_OPEN`]: paint only the bare window canvas so fast
+    /// launches open directly into the workspace without flashing premature chrome or a spinner.
+    OpeningQuiet,
+    /// Registration ran past [`SLOW_OPEN`] or failed with a blocking cause: show
+    /// [`LibraryUnavailableView`] inside the bare window frame.
+    Unavailable(UnavailableScreen),
+    /// The Library is open (or unbacked in tests, or failed with a non-blocking error): show the
+    /// workspace shell.
+    Workspace,
+}
+
+impl LibraryGate {
+    /// Computes the gate for the window's open. While a retry runs, `previous` stays on screen so
+    /// Try again or an `InUse` backoff never flashes the bare canvas or workspace in between.
     pub(crate) const fn of(
         open: &LibraryOpen,
         slow_open: bool,
-        previous: Option<Self>,
-    ) -> Option<Self> {
+        previous: Option<UnavailableScreen>,
+    ) -> Self {
         match open.error_page() {
-            Some(LibraryErrorCause::Registration(error)) => Some(Self::for_error(error)),
-            Some(LibraryErrorCause::NoLibrary) => Some(Self::CouldNotOpen),
+            Some(LibraryErrorCause::Registration(error)) => {
+                Self::Unavailable(UnavailableScreen::for_error(error))
+            }
+            Some(LibraryErrorCause::NoLibrary) => {
+                Self::Unavailable(UnavailableScreen::CouldNotOpen)
+            }
             None if open.is_registering() => match previous {
-                Some(previous) => Some(previous),
-                None if slow_open => Some(Self::Opening),
-                None => None,
+                Some(previous) => Self::Unavailable(previous),
+                None if slow_open => Self::Unavailable(UnavailableScreen::Opening),
+                None => Self::OpeningQuiet,
             },
-            None => None,
+            None => Self::Workspace,
         }
     }
 
+    pub(crate) const fn unavailable_screen(self) -> Option<UnavailableScreen> {
+        match self {
+            Self::Unavailable(screen) => Some(screen),
+            Self::OpeningQuiet | Self::Workspace => None,
+        }
+    }
+
+    pub(crate) const fn blocks_workspace(self) -> bool {
+        !matches!(self, Self::Workspace)
+    }
+}
+
+/// Fine-grained reactive gate state observed by `KitlingDesktop` and `LibraryUnavailableView` so
+/// routine Library status and query notifications do not wake frame-level observers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LibraryGateState {
+    gate: LibraryGate,
+    has_data_root: bool,
+}
+
+impl LibraryGateState {
+    pub(crate) const fn new(gate: LibraryGate, has_data_root: bool) -> Self {
+        Self {
+            gate,
+            has_data_root,
+        }
+    }
+
+    pub(crate) const fn gate(self) -> LibraryGate {
+        self.gate
+    }
+
+    pub(crate) const fn unavailable_screen(self) -> Option<UnavailableScreen> {
+        self.gate.unavailable_screen()
+    }
+
+    pub(crate) fn sync(&mut self, gate: LibraryGate, has_data_root: bool, cx: &mut Context<Self>) {
+        if self.gate != gate || self.has_data_root != has_data_root {
+            self.gate = gate;
+            self.has_data_root = has_data_root;
+            cx.notify();
+        }
+    }
+}
+
+impl UnavailableScreen {
     pub(crate) const fn for_error(error: &SupervisorError) -> Self {
         match error {
             SupervisorError::LibraryInUse(_) => Self::InUse,
@@ -93,7 +158,7 @@ impl UnavailableScreen {
 
     pub(crate) const fn copy(self) -> (&'static str, &'static str) {
         match self {
-            Self::Opening => ("Opening your Library…", ""),
+            Self::Opening => ("Opening your Library", ""),
             Self::InUse => (
                 "Your Library is open somewhere else",
                 "Another copy of Kitling or the kitling command is using it. When that closes, your Library opens here.",
@@ -115,51 +180,41 @@ impl UnavailableScreen {
 }
 
 pub(crate) struct LibraryUnavailableView {
+    gate: Entity<LibraryGateState>,
     library: Entity<LibrarySessionController>,
     shell_focus: FocusHandle,
     main_focus: FocusHandle,
     details_focus: FocusHandle,
     details_open: bool,
-    _library: Subscription,
+    _gate: Subscription,
 }
 
 impl LibraryUnavailableView {
     pub(crate) fn new(
+        gate: Entity<LibraryGateState>,
         library: Entity<LibrarySessionController>,
         shell_focus: FocusHandle,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut shown = {
-            let library = library.read(cx);
-            (library.unavailable_screen(), library.data_root().is_some())
-        };
-        let observed = cx.observe(&library, move |_, library, cx| {
-            let library = library.read(cx);
-            let current = (library.unavailable_screen(), library.data_root().is_some());
-            if current != shown || current.0.is_some() {
-                shown = current;
-                cx.notify();
-            }
-        });
+        let observed = cx.observe(&gate, |_, _, cx| cx.notify());
         Self {
+            gate,
             library,
             shell_focus,
             main_focus: cx.focus_handle(),
             details_focus: cx.focus_handle(),
             details_open: false,
-            _library: observed,
+            _gate: observed,
         }
     }
 
     pub(crate) fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.details_open = false;
-        let library = self.library.read(cx);
-        let handle = match library.unavailable_screen() {
+        let state = *self.gate.read(cx);
+        let handle = match state.unavailable_screen() {
             None | Some(UnavailableScreen::Opening) => None,
             Some(UnavailableScreen::NewerKitling) => Some(&self.main_focus),
-            Some(UnavailableScreen::CouldNotOpen) if library.data_root().is_some() => {
-                Some(&self.main_focus)
-            }
+            Some(UnavailableScreen::CouldNotOpen) if state.has_data_root => Some(&self.main_focus),
             Some(_) => Some(&self.details_focus),
         };
         if let Some(handle) = handle {
@@ -173,7 +228,7 @@ impl LibraryUnavailableView {
     }
 
     fn actions(&self, screen: UnavailableScreen, cx: &Context<Self>) -> Option<AnyElement> {
-        let has_root = self.library.read(cx).data_root().is_some();
+        let has_root = self.gate.read(cx).has_data_root;
         let row = h_flex()
             .id("library-unavailable-actions")
             .gap_2()
@@ -202,7 +257,7 @@ impl LibraryUnavailableView {
                 )
                 .child(
                     app_button("start-new-library", ButtonRole::Neutral)
-                        .label("Start a new Library…")
+                        .label("Start a new Library")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.dispatch(&StartNewLibrary, window, cx);
                         })),
@@ -218,7 +273,7 @@ impl LibraryUnavailableView {
                     .items_center()
                     .text_color(cx.theme().muted_foreground)
                     .child(Spinner::new().small())
-                    .child("Waiting for it to close…")
+                    .child("Waiting for it to close")
                     .into_any_element(),
             ),
             UnavailableScreen::Opening
@@ -308,7 +363,7 @@ impl LibraryUnavailableView {
 
 impl Render for LibraryUnavailableView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let screen = self.library.read(cx).unavailable_screen();
+        let screen = self.gate.read(cx).unavailable_screen();
         let frame = v_flex()
             .id("library-unavailable")
             .role(Role::Main)
@@ -334,6 +389,7 @@ impl Render for LibraryUnavailableView {
                     column.child(
                         h_flex()
                             .id("library-opening")
+                            .test_support()
                             .role(Role::Status)
                             .aria_label(title)
                             .mt_10()
@@ -385,7 +441,7 @@ impl Render for LibraryUnavailableView {
 
 #[cfg(test)]
 mod tests {
-    use super::UnavailableScreen;
+    use super::{LibraryGate, UnavailableScreen};
     use desktop_app::library_session::LibraryOpen;
     use runtime::errors::SupervisorError;
 
@@ -421,14 +477,14 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                UnavailableScreen::of(&failed(error.clone()), false, None),
-                Some(screen),
+                LibraryGate::of(&failed(error.clone()), false, None),
+                LibraryGate::Unavailable(screen),
                 "{error}"
             );
         }
         assert_eq!(
-            UnavailableScreen::of(&LibraryOpen::no_library(), false, None),
-            Some(UnavailableScreen::CouldNotOpen)
+            LibraryGate::of(&LibraryOpen::no_library(), false, None),
+            LibraryGate::Unavailable(UnavailableScreen::CouldNotOpen)
         );
     }
 
@@ -436,26 +492,30 @@ mod tests {
     #[test]
     fn a_failure_that_does_not_block_shows_no_screen() {
         let open = failed(SupervisorError::CoordinatorUnavailable("busy".into()));
-        assert_eq!(UnavailableScreen::of(&open, true, None), None);
+        assert_eq!(LibraryGate::of(&open, true, None), LibraryGate::Workspace);
     }
 
     #[test]
-    fn an_open_shows_opening_only_when_slow_and_a_retry_keeps_its_screen() {
+    fn an_open_holds_quiet_until_slow_and_a_retry_keeps_its_screen() {
         let mut open = LibraryOpen::default();
+        assert_eq!(LibraryGate::of(&open, false, None), LibraryGate::Workspace);
         open.begin_registration();
-        assert_eq!(UnavailableScreen::of(&open, false, None), None);
         assert_eq!(
-            UnavailableScreen::of(&open, true, None),
-            Some(UnavailableScreen::Opening)
+            LibraryGate::of(&open, false, None),
+            LibraryGate::OpeningQuiet
         );
         assert_eq!(
-            UnavailableScreen::of(&open, true, Some(UnavailableScreen::InUse)),
-            Some(UnavailableScreen::InUse)
+            LibraryGate::of(&open, true, None),
+            LibraryGate::Unavailable(UnavailableScreen::Opening)
+        );
+        assert_eq!(
+            LibraryGate::of(&open, true, Some(UnavailableScreen::InUse)),
+            LibraryGate::Unavailable(UnavailableScreen::InUse)
         );
         open.attached();
         assert_eq!(
-            UnavailableScreen::of(&open, true, Some(UnavailableScreen::InUse)),
-            None
+            LibraryGate::of(&open, true, Some(UnavailableScreen::InUse)),
+            LibraryGate::Workspace
         );
     }
 }

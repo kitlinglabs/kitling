@@ -9,15 +9,16 @@ use gpui::{
     App, BorrowAppContext, Global, Subscription, SystemNotification, SystemNotificationAction,
     SystemNotificationResponse, Task, ThermalState,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
-use crate::actions::{NewResource, Quit, RefreshStatus, ShowResources, ShowSettings};
+use crate::actions::{NewResource, Quit, RefreshStatus, ShowSettings, ShowSkills};
 use crate::features::library_unavailable::UnavailableScreen;
+use crate::shell::desktop_shell::LibraryFreshness;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::{LibrarySubscription, LibrarySubscriptionInterest};
 use runtime::errors::SupervisorError;
@@ -41,12 +42,16 @@ const REFRESH_ID: &str = "kitling.menu.refresh";
 const SETTINGS_ID: &str = "kitling.menu.settings";
 const QUIT_ID: &str = "kitling.menu.quit";
 
-fn ensure_window(data_root: Option<&PathBuf>, fresh_library: bool, cx: &mut App) -> bool {
+fn ensure_window(data_root: Option<&Path>, freshness: LibraryFreshness, cx: &mut App) -> bool {
     if !cx.windows().is_empty() {
         cx.activate(true);
         return true;
     }
-    match crate::shell::app_window::open_main_window(data_root.cloned(), fresh_library, cx) {
+    match crate::shell::app_window::open_main_window(
+        data_root.map(Path::to_path_buf),
+        freshness,
+        cx,
+    ) {
         Ok(()) => true,
         Err(error) => {
             tracing::warn!(error = %error, "failed to open Kitling window from the menu bar");
@@ -140,7 +145,7 @@ pub struct MenuBarHost {
     /// Why the Library can't be opened, once the last open failed.
     unavailable: Option<UnavailableScreen>,
     library: Option<PathBuf>,
-    fresh_library: bool,
+    fresh_library: LibraryFreshness,
     status_subscription: Option<LibrarySubscription>,
     status_task: Option<Task<()>>,
     notification_snapshot: Option<NotificationSnapshot>,
@@ -152,11 +157,11 @@ impl Global for MenuBarHost {}
 
 impl MenuBarHost {
     fn ensure_host_window(cx: &mut App) -> bool {
-        let (data_root, fresh_library) = {
+        let (data_root, freshness) = {
             let host = cx.global::<Self>();
             (host.library.clone(), host.fresh_library)
         };
-        ensure_window(data_root.as_ref(), fresh_library, cx)
+        ensure_window(data_root.as_deref(), freshness, cx)
     }
 
     pub fn open_window_for(action: &dyn gpui::Action, cx: &mut App) {
@@ -191,20 +196,24 @@ impl MenuBarHost {
         }
     }
 
-    pub fn fresh_library_for_next_window(cx: &App) -> bool {
-        cx.has_global::<Self>() && cx.global::<Self>().fresh_library
+    pub fn fresh_library_for_next_window(cx: &App) -> LibraryFreshness {
+        if cx.has_global::<Self>() {
+            cx.global::<Self>().fresh_library
+        } else {
+            LibraryFreshness::Existing
+        }
     }
 
     pub fn mark_window_opened(cx: &mut App) {
         if cx.has_global::<Self>() {
-            cx.update_global::<Self, _>(|host, _| host.fresh_library = false);
+            cx.update_global::<Self, _>(|host, _| host.fresh_library = LibraryFreshness::Existing);
         }
     }
 
     /// Installs the status item once and starts forwarding its actions to GPUI.
     pub fn install(
         data_root: Option<PathBuf>,
-        fresh_library: bool,
+        fresh_library: LibraryFreshness,
         cx: &mut App,
     ) -> Result<(), MenuBarError> {
         if cx.has_global::<Self>() {
@@ -555,14 +564,14 @@ pub(crate) fn route_notification_response(response: &SystemNotificationResponse,
         // A daily update's notification, or its Show, opens the skill it is about.
         match crate::shell::source_notifications::update_notification_source(&response.tag) {
             Some(source_id) => Box::new(crate::actions::ShowUpdatedSource(source_id)),
-            None => Box::new(ShowResources),
+            None => Box::new(ShowSkills),
         }
     } else if response.tag == "kitling-attention"
         || response.tag == "kitling-host-error"
         || response.tag == LIBRARY_UNAVAILABLE_TAG
         || response.action_id.as_deref() == Some(OPEN_ACTION)
     {
-        Box::new(ShowResources)
+        Box::new(ShowSkills)
     } else {
         return;
     };

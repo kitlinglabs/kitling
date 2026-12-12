@@ -6,9 +6,9 @@ use crate::actions::ToggleFps;
 use crate::actions::{
     AddFromGit, CancelEditor, CheckForUpdates, CheckSourcesForUpdates, CloseWindow, FocusSearch,
     ImportResource, MinimizeWindow, NewAgent, NewCommand, NewContext, NewPrompt, NewResource,
-    OpenGlobalSearch, Quit, RefreshStatus, ReportProblem, SaveResource, ShowAbout, ShowContexts,
-    ShowDiscover, ShowEvals, ShowPrompts, ShowResources, ShowSettings, ShowSetup, ShowUsage,
-    ShowWhatsNew, ZoomWindow,
+    OpenGlobalSearch, Quit, RefreshStatus, ReportProblem, SaveResource, ShowAbout, ShowAgents,
+    ShowCommands, ShowContexts, ShowDiscover, ShowEvals, ShowInstructions, ShowPrompts,
+    ShowSettings, ShowSetup, ShowSkills, ShowUsage, ShowWhatsNew, ZoomWindow,
 };
 use crate::actions::{HideKitling, HideOtherApps, ShowAllApps};
 use crate::shell::menu_bar::MenuBarHost;
@@ -44,7 +44,10 @@ pub fn install_menus(cx: &mut App) {
         })
         .on_action(|action: &FocusSearch, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &OpenGlobalSearch, cx| MenuBarHost::open_window_for(action, cx))
-        .on_action(|action: &ShowResources, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowSkills, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowAgents, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowCommands, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowInstructions, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|_: &RefreshStatus, _| {})
         .on_action(|_: &MinimizeWindow, _| {})
         .on_action(|_: &ZoomWindow, _| {})
@@ -227,7 +230,10 @@ fn app_menus(checking_sources: bool, sheet_open: bool) -> Vec<Menu> {
 
 fn view_menu_items(sheet_open: bool) -> Vec<MenuItem> {
     let items = vec![
-        MenuItem::action("All Resources", ShowResources).disabled(sheet_open),
+        MenuItem::action("Skills", ShowSkills).disabled(sheet_open),
+        MenuItem::action("Agents", ShowAgents).disabled(sheet_open),
+        MenuItem::action("Commands", ShowCommands).disabled(sheet_open),
+        MenuItem::action("Instructions", ShowInstructions).disabled(sheet_open),
         MenuItem::action("Prompts", ShowPrompts).disabled(sheet_open),
         MenuItem::action("Contexts", ShowContexts).disabled(sheet_open),
         MenuItem::action("Discover", ShowDiscover).disabled(sheet_open),
@@ -309,7 +315,10 @@ mod tests {
         assert!(has_item("View", "Contexts", &crate::actions::ShowContexts));
         assert!(has_item("View", "Discover", &ShowDiscover));
         assert!(has_item("View", "Usage", &ShowUsage));
-        assert!(has_item("View", "All Resources", &ShowResources));
+        assert!(has_item("View", "Skills", &ShowSkills));
+        assert!(has_item("View", "Agents", &ShowAgents));
+        assert!(has_item("View", "Commands", &ShowCommands));
+        assert!(has_item("View", "Instructions", &ShowInstructions));
         assert!(
             has_item("Help", "Check for Updates", &CheckForUpdates),
             "the update notice sends people to Help"

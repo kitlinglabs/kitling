@@ -76,7 +76,7 @@ pub struct SetupRoute {
     /// Setup was opened again after launch (Settings → Run setup again), so it can be left
     /// for where it was opened from.
     rerun: bool,
-    settings_return: Option<desktop_app::navigation::Route>,
+    settings_return: Option<crate::shell::navigation::NavigationLocation>,
 }
 
 impl Focusable for SetupRoute {
@@ -126,15 +126,15 @@ impl SetupRoute {
     }
 
     /// Records where Settings returned to, when Setup is opened from Settings (`None` otherwise).
-    pub(crate) const fn set_settings_return(
+    pub(crate) fn set_settings_return(
         &mut self,
-        route: Option<desktop_app::navigation::Route>,
+        location: Option<crate::shell::navigation::NavigationLocation>,
     ) {
-        self.settings_return = route;
+        self.settings_return = location;
     }
 
-    pub(crate) const fn settings_return(&self) -> Option<desktop_app::navigation::Route> {
-        self.settings_return
+    pub(crate) fn settings_return(&self) -> Option<crate::shell::navigation::NavigationLocation> {
+        self.settings_return.clone()
     }
 
     /// Whether Setup was opened again rather than shown as the first run.

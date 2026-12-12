@@ -5,7 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use desktop_app::preferences::{AppearancePreferences, ThemePreference};
+use desktop_app::editors::Editor;
+use desktop_app::preferences::{AppearancePreferences, LibraryLayout, ThemePreference};
 
 const FILE_NAME: &str = "appearance-preferences";
 
@@ -22,6 +23,23 @@ fn parse_theme(value: &str) -> Option<ThemePreference> {
         "system" => Some(ThemePreference::System),
         "light" => Some(ThemePreference::Light),
         "dark" => Some(ThemePreference::Dark),
+        _ => None,
+    }
+}
+
+const fn layout_name(layout: LibraryLayout) -> &'static str {
+    match layout {
+        LibraryLayout::List => "list",
+        LibraryLayout::Compact => "compact",
+        LibraryLayout::Grid => "grid",
+    }
+}
+
+fn parse_layout(value: &str) -> Option<LibraryLayout> {
+    match value.trim() {
+        "list" => Some(LibraryLayout::List),
+        "compact" => Some(LibraryLayout::Compact),
+        "grid" => Some(LibraryLayout::Grid),
         _ => None,
     }
 }
@@ -62,6 +80,12 @@ fn load_from(path: &Path) -> io::Result<AppearancePreferences> {
                 preferences.theme = parse_theme(value)
                     .ok_or_else(|| invalid("the theme must be system, light, or dark"))?;
             }
+            Some(("library_layout", value)) => {
+                preferences.library_layout = parse_layout(value)
+                    .ok_or_else(|| invalid("the Library layout must be list, compact, or grid"))?;
+            }
+            // One this build doesn't know (written by a newer one) is Automatic.
+            Some(("editor", value)) => preferences.editor = Editor::from_key(value.trim()),
             // Files written before the sidebar dropped its avatar, or the Usage page its
             // context window control, also hold those choices: the values are read past and
             // not written again.
@@ -80,7 +104,17 @@ fn write(path: &Path, preferences: AppearancePreferences) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, format!("theme={}\n", theme_name(preferences.theme)))
+    let mut lines = format!(
+        "theme={}\nlibrary_layout={}\n",
+        theme_name(preferences.theme),
+        layout_name(preferences.library_layout)
+    );
+    if let Some(editor) = preferences.editor {
+        lines.push_str("editor=");
+        lines.push_str(editor.key());
+        lines.push('\n');
+    }
+    fs::write(path, lines)
 }
 
 /// The preference file in the per-user support directory. Desktop unit tests have none, so they

@@ -1,11 +1,20 @@
-#![allow(clippy::redundant_pub_crate)] // `pub(crate)` documents sibling APIs in this private binary module graph.
+#![expect(
+    clippy::redundant_pub_crate,
+    reason = "`pub(crate)` documents sibling APIs in this private binary module graph"
+)]
 
 // The desktop binary is the DDD composition root. The domain model lives in `crates/domain` and
 // its policy in `crates/engine`; the module tree mirrors the application, infrastructure, and
 // presentation contexts on disk.
 mod infrastructure;
 #[cfg(any(test, feature = "verify"))]
-#[cfg_attr(not(feature = "verify"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "verify"),
+    expect(
+        dead_code,
+        reason = "verify runner entrypoints are unused when compiled only for unit tests"
+    )
+)]
 mod verify_app;
 
 use desktop_features::shell::desktop_shell::fresh_library;
@@ -47,7 +56,7 @@ impl AssetSource for AppAssets {
 
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_features::shell::app_menu::install_menus;
-use desktop_features::shell::app_window::open_main_window;
+use desktop_features::shell::app_window::{install_window_creation_observer, open_main_window};
 use desktop_features::shell::menu_bar::MenuBarHost;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -56,28 +65,66 @@ enum StartupArgumentError {
     MissingPath(&'static str),
 }
 
-fn flag_path(
-    args: impl IntoIterator<Item = OsString>,
+fn parse_flag_value(
+    argument: &OsString,
+    args: &mut impl Iterator<Item = OsString>,
     flag: &'static str,
-) -> std::result::Result<Option<PathBuf>, StartupArgumentError> {
-    let mut args = args.into_iter().skip(1);
-    while let Some(argument) = args.next() {
-        let path = if argument == flag {
-            args.next()
-        } else {
-            argument
-                .to_str()
-                .and_then(|argument| argument.strip_prefix(flag)?.strip_prefix('='))
-                .map(OsString::from)
-        };
-        if argument == flag || path.is_some() {
-            return path
-                .filter(|path| !path.is_empty())
-                .map(|path| Some(PathBuf::from(path)))
-                .ok_or(StartupArgumentError::MissingPath(flag));
+) -> Option<std::result::Result<PathBuf, StartupArgumentError>> {
+    let path = if argument == flag {
+        args.next()
+    } else {
+        argument
+            .to_str()
+            .and_then(|argument| argument.strip_prefix(flag)?.strip_prefix('='))
+            .map(OsString::from)
+    };
+    if argument == flag || path.is_some() {
+        Some(
+            path.filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+                .ok_or(StartupArgumentError::MissingPath(flag)),
+        )
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StartupArgs {
+    data_dir: std::result::Result<Option<PathBuf>, StartupArgumentError>,
+    performance_output: std::result::Result<Option<PathBuf>, StartupArgumentError>,
+    launch: Launch,
+}
+
+impl StartupArgs {
+    fn parse(args: impl IntoIterator<Item = OsString>) -> Self {
+        let mut args = args.into_iter().skip(1);
+        let mut data_dir = None;
+        let mut performance_output = None;
+        let mut launch = Launch::ByPerson;
+        while let Some(argument) = args.next() {
+            if argument == infrastructure::setup_preference::LAUNCHED_AT_LOGIN_ARG {
+                launch = Launch::AtLogin;
+                continue;
+            }
+            if data_dir.is_none()
+                && let Some(parsed) = parse_flag_value(&argument, &mut args, "--data-dir")
+            {
+                data_dir = Some(parsed);
+                continue;
+            }
+            if performance_output.is_none()
+                && let Some(parsed) = parse_flag_value(&argument, &mut args, "--performance-output")
+            {
+                performance_output = Some(parsed);
+            }
+        }
+        Self {
+            data_dir: data_dir.transpose(),
+            performance_output: performance_output.transpose(),
+            launch,
         }
     }
-    Ok(None)
 }
 
 fn data_root_or_fallback(
@@ -92,7 +139,6 @@ enum Launch {
     ByPerson,
     AtLogin,
 }
-
 #[derive(Clone, Copy, Debug)]
 struct StartupWindow {
     launch: Launch,
@@ -134,9 +180,13 @@ fn run_verify_and_exit_if_requested() {
     }
 }
 
-#[allow(clippy::too_many_lines)] // The app's composition, in start-up order.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the desktop composition root wires subsystems in start-up order"
+)]
 fn main() {
     run_verify_and_exit_if_requested();
+    let startup_args = StartupArgs::parse(std::env::args_os());
     // One id names this session in its first log record and in the session marker, so the next
     // launch can find the lines of a session that didn't quit cleanly.
     let session_id = uuid::Uuid::new_v4().to_string();
@@ -146,10 +196,16 @@ fn main() {
         .map(infrastructure::session_marker::SessionMarker::panic_path);
     let logging = infrastructure::logging::initialize(&session_id, panic_record_path);
     let (signal_guard, termination_signals) = infrastructure::signals::install();
-    let unclean_exit = std::thread::spawn(move || {
-        infrastructure::session_marker::SessionMarker::in_support_folder()
-            .and_then(|marker| marker.begin(&session_id))
-    });
+    let (unclean_exit_tx, unclean_exit_rx) = async_channel::bounded(1);
+    let (marker_done_tx, marker_done_rx) = async_channel::bounded::<()>(1);
+    {
+        let marker = session_marker.clone();
+        std::thread::spawn(move || {
+            let _done = marker_done_tx;
+            let previous = marker.and_then(|marker| marker.begin(&session_id));
+            let _ = unclean_exit_tx.send_blocking(previous);
+        });
+    }
     // Every preference is read once, on its own thread while the platform starts; the writer is
     // installed from what it read before anything reads a preference.
     let preference_store: std::sync::Arc<dyn desktop_app::preferences::PreferenceStore> =
@@ -158,7 +214,7 @@ fn main() {
         let store = std::sync::Arc::clone(&preference_store);
         std::thread::spawn(move || desktop_app::preference_writer::StoredPreferences::load(&*store))
     };
-    let performance_output = match flag_path(std::env::args_os(), "--performance-output") {
+    let performance_output = match startup_args.performance_output {
         Ok(output) => output,
         Err(error) => {
             tracing::warn!(error = %error, "invalid Kitling performance arguments");
@@ -167,10 +223,11 @@ fn main() {
     };
     infrastructure::performance::initialize(performance_output.as_deref());
     desktop_app::diagnostics::install(&infrastructure::performance::PerformanceDiagnostics);
+    install_window_creation_observer();
     desktop_app::diagnostics::event(desktop_app::diagnostics::Milestone::ProcessEntry);
     // Custom Harness specs must be registered before any Harness environment is resolved.
     let _harness_registry = infrastructure::harness_specs::install_harness_registry();
-    let explicit_data_dir = flag_path(std::env::args_os(), "--data-dir");
+    let explicit_data_dir = startup_args.data_dir;
     let data_root = match data_root_or_fallback(
         explicit_data_dir.clone(),
         runtime::preferences::library_on_this_mac(),
@@ -181,6 +238,7 @@ fn main() {
             None
         }
     };
+    let launch = startup_args.launch;
     // Capture this before the menu-bar host registers the Library and creates its index database.
     let initial_fresh_library = fresh_library(data_root.as_deref());
     let app = gpui_platform::application().with_assets(AppAssets);
@@ -217,8 +275,10 @@ fn main() {
             if let Some(guard) = &mut guard {
                 guard.mark_clean_quit();
             }
+            let marker_done = marker_done_rx.clone();
             async move {
                 let _guard = guard;
+                let _ = marker_done.recv().await;
                 if let Some(wait) = wait {
                     wait.wait().await;
                 }
@@ -234,12 +294,13 @@ fn main() {
             }
         })
         .detach();
-        desktop_app::help::CrashNotice::install(
-            unclean_exit
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            cx,
-        );
+        desktop_app::help::CrashNotice::install(None, cx);
+        cx.spawn(async move |cx| {
+            if let Ok(Some(previous)) = unclean_exit_rx.recv().await {
+                cx.update(|cx| desktop_app::help::CrashNotice::install(Some(previous), cx));
+            }
+        })
+        .detach();
         production_host(preference_store).install(cx);
         let stored_preferences = stored_preferences
             .join()
@@ -318,18 +379,11 @@ fn main() {
             tracing::warn!(error = %error, "failed to install the Kitling menu-bar host");
         }
 
-        let launch = if std::env::args_os()
-            .skip(1)
-            .any(|argument| argument == infrastructure::setup_preference::LAUNCHED_AT_LOGIN_ARG)
-        {
-            Launch::AtLogin
-        } else {
-            Launch::ByPerson
-        };
         if opens_window_at_startup(StartupWindow {
             launch,
             menu_bar_ready: menu_bar_result.is_ok(),
-            setup_pending: host_preferences.is_setup_unfinished() || initial_fresh_library,
+            setup_pending: host_preferences.is_setup_unfinished()
+                || initial_fresh_library.is_fresh(),
             diagnostics: desktop_app::diagnostics::enabled(),
         }) && let Err(error) = open_main_window(data_root, initial_fresh_library, cx)
         {
@@ -354,6 +408,7 @@ fn production_host(
     desktop_app::host::Host {
         library_watcher: Arc::new(infrastructure::library_watch::NativeLibraryWatcher::native()),
         open_browser: Arc::new(infrastructure::system_browser::open),
+        editors: Arc::new(infrastructure::system_editors::SystemEditors::default()),
         account_client: hosted.clone(),
         browser_sign_in: Some(Arc::new(
             infrastructure::hosted_account::HostedBrowserSignIn(hosted),

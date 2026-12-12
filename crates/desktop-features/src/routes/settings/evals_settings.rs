@@ -106,7 +106,15 @@ pub(crate) fn settings_setup(
         }
     }
     EvalSetup::new(models, chosen.drafting_model().clone())
-        .map_or_else(|_| chosen.clone(), |setup| setup.with_efforts(efforts))
+        .map_or_else(
+            |_| chosen.clone(),
+            |setup| {
+                setup
+                    .with_efforts(efforts)
+                    .with_drafting_harness(chosen.drafting_harness())
+                    .with_drafting_effort(chosen.drafting_effort().cloned())
+            },
+        )
         .with_trials_at_once(trials_at_once)
         .with_run_token_budget(budget)
 }

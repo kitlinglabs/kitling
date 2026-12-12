@@ -13,7 +13,7 @@ use runtime::preferences::WindowFrame;
 
 use crate::debounce::Debounced;
 use crate::shell::desktop_render::MutationProgressView;
-use crate::shell::desktop_shell::KitlingDesktop;
+use crate::shell::desktop_shell::{KitlingDesktop, LibraryFreshness};
 use desktop_app::diagnostics::{self, Milestone};
 
 pub(crate) mod sidebar_surface_policy {
@@ -221,12 +221,8 @@ impl Render for AppFrame {
     }
 }
 
-pub fn open_main_window(
-    data_root: Option<PathBuf>,
-    fresh_library: bool,
-    cx: &mut App,
-) -> Result<()> {
-    diagnostics::event(Milestone::WindowRequested);
+/// Registers the process-wide GPUI window creation diagnostics hook once at startup.
+pub fn install_window_creation_observer() {
     gpui::set_window_creation_observer(|step| {
         diagnostics::event(match step {
             gpui::WindowCreationStep::RendererReady => Milestone::WindowRendererReady,
@@ -234,6 +230,14 @@ pub fn open_main_window(
             gpui::WindowCreationStep::DisplayLinkStarted => Milestone::WindowDisplayLinkStarted,
         });
     });
+}
+
+pub fn open_main_window(
+    data_root: Option<PathBuf>,
+    freshness: LibraryFreshness,
+    cx: &mut App,
+) -> Result<()> {
+    diagnostics::event(Milestone::WindowRequested);
     let centered = Bounds::centered(None, size(px(1440.), px(900.)), cx);
     let displays = cx
         .displays()
@@ -259,15 +263,13 @@ pub fn open_main_window(
             let sidebar_surface_mode =
                 SidebarSurfaceMode::from_effective_appearance(window.background_appearance());
             let view = cx.new(|cx| {
-                KitlingDesktop::new(data_root, fresh_library, sidebar_surface_mode, window, cx)
+                KitlingDesktop::new(data_root, freshness, sidebar_surface_mode, window, cx)
             });
             crate::shell::editor_lifecycle::register_window(&view, window, cx);
             let frame = cx.new(|cx| AppFrame {
                 _window_bounds: Some(save_window_frame_on_move(window, cx)),
                 ..AppFrame::new(view, cx)
             });
-            // The first window since an update shows what changed, once its root is in place.
-            crate::routes::settings::whats_new::show_after_update(window, cx);
             diagnostics::event(Milestone::WindowRootCreated);
             cx.new(|cx| {
                 let background = sidebar_surface_mode.window_background(cx.theme().background);

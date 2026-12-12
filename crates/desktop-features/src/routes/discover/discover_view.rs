@@ -68,7 +68,7 @@ use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, Surface
 use desktop_ui::primitives::status::muted_line;
 use desktop_ui::primitives::status::{Tone, badge, icon_badge, plain_status_line};
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::{RESOURCE_GRID_COLUMNS_U16, WINDOW_TOOLBAR_HEIGHT};
+use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_GRID_COLUMNS_U16, WINDOW_TOOLBAR_HEIGHT};
 use domain::catalog::{CatalogCategory, CatalogEntry};
 use domain::identifiers::ResourceId;
 use domain::trust::visible_text;
@@ -1519,7 +1519,7 @@ impl DiscoverView {
             .flex_none()
             .h(px(WINDOW_TOOLBAR_HEIGHT))
             .gap_2()
-            .px_4()
+            .px(px(PAGE_GUTTER))
             .items_center()
             .border_b_1()
             .border_color(cx.theme().border)

@@ -9,12 +9,13 @@
 //! Use this version (`resource_version_restore.rs`), because the route owns the inspector edit a
 //! restore may have to discard first.
 //!
-//! Versions an agent tried and left unpublished sit collapsed
-//! under the published version they were tried against, one row per agent ("Claude tried 4
-//! versions · best: Better on evals"). Expanded, each attempt opens like an earlier version, and
-//! its Use this version publishes it: the same fast-forward as the agent's `publish`. A
-//! published agent change reads with the eval result of the run that compared it with the
-//! version before it ("Changed by Claude · Better on evals (86 → 93)").
+//! The Version history lists published versions only ([`HistoryScope::Published`]). Versions an
+//! agent tried and left unpublished are reviewed on the Evals page, which shows the same entity
+//! in [`HistoryScope::Attempts`]; the Version history keeps one line pointing there ("Claude
+//! tried 4 versions · best: Better on evals · Review in Evals"). An attempt opens like an earlier
+//! version, and its Use this version publishes it: the same fast-forward as the agent's
+//! `publish`. A published agent change reads with the eval result of the run that compared it
+//! with the version before it ("Changed by Claude · Eval 93 · Better"), and offers Open in Evals.
 //!
 //! Harness copies saved before syncing sit directly after the published version they were saved
 //! against, ungrouped and never marked current; Use this version restores one as a new head.
@@ -175,6 +176,8 @@ pub(crate) struct VersionHistoryItem {
     pub(crate) description: String,
     pub(crate) use_state: VersionUse,
     pub(crate) attempt: Option<Attempt>,
+    /// Whether an eval run compared this version, so Evals has more to show about it.
+    pub(crate) evaluated: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -204,18 +207,18 @@ const fn verdict_rank(verdict: ChangeVerdict) -> u8 {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct AttemptGroup {
-    pub(crate) key: (RevisionId, String),
-    pub(crate) summary: String,
-    pub(crate) items: std::ops::Range<usize>,
-    pub(crate) open: bool,
+/// Which versions a history lists: the published ones (the Library's Version history), or the
+/// versions an agent tried and left unpublished (the Evals page's review).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum HistoryScope {
+    #[default]
+    Published,
+    Attempts,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum HistoryRow {
     Version(usize),
-    Attempts(AttemptGroup),
 }
 
 pub(crate) fn attempts_summary(agent: &str, verdicts: &[Option<ChangeVerdict>]) -> String {
@@ -241,43 +244,40 @@ pub(crate) fn attempts_summary(agent: &str, verdicts: &[Option<ChangeVerdict>]) 
     }
 }
 
-pub(crate) fn history_rows(
-    items: &[VersionHistoryItem],
-    open: &[(RevisionId, String)],
-) -> Vec<HistoryRow> {
-    let mut rows = Vec::new();
-    let mut index = 0;
-    while index < items.len() {
-        let Some(attempt) = &items[index].attempt else {
-            rows.push(HistoryRow::Version(index));
-            index += 1;
-            continue;
-        };
-        let key = (attempt.parent.clone(), attempt.agent.clone());
-        let start = index;
-        while items
-            .get(index)
-            .and_then(|item| item.attempt.as_ref())
-            .is_some_and(|next| next.parent == key.0 && next.agent == key.1)
-        {
-            index += 1;
-        }
-        let verdicts: Vec<Option<ChangeVerdict>> = items[start..index]
-            .iter()
-            .map(|item| item.attempt.as_ref().and_then(|attempt| attempt.verdict))
-            .collect();
-        let is_open = open.contains(&key);
-        rows.push(HistoryRow::Attempts(AttemptGroup {
-            summary: attempts_summary(&key.1, &verdicts),
-            key,
-            items: start..index,
-            open: is_open,
-        }));
-        if is_open {
-            rows.extend((start..index).map(HistoryRow::Version));
-        }
+/// The rows a history in `scope` draws: indexes into its items.
+pub(crate) fn history_rows(items: &[VersionHistoryItem], scope: HistoryScope) -> Vec<HistoryRow> {
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| (scope == HistoryScope::Attempts) == item.attempt.is_some())
+        .map(|(index, _)| HistoryRow::Version(index))
+        .collect()
+}
+
+/// "Claude tried 3 versions · best: Better on evals": the attempts on the current version, for
+/// the line pointing to their review in Evals.
+pub(crate) fn current_attempts_summary(items: &[VersionHistoryItem]) -> Option<String> {
+    let current = items.iter().find(|item| item.is_current)?;
+    let attempts: Vec<&Attempt> = items
+        .iter()
+        .filter_map(|item| item.attempt.as_ref())
+        .filter(|attempt| attempt.parent == current.revision_id)
+        .collect();
+    let first = attempts.first()?;
+    let verdicts: Vec<Option<ChangeVerdict>> =
+        attempts.iter().map(|attempt| attempt.verdict).collect();
+    Some(attempts_summary(&first.agent, &verdicts))
+}
+
+/// A verdict's one word, beside a version's eval score.
+pub(crate) const fn verdict_word(verdict: ChangeVerdict) -> &'static str {
+    match verdict {
+        ChangeVerdict::Better => "Better",
+        ChangeVerdict::Worse => "Worse",
+        ChangeVerdict::Same => "Same",
+        ChangeVerdict::TooClose => "Too close to call",
+        ChangeVerdict::Tradeoff(_) => "A tradeoff",
     }
-    rows
 }
 
 pub(crate) fn version_comparisons(
@@ -304,13 +304,15 @@ pub(crate) fn version_comparisons(
         .collect()
 }
 
+/// A published agent change with its eval: "Changed by Claude · Eval 93 · Better". Words, not
+/// only colour, say how it went.
 pub(crate) fn agent_change_label(label: String, comparison: Option<&RunComparison>) -> String {
     match comparison {
         Some(RunComparison {
             verdict,
-            scores: Some((before, after)),
+            scores: Some((_, after)),
             ..
-        }) => format!("{label} · {} ({before} → {after})", verdict_words(*verdict)),
+        }) => format!("{label} · Eval {after} · {}", verdict_word(*verdict)),
         Some(compared) => format!("{label} · {}", verdict_words(compared.verdict)),
         None => label,
     }
@@ -406,6 +408,7 @@ pub(crate) fn project_version_history(
             is_current: index == 0,
             description: revision.description.clone(),
             attempt: None,
+            evaluated: comparisons.contains_key(revision.revision_id()),
         });
         items.extend(
             revisions
@@ -427,6 +430,7 @@ pub(crate) fn project_version_history(
                     is_current: false,
                     description: saved.description.clone(),
                     attempt: None,
+                    evaluated: false,
                 }),
         );
         project_attempts_for(
@@ -500,6 +504,7 @@ fn project_attempts_for(
                 agent: agent_of(attempt),
                 verdict,
             }),
+            evaluated: verdict.is_some(),
         }
     }));
 }
@@ -691,6 +696,8 @@ impl VersionRestoreRequest {
 pub(crate) enum VersionHistoryEvent {
     UseVersion,
     AllowPermissions,
+    /// Open this Resource on the Evals page: its eval runs, and the versions an agent tried.
+    OpenInEvals,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -737,7 +744,7 @@ pub(crate) struct VersionHistory {
     restore: RestoreState,
     pub(super) focus_row: Option<FocusRow>,
     use_blocked: Option<SharedString>,
-    open_attempts: Vec<(RevisionId, String)>,
+    scope: HistoryScope,
     rows: Rc<[HistoryRow]>,
 }
 
@@ -767,7 +774,7 @@ impl VersionHistory {
             restore: RestoreState::Idle,
             focus_row: None,
             use_blocked: None,
-            open_attempts: Vec::new(),
+            scope: HistoryScope::Published,
             rows: Rc::from([]),
         }
     }
@@ -825,33 +832,26 @@ impl VersionHistory {
         self.items().get(self.selected_index()?)
     }
 
-    /// The rows the list draws, attempt groups open or shut as the person left them; made
-    /// again only when the list or the open groups change.
+    /// The rows the list draws; made again only when the list or its scope changes.
     pub(crate) fn rows(&self) -> Rc<[HistoryRow]> {
         Rc::clone(&self.rows)
     }
 
-    fn refresh_rows(&mut self) {
-        self.rows = history_rows(self.items(), &self.open_attempts).into();
+    pub(crate) const fn scope(&self) -> HistoryScope {
+        self.scope
     }
 
-    pub(crate) fn toggle_attempts(&mut self, key: (RevisionId, String), cx: &mut Context<Self>) {
-        if self.restore_pending() {
-            return;
-        }
-        if let Some(position) = self.open_attempts.iter().position(|open| *open == key) {
-            self.open_attempts.remove(position);
-            let inside = self
-                .selected_item()
-                .and_then(|item| item.attempt.as_ref())
-                .is_some_and(|attempt| attempt.parent == key.0 && attempt.agent == key.1);
-            if inside {
-                self.clear_selection();
-            }
-        } else {
-            self.open_attempts.push(key);
-        }
-        self.refresh_rows();
+    fn refresh_rows(&mut self) {
+        self.rows = history_rows(self.items(), self.scope).into();
+    }
+
+    /// The versions an agent tried for `resource_id` and left unpublished, for their review in
+    /// Evals. Use this version publishes one, as it would from the Version history.
+    pub(crate) fn open_attempts(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
+        self.begin_open(resource_id, None);
+        self.scope = HistoryScope::Attempts;
+        self.sources = Vec::new();
+        self.request_list(cx);
         cx.notify();
     }
 
@@ -943,7 +943,7 @@ impl VersionHistory {
         self.clear_selection();
         self.restore = RestoreState::Idle;
         self.focus_row = None;
-        self.open_attempts.clear();
+        self.scope = HistoryScope::Published;
         self.refresh_rows();
     }
 
@@ -1004,15 +1004,8 @@ impl VersionHistory {
             self.restore = RestoreState::Idle;
         }
         let initial_expand = std::mem::take(&mut self.initial_expand);
-        // Groups whose published version or attempts are gone stay out of the way.
-        let listed: Vec<(RevisionId, String)> = self
-            .items()
-            .iter()
-            .filter_map(|item| item.attempt.as_ref())
-            .map(|attempt| (attempt.parent.clone(), attempt.agent.clone()))
-            .collect();
-        self.open_attempts.retain(|open| listed.contains(open));
         self.refresh_rows();
+        let attempts = self.scope == HistoryScope::Attempts;
         let requested = match initial_expand {
             InitialExpand::Collapse => return None,
             InitialExpand::Version(requested) => Some(requested),
@@ -1021,29 +1014,21 @@ impl VersionHistory {
         let requested = requested.and_then(|requested| {
             self.items()
                 .iter()
-                .find(|item| item.revision_id == requested)
-                .map(|item| (item.revision_id.clone(), item.attempt.clone()))
+                .find(|item| item.revision_id == requested && item.attempt.is_some() == attempts)
+                .map(|item| item.revision_id.clone())
         });
-        if let Some((revision_id, attempt)) = requested {
-            // A requested attempt shows inside its open group.
-            if let Some(attempt) = attempt {
-                let key = (attempt.parent, attempt.agent);
-                if !self.open_attempts.contains(&key) {
-                    self.open_attempts.push(key);
-                    self.refresh_rows();
-                }
-            }
+        if let Some(revision_id) = requested {
             return Some(revision_id);
         }
         // The waiting update's row expands instead (`request_list`).
         if self.shows_waiting_update() {
             return None;
         }
-        // Attempts wait in their shut group; the newest non-current version (saved copy or
-        // earlier published) expands.
+        // The newest attempt, or the newest non-current version (saved copy or earlier
+        // published), expands.
         self.items()
             .iter()
-            .find(|item| !item.is_current && item.attempt.is_none())
+            .find(|item| !item.is_current && item.attempt.is_some() == attempts)
             .map(|item| item.revision_id.clone())
     }
 

@@ -213,7 +213,9 @@ pub trait AgentSetup: Send + Sync {
     fn install_cli(&self) -> Result<PathBuf, CliInstallError>;
     fn settings_path(&self, client: McpClient) -> Option<PathBuf>;
     fn connection(&self, client: McpClient) -> McpConnection;
-    fn open_settings_file(&self, client: McpClient) -> std::io::Result<()>;
+    /// The client's settings file, created empty when missing; `None` when this process may not
+    /// open it.
+    fn settings_file_to_open(&self, client: McpClient) -> std::io::Result<Option<PathBuf>>;
     fn connect(&self, client: McpClient) -> Result<(), McpConnectError>;
     /// Asks macOS to install the command line tools, which include git.
     fn install_command_line_tools(&self);
@@ -259,8 +261,8 @@ impl AgentSetup for InertAgentSetup {
         McpConnection::NotConnected
     }
 
-    fn open_settings_file(&self, _: McpClient) -> std::io::Result<()> {
-        Ok(())
+    fn settings_file_to_open(&self, _: McpClient) -> std::io::Result<Option<PathBuf>> {
+        Ok(None)
     }
 
     fn connect(&self, _: McpClient) -> Result<(), McpConnectError> {

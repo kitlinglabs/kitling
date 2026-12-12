@@ -33,7 +33,7 @@ use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::status::{Tone, plain_status_line};
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, WINDOW_TOOLBAR_HEIGHT};
+use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, PAGE_GUTTER, WINDOW_TOOLBAR_HEIGHT};
 
 pub fn search_field(
     id: impl Into<ElementId>,
@@ -84,7 +84,7 @@ pub fn search_header(
         .items_center()
         .flex_none()
         .h(px(COLLECTION_HEADER_HEIGHT))
-        .px_3()
+        .px(px(PAGE_GUTTER))
         .border_b_1()
         .border_color(cx.theme().border)
         .child(search_field(id, search, label, cx).w_full())
@@ -135,7 +135,7 @@ pub fn collection_row(
         .flex()
         .items_center()
         .gap_2()
-        .px_4()
+        .px(px(PAGE_GUTTER))
         .child(
             div()
                 .flex_1()
@@ -284,7 +284,7 @@ pub fn refresh_failed_row(
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     div()
-        .px_4()
+        .px(px(PAGE_GUTTER))
         .pb_2()
         .child(refresh_failed(id, REFRESH_FAILED, retry_id, on_retry))
 }
@@ -368,7 +368,7 @@ pub(crate) fn first_read_loading(
         .child(
             div()
                 .flex_1()
-                .px_4()
+                .px(px(PAGE_GUTTER))
                 .pt(px(WINDOW_TOOLBAR_HEIGHT))
                 .child(loading_panel(loading_id, loading_label, cx)),
         )
@@ -403,7 +403,7 @@ pub(crate) fn pane_toolbar(
             .items_center()
             .flex_none()
             .h(px(COLLECTION_HEADER_HEIGHT))
-            .px_3()
+            .px(px(PAGE_GUTTER))
             .gap_2()
             .children(back)
             .child(div().flex_1())
@@ -427,7 +427,7 @@ pub(crate) fn with_back_header(
                     .flex_none()
                     .items_center()
                     .h(px(COLLECTION_HEADER_HEIGHT))
-                    .px_3()
+                    .px(px(PAGE_GUTTER))
                     .child(back),
             )
         }))

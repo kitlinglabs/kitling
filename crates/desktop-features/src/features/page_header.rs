@@ -2,9 +2,10 @@
 //! actions control, with route-specific lines or banners underneath.
 
 use desktop_ui::primitives::heading::heading;
+use desktop_ui::tokens::PAGE_GUTTER;
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, Role, SharedString, Window,
-    prelude::*,
+    prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{ActiveTheme as _, Icon, StyledExt as _, h_flex, v_flex};
@@ -16,6 +17,7 @@ pub(crate) struct PageHeader {
     title_id: ElementId,
     title: SharedString,
     icon: Icon,
+    count: Option<SharedString>,
     action: Option<AnyElement>,
     children: Vec<AnyElement>,
 }
@@ -34,9 +36,16 @@ impl PageHeader {
             title_id: title_id.into(),
             title: title.into(),
             icon,
+            count: None,
             action: None,
             children: Vec::new(),
         }
+    }
+
+    /// How much the page lists, quietly after its name.
+    pub(crate) fn count(mut self, count: impl Into<SharedString>) -> Self {
+        self.count = Some(count.into());
+        self
     }
 
     pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
@@ -67,7 +76,20 @@ impl RenderOnce for PageHeader {
                     .truncate()
                     .text_lg()
                     .font_semibold(),
-            );
+            )
+            .when_some(self.count, |this, count| {
+                this.child(
+                    gpui::div()
+                        .id("page-header-count")
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(count.clone())
+                        .flex_none()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(count),
+                )
+            });
         v_flex()
             .id(self.id)
             .test_support()
@@ -75,7 +97,7 @@ impl RenderOnce for PageHeader {
             .aria_label(self.aria_label)
             .w_full()
             .gap_1()
-            .px_4()
+            .px(px(PAGE_GUTTER))
             .pt_3()
             .pb_3()
             .border_b_1()

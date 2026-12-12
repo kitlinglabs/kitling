@@ -7,7 +7,6 @@ use gpui_component::{ActiveTheme as _, Icon, IconName, IconNamed, tooltip::Toolt
 const SKILL_ICON_PATH: &str = "ui/sparkles.svg";
 const COMMAND_ICON_PATH: &str = "ui/command.svg";
 const AGENT_ICON_PATH: &str = "ui/bot.svg";
-pub(crate) const HARNESS_ICON_PATH: &str = "ui/app-window.svg";
 pub(crate) const OFF_ICON_PATH: &str = "ui/toggle-left.svg";
 
 pub(crate) fn off_icon() -> Icon {

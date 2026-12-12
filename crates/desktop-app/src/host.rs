@@ -20,6 +20,7 @@ use crate::updater::{Releases, SandboxedSource};
 pub struct Host {
     pub library_watcher: Arc<dyn LibraryWatcher>,
     pub open_browser: OpenBrowser,
+    pub editors: Arc<dyn crate::editors::Editors>,
     pub account_client: Arc<dyn AccountClient>,
     pub browser_sign_in: Option<Arc<dyn BrowserSignIn>>,
     pub account_credentials: Arc<dyn CredentialStore>,
@@ -43,6 +44,7 @@ impl Host {
                 tracing::info!("verify sandbox: not opening the browser");
                 Ok(())
             }),
+            editors: Arc::new(crate::editors::InertEditors),
             account_client: Arc::new(OfflineAccountClient),
             browser_sign_in: None,
             account_credentials: Arc::new(MemoryCredentialStore::default()),

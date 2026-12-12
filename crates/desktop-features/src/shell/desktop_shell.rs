@@ -9,6 +9,7 @@ use crate::routes::contexts::context_view::{ContextView, ContextViewEvent};
 use crate::routes::discover::discover_picks::{DiscoverLinkMissed, DiscoverLocation};
 use crate::routes::discover::discover_view::{DiscoverView, DiscoverViewEvent};
 use crate::routes::evals::evals_view::{EvalsView, EvalsViewEvent};
+use crate::routes::instructions::instructions_view::InstructionsView;
 use crate::routes::library::library_changes::ChangeArrived;
 use crate::routes::library::library_requests::{
     ApprovalLinkDecided, ApprovalLinkResolved, RequestArrived,
@@ -55,16 +56,33 @@ use std::sync::Arc;
 /// This is intentionally a filesystem-only check. The caller must evaluate it before installing
 /// the menu-bar host, whose process-owned registration initializes `workspace.db` for a new
 /// Library.
-#[must_use]
-pub fn fresh_library(data_root: Option<&Path>) -> bool {
-    data_root.is_some_and(|root| !root.join("workspace.db").is_file())
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LibraryFreshness {
+    Fresh,
+    Existing,
 }
 
-const fn initial_route_for_startup(setup_unfinished: bool, fresh_library: bool) -> Route {
-    if setup_unfinished || fresh_library {
+impl LibraryFreshness {
+    #[must_use]
+    pub const fn is_fresh(self) -> bool {
+        matches!(self, Self::Fresh)
+    }
+}
+
+#[must_use]
+pub fn fresh_library(data_root: Option<&Path>) -> LibraryFreshness {
+    if data_root.is_some_and(|root| !root.join("workspace.db").is_file()) {
+        LibraryFreshness::Fresh
+    } else {
+        LibraryFreshness::Existing
+    }
+}
+
+const fn initial_route_for_startup(setup_unfinished: bool, freshness: LibraryFreshness) -> Route {
+    if setup_unfinished || freshness.is_fresh() {
         Route::Setup
     } else {
-        Route::Resources
+        Route::Skills
     }
 }
 
@@ -141,6 +159,7 @@ pub struct KitlingDesktop {
     pub(crate) discover_view: Option<Entity<DiscoverView>>,
     pub(crate) usage_view: Option<Entity<UsageView>>,
     pub(crate) evals_view: Option<Entity<EvalsView>>,
+    pub(crate) instructions_view: Option<Entity<InstructionsView>>,
     pub(crate) edit_when_loaded: Option<domain::identifiers::ResourceId>,
     pub(crate) selection_borrowed_by_usage: Option<(
         domain::identifiers::ResourceId,
@@ -155,6 +174,7 @@ pub struct KitlingDesktop {
     pub(crate) discover_seen: DiscoverLocation,
     pub(super) held_notices: Vec<super::change_notices::HeldNotice>,
     pub(super) unexpected_quit_announced: bool,
+    pub(super) whats_new_checked: bool,
     pub(super) held_discover_link: Option<domain::discover_link::DiscoverLink>,
     pub(super) numbered_copies_read: Option<engine::ids::LibraryId>,
     pub(super) root_changes_announced: Vec<engine::harness_catalog::TargetRootChange>,
@@ -168,7 +188,7 @@ impl Focusable for KitlingDesktop {
 
 pub(crate) struct ShellStartup {
     pub(crate) data_root: Option<PathBuf>,
-    pub(crate) fresh_library: bool,
+    pub(crate) freshness: LibraryFreshness,
     pub(crate) sidebar_surface_mode: SidebarSurfaceMode,
     pub(crate) theme_preference: ThemePreference,
     pub(crate) setup_preferences: SetupPreferences,
@@ -178,7 +198,7 @@ pub(crate) struct ShellStartup {
 impl KitlingDesktop {
     pub(crate) fn new(
         data_root: Option<PathBuf>,
-        fresh_library: bool,
+        freshness: LibraryFreshness,
         sidebar_surface_mode: SidebarSurfaceMode,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -197,7 +217,7 @@ impl KitlingDesktop {
         let this = Self::from_startup(
             ShellStartup {
                 data_root,
-                fresh_library,
+                freshness,
                 sidebar_surface_mode,
                 theme_preference,
                 setup_preferences,
@@ -214,7 +234,6 @@ impl KitlingDesktop {
         // Library, and its lanes recover interrupted operations on their first open.
         this.library.update(cx, |library, cx| {
             library.start_library_watcher(window, cx);
-            library.ensure_setup_source_scan(cx);
         });
         let account_runtime = this.settings_route.read(cx).account_runtime();
         account_runtime.update(cx, AccountRuntime::restore);
@@ -230,24 +249,28 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let fresh_library = startup.fresh_library;
+        let freshness = startup.freshness;
         let search = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Search resources")
+                .placeholder("Search skills")
                 .clean_on_escape()
         });
         let library_route = cx.new(|cx| LibraryRoute::new(search, cx));
         let global_search_route = cx.new(|_| GlobalSearchRoute::default());
         SettingsRoute::apply_theme(startup.theme_preference, window, cx);
-        let initial_route = initial_route_for_startup(startup.setup_unfinished, fresh_library);
+        let initial_route = initial_route_for_startup(startup.setup_unfinished, freshness);
+        // The Library route lists what the opening page shows; after Setup, that is Skills.
+        let opening_kind = crate::shell::navigation::page_kind(initial_route)
+            .unwrap_or(crate::routes::library::library_projection::KindFilter::Skill);
+        library_route.update(cx, |route, _| route.set_kind_filter(opening_kind));
         let focus_handle = cx.focus_handle();
         let sidebar_surface_mode = startup.sidebar_surface_mode;
         let shell_state =
             cx.new(|_| ShellState::new(initial_route, sidebar_surface_mode, focus_handle.clone()));
         let setup_route = cx.new(|cx| {
             SetupRoute::new(
-                startup.setup_preferences.is_completed() && !fresh_library,
-                startup.setup_preferences.is_skipped() && !fresh_library,
+                startup.setup_preferences.is_completed() && !freshness.is_fresh(),
+                startup.setup_preferences.is_skipped() && !freshness.is_fresh(),
                 window,
                 cx,
             )
@@ -289,8 +312,9 @@ impl KitlingDesktop {
             )
         });
         let titlebar_controls = cx.new(|cx| TitlebarControlsView::new(shell_state.clone(), cx));
-        let library_unavailable =
-            cx.new(|cx| LibraryUnavailableView::new(library.clone(), focus_handle.clone(), cx));
+        let gate = library.read(cx).gate().clone();
+        let library_unavailable = cx
+            .new(|cx| LibraryUnavailableView::new(gate, library.clone(), focus_handle.clone(), cx));
         let mut this = Self {
             shell_state,
             settings_route,
@@ -307,6 +331,7 @@ impl KitlingDesktop {
             discover_view: None,
             usage_view: None,
             evals_view: None,
+            instructions_view: None,
             edit_when_loaded: None,
             selection_borrowed_by_usage: None,
             #[cfg(feature = "dev-fps")]
@@ -323,6 +348,7 @@ impl KitlingDesktop {
             discover_seen: DiscoverLocation::lists(),
             held_notices: Vec::new(),
             unexpected_quit_announced: false,
+            whats_new_checked: false,
             held_discover_link: None,
             numbered_copies_read: None,
             root_changes_announced: Vec::new(),
@@ -355,12 +381,29 @@ impl KitlingDesktop {
         }
     }
 
+    fn maybe_show_whats_new(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.whats_new_checked
+            || self.route(cx) == Route::Setup
+            || self.library.read(cx).gate().read(cx).gate()
+                != crate::features::library_unavailable::LibraryGate::Workspace
+            || window.root::<gpui_component::Root>().flatten().is_none()
+        {
+            return;
+        }
+        self.whats_new_checked = true;
+        crate::routes::settings::whats_new::show_after_update(window, cx);
+    }
+
     fn observe_window(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
         let updater = self.settings_route.read(cx).updater();
         // The shell state also notifies on every history step; the shell places only these.
         let state = self.shell_state.read(cx);
         let mut placed = (state.route(), state.sidebar_collapsed());
-        let mut unavailable = self.library.read(cx).unavailable_screen();
+        let gate = self.library.read(cx).gate().clone();
+        let mut previous_gate = gate.read(cx).gate();
+        cx.defer_in(window, |this, window, cx| {
+            this.maybe_show_whats_new(window, cx);
+        });
         vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 // The window reports appearance changes its theme mode doesn't follow (a
@@ -418,18 +461,27 @@ impl KitlingDesktop {
                 this.read_numbered_copies(window, cx);
                 this.announce_root_changes(window, cx);
                 this.announce_unexpected_quit(window, cx);
+                this.maybe_show_whats_new(window, cx);
             }),
-            // The Library's screen replaces the pages while it can't open; the shell redraws
-            // only when that screen comes, goes or changes, and the screen takes focus.
-            cx.observe_in(&self.library, window, move |this, library, window, cx| {
-                let screen = library.read(cx).unavailable_screen();
-                if screen != unavailable {
-                    unavailable = screen;
-                    if screen.is_some() && this.route(cx) != Route::Settings {
-                        this.library_unavailable
-                            .update(cx, |view, cx| view.focus_first(window, cx));
-                    } else if screen.is_none() {
-                        this.focus_initial_route(window, cx);
+            // The Library gate replaces the workspace while opening or unavailable; the shell
+            // redraws only when the gate transitions, and an unavailable screen takes focus.
+            cx.observe_in(&gate, window, move |this, gate, window, cx| {
+                let current = gate.read(cx).gate();
+                if current != previous_gate {
+                    previous_gate = current;
+                    match current {
+                        crate::features::library_unavailable::LibraryGate::Unavailable(_)
+                            if this.route(cx) != Route::Settings =>
+                        {
+                            this.library_unavailable
+                                .update(cx, |view, cx| view.focus_first(window, cx));
+                        }
+                        crate::features::library_unavailable::LibraryGate::Workspace => {
+                            this.focus_initial_route(window, cx);
+                            this.maybe_show_whats_new(window, cx);
+                        }
+                        crate::features::library_unavailable::LibraryGate::OpeningQuiet
+                        | crate::features::library_unavailable::LibraryGate::Unavailable(_) => {}
                     }
                     cx.notify();
                 }
@@ -606,11 +658,21 @@ impl KitlingDesktop {
                 });
                 self.show_evals(&crate::actions::ShowEvals, window, cx);
             }
+            ResourceRouteEvent::OpenInEvals(resource_id) => {
+                let resource_id = resource_id.clone();
+                self.evals_view(window, cx).update(cx, |view, cx| {
+                    view.select(resource_id, cx);
+                });
+                self.show_evals(&crate::actions::ShowEvals, window, cx);
+            }
             ResourceRouteEvent::OpenResource(resource_id) => {
                 self.open_resource(resource_id.clone(), window, cx);
             }
             ResourceRouteEvent::ShowTag(tag) => self.show_tag(tag.clone(), window, cx),
-            ResourceRouteEvent::DetailLoaded => self.edit_if_waiting(window, cx),
+            ResourceRouteEvent::DetailLoaded => {
+                self.follow_detail_to_its_page(window, cx);
+                self.edit_if_waiting(window, cx);
+            }
             ResourceRouteEvent::DetailFailed { resource_id } => {
                 if self.edit_when_loaded.as_ref() == Some(resource_id) {
                     self.edit_when_loaded = None;
@@ -692,6 +754,9 @@ impl KitlingDesktop {
             view.update(cx, |view, cx| view.set_pane_layout(layout, cx));
         }
         if let Some(view) = &self.context_view {
+            view.update(cx, |view, cx| view.set_pane_layout(layout, cx));
+        }
+        if let Some(view) = &self.instructions_view {
             view.update(cx, |view, cx| view.set_pane_layout(layout, cx));
         }
     }
@@ -823,17 +888,12 @@ impl KitlingDesktop {
                 cx,
             )
         });
-        if let Some(editor) = &self.resource_editor {
-            view.update(cx, |view, cx| view.attach_editor(editor, cx));
-        }
         self.subscriptions.push(
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match *event {
                 SettingsEvent::ShowPage(page) => this.set_settings_page(page, window, cx),
                 SettingsEvent::Leave => this.leave_settings(window, cx),
                 SettingsEvent::OpenInstructions(harness) => {
-                    this.resource_editor(window, cx).update(cx, |editor, cx| {
-                        editor.open_harness_instruction_page(harness, window, cx);
-                    });
+                    this.show_harness_instructions(harness, window, cx);
                 }
                 SettingsEvent::ShowSourceMembers(ref filter) => {
                     this.show_source_members(filter.clone(), window, cx);
@@ -932,6 +992,58 @@ impl KitlingDesktop {
         view
     }
 
+    pub(crate) fn instructions_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InstructionsView> {
+        if let Some(view) = &self.instructions_view {
+            return view.clone();
+        }
+        let library_route = self.library_route.clone();
+        let resource_route = self.resource_route.clone();
+        let settings_route = self.settings_route.clone();
+        let shell_state = self.shell_state.clone();
+        let layout = self.pane_layout(window, cx);
+        let view = cx.new(|cx| {
+            let mut view = InstructionsView::new(
+                library_route,
+                resource_route,
+                settings_route,
+                shell_state,
+                window,
+                cx,
+            );
+            view.set_pane_layout(layout, cx);
+            view
+        });
+        let editor = self.resource_editor(window, cx);
+        view.update(cx, |view, cx| view.attach_editor(&editor, window, cx));
+        self.instructions_view = Some(view.clone());
+        view
+    }
+
+    /// Settings › Harnesses' link: the Instructions page, on the file `harness` reads (or new
+    /// instructions for it).
+    pub(crate) fn show_harness_instructions(
+        &mut self,
+        harness: domain::harness::HarnessId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_instructions(&crate::actions::ShowInstructions, window, cx);
+        if self.route(cx) == desktop_app::navigation::Route::Instructions {
+            self.resource_editor(window, cx).update(cx, |editor, cx| {
+                editor.open_harness_instruction_page(harness, window, cx);
+            });
+        }
+    }
+
+    pub(crate) fn focus_instructions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.instructions_view(window, cx);
+        view.focus_handle(cx).focus(window, cx);
+    }
+
     pub(crate) fn evals_view(
         &mut self,
         window: &Window,
@@ -942,7 +1054,8 @@ impl KitlingDesktop {
         }
         let library = self.library.clone();
         let shell_state = self.shell_state.clone();
-        let view = cx.new(|cx| EvalsView::new(&library, shell_state, cx));
+        let attempts = self.resource_route.read(cx).version_history().clone();
+        let view = cx.new(|cx| EvalsView::new(&library, shell_state, attempts, cx));
         self.subscriptions.push(
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
                 EvalsViewEvent::OpenResource(resource_id) => {
@@ -1008,10 +1121,10 @@ impl KitlingDesktop {
         );
         self.resource_route
             .update(cx, |route, cx| route.attach_editor(state, cx));
-        if let Some(settings) = &self.settings_view {
-            settings.update(cx, |view, cx| view.attach_editor(&editor, cx));
-        }
         self.resource_editor = Some(editor.clone());
+        if let Some(view) = self.instructions_view.clone() {
+            view.update(cx, |view, cx| view.attach_editor(&editor, window, cx));
+        }
         editor
     }
 

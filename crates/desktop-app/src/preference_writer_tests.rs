@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 fn dark() -> PreferenceKind {
     PreferenceKind::Appearance(AppearancePreferences {
         theme: ThemePreference::Dark,
+        ..AppearancePreferences::default()
     })
 }
 
@@ -441,6 +442,7 @@ impl PreferenceStore for DismissalStore {
         (
             AppearancePreferences {
                 theme: ThemePreference::Light,
+                ..AppearancePreferences::default()
             },
             None,
         )

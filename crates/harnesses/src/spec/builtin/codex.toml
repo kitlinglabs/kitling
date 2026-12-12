@@ -161,6 +161,8 @@ limit_errors = ["you've hit your usage limit"]
 # in" (checked 2026-11-29, 0.144.5).
 login_check_args = ["login", "status"]
 min_version = "0.140.0"
+# Model judges and drafted tests: read-only sandbox, ephemeral, no MCP, answer in the schema file.
+helper_args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-c", "mcp_servers={}", "-m", "{model}", "--output-schema", "{schema_file}"]
 
 # Marketplaces (checked 2026-11-23 with codex-cli 0.144.5; docs/internals/04-sources-and-trust.md,
 # Marketplaces and publishing): native git marketplaces, `codex plugin marketplace add owner/repo`. Also reads

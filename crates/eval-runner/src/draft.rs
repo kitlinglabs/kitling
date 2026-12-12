@@ -18,7 +18,7 @@ use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
 use harnesses::trial::Env;
 use serde_json::Value;
 
-use super::helper::{ClaudeHelper, HelperError};
+use super::helper::{EvalHelper, HelperError};
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -27,7 +27,7 @@ const MAX_BODY_CHARS: usize = 12_000;
 const SCHEMA: &str = r#"{"type":"object","properties":{"should":{"type":"array","items":{"type":"string"}},"should_not":{"type":"array","items":{"type":"string"}},"tasks":{"type":"array","items":{"type":"object","properties":{"prompt":{"type":"string"},"passes_when":{"type":"string"},"fixtures":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},"checks":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["file_exists","files_match"]},"path":{"type":"string"},"pattern":{"type":"string"}},"required":["kind"]}}},"required":["prompt","passes_when","fixtures","checks"]}}},"required":["should","should_not","tasks"]}"#;
 
 pub fn draft_tests(
-    helper: &ClaudeHelper,
+    helper: &EvalHelper,
     source: &DraftSource,
     env: Env<'_>,
     cancel: &AtomicBool,

@@ -8,16 +8,14 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::eval_sheet::{
-    AfterSave, CaseSection, DRAFTED, DRAFTING, MODELS_TITLE, OWN_GRADERS, PASSES_WHEN_EMPTY,
-    PassesWhen, READING, SAVE_AND_RUN_QUICK_CHECK, SheetCases, SheetModel, SheetPhase,
-    SheetProblem, TAKING_LONGER, WRITE_YOUR_OWN, draft_failed, drafting_line, drafting_note,
-    files_line, passes_when_label, prompt_label, read_failed, remove_label, save_failed,
-    save_label, saving_makes, title,
+    AfterSave, CaseSection, DRAFTED, DRAFTING, OWN_GRADERS, PASSES_WHEN_EMPTY, PassesWhen,
+    READING, SheetCases, SheetModel, SheetPhase, SheetProblem, TAKING_LONGER, WRITE_YOUR_OWN,
+    draft_failed, drafting_line, drafting_note, files_line, passes_when_label, prompt_label,
+    read_failed, remove_label, save_failed, save_label, saving_makes, title,
 };
 use super::eval_sheet_view::SheetSource;
 use super::evals_presenters::tests::{case_id, model, resource, revision};
 use super::evals_view::EvalsView;
-use super::model_picker::ModelCatalogs;
 use crate::actions::ShowEvals;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{root_shell_window, settle};
@@ -185,15 +183,23 @@ fn drafting_says_how_long_it_has_taken() {
         "Drafting cases from SKILL.md · 1:12"
     );
     assert_eq!(
-        drafting_note(Duration::from_secs(24), Some("Haiku 5.5")),
+        drafting_note(
+            Duration::from_secs(24),
+            Some(domain::harness::HarnessId::ClaudeCode),
+            Some("Haiku 5.5")
+        ),
         "Usually under a minute, on Claude Code (Haiku 5.5)."
     );
     assert_eq!(
-        drafting_note(Duration::from_secs(24), None),
+        drafting_note(Duration::from_secs(24), None, None),
         "Usually under a minute."
     );
     assert_eq!(
-        drafting_note(Duration::from_secs(60), Some("haiku")),
+        drafting_note(
+            Duration::from_secs(60),
+            Some(domain::harness::HarnessId::ClaudeCode),
+            Some("haiku")
+        ),
         TAKING_LONGER
     );
 }
@@ -242,7 +248,11 @@ fn reading_and_drafting_show_a_busy_line_and_no_save() {
     );
     assert_eq!(
         sheet
-            .drafting_note(Duration::from_secs(24), Some("haiku"))
+            .drafting_note(
+                Duration::from_secs(24),
+                Some(domain::harness::HarnessId::ClaudeCode),
+                Some("haiku")
+            )
             .as_deref(),
         Some("Usually under a minute, on Claude Code (haiku).")
     );
@@ -266,7 +276,11 @@ fn cases_written_while_drafting_stay_when_the_draft_arrives() {
         Some("Drafting cases from SKILL.md · 0:10")
     );
     assert_eq!(
-        sheet.drafting_note(Duration::from_secs(10), Some("haiku")),
+        sheet.drafting_note(
+            Duration::from_secs(10),
+            Some(domain::harness::HarnessId::ClaudeCode),
+            Some("haiku")
+        ),
         None,
         "the list shows, so only the busy line stays"
     );
@@ -547,7 +561,13 @@ struct FakeDrafter {
 }
 
 impl EvalDrafter for FakeDrafter {
-    fn draft(&self, source: DraftSource, _: Arc<AtomicBool>, cx: &App) -> Task<DraftResult> {
+    fn draft(
+        &self,
+        source: DraftSource,
+        _: Option<desktop_app::eval_drafts::DraftTarget>,
+        _: Arc<AtomicBool>,
+        cx: &App,
+    ) -> Task<DraftResult> {
         self.asked.borrow_mut().push(source);
         self.answer.as_ref().map_or_else(
             || cx.background_spawn(std::future::pending()),
@@ -685,15 +705,16 @@ fn the_sheet_drafts_from_skill_md_into_one_list(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Without Claude Code nothing can draft: the sheet opens straight on an empty case of the
-/// person's own, saying why in one line, and never starts a draft that could only fail.
+/// Without an enabled harness that supports drafting, nothing can draft: the sheet opens straight
+/// on an empty case of the person's own, saying why in one line, and never starts a draft that
+/// could only fail.
 #[gpui::test]
-fn without_claude_code_the_sheet_opens_on_your_own_cases(cx: &mut gpui::TestAppContext) {
+fn without_a_helper_harness_the_sheet_opens_on_your_own_cases(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
     let asked = install_drafter(Some(Ok(drafted())), cx);
     cx.update(|_, cx| {
         desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
-            vec![(domain::harness::HarnessId::Codex, "0.98")],
+            vec![(domain::harness::HarnessId::Pi, "0.78")],
             cx,
         );
     });
@@ -846,211 +867,6 @@ fn eval_setup(
         model("haiku"),
     )
     .unwrap_or_else(|error| panic!("{error}"))
-}
-
-fn pins_of(files: &[(String, Vec<u8>)]) -> domain::eval_suite::ModelPins {
-    read_suite(
-        &files
-            .iter()
-            .map(|(path, content)| SuiteFile {
-                relative_path: path,
-                content,
-            })
-            .collect::<Vec<_>>(),
-    )
-    .unwrap_or_else(|error| panic!("{error}"))
-    .unwrap_or_else(|| panic!("the saved files hold an eval"))
-    .pins()
-    .clone()
-}
-
-#[test]
-fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
-    use super::eval_sheet::SheetModels;
-    use domain::harness::HarnessId::{ClaudeCode, Codex};
-    let setup = eval_setup(&[(ClaudeCode, "sonnet"), (Codex, "gpt-5-codex")]);
-    let head = vec![(
-        "evals/config.toml".to_owned(),
-        b"[models]\ncodex = \"o3\"\n".to_vec(),
-    )];
-    let mut pins = domain::eval_suite::ModelPins::default();
-    pins.pin(Codex, "o3");
-    let mut models = SheetModels::new(setup.models(), setup.efforts(), &pins);
-    let rows: Vec<_> = models
-        .rows
-        .iter()
-        .map(|row| (row.harness, row.ticked, row.model.as_str()))
-        .collect();
-    assert_eq!(rows, [(ClaudeCode, true, "sonnet"), (Codex, true, "o3")]);
-    assert!(!models.changed());
-    let drafts = [draft("Review this diff", DraftKind::ShouldLoad)];
-    let chosen = models
-        .chosen()
-        .unwrap_or_else(|problems| panic!("{problems:?}"));
-    let files = super::eval_sheet_view::saved_files(&head, &drafts, &chosen)
-        .unwrap_or_else(|error| panic!("{error}"));
-    let saved = pins_of(&files);
-    assert_eq!(saved.model_for(ClaudeCode), Some("sonnet"));
-    assert_eq!(
-        saved.model_for(Codex),
-        Some("o3"),
-        "the eval's own model is kept"
-    );
-
-    let shapes = drafted_sheet().cases.shapes(None);
-    let resource_id = resource("code-review");
-    let stats = engine::eval_estimate::TrialStats::default();
-    let one = engine::eval_estimate::Parallelism::ONE_PER_HARNESS;
-    // The two harnesses run side by side: as long as one harness's 4 trials.
-    assert_eq!(
-        models
-            .footer_line(
-                &shapes,
-                &stats,
-                one,
-                &resource_id,
-                &ModelCatalogs::default()
-            )
-            .as_deref(),
-        Some("8 trials · about 3–5 min · Claude Code (sonnet) · Codex (o3)")
-    );
-    models.toggle(Codex, false);
-    models.set_model(ClaudeCode, "opus");
-    assert!(models.changed());
-    assert_eq!(
-        models
-            .footer_line(
-                &shapes,
-                &stats,
-                one,
-                &resource_id,
-                &ModelCatalogs::default()
-            )
-            .as_deref(),
-        Some("4 trials · about 3–5 min · Claude Code (opus)")
-    );
-    let chosen = models
-        .chosen()
-        .unwrap_or_else(|problems| panic!("{problems:?}"));
-    let files = super::eval_sheet_view::saved_files(&head, &drafts, &chosen)
-        .unwrap_or_else(|error| panic!("{error}"));
-    let saved = pins_of(&files);
-    assert_eq!(saved.model_for(ClaudeCode), Some("opus"));
-    assert_eq!(
-        saved.model_for(Codex),
-        None,
-        "an unticked harness is dropped"
-    );
-
-    models.set_model(ClaudeCode, "");
-    let messages = |models: &SheetModels| {
-        models
-            .chosen()
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(super::eval_setup::SetupProblem::message)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(messages(&models), ["Type a model ID."]);
-    models.toggle(ClaudeCode, false);
-    assert_eq!(
-        messages(&models),
-        ["Choose an AI harness for evals to run in."]
-    );
-    assert_eq!(
-        models.footer_line(
-            &shapes,
-            &stats,
-            one,
-            &resource_id,
-            &ModelCatalogs::default()
-        ),
-        None,
-        "nothing ticked, no estimate"
-    );
-}
-
-#[gpui::test]
-fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
-    use domain::harness::HarnessId::{ClaudeCode, Codex};
-    let (shell, cx) = root_shell_window(cx);
-    install_drafter(Some(Ok(drafted())), cx);
-    cx.update(|_, cx| {
-        drop(desktop_app::preference_writer::set_eval_setup_with(
-            eval_setup(&[(ClaudeCode, "sonnet"), (Codex, "gpt-5-codex")]),
-            cx,
-            |_| Ok(()),
-        ));
-    });
-    let mut files = suite_files_of(&drafted());
-    files.push((
-        "evals/config.toml".to_owned(),
-        b"[models]\nclaude-code = \"sonnet\"\ncodex = \"gpt-5-codex\"\n".to_vec(),
-    ));
-    let (_, sheet) = open_sheet(&shell, SheetSource::for_test(draft_source(), files), cx);
-    assert!(
-        sheet.read_with(cx, |sheet, _| !sheet.model.can_save()),
-        "nothing changed yet"
-    );
-    let line = sheet_node(cx, "eval-sheet-runs-on")
-        .label()
-        .map(str::to_owned);
-    assert!(
-        line.as_deref()
-            .is_some_and(|line| line.ends_with("· Claude Code (sonnet) · Codex (gpt-5-codex)")),
-        "{line:?}"
-    );
-    crate::test_harness::click("eval-sheet-change-models", cx);
-    settle(cx);
-    sheet.update_in(cx, |sheet, window, cx| {
-        sheet.pick_model(
-            ClaudeCode,
-            super::model_picker::ModelValue {
-                pick: super::eval_setup::ModelPick::Chosen("opus".to_owned()),
-                effort: domain::eval_suite::EvalEffort::new("high").ok(),
-            },
-            window,
-            cx,
-        );
-    });
-    settle(cx);
-    assert_eq!(
-        sheet_node(cx, "eval-sheet-model-menu-claude-code").label(),
-        Some("Model for Claude Code"),
-        "each harness picks its model and effort with its picker"
-    );
-    crate::test_harness::click("eval-sheet-model-tick-codex", cx);
-    settle(cx);
-    let (can_save, saved) = sheet.read_with(cx, |sheet, _| {
-        (sheet.model.can_save(), sheet.files_to_save())
-    });
-    assert!(can_save, "a change to the models alone is saved");
-    let saved = saved
-        .unwrap_or_else(|| panic!("the head was read"))
-        .unwrap_or_else(|error| panic!("{error}"));
-    let config = saved
-        .iter()
-        .find(|(path, _)| path == "evals/config.toml")
-        .map(|(_, content)| String::from_utf8_lossy(content).into_owned());
-    assert_eq!(
-        sheet_node(cx, "eval-sheet-models").label(),
-        Some(MODELS_TITLE)
-    );
-    assert!(
-        crate::test_harness::rendered("eval-sheet-save", cx),
-        "Save stays in the footer under the editor"
-    );
-    assert_eq!(
-        sheet_node(cx, "eval-sheet-save-and-run").label(),
-        Some(SAVE_AND_RUN_QUICK_CHECK),
-        "Save and run quick check sits beside Save"
-    );
-    assert_eq!(
-        config.as_deref(),
-        Some("[models]\nclaude-code = \"opus\"\n\n[efforts]\nclaude-code = \"high\"\n"),
-        "the effort is written beside the model"
-    );
 }
 
 struct HoldingRecorder(Rc<RefCell<Vec<engine::eval_checks::EvalRunStart>>>);

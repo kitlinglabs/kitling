@@ -124,46 +124,6 @@ fn row_labels_follow_the_harness_lens_while_reusing_the_projected_page(
             "a lens change re-derives labels without re-projecting the page"
         );
         assert_eq!(lens_rows[0].accessible_label, "a, Skill in Codex");
-
-        route.set_harness_operator(engine::queries::ResourceFilterOperator::IsNot);
-        let (_, excluded_rows) = route
-            .projected_resource_rows()
-            .unwrap_or_else(|| panic!("projected rows"));
-        assert_eq!(
-            excluded_rows[0].accessible_label, "a, Skill in the Library",
-            "an excluding harness filter is not a lens"
-        );
-    });
-}
-
-#[gpui::test]
-fn filter_operators_survive_navigation_and_reset_when_removed(cx: &mut gpui::TestAppContext) {
-    let cx = cx.add_empty_window();
-    let route = cx.update(|window, cx| {
-        let search = cx.new(|cx| InputState::new(window, cx));
-        cx.new(|cx| LibraryRoute::new(search, cx))
-    });
-    cx.update(|window, cx| {
-        route.update(cx, |route, cx| {
-            route.set_kind_filter(KindFilter::Agent);
-            route.set_kind_operator(engine::queries::ResourceFilterOperator::IsNot);
-            route.set_harness_filter(Some(HarnessId::Codex));
-            route.set_harness_operator(engine::queries::ResourceFilterOperator::IsNot);
-            let saved = route.navigation_state(cx);
-            let request = route.page_request(cx);
-            route.set_kind_filter(KindFilter::All);
-            route.set_harness_filter(None);
-            assert_eq!(
-                route.model.kind_operator,
-                engine::queries::ResourceFilterOperator::Is
-            );
-            assert_eq!(
-                route.model.harness_operator,
-                engine::queries::ResourceFilterOperator::Is
-            );
-            route.restore_navigation(&saved, window, cx);
-            assert_eq!(route.page_request(cx), request);
-        });
     });
 }
 
@@ -407,7 +367,7 @@ fn grid_cards_show_two_lines_of_description(cx: &mut gpui::TestAppContext) {
     use crate::verify::mount::seed_resource_page_with;
     let (view, _, cx) = mount(
         cx,
-        desktop_app::navigation::Route::Resources,
+        desktop_app::navigation::Route::Skills,
         0,
         ShellFrame::cached,
     );
@@ -430,7 +390,7 @@ fn grid_cards_show_two_lines_of_description(cx: &mut gpui::TestAppContext) {
         )
         .unwrap_or_else(|error| panic!("seeding failed: {error}"));
         view.library_route.update(cx, |route, cx| {
-            route.set_collection_view(LibraryCollectionView::Grid);
+            route.set_collection_view(desktop_app::preferences::LibraryLayout::Grid);
             cx.notify();
         });
     });

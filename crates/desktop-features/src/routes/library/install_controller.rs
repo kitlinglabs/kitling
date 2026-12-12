@@ -175,14 +175,17 @@ impl LibrarySessionController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.install_sheet.read(cx).is_shown() {
+        if self
+            .existing_install_sheet()
+            .is_some_and(|sheet| sheet.read(cx).is_shown())
+        {
             return;
         }
         // Opened first: a sheet that cannot open leaves nothing loading behind it.
         if self.open_install_dialog(window, cx).is_err() {
             return;
         }
-        let read = self.install_sheet.update(cx, |sheet, cx| {
+        let read = self.install_sheet_entity(cx).update(cx, |sheet, cx| {
             sheet.forget_place();
             sheet.begin_loading(source.clone(), request, cx)
         });
@@ -195,20 +198,23 @@ impl LibrarySessionController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.install_sheet.read(cx).chosen_place() == Some(&place) {
+        let sheet = self.install_sheet_entity(cx);
+        if sheet.read(cx).chosen_place() == Some(&place) {
             return;
         }
-        self.install_sheet
-            .update(cx, |sheet, _| sheet.choose_place(place));
+        sheet.update(cx, |sheet, _| sheet.choose_place(place));
         self.retry_install(window, cx);
     }
 
     pub(crate) fn retry_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(source) = self.install_sheet.read(cx).source() else {
+        let Some(sheet) = self.existing_install_sheet().cloned() else {
             return;
         };
-        let request = self.install_sheet.read(cx).request().cloned();
-        let read = self.install_sheet.update(cx, |sheet, cx| {
+        let Some(source) = sheet.read(cx).source() else {
+            return;
+        };
+        let request = sheet.read(cx).request().cloned();
+        let read = sheet.update(cx, |sheet, cx| {
             sheet.begin_loading(source.clone(), request, cx)
         });
         self.read_sheet(&source, &read, window, cx);
@@ -219,12 +225,14 @@ impl LibrarySessionController {
     /// in the sheet, else the Project whose page is shown, else every project. The preview
     /// names that place, and the install submits exactly it ([`confirm_mutation`]).
     pub(crate) fn install_project_id(&self, cx: &gpui::App) -> Option<String> {
-        let sheet = self.install_sheet.read(cx);
-        if sheet.request().is_some() {
-            return None;
-        }
-        if let Some(place) = sheet.chosen_place() {
-            return place.project_id().map(ToOwned::to_owned);
+        if let Some(sheet) = self.existing_install_sheet() {
+            let sheet = sheet.read(cx);
+            if sheet.request().is_some() {
+                return None;
+            }
+            if let Some(place) = sheet.chosen_place() {
+                return place.project_id().map(ToOwned::to_owned);
+            }
         }
         self.library_route
             .read(cx)
@@ -290,7 +298,7 @@ impl LibrarySessionController {
                 if !this.session.same_library(started) {
                     return;
                 }
-                this.install_sheet
+                this.install_sheet_entity(cx)
                     .update(cx, |sheet, cx| sheet.receive(&token, result, cx));
             });
         })
@@ -318,7 +326,7 @@ impl LibrarySessionController {
                     Ok(opened) => {
                         let folder = opened.folder().to_string_lossy().into_owned();
                         let held = this
-                            .install_sheet
+                            .install_sheet_entity(cx)
                             .update(cx, |sheet, _| sheet.hold_archive(&token, opened));
                         if held {
                             this.read_sheet(&SheetSource::Folder(folder), &token, window, cx);
@@ -327,7 +335,7 @@ impl LibrarySessionController {
                     Err(runtime::opened_archives::OpenArchiveError::Refused(refusal)) => {
                         tracing::info!(%refusal, "a zip was not opened");
                         let line = archive_refusal_line(&refusal);
-                        this.install_sheet.update(cx, |sheet, cx| {
+                        this.install_sheet_entity(cx).update(cx, |sheet, cx| {
                             sheet.receive(&token, Ok(Err(InstallRefusal::Refused(line))), cx);
                         });
                     }
@@ -342,7 +350,7 @@ impl LibrarySessionController {
     }
 
     fn refuse_read(&self, token: &ReadToken, reason: &str, cx: &mut Context<Self>) {
-        self.install_sheet.update(cx, |sheet, cx| {
+        self.install_sheet_entity(cx).update(cx, |sheet, cx| {
             sheet.receive(token, Err(ReadFailure::Failed(reason.to_owned())), cx);
         });
     }
@@ -353,7 +361,7 @@ impl LibrarySessionController {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         let controller = cx.entity();
-        let sheet = self.install_sheet.clone();
+        let sheet = self.install_sheet_entity(cx);
         let body =
             cx.new(|cx| InstallSheetView::new(sheet.clone(), controller.downgrade(), window, cx));
         let footer =
@@ -396,11 +404,15 @@ impl LibrarySessionController {
     /// sheet closed.
     fn cancel_install(&self, cx: &mut Context<Self>) -> bool {
         self.close_install_sheet(cx);
-        !self.install_sheet.read(cx).is_shown()
+        !self
+            .existing_install_sheet()
+            .is_some_and(|sheet| sheet.read(cx).is_shown())
     }
 
     fn close_install_sheet(&self, cx: &mut Context<Self>) {
-        self.install_sheet.update(cx, InstallSheet::close);
+        if let Some(sheet) = self.existing_install_sheet().cloned() {
+            sheet.update(cx, InstallSheet::close);
+        }
     }
 
     pub(crate) fn dismiss_install(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -410,21 +422,22 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn decline_trust_request(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self
-            .install_sheet
-            .read(cx)
-            .request()
-            .map(|request| request.id.clone())
-        else {
+        let Some(sheet) = self.existing_install_sheet().cloned() else {
             return;
         };
-        self.install_sheet.update(cx, InstallSheet::finished);
+        let Some(id) = sheet.read(cx).request().map(|request| request.id.clone()) else {
+            return;
+        };
+        sheet.update(cx, InstallSheet::finished);
         self.close_sheet(Sheet::Install, cx);
         self.dismiss_proposal(id, cx);
     }
 
     pub(crate) fn confirm_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(confirm) = self.install_sheet.update(cx, InstallSheet::begin_confirm) else {
+        let Some(sheet) = self.existing_install_sheet().cloned() else {
+            return;
+        };
+        let Some(confirm) = sheet.update(cx, InstallSheet::begin_confirm) else {
             return;
         };
         let answers_request = match &confirm {
@@ -435,7 +448,7 @@ impl LibrarySessionController {
         let replacing = match &confirm {
             SheetConfirm::Install {
                 replace: Some(_), ..
-            } => self.install_sheet.read(cx).name_of_install(),
+            } => sheet.read(cx).name_of_install(),
             _ => None,
         };
         let mutation = confirm_mutation(confirm);
@@ -443,7 +456,7 @@ impl LibrarySessionController {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit a trust decision");
-                self.install_sheet.update(cx, InstallSheet::confirm_failed);
+                sheet.update(cx, InstallSheet::confirm_failed);
                 return;
             }
         };
@@ -465,7 +478,8 @@ impl LibrarySessionController {
                         LibraryRoute::mutate(&this.library_route, cx, |route| {
                             route.accept_status(read_model);
                         });
-                        this.install_sheet.update(cx, InstallSheet::finished);
+                        this.install_sheet_entity(cx)
+                            .update(cx, InstallSheet::finished);
                         this.close_sheet(Sheet::Install, cx);
                         if let Some(replaced) = replaced_by(&outcome, replacing.as_deref()) {
                             Self::notify_replaced(replaced, window, cx);
@@ -481,7 +495,7 @@ impl LibrarySessionController {
                     {
                         tracing::info!(%error, "the install was refused");
                         if let Some(line) = install_refusal(&error.to_string()) {
-                            this.install_sheet
+                            this.install_sheet_entity(cx)
                                 .update(cx, |sheet, cx| sheet.confirm_refused(line, cx));
                         }
                     }
@@ -491,7 +505,7 @@ impl LibrarySessionController {
                     {
                         tracing::info!(%error, "files changed while they were reviewed");
                         let reload = this
-                            .install_sheet
+                            .install_sheet_entity(cx)
                             .update(cx, InstallSheet::source_changed_since_review);
                         if let Some((source, read)) = reload {
                             this.read_sheet(&source, &read, window, cx);
@@ -501,7 +515,8 @@ impl LibrarySessionController {
                         if let Ok(LibraryMutationUpdate::Error(error)) = &other {
                             tracing::warn!(%error, "a trust decision changed nothing");
                         }
-                        this.install_sheet.update(cx, InstallSheet::confirm_failed);
+                        this.install_sheet_entity(cx)
+                            .update(cx, InstallSheet::confirm_failed);
                     }
                 }
             });

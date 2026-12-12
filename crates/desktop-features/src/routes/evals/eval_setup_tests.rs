@@ -80,8 +80,8 @@ fn the_form_lists_installed_harnesses_with_versions_and_no_model() {
         ids(&form.rows[1].catalog),
         ["gpt-5.6-terra", "gpt-5.6-luna"]
     );
+    assert_eq!(form.drafting_harness, Some(ClaudeCode));
     assert_eq!(form.drafting, ModelPick::Chosen("haiku".into()));
-    assert_eq!(form.drafting_menu.as_ref(), Some(&form.rows[0].catalog));
     assert_eq!(
         form.drafting_line(&nothing_typed),
         "Claude Code (Haiku 5.5)"
@@ -114,10 +114,13 @@ fn nothing_installed_is_the_no_harness_page() {
 }
 
 #[test]
-fn without_claude_code_nothing_drafts_or_judges() {
-    let form = form(SetupPage::of(&installed(&[(Codex, "0.98")]), None));
-    assert_eq!(form.drafting_menu, None);
-    assert!(form.rows[0].ticked, "the only harness is ticked");
+fn enabled_codex_can_draft_and_judge_while_pi_alone_cannot() {
+    let codex_only = form(SetupPage::of(&installed(&[(Codex, "0.98")]), None));
+    assert!(codex_only.rows[0].ticked, "the only harness is ticked");
+    assert_eq!(codex_only.drafting_harness, Some(Codex));
+    let pi_only = form(SetupPage::of(&installed(&[(HarnessId::Pi, "0.78")]), None));
+    assert!(pi_only.rows[0].ticked);
+    assert_eq!(pi_only.drafting_harness, None);
 }
 
 #[test]

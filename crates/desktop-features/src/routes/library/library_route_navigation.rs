@@ -18,9 +18,7 @@ pub(crate) struct ResourceScrollOffsets {
 pub(crate) struct LibraryNavigationState {
     pub(crate) query: String,
     pub(crate) kind: KindFilter,
-    pub(crate) kind_operator: engine::queries::ResourceFilterOperator,
     pub(crate) harness: Option<HarnessId>,
-    pub(crate) harness_operator: engine::queries::ResourceFilterOperator,
     pub(crate) only_off: bool,
     pub(crate) tag: Option<engine::queries::ResourceTagFilter>,
     pub(crate) tag_page: bool,
@@ -35,9 +33,7 @@ impl LibraryNavigationState {
         Self {
             query: String::new(),
             kind: KindFilter::All,
-            kind_operator: engine::queries::ResourceFilterOperator::Is,
             harness: None,
-            harness_operator: engine::queries::ResourceFilterOperator::Is,
             only_off: false,
             tag: None,
             tag_page: false,
@@ -54,9 +50,7 @@ impl LibraryRoute {
         LibraryNavigationState {
             query: self.model.search.read(cx).value().to_string(),
             kind: self.model.kind_filter,
-            kind_operator: self.model.kind_operator,
             harness: self.model.harness_filter,
-            harness_operator: self.model.harness_operator,
             only_off: self.model.only_off,
             tag: self.model.tag_filter.clone(),
             tag_page: self.model.tag_page,
@@ -74,9 +68,7 @@ impl LibraryRoute {
         cx: &mut Context<Self>,
     ) {
         self.model.kind_filter = state.kind;
-        self.model.kind_operator = state.kind_operator;
         self.model.harness_filter = state.harness;
-        self.model.harness_operator = state.harness_operator;
         self.model.only_off = state.only_off;
         self.model.tag_filter.clone_from(&state.tag);
         self.model.tag_page = state.tag_page;

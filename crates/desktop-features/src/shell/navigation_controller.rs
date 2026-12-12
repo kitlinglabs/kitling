@@ -8,15 +8,16 @@ use crate::routes::library::library_session_controller::LibrarySessionController
 use crate::routes::settings::settings_route::HeldNavigation;
 use crate::routes::usage::usage_view::UsageView;
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::shell::navigation::{NavigationLocation, SettingsPage};
+use crate::shell::navigation::{NavigationLocation, SettingsPage, page_for_kind, page_kind};
 use crate::shell::shell_state::ShellState;
 use crate::{
     actions::CheckForUpdates, actions::CloseResourceDetails, actions::NavigateBack,
     actions::NavigateForward, actions::NewPrompt, actions::ReportProblem, actions::ReturnToLibrary,
-    actions::RevealDiscover, actions::ShowAbout, actions::ShowContexts, actions::ShowDiscover,
-    actions::ShowEvals, actions::ShowPrompts, actions::ShowResources, actions::ShowSettings,
-    actions::ShowSetup, actions::ShowUpdatedSource, actions::ShowUsage,
-    actions::ShowVersionHistory, actions::SkipSetup,
+    actions::RevealDiscover, actions::ShowAbout, actions::ShowAgents, actions::ShowCommands,
+    actions::ShowContexts, actions::ShowDiscover, actions::ShowEvals, actions::ShowInstructions,
+    actions::ShowPrompts, actions::ShowSettings, actions::ShowSetup, actions::ShowSkills,
+    actions::ShowUpdatedSource, actions::ShowUsage, actions::ShowVersionHistory,
+    actions::SkipSetup,
 };
 use desktop_app::navigation::Route;
 use desktop_app::setup::{SetupSession, SetupState};
@@ -70,30 +71,56 @@ impl KitlingDesktop {
             Route::Setup => {
                 self.setup_view(window, cx);
             }
-            Route::Resources => {}
+            Route::Instructions => {
+                self.instructions_view(window, cx);
+            }
+            Route::Skills | Route::Agents | Route::Commands | Route::Project => {}
         }
         let current = self.route(cx);
         let resource_files_scope_changed =
             route != current && route.is_library() != current.is_library();
         if route == Route::Settings {
             if current != Route::Settings {
+                let return_location = self.navigation_location(cx);
                 self.library.update(cx, |library, cx| {
                     library.settings_opened(cx);
                 });
-                let return_route = current;
                 self.settings_route.update(cx, |settings, cx| {
-                    settings.set_return_route(return_route, cx);
+                    settings.set_return_location(return_location, cx);
                 });
             }
         } else {
             self.settings_route
                 .update(cx, |settings, cx| settings.left_settings(route, cx));
         }
+        // An instruction is open only while its page shows.
+        if route != Route::Instructions {
+            self.settings_route.update(
+                cx,
+                crate::routes::settings::settings_route::SettingsRoute::close_instruction,
+            );
+        }
         self.shell_state()
             .update(cx, |state, cx| state.set_route(route, cx));
         self.resource_route.update(cx, |resource_route, cx| {
             resource_route.set_active_route(route, resource_files_scope_changed, cx);
+            // A single-kind page lists its kind from the whole Library.
+            if let Some(kind) = page_kind(route) {
+                resource_route.select_workspace(WorkspaceSelection::GlobalVault, cx);
+                resource_route.set_kind_filter(kind, cx);
+            }
         });
+        if route.is_library() {
+            // The search field names what the page lists.
+            let placeholder = page_kind(route).map_or_else(
+                || "Search this project".into(),
+                crate::routes::library::library_collection_view::toolbar::search_placeholder,
+            );
+            let search = self.library_route.read(cx).model().search.clone();
+            search.update(cx, |search, cx| {
+                search.set_placeholder(placeholder, window, cx);
+            });
+        }
         if resource_files_scope_changed && route.is_library() {
             self.library
                 .update(cx, LibrarySessionController::request_library_resource_page);
@@ -175,9 +202,10 @@ impl KitlingDesktop {
         self.remember_current_resource_scroll(cx);
     }
 
-    fn restore_navigation_location(
+    fn apply_navigation_location(
         &mut self,
-        location: NavigationLocation,
+        location: &NavigationLocation,
+        record_kept_editors: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -196,9 +224,11 @@ impl KitlingDesktop {
             .update(cx, |picks, cx| {
                 picks.restore_location(&location.discover, cx);
             });
-        self.settings_route.update(cx, |settings, cx| {
-            settings.set_page(location.settings_page, cx);
-        });
+        if location.route == Route::Settings {
+            self.settings_route.update(cx, |settings, cx| {
+                settings.set_page(location.settings_page, cx);
+            });
+        }
         self.library_route.update(cx, |route, cx| {
             route.restore_navigation(&location.library, window, cx);
             cx.notify();
@@ -229,9 +259,11 @@ impl KitlingDesktop {
                 );
             });
         }
-        self.record_kept_editors(&location, cx);
+        if record_kept_editors {
+            self.record_kept_editors(location, cx);
+        }
         self.resource_route.update(cx, |route, cx| {
-            route.select(location.resource_id, cx);
+            route.select(location.resource_id.clone(), cx);
             route.set_inspector_visible(location.inspector_visible, cx);
         });
         if location.route.is_library() {
@@ -251,6 +283,15 @@ impl KitlingDesktop {
             self.resource_route
                 .update(cx, |route, cx| route.focus_version_history(window, cx));
         }
+    }
+
+    fn restore_navigation_location(
+        &mut self,
+        location: NavigationLocation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_navigation_location(&location, true, window, cx);
     }
 
     pub(crate) fn record_shown_editors(&self, cx: &mut Context<Self>) {
@@ -450,15 +491,48 @@ impl KitlingDesktop {
         });
     }
 
-    pub(crate) fn show_resources(
+    pub(crate) fn show_skills(
         &mut self,
-        _: &ShowResources,
+        _: &ShowSkills,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enter_route(Route::Resources, window, cx, |this, window, cx| {
+        self.show_library_page(Route::Skills, window, cx);
+    }
+
+    pub(crate) fn show_agents(
+        &mut self,
+        _: &ShowAgents,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_library_page(Route::Agents, window, cx);
+    }
+
+    pub(crate) fn show_commands(
+        &mut self,
+        _: &ShowCommands,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_library_page(Route::Commands, window, cx);
+    }
+
+    fn show_library_page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter_route(route, window, cx, |this, window, cx| {
             this.show_whole_library(cx);
             this.focus_library_collection(window, cx);
+        });
+    }
+
+    pub(crate) fn show_instructions(
+        &mut self,
+        _: &ShowInstructions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enter_route(Route::Instructions, window, cx, |this, window, cx| {
+            this.focus_instructions(window, cx);
         });
     }
 
@@ -468,17 +542,24 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enter_route(Route::Resources, window, cx, |this, window, cx| {
+        self.enter_route(Route::Project, window, cx, |this, window, cx| {
             this.resource_route.update(cx, |route, cx| {
                 route.show_tag_page(None, cx);
                 route.select_workspace(WorkspaceSelection::Project(project_id), cx);
+                // A Project opens on every kind it adds; its tabs narrow it.
+                route.set_kind_filter(KindFilter::All, cx);
             });
             this.focus_library_collection(window, cx);
         });
     }
 
+    /// A tag's page, on the single-kind page already showing (or Skills): tags are the Library's,
+    /// not a Project's.
     pub(crate) fn show_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.enter_route(Route::Resources, window, cx, |this, window, cx| {
+        let route = Some(self.route(cx))
+            .filter(|route| page_kind(*route).is_some())
+            .unwrap_or(Route::Skills);
+        self.enter_route(route, window, cx, |this, window, cx| {
             this.resource_route.update(cx, |route, cx| {
                 route.select_workspace(WorkspaceSelection::GlobalVault, cx);
                 route.show_tag_page(Some(tag), cx);
@@ -580,7 +661,7 @@ impl KitlingDesktop {
             });
         match member {
             Some(resource_id) => self.open_resource(resource_id, window, cx),
-            None => self.show_resources(&ShowResources, window, cx),
+            None => self.show_skills(&ShowSkills, window, cx),
         }
     }
 
@@ -686,9 +767,7 @@ impl KitlingDesktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if page != SettingsPage::Harnesses
-            && self.settle_instruction_editor(HeldNavigation::Page(page), window, cx)
-        {
+        if self.settle_instruction_editor(HeldNavigation::Page(page), window, cx) {
             return;
         }
         self.navigate(cx, |this, cx| {
@@ -712,8 +791,8 @@ impl KitlingDesktop {
 
     pub(crate) fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigate_held(HeldNavigation::Leave, window, cx, |this, window, cx| {
-            let return_route = this.settings_route.read(cx).return_route();
-            this.set_route(return_route, window, cx);
+            let return_location = this.settings_route.read(cx).return_location();
+            this.apply_navigation_location(&return_location, false, window, cx);
         });
     }
 
@@ -729,7 +808,11 @@ impl KitlingDesktop {
                     editor.open_harness_instruction(harness, resource_id, window, cx);
                 });
             }
-            HeldNavigation::Instruction((None, _)) => {}
+            HeldNavigation::Instruction((None, harness)) => {
+                self.resource_editor(window, cx).update(cx, |editor, cx| {
+                    editor.new_harness_instruction(harness, window, cx);
+                });
+            }
             HeldNavigation::Page(page) => self.set_settings_page(page, window, cx),
             HeldNavigation::Leave => self.leave_settings(window, cx),
             HeldNavigation::Route(route) => self.show_route(route, window, cx),
@@ -756,7 +839,11 @@ impl KitlingDesktop {
 
     fn show_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         match route {
-            Route::Resources => self.show_resources(&ShowResources, window, cx),
+            // A Project's page is reached from its sidebar item, which names the Project.
+            Route::Skills | Route::Project => self.show_skills(&ShowSkills, window, cx),
+            Route::Agents => self.show_agents(&ShowAgents, window, cx),
+            Route::Commands => self.show_commands(&ShowCommands, window, cx),
+            Route::Instructions => self.show_instructions(&ShowInstructions, window, cx),
             Route::Prompts => self.show_prompts(&ShowPrompts, window, cx),
             Route::Contexts => self.show_contexts(&ShowContexts, window, cx),
             Route::Discover => self.reveal_discover(&RevealDiscover, window, cx),
@@ -778,13 +865,17 @@ impl KitlingDesktop {
             window,
             cx,
             |this, window, cx| {
-                if this.route(cx) != Route::Resources {
-                    this.set_route(Route::Resources, window, cx);
+                // A Project's tabs narrow its own page; elsewhere a kind is its own page.
+                if this.route(cx) == Route::Project {
+                    this.resource_route
+                        .update(cx, |route, cx| route.set_kind_filter(filter, cx));
+                } else if let Some(kind) = filter.resource_kind() {
+                    let page = page_for_kind(kind);
+                    if this.route(cx) != page {
+                        this.set_route(page, window, cx);
+                    }
                 }
-                this.resource_route.update(cx, |route, cx| {
-                    route.set_kind_filter(filter, cx);
-                    route.focus_collection(window, cx);
-                });
+                this.focus_library_collection(window, cx);
             },
         );
     }
@@ -796,7 +887,7 @@ impl KitlingDesktop {
         cx: &mut Context<Self>,
     ) {
         self.navigate(cx, |this, cx| {
-            this.set_route(Route::Resources, window, cx);
+            this.set_route(Route::Skills, window, cx);
             this.resource_route.update(cx, |route, cx| {
                 // A source's members are the user's Library, not a Project's.
                 route.select_workspace(WorkspaceSelection::GlobalVault, cx);
@@ -820,7 +911,7 @@ impl KitlingDesktop {
             cx,
             |this, window, cx| {
                 let settings_return = (this.route(cx) == Route::Settings)
-                    .then(|| this.settings_route.read(cx).return_route());
+                    .then(|| this.settings_route.read(cx).return_location());
                 drop(this.change_setup_preference(
                     desktop_app::preference_writer::SetupPreferenceChange::Seen,
                     cx,
@@ -857,11 +948,12 @@ impl KitlingDesktop {
             .update(cx, ShellState::discard_current_and_go_back)
         {
             Some(location) => self.restore_navigation_location(location, window, cx),
-            None => self.show_resources(&ShowResources, window, cx),
+            None => self.show_skills(&ShowSkills, window, cx),
         }
-        if let Some(route) = settings_return.filter(|_| self.route(cx) == Route::Settings) {
-            self.settings_route
-                .update(cx, |settings, cx| settings.set_return_route(route, cx));
+        if let Some(location) = settings_return.filter(|_| self.route(cx) == Route::Settings) {
+            self.settings_route.update(cx, |settings, cx| {
+                settings.set_return_location(location, cx);
+            });
         }
     }
 
@@ -880,7 +972,7 @@ impl KitlingDesktop {
                 desktop_app::preference_writer::SetupPreferenceChange::Skipped,
                 cx,
             ));
-            this.set_route(Route::Resources, window, cx);
+            this.set_route(Route::Skills, window, cx);
         });
     }
 
@@ -909,7 +1001,7 @@ impl KitlingDesktop {
                     // Adoption already publishes the read model and requests its resource page.
                     // Keep that live session when opening the Library after setup.
                 }
-                this.set_route(Route::Resources, window, cx);
+                this.set_route(Route::Skills, window, cx);
                 this.focus_library_collection(window, cx);
             },
         );

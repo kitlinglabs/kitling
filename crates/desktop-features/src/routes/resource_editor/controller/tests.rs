@@ -59,9 +59,9 @@ fn create_dialog_scroll_host_leaves_scrollbar_and_focus_clearance(cx: &mut TestA
 fn create_context(kind: ResourceKind) -> CreateResourceContext {
     CreateResourceContext {
         kind,
-        return_scope: KindFilter::All,
         workspace: WorkspaceSelection::GlobalVault,
         model_invocation: false,
+        options_open: false,
     }
 }
 
@@ -74,10 +74,8 @@ fn instruction_creation_keeps_ambient_invocation_policy() {
 
 #[test]
 fn a_new_skill_starts_with_automatic_invocation_on() {
-    let new = |kind| {
-        CreateResourceContext::new(kind, KindFilter::All, WorkspaceSelection::GlobalVault)
-            .model_invocation
-    };
+    let new =
+        |kind| CreateResourceContext::new(kind, WorkspaceSelection::GlobalVault).model_invocation;
     assert!(new(ResourceKind::Skill));
     assert!(!new(ResourceKind::Agent));
     assert!(!new(ResourceKind::Command));

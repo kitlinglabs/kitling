@@ -35,7 +35,7 @@ use engine::eval_run::{
 use engine::eval_statistics::CONFIRM_TRIALS;
 use harnesses::trial::Env;
 
-use super::helper::ClaudeHelper;
+use super::helper::EvalHelper;
 use super::probe::HarnessSetup;
 use super::trial::{ArmInput, TrialRequest, run_trial};
 
@@ -110,7 +110,7 @@ pub struct EvalRunRequest {
     pub budget_usd: Option<String>,
     pub parallelism: Parallelism,
     pub scratch: PathBuf,
-    pub judge: Option<ClaudeHelper>,
+    pub judge: Option<EvalHelper>,
     /// The tokens one trial is expected to use, judges included, until the run's own trials
     /// say: what a trial reserves of the token budget before it starts. `None` reserves
     /// nothing until a trial has ended.

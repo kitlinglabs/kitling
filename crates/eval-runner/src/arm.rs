@@ -225,9 +225,18 @@ pub fn revision_facts(arm: &ArmInput) -> Option<engine::eval_scoring::RevisionFa
         long_description: kinds.contains(&domain::trust::TrustFlagKind::LongDescription),
         idle_tokens,
     });
+    let mut security_flags = Vec::new();
+    for flag in &flags {
+        let entry = format!("{} ({})", flag.kind.label(), flag.path);
+        if !security_flags.contains(&entry) {
+            security_flags.push(entry);
+        }
+    }
     Some(engine::eval_scoring::RevisionFacts {
         quality,
         security: engine::eval_scoring::SecurityLevel::of_flags(kinds),
+        security_flags,
+        entrypoint_lines: Some(resource.entrypoint_content.lines().count()),
         idle_tokens,
     })
 }

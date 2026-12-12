@@ -17,13 +17,15 @@ use crate::routes::library::library_presenters::{
     resource_list_label,
 };
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
+use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_route::project_library_route_resources;
-use crate::routes::library::library_route::{LibraryCollectionView, LibraryRoute};
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::library::library_status::{
     LibraryDataErrorBanner, RefreshFailureCopy, refresh_failure_copy,
 };
-use crate::routes::library::project_page_header::render_project_page_header;
+use crate::routes::library::project_page_header::{
+    ProjectKinds, project_tabs, render_project_page_header,
+};
 use crate::routes::library::tag_page_header::render_tag_page_header;
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::selection::{ManySelection, SelectedResource, Selection};
@@ -49,32 +51,32 @@ use crate::{
 };
 use desktop_app::library_status::LibraryDataErrorKind;
 use desktop_app::navigation::Route;
+use desktop_app::preferences::LibraryLayout;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, disclosure_button, icon_button, keyshortcut,
     quiet_open_button,
 };
+use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::hidden_heading::hidden_page_heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::primitives::{empty_state::EmptyState, feedback::loading_panel};
-use desktop_ui::tokens::LIBRARY_COMPACT_WIDTH;
-use desktop_ui::tokens::RESOURCE_GRID_COLUMNS;
+use desktop_ui::tokens::{
+    LIBRARY_COMPACT_WIDTH, PAGE_GUTTER, RESOURCE_GRID_COLUMNS, SIDEBAR_MEASUREMENTS,
+};
 use domain::identifiers::ResourceId;
 use domain::{harness::HarnessId, resource::ResourceKind};
-use engine::{
-    insights::{activity::ActivityWindow, resource_ordering::ResourceSort},
-    queries::ResourceFilterOperator,
-};
+use engine::insights::{activity::ActivityWindow, resource_ordering::ResourceSort};
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable as _, IntoElement, Role, ScrollStrategy,
+    App, Context, Entity, EventEmitter, Focusable as _, IntoElement, Pixels, Role, ScrollStrategy,
     SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, h_flex,
+    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
+    spinner::Spinner,
     v_flex,
 };
 use runtime::harness_catalog::supports_kind as supports_resource_kind;
@@ -85,8 +87,6 @@ mod rows;
 pub(crate) mod tag_popover;
 #[path = "resource_collection_toolbar.rs"]
 pub(crate) mod toolbar;
-
-use toolbar::ResourceFilterProperty;
 
 pub(crate) const PROJECT_EMPTY_TITLE: &str = "Nothing just for this project yet";
 pub(crate) const PROJECT_EMPTY_DESCRIPTION: &str =
@@ -141,20 +141,11 @@ pub(crate) enum ResourceCollectionEvent {
         open_details: bool,
     },
     OpenSelected,
-    KindFilter {
-        filter: KindFilter,
-        clear_harness: bool,
-    },
-    HarnessFilter {
-        harness: Option<HarnessId>,
-        reset_kind: bool,
-    },
+    /// A Project's kind tab.
+    KindFilter(KindFilter),
+    HarnessFilter(Option<HarnessId>),
     RemoveHarnessFilter,
     OffFilter(bool),
-    FilterOperator {
-        property: ResourceFilterProperty,
-        operator: ResourceFilterOperator,
-    },
     ClearFilters,
     /// Sort or activity period changed; the current page must be re-requested.
     PageRequested,
@@ -277,13 +268,17 @@ enum NoResultsCriteria {
     SearchAndFilters(String),
     NothingOff,
     AllOff(usize),
+    /// A search that only off ones match, while the page lists the ones that are on.
+    OffMatches(String, usize),
 }
 
 const NOTHING_OFF_TITLE: &str = "Nothing is off";
 const NOTHING_OFF_DESCRIPTION: &str =
     "A skill, agent or command you turn off stays here, and no AI harness loads it.";
+const NO_RESULTS_TITLE: &str = "No resources found";
 const ALL_OFF_TITLE: &str = "Everything is turned off";
 const SHOW_OFF: &str = "Show off";
+const SHOW_ON: &str = "Show on";
 const OFF_BANNER: &str =
     "Stored in your Library with history, evals, and tags. Not delivered to any AI harness.";
 
@@ -300,6 +295,9 @@ impl NoResultsCriteria {
         let query = query.trim();
         let filtered = other_filters || only_off;
         match (query.is_empty(), filtered) {
+            (false, _) if !only_off && off_count > 0 => {
+                Self::OffMatches(query.to_owned(), off_count)
+            }
             (false, false) => Self::Search(query.to_owned()),
             (false, true) => Self::SearchAndFilters(query.to_owned()),
             (true, _) if only_off && !other_filters => Self::NothingOff,
@@ -315,8 +313,15 @@ impl NoResultsCriteria {
                 "No resources match these filters.".to_owned(),
                 "Clear filters",
             ),
-            Self::NothingOff => (NOTHING_OFF_DESCRIPTION.to_owned(), "Clear filters"),
+            Self::NothingOff => (NOTHING_OFF_DESCRIPTION.to_owned(), SHOW_ON),
             Self::AllOff(count) => (all_off_description(*count), SHOW_OFF),
+            Self::OffMatches(query, count) => (
+                format!(
+                    "No matches for “{query}” are on. {count} {} off.",
+                    if *count == 1 { "is" } else { "are" }
+                ),
+                SHOW_OFF,
+            ),
             Self::SearchAndFilters(query) => (
                 format!("No resources match “{query}” with these filters."),
                 "Clear search and filters",
@@ -325,15 +330,10 @@ impl NoResultsCriteria {
     }
 }
 
-fn library_is_genuinely_empty(
-    view: &ResourceListView,
-    narrowed: bool,
-    kind_filter: KindFilter,
-    query: &str,
-) -> bool {
+fn library_is_genuinely_empty(view: &ResourceListView, narrowed: bool, query: &str) -> bool {
+    // A kind's page (or a Project's kind tab) is not a filter: no skills yet is an empty page.
     !view.loading
         && !narrowed
-        && kind_filter == KindFilter::All
         && query.trim().is_empty()
         && view.total_count == 0
         && view.off_count == 0
@@ -367,6 +367,8 @@ pub(crate) struct ResourceCollectionView {
     data_error_banner: LibraryDataErrorBanner,
     banner_inputs: (Option<LibraryDataErrorKind>, bool),
     presentation: ResourceListPresentation,
+    /// The page's width beside the sidebar, which the toolbar fits its words to.
+    toolbar_width: Pixels,
     search_open: bool,
     unreadable_folders_open: bool,
     window_drag: WindowDrag,
@@ -408,6 +410,7 @@ impl ResourceCollectionView {
             let availability = supervisor.harness_availability().clone();
             subscriptions.push(cx.observe(&availability, |this, _, cx| {
                 this.follow_harnesses(cx);
+                cx.notify();
             }));
         }
         let mut view = Self {
@@ -419,6 +422,7 @@ impl ResourceCollectionView {
             data_error_banner: LibraryDataErrorBanner::default(),
             banner_inputs: (None, false),
             presentation: ResourceListPresentation::FullCanvas,
+            toolbar_width: Pixels::ZERO,
             search_open: false,
             unreadable_folders_open: false,
             window_drag: WindowDrag::default(),
@@ -462,7 +466,7 @@ impl ResourceCollectionView {
             .items_center()
             .gap_x_2()
             .gap_y_1()
-            .px_4()
+            .px(px(PAGE_GUTTER))
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
@@ -491,6 +495,8 @@ impl ResourceCollectionView {
                     .child(
                         // It leads to Settings' Harnesses page.
                         quiet_open_button("library-set-up-harnesses", SET_UP_HARNESSES, cx)
+                            // Wrapped onto its own line, its words start at the gutter.
+                            .ml_neg_2()
                             .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(ResourceCollectionEvent::ManageHarnesses);
                             })),
@@ -567,25 +573,7 @@ impl ResourceCollectionView {
         }) else {
             return;
         };
-        let route = self.library_route.read(cx);
-        route
-            .model()
-            .resource_list_scroll
-            .scroll_to_item(index, ScrollStrategy::Nearest);
-        route
-            .model()
-            .resource_grid_scroll
-            .scroll_to_item(index / RESOURCE_GRID_COLUMNS, ScrollStrategy::Nearest);
-        cx.notify();
-    }
-
-    fn set_collection_view(&self, collection_view: LibraryCollectionView, cx: &mut Context<Self>) {
-        self.library_route.update(cx, |route, cx| {
-            if route.model().preferred_collection_view != collection_view {
-                route.set_collection_view(collection_view);
-                cx.notify();
-            }
-        });
+        self.scroll_to(index, cx);
     }
 
     pub(crate) fn set_resource_sort(&self, sort: ResourceSort, cx: &mut Context<Self>) {
@@ -652,11 +640,10 @@ impl ResourceCollectionView {
         &self,
         target: Option<(usize, ResourceId)>,
         open_details: bool,
-        collection_view: LibraryCollectionView,
         cx: &mut Context<Self>,
     ) {
         if let Some((next, _)) = &target {
-            self.scroll_to(*next, collection_view, cx);
+            self.scroll_to(*next, cx);
         }
         // While selecting several, the keyboard moves and the selection stays.
         if self.selection.read(cx).many().is_some() {
@@ -671,23 +658,17 @@ impl ResourceCollectionView {
         });
     }
 
-    fn scroll_to(
-        &self,
-        index: usize,
-        collection_view: LibraryCollectionView,
-        cx: &mut Context<Self>,
-    ) {
+    /// Scrolls the list and the grid (the one not shown keeps its place for when it is).
+    fn scroll_to(&self, index: usize, cx: &mut Context<Self>) {
         let route = self.library_route.read(cx);
-        match collection_view {
-            LibraryCollectionView::List | LibraryCollectionView::CompactList => route
-                .model()
-                .resource_list_scroll
-                .scroll_to_item(index, ScrollStrategy::Nearest),
-            LibraryCollectionView::Grid => route
-                .model()
-                .resource_grid_scroll
-                .scroll_to_item(index / RESOURCE_GRID_COLUMNS, ScrollStrategy::Nearest),
-        }
+        route
+            .model()
+            .resource_list_scroll
+            .scroll_to_item(index, ScrollStrategy::Nearest);
+        route
+            .model()
+            .resource_grid_scroll
+            .scroll_to_item(index / RESOURCE_GRID_COLUMNS, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -730,11 +711,6 @@ impl ResourceCollectionView {
         let single = self.selection.read(cx).selected_id().cloned();
         let ids = single.iter().filter(|_| keep).cloned().collect();
         ManySelection::new(ids, single)
-    }
-
-    pub(super) fn start_selecting(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let many = self.many_from_single(false, cx);
-        self.begin_selecting(many, window, cx);
     }
 
     /// Done, or Escape: selecting ends and the details reopen on the anchor while it is shown.
@@ -780,6 +756,17 @@ impl ResourceCollectionView {
                 many.toggle(&resource_id);
             }
         });
+        // The selection bar shows only while something is checked: unchecking the last row
+        // ends selecting.
+        if self
+            .selection
+            .read(cx)
+            .many()
+            .is_some_and(|many| many.len() == 0)
+        {
+            self.selection.update(cx, Selection::end_many);
+            self.focus(window, cx);
+        }
     }
 
     fn toggle_selected(
@@ -807,8 +794,7 @@ impl ResourceCollectionView {
         if !self.navigation_enabled(cx) {
             return;
         }
-        let grid = self.grid_is_active(cx);
-        let target = if grid {
+        let target = if self.grid_is_active(cx) {
             let direction = if down {
                 GridNavigation::Down
             } else {
@@ -834,12 +820,7 @@ impl ResourceCollectionView {
                 many.extend_to(&target, &shown);
             });
         }
-        let view = if grid {
-            LibraryCollectionView::Grid
-        } else {
-            LibraryCollectionView::List
-        };
-        self.scroll_to(index, view, cx);
+        self.scroll_to(index, cx);
     }
 
     fn extend_selection_up(
@@ -887,22 +868,17 @@ impl ResourceCollectionView {
                 .read(cx)
                 .model()
                 .preferred_collection_view,
-        ) == LibraryCollectionView::Grid
+        ) == LibraryLayout::Grid
     }
 
     fn select_by_offset(&self, offset: isize, window: &Window, cx: &mut Context<Self>) {
         let target = self.navigation_target(cx, list_step(offset));
-        self.navigate(
-            target,
-            !window_is_compact(window),
-            LibraryCollectionView::List,
-            cx,
-        );
+        self.navigate(target, !window_is_compact(window), cx);
     }
 
     fn select_in_grid(&self, direction: GridNavigation, cx: &mut Context<Self>) {
         let target = self.navigation_target(cx, grid_step(direction));
-        self.navigate(target, false, LibraryCollectionView::Grid, cx);
+        self.navigate(target, false, cx);
     }
 
     fn select_previous(
@@ -937,16 +913,8 @@ impl ResourceCollectionView {
             return;
         }
         let target = self.navigation_target(cx, |_, count| if last { count - 1 } else { 0 });
-        if self.grid_is_active(cx) {
-            self.navigate(target, false, LibraryCollectionView::Grid, cx);
-        } else {
-            self.navigate(
-                target,
-                !window_is_compact(window),
-                LibraryCollectionView::List,
-                cx,
-            );
-        }
+        let open_details = !self.grid_is_active(cx) && !window_is_compact(window);
+        self.navigate(target, open_details, cx);
     }
 
     fn select_first(
@@ -976,9 +944,25 @@ impl ResourceCollectionView {
 
     fn render_add_resource_button(
         id: &'static str,
+        page_kind: Option<ResourceKind>,
         harness: Option<HarnessId>,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
+        // A kind's own page creates that kind.
+        if let Some(kind) = page_kind {
+            return app_button(id, ButtonRole::Primary)
+                .label(format!(
+                    "Create {}",
+                    crate::features::resource_components::kind_label(kind).to_lowercase()
+                ))
+                .icon(IconName::Plus)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(ResourceCollectionEvent::Create(CreateIntent::Resource(
+                        kind,
+                    )));
+                }))
+                .into_any_element();
+        }
         let trigger = app_button(id, ButtonRole::Primary)
             .label("New resource")
             .icon(IconName::Plus)
@@ -1070,7 +1054,7 @@ impl ResourceCollectionView {
     ) -> gpui::AnyElement {
         if retrying {
             return div()
-                .px_4()
+                .px(px(PAGE_GUTTER))
                 .py_2()
                 .child(RefreshStatus::updating("resources-updating", UPDATING))
                 .into_any_element();
@@ -1078,7 +1062,7 @@ impl ResourceCollectionView {
         let open = self.unreadable_folders_open;
         let entity = cx.entity().downgrade();
         v_flex()
-            .px_4()
+            .px(px(PAGE_GUTTER))
             .py_2()
             .gap_1()
             .child(refresh_failed(
@@ -1131,7 +1115,9 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_empty_state(
+        page_kind: Option<ResourceKind>,
         library_is_empty: bool,
         on_project_page: bool,
         other_filters: bool,
@@ -1150,9 +1136,15 @@ impl ResourceCollectionView {
             )
             .into_any_element();
         }
-        let all_off = matches!(criteria, NoResultsCriteria::AllOff(_));
-        let (empty_title, empty_description) = if all_off {
-            (ALL_OFF_TITLE.to_owned(), description)
+        let nothing_off = *criteria == NoResultsCriteria::NothingOff;
+        let title_over_off = match criteria {
+            NoResultsCriteria::AllOff(_) => Some(ALL_OFF_TITLE),
+            NoResultsCriteria::OffMatches(..) => Some(NO_RESULTS_TITLE),
+            _ => None,
+        };
+        let only_off_match = title_over_off.is_some();
+        let (empty_title, empty_description) = if let Some(title) = title_over_off {
+            (title.to_owned(), description)
         } else {
             match harness {
                 Some(harness) => (
@@ -1163,18 +1155,29 @@ impl ResourceCollectionView {
                     "Create or update an item in your Library to make it available here."
                         .to_owned(),
                 ),
-                None if library_is_empty => (
-                    "Your Library is empty".to_owned(),
-                    "Create a skill, agent, command, or import an existing file.".to_owned(),
+                None if library_is_empty => page_kind.map_or_else(
+                    || {
+                        (
+                            "Your Library is empty".to_owned(),
+                            "Create a skill, agent, command, or import an existing file."
+                                .to_owned(),
+                        )
+                    },
+                    |kind| {
+                        let noun =
+                            crate::features::resource_components::kind_label(kind).to_lowercase();
+                        (
+                            format!("No {noun}s yet"),
+                            format!("Create a {noun}, or import an existing file."),
+                        )
+                    },
                 ),
-                None if *criteria == NoResultsCriteria::NothingOff => {
-                    (NOTHING_OFF_TITLE.to_owned(), description)
-                }
-                None => ("No resources found".to_owned(), description),
+                None if nothing_off => (NOTHING_OFF_TITLE.to_owned(), description),
+                None => (NO_RESULTS_TITLE.to_owned(), description),
             }
         };
         let mut actions = h_flex().gap_2();
-        if all_off {
+        if only_off_match {
             actions = actions.child(
                 app_button("show-off-resources", ButtonRole::Neutral)
                     .label(SHOW_OFF)
@@ -1195,15 +1198,20 @@ impl ResourceCollectionView {
             actions = actions.child(
                 app_button("clear-library-filters", ButtonRole::Neutral)
                     .label(clear_label)
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(ResourceCollectionEvent::ClearFilters);
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(if nothing_off {
+                            ResourceCollectionEvent::OffFilter(false)
+                        } else {
+                            ResourceCollectionEvent::ClearFilters
+                        });
                     })),
             );
         }
         // An empty Library, or a harness with nothing in it, leads to creating something.
-        if library_is_empty || (harness.is_some() && !all_off) {
+        if library_is_empty || (harness.is_some() && !only_off_match) {
             actions = actions.child(Self::render_add_resource_button(
                 "empty-add-resource",
+                page_kind,
                 harness,
                 cx,
             ));
@@ -1236,11 +1244,9 @@ impl ResourceCollectionView {
                 || only_off
                 || route.model().tag_filter.is_some()
                 || route.model().source_filter.is_some(),
-            route.model().kind_filter,
             route.model().search.read(cx).value().as_ref(),
         );
-        let other_filters =
-            route.model().kind_filter != KindFilter::All || harness.is_some() || tag_chip;
+        let other_filters = harness.is_some() || tag_chip;
         let no_results_criteria = NoResultsCriteria::new(
             route.model().search.read(cx).value().as_ref(),
             other_filters,
@@ -1251,10 +1257,7 @@ impl ResourceCollectionView {
         let list_label = harness.map_or_else(
             || resource_list_label("Library", visible_count),
             |harness| {
-                resource_list_label(
-                    &toolbar::harness_filter_label(Some(harness), route.model().harness_operator),
-                    visible_count,
-                )
+                resource_list_label(&toolbar::harness_filter_label(Some(harness)), visible_count)
             },
         );
         let project_page = selected_project_summary(
@@ -1266,18 +1269,33 @@ impl ResourceCollectionView {
                 &route.model().workspace_selection,
                 route.model().library_status_read_model.as_deref(),
             );
+            let emit = CollectionEmitter::new(cx);
+            let kinds = route.project_kinds();
+            let tabs = kinds.and_then(|kinds| {
+                project_tabs(kinds, route.model().kind_filter, move |kind, _, cx| {
+                    emit.emit(ResourceCollectionEvent::KindFilter(kind), cx);
+                })
+            });
+            // With something off, the On | Off choice gives the counts.
+            let count = (tabs.is_none() && !only_off && view.off_count == 0)
+                .then(|| kinds.and_then(ProjectKinds::single_kind_label))
+                .flatten();
             // While the Project auto-trusts, its page offers no review.
             if project.needs_trust && route.is_auto_trusting_project(&project.id) {
                 let shown = engine::read_models::ProjectSummary {
                     needs_trust: false,
                     ..project.clone()
                 };
-                render_project_page_header(&shown, menu, cx)
+                render_project_page_header(&shown, menu, count, tabs, cx)
             } else {
-                render_project_page_header(project, menu, cx)
+                render_project_page_header(project, menu, count, tabs, cx)
             }
         });
         let on_project_page = project_page.is_some();
+        // A single-kind page of the whole Library (not a Project's, nor a tag's).
+        let page_kind = (!on_project_page && !route.model().tag_page)
+            .then(|| route.model().kind_filter.resource_kind())
+            .flatten();
         // A Turn off in flight shows on the header from the click.
         let tags = route.shown_tags();
         let tag_page = route.tag_page().and_then(|tag| {
@@ -1355,9 +1373,8 @@ impl ResourceCollectionView {
                                     presentation,
                                     (load_failed.is_none() && !initial_page_loading)
                                         .then_some(view.total_count),
-                                    view.off_count,
+                                    (view.on_count, view.off_count),
                                     library_is_empty,
-                                    rows_shown,
                                     cx,
                                 ),
                             )
@@ -1379,7 +1396,7 @@ impl ResourceCollectionView {
                             .key_context(RESOURCE_LIST_CONTEXT)
                             .aria_size_of_set(visible_count)
                     })
-                    .when(collection_view == LibraryCollectionView::Grid, |this| {
+                    .when(collection_view == LibraryLayout::Grid, |this| {
                         this.role(Role::Grid)
                             .key_context(RESOURCE_GRID_CONTEXT)
                             .aria_row_count(resource_grid_rows)
@@ -1429,13 +1446,22 @@ impl ResourceCollectionView {
                         this.child(Self::render_load_failed(kind, cx))
                     })
                     .when(initial_page_loading, |this| {
+                        let message = SharedString::from(library.sync_status_label(cx));
                         this.child(
-                            loading_panel(
-                                "resource-library-loading",
-                                library.sync_status_label(cx),
-                                cx,
-                            )
-                            .flex_1(),
+                            h_flex()
+                                .id("resource-library-loading")
+                                .test_support()
+                                .role(Role::Status)
+                                .aria_label(message.clone())
+                                .flex_1()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .gap_2()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(Spinner::new().small())
+                                .child(message),
                         )
                     })
                     .when(
@@ -1446,6 +1472,7 @@ impl ResourceCollectionView {
                             && !initial_page_loading,
                         |this| {
                             this.child(Self::render_empty_state(
+                                page_kind,
                                 library_is_empty,
                                 on_project_page,
                                 other_filters,
@@ -1456,10 +1483,15 @@ impl ResourceCollectionView {
                         },
                     )
                     .when(rows_shown && collection_view.is_list(), |this| {
-                        this.child(self.render_list_rows(visible_count, view, cx))
+                        this.child(self.render_list_rows(
+                            visible_count,
+                            view,
+                            collection_view == LibraryLayout::Compact,
+                            cx,
+                        ))
                     })
                     .when(
-                        rows_shown && collection_view == LibraryCollectionView::Grid,
+                        rows_shown && collection_view == LibraryLayout::Grid,
                         |this| this.child(self.render_grid_rows(visible_count, view, cx)),
                     ),
             )
@@ -1471,7 +1503,8 @@ impl ResourceCollectionView {
                         .items_center()
                         .justify_center()
                         .gap_2()
-                        .p_3()
+                        .px(px(PAGE_GUTTER))
+                        .py_3()
                         .border_t_1()
                         .border_color(cx.theme().border)
                         .child(
@@ -1509,6 +1542,8 @@ impl Render for ResourceCollectionView {
             resource_route_layout(window_is_compact(window), self.selection.read(cx), &view)
                 .list_presentation();
         self.presentation = presentation;
+        self.toolbar_width = window.viewport_size().width
+            - SIDEBAR_MEASUREMENTS.width(self.shell_state.read(cx).sidebar_collapsed());
         self.render_collection(presentation, &view, cx)
     }
 }
@@ -1521,12 +1556,9 @@ mod tests {
 
     #[test]
     fn harness_filter_label_explains_the_active_availability_lens() {
+        assert_eq!(harness_filter_label(None), "Available in: All");
         assert_eq!(
-            harness_filter_label(None, ResourceFilterOperator::Is),
-            "Available in: All"
-        );
-        assert_eq!(
-            harness_filter_label(Some(HarnessId::Codex), ResourceFilterOperator::Is),
+            harness_filter_label(Some(HarnessId::Codex)),
             "Available in: Codex"
         );
     }
@@ -1556,7 +1588,14 @@ mod tests {
             (
                 "A skill, agent or command you turn off stays here, and no AI harness loads it."
                     .to_owned(),
-                "Clear filters"
+                SHOW_ON
+            )
+        );
+        assert_eq!(
+            NoResultsCriteria::new("zzz", true, false, 2).copy(),
+            (
+                "No matches for “zzz” are on. 2 are off.".to_owned(),
+                SHOW_OFF
             )
         );
         assert_eq!(
@@ -1605,50 +1644,24 @@ mod tests {
     }
 
     #[test]
-    fn only_an_unfiltered_root_query_represents_an_empty_library() {
+    fn only_an_unfiltered_query_represents_an_empty_page() {
         let empty = ResourceListView::default();
-        assert!(library_is_genuinely_empty(
-            &empty,
-            false,
-            KindFilter::All,
-            ""
-        ));
-        assert!(!library_is_genuinely_empty(
-            &empty,
-            false,
-            KindFilter::All,
-            "missing"
-        ));
-        assert!(!library_is_genuinely_empty(
-            &empty,
-            false,
-            KindFilter::Skill,
-            ""
-        ));
-        assert!(!library_is_genuinely_empty(
-            &empty,
-            true,
-            KindFilter::All,
-            ""
-        ));
+        assert!(library_is_genuinely_empty(&empty, false, ""));
+        assert!(!library_is_genuinely_empty(&empty, false, "missing"));
+        assert!(!library_is_genuinely_empty(&empty, true, ""));
 
         let loading = ResourceListView {
             loading: true,
             ..ResourceListView::default()
         };
-        assert!(!library_is_genuinely_empty(
-            &loading,
-            false,
-            KindFilter::All,
-            ""
-        ));
+        assert!(!library_is_genuinely_empty(&loading, false, ""));
 
         let all_off = ResourceListView {
             off_count: 2,
             ..ResourceListView::default()
         };
         assert!(
-            !library_is_genuinely_empty(&all_off, false, KindFilter::All, ""),
+            !library_is_genuinely_empty(&all_off, false, ""),
             "turning off every resource must not read as an empty Library"
         );
     }

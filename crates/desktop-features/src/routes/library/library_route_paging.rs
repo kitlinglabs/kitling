@@ -10,13 +10,11 @@ use super::page_transitions::PageRequest;
 use super::{LibraryRoute, ProjectedPageCache, ResourcePageAcceptance, ResourcePageFailure};
 use crate::routes::library::library_presenters::{ResourceRowLabels, resource_row_labels};
 use crate::routes::library::pending_projection::project_page;
+use crate::routes::library::project_page_header::ProjectKinds;
 use desktop_app::library_queries::{LibraryQueryKey, LibraryQueryStore};
 use desktop_app::paged_collection::PrefixRevalidation;
 use domain::harness::HarnessId;
-use engine::{
-    queries::{ResourceFilterOperator, ResourcePageRequest},
-    read_models::ResourcePage,
-};
+use engine::{queries::ResourcePageRequest, read_models::ResourcePage};
 
 impl LibraryRoute {
     pub(crate) fn start_initial_resource_page_request(
@@ -145,10 +143,8 @@ impl LibraryRoute {
         Some((projected, rows))
     }
 
-    fn row_harness_lens(&self) -> Option<HarnessId> {
-        self.model
-            .harness_filter
-            .filter(|_| self.model.harness_operator == ResourceFilterOperator::Is)
+    const fn row_harness_lens(&self) -> Option<HarnessId> {
+        self.model.harness_filter
     }
 
     pub(super) fn release_projected_page(&mut self) {
@@ -168,6 +164,9 @@ impl LibraryRoute {
             return ResourcePageAcceptance::Revalidating;
         }
         self.release_projected_page();
+        if let Some(kinds) = ProjectKinds::read(self.project_kinds.as_ref(), &page) {
+            self.project_kinds = Some(kinds);
+        }
         let acceptance = self
             .page_request
             .accept(&mut self.model.library_resource_page, page);

@@ -100,7 +100,7 @@ impl EvalsView {
         .flex()
         .items_center()
         .gap_3()
-        .px_4()
+        .px(px(tokens::PAGE_GUTTER))
         .on_click(cx.listener(move |this, _, window, cx| {
             window.focus(&this.focus, cx);
             this.select(resource_id.clone(), cx);
@@ -138,7 +138,7 @@ impl EvalsView {
             .role(Role::Group)
             .aria_label(group.group.label())
             .h(px(GROUP_HEADING_HEIGHT))
-            .px_4()
+            .px(px(tokens::PAGE_GUTTER))
             .pt_3()
             .pb_1()
             .text_xs()
@@ -224,7 +224,7 @@ impl EvalsView {
         let theme = cx.theme();
         v_flex().child(
             h_flex()
-                .px_4()
+                .px(px(tokens::PAGE_GUTTER))
                 .gap_2()
                 .h(px(tokens::WINDOW_TOOLBAR_HEIGHT))
                 .flex_none()
@@ -296,7 +296,7 @@ impl EvalsView {
             .id("evals-toolbar")
             .h(px(tokens::WINDOW_TOOLBAR_HEIGHT))
             .flex_none()
-            .px_4()
+            .px(px(tokens::PAGE_GUTTER))
             .gap_2()
             .border_b_1()
             .border_color(cx.theme().border)
@@ -361,7 +361,7 @@ impl EvalsView {
                     .w_full()
                     .max_w(px(PICKER_WIDTH))
                     .mx_auto()
-                    .px_4()
+                    .px(px(tokens::PAGE_GUTTER))
                     .py(px(64.))
                     .gap_4()
                     .child(
@@ -628,7 +628,7 @@ impl EvalsView {
             let (icon, _) = status_icon(kind);
             let color = match kind {
                 StatusKind::Better => cx.theme().success,
-                StatusKind::Worse => cx.theme().danger,
+                StatusKind::Worse | StatusKind::Danger => cx.theme().danger,
                 StatusKind::Problem | StatusKind::Neutral => cx.theme().warning,
             };
             Icon::new(icon).size_4().text_color(color)
@@ -795,6 +795,20 @@ impl EvalsView {
                         cx.notify();
                     }))
                     .into_any_element()
+            } else if stat.id == "evals-security" && breakdown.see_security {
+                disclosure_button(
+                    "evals-see-security",
+                    stat.value.clone(),
+                    self.open.security,
+                    cx,
+                )
+                .accessibility_label(format!("{}, {}", stat.value, copy::SEE_SECURITY_FLAGS))
+                .ml_neg_2p5()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open.security = !this.open.security;
+                    cx.notify();
+                }))
+                .into_any_element()
             } else {
                 stat_value(stat, cx)
             };
@@ -818,6 +832,10 @@ impl EvalsView {
             .when(
                 self.open.checks && !inspector.quality_fixes.is_empty(),
                 |this| this.child(Self::render_quality_fixes(&inspector.quality_fixes, cx)),
+            )
+            .when(
+                self.open.security && !inspector.security_flags.is_empty(),
+                |this| this.child(Self::render_security_flags(&inspector.security_flags, cx)),
             )
             .children(
                 breakdown
@@ -945,6 +963,42 @@ impl EvalsView {
                 })
             })
             .into_any_element()
+    }
+
+    /// "Unpublished versions (3)": what an agent tried and left unpublished, each with its diff
+    /// and Use this version.
+    fn render_attempts(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.shows_attempts(cx) {
+            return None;
+        }
+        let count = self.attempts.read(cx).rows().len();
+        let open = self.open.attempts;
+        Some(
+            v_flex()
+                .id("evals-attempts")
+                .test_support()
+                .role(Role::Group)
+                .aria_label(copy::UNPUBLISHED_VERSIONS)
+                .gap_1()
+                .child(
+                    h_flex().ml_neg_2p5().child(
+                        disclosure_button(
+                            "evals-attempts-toggle",
+                            format!("{} ({count})", copy::UNPUBLISHED_VERSIONS),
+                            open,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open.attempts = !this.open.attempts;
+                            cx.notify();
+                        })),
+                    ),
+                )
+                .when(open, |this| {
+                    this.child(div().ml(px(-12.)).child(self.attempts.clone()))
+                })
+                .into_any_element(),
+        )
     }
 
     fn render_grid(grid: &HarnessGrid, cx: &App) -> AnyElement {
@@ -1291,6 +1345,25 @@ impl EvalsView {
             .into_any_element()
     }
 
+    fn render_security_flags(flags: &[String], cx: &App) -> AnyElement {
+        v_flex()
+            .id("evals-security-flags")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(copy::SECURITY_FLAGS_TITLE)
+            .gap_1()
+            .children(flags.iter().enumerate().map(|(index, flag)| {
+                status_line(
+                    ("evals-security-flag", index),
+                    flag.clone(),
+                    Tone::Error,
+                    IconName::TriangleAlert,
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
     fn render_how(cx: &App) -> AnyElement {
         Popover::new("evals-how")
             .anchor(gpui::Anchor::TopLeft)
@@ -1427,7 +1500,7 @@ impl EvalsView {
         h_flex()
             .h(px(tokens::WINDOW_TOOLBAR_HEIGHT))
             .flex_none()
-            .px_4()
+            .px(px(tokens::PAGE_GUTTER))
             .gap_2()
             .border_b_1()
             .border_color(cx.theme().border)
@@ -1524,7 +1597,7 @@ impl EvalsView {
             .overflow_y_scroll()
             .child(
                 v_flex()
-                    .px_6()
+                    .px(px(tokens::PAGE_GUTTER))
                     .py_5()
                     .gap_5()
                     .children(prompt)
@@ -1557,7 +1630,7 @@ impl EvalsView {
                 .child(Self::render_try_body(inspector, tries, viewer.index, cx))
                 .child(
                     div()
-                        .px_6()
+                        .px(px(tokens::PAGE_GUTTER))
                         .py_2()
                         .border_t_1()
                         .border_color(theme.border)
@@ -1613,6 +1686,7 @@ impl EvalsView {
         body.extend(callout);
         body.push(self.render_breakdown(inspector, cx));
         body.extend(self.render_cases(inspector, cx));
+        body.extend(self.render_attempts(cx));
         body.extend(
             inspector
                 .grid
@@ -1659,7 +1733,7 @@ impl EvalsView {
                             v_flex()
                                 .w_full()
                                 .max_w(px(INSPECTOR_MAX_WIDTH))
-                                .px_6()
+                                .px(px(tokens::PAGE_GUTTER))
                                 .py_5()
                                 .gap_5()
                                 .children(self.inspector_sections(inspector, cx)),
@@ -1701,12 +1775,17 @@ impl EvalsView {
         v_flex()
             .size_full()
             .min_h_0()
-            .child(div().px_4().py_2().child(refresh_failed(
-                "evals-refresh-failed",
-                REFRESH_FAILED,
-                "evals-refresh-retry",
-                cx.listener(|this, _, _, cx| this.refresh(cx)),
-            )))
+            .child(
+                div()
+                    .px(px(tokens::PAGE_GUTTER))
+                    .py_2()
+                    .child(refresh_failed(
+                        "evals-refresh-failed",
+                        REFRESH_FAILED,
+                        "evals-refresh-retry",
+                        cx.listener(|this, _, _, cx| this.refresh(cx)),
+                    )),
+            )
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     }
@@ -1742,6 +1821,10 @@ impl Render for EvalsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_setup(cx);
         self.derive_if_runs_moved(cx);
+        // The shared history follows the selection, outside this frame.
+        if self.attempts_to_open(cx).is_some() {
+            cx.defer_in(window, |this, _, cx| this.sync_attempts(cx));
+        }
         if self
             .page
             .as_ref()

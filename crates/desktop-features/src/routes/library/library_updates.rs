@@ -166,26 +166,45 @@ impl LibrarySessionController {
         );
         let Some(data_root) = self.data_root.clone() else {
             *self.session.open_mut() = desktop_app::library_session::LibraryOpen::no_library();
+            self.connection = super::LibraryConnectionTask::Idle;
+            self.sync_gate(cx);
             self.set_status(
                 LibraryWatchStatus::Error(LibraryWatchStatusError::MissingLibraryPath),
                 cx,
             );
             return None;
         };
-        // A retry keeps the screen it retries until it answers; a first open says it is opening
-        // only once it runs long.
-        self.retrying_screen = self.unavailable_screen();
-        self.slow_open = false;
+        // A retry keeps the screen it retries until it answers; a first open holds the bare
+        // window canvas quietly until `SLOW_OPEN` elapses.
+        let retrying = self.unavailable_screen();
+        let in_use_attempts =
+            if retrying == Some(crate::features::library_unavailable::UnavailableScreen::InUse) {
+                self.connection.in_use_attempts()
+            } else {
+                0
+            };
         self.session.open_mut().begin_registration();
-        self.slow_open_task = Some(cx.spawn(async move |this, cx| {
+        let slow_open_task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SLOW_OPEN).await;
             let _ = this.update(cx, |this, cx| {
-                if this.session.open().is_registering() {
-                    this.slow_open = true;
+                if this.session.open().is_registering()
+                    && let super::LibraryConnectionTask::Registering { slow_open, .. } =
+                        &mut this.connection
+                {
+                    *slow_open = true;
+                    this.sync_gate(cx);
                     cx.notify();
                 }
             });
-        }));
+        });
+        self.connection = super::LibraryConnectionTask::Registering {
+            slow_open: false,
+            retrying,
+            in_use_attempts,
+            _slow_open_task: slow_open_task,
+            _registration_task: None,
+        };
+        self.sync_gate(cx);
         MenuBarHost::bind_library(&data_root, cx);
         let supervisor = cx.global::<ApplicationSupervisor>().handle();
         let registration = supervisor.register_library(cx, &data_root);
@@ -193,32 +212,14 @@ impl LibrarySessionController {
     }
 }
 
-pub(super) const fn library_folder_status(folder_exists: bool) -> LibraryWatchStatus {
-    if folder_exists {
-        LibraryWatchStatus::Starting
-    } else {
-        LibraryWatchStatus::WaitingForLibrary
-    }
-}
-
 impl LibrarySessionController {
     pub(super) fn attach_library_subscription(
         &mut self,
-        folder_exists: bool,
         registered: Result<LibrarySubscription, SupervisorError>,
         cx: &mut Context<Self>,
     ) -> Option<(LibrarySessionEpoch, SubscriberMailboxReceiver)> {
-        // The open answered: it no longer runs long, and its own outcome replaces the screen of
-        // the failure it retried.
-        self.slow_open = false;
-        self.slow_open_task = None;
-        self.retrying_screen = None;
         let subscription = match registered {
-            Ok(subscription) => {
-                self.in_use_attempts = 0;
-                self.in_use_retry = None;
-                subscription
-            }
+            Ok(subscription) => subscription,
             Err(error) => {
                 tracing::warn!(error = %error, "could not open the Library");
                 self.set_status(
@@ -236,6 +237,8 @@ impl LibrarySessionController {
                 // page; any other failure shows the refresh banner. Either way Refresh
                 // registers again.
                 self.session.open_mut().registration_failed(error);
+                self.connection = super::LibraryConnectionTask::Idle;
+                self.sync_gate(cx);
                 cx.notify();
                 return None;
             }
@@ -250,7 +253,8 @@ impl LibrarySessionController {
         self.accept_pending_changes(pending, cx);
         let epoch = lease.epoch();
         let mailbox = lease.mailbox();
-        self.set_status(library_folder_status(folder_exists), cx);
+        self.sync_gate(cx);
+        self.set_status(LibraryWatchStatus::Starting, cx);
         if let Some(status) = status_handle
             .snapshot::<engine::read_models::LibraryStatusReadModel>(&LibraryQueryKey::Status)
         {
@@ -275,6 +279,9 @@ impl LibrarySessionController {
                 None => {}
             }
         }
+        // Ask for the opening resource page immediately instead of waiting for the initial
+        // indexed status update to round-trip through the mailbox first.
+        self.request_missing_resource_page(cx);
         self.request_global_search_page(cx);
         Some((epoch, mailbox))
     }
@@ -487,7 +494,9 @@ impl LibrarySessionController {
             if first_page && let Some(subscription) = self.session.subscription() {
                 let _ = subscription.request_initial_background_work();
             }
-            self.set_status(LibraryWatchStatus::Watching, cx);
+            if !matches!(self.session.status(), LibraryWatchStatus::Error(_)) {
+                self.set_status(LibraryWatchStatus::Watching, cx);
+            }
         }
         cx.emit(LibrarySessionEvent::ResourcePageAccepted);
     }

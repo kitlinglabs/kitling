@@ -77,7 +77,7 @@ pub struct StartArgs {
     pub seed: BaseSeed,
     #[arg(long)]
     pub library_copy: Option<PathBuf>,
-    #[arg(long, value_enum, default_value_t = RouteChoice::Resources)]
+    #[arg(long, value_enum, default_value_t = RouteChoice::Skills)]
     pub route: RouteChoice,
     #[arg(long, value_enum, default_value_t = ThemeChoice::Light)]
     pub theme: ThemeChoice,
@@ -96,7 +96,7 @@ pub struct DaemonArgs {
     pub seed: BaseSeed,
     #[arg(long)]
     pub library_copy: Option<PathBuf>,
-    #[arg(long, value_enum, default_value_t = RouteChoice::Resources)]
+    #[arg(long, value_enum, default_value_t = RouteChoice::Skills)]
     pub route: RouteChoice,
     #[arg(long, value_enum, default_value_t = ThemeChoice::Light)]
     pub theme: ThemeChoice,
@@ -624,7 +624,10 @@ const fn seed_flag(seed: BaseSeed) -> &'static str {
 const fn route_flag(route: RouteChoice) -> &'static str {
     match route {
         RouteChoice::Setup => "setup",
-        RouteChoice::Resources => "resources",
+        RouteChoice::Skills => "skills",
+        RouteChoice::Agents => "agents",
+        RouteChoice::Commands => "commands",
+        RouteChoice::Instructions => "instructions",
         RouteChoice::Prompts => "prompts",
         RouteChoice::Contexts => "contexts",
         RouteChoice::Discover => "discover",

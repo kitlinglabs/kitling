@@ -165,7 +165,7 @@ fn an_undeliverable_status_notification_shows_a_toast_whose_open_shows_resources
     assert!(alerts >= 1, "the toast is an alert");
 
     click(open, cx);
-    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
+    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Skills);
     assert_eq!(notice_count(cx), 0, "Open closes the toast");
 }
 
@@ -183,7 +183,7 @@ fn a_status_notification_waits_while_setup_shows(cx: &mut TestAppContext) {
     assert_eq!(notice_count(cx), 0, "nothing points away from Setup");
 
     view.update_in(cx, |view, window, cx| {
-        view.set_route(Route::Resources, window, cx);
+        view.set_route(Route::Skills, window, cx);
     });
     settle_library(cx);
     assert_eq!(
@@ -253,7 +253,7 @@ fn registered_shell(
 #[gpui::test]
 fn a_status_notification_waits_while_setup_shows_under_a_key_sheet(cx: &mut TestAppContext) {
     cx.update(crate::verify::mount::init);
-    let (_, resources) = registered_shell(Route::Resources, cx);
+    let (_, resources) = registered_shell(Route::Skills, cx);
     let (setup_window, setup) = registered_shell(Route::Setup, cx);
     let sheet = setup_window
         .update(cx, |_, window, cx| open_sheet(window, cx))

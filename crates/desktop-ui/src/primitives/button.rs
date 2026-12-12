@@ -2,11 +2,13 @@
 
 use gpui::{
     Action, App, AsKeystroke as _, ElementId, Hsla, InteractiveElement as _, KeyBinding,
-    KeyContext, Keystroke, NoAction, ParentElement as _, SharedString, Styled as _, px,
+    KeyContext, Keystroke, NoAction, ParentElement as _, SharedString, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    kbd::Kbd,
 };
 
 const ACTIVATION_CONTEXT: &str = "ButtonActivation";
@@ -229,6 +231,52 @@ pub fn sidebar_icon_button(
         .icon(icon.into())
         .accessibility_label(label.clone())
         .tooltip(label)
+        .claim_activation_keys()
+}
+
+/// A borderless sidebar chrome button holding the caller's own content.
+///
+/// It has the sidebar icon buttons' translucent hover, in the muted ink (the footer's harnesses
+/// button). Callers name it with `accessibility_label` and own `on_click`.
+pub fn sidebar_chrome_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    compact(id)
+        .custom(sidebar_button_variant(
+            cx.theme().sidebar_foreground.opacity(0.72),
+            cx,
+        ))
+        .claim_activation_keys()
+}
+
+/// A full-width sidebar chrome button that opens a search: a leading search glyph, its label,
+/// and, at the trailing edge, the shortcut that opens it.
+///
+/// A quiet field fill at rest that lifts on hover like the other sidebar chrome, so it reads as
+/// a place to type without being a text field. Callers own `on_click`.
+pub fn sidebar_search_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    shortcut: Option<Keystroke>,
+    cx: &App,
+) -> Button {
+    let label = label.into();
+    let theme = cx.theme();
+    let muted = theme.sidebar_foreground.opacity(0.72);
+    compact(id)
+        .w_full()
+        .custom(
+            sidebar_button_variant(muted, cx).color(
+                theme
+                    .sidebar_foreground
+                    .opacity(if theme.mode.is_dark() { 0.07 } else { 0.05 }),
+            ),
+        )
+        .icon(Icon::new(IconName::Search).xsmall())
+        .label(label.clone())
+        .child(div().flex_1())
+        .when_some(shortcut, |button, shortcut| {
+            button.child(Kbd::new(shortcut).appearance(false).text_color(muted))
+        })
+        .accessibility_label(label)
         .claim_activation_keys()
 }
 

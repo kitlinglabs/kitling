@@ -14,6 +14,7 @@ use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
 use crate::routes::resource_editor::controller::submit_resource_mutation;
+use crate::routes::resources::version_history::{HistoryScope, VersionHistory};
 use crate::shell::desktop_shell::MutationState;
 use crate::shell::shell_state::ShellState;
 use desktop_app::eval_harnesses::EvalHarnesses;
@@ -92,7 +93,9 @@ pub(super) struct Disclosures {
     pub(super) tests: bool,
     pub(super) details: bool,
     pub(super) checks: bool,
+    pub(super) security: bool,
     pub(super) notice: bool,
+    pub(super) attempts: bool,
 }
 
 #[expect(
@@ -155,6 +158,9 @@ pub(crate) struct EvalsView {
     pub(super) ask_focus: FocusHandle,
     pub(super) refused: Option<(ResourceId, ModelRefusal)>,
     quick_check_after_save: Option<(ResourceId, u32)>,
+    /// The Library's version history, shared: while this page shows, it lists the selected
+    /// skill's unpublished attempts, and Use this version publishes one through the Library.
+    pub(super) attempts: Entity<VersionHistory>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -164,6 +170,7 @@ impl EvalsView {
     pub(crate) fn new(
         library: &Entity<LibrarySessionController>,
         shell_state: Entity<ShellState>,
+        attempts: Entity<VersionHistory>,
         cx: &mut Context<Self>,
     ) -> Self {
         let (request_handle, has_library) = {
@@ -244,7 +251,8 @@ impl EvalsView {
             ask_focus: cx.focus_handle(),
             refused: None,
             quick_check_after_save: None,
-            _subscriptions: vec![session],
+            _subscriptions: vec![session, cx.observe(&attempts, |_, _, cx| cx.notify())],
+            attempts,
         };
         if let Some(handle) = request_handle {
             view.attach_runs(&handle, cx);
@@ -516,7 +524,35 @@ impl EvalsView {
         self.selected.as_ref()
     }
 
-    pub(super) fn select(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
+    /// Lists the selected skill's unpublished attempts while the page shows. A route change
+    /// closes the shared history, so each visit opens it again.
+    pub(super) fn sync_attempts(&self, cx: &mut Context<Self>) {
+        if let Some(selected) = self.attempts_to_open(cx) {
+            self.attempts
+                .update(cx, |history, cx| history.open_attempts(selected, cx));
+        }
+    }
+
+    /// The skill whose attempts the shared history should list but does not yet.
+    pub(super) fn attempts_to_open(&self, cx: &App) -> Option<ResourceId> {
+        if self.shell_state.read(cx).route() != Route::Evals {
+            return None;
+        }
+        let selected = self.selected.as_ref()?;
+        let history = self.attempts.read(cx);
+        let listed =
+            history.scope() == HistoryScope::Attempts && history.resource_id() == Some(selected);
+        (!listed).then(|| selected.clone())
+    }
+
+    /// Whether the selected skill has unpublished attempts listed, for the inspector's section.
+    pub(super) fn shows_attempts(&self, cx: &App) -> bool {
+        self.attempts_to_open(cx).is_none()
+            && self.selected.is_some()
+            && !self.attempts.read(cx).rows().is_empty()
+    }
+
+    pub(crate) fn select(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
         if self.selected.as_ref() != Some(&resource_id) {
             self.viewer = None;
             self.asking = None;

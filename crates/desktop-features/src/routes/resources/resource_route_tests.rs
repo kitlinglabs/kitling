@@ -10,7 +10,7 @@ fn detail(revision: &str, content: &str) -> engine::read_models::ResourceDetail 
 
 #[test]
 fn changing_selection_invalidates_the_active_inspector_edit() {
-    let mut route = InspectorWorkflow::new(Route::Resources);
+    let mut route = InspectorWorkflow::new(Route::Skills);
     assert_eq!(
         route.admit_detail(&detail("revision:one", "# Base")),
         (true, true)
@@ -24,7 +24,7 @@ fn changing_selection_invalidates_the_active_inspector_edit() {
 
 #[test]
 fn an_invalid_edit_during_a_save_still_reports_saving() {
-    let mut route = InspectorWorkflow::new(Route::Resources);
+    let mut route = InspectorWorkflow::new(Route::Skills);
     route.admit_detail(&detail("revision:one", "# Base"));
     let session = route
         .edit
@@ -43,7 +43,7 @@ fn an_invalid_edit_during_a_save_still_reports_saving() {
 
 #[test]
 fn the_waits_around_a_save_are_explicit_and_end_with_the_session() {
-    let mut route = InspectorWorkflow::new(Route::Resources);
+    let mut route = InspectorWorkflow::new(Route::Skills);
     assert_eq!(route.edit.status(), None);
     route.admit_detail(&detail("revision:one", "# Base"));
     let session = route
@@ -104,7 +104,7 @@ fn the_waits_around_a_save_are_explicit_and_end_with_the_session() {
 
 #[test]
 fn ignored_and_conflicting_updates_preserve_local_edit_snapshot() {
-    let mut route = InspectorWorkflow::new(Route::Resources);
+    let mut route = InspectorWorkflow::new(Route::Skills);
     let base = detail("revision:one", "# Base");
     assert_eq!(route.admit_detail(&base), (true, true));
     let local = ResourceEditSnapshot::new("Resource", "Description", Vec::new(), "# Local");

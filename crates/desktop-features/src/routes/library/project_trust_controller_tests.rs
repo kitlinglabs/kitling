@@ -44,7 +44,12 @@ fn ready_trust(
 
 fn phase(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> ProjectTrustPhase {
     view.read_with(cx, |view, cx| {
-        view.library.read(cx).project_trust.read(cx).phase().clone()
+        view.library
+            .read(cx)
+            .existing_project_trust()
+            .map_or(ProjectTrustPhase::Closed, |sheet| {
+                sheet.read(cx).phase().clone()
+            })
     })
 }
 
@@ -53,7 +58,7 @@ fn grant(view: &KitlingDesktop, window: &mut gpui::Window, cx: &mut gpui::App) {
         library.trust_project(window, cx);
         assert!(
             matches!(
-                library.project_trust.read(cx).phase(),
+                library.project_trust_sheet(cx).read(cx).phase(),
                 ProjectTrustPhase::Trusting(_)
             ),
             "the grant was not submitted"
@@ -110,9 +115,8 @@ fn shown_project(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Trust
     view.read_with(cx, |view, cx| {
         view.library
             .read(cx)
-            .project_trust
-            .read(cx)
-            .project()
+            .existing_project_trust()
+            .and_then(|sheet| sheet.read(cx).project())
             .unwrap_or_else(|| panic!("the sheet is about no project"))
     })
 }
@@ -317,7 +321,7 @@ fn a_read_of_the_old_library_does_not_fill_the_new_librarys_sheet(cx: &mut gpui:
         });
         view.switch_to_library(twin.path(), window, cx);
         view.library.update(cx, |library, cx| {
-            library.project_trust.clone().update(cx, |sheet, cx| {
+            library.project_trust_sheet(cx).update(cx, |sheet, cx| {
                 sheet.begin_loading(project.clone(), cx);
             });
             // The new Library's review shows in its own sheet.
@@ -363,7 +367,7 @@ fn an_old_grant_does_not_end_the_new_librarys_grant(cx: &mut gpui::TestAppContex
         grant(view, window, cx);
         view.switch_to_library(other.path(), window, cx);
         view.library.update(cx, |library, cx| {
-            library.project_trust.clone().update(cx, |sheet, cx| {
+            library.project_trust_sheet(cx).update(cx, |sheet, cx| {
                 sheet.begin_loading(project.clone(), cx);
                 sheet.receive(
                     &project.id,
@@ -462,9 +466,8 @@ fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::Tes
         !view.read_with(cx, |view, cx| view
             .library
             .read(cx)
-            .add_from_git
-            .read(cx)
-            .is_shown()),
+            .existing_add_from_git()
+            .is_some_and(|sheet| sheet.read(cx).is_shown())),
         "Add from Git stayed"
     );
     assert!(
@@ -501,9 +504,8 @@ fn add_from_git_and_the_source_folder_sheet_close_at_a_switch(cx: &mut gpui::Tes
         !view.read_with(cx, |view, cx| view
             .library
             .read(cx)
-            .source_folder
-            .read(cx)
-            .is_shown()),
+            .existing_source_folder()
+            .is_some_and(|sheet| sheet.read(cx).is_shown())),
         "Change source folder stayed"
     );
     assert!(!has_dialog(cx), "Change source folder's dialog stayed");
@@ -787,7 +789,7 @@ fn a_settle_during_an_auto_trust_read_reads_again(cx: &mut gpui::TestAppContext)
     .unwrap_or_else(|error| panic!("{error}"));
     view.update_in(cx, |view, _, cx| {
         view.library
-            .update(cx, |library, cx| library.queue_refresh(true, cx));
+            .update(cx, |library, cx| library.queue_refresh(cx));
     });
     settle_library(cx);
     cx.executor()

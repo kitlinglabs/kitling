@@ -9,6 +9,7 @@ pub fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok([
         routes::resources::verify_scenarios::scenarios()?,
         routes::search::verify_scenarios::scenarios()?,
+        routes::instructions::verify_scenarios::scenarios()?,
         routes::verify_scenarios::scenarios()?,
         routes::discover::verify_scenarios::scenarios()?,
         routes::usage::verify_scenarios::scenarios()?,

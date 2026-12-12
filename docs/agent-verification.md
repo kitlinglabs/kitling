@@ -192,7 +192,7 @@ concatenates them. Prompts and Contexts, whose views sit directly under `routes/
 | evals | `load-failed` | `fixture "library"`, `read_eval_skills` `fail` | alert `evals-error` ("Couldn’t load eval results") with "Try again"; no loading panel, no empty state |
 | evals | `refresh-failed` | `fixture "library"`, `read_eval_skills` `fail` `after: 4` | four visits away and back (`cmd-1 cmd-6`): the results stay, status `evals-refresh-failed` ("Couldn’t refresh") with "Try again"; no `evals-error` |
 | evals | `busy-recovers` | `fixture "library"`, `read_eval_skills` `busy` `times: 4` | waits 4 s: the results; never "Try again", `evals-error`, or `evals-refresh-failed` on any frame |
-| settings | `general` | `fixture "library"` | "Show in Finder", "Copy path", "Run setup again", "Clear history", switch "Open at login" |
+| settings | `general` | `fixture "library"` | "Show in Finder", "Copy path", "Run setup again", "Clear history", switch "Open at login" (no code editor in the sandbox, so no "Open files in") |
 | settings | `harnesses-load-failed` | `fixture "library"`, `refresh` `fail` | opens Harnesses: alert `harness-settings-load-error` ("Couldn’t check your harnesses") with "Try again"; no `harness-settings-loading` panel |
 | settings | `harnesses-loading` | `fixture "library"`, `refresh` `hold` | opens Harnesses: the `harness-settings-loading` panel; no error |
 | settings | `sources-loading` | `fixture "library"`, `read_upstream` `hold` | opens Sources: status `sources-loading`; no failure, no empty state |

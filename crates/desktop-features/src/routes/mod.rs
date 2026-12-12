@@ -3,6 +3,7 @@
 pub(crate) mod contexts;
 pub(crate) mod discover;
 pub(crate) mod evals;
+pub(crate) mod instructions;
 pub(crate) mod library;
 pub(crate) mod paged_query_collection;
 pub(crate) mod prompts;

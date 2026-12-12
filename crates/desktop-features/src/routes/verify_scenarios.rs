@@ -8,11 +8,11 @@ use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
 
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
-        // Empty Prompts route offers creation in toolbar and empty state.
+        // Empty Prompts route offers creation in its empty state; the sidebar keeps New.
         Scenario::new(ScenarioRoute::Prompts, "empty", Seed::fixture())?
             .expect(Expectation::Count {
                 query: Query::button("New prompt"),
-                count: 2,
+                count: 1,
             })
             .expect(Expectation::Present(Query::heading("Prompts"))),
         // Saved prompt via ⌘S shows detail actions.
@@ -45,7 +45,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::heading("Contexts")))
             .expect(Expectation::Count {
                 query: Query::button("New context"),
-                count: 2,
+                count: 1,
             })
             .expect(Expectation::Present(Query::button("Import folder")))
             .expect(Expectation::Present(Query::button("Copy the request"))),

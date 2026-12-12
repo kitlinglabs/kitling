@@ -2698,3 +2698,30 @@ fn assert_no_library_served(handle: &SupervisorHandle) {
         "{found:?}"
     );
 }
+
+#[gpui::test]
+fn external_owner_lock_fails_without_waiting_for_in_process_release(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let location = storage::library_location::resolve_library_location(root.path())
+        .unwrap_or_else(|error| panic!("location: {error}"));
+    let _external_owner = runtime::owner::RuntimeOwner::acquire(&location)
+        .unwrap_or_else(|error| panic!("owner: {error}"));
+    let handle = cx.update(|app| {
+        ApplicationSupervisor::install_for_test(app);
+        app.global::<ApplicationSupervisor>().handle()
+    });
+
+    let started = std::time::Instant::now();
+    let result = cx.update(|app| handle.register_library_blocking(app, root.path()));
+    let elapsed = started.elapsed();
+
+    let error = result.err();
+    assert!(
+        matches!(error, Some(SupervisorError::LibraryInUse(_))),
+        "expected LibraryInUse, got {error:?}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(500),
+        "external lock should fail fast instead of waiting 2s; took {elapsed:?}"
+    );
+}

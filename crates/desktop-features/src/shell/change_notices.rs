@@ -102,8 +102,12 @@ impl KitlingDesktop {
                 this.announce_unexpected_quit(window, cx);
             }
         });
-        cx.observe_global_in::<CrashNotice>(window, |_, window, cx| {
-            if CrashNotice::pending(cx).is_none() {
+        cx.observe_global_in::<CrashNotice>(window, |this, window, cx| {
+            if CrashNotice::pending(cx).is_some() {
+                if window.root::<gpui_component::Root>().flatten().is_some() {
+                    this.announce_unexpected_quit(window, cx);
+                }
+            } else {
                 window.remove_notification::<UnexpectedQuitToast>(cx);
             }
         })

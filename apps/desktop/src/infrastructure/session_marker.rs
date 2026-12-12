@@ -21,6 +21,7 @@ use super::signals::SignalGuard;
 const SESSION_FILE: &str = "session";
 const PANIC_FILE: &str = "session.panic";
 
+#[derive(Clone)]
 pub(crate) struct SessionMarker {
     path: PathBuf,
 }

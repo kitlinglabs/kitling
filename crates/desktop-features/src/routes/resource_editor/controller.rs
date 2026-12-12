@@ -1,13 +1,12 @@
 //! Resource editor create, import, harness instruction, and sheet lifecycle workflows.
 
 use crate::presenters::user_operation_error;
-use crate::routes::library::library_projection::KindFilter;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resource_editor::drafts::clear_resource_draft;
 use crate::routes::resource_editor::editor_controller::{
     ResourceEditorController, ResourceEditorEvent,
 };
-use crate::routes::resource_editor::state::{EditorDraft, InstructionEditorContext};
+use crate::routes::resource_editor::state::{EditorDraft, EditorSurface, InstructionEditorContext};
 use crate::routes::resource_editor::{
     ResourceEditorBodyView, ResourceEditorHost, ResourceEditorMode, fields::editor_title,
     instruction_history_button, instruction_used_by, render_editor_sheet_footer,
@@ -15,7 +14,6 @@ use crate::routes::resource_editor::{
 };
 use crate::routes::settings::settings_route::{HeldNavigation, SettingsRoute};
 use crate::shell::native_sheet::{NativeSheetSpec, open_native_sheet, push_host_notification};
-use crate::shell::navigation::SettingsPage;
 use desktop_app::library_session::{LibraryMutationSubmissionError, LibraryOperationAdmission};
 use desktop_app::navigation::Route;
 use desktop_app::resource_edit_session::ResourceEditStatus;
@@ -105,22 +103,19 @@ const fn imported_resource_notification(has_active_harnesses: bool) -> &'static 
 #[derive(Clone, Debug)]
 pub(crate) struct CreateResourceContext {
     pub(crate) kind: ResourceKind,
-    pub(crate) return_scope: KindFilter,
     pub(crate) workspace: WorkspaceSelection,
     pub(crate) model_invocation: bool,
+    /// Whether the sheet shows its tags and automatic loading.
+    pub(crate) options_open: bool,
 }
 
 impl CreateResourceContext {
-    pub(crate) const fn new(
-        kind: ResourceKind,
-        return_scope: KindFilter,
-        workspace: WorkspaceSelection,
-    ) -> Self {
+    pub(crate) const fn new(kind: ResourceKind, workspace: WorkspaceSelection) -> Self {
         Self {
             kind,
-            return_scope,
             workspace,
             model_invocation: matches!(kind, ResourceKind::Skill),
+            options_open: false,
         }
     }
 
@@ -158,6 +153,12 @@ impl ResourceCreation {
     pub(crate) fn end_creation(&mut self) {
         self.context = None;
     }
+    const fn toggle_options(&mut self) {
+        if let Some(context) = self.context.as_mut() {
+            context.options_open = !context.options_open;
+        }
+    }
+
     pub(crate) fn set_create_model_invocation(&mut self, enabled: bool) {
         if let Some(context) = self.context.as_mut()
             && context.kind != ResourceKind::Instruction
@@ -198,6 +199,57 @@ impl ResourceEditorController {
         }
     }
 
+    /// The create sheet's kind switcher: the name's example follows the kind.
+    pub(crate) fn choose_create_kind(
+        &mut self,
+        kind: ResourceKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_editor_kind(kind, cx);
+        self.state
+            .update(cx, |state, cx| state.set_create_placeholders(window, cx));
+    }
+
+    /// The create sheet's Prompt or Context: this sheet gives way to that page's own new
+    /// draft, asking first if anything was typed here.
+    pub(crate) fn create_elsewhere(
+        &mut self,
+        held: HeldNavigation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_dirty(cx) {
+            self.confirm_discard(Some(held), window, cx);
+            return;
+        }
+        self.close_editor(cx);
+        cx.emit(ResourceEditorEvent::Discarded { resume: Some(held) });
+    }
+
+    /// The Project a create sheet adds to, by name, when it was opened from one.
+    pub(super) fn create_project_name(&self, cx: &App) -> Option<String> {
+        let context = self.creation.creation_context()?;
+        let WorkspaceSelection::Project(id) = &context.workspace else {
+            return None;
+        };
+        self.library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .as_deref()?
+            .projects
+            .iter()
+            .find(|project| project.id == *id)
+            .map(|project| project.name.clone())
+    }
+
+    pub(crate) fn toggle_create_options(&mut self, cx: &mut Context<Self>) {
+        self.creation.toggle_options();
+        // The create sheet's body observes only the editor state.
+        self.state.update(cx, |_, cx| cx.notify());
+    }
+
     pub(crate) fn new_resource_of_kind(
         &mut self,
         kind: ResourceKind,
@@ -213,10 +265,12 @@ impl ResourceEditorController {
         {
             return;
         }
-        let (return_scope, workspace) = {
-            let model = self.library_route.read(cx).model();
-            (model.kind_filter, model.workspace_selection.clone())
-        };
+        let workspace = self
+            .library_route
+            .read(cx)
+            .model()
+            .workspace_selection
+            .clone();
         if !self.state.update(cx, |state, cx| {
             state.start_editor(
                 ResourceAuthoringIntent::Create,
@@ -228,7 +282,7 @@ impl ResourceEditorController {
             return;
         }
         self.creation
-            .begin_creation(CreateResourceContext::new(kind, return_scope, workspace));
+            .begin_creation(CreateResourceContext::new(kind, workspace));
         self.state
             .update(cx, |state, cx| state.set_create_placeholders(window, cx));
         self.open_resource_create_dialog(window, cx);
@@ -325,8 +379,7 @@ impl ResourceEditorController {
         let Some((Some(resource_id), harness)) = pending else {
             return;
         };
-        let on_settings = self.shell_state.read(cx).route() == Route::Settings;
-        if !on_settings || self.settings_route.read(cx).page() != SettingsPage::Harnesses {
+        if self.shell_state.read(cx).route() != Route::Instructions {
             self.settings_route
                 .update(cx, SettingsRoute::drop_pending_instruction);
             return;
@@ -354,7 +407,34 @@ impl ResourceEditorController {
         if matches!(self.intent(cx), Some(ResourceAuthoringIntent::Update { resource_id: id, .. }) if id == resource_id)
         {
             self.update_state(cx, |state| state.instruction_context = Some(context));
+            // An instruction file opens to read, as a Resource's details do; Edit changes it.
+            self.state.update(cx, |state, cx| {
+                state.set_surface(EditorSurface::Preview, window, cx);
+            });
             self.preload_instruction_history(resource_id, sources, cx);
+        }
+    }
+
+    /// Edit on an instruction file: its Markdown, focused.
+    pub(crate) fn edit_instruction(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.set_surface(EditorSurface::Markdown, window, cx);
+        });
+    }
+
+    /// Cancel on an instruction file: back to reading it when nothing changed; otherwise asks
+    /// first, as Cancel in the Library does, and reopens it to read once discarded.
+    pub(crate) fn read_instruction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let reading_back = !self.is_dirty(cx)
+            && !state.is_saving()
+            && matches!(state.intent(), Some(ResourceAuthoringIntent::Update { .. }));
+        if reading_back {
+            self.state.update(cx, |state, cx| {
+                state.set_surface(EditorSurface::Preview, window, cx);
+            });
+        } else {
+            self.cancel_editor(window, cx);
         }
     }
 
@@ -375,7 +455,22 @@ impl ResourceEditorController {
         .into_iter()
         .find(|entry| entry.id == *resource_id)?;
         let harness = harness.or_else(|| entry.harnesses.first().copied())?;
+        // The file this harness reads, else any copy of it.
+        let path = self
+            .resource_route
+            .read(cx)
+            .selected_detail()
+            .filter(|detail| detail.resource.id == *resource_id)
+            .and_then(|detail| {
+                let sources = &detail.resource.sources;
+                sources
+                    .iter()
+                    .find(|source| source.harness == harness)
+                    .or_else(|| sources.first())
+                    .map(|source| source.logical_path.clone())
+            });
         Some(InstructionEditorContext {
+            path,
             harness,
             shared_with: entry
                 .harnesses
@@ -411,6 +506,7 @@ impl ResourceEditorController {
                     harness,
                     shared_with: Vec::new(),
                     file_name: None,
+                    path: None,
                 });
             }
             started
@@ -811,17 +907,23 @@ impl ResourceEditorController {
         });
     }
 
-    pub(crate) fn leave_harness_instruction(
+    /// New instructions for `harness`, in place of the file open: unsaved changes there are
+    /// settled first.
+    pub(crate) fn new_harness_instruction(
         &mut self,
+        harness: HarnessId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.intent(cx).is_some() {
-            self.cancel_editor(window, cx);
-        } else {
-            self.settings_route
-                .update(cx, SettingsRoute::close_instruction);
+            if self.is_dirty(cx) {
+                let held = HeldNavigation::Instruction((None, harness));
+                self.confirm_discard(Some(held), window, cx);
+                return;
+            }
+            self.clear_editor(cx);
         }
+        self.add_harness_instruction(harness, window, cx);
     }
 
     pub(crate) fn open_harness_instruction(

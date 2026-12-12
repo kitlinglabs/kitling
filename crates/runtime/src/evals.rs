@@ -288,7 +288,9 @@ pub struct EvalRunOptions {
     pub models: BTreeMap<HarnessId, EvalModel>,
     pub efforts: BTreeMap<HarnessId, EvalEffort>,
     pub this_run: ModelPins,
+    pub judge_harness: HarnessId,
     pub judge_model: EvalModel,
+    pub judge_effort: Option<EvalEffort>,
     pub cases: Vec<CaseId>,
     pub depth: RunDepth,
     pub timeout: Duration,
@@ -750,7 +752,9 @@ fn run_options(
         models: setup.models().clone(),
         efforts: setup.efforts().clone(),
         this_run: start.models.clone(),
+        judge_harness: setup.drafting_harness(),
         judge_model: setup.drafting_model().clone(),
+        judge_effort: setup.drafting_effort().cloned(),
         cases,
         depth,
         timeout: eval_runner::runner::DEFAULT_TRIAL_TIMEOUT,
@@ -872,7 +876,14 @@ fn plan_arms(
         .filter(|case| options.cases.is_empty() || options.cases.contains(&case.id))
         .collect();
     let depth = options.depth;
-    let judge = judge(&suite, &options.judge_model, environment, &lookup);
+    let judge = judge(
+        &suite,
+        options.judge_harness,
+        &options.judge_model,
+        options.judge_effort.as_ref(),
+        environment,
+        &lookup,
+    );
     let choices = run_models(
         &suite.pins().overridden_by(&options.this_run),
         &options.harnesses,
@@ -1909,44 +1920,52 @@ pub fn read_trial_stats(runtime: &LibraryRuntime) -> Result<TrialStats, EvalErro
 /// minutes: call it on a thread of its own; `cancel` stops it.
 pub fn draft_cases(
     environment: &EvalEnvironment,
+    harness: HarnessId,
     model: &EvalModel,
+    effort: Option<&EvalEffort>,
     source: &DraftSource,
     cancel: &AtomicBool,
 ) -> Result<Vec<DraftCase>, EvalError> {
     let lookup = environment.lookup();
-    let helper = claude_helper(environment, model.as_str(), &lookup)?;
+    let helper = eval_helper(environment, harness, model.as_str(), effort, &lookup)?;
     Ok(eval_runner::draft::draft_tests(
         &helper, source, &lookup, cancel,
     )?)
 }
 
-/// Claude Code on `model` for a question (a model judge, drafted cases), found the way the
-/// environment finds harnesses, so a stand-in environment never reaches the real one.
-fn claude_helper(
+/// One enabled harness on `model` for a question (a model judge, drafted cases), found the way
+/// the environment finds harnesses, so a stand-in environment never reaches the real one.
+fn eval_helper(
     environment: &EvalEnvironment,
+    harness: HarnessId,
     model: &str,
+    effort: Option<&EvalEffort>,
     lookup: Env<'_>,
-) -> Result<eval_runner::helper::ClaudeHelper, ProbeError> {
-    let setup = (environment.probe)(HarnessId::ClaudeCode, lookup)?;
-    Ok(eval_runner::helper::ClaudeHelper {
+) -> Result<eval_runner::helper::EvalHelper, ProbeError> {
+    let setup = (environment.probe)(harness, lookup)?;
+    Ok(eval_runner::helper::EvalHelper {
+        harness,
         command: setup.command,
         model: model.to_owned(),
+        effort: effort.map(|effort| effort.as_str().to_owned()),
     })
 }
 
-/// The model judge a suite needs, in Claude Code on `model`: `None` when no case is
-/// model-judged, or when Claude Code can't run (its graders then stay ungraded). The judge
-/// never follows the trials' model.
+/// The model judge a suite needs, on the setup's enabled `harness` and `model`: `None` when no
+/// case is model-judged, or when the harness can't run (its graders then stay ungraded). The
+/// judge never follows the trials' model.
 fn judge(
     suite: &EvalSuite,
+    harness: HarnessId,
     model: &EvalModel,
+    effort: Option<&EvalEffort>,
     environment: &EvalEnvironment,
     lookup: Env<'_>,
-) -> Option<eval_runner::helper::ClaudeHelper> {
+) -> Option<eval_runner::helper::EvalHelper> {
     if !suite.cases().iter().any(EvalCase::is_model_judged) {
         return None;
     }
-    claude_helper(environment, model.as_str(), lookup)
+    eval_helper(environment, harness, model.as_str(), effort, lookup)
         .inspect_err(|error| tracing::warn!(%error, "no model judge: llm graders stay ungraded"))
         .ok()
 }

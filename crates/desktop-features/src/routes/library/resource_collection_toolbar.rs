@@ -1,66 +1,58 @@
-//! Search, filter, sort, and layout controls owned by the Resource collection view.
+//! The collection's toolbar: the page's name with its count, or its On | Off choice, then search,
+//! Filter, and Sort. Active filters show as removable chips on a strip below it.
 
 use super::{CollectionEmitter, ResourceCollectionEvent, ResourceCollectionView};
-use crate::features::{
-    collection_route::search_field,
-    harness_icons::icon as harness_icon,
-    menu::checked_items,
-    resource_components::{off_icon, resource_kind_icon, tag_icon},
-};
+use crate::features::collection_route::search_field;
+use crate::features::harness_icons::icon as harness_icon;
+use crate::features::menu::checked_items;
+use crate::features::resource_components::{off_icon, tag_icon};
 use crate::routes::library::library_presenters::selection_bar_labels;
 use crate::routes::library::library_presenters::{
-    ResourceListPresentation, activity_window_label, resource_count_label, resource_sort_label,
-    resource_sort_uses_activity,
+    ResourceListPresentation, activity_window_label, kind_count_label, resource_count_label,
+    resource_sort_label, resource_sort_uses_activity,
 };
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
-use crate::routes::library::library_route::{LibraryCollectionView, LibraryRoute};
+use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::tag_presenters::{
-    REMOVE_SOURCE_FILTER, REMOVE_TAG_FILTER, TAG, UNTAGGED, sidebar_tag_label, source_filter_label,
+    REMOVE_SOURCE_FILTER, REMOVE_TAG_FILTER, TAG, UNTAGGED, source_filter_label, tag_count_label,
     tag_filter_label,
 };
-use crate::routes::resources::resource_presenters::OFF;
 use crate::routes::resources::selection::ManySelection;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, quiet_button, toolbar_button,
 };
-use desktop_ui::primitives::status::{Tone, announce, plain_status_line};
+use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
+use desktop_ui::primitives::status::announce;
+use desktop_ui::tokens::{PAGE_GUTTER, WINDOW_TOOLBAR_HEIGHT};
 use domain::harness::HarnessId;
 use engine::{
     insights::{activity::ActivityWindow, resource_ordering::ResourceSort},
-    queries::{ResourceFilterOperator, ResourceTagFilter},
+    queries::ResourceTagFilter,
 };
 use gpui::{
-    App, Context, Entity, Focusable as _, IntoElement, Role, WeakEntity, Window, div, prelude::*,
+    App, Context, Entity, Focusable as _, IntoElement, Role, SharedString, Window, div, prelude::*,
     px,
 };
-use gpui_base::{TestSupportExt as _, Toolbar};
+use gpui_base::{RadioGroup, TestSupportExt as _, Toolbar};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::InputState,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    tab::{Tab, TabBar},
-    tooltip::Tooltip,
 };
-use runtime::harness_catalog::harnesses as supported_harnesses;
 
-const SELECTION_BAR_HEIGHT: f32 = 45.;
+const FILTER_ICON_PATH: &str = "ui/list-filter.svg";
+pub(crate) const FILTER: &str = "Filter";
+const ON: &str = "On";
+const OFF: &str = "Off";
+/// One side of the On | Off choice: with its group's inset, as tall as the search field.
+const STATUS_CHOICE_HEIGHT: f32 = 22.;
+pub(crate) const CLEAR_ALL: &str = "Clear all";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ResourceFilterProperty {
-    Resource,
-    Harness,
-}
-
-impl ResourceFilterProperty {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Resource => "Resource",
-            Self::Harness => "Harness",
-        }
-    }
-}
+/// Below this width the toolbar drops the period from a usage sort, so the On | Off choice, the
+/// search field and Filter keep their room.
+const TIGHT_TOOLBAR_WIDTH: f32 = 700.;
 
 pub(crate) fn resource_filter_button(
     id: &'static str,
@@ -70,165 +62,193 @@ pub(crate) fn resource_filter_button(
     toolbar_button(id, cx).px_2().label(label)
 }
 
-fn resource_query_chip(
-    id: &'static str,
-    label: &'static str,
-    segments: [gpui::AnyElement; 4],
-    cx: &App,
-) -> impl IntoElement {
-    h_flex()
-        .id(id)
-        .role(Role::Group)
-        .aria_label(label)
-        .flex_shrink_0()
-        .rounded(px(6.))
-        .bg(cx.theme().muted.opacity(0.55))
-        .text_sm()
-        .children(segments)
-}
-
-const fn resource_operator_label(operator: ResourceFilterOperator) -> &'static str {
-    match operator {
-        ResourceFilterOperator::Is => "is",
-        ResourceFilterOperator::IsNot => "is not",
-    }
-}
-
-const fn resource_kind_filter_label(filter: KindFilter) -> &'static str {
-    match filter {
-        KindFilter::All => "All kinds",
-        KindFilter::Skill => "Skills",
-        KindFilter::Agent => "Agents",
-        KindFilter::Command => "Commands",
-        KindFilter::Instruction => "Instructions",
-    }
-}
-
-fn resource_filter_icon(filter: KindFilter) -> Icon {
-    filter.resource_kind().map_or_else(
-        || Icon::new(IconName::LayoutDashboard),
-        |kind| Icon::new(resource_kind_icon(kind)),
-    )
-}
-
-pub(super) fn harness_filter_label(
-    harness: Option<HarnessId>,
-    operator: ResourceFilterOperator,
-) -> String {
+pub(super) fn harness_filter_label(harness: Option<HarnessId>) -> String {
     harness.map_or_else(
         || "Available in: All".to_owned(),
         |harness| {
             format!(
-                "{}: {}",
-                if operator == ResourceFilterOperator::Is {
-                    "Available in"
-                } else {
-                    "Not available in"
-                },
+                "Available in: {}",
                 runtime::harness_catalog::display_name(harness)
             )
         },
     )
 }
 
-const RESOURCE_LAYOUTS: [LibraryCollectionView; 3] = [
-    LibraryCollectionView::List,
-    LibraryCollectionView::CompactList,
-    LibraryCollectionView::Grid,
-];
-
-fn resource_layout_tab(label: &'static str, icon: Icon) -> Tab {
-    Tab::new()
-        .icon(icon)
-        .aria_label(label)
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+/// The page's name over its rows: a kind's own page, or nothing where a header already names
+/// the page (a Project, a tag).
+pub(crate) const fn page_title(kind: KindFilter) -> Option<&'static str> {
+    match kind {
+        KindFilter::Skill => Some("Skills"),
+        KindFilter::Agent => Some("Agents"),
+        KindFilter::Command => Some("Commands"),
+        KindFilter::All | KindFilter::Instruction => None,
+    }
 }
 
-fn resource_harness_menu(
-    menu: PopupMenu,
-    harness: Option<HarnessId>,
-    emit: &CollectionEmitter,
-) -> PopupMenu {
-    let all = emit.clone();
-    let menu = menu.item(
-        PopupMenuItem::new("All harnesses")
-            .checked(harness.is_none())
-            .on_click(move |_, _, cx| {
-                all.emit(
-                    ResourceCollectionEvent::HarnessFilter {
-                        harness: None,
-                        reset_kind: false,
-                    },
-                    cx,
-                );
-            }),
-    );
-    let menu = checked_items(
-        menu,
-        supported_harnesses(),
-        |candidate| harness == Some(*candidate),
-        |candidate| runtime::harness_catalog::display_name(*candidate),
-        {
-            let emit = emit.clone();
-            move |candidate, _, cx| {
-                emit.emit(
-                    ResourceCollectionEvent::HarnessFilter {
-                        harness: Some(candidate),
-                        reset_kind: false,
-                    },
-                    cx,
-                );
-            }
-        },
-    )
-    .item(PopupMenuItem::separator());
-    let manage = emit.clone();
-    menu.item(
-        PopupMenuItem::new("Manage harnesses")
-            .icon(IconName::Settings)
-            .on_click(move |_, _, cx| {
-                manage.emit(ResourceCollectionEvent::ManageHarnesses, cx);
-            }),
+/// What the page lists, for its search field's placeholder.
+pub(crate) fn search_placeholder(kind: KindFilter) -> SharedString {
+    page_title(kind).map_or_else(
+        || "Search".into(),
+        |title| format!("Search {}", title.to_lowercase()).into(),
     )
 }
 
-fn resource_kind_menu(
-    menu: PopupMenu,
-    replacing: Option<ResourceFilterProperty>,
-    emit: &CollectionEmitter,
-    selected: KindFilter,
-) -> PopupMenu {
-    [
-        KindFilter::All,
-        KindFilter::Skill,
-        KindFilter::Agent,
-        KindFilter::Command,
-        KindFilter::Instruction,
-    ]
-    .into_iter()
-    .fold(menu, |menu, filter| {
-        let emit = emit.clone();
-        menu.item(
-            PopupMenuItem::new(resource_kind_filter_label(filter))
-                .icon(resource_filter_icon(filter))
-                .checked(filter == selected)
-                .on_click(move |_, _, cx| {
-                    emit.emit(
-                        ResourceCollectionEvent::KindFilter {
-                            filter,
-                            clear_harness: replacing == Some(ResourceFilterProperty::Harness),
-                        },
-                        cx,
-                    );
-                }),
-        )
+/// How many filters the Filter menu has narrowed the page by: a harness, a tag, a source, and Off
+/// where the menu offers it (`with_status`).
+fn active_filter_count(route: &LibraryRoute, with_status: bool) -> usize {
+    let model = route.model();
+    usize::from(with_status && model.only_off)
+        + usize::from(model.harness_filter.is_some())
+        + usize::from(model.tag_filter.is_some() && !model.tag_page)
+        + usize::from(model.source_filter.is_some())
+}
+
+fn count_item(
+    label: &str,
+    count: usize,
+    checked: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    let shown: SharedString = label.to_owned().into();
+    let accessible = format!("{label}, {}", resource_count_label(count));
+    PopupMenuItem::element(move |_, cx| {
+        h_flex()
+            .w_full()
+            .gap_4()
+            .justify_between()
+            .child(shown.clone())
+            .child(
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(count.to_string()),
+            )
     })
+    .accessibility_label(accessible)
+    .checked(checked)
+    .on_click(on_click)
+}
+
+/// Active harnesses eligible for the current page's Filter menu.
+///
+/// Only harnesses enabled and active in Kitling are offered (inactive harnesses can never
+/// return matches). On a single-kind page, harnesses that do not support that kind are omitted.
+/// Any currently selected harness filter stays listed so the user can still uncheck it if that
+/// harness was later turned off in Settings.
+fn filter_harnesses(route: &LibraryRoute, cx: &App) -> Vec<HarnessId> {
+    let model = route.model();
+    let mut harnesses: Vec<HarnessId> = cx
+        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .map_or_else(
+            || {
+                model
+                    .library_resource_page
+                    .as_deref()
+                    .map_or_default(|page| page.harness_counts.iter().map(|(h, _)| *h).collect())
+            },
+            |supervisor| supervisor.active_harnesses(cx),
+        );
+    if let Some(kind) = model.kind_filter.resource_kind() {
+        harnesses.retain(|harness| runtime::harness_catalog::supports_kind(*harness, kind));
+    }
+    if let Some(selected) = model.harness_filter
+        && !harnesses.contains(&selected)
+    {
+        harnesses.push(selected);
+    }
+    harnesses
+}
+
+/// Tag counts and untagged count for the current page's Filter menu, scoped to its resource
+/// kind, project, status, and other active filters.
+fn filter_tags(route: &LibraryRoute) -> (Vec<(String, usize)>, usize, Option<ResourceTagFilter>) {
+    let model = route.model();
+    // On a tag's page the page names its tag; a tag chosen here leaves the page.
+    let selected = (!model.tag_page)
+        .then(|| model.tag_filter.clone())
+        .flatten();
+    let page = route.projected_resource_rows().map(|(page, _)| page);
+    let (mut tags, untagged) = page.as_deref().map_or_else(
+        || (Vec::new(), 0),
+        |page| (page.tag_counts.clone(), page.untagged_count),
+    );
+    if let Some(ResourceTagFilter::Tag(name)) = &selected
+        && !tags.iter().any(|(tag, _)| tag == name)
+    {
+        let pos = tags.partition_point(|(tag, _)| tag.as_str() < name.as_str());
+        tags.insert(pos, (name.clone(), 0));
+    }
+    (tags, untagged, selected)
+}
+
+/// One flat menu, every choice visible at once: Harness, then Tag. `status` (how many are on, and
+/// off) leads it beside the details, where the toolbar has no room for its On | Off choice.
+fn filter_menu(
+    menu: PopupMenu,
+    route: &LibraryRoute,
+    status: Option<(usize, usize)>,
+    emit: &CollectionEmitter,
+    cx: &App,
+) -> PopupMenu {
+    let model = route.model();
+    let only_off = model.only_off;
+    let harness = model.harness_filter;
+    let mut has_section = false;
+    let menu = menu.when_some(status, |menu, (on, off)| {
+        has_section = true;
+        let item = |label, count, show_off: bool| {
+            let emit = emit.clone();
+            count_item(label, count, only_off == show_off, move |_, _, cx| {
+                emit.emit(ResourceCollectionEvent::OffFilter(show_off), cx);
+            })
+        };
+        menu.label("Status")
+            .item(item(ON, on, false))
+            .item(item(OFF, off, true))
+    });
+    let harnesses = filter_harnesses(route, cx);
+    let menu = if harnesses.is_empty() {
+        menu
+    } else {
+        let menu = if has_section { menu.separator() } else { menu };
+        has_section = true;
+        harnesses
+            .into_iter()
+            .fold(menu.label("Harness"), |menu, candidate| {
+                let emit = emit.clone();
+                let chosen = harness == Some(candidate);
+                menu.item(
+                    PopupMenuItem::new(runtime::harness_catalog::display_name(candidate))
+                        .checked(chosen)
+                        .on_click(move |_, _, cx| {
+                            emit.emit(
+                                ResourceCollectionEvent::HarnessFilter(
+                                    (!chosen).then_some(candidate),
+                                ),
+                                cx,
+                            );
+                        }),
+                )
+            })
+    };
+    let (tags, untagged, selected) = filter_tags(route);
+    let show_untagged = untagged > 0 || matches!(selected, Some(ResourceTagFilter::Untagged));
+    if tags.is_empty() && !matches!(selected, Some(ResourceTagFilter::Untagged)) {
+        return menu;
+    }
+    let menu = if has_section { menu.separator() } else { menu };
+    resource_tag_menu(
+        menu.label(TAG),
+        &tags,
+        show_untagged.then_some(untagged),
+        selected.as_ref(),
+        emit,
+    )
 }
 
 fn resource_tag_menu(
     menu: PopupMenu,
-    tags: &[engine::read_models::TagSummary],
-    untagged: usize,
+    tags: &[(String, usize)],
+    untagged: Option<usize>,
     selected: Option<&ResourceTagFilter>,
     emit: &CollectionEmitter,
 ) -> PopupMenu {
@@ -251,277 +271,93 @@ fn resource_tag_menu(
         .accessibility_label(label)
         .checked(checked)
         .on_click(move |_, _, cx| {
-            emit.emit(ResourceCollectionEvent::TagFilter(Some(filter.clone())), cx);
+            // Choosing the checked tag again clears it.
+            let chosen = (!checked).then(|| filter.clone());
+            emit.emit(ResourceCollectionEvent::TagFilter(chosen), cx);
         })
     };
-    tags.iter()
-        .fold(menu, |menu, tag| {
-            menu.item(item(
-                ResourceTagFilter::Tag(tag.name.clone()),
-                tag.name.clone(),
-                tag.resource_count,
-                sidebar_tag_label(tag),
-            ))
-        })
-        .item(PopupMenuItem::separator())
-        .item(item(
-            ResourceTagFilter::Untagged,
-            UNTAGGED.to_owned(),
-            untagged,
-            format!("{UNTAGGED}, {}", resource_count_label(untagged)),
+    let menu = tags.iter().fold(menu, |menu, (name, count)| {
+        menu.item(item(
+            ResourceTagFilter::Tag(name.clone()),
+            name.clone(),
+            *count,
+            tag_count_label(name, *count),
         ))
-}
-
-fn resource_property_menu(
-    menu: PopupMenu,
-    replacing: Option<ResourceFilterProperty>,
-    route: &Entity<LibraryRoute>,
-    emit: &CollectionEmitter,
-    window: &mut Window,
-    cx: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    let route = route.read(cx);
-    let kind = route.model().kind_filter;
-    let harness = route.model().harness_filter;
-    let only_off = route.model().only_off;
-    let tags = route
-        .model()
-        .library_status_read_model
-        .as_deref()
-        .map(|status| (route.shown_tags().into_owned(), status.untagged_count))
-        .filter(|(tags, _)| !tags.is_empty());
-    // On a tag's page the page names its tag; Filters › Tag then leaves the page.
-    let tag_filter = (!route.model().tag_page)
-        .then(|| route.model().tag_filter.clone())
-        .flatten();
-    let kind_emit = emit.clone();
-    let harness_emit = emit.clone();
-    let menu = menu
-        .submenu("Resource", window, cx, move |menu, _, _| {
-            resource_kind_menu(menu, replacing, &kind_emit, kind)
-        })
-        .submenu("Harness", window, cx, move |menu, _, _| {
-            checked_items(
-                menu,
-                supported_harnesses(),
-                |candidate| harness == Some(*candidate),
-                |candidate| runtime::harness_catalog::display_name(*candidate),
-                {
-                    let emit = harness_emit.clone();
-                    move |candidate, _, cx| {
-                        emit.emit(
-                            ResourceCollectionEvent::HarnessFilter {
-                                harness: Some(candidate),
-                                reset_kind: replacing == Some(ResourceFilterProperty::Resource),
-                            },
-                            cx,
-                        );
-                    }
-                },
-            )
-        });
-    // Filters (not a chip's property menu) also offers the Tag and Off filters,
-    // which have no property or operator of their own.
-    if replacing.is_some() {
+    });
+    let Some(untagged) = untagged else {
         return menu;
-    }
-    let tag_emit = emit.clone();
-    let menu = match tags {
-        Some((tags, untagged)) => menu.submenu(TAG, window, cx, move |menu, _, _| {
-            resource_tag_menu(menu, &tags, untagged, tag_filter.as_ref(), &tag_emit)
-        }),
-        None => menu,
     };
-    let off_emit = emit.clone();
-    menu.item(PopupMenuItem::separator()).item(
-        PopupMenuItem::new(OFF)
-            .icon(off_icon())
-            .checked(only_off)
-            .on_click(move |_, _, cx| {
-                off_emit.emit(ResourceCollectionEvent::OffFilter(!only_off), cx);
-            }),
-    )
+    let menu = if tags.is_empty() {
+        menu
+    } else {
+        menu.item(PopupMenuItem::separator())
+    };
+    menu.item(item(
+        ResourceTagFilter::Untagged,
+        UNTAGGED.to_owned(),
+        untagged,
+        format!("{UNTAGGED}, {}", resource_count_label(untagged)),
+    ))
 }
 
 impl ResourceCollectionView {
-    fn render_add_resource_filter(&self, disabled: bool, cx: &Context<Self>) -> gpui::AnyElement {
-        let emit = CollectionEmitter::new(cx);
-        let route = self.library_route.downgrade();
-        resource_filter_button("add-resource-filter", "Filters", cx)
-            .icon(IconName::Plus)
-            .disabled(disabled)
-            .tooltip("Add a Resource, Harness, Tag or Off filter")
-            .dropdown_menu(move |menu, window, cx| {
-                let Some(route) = route.upgrade() else {
-                    return menu;
-                };
-                resource_property_menu(menu, None, &route, &emit, window, cx)
-            })
-            .into_any_element()
-    }
-
-    fn render_filter_property(
+    fn render_filter_button(
         &self,
-        id: &'static str,
-        property: ResourceFilterProperty,
-        icon: Icon,
+        status: Option<(usize, usize)>,
+        disabled: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let emit = CollectionEmitter::new(cx);
         let route = self.library_route.downgrade();
-        resource_filter_button(id, property.label(), cx)
-            .icon(icon)
-            .accessibility_label(format!("Change {} filter property", property.label()))
-            .dropdown_menu(move |menu, window, cx| {
+        let route_ref = self.library_route.read(cx);
+        let active = active_filter_count(route_ref, status.is_some());
+        let has_harnesses = !filter_harnesses(route_ref, cx).is_empty();
+        let (tags, _, selected_tag) = filter_tags(route_ref);
+        let has_tags =
+            !tags.is_empty() || matches!(selected_tag, Some(ResourceTagFilter::Untagged));
+        let disabled = disabled || (active == 0 && status.is_none() && !has_harnesses && !has_tags);
+        let label: SharedString = if active == 0 {
+            FILTER.into()
+        } else {
+            format!("{FILTER} · {active}").into()
+        };
+        resource_filter_button("resource-filter", label, cx)
+            .icon(Icon::empty().path(FILTER_ICON_PATH))
+            // A narrowed page says so in the accent, never in the primary fill.
+            .when(active > 0, |button| {
+                button
+                    .bg(cx.theme().accent)
+                    .text_color(cx.theme().accent_foreground)
+            })
+            .disabled(disabled)
+            .accessibility_label(if active == 0 {
+                FILTER.to_owned()
+            } else {
+                format!("{FILTER}, {active} active")
+            })
+            .tooltip(if status.is_some() {
+                "Filter by status, harness, or tag"
+            } else {
+                "Filter by harness or tag"
+            })
+            .dropdown_menu(move |menu, _, cx| {
                 let Some(route) = route.upgrade() else {
                     return menu;
                 };
-                resource_property_menu(menu, Some(property), &route, &emit, window, cx)
+                filter_menu(menu, route.read(cx), status, &emit, cx)
             })
             .into_any_element()
     }
 
-    fn render_filter_operator(
+    fn render_chip(
         id: &'static str,
-        property: ResourceFilterProperty,
-        selected: ResourceFilterOperator,
+        label: SharedString,
+        icon: Option<gpui::AnyElement>,
+        remove: (&'static str, SharedString, ResourceCollectionEvent),
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let emit = CollectionEmitter::new(cx);
-        resource_filter_button(id, resource_operator_label(selected), cx)
-            .text_color(cx.theme().muted_foreground)
-            .accessibility_label(format!(
-                "{} operator: {}",
-                property.label(),
-                resource_operator_label(selected)
-            ))
-            .dropdown_menu(move |menu, _, _| {
-                checked_items(
-                    menu,
-                    [ResourceFilterOperator::Is, ResourceFilterOperator::IsNot],
-                    |operator| *operator == selected,
-                    |operator| resource_operator_label(*operator),
-                    {
-                        let emit = emit.clone();
-                        move |operator, _, cx| {
-                            emit.emit(
-                                ResourceCollectionEvent::FilterOperator { property, operator },
-                                cx,
-                            );
-                        }
-                    },
-                )
-            })
-            .into_any_element()
-    }
-
-    fn render_remove_filter(
-        id: &'static str,
-        property: ResourceFilterProperty,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let emit = CollectionEmitter::new(cx);
-        icon_button(
-            id,
-            format!("Remove {} filter", property.label()),
-            IconName::Close,
-            cx,
-        )
-        .text_color(cx.theme().muted_foreground)
-        .on_click(move |_, _, cx| {
-            emit.emit(
-                match property {
-                    ResourceFilterProperty::Resource => ResourceCollectionEvent::KindFilter {
-                        filter: KindFilter::All,
-                        clear_harness: false,
-                    },
-                    ResourceFilterProperty::Harness => ResourceCollectionEvent::RemoveHarnessFilter,
-                },
-                cx,
-            );
-        })
-        .into_any_element()
-    }
-
-    fn render_tag_filter(filter: &ResourceTagFilter, cx: &Context<Self>) -> gpui::AnyElement {
-        let emit = CollectionEmitter::new(cx);
-        let label = tag_filter_label(filter);
-        h_flex()
-            .id("resource-tag-filter-chip")
-            .test_support()
-            .role(Role::Group)
-            .aria_label(format!("{label} filter"))
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .pl_2()
-            .rounded(px(6.))
-            .bg(cx.theme().muted.opacity(0.55))
-            .text_sm()
-            .child(tag_icon().small())
-            .child(label)
-            .child(
-                icon_button("remove-tag-filter", REMOVE_TAG_FILTER, IconName::Close, cx)
-                    .text_color(cx.theme().muted_foreground)
-                    .on_click(move |_, _, cx| {
-                        emit.emit(ResourceCollectionEvent::TagFilter(None), cx);
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn render_source_filter(name: &str, cx: &Context<Self>) -> gpui::AnyElement {
-        let emit = CollectionEmitter::new(cx);
-        let label = source_filter_label(name);
-        h_flex()
-            .id("resource-source-filter-chip")
-            .test_support()
-            .role(Role::Group)
-            .aria_label(format!("{label} filter"))
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .pl_2()
-            .rounded(px(6.))
-            .bg(cx.theme().muted.opacity(0.55))
-            .text_sm()
-            .child(Icon::new(IconName::Globe).small())
-            .child(label)
-            .child(
-                icon_button(
-                    "remove-source-filter",
-                    REMOVE_SOURCE_FILTER,
-                    IconName::Close,
-                    cx,
-                )
-                .text_color(cx.theme().muted_foreground)
-                .on_click(move |_, _, cx| {
-                    emit.emit(ResourceCollectionEvent::RemoveSourceFilter, cx);
-                }),
-            )
-            .into_any_element()
-    }
-
-    fn render_off_filter(cx: &Context<Self>) -> gpui::AnyElement {
-        Self::render_flag_filter(
-            "resource-off-filter-chip",
-            OFF,
-            off_icon(),
-            "remove-off-filter",
-            ResourceCollectionEvent::OffFilter(false),
-            cx,
-        )
-    }
-
-    fn render_flag_filter(
-        id: &'static str,
-        label: &'static str,
-        icon: Icon,
-        remove_id: &'static str,
-        remove: ResourceCollectionEvent,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let emit = CollectionEmitter::new(cx);
+        let (remove_id, remove_label, event) = remove;
         h_flex()
             .id(id)
             .test_support()
@@ -529,110 +365,294 @@ impl ResourceCollectionView {
             .aria_label(format!("{label} filter"))
             .flex_shrink_0()
             .items_center()
-            .gap_2()
+            .gap_1p5()
             .pl_2()
             .rounded(px(6.))
-            .bg(cx.theme().muted.opacity(0.55))
+            .bg(cx.theme().accent)
+            .text_color(cx.theme().accent_foreground)
             .text_sm()
-            .child(icon.small())
+            .children(icon)
             .child(label)
             .child(
-                icon_button(
-                    remove_id,
-                    format!("Remove {label} filter"),
-                    IconName::Close,
-                    cx,
-                )
-                .text_color(cx.theme().muted_foreground)
-                .on_click(move |_, _, cx| {
-                    emit.emit(remove.clone(), cx);
-                }),
+                icon_button(remove_id, remove_label, IconName::Close, cx)
+                    .text_color(cx.theme().accent_foreground)
+                    .on_click(move |_, _, cx| emit.emit(event.clone(), cx)),
             )
             .into_any_element()
     }
 
-    fn render_resource_harness_filter(
+    /// The strip under the toolbar naming each active filter, each removable, and Clear all.
+    /// Off is the toolbar's own choice, not a chip.
+    fn render_filter_chips(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let model = self.library_route.read(cx).model();
+        let harness = model.harness_filter;
+        let tag_filter = (!model.tag_page)
+            .then(|| model.tag_filter.clone())
+            .flatten();
+        let source = model
+            .source_filter
+            .as_ref()
+            .map(|filter| filter.name.clone());
+        if harness.is_none() && tag_filter.is_none() && source.is_none() {
+            return None;
+        }
+        let dark = cx.theme().mode.is_dark();
+        Some(
+            h_flex()
+                .id("resource-filter-chips")
+                .role(Role::Group)
+                .aria_label("Active filters")
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .px(px(PAGE_GUTTER))
+                .py_1p5()
+                .when_some(harness, |strip, harness| {
+                    strip.child(Self::render_chip(
+                        "resource-harness-filter-chip",
+                        harness_filter_label(Some(harness)).into(),
+                        Some(harness_icon(harness, dark).into_any_element()),
+                        (
+                            "remove-harness-filter",
+                            "Remove Harness filter".into(),
+                            ResourceCollectionEvent::RemoveHarnessFilter,
+                        ),
+                        cx,
+                    ))
+                })
+                .when_some(tag_filter, |strip, filter| {
+                    strip.child(Self::render_chip(
+                        "resource-tag-filter-chip",
+                        tag_filter_label(&filter).into(),
+                        Some(tag_icon().small().into_any_element()),
+                        (
+                            "remove-tag-filter",
+                            REMOVE_TAG_FILTER.into(),
+                            ResourceCollectionEvent::TagFilter(None),
+                        ),
+                        cx,
+                    ))
+                })
+                .when_some(source, |strip, name| {
+                    strip.child(Self::render_chip(
+                        "resource-source-filter-chip",
+                        source_filter_label(&name).into(),
+                        Some(Icon::new(IconName::Globe).small().into_any_element()),
+                        (
+                            "remove-source-filter",
+                            REMOVE_SOURCE_FILTER.into(),
+                            ResourceCollectionEvent::RemoveSourceFilter,
+                        ),
+                        cx,
+                    ))
+                })
+                .child(
+                    quiet_button("clear-resource-filters", cx)
+                        .small()
+                        .label(CLEAR_ALL)
+                        .accessibility_label("Clear all filters")
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ResourceCollectionEvent::ClearFilters);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// `On 128 | Off 46` beside the page's name: which side the page lists, and how many the search
+    /// and filters match on each. `counts` is missing until a page is read.
+    fn render_status_choice(
+        kind: KindFilter,
+        only_off: bool,
+        counts: Option<(usize, usize)>,
+        cx: &Context<Self>,
+    ) -> RadioGroup {
+        let side = |id: &'static str, label: &'static str, count: Option<usize>, show_off: bool| {
+            let select = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                cx.emit(ResourceCollectionEvent::OffFilter(show_off));
+            });
+            let accessible = count.map_or_else(
+                || label.to_owned(),
+                |count| format!("{label}, {}", kind_count_label(kind, count)),
+            );
+            // The words say which side is which; the dot repeats it in color.
+            let dot = if show_off {
+                cx.theme().muted_foreground
+            } else {
+                cx.theme().success
+            };
+            segmented_choice(id, accessible, only_off == show_off, false, cx)
+                .h(px(STATUS_CHOICE_HEIGHT))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_xs()
+                .whitespace_nowrap()
+                .on_change(move |_, event, window, cx| select(event, window, cx))
+                .child(div().flex_none().size(px(6.)).rounded_full().bg(dot))
+                .child(label)
+                .children(count.map(|count| count.to_string()))
+        };
+        segmented_radio_group("resource-status", "Show", cx)
+            .self_center()
+            .flex_none()
+            .gap_0()
+            .p(px(2.))
+            .child(side(
+                "resource-status-on",
+                ON,
+                counts.map(|(on, _)| on),
+                false,
+            ))
+            .child(side(
+                "resource-status-off",
+                OFF,
+                counts.map(|(_, off)| off),
+                true,
+            ))
+    }
+
+    #[allow(clippy::too_many_lines)] // One toolbar row, read left to right.
+    pub(super) fn render_resource_results_header(
         &self,
-        harness: HarnessId,
-        operator: ResourceFilterOperator,
+        presentation: ResourceListPresentation,
+        total_count: Option<usize>,
+        (on_count, off_count): (usize, usize),
+        library_is_empty: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let emit = CollectionEmitter::new(cx);
-        let short = operator == ResourceFilterOperator::Is;
-        let value = toolbar_button("resource-harness-filter", cx)
-            .px_2()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(harness_icon(harness, cx.theme().mode.is_dark()))
-                    .child(runtime::harness_catalog::display_name(harness)),
-            )
-            .accessibility_label(harness_filter_label(Some(harness), operator))
-            .dropdown_menu(move |menu, _, _| {
-                let menu = resource_harness_menu(menu, Some(harness), &emit);
-                if !short {
-                    return menu;
-                }
-                let exclude = emit.clone();
-                menu.item(PopupMenuItem::separator()).item(
-                    PopupMenuItem::new(harness_filter_label(
-                        Some(harness),
-                        ResourceFilterOperator::IsNot,
-                    ))
-                    .on_click(move |_, _, cx| {
-                        exclude.emit(
-                            ResourceCollectionEvent::FilterOperator {
-                                property: ResourceFilterProperty::Harness,
-                                operator: ResourceFilterOperator::IsNot,
-                            },
-                            cx,
-                        );
-                    }),
-                )
-            });
-        if short {
-            return h_flex()
-                .id("resource-harness-filter-chip")
+        let route = self.library_route.read(cx);
+        let model = route.model();
+        let selected_sort = model.resource_sort;
+        let selected_window = model.activity_window;
+        let only_off = model.only_off;
+        let on_tag_page = model.tag_page;
+        let on_project_page = model.workspace_selection.project_id().is_some();
+        let title = (!on_tag_page
+            && matches!(
+                model.workspace_selection,
+                desktop_app::workspace_selection::WorkspaceSelection::GlobalVault
+            ))
+        .then(|| page_title(model.kind_filter))
+        .flatten();
+        let placeholder = search_placeholder(model.kind_filter);
+        let search = model.search.clone();
+        let unused = nothing_used(route, selected_sort);
+        // Beside the details the toolbar is one row: the On | Off choice moves into Filter, and the
+        // search field is an icon until it is opened or holds a query.
+        let narrow = presentation == ResourceListPresentation::MasterDetail;
+        let search_collapsed = narrow && !self.search_open && search.read(cx).value().is_empty();
+        // A tag's page lists both sides together. With nothing off there is nothing to choose,
+        // except the way back from an empty Off side.
+        let show_status = !narrow && (only_off || (!on_tag_page && off_count > 0));
+        let kind = model.kind_filter;
+        // Before the first page loads, or once it failed, there is no count to give.
+        let counts = total_count.map(|_| (on_count, off_count));
+        v_flex_header(
+            h_flex()
+                .id("resource-results-header")
+                .test_support()
                 .role(Role::Group)
-                .aria_label("Harness filter")
-                .flex_shrink_0()
-                .rounded(px(6.))
-                .bg(cx.theme().muted.opacity(0.55))
-                .text_sm()
-                .child(value)
-                .child(Self::render_remove_filter(
-                    "remove-harness-filter",
-                    ResourceFilterProperty::Harness,
-                    cx,
-                ))
-                .into_any_element();
-        }
-        resource_query_chip(
-            "resource-harness-filter-chip",
-            "Harness filter",
-            [
-                self.render_filter_property(
-                    "resource-harness-property",
-                    ResourceFilterProperty::Harness,
-                    Icon::empty().path(crate::features::resource_components::HARNESS_ICON_PATH),
-                    cx,
+                .aria_label("Library results")
+                .items_center()
+                .overflow_hidden()
+                .gap_2()
+                .px(px(PAGE_GUTTER))
+                .h(px(WINDOW_TOOLBAR_HEIGHT))
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    h_flex()
+                        .id("resource-page-title")
+                        .test_support()
+                        .min_w_0()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_2()
+                        .when_some(title, |this, title| {
+                            this.child(
+                                div()
+                                    .id("resource-page-name")
+                                    .test_support()
+                                    .text_base()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .whitespace_nowrap()
+                                    .child(title),
+                            )
+                        })
+                        .when_some(total_count, |this, count| {
+                            let summary = div()
+                                .id("resource-result-summary")
+                                .test_support()
+                                .role(Role::Status)
+                                .aria_label(resource_count_label(count));
+                            this.child(if show_status || on_project_page {
+                                // The choice, or a Project's header, shows the count; this only
+                                // says it.
+                                summary.absolute().size_0().child(announce(
+                                    "resource-result-summary",
+                                    resource_count_label(count),
+                                ))
+                            } else {
+                                summary
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .whitespace_nowrap()
+                                    .child(count.to_string())
+                            })
+                        })
+                        .when(show_status, |this| {
+                            this.child(Self::render_status_choice(kind, only_off, counts, cx))
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .id("resource-display-controls")
+                        .role(Role::Group)
+                        .aria_label("Search, filter, and sort")
+                        .flex_1()
+                        // Sort's words, not its button's 8px of padding, end at the gutter.
+                        .mr_neg_2()
+                        .min_w_0()
+                        .justify_end()
+                        .gap_1()
+                        .map(|bar| {
+                            if search_collapsed {
+                                bar.child(Self::render_search_toggle(&search, &placeholder, cx))
+                            } else {
+                                bar.child(
+                                    search_field(
+                                        "resource-search-control",
+                                        &search,
+                                        placeholder.clone(),
+                                        cx,
+                                    )
+                                    // Grows into the row's free width up to a readable measure.
+                                    .flex_1()
+                                    .min_w(px(72.))
+                                    .max_w(px(280.))
+                                    .test_support(),
+                                )
+                            }
+                        })
+                        .child(self.render_filter_button(
+                            (narrow && !on_tag_page).then_some((on_count, off_count)),
+                            library_is_empty,
+                            cx,
+                        ))
+                        .child(Self::render_resource_sort_filter(
+                            selected_sort,
+                            selected_window,
+                            unused,
+                            library_is_empty,
+                            self.toolbar_width < px(TIGHT_TOOLBAR_WIDTH),
+                            cx,
+                        )),
                 ),
-                Self::render_filter_operator(
-                    "resource-harness-operator",
-                    ResourceFilterProperty::Harness,
-                    operator,
-                    cx,
-                ),
-                value.into_any_element(),
-                Self::render_remove_filter(
-                    "remove-harness-filter",
-                    ResourceFilterProperty::Harness,
-                    cx,
-                ),
-            ],
+            self.render_filter_chips(cx),
             cx,
         )
-        .into_any_element()
     }
 
     fn render_resource_sort_filter(
@@ -640,6 +660,7 @@ impl ResourceCollectionView {
         period: ActivityWindow,
         unused: bool,
         disabled: bool,
+        tight: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let view = cx.weak_entity();
@@ -653,7 +674,13 @@ impl ResourceCollectionView {
         } else {
             resource_sort_label(selected).to_owned()
         };
-        resource_filter_button("resource-sort", trigger.clone(), cx)
+        // Short of width, the menu and the button's name still give the period.
+        let shown = if tight {
+            resource_sort_label(selected).to_owned()
+        } else {
+            trigger.clone()
+        };
+        resource_filter_button("resource-sort", shown, cx)
             .icon(IconName::SortAscending)
             .disabled(disabled)
             // Nothing on the page was used in the period: say why the order is by name.
@@ -710,288 +737,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    fn render_resource_kind_filter(
-        &self,
-        selected: KindFilter,
-        operator: ResourceFilterOperator,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let emit = CollectionEmitter::new(cx);
-        let value = resource_filter_button(
-            "resource-kind-filter",
-            resource_kind_filter_label(selected),
-            cx,
-        )
-        .accessibility_label(format!(
-            "Resource value: {}",
-            resource_kind_filter_label(selected)
-        ))
-        .dropdown_menu(move |menu, _, _| resource_kind_menu(menu, None, &emit, selected));
-        resource_query_chip(
-            "resource-kind-filter-chip",
-            "Resource filter",
-            [
-                self.render_filter_property(
-                    "resource-kind-property",
-                    ResourceFilterProperty::Resource,
-                    resource_filter_icon(selected),
-                    cx,
-                ),
-                Self::render_filter_operator(
-                    "resource-kind-operator",
-                    ResourceFilterProperty::Resource,
-                    operator,
-                    cx,
-                ),
-                value.into_any_element(),
-                Self::render_remove_filter(
-                    "remove-kind-filter",
-                    ResourceFilterProperty::Resource,
-                    cx,
-                ),
-            ],
-            cx,
-        )
-        .into_any_element()
-    }
-
-    fn render_layout_switcher(
-        selected_collection_view: LibraryCollectionView,
-        view: WeakEntity<Self>,
-    ) -> impl IntoElement {
-        TabBar::new("resource-layout-switcher")
-            .segmented()
-            .when_some(
-                RESOURCE_LAYOUTS
-                    .iter()
-                    .position(|layout| *layout == selected_collection_view),
-                TabBar::selected_index,
-            )
-            .child(resource_layout_tab(
-                "List view",
-                Icon::empty().path("ui/list.svg"),
-            ))
-            .child(resource_layout_tab(
-                "Compact list view",
-                Icon::empty().path("ui/list-compact.svg"),
-            ))
-            .child(resource_layout_tab(
-                "Grid view",
-                Icon::new(IconName::LayoutDashboard),
-            ))
-            .on_click(move |index, window, cx| {
-                let Some(layout) = RESOURCE_LAYOUTS.get(*index).copied() else {
-                    return;
-                };
-                let _ = view.update(cx, |this, cx| {
-                    this.set_collection_view(layout, cx);
-                    this.focus(window, cx);
-                });
-            })
-    }
-
-    pub(super) fn render_resource_results_header(
-        &self,
-        presentation: ResourceListPresentation,
-        total_count: Option<usize>,
-        off_count: usize,
-        library_is_empty: bool,
-        rows_shown: bool,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let route = self.library_route.read(cx);
-        let selected_sort = route.model().resource_sort;
-        let selected_window = route.model().activity_window;
-        let only_off = route.model().only_off;
-        let on_tag_page = route.model().tag_page;
-        let selected_collection_view =
-            presentation.collection_view(route.model().preferred_collection_view);
-        let search = route.model().search.clone();
-        // Before the first page loads, or once it failed, there is no count to give.
-        let result_summary = total_count.map(resource_count_label);
-        let unused = nothing_used(route, selected_sort);
-        let view = cx.weak_entity();
-        // Beside the details the toolbar is one row: no count or view switcher, and the filter
-        // field is an icon until it is opened or holds a query.
-        let narrow = presentation == ResourceListPresentation::MasterDetail;
-        let search_collapsed = narrow && !self.search_open && search.read(cx).value().is_empty();
-        let show_off_count = !narrow && !only_off && !on_tag_page && off_count > 0;
-
-        div()
-            .id("resource-results-header")
-            .role(Role::Group)
-            .aria_label("Library results")
-            .flex()
-            .items_center()
-            .when(!narrow, gpui::Styled::flex_wrap)
-            .when(narrow, gpui::Styled::overflow_hidden)
-            .gap_2()
-            .px_4()
-            .py_2()
-            // The row continues the window's titlebar as one toolbar surface, so only its lower
-            // edge is ruled.
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .when_some(
-                result_summary.filter(|_| !narrow),
-                |this, result_summary| {
-                    this.child(Self::render_results_summary(
-                        result_summary,
-                        show_off_count,
-                        off_count,
-                        cx,
-                    ))
-                },
-            )
-            .child(self.render_filter_chips(library_is_empty, narrow, cx))
-            .child(
-                h_flex()
-                    .id("resource-display-controls")
-                    .role(Role::Group)
-                    .aria_label("Sort and display")
-                    .flex_1()
-                    .when(!narrow, |this| this.min_w(px(220.)).flex_wrap())
-                    .justify_end()
-                    .gap_1()
-                    .map(|bar| {
-                        if search_collapsed {
-                            bar.child(Self::render_search_toggle(&search, cx))
-                        } else {
-                            bar.child(
-                                search_field(
-                                    "resource-search-control",
-                                    &search,
-                                    "Search resources",
-                                    cx,
-                                )
-                                // Grows into the row's free width, so a wrapped row starts flush with the result count
-                                // rather than leaving the slack on the field's leading side. Its minimum leaves room for
-                                // the Select icon, so a 720 px window keeps the toolbar on one row.
-                                .flex_1()
-                                .min_w(px(120.))
-                                .max_w(px(360.))
-                                .test_support(),
-                            )
-                        }
-                    })
-                    .child(Self::render_resource_sort_filter(
-                        selected_sort,
-                        selected_window,
-                        unused,
-                        library_is_empty,
-                        cx,
-                    ))
-                    // Select starts choosing several Resources, for a bulk Delete.
-                    .when(rows_shown, |bar| {
-                        bar.child(Self::render_select_button(presentation, cx))
-                    })
-                    .when(!narrow && !library_is_empty, |bar| {
-                        bar.child(Self::render_layout_switcher(selected_collection_view, view))
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn render_results_summary(
-        result_summary: String,
-        show_off_count: bool,
-        off_count: usize,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        h_flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_1p5()
-            .child(
-                plain_status_line("resource-result-summary", result_summary, Tone::Neutral, cx)
-                    .flex_shrink_0()
-                    .whitespace_nowrap(),
-            )
-            .when(show_off_count, |summary| {
-                let accessible_label = if off_count == 1 {
-                    "Show 1 off resource".to_owned()
-                } else {
-                    format!("Show {off_count} off resources")
-                };
-                summary
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("·"),
-                    )
-                    .child(
-                        quiet_button("resource-off-count", cx)
-                            .xsmall()
-                            .px_1p5()
-                            .label(format!("{off_count} off"))
-                            .accessibility_label(accessible_label)
-                            .tooltip("Show turned-off resources")
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(ResourceCollectionEvent::OffFilter(true));
-                            })),
-                    )
-            })
-    }
-
-    fn render_filter_chips(
-        &self,
-        library_is_empty: bool,
-        narrow: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let model = self.library_route.read(cx).model();
-        let (selected_kind, kind_operator) = (model.kind_filter, model.kind_operator);
-        let (harness, harness_operator) = (model.harness_filter, model.harness_operator);
-        let only_off = model.only_off;
-        // A tag's page names its tag in its header, not in a chip.
-        let tag_filter = (!model.tag_page)
-            .then(|| model.tag_filter.clone())
-            .flatten();
-        let source_name = model
-            .source_filter
-            .as_ref()
-            .map(|filter| filter.name.clone());
-        h_flex()
-            .id("resource-filter-chips")
-            .role(Role::Group)
-            .aria_label("Library filters")
-            .when(!narrow, gpui::Styled::flex_wrap)
-            .gap_1()
-            .when(selected_kind != KindFilter::All, |bar| {
-                bar.child(self.render_resource_kind_filter(selected_kind, kind_operator, cx))
-            })
-            .when_some(harness, |bar, selected| {
-                bar.child(self.render_resource_harness_filter(selected, harness_operator, cx))
-            })
-            .when_some(tag_filter, |bar, filter| {
-                bar.child(Self::render_tag_filter(&filter, cx))
-            })
-            .when_some(source_name, |bar, name| {
-                bar.child(Self::render_source_filter(&name, cx))
-            })
-            .when(only_off, |bar| bar.child(Self::render_off_filter(cx)))
-            .child(self.render_add_resource_filter(library_is_empty, cx))
-    }
-
-    fn render_select_button(
-        presentation: ResourceListPresentation,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let button = if presentation == ResourceListPresentation::FullCanvas {
-            toolbar_button("resource-select-many", cx)
-                .px_2()
-                .label("Select")
-        } else {
-            icon_button("resource-select-many", "Select", IconName::CircleCheck, cx)
-        };
-        button
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.start_selecting(window, cx);
-            }))
-            .into_any_element()
-    }
-
     pub(super) fn render_selection_bar(
         &self,
         many: &ManySelection,
@@ -1019,9 +764,9 @@ impl ResourceCollectionView {
             .aria_label("Selection")
             .items_center()
             .gap_2()
-            .px_4()
-            .py_2()
-            .min_h(px(SELECTION_BAR_HEIGHT))
+            .px(px(PAGE_GUTTER))
+            .h(px(WINDOW_TOOLBAR_HEIGHT))
+            .flex_none()
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
@@ -1094,12 +839,16 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    fn render_search_toggle(search: &Entity<InputState>, cx: &Context<Self>) -> gpui::AnyElement {
+    fn render_search_toggle(
+        search: &Entity<InputState>,
+        label: &SharedString,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
         let view = cx.weak_entity();
         let search = search.clone();
         icon_button(
             "resource-search-toggle",
-            "Search resources",
+            label.clone(),
             IconName::Search,
             cx,
         )
@@ -1112,6 +861,26 @@ impl ResourceCollectionView {
         })
         .into_any_element()
     }
+}
+
+/// The toolbar row and, under it, the active filters' strip, ruled off from the rows.
+fn v_flex_header(
+    row: impl IntoElement,
+    chips: Option<gpui::AnyElement>,
+    cx: &App,
+) -> gpui::AnyElement {
+    gpui_component::v_flex()
+        .w_full()
+        .child(row)
+        .when_some(chips, |this, chips| {
+            this.child(
+                div()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(chips),
+            )
+        })
+        .into_any_element()
 }
 
 fn nothing_used(route: &LibraryRoute, sort: ResourceSort) -> bool {

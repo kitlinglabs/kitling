@@ -826,7 +826,7 @@ fn back_from_an_edited_prompt_keeps_the_draft(cx: &mut gpui::TestAppContext) {
     assert!(!cx.has_pending_prompt(), "Back asks nothing");
     assert_eq!(
         shell.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
-        Route::Resources
+        Route::Skills
     );
     view.read_with(cx, |view, cx| {
         assert_eq!(view.selected_prompt_id(), Some(&prompt.id));
@@ -930,7 +930,7 @@ fn history_never_reopens_a_prompt_deleted_elsewhere(cx: &mut gpui::TestAppContex
     });
     crate::test_harness::settle_library(cx);
     shell.update_in(cx, |shell, window, cx| {
-        shell.show_resources(&crate::actions::ShowResources, window, cx);
+        shell.show_skills(&crate::actions::ShowSkills, window, cx);
     });
     crate::test_harness::settle_library(cx);
     // Deleted through the Library itself, as an agent would: this window is never told.

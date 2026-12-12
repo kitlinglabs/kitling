@@ -107,7 +107,7 @@ fn show_detail_pane(
     detail: engine::read_models::ResourceDetail,
     cx: &mut gpui::TestAppContext,
 ) -> (Entity<KitlingDesktop>, &mut gpui::VisualTestContext) {
-    let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
+    let (view, harness, cx) = mount(cx, Route::Skills, 0, ResourceDetailHarness::new);
     view.update_in(cx, |view, window, cx| {
         select_resource(view, "resource-1", Some(true), cx);
         view.resource_route
@@ -116,6 +116,26 @@ fn show_detail_pane(
     harness.update_in(cx, ResourceDetailHarness::detail);
     settle(cx);
     (view, cx)
+}
+
+/// Mounts the detail pane as a mixed list (a Project's All tab) shows it, where Type shows.
+fn show_mixed_detail_pane(
+    detail: engine::read_models::ResourceDetail,
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<KitlingDesktop>, &mut gpui::VisualTestContext) {
+    let (view, cx) = show_detail_pane(detail, cx);
+    view.update(cx, |view, cx| {
+        view.library_route.update(cx, |route, cx| {
+            route.set_kind_filter(crate::routes::library::library_projection::KindFilter::All);
+            cx.notify();
+        });
+    });
+    settle(cx);
+    (view, cx)
+}
+
+fn has(window: &Window, id: &'static str) -> bool {
+    gpui_base::test_support::find(window, &[], &id.into()).is_some()
 }
 
 /// A detail whose Claude Code user Target the plugin acme-tools provides, every adopted copy
@@ -229,7 +249,7 @@ fn installed_nowhere_detail_offers_delete_from_library(cx: &mut gpui::TestAppCon
     use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
     use domain::resource::SourceStatus;
     use std::{cell::Cell, rc::Rc};
-    let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
+    let (view, harness, cx) = mount(cx, Route::Skills, 0, ResourceDetailHarness::new);
     let show = |statuses: &[SourceStatus], cx: &mut gpui::VisualTestContext| {
         let detail = detail_with_sources(statuses);
         view.update_in(cx, |view, window, cx| {
@@ -279,16 +299,17 @@ fn installed_nowhere_detail_offers_delete_from_library(cx: &mut gpui::TestAppCon
 
 /// An installed Resource shows its Type and Harnesses avatar stack in the facts strip, and no
 /// legacy identity or usage row.
+/// On a kind's own page the details leave out Type: the page already names the kind.
 #[gpui::test]
-fn an_installed_resource_shows_type_and_harness_stack(cx: &mut gpui::TestAppContext) {
+fn an_installed_resource_shows_its_harness_stack_and_no_type_on_its_page(
+    cx: &mut gpui::TestAppContext,
+) {
     let (_, cx) = show_detail_pane(
         detail_with_sources(&[domain::resource::SourceStatus::InSync]),
         cx,
     );
     cx.update(|window, _| {
-        let kind = desktop_ui::rendered_node(window, "resource-type-fact");
-        assert_eq!(kind.role(), Some(gpui::Role::Label));
-        assert_eq!(kind.label(), Some("Skill"));
+        assert!(!has(window, "resource-type-fact"), "Skills names the kind");
         let stack = desktop_ui::rendered_node(window, "resource-harnesses-stack");
         assert_eq!(stack.role(), Some(gpui::Role::Group));
         assert_eq!(stack.label(), Some("Claude Code"));
@@ -363,7 +384,7 @@ fn an_instruction_override_shows_one_status_line(cx: &mut gpui::TestAppContext) 
 fn replace_and_keep_send_their_own_intent(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::TakenFileChoice;
     use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
-    let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
+    let (view, harness, cx) = mount(cx, Route::Skills, 0, ResourceDetailHarness::new);
     view.update_in(cx, |view, window, cx| {
         select_resource(view, "resource-1", Some(true), cx);
         view.resource_route.update(cx, |route, cx| {
@@ -946,7 +967,7 @@ fn instruction_detail_shows_instruction_type_and_omits_command_row(cx: &mut gpui
     fields.kind = domain::resource::ResourceKind::Instruction;
     detail.resource = domain::resource::Resource::try_from_fields(fields)
         .unwrap_or_else(|error| panic!("test resource should be valid: {error}"));
-    let (_, cx) = show_detail_pane(detail, cx);
+    let (_, cx) = show_mixed_detail_pane(detail, cx);
     cx.update(|window, _| {
         let kind = desktop_ui::rendered_node(window, "resource-type-fact");
         assert_eq!(kind.role(), Some(gpui::Role::Label));
@@ -992,7 +1013,7 @@ fn detail_with_multiple_harnesses_shows_sorted_harness_stack(cx: &mut gpui::Test
 fn off_resource_shows_type_and_hides_harnesses(cx: &mut gpui::TestAppContext) {
     let mut detail = detail_with_sources(&[domain::resource::SourceStatus::InSync]);
     detail.off = true;
-    let (_, cx) = show_detail_pane(detail, cx);
+    let (_, cx) = show_mixed_detail_pane(detail, cx);
     cx.update(|window, _| {
         let kind = desktop_ui::rendered_node(window, "resource-type-fact");
         assert_eq!(kind.role(), Some(gpui::Role::Label));
@@ -1054,4 +1075,198 @@ fn active_resource_with_no_harnesses_shows_none_and_set_up_action(cx: &mut gpui:
         let set_up = desktop_ui::rendered_node(window, "resource-set-up-harnesses");
         assert_eq!(set_up.role(), Some(gpui::Role::Button));
     });
+}
+
+/// The summary sits on a tinted, full-bleed frontmatter band above the open document canvas:
+/// the band reaches both edges of the pane, and the Instructions label sits below it.
+#[gpui::test]
+fn the_summary_is_a_full_bleed_band_above_the_instructions(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = show_detail_pane(
+        detail_with_sources(&[domain::resource::SourceStatus::InSync]),
+        cx,
+    );
+    // The header spans the pane; the band lines up with it on both sides.
+    let pane = cx
+        .debug_bounds("resource-detail-header")
+        .unwrap_or_else(|| panic!("the details draw their header"));
+    let facts = cx
+        .debug_bounds("resource-facts")
+        .unwrap_or_else(|| panic!("the details draw their facts"));
+    cx.update(|window, _| {
+        let band = desktop_ui::rendered_node(window, "resource-detail-summary").bounds();
+        assert_eq!(
+            band.left(),
+            pane.left(),
+            "the band starts at the pane's edge"
+        );
+        assert_eq!(
+            band.right(),
+            pane.right(),
+            "the band ends at the pane's edge"
+        );
+        assert!(
+            band.top() >= pane.bottom(),
+            "the band sits under the header"
+        );
+        let description = desktop_ui::rendered_node(window, "resource-description").bounds();
+        for (name, part) in [("facts", facts), ("description", description)] {
+            assert!(
+                part.top() >= band.top() && part.bottom() <= band.bottom(),
+                "the {name} sit inside the band"
+            );
+        }
+    });
+}
+
+/// A long description shows two lines and Show more; Show more shows it all and becomes Show
+/// less. A short one has no disclosure.
+#[gpui::test]
+fn a_long_description_is_clamped_behind_show_more(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = show_detail_pane(
+        detail_with_sources(&[domain::resource::SourceStatus::InSync]),
+        cx,
+    );
+    cx.update(|window, _| {
+        assert!(
+            !has(window, "resource-description-disclosure"),
+            "a short description shows whole"
+        );
+    });
+    let long = "Use when reviewing a change: check correctness, clarity, naming, error \
+                handling, tests that are missing, and anything that would surprise the next \
+                reader of the code, then summarize what to fix first.";
+    view.update_in(cx, |view, window, cx| {
+        let inspector = inspector(view, cx);
+        inspector.update(cx, |inspector, cx| {
+            inspector.description().update(cx, |input, cx| {
+                input.set_value(long, window, cx);
+            });
+        });
+    });
+    settle(cx);
+    let (clamped, toggle) = cx.update(|window, _| {
+        let disclosure = desktop_ui::rendered_node(window, "resource-description-disclosure");
+        assert_eq!(disclosure.label(), Some("Show more"));
+        assert_eq!(disclosure.expanded(), Some(false));
+        let text = desktop_ui::rendered_node(window, "resource-description-summary");
+        assert_eq!(
+            text.label(),
+            Some(long),
+            "the label keeps the whole description"
+        );
+        (text.bounds().size.height, disclosure.bounds().center())
+    });
+    cx.simulate_click(toggle, gpui::Modifiers::default());
+    settle(cx);
+    cx.update(|window, _| {
+        let disclosure = desktop_ui::rendered_node(window, "resource-description-disclosure");
+        assert_eq!(disclosure.label(), Some("Show less"));
+        assert_eq!(disclosure.expanded(), Some(true));
+        let full = desktop_ui::rendered_node(window, "resource-description-summary")
+            .bounds()
+            .size
+            .height;
+        assert!(
+            full > clamped,
+            "Show more shows it all: {full:?} vs {clamped:?}"
+        );
+    });
+}
+
+fn drag_point(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    let moved = gpui::point(at.x + gpui::px(4.), at.y);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_move(
+        moved,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_mouse_up(moved, gpui::MouseButton::Left, gpui::Modifiers::default());
+}
+
+/// The test platform's `start_window_move` is `unimplemented!()`, so dragging across the
+/// details header's stretched title reaching it proves `track_focus` no longer blocks drag.
+#[gpui::test]
+#[should_panic(expected = "not implemented")]
+fn dragging_the_resource_name_in_the_header_moves_the_window(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = show_detail_pane(detail_with_sources(&[]), cx);
+    let at = cx.update(|window, _| {
+        desktop_ui::rendered_node(window, "resource-name")
+            .bounds()
+            .center()
+    });
+    drag_point(cx, at);
+}
+
+/// Pressing the header's Edit button with slight pointer drift still clicks Edit rather than
+/// starting a window drag.
+#[gpui::test]
+fn dragging_the_edit_button_with_drift_still_opens_editing(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = show_detail_pane(detail_with_sources(&[]), cx);
+    let edit = cx.update(|window, _| {
+        desktop_ui::rendered_node(window, "resource-edit-toggle")
+            .bounds()
+            .center()
+    });
+    drag_point(cx, edit);
+    settle(cx);
+    assert!(view.read_with(cx, |view, cx| inspector(view, cx).read(cx).editing()));
+}
+
+/// While editing, dragging inside the name input selects text instead of moving the window.
+#[gpui::test]
+fn dragging_the_name_editor_while_editing_does_not_move_the_window(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = show_detail_pane(detail_with_sources(&[]), cx);
+    let edit = cx.update(|window, _| {
+        desktop_ui::rendered_node(window, "resource-edit-toggle")
+            .bounds()
+            .center()
+    });
+    cx.simulate_click(edit, gpui::Modifiers::default());
+    settle(cx);
+    let editor = cx
+        .debug_bounds("resource-name-editor")
+        .unwrap_or_else(|| panic!("name editor is drawn"))
+        .center();
+    drag_point(cx, editor);
+    settle(cx);
+    assert!(view.read_with(cx, |view, cx| inspector(view, cx).read(cx).editing()));
+}
+
+/// The version history panel's header also drags the window.
+#[gpui::test]
+#[should_panic(expected = "not implemented")]
+fn dragging_the_version_history_header_moves_the_window(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = show_detail_pane(detail_with_sources(&[]), cx);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.open_version_history(None, window, cx);
+        });
+    });
+    settle(cx);
+    let at = cx.update(|window, _| {
+        desktop_ui::rendered_node(window, "version-history-title")
+            .bounds()
+            .center()
+    });
+    drag_point(cx, at);
+}
+
+/// The placeholder detail header (before a detail loads) also drags the window.
+#[gpui::test]
+#[should_panic(expected = "not implemented")]
+fn dragging_the_placeholder_header_moves_the_window(cx: &mut gpui::TestAppContext) {
+    let (view, harness, cx) = mount(cx, Route::Skills, 0, ResourceDetailHarness::new);
+    view.update(cx, |view, cx| {
+        select_resource(view, "resource-1", Some(true), cx);
+    });
+    harness.update_in(cx, ResourceDetailHarness::detail);
+    settle(cx);
+    let close = cx.update(|window, _| {
+        desktop_ui::rendered_node(window, "close-resource-details-loading").bounds()
+    });
+    drag_point(
+        cx,
+        gpui::point(close.left() - gpui::px(80.), close.center().y),
+    );
 }

@@ -230,7 +230,7 @@ impl AgentSetupView {
         } else {
             (Tone::Warning, IconName::TriangleAlert)
         };
-        settings_panel("Connect AI harnesses")
+        settings_panel("MCP connection")
         .description("Your AI harnesses use your Library through Kitling’s MCP server while Kitling is open.")
         .child(
             v_flex()

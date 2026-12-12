@@ -17,3 +17,4 @@ pub(crate) mod session_marker;
 pub(crate) mod setup_preference;
 pub(crate) mod signals;
 pub(crate) mod system_browser;
+pub(crate) mod system_editors;

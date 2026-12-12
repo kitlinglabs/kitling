@@ -21,7 +21,7 @@ use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::status::text_line;
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
-use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
+use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_COMPACT_ROW_HEIGHT};
 use domain::identifiers::PromptId;
 use gpui::{
     AnyElement, Context, Div, Focusable as _, IntoElement, Render, Role, SharedString, Stateful,
@@ -362,7 +362,8 @@ impl PromptView {
                     .w_full()
                     .max_w(px(PROMPT_READER_MAX_WIDTH))
                     .self_center()
-                    .px_8()
+                    // The fields pad their own text, so together they reach the gutter.
+                    .px(px(PAGE_GUTTER) - gpui_component::Size::Medium.input_px())
                     .pb_6()
                     .when_some(self.error.clone(), |this, error| {
                         this.child(div().pb_3().child(Alert::error("prompt-error", error)))
@@ -385,7 +386,13 @@ impl PromptView {
                             .text_color(cx.theme().muted_foreground),
                     )
                     .children(self.render_usage(cx))
-                    .child(div().h_px().my_3().bg(cx.theme().border))
+                    .child(
+                        div()
+                            .h_px()
+                            .my_3()
+                            .mx(gpui_component::Size::Medium.input_px())
+                            .bg(cx.theme().border),
+                    )
                     .child(
                         Textarea::new(&self.body)
                             .aria_label("Prompt instructions")

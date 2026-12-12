@@ -424,7 +424,7 @@ const HEADLESS_PLACEHOLDERS: [&str; 8] = [
     "budget_usd",
     "max_turns",
 ];
-const HELPER_PLACEHOLDERS: [&str; 2] = ["model", "schema"];
+const HELPER_PLACEHOLDERS: [&str; 3] = ["model", "schema", "schema_file"];
 
 impl HeadlessSpec {
     /// Validates what a trial would act on: linked auth files stay inside the configuration
@@ -475,13 +475,13 @@ impl HeadlessSpec {
             }
         }
         if !self.helper_args.is_empty()
-            && !self
-                .helper_args
-                .iter()
-                .any(|argument| placeholders(argument).any(|name| name == "schema"))
+            && !self.helper_args.iter().any(|argument| {
+                placeholders(argument).any(|name| name == "schema" || name == "schema_file")
+            })
         {
             return Err(invalid(
-                "headless helper_args must pass {schema}, or the answer has no shape".to_owned(),
+                "headless helper_args must pass {schema} or {schema_file}, or the answer has no shape"
+                    .to_owned(),
             ));
         }
         self.validate_models().map_err(invalid)?;

@@ -834,3 +834,51 @@ pub(crate) fn settle_library(cx: &mut VisualTestContext) {
         }
     }
 }
+
+/// An editors port that finds `installed` (the first opens source files) and records what it is
+/// asked to open.
+pub(crate) struct RecordedEditors {
+    installed: Vec<desktop_app::editors::Editor>,
+    opened: std::sync::Mutex<Vec<(std::path::PathBuf, desktop_app::editors::OpenWith)>>,
+}
+
+impl RecordedEditors {
+    pub(crate) fn install(
+        installed: &[desktop_app::editors::Editor],
+        cx: &mut gpui::App,
+    ) -> std::sync::Arc<Self> {
+        let editors = std::sync::Arc::new(Self {
+            installed: installed.to_vec(),
+            opened: std::sync::Mutex::default(),
+        });
+        desktop_app::host::Host {
+            editors: editors.clone(),
+            ..desktop_app::host::Host::inert()
+        }
+        .install(cx);
+        editors
+    }
+
+    pub(crate) fn opened(&self) -> Vec<(std::path::PathBuf, desktop_app::editors::OpenWith)> {
+        self.opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl desktop_app::editors::Editors for RecordedEditors {
+    fn found(&self) -> desktop_app::editors::EditorsFound {
+        desktop_app::editors::EditorsFound {
+            installed: self.installed.clone(),
+            source_default: self.installed.first().copied(),
+        }
+    }
+
+    fn open(&self, path: &std::path::Path, with: desktop_app::editors::OpenWith) {
+        self.opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((path.to_path_buf(), with));
+    }
+}

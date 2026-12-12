@@ -1,6 +1,6 @@
 //! Startup route selection tests for the desktop shell.
 
-use super::{Route, fresh_library, initial_route_for_startup};
+use super::{LibraryFreshness, Route, fresh_library, initial_route_for_startup};
 use runtime::preferences::SetupPreferences;
 
 /// Quitting or closing the window mid-Setup must not leave an unconfigured, empty Library: the
@@ -12,40 +12,40 @@ fn startup_opens_setup_until_it_is_finished_for_this_library() {
         mark(&mut preferences);
         preferences
     };
-    for (case, preferences, fresh, route) in [
+    for (case, preferences, freshness, route) in [
         (
             "never opened",
             SetupPreferences::default(),
-            false,
+            LibraryFreshness::Existing,
             Route::Setup,
         ),
         (
             "left midway",
             after(SetupPreferences::mark_seen),
-            false,
+            LibraryFreshness::Existing,
             Route::Setup,
         ),
         (
             "finished",
             after(SetupPreferences::mark_completed),
-            false,
-            Route::Resources,
+            LibraryFreshness::Existing,
+            Route::Skills,
         ),
         (
             "skipped",
             after(SetupPreferences::mark_skipped),
-            false,
-            Route::Resources,
+            LibraryFreshness::Existing,
+            Route::Skills,
         ),
         (
             "a new Library",
             after(SetupPreferences::mark_completed),
-            true,
+            LibraryFreshness::Fresh,
             Route::Setup,
         ),
     ] {
         assert_eq!(
-            initial_route_for_startup(preferences.is_setup_unfinished(), fresh),
+            initial_route_for_startup(preferences.is_setup_unfinished(), freshness),
             route,
             "{case}"
         );
@@ -57,8 +57,11 @@ fn startup_opens_setup_until_it_is_finished_for_this_library() {
 #[test]
 fn a_library_is_fresh_until_its_database_exists() -> anyhow::Result<()> {
     let library = tempfile::tempdir()?;
-    assert!(fresh_library(Some(library.path())));
+    assert_eq!(fresh_library(Some(library.path())), LibraryFreshness::Fresh);
     storage::library_store::LibraryStore::open(library.path())?;
-    assert!(!fresh_library(Some(library.path())));
+    assert_eq!(
+        fresh_library(Some(library.path())),
+        LibraryFreshness::Existing
+    );
     Ok(())
 }

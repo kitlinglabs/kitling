@@ -7,7 +7,10 @@
 use gpui::{Pixels, StyleRefinement, Styled as _, px};
 use gpui_component::Theme;
 
-pub const RESOURCE_ROW_HEIGHT: f32 = 52.;
+/// The space between a page's edge and its content: every page's name, rows and controls start
+/// and end here, so they share one left and one right edge.
+pub const PAGE_GUTTER: f32 = 24.;
+pub const RESOURCE_ROW_HEIGHT: f32 = 60.;
 pub const RESOURCE_COMPACT_ROW_HEIGHT: f32 = 36.;
 pub const RESOURCE_GRID_COLUMNS_U16: u16 = 3;
 pub const RESOURCE_GRID_COLUMNS: usize = RESOURCE_GRID_COLUMNS_U16 as usize;

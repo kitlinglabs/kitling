@@ -882,9 +882,7 @@ fn seed_off_filter_store()
 
 #[test]
 fn off_filter_and_off_count_respect_active_filters() -> Result<(), Box<dyn std::error::Error>> {
-    use engine::queries::{
-        ResourceFilterOperator, ResourceOffFilter, ResourceScope, ResourceTagFilter,
-    };
+    use engine::queries::ResourceOffFilter;
     let (_root, mut store, alpha_on_id) = seed_off_filter_store()?;
 
     let all = store.indexed_resource_page(
@@ -900,20 +898,31 @@ fn off_filter_and_off_count_respect_active_filters() -> Result<(), Box<dyn std::
         None,
     )?;
     assert_eq!(
-        (all.total_count, all.off_count, all.kind_counts),
-        (3, 2, [2, 1, 0, 0])
+        (
+            all.total_count,
+            all.on_count,
+            all.off_count,
+            all.kind_counts
+        ),
+        (3, 1, 2, [2, 1, 0, 0])
     );
     assert_eq!(
-        (only_on.total_count, only_on.off_count, only_on.kind_counts),
-        (1, 2, [1, 0, 0, 0])
+        (
+            only_on.total_count,
+            only_on.on_count,
+            only_on.off_count,
+            only_on.kind_counts
+        ),
+        (1, 1, 2, [1, 0, 0, 0])
     );
     assert_eq!(
         (
             only_off.total_count,
+            only_off.on_count,
             only_off.off_count,
             only_off.kind_counts
         ),
-        (2, 2, [1, 1, 0, 0])
+        (2, 1, 2, [1, 1, 0, 0])
     );
     assert_eq!(
         only_on
@@ -923,13 +932,29 @@ fn off_filter_and_off_count_respect_active_filters() -> Result<(), Box<dyn std::
             .collect::<Vec<_>>(),
         [alpha_on_id.as_str()]
     );
+    Ok(())
+}
+
+#[test]
+fn both_status_counts_respect_kind_tag_and_scope() -> Result<(), Box<dyn std::error::Error>> {
+    use engine::queries::{
+        ResourceFilterOperator, ResourceOffFilter, ResourceScope, ResourceTagFilter,
+    };
+    let (_root, mut store, _) = seed_off_filter_store()?;
 
     let skills_on = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
             .with_off_filter(ResourceOffFilter::OnlyOn),
         None,
     )?;
-    assert_eq!((skills_on.total_count, skills_on.off_count), (1, 1));
+    assert_eq!(
+        (
+            skills_on.total_count,
+            skills_on.on_count,
+            skills_on.off_count
+        ),
+        (1, 1, 1)
+    );
 
     let not_skills_on = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
@@ -937,7 +962,14 @@ fn off_filter_and_off_count_respect_active_filters() -> Result<(), Box<dyn std::
             .with_off_filter(ResourceOffFilter::OnlyOn),
         None,
     )?;
-    assert_eq!((not_skills_on.total_count, not_skills_on.off_count), (0, 1));
+    assert_eq!(
+        (
+            not_skills_on.total_count,
+            not_skills_on.on_count,
+            not_skills_on.off_count
+        ),
+        (0, 0, 1)
+    );
 
     let audit_tag = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", None)
@@ -945,7 +977,14 @@ fn off_filter_and_off_count_respect_active_filters() -> Result<(), Box<dyn std::
             .with_off_filter(ResourceOffFilter::OnlyOn),
         None,
     )?;
-    assert_eq!((audit_tag.total_count, audit_tag.off_count), (0, 1));
+    assert_eq!(
+        (
+            audit_tag.total_count,
+            audit_tag.on_count,
+            audit_tag.off_count
+        ),
+        (0, 0, 1)
+    );
 
     let missing_project = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", None)
@@ -1110,5 +1149,137 @@ fn active_harnesses_scope_attention_availability_counts_and_page_cache()
     )?;
     assert!(empty_page.entries[0].available_harnesses.is_empty());
     assert!(empty_page.harness_counts.is_empty());
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn tag_counts_and_untagged_count_follow_kind_status_scope_and_ignore_tag_filter()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let authoring = ResourceAuthoring::default();
+    let create = |name: &str, kind: ResourceKind, tags: &[&str]| CreateResourceInput {
+        kind,
+        tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        ..skill_input(name, &format!("# {name}"))
+    };
+    let _skill_tagged = authoring.create_resource(
+        root.path(),
+        create(
+            "Skill Tagged",
+            ResourceKind::Skill,
+            &["imported", "security"],
+        ),
+    )?;
+    let _skill_untagged = authoring.create_resource(
+        root.path(),
+        create("Skill Untagged", ResourceKind::Skill, &[]),
+    )?;
+    let turned_off_skill = authoring.create_resource(
+        root.path(),
+        create("Skill Off", ResourceKind::Skill, &["imported"]),
+    )?;
+    let _agent_tagged = authoring.create_resource(
+        root.path(),
+        create(
+            "Agent Tagged",
+            ResourceKind::Agent,
+            &["agent-only", "imported"],
+        ),
+    )?;
+    let _agent_untagged = authoring.create_resource(
+        root.path(),
+        create("Agent Untagged", ResourceKind::Agent, &[]),
+    )?;
+    let project_skill = authoring.create_resource(
+        root.path(),
+        create("Project Skill", ResourceKind::Skill, &["project-tag"]),
+    )?;
+    let mut store = LibraryStore::open(root.path())?;
+    let mut snapshot = store.authoritative_snapshot()?;
+    snapshot.projects = vec![Project {
+        id: "project-a".into(),
+        name: "Project A".into(),
+        path: "/tmp/project-a".into(),
+        resource_ids: vec![project_skill.id.to_string()],
+    }];
+    store.publish_authoritative_snapshot(&snapshot, "test-tag-counts-scope")?;
+    for turned_off in store.turn_off(std::slice::from_ref(&turned_off_skill.id))? {
+        turned_off?;
+    }
+    // Skills · On: only On user-level skills count, never Off skills, Agents, or project-only skills.
+    let skills_on = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
+            .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn),
+        None,
+    )?;
+    assert_eq!(
+        skills_on.tag_counts,
+        vec![("imported".into(), 1), ("security".into(), 1)]
+    );
+    assert_eq!(skills_on.untagged_count, 1);
+
+    // Skills · Off shares the cache entry and returns only Off skills' tag counts.
+    let skills_off = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
+            .with_off_filter(engine::queries::ResourceOffFilter::OnlyOff),
+        None,
+    )?;
+    assert_eq!(skills_off.tag_counts, vec![("imported".into(), 1)]);
+    assert_eq!(skills_off.untagged_count, 0);
+
+    // Selecting a tag still keeps sibling tags and untagged counts intact for the menu.
+    let skills_filtered_by_tag = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Skill))
+            .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn)
+            .with_tag(Some(engine::queries::ResourceTagFilter::Tag(
+                "security".into(),
+            ))),
+        None,
+    )?;
+    assert_eq!(skills_filtered_by_tag.total_count, 1);
+    assert_eq!(skills_filtered_by_tag.tag_counts, skills_on.tag_counts);
+    assert_eq!(
+        skills_filtered_by_tag.untagged_count,
+        skills_on.untagged_count
+    );
+
+    // Agents · On: only Agents count.
+    let agents_on = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", Some(ResourceKind::Agent))
+            .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn),
+        None,
+    )?;
+    assert_eq!(
+        agents_on.tag_counts,
+        vec![("agent-only".into(), 1), ("imported".into(), 1)]
+    );
+    assert_eq!(agents_on.untagged_count, 1);
+
+    // Project scope: only resources in Project A count.
+    let project_page = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None)
+            .with_scope(engine::queries::ResourceScope::project_only("project-a"))
+            .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn),
+        None,
+    )?;
+    assert_eq!(project_page.tag_counts, vec![("project-tag".into(), 1)]);
+    assert_eq!(project_page.untagged_count, 0);
+
+    // All kinds, All status: matches full library counts.
+    let all = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None)
+            .with_off_filter(engine::queries::ResourceOffFilter::All),
+        None,
+    )?;
+    assert_eq!(
+        all.tag_counts,
+        vec![
+            ("agent-only".into(), 1),
+            ("imported".into(), 3),
+            ("security".into(), 1),
+        ]
+    );
+    assert_eq!(all.untagged_count, 2);
     Ok(())
 }

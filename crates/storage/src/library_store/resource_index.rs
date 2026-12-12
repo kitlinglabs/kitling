@@ -51,6 +51,7 @@ pub(super) struct PageCache {
     /// On and Off counts per kind; every Off filter shares them, since counts always run as All.
     counts: HashMap<FilterKey, ([usize; 4], [usize; 4])>,
     harness_counts: HashMap<HarnessCountsKey, Vec<(HarnessId, usize)>>,
+    tag_counts: HashMap<TagCountsKey, CachedTagCounts>,
     name_cursors: HashMap<(FilterKey, ResourceOffFilter), NameCursor>,
 }
 
@@ -60,6 +61,7 @@ impl PageCache {
             self.generation = Some(generation);
             self.counts.clear();
             self.harness_counts.clear();
+            self.tag_counts.clear();
             self.name_cursors.clear();
         }
     }
@@ -71,6 +73,27 @@ struct HarnessCountsKey {
     project_id: Option<String>,
     project_lens: ProjectLens,
     active_harnesses_mask: Option<u32>,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct TagCountsKey {
+    search_query: Option<String>,
+    kind_wire: Option<&'static str>,
+    kind_operator: engine::queries::ResourceFilterOperator,
+    harness_wire: Option<&'static str>,
+    harness_operator: engine::queries::ResourceFilterOperator,
+    exclude_global_instructions: bool,
+    source: Option<String>,
+    project_id: Option<String>,
+    project_lens: ProjectLens,
+    active_harnesses_mask: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct CachedTagCounts {
+    tags: Vec<(String, usize, usize)>,
+    untagged_on: usize,
+    untagged_off: usize,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -90,9 +113,12 @@ struct FilterKey {
 
 struct PageCounts {
     total_count: usize,
+    on_count: usize,
     off_count: usize,
     kind_counts: [usize; 4],
     harness_counts: Vec<(HarnessId, usize)>,
+    tag_counts: Vec<(String, usize)>,
+    untagged_count: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -234,9 +260,12 @@ impl<'a> ResourcePageQuery<'a> {
         let key = self.filter_key();
         let PageCounts {
             total_count,
+            on_count,
             off_count,
             kind_counts,
             harness_counts,
+            tag_counts,
+            untagged_count,
         } = self.cached_counts(store, &key)?;
         let name_sort = self.request.sort == ResourceSort::Name;
         let seeks_by_name = name_sort && !self.ranks_by_relevance();
@@ -302,9 +331,12 @@ impl<'a> ResourcePageQuery<'a> {
 
         Ok(LibraryResourcePage {
             total_count,
+            on_count,
             off_count,
             kind_counts,
             harness_counts,
+            tag_counts,
+            untagged_count,
             entries,
         })
     }
@@ -371,6 +403,105 @@ impl<'a> ResourcePageQuery<'a> {
         Ok(counts)
     }
 
+    /// On and Off counts per tag, plus untagged On and Off counts, under every active page
+    /// filter except the tag filter itself.
+    fn tag_counts(&self, store: &LibraryStore) -> Result<CachedTagCounts, LibraryError> {
+        let source_parameter = self.source_value.as_ref().map(|_| "?7");
+        let filter_sql = resource_filters(ResourceFilterSql {
+            resource_alias: "resource",
+            kind_all_parameter: "?1 = 1",
+            kind_parameter: "?2",
+            kind_operator: self.request.kind_operator,
+            search_parameter: "?3",
+            harness_parameter: "?4",
+            harness_operator: self.request.harness_operator,
+            harness_inactive: self.harness_inactive,
+            exclude_global_parameter: "?5",
+            project_parameter: "?6",
+            project_lens: self.project_lens,
+            global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
+            off_filter: ResourceOffFilter::All,
+            tag: None,
+            source: source_parameter,
+        });
+        let kind_all = self.kind_wire.is_none();
+        let mut values: Vec<&dyn ToSql> = vec![
+            &kind_all,
+            &self.kind_wire,
+            &self.search_query,
+            &self.harness_wire,
+            &self.exclude_global_instructions,
+            &self.project_id,
+        ];
+        if self.source_value.is_some() {
+            values.push(&self.source_value);
+        }
+        let tagged_sql = format!(
+            "SELECT tag.value,
+                    EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id) AS is_off,
+                    COUNT(DISTINCT resource.id)
+             FROM resources AS resource, json_each(resource.tags_json) AS tag
+             WHERE {filter_sql}
+             GROUP BY tag.value, is_off
+             ORDER BY tag.value"
+        );
+        let mut tags: Vec<(String, usize, usize)> = Vec::new();
+        for (tag, is_off, count) in super::query_vec(
+            &store.connection,
+            &tagged_sql,
+            values.as_slice(),
+            "query indexed tag counts",
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )? {
+            let count = usize_from_i64(count, "indexed tag count")?;
+            if let Some(last) = tags.last_mut().filter(|(name, _, _)| *name == tag) {
+                if is_off {
+                    last.2 = count;
+                } else {
+                    last.1 = count;
+                }
+            } else if is_off {
+                tags.push((tag, 0, count));
+            } else {
+                tags.push((tag, count, 0));
+            }
+        }
+        let untagged_sql = format!(
+            "SELECT EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id) AS is_off,
+                    COUNT(*)
+             FROM resources AS resource
+             WHERE json_array_length(resource.tags_json) = 0
+               AND {filter_sql}
+             GROUP BY is_off"
+        );
+        let (mut untagged_on, mut untagged_off) = (0_usize, 0_usize);
+        for (is_off, count) in super::query_vec(
+            &store.connection,
+            &untagged_sql,
+            values.as_slice(),
+            "query indexed untagged counts",
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, i64>(1)?)),
+        )? {
+            let count = usize_from_i64(count, "indexed untagged count")?;
+            if is_off {
+                untagged_off = count;
+            } else {
+                untagged_on = count;
+            }
+        }
+        Ok(CachedTagCounts {
+            tags,
+            untagged_on,
+            untagged_off,
+        })
+    }
+
     fn cached_counts(
         &self,
         store: &mut LibraryStore,
@@ -394,6 +525,7 @@ impl<'a> ResourcePageQuery<'a> {
             ResourceOffFilter::OnlyOn => on_kind_counts,
             ResourceOffFilter::OnlyOff => off_kind_counts,
         };
+        let on_count = self.total_count_from_kinds(on_kind_counts);
         let off_count = self.total_count_from_kinds(off_kind_counts);
         let total_count = self.total_count_from_kinds(kind_counts);
         let harness_key = HarnessCountsKey {
@@ -416,11 +548,50 @@ impl<'a> ResourcePageQuery<'a> {
                 .insert(harness_key, counts.clone());
             counts
         };
+        let tag_key = TagCountsKey {
+            search_query: self.search_query.clone(),
+            kind_wire: self.kind_wire,
+            kind_operator: self.request.kind_operator,
+            harness_wire: self.harness_wire,
+            harness_operator: self.request.harness_operator,
+            exclude_global_instructions: self.exclude_global_instructions,
+            source: self.source_value.clone(),
+            project_id: self.project_id.map(str::to_owned),
+            project_lens: self.project_lens,
+            active_harnesses_mask: self.active_harnesses_mask,
+        };
+        let cached_tags = if let Some(counts) = store.page_cache.tag_counts.get(&tag_key) {
+            counts.clone()
+        } else {
+            let counts = self.tag_counts(store)?;
+            if store.page_cache.tag_counts.len() >= MAX_CACHED_FILTERS {
+                store.page_cache.tag_counts.clear();
+            }
+            store.page_cache.tag_counts.insert(tag_key, counts.clone());
+            counts
+        };
+        let pick_off = |on: usize, off: usize| match self.request.off_filter {
+            ResourceOffFilter::All => on + off,
+            ResourceOffFilter::OnlyOn => on,
+            ResourceOffFilter::OnlyOff => off,
+        };
+        let tag_counts = cached_tags
+            .tags
+            .iter()
+            .filter_map(|(tag, on, off)| {
+                let count = pick_off(*on, *off);
+                (count > 0).then(|| (tag.clone(), count))
+            })
+            .collect();
+        let untagged_count = pick_off(cached_tags.untagged_on, cached_tags.untagged_off);
         Ok(PageCounts {
             total_count,
+            on_count,
             off_count,
             kind_counts,
             harness_counts,
+            tag_counts,
+            untagged_count,
         })
     }
 

@@ -236,7 +236,10 @@ macro_rules! route_scenario_tests {
 
 route_scenario_tests! {
     without scenarios: ;
-    Resources in 1: resources_scenarios = 0;
+    Instructions in 1: instructions_scenarios = 0;
+    Skills in 1: skills_scenarios = 0;
+    Agents in 1: agents_scenarios = 0;
+    Commands in 1: commands_scenarios = 0;
     Prompts in 1: prompts_scenarios = 0;
     Contexts in 1: contexts_scenarios = 0;
     Discover in 1: discover_scenarios = 0;
@@ -254,7 +257,7 @@ fn the_registry_is_valid() {
 
 fn fixture_scenario(state: &str) -> Scenario {
     Scenario::new(
-        ScenarioRoute::Resources,
+        ScenarioRoute::Skills,
         state,
         Seed::Fixture(LIBRARY_FIXTURE.to_owned()),
     )
@@ -307,7 +310,7 @@ fn a_scenario_answers_the_delete_confirmation(cx: &TestAppContext) {
         )))
         .expect(Expectation::Count {
             query: Query::role(RoleName::Listitem),
-            count: 11,
+            count: 6,
         });
     assert_passes(&cancel, &bench.pristine, cx);
 
@@ -320,7 +323,7 @@ fn a_scenario_answers_the_delete_confirmation(cx: &TestAppContext) {
         )))
         .expect(Expectation::Count {
             query: Query::role(RoleName::Listitem),
-            count: 10,
+            count: 5,
         });
     assert_passes(&delete, &bench.pristine, cx);
 }
@@ -331,9 +334,7 @@ fn a_scenario_answers_the_delete_confirmation(cx: &TestAppContext) {
 fn scenarios_never_see_each_others_changes(cx: &TestAppContext) {
     let bench = bench(cx);
     let create = fixture_scenario("create")
-        .act(Act::Click(
-            Query::role(RoleName::Button).named("New resource"),
-        ))
+        .act(Act::Click(Query::role(RoleName::Button).named("New")))
         .act(Act::Type {
             target: Query::role(RoleName::Textbox).named("Name"),
             text: "Leak Probe".to_owned(),
@@ -354,7 +355,7 @@ fn scenarios_never_see_each_others_changes(cx: &TestAppContext) {
         .expect(Expectation::Absent(row("Leak Probe, Skill in the Library")))
         .expect(Expectation::Count {
             query: Query::role(RoleName::Listitem),
-            count: 11,
+            count: 6,
         });
     assert_passes(&untouched, &bench.pristine, cx);
 }

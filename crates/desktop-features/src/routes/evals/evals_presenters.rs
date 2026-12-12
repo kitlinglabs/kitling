@@ -59,11 +59,13 @@ pub(super) const LOADING: &str = "Reading eval results";
 pub(super) const LOAD_FAILED: &str = "Couldn’t load eval results";
 pub(super) const RUN: &str = "Run eval";
 pub(super) const STOP: &str = "Stop run";
-pub(super) const OPEN_IN_LIBRARY: &str = "Open in Library";
+pub(super) const OPEN_IN_LIBRARY: &str = "Open skill";
 pub(super) const TRANSCRIPTS_NOTE: &str = "Transcripts stay on this Mac.";
 pub(super) const SEE_A_TRY: &str = "See a trial";
 pub(super) const SEE_TRIALS: &str = "See trials";
 pub(super) const SEE_CHECKS: &str = "See checks";
+pub(super) const SEE_SECURITY_FLAGS: &str = "See security flags";
+pub(super) const SECURITY_FLAGS_TITLE: &str = "Security flags";
 pub(super) const WHAT_FAILED: &str = "What failed";
 pub(super) const CHECK_ON_SAVE: &str = "After each save";
 pub(super) const CHECK_BEFORE_UPDATE: &str = "Before updates apply";
@@ -104,6 +106,7 @@ pub(super) const TRIGGERS: &str = "Triggers";
 pub(super) const TASK: &str = "Task";
 pub(super) const SECURITY: &str = "Security";
 pub(super) const VERSIONS: &str = "Versions";
+pub(super) const UNPUBLISHED_VERSIONS: &str = "Unpublished versions";
 pub(super) const COMMITTED: &str = "Committed";
 pub(super) const HARNESSES: &str = "Harnesses";
 /// Said instead of the band, and as the status, when the skill makes results worse.
@@ -213,6 +216,30 @@ pub(super) fn check_failure(check: QualityCheck) -> String {
 
 pub(super) fn quality_fix(check: QualityCheck) -> String {
     format!("{}. {}", check_failure(check), check_fix_hint(check))
+}
+
+pub(super) fn quality_fix_for(card: &EvalSkillCard, check: QualityCheck) -> String {
+    match check {
+        QualityCheck::ShortEnough => {
+            if let Some(lines) = card.entrypoint_lines {
+                return format!(
+                    "SKILL.md is {lines} lines (target under {MAX_SKILL_LINES}). {}",
+                    check_fix_hint(check)
+                );
+            }
+            quality_fix(check)
+        }
+        QualityCheck::LowIdleCost => {
+            if let Some(tokens) = card.idle_tokens {
+                return format!(
+                    "Idle cost is {tokens} tokens (target under {MAX_IDLE_TOKENS}). {}",
+                    check_fix_hint(check)
+                );
+            }
+            quality_fix(check)
+        }
+        _ => quality_fix(check),
+    }
 }
 
 pub(super) fn summary_status_words(status: SummaryStatus, baseline: &str) -> String {
@@ -482,6 +509,7 @@ pub(super) enum StatusKind {
     Worse,
     Neutral,
     Problem,
+    Danger,
 }
 
 pub(super) fn status_kind(card: &EvalSkillCard) -> StatusKind {
@@ -782,7 +810,7 @@ pub(super) const fn security_kind(level: SecurityLevel) -> StatusKind {
     match level {
         SecurityLevel::None | SecurityLevel::Low => StatusKind::Neutral,
         SecurityLevel::Medium => StatusKind::Problem,
-        SecurityLevel::High => StatusKind::Worse,
+        SecurityLevel::High => StatusKind::Danger,
     }
 }
 
@@ -835,9 +863,16 @@ pub(super) fn version_lines(card: &EvalSkillCard) -> Vec<String> {
 }
 
 pub(super) fn failed_checks(card: &EvalSkillCard) -> Vec<(QualityCheck, String, &'static str)> {
+    let short_enough_failed = card
+        .quality
+        .iter()
+        .any(|result| result.check == QualityCheck::ShortEnough && !result.passed);
     card.quality
         .iter()
-        .filter(|result| !result.passed)
+        .filter(|result| {
+            !(result.passed
+                || short_enough_failed && result.check == QualityCheck::DetailInReferences)
+        })
         .map(|result| {
             (
                 result.check,
@@ -1945,6 +1980,7 @@ pub(super) struct Stat {
 pub(super) struct Breakdown {
     pub(super) stats: Vec<Stat>,
     pub(super) see_checks: bool,
+    pub(super) see_security: bool,
     pub(super) versions: Option<Versions>,
     pub(super) committed: Vec<String>,
     /// The harnesses that ran, only when two or more did.
@@ -2143,6 +2179,7 @@ pub(super) struct Inspector {
     pub(super) grid: Option<HarnessGrid>,
     pub(super) tests: Option<Tests>,
     pub(super) quality_fixes: Vec<String>,
+    pub(super) security_flags: Vec<String>,
     pub(super) checks: Checks,
     pub(super) auto: Option<&'static str>,
     pub(super) took: Option<SharedString>,
@@ -2620,6 +2657,7 @@ fn breakdown(card: &EvalSkillCard) -> Breakdown {
     Breakdown {
         stats,
         see_checks: card.quality.iter().any(|result| !result.passed),
+        see_security: !card.security_flags.is_empty(),
         versions,
         committed: repository_lines(card),
         harnesses: if card.ran_on.len() > 1 {
@@ -2639,6 +2677,9 @@ fn status_elsewhere(card: &EvalSkillCard) -> bool {
 }
 
 fn inspector_status(card: &EvalSkillCard, callout: Option<&Callout>) -> Option<SharedString> {
+    if card.suite_error.is_some() && card.from_source {
+        return None;
+    }
     (!status_elsewhere(card))
         .then(|| status(card))
         .filter(|status| {
@@ -2755,8 +2796,9 @@ pub(super) fn inspector(
         tests,
         quality_fixes: failed_checks(card)
             .into_iter()
-            .map(|(check, _, _)| quality_fix(check))
+            .map(|(check, _, _)| quality_fix_for(card, check))
             .collect(),
+        security_flags: card.security_flags.clone(),
         auto: auto_pill(checks),
         checks,
         took,

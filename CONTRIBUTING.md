@@ -31,6 +31,15 @@ KITLING_HARNESS_HOME=/tmp/kitling-harness-home \
 
 Full setup instructions—including fixtures, MCP dev testing, and build caches—are in [docs/development.md](./docs/development.md).
 
+### Building with Forge (optional)
+
+[Forge](https://github.com/0xtlt/forge) wraps Cargo with its own codegen backend and a shared build store. You don't need it: every `cargo` command in these docs works as written. If you use it for local builds:
+
+- Run `forge build`, `run`, `test`, `check`, or `clippy` with the same flags as `cargo`.
+- Replace `cargo xtask …` with `forge run --locked -p xtask -- …`. `forge xtask` and `forge nextest` silently use plain Cargo.
+- Forge supports only exact Rust versions, so run `forge doctor` after `rust-toolchain.toml` changes.
+- Use plain Cargo for app bundles and packages (`cargo xtask macos …`). CI and releases use it too.
+
 ## Verification expectations
 
 In your PR description, describe how you verified the change and what you observed. "Tests pass" alone is not enough.

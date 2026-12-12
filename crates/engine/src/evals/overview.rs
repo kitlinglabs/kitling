@@ -147,6 +147,9 @@ pub struct EvalSkillCard {
     pub from_source: bool,
     pub summary: EvalSummary,
     pub quality: Vec<QualityResult>,
+    pub security_flags: Vec<String>,
+    pub entrypoint_lines: Option<usize>,
+    pub idle_tokens: Option<u64>,
     pub history: Vec<(u32, u32)>,
     pub ran_on: Vec<EvalRanOn>,
     pub previous_ran_on: Vec<EvalRanOn>,
@@ -956,6 +959,9 @@ fn card(
         head_regression_cases: passed_every_time(latest, delivered.as_ref()),
         resource_id: skill.resource_id.clone(),
         name: skill.name.clone(),
+        security_flags: facts.map_or_default(|facts| facts.security_flags.clone()),
+        entrypoint_lines: facts.and_then(|facts| facts.entrypoint_lines),
+        idle_tokens: facts.and_then(|facts| facts.idle_tokens),
         history: history(skill, latest, &delivered_by, head_point),
         repository: loaded
             .map_or_default(|loaded| repository_results(&loaded.committed, &versions, &measures)),
@@ -1653,6 +1659,8 @@ mod tests {
                 passed: true,
             }],
             security: SecurityLevel::None,
+            security_flags: Vec::new(),
+            entrypoint_lines: Some(40),
             idle_tokens: Some(40),
         };
         let card_of = |from_source: bool| {
@@ -1713,6 +1721,8 @@ mod tests {
                 facts: Some(RevisionFacts {
                     quality: quality.clone(),
                     security: SecurityLevel::None,
+                    security_flags: Vec::new(),
+                    entrypoint_lines: None,
                     idle_tokens: None,
                 }),
                 ..LoadedHead::default()

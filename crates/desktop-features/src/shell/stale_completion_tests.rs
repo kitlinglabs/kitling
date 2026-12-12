@@ -417,7 +417,7 @@ fn assert_project_shown_and_scanned(
 ) {
     assert!(
         view.read_with(cx, |view, cx| {
-            view.route(cx) == Route::Resources
+            view.route(cx) == Route::Project
                 && view
                     .library_route
                     .read(cx)

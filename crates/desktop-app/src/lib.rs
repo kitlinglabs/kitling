@@ -8,6 +8,7 @@ pub mod agent_setup;
 pub mod catalog;
 pub mod content_authoring;
 pub mod diagnostics;
+pub mod editors;
 pub mod eval_drafts;
 pub mod eval_harnesses;
 pub mod eval_runs;

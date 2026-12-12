@@ -5,10 +5,9 @@ use engine::insights::activity::{ActivityCoverageStatus, ActivityWindow, Resourc
 #[test]
 fn kind_icon_hides_only_when_every_row_shares_one_kind() {
     use crate::routes::library::library_projection::KindFilter;
-    use engine::queries::ResourceFilterOperator::{Is, IsNot};
-    assert!(super::rows_show_kind_icon(KindFilter::All, Is));
-    assert!(!super::rows_show_kind_icon(KindFilter::Skill, Is));
-    assert!(super::rows_show_kind_icon(KindFilter::Skill, IsNot));
+    assert!(super::rows_show_kind_icon(KindFilter::All));
+    assert!(!super::rows_show_kind_icon(KindFilter::Skill));
+    assert!(!super::rows_show_kind_icon(KindFilter::Command));
 }
 
 /// The meter shows once anything reports the Resource's usage, even zero uses; with nothing
@@ -449,4 +448,14 @@ fn the_selection_bar_turns_off_all_but_instructions() {
         Some("Turn off"),
         "one still on: Turn off"
     );
+}
+
+#[test]
+fn a_count_uses_the_pages_noun() {
+    use super::kind_count_label;
+    use crate::routes::library::library_projection::KindFilter;
+    assert_eq!(kind_count_label(KindFilter::Skill, 128), "128 skills");
+    assert_eq!(kind_count_label(KindFilter::Agent, 1), "1 agent");
+    assert_eq!(kind_count_label(KindFilter::Command, 0), "0 commands");
+    assert_eq!(kind_count_label(KindFilter::All, 2), "2 resources");
 }

@@ -1531,9 +1531,11 @@ fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> TestResult {
         ),
     ])?;
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, REPLY, RESULT]))?;
-    let judge = super::helper::ClaudeHelper {
+    let judge = super::helper::EvalHelper {
+        harness: HarnessId::ClaudeCode,
         command: fixture.folder.path().join("missing-claude"),
         model: "haiku".to_owned(),
+        effort: None,
     };
     let suite = fixture
         .skill
@@ -1599,9 +1601,11 @@ fn the_judge_runs_only_when_every_other_grader_passed() -> TestResult {
         format!("#!/bin/sh\necho call >> '{}'\nexit 1\n", calls.display()),
     )?;
     fs::set_permissions(&judge_command, fs::Permissions::from_mode(0o755))?;
-    let judge = super::helper::ClaudeHelper {
+    let judge = super::helper::EvalHelper {
+        harness: HarnessId::ClaudeCode,
         command: judge_command,
         model: "haiku".to_owned(),
+        effort: None,
     };
     let suite = fixture
         .skill

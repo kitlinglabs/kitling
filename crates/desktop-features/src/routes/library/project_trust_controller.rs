@@ -28,7 +28,10 @@ impl LibrarySessionController {
         else {
             return;
         };
-        if self.project_trust.read(cx).is_shown() {
+        if self
+            .existing_project_trust()
+            .is_some_and(|sheet| sheet.read(cx).is_shown())
+        {
             return;
         }
         // Opened first: a sheet that cannot open leaves nothing loading behind it.
@@ -41,7 +44,10 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn retry_project_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(project) = self.project_trust.read(cx).project() {
+        if let Some(project) = self
+            .existing_project_trust()
+            .and_then(|sheet| sheet.read(cx).project())
+        {
             self.reload_project_trust(project, window, cx);
         }
     }
@@ -52,7 +58,7 @@ impl LibrarySessionController {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.project_trust.update(cx, |sheet, cx| {
+        self.project_trust_sheet(cx).update(cx, |sheet, cx| {
             sheet.begin_loading(project.clone(), cx);
         });
         self.read_project_trust(project, window, cx);
@@ -69,7 +75,7 @@ impl LibrarySessionController {
             .subscription()
             .map(|subscription| subscription.library_id().clone())
         else {
-            self.project_trust.update(cx, |sheet, cx| {
+            self.project_trust_sheet(cx).update(cx, |sheet, cx| {
                 sheet.receive(
                     &project.id,
                     Err(SupervisorRequestError::NotOpen.to_string()),
@@ -90,7 +96,7 @@ impl LibrarySessionController {
                 if !this.session.same_library(started) {
                     return;
                 }
-                this.project_trust
+                this.project_trust_sheet(cx)
                     .update(cx, |sheet, cx| sheet.receive(&project.id, result, cx));
             });
         })
@@ -104,7 +110,7 @@ impl LibrarySessionController {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         let controller = cx.entity();
-        let sheet = self.project_trust.clone();
+        let sheet = self.project_trust_sheet(cx);
         let body = cx.new(|cx| {
             ProjectTrustSheetView::new(sheet.clone(), controller.downgrade(), window, cx)
         });
@@ -128,8 +134,9 @@ impl LibrarySessionController {
                     // Escape cancels, except while a trust grant is in flight.
                     .on_cancel(move |_, cx| {
                         controller.update(cx, |this, cx| {
-                            this.project_trust.update(cx, ProjectTrustSheet::close);
-                            !this.project_trust.read(cx).is_shown()
+                            let sheet = this.project_trust_sheet(cx);
+                            sheet.update(cx, ProjectTrustSheet::close);
+                            !sheet.read(cx).is_shown()
                         })
                     })
                     // However it closed (its window went with it), nothing shows any more, unless
@@ -146,17 +153,20 @@ impl LibrarySessionController {
 
     /// "Not now": closes the sheet; the Project stays untrusted and nothing is synced.
     pub(crate) fn dismiss_project_trust(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.project_trust.update(cx, ProjectTrustSheet::close);
-        if !self.project_trust.read(cx).is_shown() {
+        let Some(sheet) = self.existing_project_trust().cloned() else {
+            return;
+        };
+        sheet.update(cx, ProjectTrustSheet::close);
+        if !sheet.read(cx).is_shown() {
             self.close_sheet(Sheet::ProjectTrust, cx);
         }
     }
 
     pub(crate) fn trust_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(grant) = self
-            .project_trust
-            .update(cx, ProjectTrustSheet::begin_trust)
-        else {
+        let Some(sheet) = self.existing_project_trust().cloned() else {
+            return;
+        };
+        let Some(grant) = sheet.update(cx, ProjectTrustSheet::begin_trust) else {
             return;
         };
         let operation = match self.session.submit_mutation(LibraryMutation::TrustProject {
@@ -168,8 +178,7 @@ impl LibrarySessionController {
             Err(error) => {
                 // Shown in the sheet, never as a toast.
                 tracing::warn!(?error, "could not submit a Project trust grant");
-                self.project_trust
-                    .update(cx, ProjectTrustSheet::trust_failed);
+                sheet.update(cx, ProjectTrustSheet::trust_failed);
                 return;
             }
         };
@@ -191,7 +200,8 @@ impl LibrarySessionController {
                             route.accept_project_catalog(&read_model.projects);
                             route.accept_status(read_model);
                         });
-                        this.project_trust.update(cx, ProjectTrustSheet::reset);
+                        this.project_trust_sheet(cx)
+                            .update(cx, ProjectTrustSheet::reset);
                         this.close_sheet(Sheet::ProjectTrust, cx);
                     }
                     // The files changed since they were shown: show them again, and say so.
@@ -200,7 +210,7 @@ impl LibrarySessionController {
                     {
                         tracing::info!(%error, "a Project changed while it was reviewed");
                         let reload = this
-                            .project_trust
+                            .project_trust_sheet(cx)
                             .update(cx, ProjectTrustSheet::files_changed_since_review);
                         if let Some(project) = reload {
                             this.read_project_trust(project, window, cx);
@@ -210,7 +220,7 @@ impl LibrarySessionController {
                         if let Ok(LibraryMutationUpdate::Error(error)) = &other {
                             tracing::warn!(%error, "could not trust a Project");
                         }
-                        this.project_trust
+                        this.project_trust_sheet(cx)
                             .update(cx, ProjectTrustSheet::trust_failed);
                     }
                 }

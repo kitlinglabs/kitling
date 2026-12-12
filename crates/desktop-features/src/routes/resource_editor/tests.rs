@@ -136,16 +136,14 @@ fn tab_leaves_the_harness_instructions_without_editing_them(cx: &mut gpui::TestA
 
 #[gpui::test]
 fn harness_instructions_show_their_length_as_you_type(cx: &mut gpui::TestAppContext) {
-    use crate::actions::ShowSettings;
-    use crate::shell::navigation::SettingsPage;
+    use crate::actions::ShowInstructions;
     use crate::test_harness::{TempLibrary, open_library, settle_library};
     use desktop_ui::rendered_node;
     use domain::harness::HarnessId;
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = open_library(cx, &library);
     view.update_in(cx, |view, window, cx| {
-        view.show_settings(&ShowSettings, window, cx);
-        view.set_settings_page(SettingsPage::Harnesses, window, cx);
+        view.show_instructions(&ShowInstructions, window, cx);
     });
     let editor = view.update_in(
         cx,
@@ -156,23 +154,32 @@ fn harness_instructions_show_their_length_as_you_type(cx: &mut gpui::TestAppCont
     });
     settle_library(cx);
     let content = editor.read_with(cx, |editor, cx| editor.state().read(cx).content.clone());
+    let line = "Explain changes plainly.";
+    let tokens = |lines: usize| {
+        crate::presenters::token_label(domain::tokens::approximate_tokens(
+            &vec![line; lines].join("\n"),
+        ))
+        .replace(" tokens", "")
+    };
     for (lines, expected) in [
-        (3, "3 of 200 lines"),
-        (212, "212 lines, guidance is under 200"),
+        (3, format!("3 lines · ~{} idle tokens", tokens(3))),
+        (
+            212,
+            format!(
+                "212 lines · ~{} idle tokens — long instructions load on every session",
+                tokens(212)
+            ),
+        ),
     ] {
         content.update_in(cx, |content, window, cx| {
-            content.set_value(
-                vec!["Explain changes plainly."; lines].join("\n"),
-                window,
-                cx,
-            );
+            content.set_value(vec![line; lines].join("\n"), window, cx);
         });
         settle_library(cx);
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
             assert_eq!(
                 rendered_node(window, "instruction-length").label(),
-                Some(expected)
+                Some(expected.as_str())
             );
         });
     }

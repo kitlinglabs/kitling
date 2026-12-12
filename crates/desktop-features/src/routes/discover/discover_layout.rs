@@ -7,6 +7,7 @@ use super::discover_view::{DETAIL_WIDTH, DiscoverView, SourceAddress};
 use desktop_ui::primitives::button::{DOWNLOAD_ICON_PATH, toolbar_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::muted_line;
+use desktop_ui::tokens::PAGE_GUTTER;
 use gpui::{AnyElement, App, Context, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
@@ -114,7 +115,7 @@ impl DiscoverView {
             .flex_none()
             .gap_2()
             .items_center()
-            .px_4()
+            .px(px(PAGE_GUTTER))
             .py_2()
             .border_b_1()
             .border_color(theme.border)
@@ -163,6 +164,8 @@ impl DiscoverView {
                     toolbar_button(SharedString::from(format!("discover-crumb-{index}")), cx)
                         .label(name.clone())
                         .accessibility_label(crumb_label(&name))
+                        // Its words, not its padding, start at the gutter.
+                        .when(index == 0, gpui::Styled::ml_neg_2)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.go_back(steps, window, cx);
                         })),

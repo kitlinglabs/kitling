@@ -49,7 +49,7 @@ struct ServeArgs {
     seed: BaseSeed,
     #[arg(long)]
     library_copy: Option<PathBuf>,
-    #[arg(long, value_enum, default_value_t = RouteChoice::Resources)]
+    #[arg(long, value_enum, default_value_t = RouteChoice::Skills)]
     route: RouteChoice,
     #[arg(long, value_enum, default_value_t = ThemeChoice::Light)]
     theme: ThemeChoice,

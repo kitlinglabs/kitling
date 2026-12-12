@@ -43,30 +43,46 @@ pub(crate) fn project_page<'a>(
     let projected = page.to_mut();
     let off_filter = projected.off_filter;
     let mut removed_kinds = [0_usize; 4];
-    let mut off_added = 0_usize;
-    let mut off_removed = 0_usize;
+    let mut removed_tags: HashMap<String, usize> = HashMap::new();
+    let mut removed_untagged = 0_usize;
+    let (mut on_added, mut on_removed) = (0_usize, 0_usize);
+    let (mut off_added, mut off_removed) = (0_usize, 0_usize);
+    let mut record_removed = |entry: &engine::read_models::ResourceListEntry| {
+        removed_kinds[kind_index(entry.kind)] += 1;
+        if entry.tags.is_empty() {
+            removed_untagged += 1;
+        } else {
+            for tag in &entry.tags {
+                *removed_tags.entry(tag.clone()).or_default() += 1;
+            }
+        }
+    };
     projected.entries.retain_mut(|entry| {
         match pending.expected(&entry.id, None) {
             Some(Expected::Deleted) => {
-                removed_kinds[kind_index(entry.kind)] += 1;
+                record_removed(entry);
                 if entry.off {
                     off_removed += 1;
+                } else {
+                    on_removed += 1;
                 }
                 return false;
             }
             Some(Expected::Off(off)) if entry.off != off => {
                 if off {
                     off_added += 1;
+                    on_removed += 1;
                 } else {
                     off_removed += 1;
+                    on_added += 1;
                 }
                 match off_filter {
                     ResourceOffFilter::OnlyOn if off => {
-                        removed_kinds[kind_index(entry.kind)] += 1;
+                        record_removed(entry);
                         return false;
                     }
                     ResourceOffFilter::OnlyOff if !off => {
-                        removed_kinds[kind_index(entry.kind)] += 1;
+                        record_removed(entry);
                         return false;
                     }
                     _ => entry.off = off,
@@ -82,10 +98,23 @@ pub(crate) fn project_page<'a>(
     for (count, removed) in projected.kind_counts.iter_mut().zip(removed_kinds) {
         *count = count.saturating_sub(removed);
     }
+    projected.on_count = projected
+        .on_count
+        .saturating_add(on_added)
+        .saturating_sub(on_removed);
     projected.off_count = projected
         .off_count
         .saturating_add(off_added)
         .saturating_sub(off_removed);
+    if !removed_tags.is_empty() {
+        projected.tag_counts.retain_mut(|(tag, count)| {
+            if let Some(&removed) = removed_tags.get(tag) {
+                *count = count.saturating_sub(removed);
+            }
+            *count > 0
+        });
+    }
+    projected.untagged_count = projected.untagged_count.saturating_sub(removed_untagged);
     page
 }
 

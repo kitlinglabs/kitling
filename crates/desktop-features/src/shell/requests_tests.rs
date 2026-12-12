@@ -506,7 +506,7 @@ fn an_approval_link_opens_the_skill_whose_tools_wait(cx: &mut gpui::TestAppConte
             cx,
         );
         let shown = location(&view, cx);
-        assert_eq!(shown.route, desktop_app::navigation::Route::Resources);
+        assert_eq!(shown.route, desktop_app::navigation::Route::Skills);
         assert_eq!(shown.resource_id.as_ref(), Some(&resource_id));
         assert_eq!(
             label_of("resource-request-title", cx).as_deref(),
@@ -569,7 +569,7 @@ fn an_approval_link_to_a_request_answered_here_opens_its_skill(cx: &mut gpui::Te
         let before = notice_count(cx);
         open_link(&view, link, cx);
         let shown = location(&view, cx);
-        assert_eq!(shown.route, desktop_app::navigation::Route::Resources);
+        assert_eq!(shown.route, desktop_app::navigation::Route::Skills);
         assert_eq!(shown.resource_id.as_ref(), Some(&resource_id));
         assert_eq!(
             notice_count(cx),
@@ -594,7 +594,7 @@ fn a_model_invocation_link_opens_the_skill_until_it_is_allowed(cx: &mut gpui::Te
             cx,
         );
         let shown = location(&view, cx);
-        assert_eq!(shown.route, desktop_app::navigation::Route::Resources);
+        assert_eq!(shown.route, desktop_app::navigation::Route::Skills);
         assert_eq!(shown.resource_id.as_ref(), Some(&resource_id));
         assert_eq!(notice_count(cx), 0);
 

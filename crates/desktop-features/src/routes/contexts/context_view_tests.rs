@@ -848,7 +848,7 @@ fn history_never_reopens_a_deleted_context(cx: &mut TestAppContext) {
     crate::test_harness::settle_library(cx);
     // History: Library, Contexts with Work open, Library, Contexts with Work open.
     shell.update_in(cx, |shell, window, cx| {
-        shell.show_resources(&crate::actions::ShowResources, window, cx);
+        shell.show_skills(&crate::actions::ShowSkills, window, cx);
         shell.show_contexts(&crate::actions::ShowContexts, window, cx);
     });
     crate::test_harness::settle_library(cx);
@@ -921,7 +921,7 @@ fn history_never_reopens_a_context_deleted_elsewhere(cx: &mut TestAppContext) {
     crate::test_harness::settle_library(cx);
     // History: Library, Contexts with Work open, Library.
     shell.update_in(cx, |shell, window, cx| {
-        shell.show_resources(&crate::actions::ShowResources, window, cx);
+        shell.show_skills(&crate::actions::ShowSkills, window, cx);
     });
     crate::test_harness::settle_library(cx);
     // Deleted through the Library itself, as an agent would: this window is never told.
@@ -993,7 +993,7 @@ fn back_from_an_edited_note_keeps_the_draft(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt(), "Back asks nothing");
     assert_eq!(
         shell.read_with(cx, crate::shell::desktop_shell::KitlingDesktop::route),
-        desktop_app::navigation::Route::Resources
+        desktop_app::navigation::Route::Skills
     );
     view.read_with(cx, |view, cx| {
         assert_eq!(view.document_body.read(cx).value().as_str(), "Edited");

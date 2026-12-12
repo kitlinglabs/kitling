@@ -148,8 +148,15 @@ fn models_come_from_the_eval_then_the_setup_and_the_judge_from_the_setup() -> Te
     );
     let claude = fake_claude(folder.path(), "exit 0")?;
     let environment = EvalEnvironment::with_harnesses(vec![claude], folder.path().join("s"));
-    let judge = judge(&pinned, &model("opus"), &environment, &environment.lookup())
-        .ok_or("a model-judged case gets a judge")?;
+    let judge = judge(
+        &pinned,
+        HarnessId::ClaudeCode,
+        &model("opus"),
+        None,
+        &environment,
+        &environment.lookup(),
+    )
+    .ok_or("a model-judged case gets a judge")?;
     assert_eq!(judge.model, "opus", "not the eval's Claude Code model");
     Ok(())
 }
@@ -171,7 +178,14 @@ fn drafting_runs_on_the_given_model() -> TestResult {
         body: "Count syllables.".to_owned(),
         invocation: domain::eval_drafting::SkillInvocation::ModelOrUser,
     };
-    let drafted = draft_cases(&environment, &model("opus"), &source, &cancel)?;
+    let drafted = draft_cases(
+        &environment,
+        HarnessId::ClaudeCode,
+        &model("opus"),
+        None,
+        &source,
+        &cancel,
+    )?;
     assert_eq!(
         drafted
             .iter()
@@ -179,12 +193,19 @@ fn drafting_runs_on_the_given_model() -> TestResult {
             .collect::<Vec<_>>(),
         ["Write a haiku."]
     );
-    let refused = draft_cases(&environment, &model("haiku"), &source, &cancel);
+    let refused = draft_cases(
+        &environment,
+        HarnessId::ClaudeCode,
+        &model("haiku"),
+        None,
+        &source,
+        &cancel,
+    );
     assert!(
         matches!(
             refused,
             Err(EvalError::Draft(
-                eval_runner::helper::HelperError::NoStructuredOutput
+                eval_runner::helper::HelperError::NoStructuredOutput { .. }
             ))
         ),
         "the stand-in answers only on opus: {refused:?}"

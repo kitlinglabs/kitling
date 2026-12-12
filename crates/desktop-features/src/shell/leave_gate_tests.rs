@@ -1,9 +1,9 @@
-//! The leave gate around the resource editor: every way off a Settings instruction page asks
+//! The leave gate around the resource editor: every way off the Instructions page asks
 //! about unsaved changes first, a navigation the discard prompt holds continues only after
 //! Discard, and an open edit is never silently replaced.
 
 use super::*;
-use crate::actions::{NavigateBack, ShowResources, ShowSettings};
+use crate::actions::{NavigateBack, ShowInstructions, ShowSettings, ShowSkills};
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::state::{EditorDraft, ResourceEditorState};
 use crate::shell::navigation::SettingsPage;
@@ -74,7 +74,7 @@ fn start_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) 
 fn open_dirty_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, window, cx| {
         view.show_settings(&ShowSettings, window, cx);
-        view.set_settings_page(SettingsPage::Harnesses, window, cx);
+        view.show_instructions(&ShowInstructions, window, cx);
     });
     start_instruction(view, cx);
     type_content(view, "Explain changes plainly.", cx);
@@ -97,9 +97,8 @@ fn leave_and_answer(
 }
 
 fn leave_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext) {
-    let editor = editor(view, cx);
-    editor.update_in(cx, |editor, window, cx| {
-        editor.leave_harness_instruction(window, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.show_skills(&ShowSkills, window, cx);
     });
     cx.run_until_parked();
 }
@@ -114,19 +113,19 @@ fn a_route_shortcut_on_a_dirty_instruction_page_passes_the_leave_gate(
         open_dirty_instruction(&view, cx);
 
         view.update_in(cx, |view, window, cx| {
-            view.show_resources(&ShowResources, window, cx);
+            view.show_skills(&ShowSkills, window, cx);
         });
         cx.run_until_parked();
         assert!(cx.has_pending_prompt(), "leaving asks about the edit");
-        assert_eq!(route(&view, cx), Route::Settings);
+        assert_eq!(route(&view, cx), Route::Instructions);
         cx.simulate_prompt_answer("Keep editing");
         settle_library(cx);
-        assert_eq!(route(&view, cx), Route::Settings);
+        assert_eq!(route(&view, cx), Route::Instructions);
         assert!(instruction_target(&view, cx).is_some());
         assert!(editor_open(&view, cx));
 
         view.update_in(cx, |view, window, cx| {
-            view.show_resources(&ShowResources, window, cx);
+            view.show_skills(&ShowSkills, window, cx);
         });
         cx.run_until_parked();
         assert!(cx.has_pending_prompt(), "leaving asks again");
@@ -134,7 +133,7 @@ fn a_route_shortcut_on_a_dirty_instruction_page_passes_the_leave_gate(
         settle_library(cx);
         assert_eq!(
             route(&view, cx),
-            Route::Resources,
+            Route::Skills,
             "the held route change resumes"
         );
         assert!(!editor_open(&view, cx), "no editor is left without a page");
@@ -161,7 +160,7 @@ fn back_held_by_the_discard_prompt_resumes_after_discard(cx: &mut gpui::TestAppC
         assert_eq!(
             settings_page(&view, cx),
             SettingsPage::General,
-            "Back stepped to the page before Harnesses"
+            "Back stepped to the page before Instructions"
         );
         Ok(())
     })());
@@ -185,7 +184,7 @@ fn a_navigation_during_a_save_is_refused(cx: &mut gpui::TestAppContext) {
 
         let notices = notice_count(cx);
         view.update_in(cx, |view, window, cx| {
-            view.set_settings_page(SettingsPage::About, window, cx);
+            view.open_settings_page(SettingsPage::About, window, cx);
         });
         cx.run_until_parked();
         assert!(!cx.has_pending_prompt(), "a save in flight shows no prompt");
@@ -195,8 +194,8 @@ fn a_navigation_during_a_save_is_refused(cx: &mut gpui::TestAppContext) {
         editor.update(cx, |editor, cx| editor.clear_editor(cx));
         settle_library(cx);
         assert_eq!(
-            settings_page(&view, cx),
-            SettingsPage::Harnesses,
+            route(&view, cx),
+            Route::Instructions,
             "the refused page change did not run"
         );
         Ok(())
@@ -214,7 +213,7 @@ fn a_refused_discard_drops_the_instruction_it_held(cx: &mut gpui::TestAppContext
         let (view, cx) = open_library(cx, &library);
         view.update_in(cx, |view, window, cx| {
             view.show_settings(&ShowSettings, window, cx);
-            view.set_settings_page(SettingsPage::Harnesses, window, cx);
+            view.show_instructions(&ShowInstructions, window, cx);
             view.settings_route.update(cx, |route, cx| {
                 route.start_new_instruction(HarnessId::Codex, cx);
             });
@@ -387,7 +386,7 @@ fn a_held_update_check_starts_only_after_discard(cx: &mut gpui::TestAppContext) 
             };
         leave_and_answer(&view, "Keep editing", check, cx);
         assert!(!checking(&view, cx), "Keep editing started no check");
-        assert_eq!(settings_page(&view, cx), SettingsPage::Harnesses);
+        assert_eq!(route(&view, cx), Route::Instructions);
         leave_and_answer(&view, "Discard changes", check, cx);
         assert_eq!(settings_page(&view, cx), SettingsPage::About);
         assert!(checking(&view, cx), "the check started once About opened");
@@ -403,7 +402,7 @@ fn a_second_leave_during_a_discard_is_refused(cx: &mut gpui::TestAppContext) {
         let (view, cx) = open_library(cx, &library);
         view.update_in(cx, |view, window, cx| {
             view.show_settings(&ShowSettings, window, cx);
-            view.set_settings_page(SettingsPage::Harnesses, window, cx);
+            view.show_instructions(&ShowInstructions, window, cx);
             view.settings_route.update(cx, |route, cx| {
                 route.start_new_instruction(HarnessId::Codex, cx);
             });
@@ -450,6 +449,39 @@ fn a_second_leave_during_a_discard_is_refused(cx: &mut gpui::TestAppContext) {
         assert!(!editor_open(&view, cx));
         assert_eq!(route(&view, cx), Route::Settings, "Back ran once");
         assert_eq!(settings_page(&view, cx), SettingsPage::General);
+        Ok(())
+    })());
+}
+
+/// The create sheet's Prompt choice closes the sheet and opens a new Prompt draft on its page.
+#[gpui::test]
+fn the_create_sheets_prompt_choice_hands_over_to_prompts(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let library = TempLibrary::new()?;
+        let (view, cx) = open_library(cx, &library);
+        view.update_in(cx, |view, window, cx| {
+            view.new_resource_of_kind(ResourceKind::Skill, window, cx);
+        });
+        settle_library(cx);
+        assert!(editor_open(&view, cx));
+        let editor = editor(&view, cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.create_elsewhere(
+                crate::routes::settings::settings_route::HeldNavigation::NewPrompt,
+                window,
+                cx,
+            );
+        });
+        settle_library(cx);
+        assert!(!editor_open(&view, cx), "the sheet closed");
+        assert_eq!(crate::test_harness::dialog_layers(cx), 0);
+        assert_eq!(route(&view, cx), Route::Prompts);
+        let editing = view.read_with(cx, |view, cx| {
+            view.prompt_view
+                .as_ref()
+                .is_some_and(|prompts| prompts.read(cx).is_editing())
+        });
+        assert!(editing, "a new prompt draft opened");
         Ok(())
     })());
 }

@@ -1,11 +1,10 @@
 //! The Library's Resource collection as drawn: its list and grid, toolbar, filters and notices.
 
-use crate::routes::library::library_projection::KindFilter;
-use crate::routes::library::library_route::LibraryCollectionView;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{ShellFrame, collection_pane, mount, rendered, select_resource, settle};
 use crate::verify::mount::seed_resource_page_with;
 use desktop_app::navigation::Route;
+use desktop_app::preferences::LibraryLayout;
 use gpui::prelude::*;
 use gpui::{Context, Entity, FocusHandle, Window, div, px};
 
@@ -36,51 +35,56 @@ impl gpui::Render for ResourceCollectionHarness {
     }
 }
 
-/// One test per view the collection can be drawn in: the compact list is the list with shorter
-/// rows.
-macro_rules! in_each_view {
+/// One test per layout the collection can be drawn in (Settings › Appearance, Library layout).
+macro_rules! in_each_layout {
     ($($check:ident),+ $(,)?) => {
         $(
             mod $check {
-                use super::LibraryCollectionView;
+                use super::LibraryLayout;
 
                 #[gpui::test]
                 fn list(cx: &mut gpui::TestAppContext) {
-                    super::$check(LibraryCollectionView::List, cx);
+                    super::$check(LibraryLayout::List, cx);
+                }
+
+                #[gpui::test]
+                fn compact(cx: &mut gpui::TestAppContext) {
+                    super::$check(LibraryLayout::Compact, cx);
                 }
 
                 #[gpui::test]
                 fn grid(cx: &mut gpui::TestAppContext) {
-                    super::$check(LibraryCollectionView::Grid, cx);
+                    super::$check(LibraryLayout::Grid, cx);
                 }
             }
         )+
     };
 }
 
-in_each_view!(
+in_each_layout!(
     tab_leaves_the_resource_collection_after_one_stop,
     collection_items_keep_their_element_identity_when_the_page_shifts,
-    resources_whose_every_copy_is_gone_show_a_not_installed_badge,
 );
 
-fn set_collection_view(
+fn set_layout(
     view: &Entity<KitlingDesktop>,
-    collection_view: LibraryCollectionView,
+    layout: LibraryLayout,
     cx: &mut gpui::VisualTestContext,
 ) {
     view.update(cx, |view, cx| {
-        view.library_route
-            .update(cx, |route, _| route.set_collection_view(collection_view));
+        view.library_route.update(cx, |route, cx| {
+            route.set_collection_view(layout);
+            cx.notify();
+        });
     });
 }
 
 fn tab_leaves_the_resource_collection_after_one_stop(
-    collection_view: LibraryCollectionView,
+    layout: LibraryLayout,
     cx: &mut gpui::TestAppContext,
 ) {
-    let (view, harness, cx) = mount(cx, Route::Resources, 6, ResourceCollectionHarness::new);
-    set_collection_view(&view, collection_view, cx);
+    let (view, harness, cx) = mount(cx, Route::Skills, 6, ResourceCollectionHarness::new);
+    set_layout(&view, layout, cx);
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         view.update(cx, |view, cx| view.focus_library_collection(window, cx));
@@ -90,7 +94,7 @@ fn tab_leaves_the_resource_collection_after_one_stop(
         let after = harness.read(cx).after.clone();
         assert!(
             after.is_focused(window),
-            "{collection_view:?}: one Tab must leave the collection"
+            "{layout:?}: one Tab must leave the collection"
         );
     });
 }
@@ -103,11 +107,11 @@ fn grid_card_activation_selects_the_card_and_scrolls_the_grid_to_its_row(
     let index = row * desktop_ui::tokens::RESOURCE_GRID_COLUMNS + 1;
     let (view, _, cx) = mount(
         cx,
-        Route::Resources,
+        Route::Skills,
         20 * desktop_ui::tokens::RESOURCE_GRID_COLUMNS,
         ShellFrame::cached,
     );
-    set_collection_view(&view, LibraryCollectionView::Grid, cx);
+    set_layout(&view, LibraryLayout::Grid, cx);
     settle(cx);
     let collection = cx.update(|_, cx| collection_pane(view.read(cx), cx));
     collection.update(cx, |collection, cx| {
@@ -132,10 +136,84 @@ fn grid_card_activation_selects_the_card_and_scrolls_the_grid_to_its_row(
     });
 }
 
+/// Settings › Appearance, Library layout, reaches an open Library without a restart.
+#[gpui::test]
+fn the_library_layout_setting_reaches_the_open_library(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
+    settle(cx);
+    cx.update(|_, cx| {
+        drop(desktop_app::preference_writer::change_appearance(
+            |appearance| appearance.library_layout = LibraryLayout::Grid,
+            cx,
+            |_| Ok(()),
+        ));
+    });
+    settle(cx);
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.library_route
+                .read(cx)
+                .model()
+                .preferred_collection_view,
+            LibraryLayout::Grid
+        );
+    });
+    let cards = cx.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .iter()
+            .filter(|node| node.role() == Some(gpui::Role::GridCell))
+            .count()
+    });
+    assert_eq!(cards, 3, "the Library draws its three Resources as cards");
+}
+
+/// Compact rows are shorter than list rows; the grid draws cards in a grid, not list options.
+#[gpui::test]
+fn each_layout_draws_its_own_rows(cx: &mut gpui::TestAppContext) {
+    use gpui::Role;
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
+    let first = |role: Role, cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| {
+                    node.role() == Some(role)
+                        && node
+                            .label()
+                            .is_some_and(|label| label.starts_with("Resource 1"))
+                })
+        })
+    };
+    settle(cx);
+    let list = first(Role::ListBoxOption, cx)
+        .unwrap_or_else(|| panic!("the list draws its rows"))
+        .bounds()
+        .size
+        .height;
+    set_layout(&view, LibraryLayout::Compact, cx);
+    settle(cx);
+    let compact = first(Role::ListBoxOption, cx)
+        .unwrap_or_else(|| panic!("the compact list draws its rows"))
+        .bounds()
+        .size
+        .height;
+    assert!(
+        compact < list,
+        "compact rows {compact:?} vs list rows {list:?}"
+    );
+    set_layout(&view, LibraryLayout::Grid, cx);
+    settle(cx);
+    assert!(first(Role::GridCell, cx).is_some(), "the grid draws cards");
+    assert!(
+        first(Role::ListBoxOption, cx).is_none(),
+        "the grid draws no rows"
+    );
+}
+
 /// A row's element identity belongs to its Resource, not its position: when the page shifts,
 /// element state (pressed, hovered, tooltip) stays with the Resource it was created for.
 fn collection_items_keep_their_element_identity_when_the_page_shifts(
-    collection_view: LibraryCollectionView,
+    layout: LibraryLayout,
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::Role;
@@ -150,15 +228,13 @@ fn collection_items_keep_their_element_identity_when_the_page_shifts(
             .unwrap_or_else(|| panic!("no rendered collection item for {name}"))
     }
 
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
-    set_collection_view(&view, collection_view, cx);
-    view.update(cx, |view, cx| {
-        view.library_route.update(cx, |_, cx| cx.notify());
-    });
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
+    set_layout(&view, layout, cx);
     settle(cx);
-    let role = match collection_view {
-        LibraryCollectionView::Grid => Role::GridCell,
-        _ => Role::ListBoxOption,
+    let role = if layout == LibraryLayout::Grid {
+        Role::GridCell
+    } else {
+        Role::ListBoxOption
     };
     let id = cx.update(|window, _| item_id(window, role, "Resource 1"));
     // Rotate the page so every Resource moves to a new position.
@@ -187,59 +263,9 @@ fn collection_items_keep_their_element_identity_when_the_page_shifts(
         assert!(
             node.label()
                 .is_some_and(|label| label.starts_with("Resource 1")),
-            "{collection_view:?}: {id:?} moved to {:?}",
+            "{layout:?}: {id:?} moved to {:?}",
             node.label()
         );
-    });
-}
-
-/// The Library view switcher is a segmented tab bar: each icon-only tab is named, the current
-/// view is selected, and choosing a tab switches the collection to that view.
-#[gpui::test]
-fn library_view_switcher_names_its_tabs_and_switches_the_view(cx: &mut gpui::TestAppContext) {
-    use gpui::Role;
-    fn tab(window: &Window, ix: usize) -> gpui_base::test_support::ElementSnapshot {
-        gpui_base::test_support::snapshots(window)
-            .into_iter()
-            .find(|node| {
-                node.path()
-                    .contains(&gpui::ElementId::from("resource-layout-switcher"))
-                    && node.path().last() == Some(&gpui::ElementId::from(ix))
-                    && node.role() == Some(Role::Tab)
-            })
-            .unwrap_or_else(|| panic!("no layout tab {ix}"))
-    }
-
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
-    settle(cx);
-    let compact = cx.update(|window, _| {
-        let labels: Vec<_> = (0..3)
-            .map(|ix| tab(window, ix).label().map(str::to_owned))
-            .collect();
-        assert_eq!(
-            labels,
-            [
-                Some("List view".to_owned()),
-                Some("Compact list view".to_owned()),
-                Some("Grid view".to_owned()),
-            ]
-        );
-        assert_eq!(tab(window, 0).selected(), Some(true));
-        assert_eq!(tab(window, 1).selected(), Some(false));
-        tab(window, 1).bounds().center()
-    });
-    cx.simulate_click(compact, gpui::Modifiers::default());
-    settle(cx);
-    cx.update(|window, cx| {
-        assert_eq!(
-            view.read(cx)
-                .library_route
-                .read(cx)
-                .model()
-                .preferred_collection_view,
-            LibraryCollectionView::CompactList
-        );
-        assert_eq!(tab(window, 1).selected(), Some(true));
     });
 }
 
@@ -248,7 +274,7 @@ fn library_view_switcher_names_its_tabs_and_switches_the_view(cx: &mut gpui::Tes
 #[gpui::test]
 fn the_result_count_follows_the_harness_filter(cx: &mut gpui::TestAppContext) {
     use domain::harness::HarnessId;
-    let (view, _, cx) = mount(cx, Route::Resources, 0, ResourceCollectionHarness::new);
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ResourceCollectionHarness::new);
     let accept_page = |total: usize, cx: &mut gpui::VisualTestContext| {
         view.update(cx, |view, cx| {
             seed_resource_page_with(
@@ -273,10 +299,9 @@ fn the_result_count_follows_the_harness_filter(cx: &mut gpui::TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.handle_collection_event(
-                &crate::routes::library::library_collection_view::ResourceCollectionEvent::HarnessFilter {
-                    harness: Some(HarnessId::ClaudeCode),
-                    reset_kind: false,
-                },
+                &crate::routes::library::library_collection_view::ResourceCollectionEvent::HarnessFilter(
+                    Some(HarnessId::ClaudeCode),
+                ),
                 window,
                 cx,
             );
@@ -296,7 +321,7 @@ fn the_result_count_follows_the_harness_filter(cx: &mut gpui::TestAppContext) {
 /// with the previous 68 px rows).
 #[gpui::test]
 fn at_least_fifteen_rows_fit_at_the_default_window_size(cx: &mut gpui::TestAppContext) {
-    let (_, _, cx) = mount(cx, Route::Resources, 40, ShellFrame::cached);
+    let (_, _, cx) = mount(cx, Route::Skills, 40, ShellFrame::cached);
     cx.simulate_resize(gpui::size(px(1440.), px(900.)));
     settle(cx);
     let visible_rows = cx.update(|window, _| {
@@ -315,57 +340,83 @@ fn at_least_fifteen_rows_fit_at_the_default_window_size(cx: &mut gpui::TestAppCo
     assert!(visible_rows >= 15, "only {visible_rows} rows are visible");
 }
 
-/// With every kind shown, no kind chip sits in the toolbar; a kind filter shows its chip.
+/// A kind's page is titled by its kind and has no kind filter: one flat Filter, no Select, no
+/// view switcher, and no New on a populated page.
 #[gpui::test]
-fn the_kind_chip_shows_only_while_a_kind_is_filtered(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ResourceCollectionHarness::new);
+fn a_kind_page_names_itself_and_offers_one_flat_filter(cx: &mut gpui::TestAppContext) {
+    let (_, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
     settle(cx);
-    assert!(!rendered("resource-kind-filter", cx));
-    assert!(
-        rendered("add-resource-filter", cx),
-        "Filters still adds a kind"
-    );
-    view.update(cx, |view, cx| {
-        view.resource_route
-            .update(cx, |route, cx| route.set_kind_filter(KindFilter::Skill, cx));
+    cx.update(|window, _| {
+        assert_eq!(
+            desktop_ui::rendered_node(window, "resource-filter").label(),
+            Some("Filter")
+        );
+        assert!(
+            gpui_base::test_support::snapshots(window)
+                .iter()
+                .any(|node| node.label() == Some("Search skills")),
+            "the search field names the page's kind"
+        );
     });
-    settle(cx);
-    assert!(rendered("resource-kind-filter", cx));
+    for gone in [
+        "resource-kind-filter",
+        "add-resource-filter",
+        "resource-select-many",
+        "resource-layout-switcher",
+        "resource-filter-chips",
+    ] {
+        assert!(!rendered(gone, cx), "{gone} is drawn");
+    }
 }
 
-/// An "is" harness filter reads as one short chip: the harness and a remove button.
-/// "Is not" keeps the full chip.
+/// A harness filter reads as one chip on the strip under the toolbar, with Clear all; Filter
+/// counts it.
 #[gpui::test]
-fn an_is_harness_filter_reads_as_one_short_chip(cx: &mut gpui::TestAppContext) {
+fn a_harness_filter_reads_as_one_chip_with_clear_all(cx: &mut gpui::TestAppContext) {
     use domain::harness::HarnessId;
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ResourceCollectionHarness::new);
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.handle_collection_event(
-                &crate::routes::library::library_collection_view::ResourceCollectionEvent::HarnessFilter {
-                    harness: Some(HarnessId::ClaudeCode),
-                    reset_kind: false,
-                },
+                &crate::routes::library::library_collection_view::ResourceCollectionEvent::HarnessFilter(
+                    Some(HarnessId::ClaudeCode),
+                ),
                 window,
                 cx,
             );
         });
     });
     settle(cx);
-    assert!(!rendered("resource-harness-property", cx));
-    assert!(!rendered("resource-harness-operator", cx));
     cx.update(|window, _| {
-        let value = desktop_ui::rendered_node(window, "resource-harness-filter");
-        assert_eq!(value.label(), Some("Available in: Claude Code"));
+        let chip = desktop_ui::rendered_node(window, "resource-harness-filter-chip");
+        assert_eq!(chip.label(), Some("Available in: Claude Code filter"));
         let remove = desktop_ui::rendered_node(window, "remove-harness-filter");
         assert_eq!(remove.label(), Some("Remove Harness filter"));
+        assert_eq!(
+            desktop_ui::rendered_node(window, "clear-resource-filters").label(),
+            Some("Clear all filters")
+        );
+        assert_eq!(
+            desktop_ui::rendered_node(window, "resource-filter").label(),
+            Some("Filter, 1 active")
+        );
     });
+    click_rendered_id("clear-resource-filters", cx);
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.library_route.read(cx).model().harness_filter, None);
+    });
+}
+
+fn click_rendered_id(id: &'static str, cx: &mut gpui::VisualTestContext) {
+    let center = cx.update(|window, _| desktop_ui::rendered_node(window, id).bounds().center());
+    cx.simulate_click(center, gpui::Modifiers::none());
+    settle(cx);
 }
 
 /// The activity period is chosen in the sort menu, and the sort control names it.
 #[gpui::test]
 fn the_activity_period_is_part_of_the_sort_control(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ResourceCollectionHarness::new);
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
     view.update(cx, |view, cx| {
         collection_pane(view, cx).update(cx, |collection, cx| {
             collection.set_resource_sort(
@@ -382,11 +433,11 @@ fn the_activity_period_is_part_of_the_sort_control(cx: &mut gpui::TestAppContext
     });
 }
 
-/// Beside the details the toolbar is one row: no count or view switcher, and the filter field
-/// collapses to an icon that opens it.
+/// Beside the details the toolbar is one row: no On | Off choice, and the search field collapses to
+/// an icon that opens it.
 #[gpui::test]
 fn the_toolbar_is_one_row_beside_the_details(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ResourceCollectionHarness::new);
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
     cx.simulate_resize(gpui::size(px(1440.), px(900.)));
     settle(cx);
     assert!(rendered("resource-result-summary", cx));
@@ -394,11 +445,10 @@ fn the_toolbar_is_one_row_beside_the_details(cx: &mut gpui::TestAppContext) {
         select_resource(view, "resource-0", Some(true), cx);
     });
     settle(cx);
-    assert!(!rendered("resource-result-summary", cx));
-    assert!(!rendered("resource-layout-switcher", cx));
+    assert!(!rendered("resource-status-on", cx));
     assert!(!rendered("resource-search-control", cx));
     let toggle = cx.update(|window, _| desktop_ui::rendered_node(window, "resource-search-toggle"));
-    assert_eq!(toggle.label(), Some("Search resources"));
+    assert_eq!(toggle.label(), Some("Search skills"));
     cx.simulate_click(toggle.bounds().center(), gpui::Modifiers::none());
     settle(cx);
     assert!(rendered("resource-search-control", cx));
@@ -412,7 +462,7 @@ fn the_toolbar_is_one_row_beside_the_details(cx: &mut gpui::TestAppContext) {
 fn a_failed_library_refresh_retries_once(cx: &mut gpui::TestAppContext) {
     use crate::routes::library::library_collection_view::ResourceCollectionEvent;
     use std::{cell::Cell, rc::Rc};
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ResourceCollectionHarness::new);
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ResourceCollectionHarness::new);
     let collection = cx.update(|_, cx| collection_pane(view.read(cx), cx));
     let reloads = Rc::new(Cell::new(0_usize));
     cx.update(|_, cx| {
@@ -468,40 +518,11 @@ fn a_failed_library_refresh_retries_once(cx: &mut gpui::TestAppContext) {
     });
 }
 
-fn resources_whose_every_copy_is_gone_show_a_not_installed_badge(
-    collection_view: LibraryCollectionView,
-    cx: &mut gpui::TestAppContext,
-) {
-    let (view, _, cx) = mount(cx, Route::Resources, 0, ResourceCollectionHarness::new);
-    view.update(cx, |view, cx| {
-        seed_resource_page_with(
-            view,
-            1,
-            |entry| {
-                entry.source_count = 1;
-                entry.available_harnesses.clear();
-            },
-            cx,
-        )
-        .unwrap_or_else(|error| panic!("seeding failed: {error}"));
-    });
-    set_collection_view(&view, collection_view, cx);
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let badge = desktop_ui::rendered_node(window, "resource-not-installed-anywhere");
-        assert_eq!(badge.role(), Some(gpui::Role::Label));
-        assert_eq!(
-            badge.label(),
-            Some(crate::routes::resources::resource_presenters::NOT_INSTALLED_ANYWHERE_LABEL)
-        );
-    });
-}
-
 /// Home and End jump to the first and last Resource, as they do in the Prompts and Contexts
 /// lists.
 #[gpui::test]
 fn home_and_end_jump_to_either_end_of_the_resource_list(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Resources, 4, ShellFrame::uncached);
+    let (view, _, cx) = mount(cx, Route::Skills, 4, ShellFrame::uncached);
     cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
     settle(cx);
     let press = |keys: &str, cx: &mut gpui::VisualTestContext| {
@@ -526,7 +547,7 @@ fn home_and_end_jump_to_either_end_of_the_resource_list(cx: &mut gpui::TestAppCo
 /// move focus between its controls and stay inside it.
 #[gpui::test]
 fn the_library_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::uncached);
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::uncached);
     cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
     settle(cx);
     view.update_in(cx, |view, window, cx| {
@@ -573,50 +594,200 @@ fn the_library_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::Test
     assert_eq!(in_bar(cx).map(|(id, _)| id), Some(first), "Left moves back");
 }
 
-#[gpui::test]
-fn toolbar_off_count_button_opens_off_filter_and_hides_when_empty_or_off_active(
-    cx: &mut gpui::TestAppContext,
+/// Puts the page as the store would answer it: `on` and `off` match, and the side listed counts
+/// as the total.
+fn accept_counts(
+    view: &gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
+    (on, off): (usize, usize),
+    cx: &mut gpui::VisualTestContext,
 ) {
-    let (view, _, cx) = mount(cx, Route::Resources, 2, ShellFrame::uncached);
+    let total = view.update(cx, |view, cx| {
+        let off_filter = view.library_route.read(cx).page_request(cx).off_filter;
+        let total = match off_filter {
+            engine::queries::ResourceOffFilter::All => on + off,
+            engine::queries::ResourceOffFilter::OnlyOn => on,
+            engine::queries::ResourceOffFilter::OnlyOff => off,
+        };
+        seed_resource_page_with(view, total, |_| {}, cx)
+            .unwrap_or_else(|error| panic!("seeding failed: {error}"));
+        total
+    });
+    settle(cx);
     view.update(cx, |view, cx| {
         view.library_route.update(cx, |route, cx| {
-            if let Some(page) = route.model().library_resource_page.clone() {
-                let mut updated = (*page).clone();
-                updated.off_count = 3;
-                let request = route.page_request(cx);
-                let _ = route.start_initial_resource_page_request(request);
-                route.accept_library_page(std::sync::Arc::new(updated));
-            }
+            let mut page = route
+                .model()
+                .library_resource_page
+                .as_deref()
+                .cloned()
+                .unwrap_or_else(|| panic!("the page is seeded"));
+            page.on_count = on;
+            page.off_count = off;
+            page.total_count = total;
+            let request = route.page_request(cx);
+            let _ = route.start_initial_resource_page_request(request);
+            route.accept_library_page(std::sync::Arc::new(page));
             cx.notify();
         });
     });
     settle(cx);
-    let center = cx.update(|window, _| {
-        let button = desktop_ui::rendered_node(window, "resource-off-count");
-        assert_eq!(button.role(), Some(gpui::Role::Button));
-        assert_eq!(button.label(), Some("Show 3 off resources"));
-        button.bounds().center()
+}
+
+fn status_side(id: &'static str, cx: &mut gpui::VisualTestContext) -> (String, bool) {
+    cx.update(|window, _| {
+        let side = desktop_ui::rendered_node(window, id);
+        assert_eq!(side.role(), Some(gpui::Role::RadioButton));
+        (
+            side.label().unwrap_or_default().to_owned(),
+            side.selected() == Some(true),
+        )
+    })
+}
+
+/// On | Off beside the page's name: each side says how many it has whichever is listed, clicking
+/// one lists it, and the arrow keys move between them.
+#[gpui::test]
+fn the_status_choice_counts_both_sides_and_lists_the_one_chosen(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
+    let only_off = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| view.library_route.read(cx).model().only_off)
+    };
+    accept_counts(&view, (128, 46), cx);
+    assert_eq!(
+        status_side("resource-status-on", cx),
+        ("On, 128 skills".to_owned(), true)
+    );
+    assert_eq!(
+        status_side("resource-status-off", cx),
+        ("Off, 46 skills".to_owned(), false)
+    );
+    assert_eq!(listed_count(cx).as_deref(), Some("128 resources"));
+
+    click_rendered_id("resource-status-off", cx);
+    assert!(only_off(cx));
+    accept_counts(&view, (128, 46), cx);
+    assert_eq!(
+        status_side("resource-status-on", cx),
+        ("On, 128 skills".to_owned(), false)
+    );
+    assert_eq!(
+        status_side("resource-status-off", cx),
+        ("Off, 46 skills".to_owned(), true)
+    );
+    assert_eq!(listed_count(cx).as_deref(), Some("46 resources"));
+
+    click_rendered_id("resource-status-on", cx);
+    assert!(!only_off(cx));
+}
+
+fn listed_count(cx: &mut gpui::VisualTestContext) -> Option<String> {
+    cx.update(|window, _| {
+        desktop_ui::rendered_node(window, "resource-result-summary")
+            .label()
+            .map(str::to_owned)
+    })
+}
+
+/// With nothing off there is nothing to choose, only the count; an Off side that emptied keeps
+/// the way back.
+#[gpui::test]
+fn the_status_choice_shows_only_while_there_is_something_to_choose(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
+    accept_counts(&view, (3, 0), cx);
+    assert!(!rendered("resource-status-on", cx));
+    assert_eq!(listed_count(cx).as_deref(), Some("3 resources"));
+
+    view.update(cx, |view, cx| {
+        view.resource_route
+            .update(cx, |route, cx| route.set_only_off(true, cx));
     });
-    cx.simulate_click(center, gpui::Modifiers::none());
-    settle(cx);
-    assert!(
-        view.read_with(cx, |view, cx| view.library_route.read(cx).model().only_off),
-        "clicking the toolbar N off button enables the Off filter"
+    accept_counts(&view, (3, 0), cx);
+    assert_eq!(
+        status_side("resource-status-off", cx),
+        ("Off, 0 skills".to_owned(), true)
     );
     cx.update(|window, _| {
-        let snapshots = gpui_base::test_support::snapshots(window);
-        assert!(
-            !snapshots.iter().any(
-                |node| node.path().last() == Some(&gpui::ElementId::from("resource-off-count"))
-            ),
-            "the N off button hides while the Off filter is active"
+        assert_eq!(
+            desktop_ui::rendered_node(window, "clear-library-filters").label(),
+            Some("Show on")
+        );
+    });
+    click_rendered_id("clear-library-filters", cx);
+    assert!(!view.read_with(cx, |view, cx| view.library_route.read(cx).model().only_off));
+}
+
+/// Filter does not count Off, which the choice beside the name owns, and a search keeps to the
+/// side chosen.
+#[gpui::test]
+fn off_is_a_side_of_the_page_not_a_filter(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
+    view.update_in(cx, |view, window, cx| {
+        let search = view.library_route.read(cx).model().search.clone();
+        search.update(cx, |state, cx| state.set_value("review", window, cx));
+        assert_eq!(
+            view.library_route.read(cx).page_request(cx).off_filter,
+            engine::queries::ResourceOffFilter::OnlyOn
+        );
+        view.resource_route
+            .update(cx, |route, cx| route.set_only_off(true, cx));
+    });
+    accept_counts(&view, (1, 2), cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            desktop_ui::rendered_node(window, "resource-filter").label(),
+            Some("Filter")
         );
     });
 }
 
+/// The name and the choice (or the plain count) share one centre line, and at the narrowest
+/// width with the sidebar the choice leaves Sort whole.
+#[gpui::test]
+fn the_status_choice_sits_centred_and_clips_nothing(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Commands, 0, ShellFrame::uncached);
+    view.update(cx, |view, cx| {
+        view.library_route.update(cx, |route, cx| {
+            route.set_resource_sort(
+                engine::insights::resource_ordering::ResourceSort::LastObservedNewest,
+            );
+            cx.notify();
+        });
+    });
+    let off_centre = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            let centre = |id| desktop_ui::rendered_node(window, id).bounds().center().y;
+            f32::from(centre(id) - centre("resource-page-name")).abs()
+        })
+    };
+    accept_counts(&view, (128, 0), cx);
+    assert!(off_centre("resource-result-summary", cx) <= 0.5);
+    for width in [720., 760., 800., 900., 1440.] {
+        cx.simulate_resize(gpui::size(px(width), px(900.)));
+        settle(cx);
+        accept_counts(&view, (128, 46), cx);
+        for id in ["resource-status-on", "resource-status-off"] {
+            let offset = off_centre(id, cx);
+            assert!(offset <= 0.5, "{id} sits {offset}px off the page name");
+        }
+        cx.update(|window, _| {
+            let bounds = |id| desktop_ui::rendered_node(window, id).bounds();
+            // The page's own 1px border, then the gutter, which Sort's 8px of padding overhangs.
+            assert_eq!(
+                bounds("resource-sort").right(),
+                px(width - 1. - desktop_ui::tokens::PAGE_GUTTER + 8.),
+                "Sort's words end at the gutter at {width}"
+            );
+            assert!(
+                bounds("resource-status-off").right() <= bounds("resource-search-control").left(),
+                "the choice overlaps search at {width}"
+            );
+        });
+    }
+}
+
 #[gpui::test]
 fn all_off_empty_state_offers_show_off_instead_of_empty_library(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::uncached);
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
     view.update(cx, |view, cx| {
         view.library_route.update(cx, |route, cx| {
             let request = route.page_request(cx);
@@ -648,10 +819,8 @@ fn all_off_empty_state_offers_show_off_instead_of_empty_library(cx: &mut gpui::T
 }
 
 #[gpui::test]
-fn off_view_shows_banner_and_turn_on_row_button_while_mixed_view_shows_off_pill(
-    cx: &mut gpui::TestAppContext,
-) {
-    let (view, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::uncached);
+fn off_rows_carry_only_a_quiet_off_badge(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
     // 1. Mixed search view shows the neutral inline Off pill and no Off banner or row Turn on.
     view.update_in(cx, |view, window, cx| {
         let search = view.library_route.read(cx).model().search.clone();
@@ -678,7 +847,7 @@ fn off_view_shows_banner_and_turn_on_row_button_while_mixed_view_shows_off_pill(
         );
     });
 
-    // 2. Filters -> Off view shows the banner + row Turn on button and omits the inline Off pill.
+    // 2. The off ones alone: the banner, and each row still only its quiet Off badge.
     view.update_in(cx, |view, window, cx| {
         let search = view.library_route.read(cx).model().search.clone();
         search.update(cx, |state, cx| state.set_value("", window, cx));
@@ -698,17 +867,191 @@ fn off_view_shows_banner_and_turn_on_row_button_while_mixed_view_shows_off_pill(
         );
         let snapshots = gpui_base::test_support::snapshots(window);
         assert!(
-            snapshots.iter().any(|node| {
+            !snapshots.iter().any(|node| {
                 node.role() == Some(gpui::Role::Button)
                     && node.label() == Some("Turn on Resource 0")
             }),
-            "Off view rows should offer an inline Turn on button"
+            "rows keep their right side clear: Turn on is in the menu and the details"
         );
         assert!(
-            !snapshots
+            snapshots
                 .iter()
                 .any(|node| node.role() == Some(gpui::Role::Label) && node.label() == Some("Off")),
-            "Off view rows must not repeat the inline Off pill"
+            "each off row keeps its quiet Off badge"
         );
     });
+}
+
+fn a_resource_item_is_highlighted_only_while_its_details_are_open(
+    layout: LibraryLayout,
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::uncached);
+    set_layout(&view, layout, cx);
+    settle(cx);
+    let first_selected = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| {
+                    matches!(
+                        node.role(),
+                        Some(gpui::Role::ListBoxOption | gpui::Role::GridCell)
+                    ) && node
+                        .label()
+                        .is_some_and(|label| label.starts_with("Resource 0"))
+                })
+                .unwrap_or_else(|| panic!("Resource 0 row/card was not rendered"))
+                .selected()
+        })
+    };
+
+    view.update(cx, |view, cx| {
+        select_resource(view, "resource-0", Some(true), cx);
+    });
+    settle(cx);
+    assert_eq!(
+        first_selected(cx),
+        Some(true),
+        "item is highlighted while its details are open"
+    );
+
+    view.update(cx, |view, cx| {
+        view.resource_route
+            .update(cx, |route, cx| route.set_inspector_visible(false, cx));
+    });
+    settle(cx);
+    assert_eq!(
+        first_selected(cx),
+        Some(false),
+        "item is not highlighted once details are closed"
+    );
+}
+
+in_each_layout!(a_resource_item_is_highlighted_only_while_its_details_are_open);
+
+/// The Filter menu lists only active harnesses (never inactive built-in ones) and shows tag
+/// and untagged counts from the current page rather than library-wide status totals.
+#[gpui::test]
+fn filter_menu_shows_only_active_harnesses_and_page_scoped_tag_counts(
+    cx: &mut gpui::TestAppContext,
+) {
+    use domain::harness::HarnessId;
+    use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
+    use engine::read_models::{LibraryStatusReadModel, TagSummary};
+
+    cx.update(|cx| {
+        desktop_app::supervisor::ApplicationSupervisor::install_for_test(cx);
+        let handle = cx
+            .global::<desktop_app::supervisor::ApplicationSupervisor>()
+            .handle();
+        handle.set_harness_detector_for_test(|host| {
+            let configuration = host.snapshot();
+            HarnessConfigurationReadModel {
+                confirmed: configuration.confirmed,
+                harnesses: runtime::harness_catalog::harnesses()
+                    .into_iter()
+                    .map(|harness| {
+                        let detected = matches!(harness, HarnessId::ClaudeCode | HarnessId::Codex);
+                        let enabled = configuration.is_enabled_for_detection(harness, detected);
+                        DeviceHarnessState {
+                            harness,
+                            detected,
+                            enabled,
+                            active: detected && enabled,
+                            folder: None,
+                            folder_from_env: None,
+                        }
+                    })
+                    .collect(),
+            }
+        });
+        handle.configure_harnesses(cx, true, [HarnessId::ClaudeCode, HarnessId::Codex]);
+    });
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::uncached);
+    settle(cx);
+
+    // Seed library-wide status with larger cross-kind tag totals, while the Skills page holds
+    // only the counts scoped to Skills.
+    view.update(cx, |view, cx| {
+        view.library_route.update(cx, |route, cx| {
+            let mut status = LibraryStatusReadModel::empty(engine::ids::LibraryId::from_u128(1));
+            status.tags = vec![
+                TagSummary {
+                    name: "agent-only".into(),
+                    resource_count: 9,
+                    switchable: Vec::new(),
+                    idle_tokens: None,
+                },
+                TagSummary {
+                    name: "imported".into(),
+                    resource_count: 74,
+                    switchable: Vec::new(),
+                    idle_tokens: None,
+                },
+            ];
+            status.untagged_count = 149;
+            route.accept_status(status);
+
+            let request = route.page_request(cx);
+            let request = route.start_initial_resource_page_request(request);
+            let entries: Vec<_> = (0..12)
+                .map(|i| desktop_app::resource_test_support::test_list_entry(&format!("skill-{i}")))
+                .collect();
+            let mut page =
+                desktop_app::resource_test_support::test_resource_page(&request, entries);
+            page.total_count = 12;
+            page.on_count = 12;
+            page.kind_counts = [12, 0, 0, 0];
+            page.tag_counts = vec![("imported".into(), 4)];
+            page.untagged_count = 8;
+            assert_eq!(
+                route.accept_library_page(std::sync::Arc::new(page)),
+                crate::routes::library::library_route::ResourcePageAcceptance::Initial
+            );
+            cx.notify();
+        });
+    });
+    settle(cx);
+
+    click_rendered_id("resource-filter", cx);
+    let menu_labels: Vec<String> = cx.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|node| node.role() == Some(gpui::Role::MenuItem))
+            .filter_map(|node| node.label().map(str::to_owned))
+            .collect()
+    });
+    assert!(
+        menu_labels.iter().any(|label| label == "Claude Code"),
+        "active harness Claude Code missing: {menu_labels:?}"
+    );
+    assert!(
+        menu_labels.iter().any(|label| label == "Codex"),
+        "active harness Codex missing: {menu_labels:?}"
+    );
+    for inactive in ["Cursor", "OpenCode", "DeepSeek", "Pi", "Gemini CLI", "Amp"] {
+        assert!(
+            !menu_labels.iter().any(|label| label == inactive),
+            "inactive harness {inactive} must not appear in Filter menu: {menu_labels:?}"
+        );
+    }
+    assert!(
+        menu_labels
+            .iter()
+            .any(|label| label == "imported, 4 resources"),
+        "tag count must be scoped to the current page (4), not library-wide (74): {menu_labels:?}"
+    );
+    assert!(
+        menu_labels
+            .iter()
+            .any(|label| label == "Untagged, 8 resources"),
+        "Untagged count must be scoped to the current page (8), not library-wide (149): {menu_labels:?}"
+    );
+    assert!(
+        !menu_labels
+            .iter()
+            .any(|label| label.starts_with("agent-only")),
+        "tags with zero matches on Skills must not appear: {menu_labels:?}"
+    );
 }

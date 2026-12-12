@@ -27,7 +27,7 @@ use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::{Tone, badge, text_line};
 use desktop_ui::primitives::tab_focus::tab_moves_focus;
-use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
+use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_COMPACT_ROW_HEIGHT};
 use domain::prompt_context::ContextFileStatus;
 use gpui::{
     AnyElement, App, Context, Div, IntoElement, Render, Role, SharedString, Stateful, Window, div,
@@ -642,7 +642,6 @@ impl ContextView {
                         "context-notes-empty",
                         "No notes yet. Add what a session needs to know: the goal, rules, and mistakes to avoid.",
                     )
-                    .px_2()
                     .text_sm()
                     .text_color(theme.muted_foreground),
                 )
@@ -672,7 +671,6 @@ impl ContextView {
                             "Files come from a project folder. Choose a project to add them."
                         },
                     )
-                    .px_2()
                     .text_sm()
                     .text_color(theme.muted_foreground),
                 )
@@ -830,7 +828,7 @@ impl ContextView {
                     .w_full()
                     .max_w(px(CONTEXT_READER_MAX_WIDTH))
                     .self_center()
-                    .px_8()
+                    .px(px(PAGE_GUTTER))
                     .pb_6()
                     // A re-read that failed keeps the Context shown and says so above it.
                     .when(

@@ -75,6 +75,7 @@ fn only_on_page_removes_turned_off_row_and_increments_off_count() {
         .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn);
     let page = ResourcePage {
         total_count: 2,
+        on_count: 2,
         off_count: 1,
         kind_counts: [2, 0, 0, 0],
         ..test_resource_page(
@@ -90,7 +91,7 @@ fn only_on_page_removes_turned_off_row_and_increments_off_count() {
     assert_eq!(projected.entries[0].id, id("b"));
     assert_eq!(projected.total_count, 1);
     assert_eq!(projected.kind_counts, [1, 0, 0, 0]);
-    assert_eq!(projected.off_count, 2);
+    assert_eq!((projected.on_count, projected.off_count), (1, 2));
 }
 
 #[test]
@@ -104,6 +105,7 @@ fn only_off_page_removes_turned_on_row_and_decrements_off_count() {
     b.off = true;
     let page = ResourcePage {
         total_count: 2,
+        on_count: 5,
         off_count: 2,
         kind_counts: [2, 0, 0, 0],
         ..test_resource_page(&request, vec![a, b])
@@ -113,19 +115,56 @@ fn only_off_page_removes_turned_on_row_and_decrements_off_count() {
     assert_eq!(projected.entries[0].id, id("b"));
     assert_eq!(projected.total_count, 1);
     assert_eq!(projected.kind_counts, [1, 0, 0, 0]);
-    assert_eq!(projected.off_count, 1);
+    assert_eq!((projected.on_count, projected.off_count), (6, 1));
 }
 
 #[test]
 fn mixed_page_flips_off_in_place_and_adjusts_off_count() {
     let (changes, _) = pending(&["a"], Expected::Off(true));
     let mut page = page(&["a", "b"]);
+    page.on_count = 1;
     page.off_count = 1;
     let projected = project_page(Cow::Borrowed(&page), &changes.snapshot());
     assert_eq!(projected.entries.len(), 2);
     assert!(projected.entries[0].off);
     assert_eq!(projected.total_count, 2);
-    assert_eq!(projected.off_count, 2);
+    assert_eq!((projected.on_count, projected.off_count), (0, 2));
+}
+
+#[test]
+fn project_page_updates_tag_and_untagged_counts_when_rows_leave() {
+    let mut changes = PendingChanges::new(8);
+    let off_change = changes
+        .request([id("a")], Expected::Off(true), 0)
+        .unwrap_or_else(|error| panic!("admission: {error}"));
+    changes
+        .submitted(off_change)
+        .unwrap_or_else(|error| panic!("submission: {error}"));
+    let del_change = changes
+        .request([id("c")], Expected::Deleted, 0)
+        .unwrap_or_else(|error| panic!("admission: {error}"));
+    changes
+        .submitted(del_change)
+        .unwrap_or_else(|error| panic!("submission: {error}"));
+    let request = ResourcePageRequest::new(0, 10, "", None)
+        .with_off_filter(engine::queries::ResourceOffFilter::OnlyOn);
+    let mut a = entry("a", domain::resource::ResourceKind::Skill);
+    a.tags = vec!["imported".into(), "security".into()];
+    let mut b = entry("b", domain::resource::ResourceKind::Skill);
+    b.tags = vec!["imported".into()];
+    let mut c = entry("c", domain::resource::ResourceKind::Skill);
+    c.tags.clear();
+    let page = ResourcePage {
+        total_count: 3,
+        on_count: 3,
+        kind_counts: [3, 0, 0, 0],
+        tag_counts: vec![("imported".into(), 2), ("security".into(), 1)],
+        untagged_count: 1,
+        ..test_resource_page(&request, vec![a, b, c])
+    };
+    let projected = project_page(Cow::Borrowed(&page), &changes.snapshot());
+    assert_eq!(projected.tag_counts, vec![("imported".into(), 1)]);
+    assert_eq!(projected.untagged_count, 0);
 }
 
 #[test]

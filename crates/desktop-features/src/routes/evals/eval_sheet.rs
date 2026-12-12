@@ -8,30 +8,19 @@
 //! mode), each kept with its id so Save leaves its files as they are and replaces only an
 //! edited prompt (`domain::eval_suite_reader::suite_files`).
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use domain::eval_suite::{
-    CaseFixture, CaseId, CaseKind, EvalCase, EvalEffort, EvalSuite, Grader, ModelPins, TrialKind,
-    TriggerExpectation,
+    CaseFixture, CaseKind, EvalSuite, Grader, TriggerExpectation,
 };
 use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
 use domain::harness::HarnessId;
-use domain::identifiers::ResourceId;
-use engine::eval_estimate::{
-    self, CaseShape, Parallelism, PlannedWork, RunArms, TrialStats, WithoutSkill,
-};
-use engine::eval_run::RunDepth;
 use runtime::harness_catalog::display_name;
-use runtime::preferences::eval_setup::EvalModel;
-
-use super::eval_setup::{ModelSlot, SetupProblem};
-use super::evals_presenters::{about_duration, trials};
-use super::model_picker::ModelCatalogs;
 
 pub(super) const DRAFTED: &str = "Drafted from SKILL.md. Edit or remove any before saving.";
 /// Why the sheet opens on an empty case rather than drafting: nothing can draft here.
-pub(super) const NO_DRAFTER: &str = "Drafting needs Claude Code, which isn't installed here.";
+pub(super) const NO_DRAFTER: &str =
+    "None of your enabled harnesses can draft cases yet. Write your own below.";
 pub(super) const READING: &str = "Reading the skill";
 pub(super) const TAKING_LONGER: &str = "Taking longer than usual.";
 pub(super) const WRITE_YOUR_OWN: &str = "Write your own cases";
@@ -68,19 +57,23 @@ pub(super) fn drafting_line(elapsed: Duration) -> String {
     )
 }
 
-pub(super) fn drafting_note(elapsed: Duration, model: Option<&str>) -> String {
+pub(super) fn drafting_note(
+    elapsed: Duration,
+    harness: Option<HarnessId>,
+    model: Option<&str>,
+) -> String {
     if elapsed >= USUALLY_UNDER {
         return TAKING_LONGER.to_owned();
     }
-    model.map_or_else(
-        || "Usually under a minute.".to_owned(),
-        |model| {
-            format!(
-                "Usually under a minute, on {} ({model}).",
-                display_name(HarnessId::ClaudeCode)
-            )
-        },
-    )
+    match (harness, model) {
+        (Some(harness), Some(model)) => format!(
+            "Usually under a minute, on {} ({model}).",
+            display_name(harness)
+        ),
+        (Some(harness), None) => format!("Usually under a minute, on {}.", display_name(harness)),
+        (None, Some(model)) => format!("Usually under a minute, on {model}."),
+        (None, None) => "Usually under a minute.".to_owned(),
+    }
 }
 
 pub(super) fn draft_failed(reason: &str) -> String {
@@ -96,7 +89,7 @@ pub(super) fn save_failed(reason: &str) -> String {
 }
 
 fn sentence(reason: &str) -> &str {
-    reason.trim().trim_end_matches('.')
+    reason.trim().trim_end_matches(['.', ':', ' '])
 }
 
 pub(super) fn saving_makes(next_version: u32) -> String {
@@ -471,7 +464,6 @@ pub(super) struct SheetModel {
     saved: Option<SheetCases>,
     pub(super) draft_state: DraftState,
     pub(super) passes_when_checked: bool,
-    pub(super) models: SheetModels,
     pub(super) after_save: AfterSave,
 }
 
@@ -486,7 +478,6 @@ impl SheetModel {
             saved: None,
             draft_state: DraftState::Idle,
             passes_when_checked: false,
-            models: SheetModels::default(),
             after_save: AfterSave::default(),
         }
     }
@@ -613,11 +604,15 @@ impl SheetModel {
         }
     }
 
-    pub(super) fn drafting_note(&self, elapsed: Duration, model: Option<&str>) -> Option<String> {
+    pub(super) fn drafting_note(
+        &self,
+        elapsed: Duration,
+        harness: Option<HarnessId>,
+        model: Option<&str>,
+    ) -> Option<String> {
         (self.is_drafting() && self.phase == SheetPhase::Drafting)
-            .then(|| drafting_note(elapsed, model))
+            .then(|| drafting_note(elapsed, harness, model))
     }
-
     pub(super) const fn offers_write_own(&self) -> bool {
         matches!(self.phase, SheetPhase::Drafting)
     }
@@ -636,8 +631,7 @@ impl SheetModel {
     pub(super) fn can_save(&self) -> bool {
         self.phase == SheetPhase::Editing
             && self.save_count() > 0
-            && self.models.chosen().is_ok()
-            && (self.saved.as_ref() != Some(&self.cases) || self.models.changed())
+            && self.saved.as_ref() != Some(&self.cases)
     }
 
     pub(super) fn section_label(&self, section: CaseSection) -> String {
@@ -645,212 +639,3 @@ impl SheetModel {
     }
 }
 
-pub(super) const CHANGE_MODELS: &str = "Change";
-pub(super) const CHANGE_MODELS_LABEL: &str = "Change this eval's AI harnesses and models";
-pub(super) const MODELS_TITLE: &str = "This eval runs on";
-pub(super) const MODELS_DETAIL: &str =
-    "Saved in this eval's evals/config.toml when you save. Set up evals stays as it is.";
-pub(super) const MODELS_DONE: &str = "Done";
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct SheetModelRow {
-    pub(super) harness: HarnessId,
-    pub(super) ticked: bool,
-    pub(super) model: String,
-    pub(super) effort: Option<EvalEffort>,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) struct SheetChoice {
-    pub(super) models: BTreeMap<HarnessId, String>,
-    pub(super) efforts: BTreeMap<HarnessId, EvalEffort>,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(super) struct SheetModels {
-    pub(super) rows: Vec<SheetModelRow>,
-    opened: SheetChoice,
-    pub(super) editing: bool,
-}
-
-impl SheetModels {
-    /// The eval's `pins`, then Set up evals' `setup` model and `setup_efforts` effort for each
-    /// harness they don't name. A harness the pins choose takes its effort from them alone.
-    pub(super) fn new(
-        setup: &BTreeMap<HarnessId, EvalModel>,
-        setup_efforts: &BTreeMap<HarnessId, EvalEffort>,
-        pins: &ModelPins,
-    ) -> Self {
-        let mut rows: BTreeMap<HarnessId, (String, Option<EvalEffort>)> = setup
-            .iter()
-            .map(|(harness, model)| {
-                (
-                    *harness,
-                    (
-                        model.as_str().to_owned(),
-                        setup_efforts.get(harness).cloned(),
-                    ),
-                )
-            })
-            .collect();
-        let pinned = pins
-            .pinned()
-            .map(|(harness, _)| harness)
-            .chain(pins.pinned_efforts().map(|(harness, _)| harness));
-        for harness in pinned {
-            let row = rows.entry(harness).or_default();
-            if let Some(model) = pins.model_for(harness) {
-                model.clone_into(&mut row.0);
-            }
-            row.1 = pins.effort_for(harness).cloned();
-        }
-        let mut models = Self {
-            rows: rows
-                .into_iter()
-                .map(|(harness, (model, effort))| SheetModelRow {
-                    harness,
-                    ticked: true,
-                    model,
-                    effort,
-                })
-                .collect(),
-            opened: SheetChoice::default(),
-            editing: false,
-        };
-        models.opened = models.chosen().unwrap_or_default();
-        models
-    }
-
-    pub(super) fn toggle(&mut self, harness: HarnessId, ticked: bool) {
-        if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
-            row.ticked = ticked;
-        }
-    }
-
-    pub(super) fn set_model(&mut self, harness: HarnessId, model: &str) {
-        if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
-            model.clone_into(&mut row.model);
-        }
-    }
-
-    pub(super) fn set_effort(&mut self, harness: HarnessId, effort: Option<EvalEffort>) {
-        if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
-            row.effort = effort;
-        }
-    }
-
-    pub(super) fn chosen(&self) -> Result<SheetChoice, Vec<SetupProblem>> {
-        let mut problems = Vec::new();
-        let ticked: Vec<&SheetModelRow> = self.rows.iter().filter(|row| row.ticked).collect();
-        // No rows at all (not set up, no models named) writes none; rows all unticked can't.
-        if ticked.is_empty() && !self.rows.is_empty() {
-            problems.push(SetupProblem::NoHarness);
-        }
-        let mut choice = SheetChoice::default();
-        for row in ticked {
-            match EvalModel::new(row.model.trim()) {
-                Ok(model) => {
-                    choice.models.insert(row.harness, model.as_str().to_owned());
-                }
-                Err(error) => problems.push(SetupProblem::BadModel(
-                    ModelSlot::Harness(row.harness),
-                    error,
-                )),
-            }
-            if let Some(effort) = &row.effort {
-                choice.efforts.insert(row.harness, effort.clone());
-            }
-        }
-        if problems.is_empty() {
-            Ok(choice)
-        } else {
-            Err(problems)
-        }
-    }
-
-    pub(super) fn changed(&self) -> bool {
-        self.chosen().is_ok_and(|choice| choice != self.opened)
-    }
-
-    pub(super) fn footer_line(
-        &self,
-        cases: &[CaseShape],
-        stats: &TrialStats,
-        parallelism: Parallelism,
-        resource_id: &ResourceId,
-        catalogs: &ModelCatalogs,
-    ) -> Option<String> {
-        let ticked: Vec<&SheetModelRow> = self.rows.iter().filter(|row| row.ticked).collect();
-        if cases.is_empty() || ticked.is_empty() {
-            return None;
-        }
-        let harnesses: Vec<(HarnessId, Option<String>)> = ticked
-            .iter()
-            .map(|row| {
-                let model = row.model.trim();
-                (row.harness, (!model.is_empty()).then(|| model.to_owned()))
-            })
-            .collect();
-        let work = PlannedWork::new(
-            &harnesses,
-            RunArms {
-                versions: 1,
-                without_skill: WithoutSkill::Skipped,
-            },
-            cases,
-            RunDepth::QuickCheck,
-        );
-        let estimate = eval_estimate::estimate(&work, stats, resource_id, parallelism);
-        let runs_on = ticked
-            .iter()
-            .map(|row| {
-                let model = Some(row.model.trim()).filter(|model| !model.is_empty());
-                let name = display_name(row.harness);
-                catalogs
-                    .choice(row.harness, model, row.effort.as_ref())
-                    .map_or_else(|| name.to_owned(), |choice| format!("{name} ({choice})"))
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
-        Some(format!(
-            "{} · {} · {runs_on}",
-            trials(estimate.trials),
-            about_duration(estimate.duration.low, estimate.duration.high)
-        ))
-    }
-}
-
-impl SheetCases {
-    pub(super) fn shapes(&self, suite: Option<&EvalSuite>) -> Vec<CaseShape> {
-        self.drafts()
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, draft)| {
-                let saved = draft
-                    .id
-                    .as_ref()
-                    .and_then(|id| suite?.cases().iter().find(|case| case.id == *id));
-                let (kind, judge_calls) = match &draft.kind {
-                    DraftKind::ShouldLoad => (TrialKind::ShouldLoad, 0),
-                    DraftKind::ShouldNotLoad => (TrialKind::ShouldNotLoad, 0),
-                    DraftKind::Task { passes_when, .. } => (
-                        TrialKind::Task,
-                        if passes_when.is_some() {
-                            1
-                        } else {
-                            saved.map_or(0, EvalCase::judge_calls)
-                        },
-                    ),
-                };
-                let id = draft
-                    .id
-                    .or_else(|| CaseId::try_new(format!("new-case-{index}")).ok())?;
-                Some(CaseShape {
-                    id,
-                    kind,
-                    judge_calls,
-                })
-            })
-            .collect()
-    }
-}

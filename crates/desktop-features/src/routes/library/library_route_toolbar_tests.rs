@@ -3,9 +3,8 @@ use crate::routes::library::library_presenters::{
     GridNavigation, ResourceListPresentation, grid_navigation_index, resource_grid_row_count,
     resource_row_accessible_label, resource_row_metadata_label,
 };
-use crate::routes::library::library_route::LibraryCollectionView;
+use desktop_app::preferences::LibraryLayout;
 use desktop_app::resource_test_support::test_list_entry;
-use desktop_ui::tokens::RESOURCE_ROW_HEIGHT;
 use domain::installation::InstallationStatus;
 use engine::insights::activity::ActivityWindow;
 use engine::insights::activity::ResourceInsightSummary;
@@ -36,33 +35,29 @@ fn library_row_accessibility_names_each_available_harness() {
 }
 
 #[test]
-fn collection_only_layouts_honor_the_preferred_view_while_the_split_forces_list() {
-    assert_eq!(RESOURCE_ROW_HEIGHT.to_bits(), 52_f32.to_bits());
+fn collection_only_layouts_honor_the_chosen_layout_while_the_split_forces_list() {
+    assert_eq!(LibraryLayout::default(), LibraryLayout::List);
     assert_eq!(
-        LibraryCollectionView::default(),
-        LibraryCollectionView::List
+        ResourceListPresentation::FullCanvas.collection_view(LibraryLayout::Grid),
+        LibraryLayout::Grid
     );
     assert_eq!(
-        ResourceListPresentation::FullCanvas.collection_view(LibraryCollectionView::Grid),
-        LibraryCollectionView::Grid
+        ResourceListPresentation::FullCanvas.collection_view(LibraryLayout::List),
+        LibraryLayout::List
     );
     assert_eq!(
-        ResourceListPresentation::FullCanvas.collection_view(LibraryCollectionView::List),
-        LibraryCollectionView::List
-    );
-    assert_eq!(
-        ResourceListPresentation::MasterDetail.collection_view(LibraryCollectionView::Grid),
-        LibraryCollectionView::List
+        ResourceListPresentation::MasterDetail.collection_view(LibraryLayout::Grid),
+        LibraryLayout::List
     );
     // A narrow window shows the collection alone, so Grid stays a choice there.
     assert_eq!(
-        ResourceListPresentation::Compact.collection_view(LibraryCollectionView::Grid),
-        LibraryCollectionView::Grid
+        ResourceListPresentation::Compact.collection_view(LibraryLayout::Grid),
+        LibraryLayout::Grid
     );
     // Compact rows need no extra width, so they survive the narrow layouts.
     assert_eq!(
-        ResourceListPresentation::MasterDetail.collection_view(LibraryCollectionView::CompactList),
-        LibraryCollectionView::CompactList
+        ResourceListPresentation::MasterDetail.collection_view(LibraryLayout::Compact),
+        LibraryLayout::Compact
     );
 }
 

@@ -5,7 +5,10 @@
 gpui::actions!(
     kitling,
     [
-        ShowResources,
+        ShowSkills,
+        ShowAgents,
+        ShowCommands,
+        ShowInstructions,
         ShowPrompts,
         ShowContexts,
         ShowDiscover,

@@ -176,8 +176,8 @@ pub(crate) fn still_gets_skills_line(
         return None;
     }
     // Every active writer whose folder this harness reads: Claude Code's and Codex's can both
-    // reach one reader.
-    let folders: Vec<String> = catalog
+    // reach one reader. The harnesses are named, not their folders.
+    let writers: Vec<&str> = catalog
         .harnesses
         .iter()
         .filter_map(|writer| {
@@ -185,19 +185,17 @@ pub(crate) fn still_gets_skills_line(
             (writer.harness != harness
                 && shared.readers.contains(&harness)
                 && state(writer.harness).is_some_and(|state| state.active))
-            .then(|| format!("{} (shared with {})", shared.folder, writer.display_name))
+            .then_some(writer.display_name)
         })
         .collect();
-    if folders.is_empty() {
+    if writers.is_empty() {
         return None;
     }
-    let folders = crate::routes::usage::usage_presenters::join_names(
-        &folders.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
+    let writers = crate::routes::usage::usage_presenters::join_names(&writers);
     Some(if reader.enabled {
-        format!("Also reads {folders}.")
+        format!("Also gets skills via {writers}")
     } else {
-        format!("Reads {folders}. Toggle on to manage directly.")
+        format!("Gets skills via {writers}")
     })
 }
 
@@ -608,7 +606,7 @@ mod tests {
         };
         assert_eq!(
             line(HarnessId::Cursor, &codex_on).as_deref(),
-            Some("Reads ~/.agents/skills (shared with Codex). Toggle on to manage directly.")
+            Some("Gets skills via Codex")
         );
         // The writer, a reader that is on, and a reader not installed say nothing.
         for harness in [HarnessId::Codex, HarnessId::DeepSeek, HarnessId::Pi] {
@@ -617,7 +615,7 @@ mod tests {
         // A skills-only reader that is on gets them there, with no copy of its own.
         assert_eq!(
             line(HarnessId::Gemini, &codex_on).as_deref(),
-            Some("Also reads ~/.agents/skills (shared with Codex).")
+            Some("Also gets skills via Codex")
         );
         // Nothing is written there while the writer is off.
         let codex_off = read_model(&[
@@ -670,10 +668,7 @@ mod tests {
         };
         assert_eq!(
             still_gets_skills_line(HarnessId::Cursor, &catalog, &read_model).as_deref(),
-            Some(
-                "Reads ~/.claude/skills (shared with Claude Code) and ~/.agents/skills \
-                 (shared with Codex). Toggle on to manage directly."
-            )
+            Some("Gets skills via Claude Code and Codex")
         );
     }
 

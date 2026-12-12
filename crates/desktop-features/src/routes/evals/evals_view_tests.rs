@@ -348,7 +348,7 @@ fn cancelling_add_eval_from_the_library_goes_back(cx: &mut gpui::TestAppContext)
     view.update(cx, |view, cx| assert!(view.sheet_cancelled(cx)));
     settle(cx);
     let route = shell.read_with(cx, |shell, cx| shell.shell_state().read(cx).route());
-    assert_eq!(route, Route::Resources);
+    assert_eq!(route, Route::Skills);
 }
 
 #[gpui::test]

@@ -136,15 +136,38 @@ impl super::HeadlessSpec {
         .collect()
     }
 
-    /// The arguments of a helper question on `model` whose answer follows `schema`
-    /// ([`Self::helper_args`]); empty when the harness answers none.
+    /// Whether this harness can answer structured helper questions (drafting and judging).
     #[must_use]
-    pub fn helper_arguments(&self, model: &str, schema: &str) -> Vec<String> {
-        filled_group(&self.helper_args, &|name| match name {
+    pub const fn supports_helper(&self) -> bool {
+        !self.helper_args.is_empty()
+    }
+
+    /// The arguments of a helper question on `model` whose answer follows `schema` (or
+    /// `schema_file`), optionally with `effort` ([`Self::helper_args`]); empty when the harness
+    /// answers none.
+    #[must_use]
+    pub fn helper_arguments(
+        &self,
+        model: &str,
+        schema: &str,
+        schema_file: &str,
+        effort: Option<&str>,
+    ) -> Vec<String> {
+        let mut args = filled_group(&self.helper_args, &|name| match name {
             "model" => Some(model),
             "schema" => Some(schema),
+            "schema_file" => Some(schema_file),
             _ => None,
-        })
+        });
+        if !args.is_empty()
+            && let Some(effort) = effort
+        {
+            args.extend(filled_group(&self.effort_args, &|name| match name {
+                "effort" => Some(effort),
+                _ => None,
+            }));
+        }
+        args
     }
 }
 

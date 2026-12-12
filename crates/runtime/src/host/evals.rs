@@ -1812,7 +1812,9 @@ impl Host {
         }
         let drafted = crate::evals::draft_cases(
             environment,
+            setup.drafting_harness(),
             setup.drafting_model(),
+            setup.drafting_effort(),
             &domain::eval_drafting::DraftSource::of(&detail.resource),
             &AtomicBool::new(false),
         )

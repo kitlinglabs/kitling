@@ -1,8 +1,9 @@
-//! One-shot questions to Claude Code for Kitling's own use: model judges and drafted tests
+//! One-shot questions to an enabled AI harness for Kitling's own use: model judges and drafted
+//! tests.
 //!
 //! A question is a separate headless run in an empty temporary folder, with the arguments the
-//! Claude Code spec's `helper_args` names (read-only, no tools, the answer in a JSON schema) and
-//! an allowlisted environment. The answer is the `structured_output` of its result event.
+//! harness spec's `helper_args` names (read-only, no tools, the answer in a JSON schema) and an
+//! allowlisted environment.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -10,6 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use domain::harness::HarnessId;
+use harnesses::spec::{HeadlessTransport, PrintFormat, display_name};
 use harnesses::trial::{Env, Next};
 use serde_json::Value;
 
@@ -18,35 +20,58 @@ use super::process::{self, Ending, Stdin};
 
 const PASSED_THROUGH: [&str; 6] = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR"];
 
-/// Claude Code on one model, answering questions in a schema.
+/// One enabled AI harness on one model, answering questions in a schema.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ClaudeHelper {
+pub struct EvalHelper {
+    pub harness: HarnessId,
     pub command: PathBuf,
     pub model: String,
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum HelperError {
-    #[error("Claude Code's spec names no helper arguments")]
-    NoHelperArguments,
-    #[error("couldn't make a folder for Claude Code: {0}")]
-    Folder(#[source] std::io::Error),
-    #[error("couldn't start Claude Code: {0}")]
-    Spawn(#[source] std::io::Error),
-    #[error("Claude Code didn't answer within {}", within(*seconds))]
-    TimedOut { seconds: u64 },
+    #[error("{harness}'s spec names no helper arguments")]
+    NoHelperArguments { harness: &'static str },
+    #[error("couldn't make a folder for {harness}: {source}")]
+    Folder {
+        harness: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("couldn't start {harness}: {source}")]
+    Spawn {
+        harness: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{harness} didn't answer within {}", within(*seconds))]
+    TimedOut { harness: &'static str, seconds: u64 },
     #[error("the question was cancelled")]
     Cancelled,
-    #[error("Claude Code answered without the expected structured output")]
-    NoStructuredOutput,
-    #[error("Claude Code failed ({}): {stderr_tail}", code.map_or_else(|| "killed by a signal".to_owned(), |code| format!("exit code {code}")))]
+    #[error("{harness} answered without the expected structured output")]
+    NoStructuredOutput { harness: &'static str },
+    #[error("{}", failed_message(harness, *code, stderr_tail))]
     Failed {
+        harness: &'static str,
         code: Option<i32>,
         stderr_tail: String,
     },
 }
 
 const STDERR_TAIL_CHARS: usize = 500;
+
+fn failed_message(harness: &'static str, code: Option<i32>, stderr_tail: &str) -> String {
+    let ending = code.map_or_else(
+        || "killed by a signal".to_owned(),
+        |code| format!("exit code {code}"),
+    );
+    if stderr_tail.is_empty() {
+        format!("{harness} failed ({ending})")
+    } else {
+        format!("{harness} failed ({ending}): {stderr_tail}")
+    }
+}
 
 fn tail(stderr: &str) -> String {
     let trimmed = stderr.trim();
@@ -62,12 +87,19 @@ fn within(seconds: u64) -> String {
     }
 }
 
-impl ClaudeHelper {
-    pub fn probe(model: &str, env: Env<'_>) -> Result<Self, ProbeError> {
-        let setup = probe(HarnessId::ClaudeCode, env)?;
+impl EvalHelper {
+    pub fn probe(
+        harness: HarnessId,
+        model: &str,
+        effort: Option<&str>,
+        env: Env<'_>,
+    ) -> Result<Self, ProbeError> {
+        let setup = probe(harness, env)?;
         Ok(Self {
+            harness,
             command: setup.command,
             model: model.to_owned(),
+            effort: effort.map(str::to_owned),
         })
     }
 
@@ -92,17 +124,38 @@ impl ClaudeHelper {
         env: Env<'_>,
         cancel: &AtomicBool,
     ) -> Result<Answer, HelperError> {
-        let arguments = harnesses::spec::spec(HarnessId::ClaudeCode)
-            .headless
-            .as_ref()
-            .map_or_default(|spec| spec.helper_arguments(&self.model, schema));
-        if arguments.is_empty() {
-            return Err(HelperError::NoHelperArguments);
+        let harness_name = display_name(self.harness);
+        let headless = harnesses::spec::spec(self.harness).headless.as_ref();
+        if headless.is_none_or(|spec| !spec.supports_helper()) {
+            return Err(HelperError::NoHelperArguments {
+                harness: harness_name,
+            });
         }
         let folder = tempfile::Builder::new()
             .prefix("kitling-helper-")
             .tempdir()
-            .map_err(HelperError::Folder)?;
+            .map_err(|source| HelperError::Folder {
+                harness: harness_name,
+                source,
+            })?;
+        let schema_path = folder.path().join("schema.json");
+        std::fs::write(&schema_path, schema).map_err(|source| HelperError::Folder {
+            harness: harness_name,
+            source,
+        })?;
+        let schema_file = schema_path.to_string_lossy();
+        let arguments = headless.map_or_default(|spec| {
+            spec.helper_arguments(&self.model, schema, &schema_file, self.effort.as_deref())
+        });
+        if arguments.is_empty() {
+            return Err(HelperError::NoHelperArguments {
+                harness: harness_name,
+            });
+        }
+        let format = headless.and_then(|spec| match &spec.transport {
+            HeadlessTransport::Print { format, .. } => Some(*format),
+            HeadlessTransport::Acp { .. } => None,
+        });
         let mut command = Command::new(&self.command);
         command
             .args(arguments)
@@ -121,21 +174,36 @@ impl ClaudeHelper {
             output.push('\n');
             Next::Continue
         })
-        .map_err(HelperError::Spawn)?;
+        .map_err(|source| HelperError::Spawn {
+            harness: harness_name,
+            source,
+        })?;
         match finished.ending {
             Ending::TimedOut => Err(HelperError::TimedOut {
+                harness: harness_name,
                 seconds: timeout.as_secs(),
             }),
             Ending::Cancelled => Err(HelperError::Cancelled),
             Ending::Exited if finished.status.is_some_and(|status| !status.success()) => {
+                let stderr = tail(&finished.stderr);
+                let stderr_tail = if stderr.is_empty() {
+                    tail(&output)
+                } else {
+                    stderr
+                };
                 Err(HelperError::Failed {
+                    harness: harness_name,
                     code: finished.status.and_then(|status| status.code()),
-                    stderr_tail: tail(&finished.stderr),
+                    stderr_tail,
                 })
             }
             Ending::Exited | Ending::StoppedEarly => Ok(Answer {
-                value: structured_output(&output).ok_or(HelperError::NoStructuredOutput)?,
-                tokens: used_tokens(&output),
+                value: structured_output_for(&output, format).ok_or(
+                    HelperError::NoStructuredOutput {
+                        harness: harness_name,
+                    },
+                )?,
+                tokens: used_tokens_for(&output, format),
             }),
         }
     }
@@ -145,6 +213,38 @@ impl ClaudeHelper {
 pub struct Answer {
     pub value: Value,
     pub tokens: Option<u64>,
+}
+
+fn used_tokens_for(output: &str, format: Option<PrintFormat>) -> Option<u64> {
+    match format {
+        Some(PrintFormat::CodexExecJsonl) => codex_used_tokens(output),
+        _ => used_tokens(output),
+    }
+}
+
+fn codex_used_tokens(output: &str) -> Option<u64> {
+    let mut total = 0_u64;
+    let mut seen = false;
+    for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("type").and_then(Value::as_str) == Some("turn.completed")
+            && let Some(usage) = value.get("usage")
+        {
+            let input = usage
+                .get("input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let output = usage
+                .get("output_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            total = total.saturating_add(input).saturating_add(output);
+            seen = true;
+        }
+    }
+    seen.then_some(total)
 }
 
 fn used_tokens(output: &str) -> Option<u64> {
@@ -166,6 +266,31 @@ fn used_tokens(output: &str) -> Option<u64> {
     )
 }
 
+fn structured_output_for(output: &str, format: Option<PrintFormat>) -> Option<Value> {
+    match format {
+        Some(PrintFormat::CodexExecJsonl) => codex_structured_output(output),
+        _ => structured_output(output),
+    }
+}
+
+fn codex_structured_output(output: &str) -> Option<Value> {
+    let mut last_message = None;
+    for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("type").and_then(Value::as_str) == Some("item.completed")
+            && let Some(item) = value.get("item")
+            && item.get("type").and_then(Value::as_str) == Some("agent_message")
+            && let Some(text) = item.get("text").and_then(Value::as_str)
+        {
+            last_message = Some(text.trim().to_owned());
+        }
+    }
+    let text = last_message?;
+    serde_json::from_str(&text).ok()
+}
+
 #[must_use]
 pub(crate) fn structured_output(output: &str) -> Option<Value> {
     let value = serde_json::from_str::<Value>(output.trim()).ok()?;
@@ -178,7 +303,6 @@ pub(crate) fn structured_output(output: &str) -> Option<Value> {
         .filter(|event| event.get("type").and_then(Value::as_str) == Some("result"))
         .find_map(|mut event| event.get_mut("structured_output").map(Value::take))
 }
-
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -190,20 +314,41 @@ mod tests {
     #[test]
     fn a_timeout_says_how_long_it_waited_in_words() {
         assert_eq!(
-            HelperError::TimedOut { seconds: 180 }.to_string(),
+            HelperError::TimedOut {
+                harness: "Claude Code",
+                seconds: 180,
+            }
+            .to_string(),
             "Claude Code didn't answer within 3 minutes"
         );
         assert_eq!(
-            HelperError::TimedOut { seconds: 60 }.to_string(),
+            HelperError::TimedOut {
+                harness: "Claude Code",
+                seconds: 60,
+            }
+            .to_string(),
             "Claude Code didn't answer within 1 minute"
         );
         assert_eq!(
-            HelperError::TimedOut { seconds: 45 }.to_string(),
-            "Claude Code didn't answer within 45 s"
+            HelperError::TimedOut {
+                harness: "Codex",
+                seconds: 45,
+            }
+            .to_string(),
+            "Codex didn't answer within 45 s"
+        );
+        assert_eq!(
+            HelperError::Failed {
+                harness: "Claude Code",
+                code: Some(1),
+                stderr_tail: String::new(),
+            }
+            .to_string(),
+            "Claude Code failed (exit code 1)"
         );
     }
 
-    fn fake_claude(folder: &Path, answer: &str) -> std::io::Result<ClaudeHelper> {
+    fn fake_claude(folder: &Path, answer: &str) -> std::io::Result<EvalHelper> {
         let script = folder.join("fake-claude");
         std::fs::write(
             &script,
@@ -213,12 +358,13 @@ mod tests {
             ),
         )?;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
-        Ok(ClaudeHelper {
+        Ok(EvalHelper {
+            harness: HarnessId::ClaudeCode,
             command: script,
             model: "haiku".to_owned(),
+            effort: None,
         })
     }
-
     fn env(name: &str) -> Option<OsString> {
         match name {
             "PATH" => Some("/usr/bin:/bin".into()),
@@ -269,15 +415,17 @@ mod tests {
         let never = AtomicBool::new(false);
         assert!(matches!(
             helper.ask("{}", "q", Duration::from_secs(20), &env, &never),
-            Err(HelperError::NoStructuredOutput)
+            Err(HelperError::NoStructuredOutput { .. })
         ));
-        let missing = ClaudeHelper {
+        let missing = EvalHelper {
+            harness: HarnessId::ClaudeCode,
             command: folder.path().join("missing"),
             model: "haiku".to_owned(),
+            effort: None,
         };
         assert!(matches!(
             missing.ask("{}", "q", Duration::from_secs(20), &env, &never),
-            Err(HelperError::Spawn(_))
+            Err(HelperError::Spawn { .. })
         ));
         Ok(())
     }
@@ -291,9 +439,11 @@ mod tests {
             "#!/bin/sh\necho 'Invalid API key · Please run /login' >&2\nexit 3\n",
         )?;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
-        let helper = ClaudeHelper {
+        let helper = EvalHelper {
+            harness: HarnessId::ClaudeCode,
             command: script,
             model: "haiku".to_owned(),
+            effort: None,
         };
         let answer = helper.ask(
             "{}",
@@ -305,7 +455,7 @@ mod tests {
         assert!(
             matches!(
                 &answer,
-                Err(HelperError::Failed { code: Some(3), stderr_tail })
+                Err(HelperError::Failed { code: Some(3), stderr_tail, .. })
                     if stderr_tail == "Invalid API key · Please run /login"
             ),
             "{answer:?}"

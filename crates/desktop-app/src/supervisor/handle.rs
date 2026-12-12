@@ -216,12 +216,14 @@ impl SupervisorHandle {
             return subscribed;
         }
         let detection_ticket = state.next_detection_ticket();
+        let retiring = state.retiring_runtime(&root);
         let opened = open_library(
             &root,
             &state.harness_host,
             state.automatic_source_checks,
             detection_ticket,
             std::sync::Arc::clone(&state.library_watcher),
+            retiring,
         )?;
         state
             .register_opened(self, cx, opened)
@@ -244,6 +246,13 @@ impl SupervisorHandle {
     #[cfg(any(test, feature = "test-support"))]
     pub fn refuse_next_registration_for_test(&self, error: SupervisorError) {
         self.state.borrow_mut().refuse_next_registration = Some(error);
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn hold_open_for_test(&self) -> async_channel::Sender<()> {
+        let (release, gate) = async_channel::bounded(1);
+        self.state.borrow_mut().open_gate = Some(gate);
+        release
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -386,7 +395,10 @@ impl SupervisorHandle {
 /// canonical root, first opening it on the background executor when there is none. A folder
 /// already opening is awaited rather than opened again, and a failed open fails everyone awaiting
 /// it.
-#[allow(clippy::future_not_send)]
+#[expect(
+    clippy::future_not_send,
+    reason = "holds GPUI Rc<RefCell<LibraryRegistry>> across awaits on the foreground executor"
+)]
 async fn open_and_subscribe(
     handle: &SupervisorHandle,
     data_root: &Path,
@@ -428,33 +440,38 @@ fn start_open(
     let automatic_source_checks = registry.automatic_source_checks;
     let detection_ticket = registry.next_detection_ticket();
     let watcher = std::sync::Arc::clone(&registry.library_watcher);
+    let retiring = registry.retiring_runtime(&root);
     let gate = registry.open_gate();
-    let handoff = std::sync::Arc::new(std::sync::Mutex::new(OpenHandoff::Pending));
+    let handoff = std::sync::Arc::new(OpenHandoff::new());
     let (background_done_tx, background_done) = async_channel::bounded::<()>(1);
     let bg_handoff = std::sync::Arc::clone(&handoff);
     let fg_handoff = std::sync::Arc::clone(&handoff);
     let task = cx
         .spawn(async move |cx| {
             let opening_root = root.clone();
-            let taken = match begin_background_open(&fg_handoff) {
-                Ok(()) => cx
-                    .background_spawn(async move {
-                        let _done = background_done_tx;
-                        if let Some(gate) = gate {
-                            let _ = gate.recv().await;
-                        }
-                        let opened = open_library(
-                            &opening_root,
-                            &host,
-                            automatic_source_checks,
-                            detection_ticket,
-                            watcher,
-                        )?;
-                        store_opened(&bg_handoff, opened)
-                    })
-                    .await
-                    .and_then(|()| take_opened(&fg_handoff)),
-                Err(error) => Err(error),
+            let taken = if fg_handoff.is_shutting_down() {
+                Err(SupervisorError::ShuttingDown)
+            } else {
+                cx.background_spawn(async move {
+                    let _done = background_done_tx;
+                    if let Some(gate) = gate {
+                        let _ = gate.recv().await;
+                    }
+                    if bg_handoff.is_shutting_down() {
+                        return Err(SupervisorError::ShuttingDown);
+                    }
+                    let opened = open_library(
+                        &opening_root,
+                        &host,
+                        automatic_source_checks,
+                        detection_ticket,
+                        watcher,
+                        retiring,
+                    )?;
+                    bg_handoff.store_opened(opened)
+                })
+                .await
+                .and_then(|()| fg_handoff.take_opened())
             };
             let (registered, refused) = cx.update(|cx| {
                 let Some(state) = state.upgrade() else {
@@ -511,55 +528,5 @@ fn start_open(
         task,
         handoff,
         background_done,
-    }
-}
-
-fn begin_background_open(handoff: &std::sync::Mutex<OpenHandoff>) -> Result<(), SupervisorError> {
-    let mut slot = handoff
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let started = matches!(*slot, OpenHandoff::Pending);
-    if started {
-        *slot = OpenHandoff::Opening;
-    }
-    drop(slot);
-    if started {
-        Ok(())
-    } else {
-        Err(SupervisorError::ShuttingDown)
-    }
-}
-
-fn store_opened(
-    handoff: &std::sync::Mutex<OpenHandoff>,
-    opened: super::registry::OpenedLibrary,
-) -> Result<(), SupervisorError> {
-    let mut slot = handoff
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if matches!(*slot, OpenHandoff::Opening) {
-        *slot = OpenHandoff::Ready(Box::new(opened));
-        Ok(())
-    } else {
-        drop(slot);
-        // Quit started while opening: release the Library and its watcher off the foreground
-        // before closing the background-done channel.
-        drop(opened);
-        Err(SupervisorError::ShuttingDown)
-    }
-}
-
-fn take_opened(
-    handoff: &std::sync::Mutex<OpenHandoff>,
-) -> Result<super::registry::OpenedLibrary, SupervisorError> {
-    let mut slot = handoff
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match std::mem::replace(&mut *slot, OpenHandoff::Taken) {
-        OpenHandoff::Ready(opened) => Ok(*opened),
-        OpenHandoff::ShuttingDown => Err(SupervisorError::ShuttingDown),
-        OpenHandoff::Pending | OpenHandoff::Opening | OpenHandoff::Taken => {
-            Err(SupervisorError::RegistrationLost)
-        }
     }
 }

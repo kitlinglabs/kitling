@@ -45,7 +45,8 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Group))
                     .named("reviews a diff, 3 of 3, 44–100% · passed every time"),
             )),
-        // First-time Evals setup shows detected harnesses and drafting model before saving.
+        // First-time Evals setup shows detected harnesses; drafting enables once a harness is
+        // checked.
         Scenario::new(ScenarioRoute::Evals, "setup", Seed::EvalsNotSetUp)?
             .expect(Expectation::Present(Query::heading("Set up evals")))
             .expect(Expectation::Present(
@@ -54,7 +55,10 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Checkbox).named("Codex"),
             ))
-            .expect(Expectation::Absent(Query::button("Model for Claude Code")))
+            .act(Act::Click(
+                Query::role(RoleName::Checkbox).named("Claude Code"),
+            ))
+            .expect(Expectation::Present(Query::button("Model for Claude Code")))
             .expect(Expectation::Present(Query::name("Claude Code (Haiku 5.5)")))
             .expect(Expectation::Present(Query::button("Save and continue"))),
     ])

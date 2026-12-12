@@ -474,7 +474,7 @@ impl KitlingDesktop {
         });
         self.resource_route
             .update(cx, |route, cx| route.select(None, cx));
-        self.set_route(Route::Resources, window, cx);
+        self.set_route(Route::Skills, window, cx);
         self.library
             .update(cx, |library, cx| library.open_library(window, cx));
     }

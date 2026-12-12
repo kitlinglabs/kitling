@@ -1,53 +1,66 @@
 //! The primary navigation sidebar: a cached view the uncached shell places. It observes the
-//! entities it renders (shell state, the Library route, the account runtime, the updater),
-//! so it re-renders when one of them changes and is reused from its cache when only another
-//! pane did. The Library route notifies on every query and page change, and the shell state on
-//! every history step, so the sidebar re-renders only when a fact it shows changed.
+//! entities it renders (shell state, the Library route, the account runtime, the updater, the
+//! harness availability), so it re-renders when one of them changes and is reused from its
+//! cache when only another pane did. The Library route notifies on every query and page change,
+//! and the shell state on every history step, so the sidebar re-renders only when a fact it
+//! shows changed.
+//!
+//! Top to bottom: the utility row (Quick open and New), the Library's pages, the insights, the
+//! Projects with any suggested one inline, and a footer with the harnesses, Settings, and Help.
 
-use crate::features::resource_components::tag_icon;
+use crate::features::harness_stack::HarnessAvatarStack;
+use crate::features::resource_components::resource_kind_icon;
 use crate::features::sidebar::{
-    EVALS_ICON_PATH, PROMPTS_ICON_PATH, USAGE_ICON_PATH, sidebar_divided_section, sidebar_frame,
-    sidebar_labeled_section, sidebar_menu_item, sidebar_muted_foreground, sidebar_section,
+    EVALS_ICON_PATH, PROMPTS_ICON_PATH, USAGE_ICON_PATH, attention_dot, sidebar_divided_section,
+    sidebar_frame, sidebar_labeled_section, sidebar_menu_item, sidebar_muted_foreground,
+    sidebar_section, update_pending_label,
 };
 use crate::routes::evals::run_strip::{SidebarRun, sidebar_run};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
-use crate::routes::library::tag_presenters::{TAGS, sidebar_tag_label, sidebar_tags};
 use crate::routes::settings::account_view::account_needs_attention;
+use crate::shell::desktop_render::create_action;
 use crate::shell::project_menu::{project_attention, workspace_path_label};
 use crate::shell::shell_state::ShellState;
 use crate::{
-    actions::ChooseProjectFolder, actions::ShowAbout, actions::ShowContexts, actions::ShowDiscover,
-    actions::ShowEvals, actions::ShowPrompts, actions::ShowResources, actions::ShowSettings,
-    actions::ShowUsage,
+    actions::ChooseProjectFolder, actions::OpenGlobalSearch, actions::ShowAbout,
+    actions::ShowAgents, actions::ShowCommands, actions::ShowContexts, actions::ShowDiscover,
+    actions::ShowEvals, actions::ShowInstructions, actions::ShowPrompts, actions::ShowSettings,
+    actions::ShowSkills, actions::ShowUsage,
 };
 use desktop_app::account_session::AccountRuntime;
 use desktop_app::eval_runs::EvalRuns;
 use desktop_app::navigation::Route;
-use desktop_app::supervisor::LibraryRequestHandle;
+use desktop_app::supervisor::{ApplicationSupervisor, LibraryRequestHandle};
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::keyed_id;
-use desktop_ui::primitives::button::{sidebar_icon_button, sidebar_row_icon_button};
+use desktop_ui::primitives::button::{
+    binding_keystroke, sidebar_chrome_button, sidebar_icon_button, sidebar_row_icon_button,
+    sidebar_search_button,
+};
 use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
+use domain::harness::HarnessId;
+use domain::resource::ResourceKind;
+use engine::harness_catalog::HarnessConfigurationReadModel;
 use gpui::{
-    Action, AnyElement, Context, Entity, EventEmitter, FocusHandle, FontFeatures, Hsla,
-    IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
+    Action, AnyElement, Context, Entity, EventEmitter, FocusHandle, Hsla, IntoElement, Render,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Placement, Sizable as _, h_flex,
+    ActiveTheme as _, Icon, IconName, IconNamed as _, Placement, Sizable as _, h_flex,
     sidebar::{Sidebar, SidebarCollapsible, SidebarMenuItem},
 };
-use gpui_updater::{UpdateStatus, Updater};
+use gpui_updater::Updater;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PrimarySidebarEvent {
     ShowProject(String),
-    ShowTag(String),
     OpenAccount,
+    OpenHarnesses,
     AddSuggestedProject(PathBuf),
     /// Stop suggesting a repository ("Don't suggest").
     DismissSuggestion(PathBuf),
@@ -66,6 +79,90 @@ struct SidebarSuggestion {
     name: String,
 }
 
+/// What the footer's harnesses button says: the harnesses delivering now, and how many need
+/// attention (enabled but no longer found on this Mac).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct SidebarHarnesses {
+    active: Vec<HarnessId>,
+    /// Turned on, but no longer found on this Mac.
+    missing: Vec<HarnessId>,
+    /// Whether detection has run, so "No harnesses" is a finding and not a first frame.
+    known: bool,
+}
+
+impl SidebarHarnesses {
+    pub(crate) fn from_read_model(read_model: &HarnessConfigurationReadModel, known: bool) -> Self {
+        Self {
+            active: read_model
+                .harnesses
+                .iter()
+                .filter(|state| state.active)
+                .map(|state| state.harness)
+                .collect(),
+            missing: read_model
+                .harnesses
+                .iter()
+                .filter(|state| state.enabled && !state.detected)
+                .map(|state| state.harness)
+                .collect(),
+            known,
+        }
+    }
+
+    /// None turned on (once detection has run), or one turned on but missing.
+    pub(crate) const fn needs_attention(&self) -> bool {
+        !self.missing.is_empty() || (self.known && self.active.is_empty())
+    }
+
+    /// "2 harnesses", and how many are missing in words, so the warning glyph beside it never
+    /// says it alone.
+    pub(crate) fn label(&self) -> SharedString {
+        let count = match self.active.len() {
+            0 => "No harnesses".to_owned(),
+            1 => "1 harness".to_owned(),
+            count => format!("{count} harnesses"),
+        };
+        if self.missing.is_empty() {
+            count.into()
+        } else {
+            format!("{count} · {} missing", self.missing.len()).into()
+        }
+    }
+
+    /// What is wrong, by name, and where to fix it.
+    pub(crate) fn tooltip(&self) -> SharedString {
+        let names: Vec<&str> = self
+            .missing
+            .iter()
+            .map(|harness| runtime::harness_catalog::display_name(*harness))
+            .collect();
+        match names.as_slice() {
+            [] if self.needs_attention() => {
+                "No harness gets your Library. Open Harnesses to turn one on.".into()
+            }
+            [] => HARNESSES_TOOLTIP.into(),
+            [name] => {
+                format!("{name} is turned on but isn’t on this Mac. Open Harnesses to turn it off.")
+                    .into()
+            }
+            names => format!(
+                "{} are turned on but aren’t on this Mac. Open Harnesses to turn them off.",
+                crate::routes::usage::usage_presenters::join_names(names)
+            )
+            .into(),
+        }
+    }
+
+    /// The button's name: the label, then what needs attention and where to fix it.
+    pub(crate) fn accessible_label(&self) -> SharedString {
+        if self.needs_attention() {
+            format!("{}. {}", self.label(), self.tooltip()).into()
+        } else {
+            self.label()
+        }
+    }
+}
+
 pub(crate) struct PrimarySidebarView {
     shell_state: Entity<ShellState>,
     account_runtime: Entity<AccountRuntime>,
@@ -73,9 +170,7 @@ pub(crate) struct PrimarySidebarView {
     workspace: WorkspaceSelection,
     projects: Vec<SidebarProject>,
     suggestions: Vec<SidebarSuggestion>,
-    tags: Vec<engine::read_models::TagSummary>,
-    tag_page: Option<String>,
-    tags_expanded: bool,
+    harnesses: SidebarHarnesses,
     eval_runs: Option<(Entity<EvalRuns>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -95,7 +190,7 @@ impl PrimarySidebarView {
         let mut shown = (state.route(), state.sidebar_collapsed());
         // The Help icon shows only whether an update waits, not the download's progress.
         let mut pending = update_pending_label(updater.read(cx).status());
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&shell_state, move |_, state, cx| {
                 let state = state.read(cx);
                 let current = (state.route(), state.sidebar_collapsed());
@@ -147,6 +242,30 @@ impl PrimarySidebarView {
                 _ => {}
             }),
         ];
+        let mut harnesses = SidebarHarnesses::default();
+        if let Some(availability) = cx
+            .try_global::<ApplicationSupervisor>()
+            .map(|supervisor| supervisor.harness_availability().clone())
+        {
+            harnesses = {
+                let availability = availability.read(cx);
+                SidebarHarnesses::from_read_model(
+                    availability.read_model(),
+                    availability.detection_landed(),
+                )
+            };
+            subscriptions.push(cx.observe(&availability, |this, availability, cx| {
+                let availability = availability.read(cx);
+                let current = SidebarHarnesses::from_read_model(
+                    availability.read_model(),
+                    availability.detection_landed(),
+                );
+                if current != this.harnesses {
+                    this.harnesses = current;
+                    cx.notify();
+                }
+            }));
+        }
         let mut this = Self {
             shell_state,
             account_runtime,
@@ -154,9 +273,7 @@ impl PrimarySidebarView {
             workspace: WorkspaceSelection::default(),
             projects: Vec::new(),
             suggestions: Vec::new(),
-            tags: Vec::new(),
-            tag_page: None,
-            tags_expanded: false,
+            harnesses,
             eval_runs: None,
             _subscriptions: subscriptions,
         };
@@ -209,85 +326,22 @@ impl PrimarySidebarView {
                 name: suggestion.name.clone(),
             })
             .collect::<Vec<_>>();
-        // A Delete in flight leaves its tags' counts from the click.
-        let tags = route.shown_tags().into_owned();
-        let tag_page = route.tag_page().map(str::to_owned);
         if self.workspace == model.workspace_selection
             && self.projects == projects
             && self.suggestions == suggestions
-            && self.tags == tags
-            && self.tag_page == tag_page
         {
             return false;
         }
         self.workspace = model.workspace_selection.clone();
         self.projects = projects;
         self.suggestions = suggestions;
-        self.tags = tags;
-        self.tag_page = tag_page;
         true
     }
 
-    fn render_tags(&self, on_library: bool, cx: &Context<Self>) -> Vec<SidebarMenuItem> {
-        let listed = sidebar_tags(&self.tags, self.tags_expanded, self.tag_page.as_deref());
-        let mut items = listed
-            .shown
-            .into_iter()
-            .map(|tag| {
-                let sidebar = cx.weak_entity();
-                let name = tag.name.clone();
-                let count = SharedString::from(tag.resource_count.to_string());
-                let active = on_library && self.tag_page.as_deref() == Some(tag.name.as_str());
-                sidebar_menu_item(tag.name.clone(), active, cx)
-                    .id(keyed_id("primary-nav-tag", tag.name.clone()))
-                    .py_1()
-                    .icon(tag_icon())
-                    .accessibility_label(sidebar_tag_label(tag))
-                    .suffix(move |_, cx| {
-                        div()
-                            .text_xs()
-                            .font_features(tabular_nums())
-                            .text_color(sidebar_muted_foreground(cx))
-                            .child(count.clone())
-                    })
-                    .on_click(move |_, _, cx| {
-                        let _ = sidebar.update(cx, |_, cx| {
-                            cx.emit(PrimarySidebarEvent::ShowTag(name.clone()));
-                        });
-                    })
-            })
-            .collect::<Vec<_>>();
-        if let Some(toggle) = listed.toggle {
-            let sidebar = cx.weak_entity();
-            let icon = if self.tags_expanded {
-                IconName::ChevronUp
-            } else {
-                IconName::ChevronDown
-            };
-            let muted = sidebar_muted_foreground(cx);
-            let item = sidebar_menu_item(toggle, false, cx)
-                .id("primary-nav-tags-toggle")
-                .py_1()
-                .icon(Icon::new(icon).text_color(muted))
-                .label_style(gpui::StyleRefinement::default().text_color(muted))
-                .on_click(move |_, _, cx| {
-                    let _ = sidebar.update(cx, |sidebar, cx| {
-                        sidebar.tags_expanded = !sidebar.tags_expanded;
-                        cx.notify();
-                    });
-                });
-            if self.tags_expanded {
-                items.insert(0, item);
-            } else {
-                items.push(item);
-            }
-        }
-        items
-    }
-
+    /// The Projects, any suggested repository inline as a quiet row, and Add project.
     fn render_projects(
         &self,
-        on_library: bool,
+        route: Route,
         root_focus: &FocusHandle,
         cx: &Context<Self>,
     ) -> Vec<SidebarMenuItem> {
@@ -295,7 +349,7 @@ impl PrimarySidebarView {
             .projects
             .iter()
             .map(|project| {
-                let active = on_library
+                let active = route == Route::Project
                     && matches!(&self.workspace, WorkspaceSelection::Project(id) if *id == project.id);
                 let label = project.attention.as_deref().map_or_else(
                     || SharedString::from(project.name.clone()),
@@ -317,20 +371,25 @@ impl PrimarySidebarView {
                     })
             })
             .collect::<Vec<_>>();
+        items.extend(self.render_suggestions(cx));
         items.push(Self::render_add_project(root_focus, cx));
         items
     }
 
     fn render_add_project(root_focus: &FocusHandle, cx: &gpui::App) -> SidebarMenuItem {
         let focus = root_focus.clone();
+        let muted = sidebar_muted_foreground(cx);
         sidebar_menu_item(ADD_PROJECT_SIDEBAR_LABEL, false, cx)
             .id("primary-nav-add-project")
-            .icon(Icon::new(IconName::Plus))
+            .icon(Icon::new(IconName::Plus).text_color(muted))
+            .label_style(gpui::StyleRefinement::default().text_color(muted))
             .on_click(move |_, window, cx| {
                 focus.dispatch_action(&ChooseProjectFolder, window, cx);
             })
     }
 
+    /// A repository your agents used recently, as a muted Project row with Add and a dismiss
+    /// control. The row adds it too.
     fn render_suggestions(&self, cx: &Context<Self>) -> Vec<SidebarMenuItem> {
         self.suggestions
             .iter()
@@ -353,8 +412,8 @@ impl PrimarySidebarView {
                 let muted = sidebar_muted_foreground(cx);
                 sidebar_menu_item(suggestion.name.clone(), false, cx)
                     .id(keyed_id("primary-nav-suggested-project", key.clone()))
-                    // Match the 8px trailing glyph rail of tag counts and attention dots while
-                    // giving the 20×20px button 4px breathing room inside the 28px row pill.
+                    // Match the 8px trailing glyph rail of attention dots while giving the
+                    // 20×20px button 4px breathing room inside the 28px row pill.
                     .pr_1()
                     .icon(Icon::new(IconName::FolderClosed).text_color(muted))
                     .label_style(gpui::StyleRefinement::default().text_color(muted))
@@ -363,21 +422,35 @@ impl PrimarySidebarView {
                     .suffix(move |_, cx| {
                         let sidebar = sidebar.clone();
                         let path = path.clone();
-                        sidebar_row_icon_button(
-                            keyed_id("primary-nav-dismiss-suggestion", key.clone()),
-                            dismiss_label.clone(),
-                            Icon::new(IconName::Close),
-                            cx,
-                        )
-                        .tooltip(dismiss_tooltip.clone())
-                        .tooltip_placement(Placement::Right)
-                        .on_click(move |_, _, cx| {
-                            // The row behind adds the Project; this control only dismisses.
-                            cx.stop_propagation();
-                            let _ = sidebar.update(cx, |_, cx| {
-                                cx.emit(PrimarySidebarEvent::DismissSuggestion(path.clone()));
-                            });
-                        })
+                        h_flex()
+                            .gap_0p5()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(sidebar_muted_foreground(cx))
+                                    .child(SUGGESTED_ADD),
+                            )
+                            .child(
+                                sidebar_row_icon_button(
+                                    keyed_id("primary-nav-dismiss-suggestion", key.clone()),
+                                    dismiss_label.clone(),
+                                    Icon::new(IconName::Close),
+                                    cx,
+                                )
+                                .tooltip(dismiss_tooltip.clone())
+                                .tooltip_placement(Placement::Right)
+                                .on_click(move |_, _, cx| {
+                                    // The row behind adds the Project; this control only
+                                    // dismisses.
+                                    cx.stop_propagation();
+                                    let _ = sidebar.update(cx, |_, cx| {
+                                        cx.emit(PrimarySidebarEvent::DismissSuggestion(
+                                            path.clone(),
+                                        ));
+                                    });
+                                }),
+                            )
                     })
             })
             .collect()
@@ -396,6 +469,74 @@ impl PrimarySidebarView {
             .id(id)
             .icon(icon)
             .on_click(move |_, window, cx| root_focus.dispatch_action(&show, window, cx))
+    }
+
+    /// Quick open and New, directly below the window's chrome: they reach anything from any
+    /// page, so they sit above the pages rather than on each page's toolbar.
+    fn render_utility_row(root_focus: &FocusHandle, cx: &gpui::App) -> impl IntoElement {
+        let search_focus = root_focus.clone();
+        h_flex()
+            .id("primary-sidebar-utility-row")
+            .w_full()
+            .gap_1()
+            .items_center()
+            .child(
+                sidebar_search_button(
+                    "primary-nav-quick-open",
+                    QUICK_OPEN_LABEL,
+                    binding_keystroke(&OpenGlobalSearch, "Kitling", cx),
+                    cx,
+                )
+                .flex_1()
+                .min_w_0()
+                .on_click(move |_, window, cx| {
+                    search_focus.dispatch_action(&OpenGlobalSearch, window, cx);
+                }),
+            )
+            .child(create_action("primary-nav-new", root_focus.clone(), cx))
+    }
+
+    /// The harnesses your Library syncs to, as a compact stack and count that opens Settings ›
+    /// Harnesses. A warning glyph joins it, and its name says why, while a harness needs
+    /// attention.
+    fn render_harnesses_button(&self, background: Hsla, cx: &Context<Self>) -> AnyElement {
+        let harnesses = &self.harnesses;
+        let sidebar = cx.weak_entity();
+        let attention = harnesses.needs_attention();
+        sidebar_chrome_button("primary-nav-harnesses", cx)
+            .min_w_0()
+            .flex_shrink(1.)
+            .accessibility_label(harnesses.accessible_label())
+            .tooltip(harnesses.tooltip())
+            .when(!harnesses.active.is_empty(), |button| {
+                button.child(
+                    HarnessAvatarStack::new(
+                        "primary-nav-harness-stack",
+                        Arc::<[HarnessId]>::from(harnesses.active.as_slice()),
+                    )
+                    .small()
+                    .limit(3)
+                    .cutout(background),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(sidebar_muted_foreground(cx))
+                    .child(harnesses.label()),
+            )
+            .when(attention, |button| {
+                button.child(
+                    Icon::new(IconName::TriangleAlert)
+                        .xsmall()
+                        .text_color(cx.theme().warning),
+                )
+            })
+            .on_click(move |_, _, cx| {
+                let _ = sidebar.update(cx, |_, cx| cx.emit(PrimarySidebarEvent::OpenHarnesses));
+            })
+            .into_any_element()
     }
 
     /// Settings, as an icon in the footer. While the account needs attention it carries a dot
@@ -468,28 +609,12 @@ fn suggestion_labels(suggestion: &SidebarSuggestion) -> SuggestionLabels {
     }
 }
 
-fn tabular_nums() -> FontFeatures {
-    static TNUM: LazyLock<Arc<Vec<(String, u32)>>> =
-        LazyLock::new(|| Arc::new(vec![("tnum".into(), 1)]));
-    FontFeatures(TNUM.clone())
-}
-
 pub(crate) const ADD_PROJECT_SIDEBAR_LABEL: &str = "Add project";
-pub(crate) const SUGGESTED_LABEL: &str = "Suggested";
+pub(crate) const QUICK_OPEN_LABEL: &str = "Quick open";
+const SUGGESTED_ADD: &str = "Add";
+const HARNESSES_TOOLTIP: &str = "Manage harnesses";
 
 const HELP_ICON_PATH: &str = "ui/circle-help.svg";
-
-const fn update_pending_label(status: &UpdateStatus) -> Option<&'static str> {
-    match status {
-        UpdateStatus::Available(_) => Some("update available"),
-        UpdateStatus::Staged(_) => Some("restart to finish updating"),
-        _ => None,
-    }
-}
-
-fn attention_dot(color: Hsla) -> gpui::Div {
-    div().size_2().rounded_full().bg(color)
-}
 
 fn with_dot(button: impl IntoElement, color: Option<Hsla>) -> AnyElement {
     div()
@@ -599,69 +724,94 @@ impl PrimarySidebarView {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let root_focus = self.shell_state.read(cx).root_focus().clone();
+        let page = |route_page: Route,
+                    label: &'static str,
+                    id: &'static str,
+                    icon: Icon,
+                    show: Box<dyn Action>| {
+            let focus = root_focus.clone();
+            sidebar_menu_item(label, route == route_page, cx)
+                .id(id)
+                .icon(icon)
+                .on_click(move |_, window, cx| focus.dispatch_action(show.as_ref(), window, cx))
+        };
+        let kind_icon = |kind| Icon::empty().path(resource_kind_icon(kind).path());
+        let library = [
+            page(
+                Route::Skills,
+                "Skills",
+                "primary-nav-skills",
+                kind_icon(ResourceKind::Skill),
+                Box::new(ShowSkills),
+            ),
+            page(
+                Route::Agents,
+                "Agents",
+                "primary-nav-agents",
+                kind_icon(ResourceKind::Agent),
+                Box::new(ShowAgents),
+            ),
+            page(
+                Route::Commands,
+                "Commands",
+                "primary-nav-commands",
+                kind_icon(ResourceKind::Command),
+                Box::new(ShowCommands),
+            ),
+            page(
+                Route::Instructions,
+                "Instructions",
+                "primary-nav-instructions",
+                kind_icon(ResourceKind::Instruction),
+                Box::new(ShowInstructions),
+            ),
+            page(
+                Route::Prompts,
+                "Prompts",
+                "primary-nav-prompts",
+                Icon::empty().path(PROMPTS_ICON_PATH),
+                Box::new(ShowPrompts),
+            ),
+            page(
+                Route::Contexts,
+                "Contexts",
+                "primary-nav-contexts",
+                Icon::new(IconName::FolderOpen),
+                Box::new(ShowContexts),
+            ),
+        ];
+        let insights = [
+            page(
+                Route::Discover,
+                "Discover",
+                "primary-nav-discover",
+                Icon::new(IconName::Globe),
+                Box::new(ShowDiscover),
+            ),
+            page(
+                Route::Usage,
+                "Usage",
+                "primary-nav-usage",
+                Icon::empty().path(USAGE_ICON_PATH),
+                Box::new(ShowUsage),
+            ),
+            self.render_evals_item(route, root_focus.clone(), cx),
+        ];
+        let projects = self.render_projects(route, &root_focus, cx);
 
-        let on_library = route == Route::Resources;
-        let projects = self.render_projects(on_library, &root_focus, cx);
-        let suggestions = self.render_suggestions(cx);
-        let tags = self.render_tags(on_library, cx);
-        let resource_item = Self::render_route_item(
-            on_library
-                && self.workspace == WorkspaceSelection::GlobalVault
-                && self.tag_page.is_none(),
-            "Resources",
-            "primary-nav-resources",
-            Icon::new(IconName::LayoutDashboard),
-            ShowResources,
-            root_focus.clone(),
-            cx,
-        );
-        let prompts_item = Self::render_route_item(
-            route == Route::Prompts,
-            "Prompts",
-            "primary-nav-prompts",
-            Icon::empty().path(PROMPTS_ICON_PATH),
-            ShowPrompts,
-            root_focus.clone(),
-            cx,
-        );
-        let contexts_item = Self::render_route_item(
-            route == Route::Contexts,
-            "Contexts",
-            "primary-nav-contexts",
-            Icon::new(IconName::FolderOpen),
-            ShowContexts,
-            root_focus.clone(),
-            cx,
-        );
-        let discover_item = Self::render_route_item(
-            route == Route::Discover,
-            "Discover",
-            "primary-nav-discover",
-            Icon::new(IconName::Globe),
-            ShowDiscover,
-            root_focus.clone(),
-            cx,
-        );
-        let usage_item = Self::render_route_item(
-            route == Route::Usage,
-            "Usage",
-            "primary-nav-usage",
-            Icon::empty().path(USAGE_ICON_PATH),
-            ShowUsage,
-            root_focus.clone(),
-            cx,
-        );
-        let evals_item = self.render_evals_item(route, root_focus.clone(), cx);
-
-        let footer_buttons = h_flex()
+        let footer = h_flex()
             .id("primary-sidebar-footer")
             .w_full()
             .px_1()
             .gap_1()
+            .items_center()
+            .child(self.render_harnesses_button(background, cx))
+            .child(div().flex_1())
             .child(self.render_settings_button(root_focus.clone(), cx))
-            .child(self.render_help_button(root_focus, cx));
-        // Keep Insights (Usage, Evals) in primary navigation directly below Discover and above
-        // Projects/Tags so growing lists scroll underneath without stranding routes in the footer.
+            .child(self.render_help_button(root_focus.clone(), cx));
+        // Insights (Discover, Usage, Evals) stay in the scrolling navigation directly below the
+        // Library's pages and above Projects, so a growing Project list never strands a route
+        // in the footer.
         Sidebar::new("primary-navigation")
             .w(SIDEBAR_MEASUREMENTS.width(false))
             .collapsible(SidebarCollapsible::Offcanvas)
@@ -670,27 +820,15 @@ impl PrimarySidebarView {
             .text_color(cx.theme().sidebar_foreground)
             .border_color(cx.theme().sidebar_border)
             .border_r_0()
-            .child(sidebar_section(
-                "Library navigation",
-                [resource_item, prompts_item, contexts_item, discover_item],
-            ))
-            .child(sidebar_divided_section(
-                "Insights",
-                [usage_item, evals_item],
-                cx,
-            ))
-            .child(sidebar_labeled_section("Projects", projects))
-            .when(!suggestions.is_empty(), |sidebar| {
-                sidebar.child(sidebar_labeled_section(SUGGESTED_LABEL, suggestions))
-            })
-            .when(!tags.is_empty(), |sidebar| {
-                sidebar.child(crate::features::sidebar::sidebar_compact_labeled_section(
-                    TAGS, tags,
-                ))
-            })
-            .footer(footer_buttons)
+            .header(Self::render_utility_row(&root_focus, cx))
+            .child(sidebar_section("Library navigation", library))
+            .child(sidebar_divided_section("Insights", insights, cx))
+            .child(sidebar_labeled_section(PROJECTS_LABEL, projects))
+            .footer(footer)
     }
 }
+
+pub(crate) const PROJECTS_LABEL: &str = "Projects";
 
 #[cfg(test)]
 mod tests {
@@ -763,6 +901,89 @@ mod tests {
         }
     }
 
+    /// The warning never stands alone: the label says what is wrong in words, and the tooltip
+    /// names the harness and what to do.
+    #[test]
+    fn the_harnesses_button_says_what_needs_attention_and_why() {
+        use super::SidebarHarnesses;
+        use domain::harness::HarnessId;
+        let harnesses = |active: &[HarnessId], missing: &[HarnessId], known| SidebarHarnesses {
+            active: active.to_vec(),
+            missing: missing.to_vec(),
+            known,
+        };
+        let two = harnesses(&[HarnessId::ClaudeCode, HarnessId::Codex], &[], true);
+        assert_eq!(two.label().as_ref(), "2 harnesses");
+        assert_eq!(two.tooltip().as_ref(), "Manage harnesses");
+        assert_eq!(two.accessible_label().as_ref(), "2 harnesses");
+        assert!(!two.needs_attention());
+
+        let missing = harnesses(&[HarnessId::ClaudeCode], &[HarnessId::Cursor], true);
+        assert_eq!(missing.label().as_ref(), "1 harness · 1 missing");
+        assert_eq!(
+            missing.tooltip().as_ref(),
+            "Cursor is turned on but isn’t on this Mac. Open Harnesses to turn it off."
+        );
+        assert_eq!(
+            missing.accessible_label().as_ref(),
+            "1 harness · 1 missing. Cursor is turned on but isn’t on this Mac. Open Harnesses \
+             to turn it off."
+        );
+        assert!(missing.needs_attention());
+
+        let two_missing = harnesses(
+            &[HarnessId::ClaudeCode],
+            &[HarnessId::Cursor, HarnessId::Codex],
+            true,
+        );
+        assert_eq!(
+            two_missing.tooltip().as_ref(),
+            "Cursor and Codex are turned on but aren’t on this Mac. Open Harnesses to turn them \
+             off."
+        );
+
+        let none = harnesses(&[], &[], true);
+        assert_eq!(none.label().as_ref(), "No harnesses");
+        assert_eq!(
+            none.tooltip().as_ref(),
+            "No harness gets your Library. Open Harnesses to turn one on."
+        );
+        assert!(
+            !harnesses(&[], &[], false).needs_attention(),
+            "before detection lands, an empty list is not yet a finding"
+        );
+    }
+
+    #[gpui::test]
+    fn the_harnesses_button_opens_settings_harnesses(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = shell_window(cx);
+        settle(cx);
+        let harnesses = footer_button("primary-nav-harnesses", cx);
+        let settings = settings_item(cx);
+        assert!(harnesses.bounds().right() <= settings.bounds().left());
+        cx.simulate_click(harnesses.bounds().center(), gpui::Modifiers::default());
+        settle(cx);
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.route(cx), super::Route::Settings);
+            assert_eq!(view.settings_route.read(cx).page(), SettingsPage::Harnesses);
+        });
+    }
+
+    #[gpui::test]
+    fn quick_open_and_new_sit_above_the_pages(cx: &mut gpui::TestAppContext) {
+        let (_view, cx) = shell_window(cx);
+        settle(cx);
+        let quick_open = footer_button("primary-nav-quick-open", cx);
+        let new = footer_button("primary-nav-new", cx);
+        assert_eq!(quick_open.label(), Some(super::QUICK_OPEN_LABEL));
+        assert!(quick_open.bounds().right() <= new.bounds().left());
+        assert_eq!(new.bounds().size.width, new.bounds().size.height);
+        // What each dispatches is `titlebar_controls_reach_the_shell`'s: the palette needs the
+        // app's Root layer, which test windows lack.
+        let first_page = footer_button("primary-nav-skills", cx);
+        assert!(quick_open.bounds().bottom() <= first_page.bounds().top());
+    }
+
     #[gpui::test]
     fn the_settings_item_flags_an_account_that_needs_attention(cx: &mut gpui::TestAppContext) {
         let (view, cx) = shell_window(cx);
@@ -788,8 +1009,15 @@ mod tests {
     ) {
         use super::Route;
         // Top to bottom. The first is open at launch, so it is clicked last.
-        const ITEMS: [(&str, &str, Route); 6] = [
-            ("primary-nav-resources", "Resources", Route::Resources),
+        const ITEMS: [(&str, &str, Route); 9] = [
+            ("primary-nav-skills", "Skills", Route::Skills),
+            ("primary-nav-agents", "Agents", Route::Agents),
+            ("primary-nav-commands", "Commands", Route::Commands),
+            (
+                "primary-nav-instructions",
+                "Instructions",
+                Route::Instructions,
+            ),
             ("primary-nav-prompts", "Prompts", Route::Prompts),
             ("primary-nav-contexts", "Contexts", Route::Contexts),
             ("primary-nav-discover", "Discover", Route::Discover),
@@ -833,7 +1061,7 @@ mod tests {
         });
         let settings = settings_item(cx);
         assert!(
-            drawn[5].bounds().bottom() <= add_project.bounds().top(),
+            drawn[8].bounds().bottom() <= add_project.bounds().top(),
             "Evals sits above Projects"
         );
         assert!(
@@ -874,18 +1102,6 @@ mod tests {
         let repository =
             std::fs::canonicalize(repository).unwrap_or_else(|error| panic!("{error}"));
         (home, repository)
-    }
-
-    fn suggested_group_drawn(cx: &mut gpui::VisualTestContext) -> bool {
-        redraw(cx);
-        cx.update(|window, _| {
-            gpui_base::test_support::snapshots(window)
-                .into_iter()
-                .any(|node| {
-                    node.role() == Some(gpui::Role::Group)
-                        && node.label() == Some(super::SUGGESTED_LABEL)
-                })
-        })
     }
 
     fn suggestion_node(
@@ -946,7 +1162,6 @@ mod tests {
                 .as_ref()
             )
         );
-        assert!(suggested_group_drawn(cx), "no Suggested group is drawn");
 
         cx.simulate_click(row.bounds().center(), gpui::Modifiers::default());
         settle_library(cx);
@@ -1003,10 +1218,6 @@ mod tests {
         assert!(
             suggestion_row(cx).is_none(),
             "the dismissed suggestion is still drawn"
-        );
-        assert!(
-            !suggested_group_drawn(cx),
-            "the Suggested label outlived its last suggestion"
         );
         view.read_with(cx, |view, cx| {
             assert_eq!(

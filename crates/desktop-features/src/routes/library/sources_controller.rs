@@ -739,7 +739,7 @@ impl LibrarySessionController {
             return;
         }
         self.open_add_sheet(None, Some(install.source.url.as_str()), window, cx);
-        self.add_from_git.update(cx, |sheet, cx| {
+        self.add_from_git_sheet(cx).update(cx, |sheet, cx| {
             sheet.set_discovered(
                 install.source.clone(),
                 Discovered {
@@ -790,10 +790,9 @@ impl LibrarySessionController {
         if self.sheet_open(cx) {
             return;
         }
-        self.add_from_git
-            .update(cx, |sheet, cx| sheet.open(request, cx));
+        let sheet = self.add_from_git_sheet(cx);
+        sheet.update(cx, |sheet, cx| sheet.open(request, cx));
         let controller = cx.entity();
-        let sheet = self.add_from_git.clone();
         let titled = sheet.clone();
         let opened = super::open_sheet_dialog(
             self.sheet_dialogs(),
@@ -830,7 +829,8 @@ impl LibrarySessionController {
                     // Escape cancels, a fetch in flight included.
                     .on_cancel(move |_, cx| {
                         controller.update(cx, |this, cx| {
-                            this.add_from_git.update(cx, AddFromGitSheet::close);
+                            this.add_from_git_sheet(cx)
+                                .update(cx, AddFromGitSheet::close);
                             this.add_from_git_view = None;
                         });
                         true
@@ -843,19 +843,21 @@ impl LibrarySessionController {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // One fetch, its progress, and each way it can end.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one git fetch, its progress updates, and each terminal outcome"
+    )]
     pub(crate) fn continue_add_from_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.add_from_git_view.clone() else {
             return;
         };
         let (url, reference, path) = view.read(cx).fields(cx);
+        let sheet = self.add_from_git_sheet(cx);
         let Some(Begun {
             source,
             skill,
             token,
-        }) = self
-            .add_from_git
-            .update(cx, |sheet, cx| sheet.begin(&url, &reference, &path, cx))
+        }) = sheet.update(cx, |sheet, cx| sheet.begin(&url, &reference, &path, cx))
         else {
             return;
         };
@@ -869,23 +871,18 @@ impl LibrarySessionController {
         let (library, git) = match read {
             Ok(read) => read,
             Err(error) => {
-                self.add_from_git.update(cx, |sheet, cx| {
+                sheet.update(cx, |sheet, cx| {
                     sheet.failed(&token, &error, cx);
                 });
                 return;
             }
         };
-        let request = self
-            .add_from_git
+        let request = sheet
             .read(cx)
             .request()
             .map(|proposed| proposed.request.clone());
         // A Discover result's repository, still named: its flags go on, and it stays anonymous.
-        let discovered = self
-            .add_from_git
-            .read(cx)
-            .discovered_at(source.url.as_str())
-            .cloned();
+        let discovered = sheet.read(cx).discovered_at(source.url.as_str()).cloned();
         let authority = FetchAuthority::of_discovered(discovered.is_some());
         let progress = Arc::new(AtomicU64::new(0));
         let marketplace_source = source.clone();
@@ -906,7 +903,7 @@ impl LibrarySessionController {
                 .reporting_to(Arc::clone(&progress)),
             cx,
         );
-        let spinner = self.add_from_git.clone();
+        let spinner = sheet;
         let delay = cx.background_executor().timer(SPINNER_DELAY);
         let progress_token = token.clone();
         cx.spawn(async move |_, cx| {
@@ -927,7 +924,10 @@ impl LibrarySessionController {
         crate::shell::native_sheet::detach_in_host(window, cx, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.add_from_git.read(cx).is_current(&token) {
+                if !this
+                    .existing_add_from_git()
+                    .is_some_and(|sheet| sheet.read(cx).is_current(&token))
+                {
                     // Cancelled while the files came (Escape, or a switch to another Library):
                     // the sheet open now, if any, is getting other files, and this fetch goes.
                     this.collect_git_cache(cx);
@@ -936,7 +936,7 @@ impl LibrarySessionController {
                 let failed = match result {
                     Ok(preview) => match engine::one_click::installable(&preview.preview) {
                         Ok(()) => {
-                            this.add_from_git
+                            this.add_from_git_sheet(cx)
                                 .update(cx, |sheet, cx| sheet.finished(&token, cx));
                             this.add_from_git_view = None;
                             this.close_sheet(Sheet::AddFromGit, cx);
@@ -980,7 +980,7 @@ impl LibrarySessionController {
                     }
                     Err(error) => error,
                 };
-                this.add_from_git
+                this.add_from_git_sheet(cx)
                     .update(cx, |sheet, cx| sheet.failed(&token, &failed, cx));
                 this.collect_git_cache(cx);
             });
@@ -1001,13 +1001,16 @@ impl LibrarySessionController {
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if !this.add_from_git.read(cx).is_current(&token) {
+                if !this
+                    .existing_add_from_git()
+                    .is_some_and(|sheet| sheet.read(cx).is_current(&token))
+                {
                     this.collect_git_cache(cx);
                     return;
                 }
                 match result {
                     Ok(marketplace) => {
-                        this.add_from_git
+                        this.add_from_git_sheet(cx)
                             .update(cx, |sheet, cx| sheet.finished(&token, cx));
                         this.add_from_git_view = None;
                         this.close_sheet(Sheet::AddFromGit, cx);
@@ -1015,7 +1018,7 @@ impl LibrarySessionController {
                         this.show_marketplace(marketplace, flags, window, cx);
                     }
                     Err(error) => {
-                        this.add_from_git
+                        this.add_from_git_sheet(cx)
                             .update(cx, |sheet, cx| sheet.failed(&token, &error, cx));
                         this.collect_git_cache(cx);
                     }
@@ -1026,7 +1029,9 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn cancel_add_from_git(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.add_from_git.update(cx, AddFromGitSheet::close);
+        if let Some(sheet) = self.existing_add_from_git().cloned() {
+            sheet.update(cx, AddFromGitSheet::close);
+        }
         self.add_from_git_view = None;
         self.close_sheet(Sheet::AddFromGit, cx);
     }
@@ -1036,15 +1041,17 @@ impl LibrarySessionController {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self
-            .add_from_git
+        let Some(sheet) = self.existing_add_from_git().cloned() else {
+            return;
+        };
+        let Some(id) = sheet
             .read(cx)
             .request()
             .map(|proposed| proposed.request.id.clone())
         else {
             return;
         };
-        self.add_from_git.update(cx, AddFromGitSheet::close);
+        sheet.update(cx, AddFromGitSheet::close);
         self.add_from_git_view = None;
         self.close_sheet(Sheet::AddFromGit, cx);
         self.dismiss_proposal(id, cx);
@@ -1077,11 +1084,10 @@ impl LibrarySessionController {
         if self.sheet_open(cx) {
             return;
         }
-        self.source_folder
-            .update(cx, |sheet, cx| sheet.open(target, cx));
+        let sheet = self.source_folder_sheet(cx);
+        sheet.update(cx, |sheet, cx| sheet.open(target, cx));
         self.list_source_folders(cx);
         let controller = cx.entity();
-        let sheet = self.source_folder.clone();
         let body =
             cx.new(|cx| SourceFolderView::new(sheet.clone(), controller.downgrade(), window, cx));
         let footer =
@@ -1112,15 +1118,16 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn list_source_folders(&self, cx: &mut Context<Self>) {
-        let Some((request, source_id)) = self
-            .source_folder
+        let Some(sheet) = self.existing_source_folder().cloned() else {
+            return;
+        };
+        let Some((request, source_id)) = sheet
             .read(cx)
             .loading()
             .map(|(request, target)| (request, target.source_id.clone()))
         else {
             return;
         };
-        let sheet = self.source_folder.clone();
         let (Some(library), Some(git)) = (self.library_id(), GitService::get(cx)) else {
             sheet.update(cx, |sheet, cx| {
                 sheet.receive(request, Err("the folders cannot be listed".into()), cx);
@@ -1139,15 +1146,20 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn retry_source_folders(&self, cx: &mut Context<Self>) {
-        self.source_folder.update(cx, SourceFolderSheet::retry);
-        self.list_source_folders(cx);
+        if let Some(sheet) = self.existing_source_folder().cloned() {
+            sheet.update(cx, SourceFolderSheet::retry);
+            self.list_source_folders(cx);
+        }
     }
 
     pub(crate) fn use_source_folder(&self, cx: &mut Context<Self>) {
-        let Some(target) = self.source_folder.read(cx).chosen_target() else {
+        let Some(sheet) = self.existing_source_folder().cloned() else {
             return;
         };
-        self.source_folder.update(cx, SourceFolderSheet::close);
+        let Some(target) = sheet.read(cx).chosen_target() else {
+            return;
+        };
+        sheet.update(cx, SourceFolderSheet::close);
         self.close_sheet(Sheet::SourceFolder, cx);
         let source_id = target.source_id.clone();
         let failed = move |this: &Self, cx: &mut Context<Self>| {
@@ -1212,7 +1224,9 @@ impl LibrarySessionController {
     }
 
     pub(crate) fn cancel_source_folder(&self, cx: &mut Context<Self>) {
-        self.source_folder.update(cx, SourceFolderSheet::close);
+        if let Some(sheet) = self.existing_source_folder().cloned() {
+            sheet.update(cx, SourceFolderSheet::close);
+        }
         self.close_sheet(Sheet::SourceFolder, cx);
     }
 }

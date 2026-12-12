@@ -7,8 +7,10 @@ use crate::routes::library::library_projection::kind_index;
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::state::EditorSurface;
 use crate::routes::resource_editor::state::{ResourceEditorState, invocation_line};
+use crate::routes::settings::settings_route::HeldNavigation;
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
+use desktop_ui::primitives::button::disclosure_button;
 use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
 use desktop_ui::primitives::sheet_window::{
     grouped_form_divider, grouped_form_row, grouped_form_section,
@@ -28,6 +30,7 @@ use gpui_component::{
     input::{Input, Textarea},
     tab::{Tab, TabBar},
     tooltip::Tooltip,
+    v_flex,
 };
 
 pub(crate) fn editor_title(intent: Option<&ResourceAuthoringIntent>, kind: ResourceKind) -> String {
@@ -138,9 +141,9 @@ pub(super) fn render_editor_kind(
     .flex()
     .items_center()
     .text_sm()
-    .on_change(move |_, _, _, cx| {
+    .on_change(move |_, _, window, cx| {
         view.update(cx, |this, cx| {
-            this.set_editor_kind(kind, cx);
+            this.choose_create_kind(kind, window, cx);
         });
     })
     .gap_2()
@@ -238,6 +241,70 @@ pub(super) fn render_editor_type_field(
     .into_any_element()
 }
 
+/// The create sheet's kind: the Library's four kinds, then Prompt and Context, which hand over
+/// to their own pages' new drafts. A quiet badge names the Project it adds to.
+fn render_create_kind_switcher(
+    view: &Entity<ResourceEditorController>,
+    selected_kind: ResourceKind,
+    disabled: bool,
+    project: Option<String>,
+    cx: &App,
+) -> impl IntoElement {
+    let elsewhere = |id: &'static str, label: &'static str, held: HeldNavigation| {
+        let view = view.clone();
+        segmented_choice(id, label, false, disabled, cx)
+            .h_8()
+            .px_3()
+            .flex()
+            .items_center()
+            .text_sm()
+            .on_change(move |_, _, window, cx| {
+                let held = held.clone();
+                view.update(cx, |this, cx| this.create_elsewhere(held, window, cx));
+            })
+            .child(label)
+    };
+    h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            segmented_radio_group("editor-kind-group", "Type", cx)
+                .children(
+                    [
+                        ("Skill", ResourceKind::Skill),
+                        ("Agent", ResourceKind::Agent),
+                        ("Command", ResourceKind::Command),
+                        ("Instruction", ResourceKind::Instruction),
+                    ]
+                    .map(|(label, kind)| {
+                        render_editor_kind(view, selected_kind, disabled, label, kind, cx)
+                    }),
+                )
+                .child(elsewhere(
+                    "editor-kind-prompt",
+                    "Prompt",
+                    HeldNavigation::NewPrompt,
+                ))
+                .child(elsewhere(
+                    "editor-kind-context",
+                    "Context",
+                    HeldNavigation::NewContext,
+                )),
+        )
+        .when_some(project, |this, project| {
+            this.child(
+                div()
+                    .id("create-resource-project")
+                    .flex_none()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("Project: {project}")),
+            )
+        })
+}
+
 pub(super) fn render_create_options(
     view: &Entity<ResourceEditorController>,
     context: &crate::routes::resource_editor::controller::CreateResourceContext,
@@ -251,7 +318,7 @@ pub(super) fn render_create_options(
     h_flex()
         .id("create-resource-model-invocation")
         .role(Role::Group)
-        .aria_label("Automatic invocation")
+        .aria_label("Automatic loading")
         .aria_description(invocation_description)
         .items_center()
         .justify_between()
@@ -264,7 +331,10 @@ pub(super) fn render_create_options(
                         .small()
                         .checked(model_invocation_enabled)
                         .disabled(mutation_busy)
-                        .label("Allow automatic invocation")
+                        .label(format!(
+                            "Let harnesses load this {} automatically when relevant",
+                            kind_label(context.kind).to_lowercase()
+                        ))
                         .tooltip(invocation_description)
                         .on_click(move |enabled, _, cx| {
                             invocation_view.update(cx, |this, cx| {
@@ -293,7 +363,8 @@ pub(super) struct EditorSurfaceTabs {
 
 impl RenderOnce for EditorSurfaceTabs {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        const SURFACES: [EditorSurface; 2] = [EditorSurface::Preview, EditorSurface::Markdown];
+        // Markdown first: it is what you edit; Preview checks it.
+        const SURFACES: [EditorSurface; 2] = [EditorSurface::Markdown, EditorSurface::Preview];
         let Self { view, selected } = self;
         TabBar::new("editor-surface-tabs")
             .segmented()
@@ -302,8 +373,8 @@ impl RenderOnce for EditorSurfaceTabs {
                 SURFACES.iter().position(|surface| *surface == selected),
                 TabBar::selected_index,
             )
-            .child(Tab::new().label("Preview"))
             .child(Tab::new().label("Markdown"))
+            .child(Tab::new().label("Preview"))
             .on_click(move |index, window, cx| {
                 let Some(surface) = SURFACES.get(*index).copied() else {
                     return;
@@ -390,11 +461,6 @@ impl RenderOnce for EditorFields {
         let mutation_busy = editor.authoring.is_saving();
         let type_field =
             || render_editor_type_field(&view, editor.kind(), mutation_busy, kind_is_locked, cx);
-        let create_options = controller
-            .creation()
-            .creation_context()
-            .filter(|context| create_dialog && context.kind != ResourceKind::Instruction)
-            .map(|context| render_create_options(&view, context, mutation_busy, cx));
         // The command Claude Code will call it by, as the name is typed.
         let invocation = create_dialog
             .then(|| {
@@ -406,6 +472,9 @@ impl RenderOnce for EditorFields {
             })
             .flatten()
             .map(SharedString::from);
+        if create_dialog {
+            return render_create_fields(&view, controller, editor, invocation, cx);
+        }
         let mut group = grouped_form_section("resource-editor-metadata-group", cx);
         let form_row = |id: &'static str| {
             let row = grouped_form_row(id);
@@ -461,6 +530,7 @@ impl RenderOnce for EditorFields {
             .child(form_row("editor-description-row").child(description_field(
                 editor,
                 create_dialog,
+                false,
                 mutation_busy,
                 cx,
             )))
@@ -472,17 +542,74 @@ impl RenderOnce for EditorFields {
                 cx,
             )));
 
-        if let Some(options) = create_options {
-            group = group
-                .child(grouped_form_divider(cx))
-                .child(form_row("editor-options-row").child(options));
-        }
-
-        div()
-            .w_full()
-            .when(create_dialog, gpui::Styled::flex_shrink_0)
-            .child(group)
+        div().w_full().child(group).into_any_element()
     }
+}
+
+/// The create sheet's fields, flat: kind, name, description, then tags and automatic loading
+/// behind one disclosure.
+fn render_create_fields(
+    view: &Entity<ResourceEditorController>,
+    controller: &ResourceEditorController,
+    editor: &ResourceEditorState,
+    invocation: Option<SharedString>,
+    cx: &App,
+) -> gpui::AnyElement {
+    let kind = editor.kind();
+    let mutation_busy = editor.authoring.is_saving();
+    let create_options = controller
+        .creation()
+        .creation_context()
+        .filter(|context| context.kind != ResourceKind::Instruction)
+        .map(|context| render_create_options(view, context, mutation_busy, cx));
+    let options_open = controller
+        .creation()
+        .creation_context()
+        .is_some_and(|context| context.options_open);
+    let toggle_view = view.clone();
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .gap_3()
+        .child(render_create_kind_switcher(
+            view,
+            kind,
+            mutation_busy,
+            controller.create_project_name(cx),
+            cx,
+        ))
+        .child(name_field(editor, true, invocation, mutation_busy, cx))
+        .when_some(editor.error.clone(), |this, error| {
+            this.child(Alert::error("resource-editor-error", error))
+        })
+        .child(description_field(
+            editor,
+            true,
+            options_open,
+            mutation_busy,
+            cx,
+        ))
+        // An Instruction has neither tags nor automatic loading.
+        .when(kind != ResourceKind::Instruction, |this| {
+            this.child(
+                div().flex().child(
+                    disclosure_button(
+                        "create-resource-options",
+                        "Options · Tags & automatic loading",
+                        options_open,
+                        cx,
+                    )
+                    .on_click(move |_, _, cx| {
+                        toggle_view.update(cx, ResourceEditorController::toggle_create_options);
+                    }),
+                ),
+            )
+            .when(options_open, |this| {
+                this.child(tags_field(editor, true, mutation_busy, cx))
+                    .children(create_options)
+            })
+        })
+        .into_any_element()
 }
 
 fn details_heading(cx: &App) -> impl IntoElement {
@@ -529,6 +656,7 @@ fn name_field(
 fn description_field(
     editor: &ResourceEditorState,
     create_dialog: bool,
+    options_open: bool,
     mutation_busy: bool,
     cx: &App,
 ) -> form::Field {
@@ -549,7 +677,12 @@ fn description_field(
             false,
             Some((
                 editor.name.read(cx).focus_handle(cx),
-                editor.tags.read(cx).focus_handle(cx),
+                // Tags while the options show; otherwise straight on to the instructions.
+                if options_open && editor.kind() != ResourceKind::Instruction {
+                    editor.tags.read(cx).focus_handle(cx)
+                } else {
+                    editor.content.read(cx).focus_handle(cx)
+                },
             )),
             cx,
         ),

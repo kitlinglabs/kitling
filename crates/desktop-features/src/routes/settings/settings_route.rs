@@ -1,10 +1,11 @@
 use crate::presenters::preference_error_message;
-use crate::shell::navigation::SettingsPage;
+use crate::shell::navigation::{NavigationLocation, SettingsPage};
 use desktop_app::account::AccountSessionState;
 use desktop_app::account_session::{AccountAuthError, AccountRuntime};
+use desktop_app::editors::Editor;
 use desktop_app::navigation::Route;
 use desktop_app::preference_writer::{self, PreferenceError, SetupPreferenceChange};
-use desktop_app::preferences::ThemePreference;
+use desktop_app::preferences::{LibraryLayout, ThemePreference};
 use desktop_app::updater;
 use gpui::{
     App, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window,
@@ -18,6 +19,8 @@ use runtime::preferences::{AgentEvalSettings, AgentWritePolicy, SetupPreferences
 pub(crate) struct SettingsPreferences {
     pub(crate) theme: ThemePreference,
     pub(crate) theme_error: Option<SharedString>,
+    pub(crate) library_layout: LibraryLayout,
+    pub(crate) editor: Option<Editor>,
     pub(crate) setup: SetupPreferences,
     pub(crate) setup_error: Option<SharedString>,
     pub(crate) agent_writes: AgentWritePolicy,
@@ -62,6 +65,8 @@ impl SettingsPreferences {
         Self {
             theme,
             theme_error: theme_error.map(copy),
+            library_layout: preference_writer::library_layout(cx),
+            editor: preference_writer::editor(cx),
             setup,
             setup_error: setup_error.map(copy),
             agent_writes,
@@ -78,7 +83,7 @@ pub struct SettingsRoute {
     preferences: SettingsPreferences,
     _preference_subscription: Subscription,
     page: SettingsPage,
-    return_route: Route,
+    return_location: NavigationLocation,
     account_runtime: Entity<AccountRuntime>,
     updater: Entity<Updater>,
     _updater_subscription: Subscription,
@@ -107,7 +112,7 @@ impl SettingsRoute {
             instruction_target: None,
             _preference_subscription: subscription,
             page: SettingsPage::General,
-            return_route: Route::Resources,
+            return_location: NavigationLocation::initial(Route::Skills),
             account_runtime,
             updater,
             _updater_subscription: updater_subscription,
@@ -158,6 +163,22 @@ impl SettingsRoute {
         Self::apply_theme(preference, window, cx);
     }
 
+    pub(crate) fn set_library_layout(&mut self, layout: LibraryLayout, cx: &mut Context<Self>) {
+        if self.preferences.library_layout == layout && self.preferences.theme_error.is_none() {
+            return;
+        }
+        preference_writer::set_library_layout(layout, cx);
+        self.refresh_preferences(cx);
+    }
+
+    pub(crate) fn set_editor(&mut self, editor: Option<Editor>, cx: &mut Context<Self>) {
+        if self.preferences.editor == editor && self.preferences.theme_error.is_none() {
+            return;
+        }
+        preference_writer::set_editor(editor, cx);
+        self.refresh_preferences(cx);
+    }
+
     pub(crate) fn set_agent_writes(&mut self, policy: AgentWritePolicy, cx: &mut Context<Self>) {
         if self.preferences.agent_writes == policy && self.preferences.agent_writes_error.is_none()
         {
@@ -198,7 +219,11 @@ impl SettingsRoute {
     }
 
     pub(crate) const fn return_route(&self) -> Route {
-        self.return_route
+        self.return_location.route
+    }
+
+    pub(crate) fn return_location(&self) -> NavigationLocation {
+        self.return_location.clone()
     }
 
     pub(crate) const fn pending_instruction(&self) -> Option<&HarnessInstruction> {
@@ -225,9 +250,6 @@ impl SettingsRoute {
     }
 
     pub(crate) fn set_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
-        if page != SettingsPage::Harnesses {
-            self.close_instruction(cx);
-        }
         if self.page != page {
             self.page = page;
             cx.notify();
@@ -309,16 +331,19 @@ impl SettingsRoute {
         });
     }
 
-    pub(crate) fn set_return_route(&mut self, route: Route, cx: &mut Context<Self>) {
-        if self.return_route != route {
-            self.return_route = route;
+    pub(crate) fn set_return_location(
+        &mut self,
+        location: NavigationLocation,
+        cx: &mut Context<Self>,
+    ) {
+        if self.return_location != location {
+            self.return_location = location;
             cx.notify();
         }
     }
 
     pub(crate) fn left_settings(&mut self, route: Route, cx: &mut Context<Self>) {
-        self.set_return_route(route, cx);
-        self.close_instruction(cx);
+        self.set_return_location(NavigationLocation::initial(route), cx);
     }
 
     pub(crate) fn account_runtime(&self) -> Entity<AccountRuntime> {

@@ -72,8 +72,8 @@ impl AgentSetup for AgentConnections {
         connection(client)
     }
 
-    fn open_settings_file(&self, client: McpClient) -> std::io::Result<()> {
-        open_settings_file(client, self.reach)
+    fn settings_file_to_open(&self, client: McpClient) -> std::io::Result<Option<PathBuf>> {
+        settings_file_to_open(client, self.reach)
     }
 
     fn connect(&self, client: McpClient) -> Result<(), McpConnectError> {
@@ -574,9 +574,9 @@ const fn empty_settings(client: McpClient) -> &'static str {
     }
 }
 
-fn open_settings_file(client: McpClient, access: Reach) -> std::io::Result<()> {
-    if !access.permits("opening a settings file in the default editor") {
-        return Ok(());
+fn settings_file_to_open(client: McpClient, access: Reach) -> std::io::Result<Option<PathBuf>> {
+    if !access.permits("opening a settings file in an editor") {
+        return Ok(None);
     }
     let path = settings_path(client).ok_or_else(|| std::io::Error::other("no home folder"))?;
     if !path.exists() {
@@ -585,11 +585,7 @@ fn open_settings_file(client: McpClient, access: Reach) -> std::io::Result<()> {
         }
         std::fs::write(&path, empty_settings(client))?;
     }
-    Command::new("open")
-        .arg("-t")
-        .arg(&path)
-        .spawn()
-        .map(|_| ())
+    Ok(Some(path))
 }
 
 const CODEX_KITLING_TABLE: &str =
@@ -897,9 +893,12 @@ mod tests {
                 Err(McpConnectError::Sandboxed)
             ));
         }
-        // Opening the file would start the default editor; creating it would write outside the
+        // Opening the file would start an editor; creating it would write outside the
         // sandbox when the tool's folder variable points elsewhere.
-        assert!(open_settings_file(McpClient::Codex, Reach::Sandbox).is_ok());
+        assert!(matches!(
+            settings_file_to_open(McpClient::Codex, Reach::Sandbox),
+            Ok(None)
+        ));
     }
 
     #[test]

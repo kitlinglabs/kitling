@@ -9,7 +9,7 @@ use crate::actions::{
     FocusSearch, ImportResource, MinimizeWindow, NavigateBack, NavigateForward, NewResource,
     OpenGlobalSearch, OpenSelectedResource, Quit, RefreshStatus, SaveResource, SelectFirstResource,
     SelectLastResource, SelectNextResource, SelectPreviousResource, SelectResourceLeft,
-    SelectResourceRight, ShowContexts, ShowPrompts, ShowResources, ShowSettings,
+    SelectResourceRight, ShowContexts, ShowPrompts, ShowSettings, ShowSkills,
 };
 use crate::routes::contexts::context_view::CONTEXT_LIST_CONTEXT;
 use crate::routes::library::library_route::{RESOURCE_GRID_CONTEXT, RESOURCE_LIST_CONTEXT};
@@ -61,12 +61,16 @@ fn multi_select(context: &str) -> [KeyBinding; 4] {
 #[must_use]
 pub fn app_key_bindings() -> Vec<KeyBinding> {
     let mut bindings = vec![
-        KeyBinding::new("cmd-1", ShowResources, Some("Kitling")),
-        KeyBinding::new("cmd-2", ShowPrompts, Some("Kitling")),
-        KeyBinding::new("cmd-3", ShowContexts, Some("Kitling")),
-        KeyBinding::new("cmd-4", crate::actions::ShowDiscover, Some("Kitling")),
-        KeyBinding::new("cmd-5", crate::actions::ShowUsage, Some("Kitling")),
-        KeyBinding::new("cmd-6", crate::actions::ShowEvals, Some("Kitling")),
+        // The sidebar's pages, top to bottom.
+        KeyBinding::new("cmd-1", ShowSkills, Some("Kitling")),
+        KeyBinding::new("cmd-2", crate::actions::ShowAgents, Some("Kitling")),
+        KeyBinding::new("cmd-3", crate::actions::ShowCommands, Some("Kitling")),
+        KeyBinding::new("cmd-4", crate::actions::ShowInstructions, Some("Kitling")),
+        KeyBinding::new("cmd-5", ShowPrompts, Some("Kitling")),
+        KeyBinding::new("cmd-6", ShowContexts, Some("Kitling")),
+        KeyBinding::new("cmd-7", crate::actions::ShowDiscover, Some("Kitling")),
+        KeyBinding::new("cmd-8", crate::actions::ShowUsage, Some("Kitling")),
+        KeyBinding::new("cmd-9", crate::actions::ShowEvals, Some("Kitling")),
         KeyBinding::new(
             "cmd-r",
             crate::actions::RunEvals,

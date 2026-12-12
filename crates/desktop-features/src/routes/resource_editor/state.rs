@@ -32,9 +32,18 @@ pub enum EditorSurface {
     Markdown,
 }
 
-const CREATE_NAME_PLACEHOLDER: &str = "e.g. code-review";
 const EDIT_DESCRIPTION_PLACEHOLDER: &str = "Describe its purpose and when it applies";
-const EDIT_TAGS_PLACEHOLDER: &str = "e.g. security, frontend, code-review";
+const EDIT_TAGS_PLACEHOLDER: &str = "security, frontend";
+
+/// A sentence-case example name for a new Resource of `kind`.
+pub(crate) const fn create_name_placeholder(kind: ResourceKind) -> &'static str {
+    match kind {
+        ResourceKind::Skill => "Code review",
+        ResourceKind::Agent => "Security auditor",
+        ResourceKind::Command => "PR risk review",
+        ResourceKind::Instruction => "Checkout redesign",
+    }
+}
 const EDIT_INSTRUCTIONS_PLACEHOLDER: &str = "Write the instructions in Markdown";
 
 pub(crate) const NAME_TOO_SHORT: &str = "Enter a name of at least two characters, on one line.";
@@ -116,6 +125,8 @@ pub(crate) struct InstructionEditorContext {
     pub(crate) harness: domain::harness::HarnessId,
     pub(crate) shared_with: Vec<domain::harness::HarnessId>,
     pub(crate) file_name: Option<String>,
+    /// Where the file is on disk (absolute); `None` for one not created yet.
+    pub(crate) path: Option<String>,
 }
 
 impl InstructionEditorContext {
@@ -589,6 +600,11 @@ impl ResourceEditorState {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) const fn surface(&self) -> EditorSurface {
+        self.surface
+    }
+
     pub(crate) fn transition_surface(
         &mut self,
         surface: EditorSurface,
@@ -708,7 +724,7 @@ impl ResourceEditorState {
     pub(crate) fn set_create_placeholders(&self, window: &mut Window, cx: &mut Context<Self>) {
         let [name, description, tags, content] = self.inputs();
         for (input, placeholder) in [
-            (name, CREATE_NAME_PLACEHOLDER),
+            (name, create_name_placeholder(self.kind())),
             (description, EDIT_DESCRIPTION_PLACEHOLDER),
             (tags, EDIT_TAGS_PLACEHOLDER),
             (content, EDIT_INSTRUCTIONS_PLACEHOLDER),

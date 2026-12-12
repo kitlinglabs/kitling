@@ -55,7 +55,7 @@ fn frame_rule_failures(cx: &mut VisualTestContext) -> Vec<String> {
 
 #[gpui::test]
 fn a_narrow_window_hides_the_primary_sidebar_until_asked(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
     settle(cx);
     resize(cx, COMPACT);
     assert!(sidebar_collapsed(&view, cx), "720 px hides the sidebar");
@@ -83,18 +83,19 @@ fn a_narrow_window_hides_the_primary_sidebar_until_asked(cx: &mut gpui::TestAppC
     );
 }
 
-/// At 720 px the Library toolbar is one row: Filters, the search field, Sort, and the view
-/// switcher sit side by side instead of wrapping onto a second row under the titlebar.
+/// At 720 px the Library toolbar is one row: the page's name, the search field, Filter, and Sort
+/// sit side by side instead of wrapping onto a second row under the titlebar.
 #[gpui::test]
 fn the_library_toolbar_is_one_row_at_720_px(cx: &mut gpui::TestAppContext) {
-    let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
+    let (_, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
     settle(cx);
     resize(cx, COMPACT);
     redraw(cx);
     let rows = cx.update(|window, _| {
         [
-            "add-resource-filter",
+            "resource-page-title",
             "resource-search-control",
+            "resource-filter",
             "resource-sort",
         ]
         .map(|id| rendered_node(window, id).bounds().center().y)
@@ -111,29 +112,8 @@ fn the_library_toolbar_is_one_row_at_720_px(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn grid_view_is_available_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
-    let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
-    settle(cx);
-    resize(cx, COMPACT);
-    redraw(cx);
-    let grid = cx.update(|window, _| {
-        gpui_base::test_support::snapshots(window)
-            .into_iter()
-            .find(|node| {
-                node.role() == Some(gpui::Role::Tab)
-                    && node
-                        .label()
-                        .is_some_and(|label| label.starts_with("Grid view"))
-            })
-            .unwrap_or_else(|| panic!("the switcher shows Grid"))
-    });
-    assert_eq!(grid.label(), Some("Grid view"));
-    assert_ne!(grid.disabled(), Some(true), "Grid is not disabled");
-}
-
-#[gpui::test]
-fn tab_reaches_filters_before_the_search_field(cx: &mut gpui::TestAppContext) {
-    let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
+fn tab_reaches_search_then_filter_then_sort(cx: &mut gpui::TestAppContext) {
+    let (_, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
     settle(cx);
     let mut order = Vec::new();
     for _ in 0..32 {
@@ -161,18 +141,15 @@ fn tab_reaches_filters_before_the_search_field(cx: &mut gpui::TestAppContext) {
             .unwrap_or_else(|| panic!("Tab never reached {name}: {order:?}"))
     };
     assert!(
-        position("Filters") < position("Search resources"),
+        position("Search skills") < position("Filter"),
         "Tab order: {order:?}"
     );
-    assert!(
-        position("Search resources") < position("List view"),
-        "{order:?}"
-    );
+    assert!(position("Filter") < position("Sort by Name"), "{order:?}");
 }
 
 #[gpui::test]
 fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppContext) {
-    let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::cached);
+    let (_, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::cached);
     settle(cx);
     redraw(cx);
     let item = cx.update(|window, _| {
@@ -213,7 +190,7 @@ fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 fn the_plugin_name_save_button_fits_a_narrow_window(cx: &mut gpui::TestAppContext) {
-    let (view, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
     view.update_in(cx, |view, window, cx| {
         view.show_settings(&ShowSettings, window, cx);
         view.set_settings_page(SettingsPage::Harnesses, window, cx);
@@ -398,7 +375,7 @@ fn a_narrow_contexts_window_shows_the_list_or_the_context(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn collection_toolbars_take_the_top_row(cx: &mut gpui::TestAppContext) {
-    use crate::actions::{ShowDiscover, ShowResources};
+    use crate::actions::{ShowDiscover, ShowSkills};
     use desktop_ui::tokens::WINDOW_TOOLBAR_HEIGHT;
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("library: {error}"));
     library
@@ -412,7 +389,7 @@ fn collection_toolbars_take_the_top_row(cx: &mut gpui::TestAppContext) {
         .unwrap_or_else(|error| panic!("context: {error}"));
     let (_, cx) = open_library(cx, &library);
     let routes: [(Box<dyn gpui::Action>, &str); 4] = [
-        (Box::new(ShowResources), "Search resources"),
+        (Box::new(ShowSkills), "Search skills"),
         (Box::new(ShowPrompts), "Search prompts"),
         (Box::new(ShowContexts), "Search contexts"),
         (Box::new(ShowDiscover), "Search Discover"),
@@ -454,7 +431,7 @@ fn modal_dialogs_share_one_placement(cx: &mut gpui::TestAppContext) {
         resize(cx, width);
         for (route, action) in [
             (
-                Box::new(crate::actions::ShowResources) as Box<dyn gpui::Action>,
+                Box::new(crate::actions::ShowSkills) as Box<dyn gpui::Action>,
                 Box::new(NewResource) as Box<dyn gpui::Action>,
             ),
             (Box::new(ShowContexts), Box::new(NewContext)),

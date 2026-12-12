@@ -6,17 +6,17 @@
 //! Version history label above it.
 
 use crate::routes::paged_query_collection::TRY_AGAIN;
-use crate::routes::resources::resource_presenters::RESOURCE_CONTENT_HORIZONTAL_PADDING_PX;
 use crate::routes::resources::version_history::{
-    AttemptGroup, CHANGED_FROM_BEFORE, CHANGED_FROM_CURRENT, DESCRIPTION_PATH, FIRST_VERSION_FILES,
-    FocusRow, HistoryRow, LINES_CUT_SHORT, NO_CHANGES, NO_WAITING_UPDATE, OTHER_FORMAT,
+    CHANGED_FROM_BEFORE, CHANGED_FROM_CURRENT, DESCRIPTION_PATH, FIRST_VERSION_FILES, FocusRow,
+    HistoryRow, HistoryScope, LINES_CUT_SHORT, NO_CHANGES, NO_WAITING_UPDATE, OTHER_FORMAT,
     PREVIEW_DIFF_LINES, RestoreState, TRIED_ON_EARLIER, VERSION_DIFF_LOAD_FAILED,
     VERSION_DIFF_LOAD_FAILED_DESCRIPTION, VersionDiffState, VersionHistory, VersionHistoryEvent,
     VersionHistoryItem, VersionListState, VersionUse, WAITING_UPDATE_ROW, binary_file_line,
-    diff_line_text, file_change_summary, same_text_line, version_accessible_name,
+    current_attempts_summary, diff_line_text, file_change_summary, same_text_line,
+    version_accessible_name,
 };
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, quiet_open_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::roving_focus::RovingFocus;
 use desktop_ui::primitives::status::{Tone, plain_status_line};
@@ -250,14 +250,20 @@ impl Render for VersionHistory {
             .into_any_element(),
             VersionListState::Loaded(_) => self.render_list(window, cx).into_any_element(),
         };
+        // Attempts list inside the Evals inspector, which scrolls; the Version history pane
+        // fills the detail pane and scrolls itself.
+        let published = self.scope() == HistoryScope::Published;
         v_flex()
             .id("version-history")
             .test_support()
             .role(Role::Region)
-            .aria_label("Version history")
+            .aria_label(if published {
+                "Version history"
+            } else {
+                "Unpublished versions"
+            })
             .track_focus(&self.focus_handle)
-            .flex_1()
-            .min_h_0()
+            .when(published, |this| this.flex_1().min_h_0())
             .w_full()
             .child(body)
     }
@@ -286,9 +292,6 @@ impl VersionHistory {
             .iter()
             .enumerate()
             .map(|(position, row)| match row {
-                HistoryRow::Attempts(group) => self
-                    .render_attempt_group(position, group, &roving, tab_stop, cx)
-                    .into_any_element(),
                 HistoryRow::Version(index) => {
                     let item = &items[*index];
                     let is_expanded = expanded == Some(*index);
@@ -325,8 +328,6 @@ impl VersionHistory {
                         .id(("version-history-item", *index))
                         .role(Role::ListItem)
                         .w_full()
-                        // An attempt sits inside its group.
-                        .when(item.attempt.is_some(), gpui::Styled::pl_8)
                         .when(is_expanded, |this| expanded_frame(this, cx))
                         .child(row)
                         .when(is_expanded, |this| this.child(self.render_expanded(cx)))
@@ -334,32 +335,75 @@ impl VersionHistory {
                 }
             })
             .collect::<Vec<_>>();
+        let published = self.scope() == HistoryScope::Published;
+        let list = v_flex()
+            .id("version-history-list")
+            .role(Role::List)
+            .aria_label("Versions, newest first")
+            .w_full()
+            // Row text lines up with the pane's text; a row's own padding is 12px. Evals lines
+            // its attempts up itself.
+            .when(published, |this| {
+                this.px(px(desktop_ui::tokens::PAGE_GUTTER - 12.))
+            })
+            .when(published, gpui::Styled::py_2)
+            .on_key_down(move |event, window, cx| {
+                if let Some(target) = roving.target(&event.keystroke, window) {
+                    cx.stop_propagation();
+                    roving.focus_handle(target).focus(window, cx);
+                }
+            })
+            .children(
+                self.shows_waiting_update()
+                    .then(|| self.render_waiting_row(cx)),
+            )
+            .children(elements)
+            .children(self.render_attempts_bridge(&items, cx));
+        if !published {
+            return list.into_any_element();
+        }
         v_flex()
             .id("version-history-scroll")
             .flex_1()
             .min_h_0()
             .w_full()
             .overflow_y_scrollbar()
-            .child(
-                v_flex()
-                    .id("version-history-list")
-                    .role(Role::List)
-                    .aria_label("Versions, newest first")
-                    .w_full()
-                    .px(px(RESOURCE_CONTENT_HORIZONTAL_PADDING_PX - 12.))
-                    .py_2()
-                    .on_key_down(move |event, window, cx| {
-                        if let Some(target) = roving.target(&event.keystroke, window) {
-                            cx.stop_propagation();
-                            roving.focus_handle(target).focus(window, cx);
-                        }
-                    })
-                    .children(
-                        self.shows_waiting_update()
-                            .then(|| self.render_waiting_row(cx)),
-                    )
-                    .children(elements),
-            )
+            .child(list)
+            .into_any_element()
+    }
+
+    /// "Claude tried 3 versions · Review in Evals": unpublished attempts on the current version
+    /// are reviewed in Evals, not listed among the published versions.
+    fn render_attempts_bridge(
+        &self,
+        items: &[VersionHistoryItem],
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if self.scope() != HistoryScope::Published {
+            return None;
+        }
+        let summary = current_attempts_summary(items)?;
+        Some(
+            h_flex()
+                .id("version-history-attempts-bridge")
+                .w_full()
+                .flex_wrap()
+                .gap_2()
+                .items_center()
+                .px_3()
+                .py_2()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(summary.clone())
+                .child(
+                    quiet_open_button("review-attempts-in-evals", "Review in Evals", cx)
+                        .accessibility_label(format!("{summary}. Review in Evals"))
+                        .on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(VersionHistoryEvent::OpenInEvals)),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_waiting_row(&self, cx: &Context<Self>) -> gpui::AnyElement {
@@ -390,65 +434,6 @@ impl VersionHistory {
             )
             .when(open, |this| this.child(self.render_expanded(cx)))
             .into_any_element()
-    }
-
-    fn render_attempt_group(
-        &self,
-        position: usize,
-        group: &AttemptGroup,
-        roving: &RovingFocus,
-        tab_stop: Option<usize>,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let key = group.key.clone();
-        let open = group.open;
-        div()
-            .id(("version-history-attempts-item", position))
-            .role(Role::ListItem)
-            .w_full()
-            .pl_4()
-            .child(
-                gpui_base::Button::new(("version-history-attempts", position))
-                    .accessibility_label(format!("{}, not published", group.summary))
-                    .aria_expanded(open)
-                    .disabled(self.restore_pending())
-                    .track_focus(roving.focus_handle(position))
-                    .tab_stop(tab_stop == Some(position))
-                    .claim_activation_keys()
-                    .w_full()
-                    .px_3()
-                    .py_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(cx.theme().transparent)
-                    .hover(|style| style.bg(cx.theme().list_hover))
-                    .focus_visible(|style| style.border_color(cx.theme().ring))
-                    .cursor_pointer()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_3()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_sm()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(group.summary.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(if open { "▾" } else { "▸" }),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_attempts(key.clone(), cx);
-                    })),
-            )
     }
 
     fn move_focus(
@@ -483,6 +468,9 @@ impl VersionHistory {
         let show_all = listing.is_some_and(DiffListing::has_more);
         let usable = !self.waiting_update_open()
             && self.selected_item().is_some_and(|item| !item.is_current);
+        let evaluated = self.scope() == HistoryScope::Published
+            && !self.waiting_update_open()
+            && self.selected_item().is_some_and(|item| item.evaluated);
         let title = self.expanded_heading();
         v_flex()
             .id("version-history-selection")
@@ -498,6 +486,15 @@ impl VersionHistory {
             )
             .children(self.render_restore_notes(cx))
             .child(self.render_diff_state(cx))
+            .when(evaluated, |this| {
+                this.child(
+                    quiet_open_button("version-history-open-in-evals", "Open in Evals", cx)
+                        .self_start()
+                        .on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(VersionHistoryEvent::OpenInEvals)),
+                        ),
+                )
+            })
             .when(show_all || usable, |this| {
                 this.child(
                     h_flex()

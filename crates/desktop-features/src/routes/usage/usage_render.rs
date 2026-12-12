@@ -1124,7 +1124,7 @@ impl Render for UsageView {
                                     .w_full()
                                     .max_w(px(PAGE_MAX_WIDTH))
                                     .mx_auto()
-                                    .px_6()
+                                    .px(px(tokens::PAGE_GUTTER))
                                     .py_6()
                                     .gap_6()
                                     .child(self.header(period_control, cx))

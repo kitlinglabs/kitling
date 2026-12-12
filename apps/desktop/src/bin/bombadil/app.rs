@@ -114,7 +114,12 @@ impl WidthChoice {
 pub enum RouteChoice {
     Setup,
     #[default]
-    Resources,
+    #[serde(alias = "resources")]
+    #[value(alias = "resources")]
+    Skills,
+    Agents,
+    Commands,
+    Instructions,
     Prompts,
     Contexts,
     Discover,
@@ -128,7 +133,10 @@ impl RouteChoice {
     pub const fn route(self) -> Route {
         match self {
             Self::Setup => Route::Setup,
-            Self::Resources => Route::Resources,
+            Self::Skills => Route::Skills,
+            Self::Agents => Route::Agents,
+            Self::Commands => Route::Commands,
+            Self::Instructions => Route::Instructions,
             Self::Prompts => Route::Prompts,
             Self::Contexts => Route::Contexts,
             Self::Discover => Route::Discover,

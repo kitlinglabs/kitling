@@ -16,9 +16,8 @@ pub(crate) const NOT_INSTALLED: &str = "Not installed";
 pub(crate) const YOUR_OWN: &str = "Your own";
 
 pub(crate) const SKILLS_ONLY: &str = "Skills only";
-pub(crate) const OFF: &str = "Off";
 pub(crate) const ON: &str = "On";
-pub(crate) const STILL_ON: &str = "Still on";
+pub(crate) const TURN_OFF: &str = "Turn off";
 
 pub(crate) const ADD_A_HARNESS: &str = "Add a harness";
 pub(crate) const ADD_A_HARNESS_DETAIL: &str = "For another app that reads skill folders.";
@@ -63,46 +62,62 @@ pub(crate) fn saved_as(file: &str) -> String {
     format!("Saved as {file}")
 }
 
-/// The built-in harnesses as Settings › Harnesses groups them: those on this Mac, then those
-/// not. Each part keeps catalog order (the full harnesses, then the skills-only ones), so a row
-/// never moves when it is turned on or off.
+/// The built-in harnesses as Settings › Harnesses groups them: those on this Mac (with any still
+/// on but no longer found last), then those not. Each part keeps catalog order (the full
+/// harnesses, then the skills-only ones), so a row never moves when it is turned on or off.
 pub(crate) fn installation_groups(
     catalog: &HarnessCatalog,
     read_model: &HarnessConfigurationReadModel,
 ) -> (Vec<HarnessId>, Vec<HarnessId>) {
-    catalog
+    let state = |harness: HarnessId| {
+        read_model
+            .harnesses
+            .iter()
+            .find(|state| state.harness == harness)
+    };
+    let (mut on_this_mac, not_installed): (Vec<_>, Vec<_>) = catalog
         .ids()
         .filter(|harness| harness.is_built_in())
-        .partition(|harness| {
-            read_model
-                .harnesses
-                .iter()
-                .any(|state| state.harness == *harness && state.detected)
-        })
+        .partition(|harness| state(*harness).is_some_and(|state| state.detected || state.enabled));
+    // The ones still on but gone from this Mac go last, where their warning reads as one.
+    on_this_mac.sort_by_key(|harness| state(*harness).is_some_and(|state| !state.detected));
+    (on_this_mac, not_installed)
 }
 
-pub(crate) fn installed_status(enabled: bool, folder: Option<&str>, skills_only: bool) -> String {
-    let state = match (enabled, folder) {
-        (true, Some(folder)) => folder,
-        (true, None) => ON,
-        (false, _) => OFF,
-    };
+/// An installed built-in: its folder while it is on. Off, its switch says so, and only "Skills
+/// only" is left to say.
+pub(crate) fn installed_status(
+    enabled: bool,
+    folder: Option<&str>,
+    skills_only: bool,
+) -> Option<String> {
+    let state = enabled.then(|| folder.unwrap_or(ON));
+    match (state, skills_only) {
+        (Some(state), true) => Some(format!("{state} · {SKILLS_ONLY}")),
+        (Some(state), false) => Some(state.to_owned()),
+        (None, true) => Some(SKILLS_ONLY.to_owned()),
+        (None, false) => None,
+    }
+}
+
+/// A built-in not on this Mac: "Skills only" when that is all it would get, so the row says
+/// what it supports before it is installed.
+pub(crate) fn not_installed_status(skills_only: bool) -> Option<String> {
+    skills_only.then(|| SKILLS_ONLY.to_owned())
+}
+
+/// A built-in still on but gone from this Mac: the warning its row carries above Turn off.
+pub(crate) fn missing_status(skills_only: bool) -> String {
     if skills_only {
-        format!("{state} · {SKILLS_ONLY}")
+        format!("Not found on this Mac · Still enabled · {SKILLS_ONLY}")
     } else {
-        state.to_owned()
+        "Not found on this Mac · Still enabled".to_owned()
     }
 }
 
-/// A built-in not on this Mac: "Still on" while it stays enabled, and "Skills only" when that is
-/// all it gets, so the row says what it supports before it is installed.
-pub(crate) fn not_installed_status(enabled: bool, skills_only: bool) -> Option<String> {
-    match (enabled, skills_only) {
-        (true, true) => Some(format!("{STILL_ON} · {SKILLS_ONLY}")),
-        (true, false) => Some(STILL_ON.to_owned()),
-        (false, true) => Some(SKILLS_ONLY.to_owned()),
-        (false, false) => None,
-    }
+/// The disclosure the harnesses not on this Mac sit behind.
+pub(crate) fn other_supported_label(count: usize) -> String {
+    format!("Other supported harnesses ({count})")
 }
 
 pub(crate) fn your_own_description(folder: &str, waits_for_restart: bool) -> String {
@@ -549,25 +564,34 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_harness_says_its_folder_or_off() {
+    fn an_installed_harness_says_its_folder_or_nothing_when_off() {
         assert_eq!(
-            installed_status(true, Some("~/.claude (default)"), false),
-            "~/.claude (default)"
+            installed_status(true, Some("~/.claude (default)"), false).as_deref(),
+            Some("~/.claude (default)")
         );
         assert_eq!(
             installed_status(false, Some("~/.claude (default)"), false),
-            "Off"
+            None
         );
-        assert_eq!(installed_status(true, None, false), "On");
+        assert_eq!(installed_status(true, None, false).as_deref(), Some("On"));
         assert_eq!(
-            installed_status(true, Some("~/.gemini (default)"), true),
-            "~/.gemini (default) · Skills only"
+            installed_status(true, Some("~/.gemini (default)"), true).as_deref(),
+            Some("~/.gemini (default) · Skills only")
         );
-        assert_eq!(installed_status(false, None, true), "Off · Skills only");
+        assert_eq!(
+            installed_status(false, None, true).as_deref(),
+            Some("Skills only")
+        );
+        assert_eq!(not_installed_status(false), None);
+        assert_eq!(
+            missing_status(true),
+            "Not found on this Mac · Still enabled · Skills only"
+        );
+        assert_eq!(other_supported_label(8), "Other supported harnesses (8)");
     }
 
     #[test]
-    fn harnesses_group_by_whether_they_are_on_this_mac_in_catalog_order() {
+    fn harnesses_group_by_whether_they_are_on_this_mac_with_missing_ones_last() {
         let catalog = runtime::harness_catalog::current();
         let read_model = HarnessConfigurationReadModel {
             confirmed: true,
@@ -596,6 +620,8 @@ mod tests {
                 HarnessId::Codex,
                 HarnessId::Copilot,
                 HarnessId::Kiro,
+                // Still on but not found: last.
+                HarnessId::DeepSeek,
             ]
         );
         assert_eq!(
@@ -603,7 +629,6 @@ mod tests {
             [
                 HarnessId::Cursor,
                 HarnessId::OpenCode,
-                HarnessId::DeepSeek,
                 HarnessId::Pi,
                 HarnessId::Antigravity,
                 HarnessId::Gemini,

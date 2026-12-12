@@ -1,4 +1,5 @@
-//! Virtualized list rows and grid cards of the Resource collection view.
+//! Virtualized list rows and grid cards of the Resource collection view: a checkbox revealed on
+//! hover, the name and description, and nothing else but a quiet Off badge.
 
 use super::{
     CollectionEmitter, ResourceCollectionEvent, ResourceCollectionView, ResourceRowAction,
@@ -11,26 +12,23 @@ use crate::routes::library::library_presenters::{
     resource_usage_level, row_description, rows_show_kind_icon,
 };
 use crate::routes::library::library_projection::ResourceListView;
-use crate::routes::library::library_route::LibraryCollectionView;
+use crate::routes::library::project_page_header::ProjectKinds;
 use crate::routes::library::request_presenters::WANTS_MORE_TOOLS;
 use crate::routes::library::share_sheet::{SHARE, SharedSkill};
 use crate::routes::library::tag_presenters::TAG;
 use crate::routes::resources::resource_presenters::{
-    COPY_INVOCATION, NOT_INSTALLED_ANYWHERE_LABEL, OFF, SHOW_IN_FINDER, TURN_ON,
-    current_plugin_name, resource_invocation_command, resource_row_local_path, turn_off_label,
+    COPY_INVOCATION, OFF, SHOW_IN_FINDER, current_plugin_name, resource_invocation_command,
+    resource_row_local_path, turn_off_label,
 };
 use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
 use crate::routes::resources::selection::SelectedResource;
-use desktop_ui::primitives::button::{ButtonRole, ClaimActivationKeys as _, button as app_button};
 use desktop_ui::primitives::list_row::list_row_selection;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
-use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
-use desktop_ui::tokens::RESOURCE_GRID_CARD_HEIGHT;
-use desktop_ui::tokens::RESOURCE_GRID_COLUMNS;
-use desktop_ui::tokens::RESOURCE_GRID_COLUMNS_U16;
-use desktop_ui::tokens::RESOURCE_GRID_ROW_HEIGHT;
-use desktop_ui::tokens::RESOURCE_ROW_HEIGHT;
+use desktop_ui::tokens::{
+    PAGE_GUTTER, RESOURCE_COMPACT_ROW_HEIGHT, RESOURCE_GRID_CARD_HEIGHT, RESOURCE_GRID_COLUMNS,
+    RESOURCE_GRID_COLUMNS_U16, RESOURCE_GRID_ROW_HEIGHT, RESOURCE_ROW_HEIGHT,
+};
 use domain::resource::ResourceKind;
 use engine::insights::activity::ResourceInsightSummary;
 use engine::read_models::{ResourceListEntry, ResourcePage};
@@ -40,7 +38,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
     checkbox::Checkbox,
     h_flex,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
@@ -49,32 +47,13 @@ use gpui_component::{
 };
 use std::{ops::Range, rc::Rc};
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum RowOffDisplay {
-    InlineBadge,
-    TurnOnAction,
-}
-
 #[derive(Clone, Copy)]
 struct RowDisplay {
     show_usage: bool,
+    /// Only where kinds mix (a Project's All tab): a single-kind page is its kind.
     show_kind: bool,
+    /// Settings › Appearance, Compact list: name and description on one line.
     compact: bool,
-    off: RowOffDisplay,
-}
-
-impl RowDisplay {
-    const fn show_off_inline(self) -> bool {
-        matches!(self.off, RowOffDisplay::InlineBadge)
-    }
-
-    /// Whether `kind`'s row offers its own Turn on: never while selecting, and never for an
-    /// Instruction, which is always on.
-    const fn row_offers_turn_on(self, kind: ResourceKind, selecting: bool) -> bool {
-        matches!(self.off, RowOffDisplay::TurnOnAction)
-            && !selecting
-            && !matches!(kind, ResourceKind::Instruction)
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -83,8 +62,11 @@ struct ProjectedRow<'a>(&'a ResourceListEntry, &'a ResourceRowLabels);
 const GRID_DESCRIPTION_LINE_HEIGHT: f32 = 16.;
 const USAGE_METER_WIDTH: f32 = 76.;
 const EMPTY_BAR_OPACITY: f32 = 0.35;
-const RESOURCE_COMPACT_DESCRIPTION_MAX_WIDTH: f32 = 420.;
 const RESOURCE_DESCRIPTION_MAX_WIDTH: f32 = 960.;
+const RESOURCE_COMPACT_DESCRIPTION_MAX_WIDTH: f32 = 420.;
+const COMPACT_NAME_MAX_WIDTH: f32 = 280.;
+/// The row's hover group: its checkbox shows while the pointer is over it.
+const ROW_GROUP: &str = "resource-row";
 /// The description tooltip's widest line: about 55 characters of `text_sm`, a readable measure
 /// for a hover preview that never spans the window.
 const DESCRIPTION_TOOLTIP_MAX_WIDTH: f32 = 360.;
@@ -93,7 +75,7 @@ const OFF_KIND_ICON_OPACITY: f32 = 0.6;
 const OFF_DESCRIPTION_OPACITY: f32 = 0.75;
 const OFF_PILL_TOOLTIP: &str = "In your Library only, not delivered to any AI harness";
 
-/// A row or card's element id, keyed by its Resource rather than its position, so element state
+/// A row's element id, keyed by its Resource rather than its position, so element state
 /// (pressed, hovered, a tooltip) stays with the Resource when the page shifts.
 fn resource_item_id(kind: &'static str, labels: &ResourceRowLabels) -> ElementId {
     (ElementId::from(kind), labels.accessibility_id.clone()).into()
@@ -119,10 +101,11 @@ impl ResourceCollectionView {
         let selection = self.selection.read(cx);
         selection.many().map_or_else(
             || {
-                let selected = selection.is_selected(id);
+                let active = selection.is_selected(id);
+                let selected = active && selection.inspector_visible();
                 RowSelection {
                     selected,
-                    active: selected,
+                    active,
                     selecting: false,
                 }
             },
@@ -134,18 +117,28 @@ impl ResourceCollectionView {
         )
     }
 
+    /// The leading checkbox: shown on hover, and on every row while several are selected.
+    /// Checking one starts selecting several, as ⌘-click does.
     fn render_row_checkbox(
         id: &'static str,
         row: &ResourceListEntry,
         labels: &ResourceRowLabels,
         checked: bool,
+        selecting: bool,
+        place: impl FnOnce(Checkbox) -> Checkbox,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let resource_id = row.id.clone();
+        let selector = format!("resource-row-check-{}", labels.accessibility_id);
         div()
-            .flex_none()
+            .debug_selector(move || selector)
+            .size_full()
+            .when(!selecting, |this| {
+                this.opacity(0.)
+                    .group_hover(ROW_GROUP, |style| style.opacity(1.))
+            })
             .child(
-                Checkbox::new(resource_item_id(id, labels))
+                place(Checkbox::new(resource_item_id(id, labels)))
                     .tab_stop(false)
                     .accessibility_label(format!("Select {}", labels.name))
                     .checked(checked)
@@ -154,7 +147,10 @@ impl ResourceCollectionView {
                         cx.stop_propagation();
                         this.click_resource(
                             resource_id.clone(),
-                            gpui::Modifiers::default(),
+                            gpui::Modifiers {
+                                platform: true,
+                                ..gpui::Modifiers::default()
+                            },
                             window,
                             cx,
                         );
@@ -163,17 +159,15 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    fn row_display(&self, cx: &App) -> RowDisplay {
-        let model = self.library_route.read(cx).model();
+    fn row_display(&self, compact: bool, cx: &App) -> RowDisplay {
+        let route = self.library_route.read(cx);
+        let model = route.model();
         RowDisplay {
             show_usage: resource_sort_shows_usage(model.resource_sort),
-            show_kind: rows_show_kind_icon(model.kind_filter, model.kind_operator),
-            compact: model.preferred_collection_view == LibraryCollectionView::CompactList,
-            off: if model.only_off {
-                RowOffDisplay::TurnOnAction
-            } else {
-                RowOffDisplay::InlineBadge
-            },
+            // A Project of one kind has nothing to tell apart.
+            show_kind: rows_show_kind_icon(model.kind_filter)
+                && route.project_kinds().is_none_or(ProjectKinds::mixed),
+            compact,
         }
     }
 
@@ -181,6 +175,7 @@ impl ResourceCollectionView {
         &self,
         visible_count: usize,
         view: &ResourceListView,
+        compact: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let page_entries = view.page.clone();
@@ -199,7 +194,7 @@ impl ResourceCollectionView {
                     visible_count,
                     cx.processor(move |this, range: Range<usize>, window, cx| {
                         let focus_ring = this.focus_ring(window, cx);
-                        let display = this.row_display(cx);
+                        let display = this.row_display(compact, cx);
                         range
                             .filter_map(|index| {
                                 let row = projected_row(page_entries.as_ref()?, &rows, index)?;
@@ -245,7 +240,7 @@ impl ResourceCollectionView {
                     resource_grid_row_count(visible_count),
                     cx.processor(move |this, range: Range<usize>, window, cx| {
                         let focus_ring = this.focus_ring(window, cx);
-                        let display = this.row_display(cx);
+                        let display = this.row_display(false, cx);
                         range
                             .map(|row_index| {
                                 let cards = (0..RESOURCE_GRID_COLUMNS)
@@ -264,8 +259,7 @@ impl ResourceCollectionView {
                                                 || div().into_any_element(),
                                                 |row| {
                                                     this.render_grid_card(
-                                                        row_index,
-                                                        column_index,
+                                                        (row_index, column_index),
                                                         row,
                                                         focus_ring,
                                                         display,
@@ -284,7 +278,7 @@ impl ResourceCollectionView {
                                     .gap_3()
                                     .w_full()
                                     .h(px(RESOURCE_GRID_ROW_HEIGHT))
-                                    .px_4()
+                                    .px(px(PAGE_GUTTER))
                                     .py_2()
                                     .children(cards)
                                     .into_any_element()
@@ -297,6 +291,146 @@ impl ResourceCollectionView {
                 .h_full(),
             )
             .vertical_scrollbar(&scroll)
+            .into_any_element()
+    }
+
+    /// One card: the checkbox (on hover), kind where kinds mix, the name, and two lines of
+    /// description. Like a row, nothing else.
+    #[allow(clippy::too_many_lines)] // One card, read top to bottom.
+    fn render_grid_card(
+        &self,
+        (row_index, column_index): (usize, usize),
+        projected: ProjectedRow<'_>,
+        focus_ring: bool,
+        display: RowDisplay,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let ProjectedRow(row, labels) = projected;
+        let RowSelection {
+            selected,
+            active,
+            selecting,
+        } = self.row_selection(row.id.as_str(), cx);
+        let resource_id = row.id.clone();
+        let plugin = self.plugin_line(row, cx);
+        let wants_more_tools = self.wants_more_tools(row, cx);
+        let dim_off = labels.off;
+        let description: SharedString = labels.edit_lead.as_ref().map_or_else(
+            || labels.description.clone(),
+            |lead| row_description(&labels.description, lead).into(),
+        );
+        div()
+            .id(resource_item_id("resource-card", labels))
+            .test_support()
+            .role(Role::GridCell)
+            .accessibility_id(labels.accessibility_id.clone())
+            .aria_label(Self::row_label_with_marker(
+                labels,
+                plugin.as_deref(),
+                wants_more_tools,
+            ))
+            .aria_selected(selected)
+            .aria_row_index(row_index + 1)
+            .aria_column_index(column_index + 1)
+            .when(
+                active,
+                gpui::StatefulInteractiveElement::aria_active_descendant,
+            )
+            .group(ROW_GROUP)
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .min_w_0()
+            .h(px(RESOURCE_GRID_CARD_HEIGHT))
+            .overflow_hidden()
+            .p_3()
+            .selectable_surface(SurfaceFill::Flush, selected, false, cx)
+            .when(active && focus_ring, |this| {
+                this.border_color(cx.theme().ring)
+            })
+            .relative()
+            // In the corner, so the hidden box never pushes the name off its description.
+            .child(
+                div()
+                    .absolute()
+                    .top_3()
+                    .right_3()
+                    .child(Self::render_row_checkbox(
+                        "resource-card-check",
+                        row,
+                        labels,
+                        selected && selecting,
+                        selecting,
+                        |checkbox| checkbox,
+                        cx,
+                    )),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .when(display.show_kind, |this| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .when(dim_off, |tile| tile.opacity(OFF_KIND_ICON_OPACITY))
+                                .child(resource_kind_tile(
+                                    resource_item_id("resource-card-kind", labels),
+                                    row.kind,
+                                    selected,
+                                    cx,
+                                )),
+                        )
+                    })
+                    .child(
+                        Self::render_row_name(row.kind, labels, dim_off, wants_more_tools, cx)
+                            .flex_1()
+                            .pr_6(),
+                    ),
+            )
+            .child(
+                // A card has room for two lines of description; list rows keep one.
+                div()
+                    .id(resource_item_id("resource-card-description", labels))
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .text_xs()
+                    .line_height(px(GRID_DESCRIPTION_LINE_HEIGHT))
+                    .text_color(if dim_off {
+                        cx.theme().muted_foreground.opacity(OFF_DESCRIPTION_OPACITY)
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    // A clamped line that still overflows ends in an ellipsis, not a cut glyph.
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(description),
+            )
+            .when(display.show_usage, |this| {
+                this.child(h_flex().mt_auto().justify_end().child(Self::render_usage(
+                    labels,
+                    &row.insights,
+                    None,
+                    cx,
+                )))
+            })
+            .block_mouse_except_scroll()
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    let modifiers = event.modifiers();
+                    if this.selection.read(cx).many().is_some()
+                        || modifiers.platform
+                        || modifiers.shift
+                    {
+                        this.click_resource(resource_id.clone(), modifiers, window, cx);
+                    } else {
+                        this.activate_grid_card(resource_id.clone(), row_index, cx);
+                    }
+                }),
+            )
+            .context_menu(self.row_context_menu(row, cx))
             .into_any_element()
     }
 
@@ -352,42 +486,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    fn render_row_turn_on(
-        &self,
-        id: &'static str,
-        row: &ResourceListEntry,
-        labels: &ResourceRowLabels,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let mutation_pending = self
-            .library_route
-            .read(cx)
-            .resource_mutation_pending(&row.id);
-        let target = TurnOffTarget {
-            resource_id: row.id.clone(),
-            name: row.name.clone(),
-            kind: row.kind,
-        };
-        let emit = CollectionEmitter::new(cx);
-        app_button(resource_item_id(id, labels), ButtonRole::Neutral)
-            .xsmall()
-            .label(TURN_ON)
-            .accessibility_label(format!("{TURN_ON} {}", labels.name))
-            .claim_activation_keys()
-            .disabled(mutation_pending)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                emit.emit(
-                    ResourceCollectionEvent::RowAction(ResourceRowAction::SetOff {
-                        target: target.clone(),
-                        turn_on: true,
-                    }),
-                    cx,
-                );
-            })
-            .into_any_element()
-    }
-
     fn row_label_with_marker(
         labels: &ResourceRowLabels,
         plugin: Option<&str>,
@@ -399,17 +497,6 @@ impl ResourceCollectionView {
         } else {
             label
         }
-    }
-
-    fn description_line(labels: &ResourceRowLabels, plugin: Option<&str>) -> SharedString {
-        Self::with_plugin(&labels.description, plugin)
-    }
-
-    fn with_plugin(description: &SharedString, plugin: Option<&str>) -> SharedString {
-        plugin.map_or_else(
-            || description.clone(),
-            |plugin| row_description(description, plugin).into(),
-        )
     }
 
     fn render_edit_lead(
@@ -449,25 +536,29 @@ impl ResourceCollectionView {
         let ProjectedRow(row, labels) = projected;
         let plugin = self.plugin_line(row, cx);
         let wants_more_tools = self.wants_more_tools(row, cx);
+        // Where it came from stays in the row's name for assistive technology; the row shows
+        // only its name and description.
         (
             Self::row_label_with_marker(labels, plugin.as_deref(), wants_more_tools),
-            Self::render_resource_row_copy(
-                projected,
-                plugin.as_deref(),
-                wants_more_tools,
-                display,
-                cx,
-            ),
+            Self::render_resource_row_copy(projected, wants_more_tools, display, cx),
         )
     }
 
     fn render_row_name(
+        kind: ResourceKind,
         labels: &ResourceRowLabels,
         dim_off: bool,
         wants_more_tools: bool,
         cx: &App,
     ) -> gpui::Div {
         let id = labels.accessibility_id.clone();
+        // A command is shown as it is typed: monospace, after its `/`.
+        let command = kind == ResourceKind::Command;
+        let name: SharedString = if command {
+            format!("/{}", labels.name).into()
+        } else {
+            labels.name.clone()
+        };
         h_flex()
             .min_w_0()
             .items_center()
@@ -477,6 +568,9 @@ impl ResourceCollectionView {
                     .debug_selector(move || format!("resource-row-name-{id}"))
                     .min_w_0()
                     .text_sm()
+                    .when(command, |this| {
+                        this.font_family(cx.theme().mono_font_family.clone())
+                    })
                     .map(|this| {
                         if dim_off {
                             this.font_medium().text_color(cx.theme().muted_foreground)
@@ -485,7 +579,7 @@ impl ResourceCollectionView {
                         }
                     })
                     .truncate()
-                    .child(labels.name.clone()),
+                    .child(name),
             )
             .when(dim_off, |this| {
                 this.child(Self::render_off_pill(resource_item_id(
@@ -500,20 +594,18 @@ impl ResourceCollectionView {
 
     fn render_resource_row_copy(
         ProjectedRow(row, labels): ProjectedRow<'_>,
-        plugin: Option<&str>,
         wants_more_tools: bool,
         display: RowDisplay,
         cx: &App,
     ) -> gpui::AnyElement {
-        let dim_off = display.show_off_inline() && labels.off;
-        let name = Self::render_row_name(labels, dim_off, wants_more_tools, cx);
-        // One muted line (about 70 characters in a compact row, about 100 in a regular one), so
-        // the eye scans names; the tooltip previews more of the description. A row without one
-        // draws none, so its name centres on the kind icon instead of an empty line.
-        let description_text = Self::description_line(labels, plugin);
+        let dim_off = labels.off;
+        let name = Self::render_row_name(row.kind, labels, dim_off, wants_more_tools, cx);
+        // One muted line (about 100 characters), so the eye scans names; the tooltip previews
+        // more of the description. A row without one draws none, so its name centres on the row.
+        let description_text = labels.description.clone();
         let has_description = !description_text.is_empty();
         let description = has_description.then(|| {
-            let full = Self::with_plugin(&labels.full_description, plugin);
+            let full = labels.full_description.clone();
             div()
                 .id(resource_item_id("resource-row-description", labels))
                 .max_w(px(if display.compact {
@@ -559,13 +651,13 @@ impl ResourceCollectionView {
             .gap_3()
             .map(|this| {
                 if display.compact {
-                    // Name keeps its full width up to a limit; the description takes the rest.
+                    // The name keeps its full width up to a limit; the description takes the rest.
                     this.child(
                         h_flex()
                             .flex_1()
                             .min_w_0()
                             .gap_3()
-                            .child(name.flex_shrink_0().max_w(px(280.)))
+                            .child(name.flex_shrink_0().max_w(px(COMPACT_NAME_MAX_WIDTH)))
                             .children(
                                 description
                                     .map(|description| div().flex_1().min_w_0().child(description)),
@@ -578,7 +670,7 @@ impl ResourceCollectionView {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap_1()
+                            .gap_0p5()
                             .child(name)
                             .children(description),
                     )
@@ -645,224 +737,6 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
-    fn render_installed_nowhere_badge() -> gpui::AnyElement {
-        status_badge(
-            "resource-not-installed-anywhere",
-            NOT_INSTALLED_ANYWHERE_LABEL,
-            StatusTone::Neutral,
-        )
-        .into_any_element()
-    }
-
-    #[allow(clippy::too_many_lines)] // One card, read top to bottom.
-    fn render_grid_card(
-        &self,
-        row_index: usize,
-        column_index: usize,
-        ProjectedRow(row, labels): ProjectedRow<'_>,
-        focus_ring: bool,
-        display: RowDisplay,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let RowSelection {
-            selected,
-            active,
-            selecting,
-        } = self.row_selection(row.id.as_str(), cx);
-        let resource_id = row.id.clone();
-        let plugin = self.plugin_line(row, cx);
-        let wants_more_tools = self.wants_more_tools(row, cx);
-        div()
-            .id(resource_item_id("resource-card", labels))
-            .test_support()
-            .role(Role::GridCell)
-            .accessibility_id(labels.accessibility_id.clone())
-            .aria_label(Self::row_label_with_marker(
-                labels,
-                plugin.as_deref(),
-                wants_more_tools,
-            ))
-            .aria_selected(selected)
-            .aria_row_index(row_index + 1)
-            .aria_column_index(column_index + 1)
-            .when(
-                active,
-                gpui::StatefulInteractiveElement::aria_active_descendant,
-            )
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .min_w_0()
-            .h(px(RESOURCE_GRID_CARD_HEIGHT))
-            .overflow_hidden()
-            .p_3()
-            .selectable_surface(SurfaceFill::Flush, selected, false, cx)
-            .when(active && focus_ring, |this| {
-                this.border_color(cx.theme().ring)
-            })
-            .child(Self::render_card_title(
-                row,
-                labels,
-                RowSelection {
-                    selected,
-                    active,
-                    selecting,
-                },
-                display,
-                wants_more_tools,
-                cx,
-            ))
-            .child(
-                // A card has room for two lines of description; list rows keep one.
-                div()
-                    .id(resource_item_id("resource-card-description", labels))
-                    .test_support()
-                    .w_full()
-                    .min_w_0()
-                    .text_xs()
-                    .line_height(px(GRID_DESCRIPTION_LINE_HEIGHT))
-                    .text_color(if display.show_off_inline() && labels.off {
-                        cx.theme().muted_foreground.opacity(OFF_DESCRIPTION_OPACITY)
-                    } else {
-                        cx.theme().muted_foreground
-                    })
-                    // A clamped line that still overflows ends in an ellipsis, not a cut glyph.
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    // A card words an edit made in a harness ahead of its description.
-                    .child(labels.edit_lead.as_ref().map_or_else(
-                        || Self::description_line(labels, plugin.as_deref()),
-                        |lead| {
-                            row_description(
-                                &Self::description_line(labels, plugin.as_deref()),
-                                lead,
-                            )
-                            .into()
-                        },
-                    )),
-            )
-            .when(
-                labels.metadata.is_some()
-                    || display.show_usage
-                    || display.row_offers_turn_on(row.kind, selecting),
-                |this| {
-                    this.child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .truncate()
-                                    .children(labels.metadata.clone()),
-                            )
-                            .when(display.show_usage, |this| {
-                                this.child(Self::render_usage(labels, &row.insights, None, cx))
-                            })
-                            .when(display.row_offers_turn_on(row.kind, selecting), |this| {
-                                this.child(self.render_row_turn_on(
-                                    "resource-card-turn-on",
-                                    row,
-                                    labels,
-                                    cx,
-                                ))
-                            }),
-                    )
-                },
-            )
-            .block_mouse_except_scroll()
-            .on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    let modifiers = event.modifiers();
-                    if this.selection.read(cx).many().is_some()
-                        || modifiers.platform
-                        || modifiers.shift
-                    {
-                        this.click_resource(resource_id.clone(), modifiers, window, cx);
-                    } else {
-                        this.activate_grid_card(resource_id.clone(), row_index, cx);
-                    }
-                }),
-            )
-            .context_menu(self.row_context_menu(row, cx))
-            .into_any_element()
-    }
-
-    fn render_card_title(
-        row: &ResourceListEntry,
-        labels: &ResourceRowLabels,
-        RowSelection {
-            selected,
-            selecting,
-            ..
-        }: RowSelection,
-        display: RowDisplay,
-        wants_more_tools: bool,
-        cx: &Context<Self>,
-    ) -> gpui::Div {
-        let dim_off = display.show_off_inline() && labels.off;
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .min_w_0()
-            .when(selecting, |this| {
-                this.child(Self::render_row_checkbox(
-                    "resource-card-check",
-                    row,
-                    labels,
-                    selected,
-                    cx,
-                ))
-            })
-            .when(display.show_kind, |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .when(dim_off, |tile| tile.opacity(OFF_KIND_ICON_OPACITY))
-                        .child(resource_kind_tile(
-                            resource_item_id("resource-card-kind", labels),
-                            row.kind,
-                            selected,
-                            cx,
-                        )),
-                )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .map(|this| {
-                        if dim_off {
-                            this.font_medium().text_color(cx.theme().muted_foreground)
-                        } else {
-                            this.font_semibold()
-                        }
-                    })
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .child(labels.name.clone()),
-            )
-            .when(dim_off, |this| {
-                this.child(Self::render_off_pill(resource_item_id(
-                    "resource-card-off",
-                    labels,
-                )))
-            })
-            .when(wants_more_tools, |this| {
-                this.child(Self::render_request_marker(cx))
-            })
-            .when(labels.installed_nowhere, |this| {
-                this.child(Self::render_installed_nowhere_badge())
-            })
-    }
-
     fn render_row_kind_icon(
         kind: ResourceKind,
         labels: &ResourceRowLabels,
@@ -876,10 +750,9 @@ impl ResourceCollectionView {
             .debug_selector(move || icon_selector)
             .flex()
             .items_center()
-            .justify_center()
-            .size(px(24.))
+            .w_4()
+            .h_6()
             .flex_none()
-            .rounded_md()
             .text_color(if selected {
                 cx.theme().accent_foreground
             } else {
@@ -925,6 +798,7 @@ impl ResourceCollectionView {
         .flex_col()
         .w_full()
         .min_w_0()
+        .group(ROW_GROUP)
         .h(px(if display.compact {
             RESOURCE_COMPACT_ROW_HEIGHT
         } else {
@@ -932,57 +806,60 @@ impl ResourceCollectionView {
         }))
         .flex_none()
         .overflow_hidden()
-        .when(active && focus_ring, |this| {
-            this.border_1().border_color(cx.theme().ring)
-        })
         .child(
             div()
+                .relative()
                 .flex()
                 .items_center()
                 .flex_1()
-                .gap_3()
+                // The header's, so names start under its title.
+                .gap_2()
                 .w_full()
                 .min_w_0()
-                .px_4()
+                .px(px(PAGE_GUTTER))
                 .py_1()
-                .when(selecting, |this| {
-                    this.child(Self::render_row_checkbox(
-                        "resource-row-check",
-                        row,
-                        labels,
-                        selected,
-                        cx,
-                    ))
-                })
+                // In the gutter, so showing it moves no text.
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(PAGE_GUTTER))
+                        .child(Self::render_row_checkbox(
+                            "resource-row-check",
+                            row,
+                            labels,
+                            selected && selecting,
+                            selecting,
+                            |checkbox| checkbox.small().size_full().items_center().justify_center(),
+                            cx,
+                        )),
+                )
                 .when(display.show_kind, |this| {
                     this.child(Self::render_row_kind_icon(
-                        row.kind,
-                        labels,
-                        selected,
-                        display.show_off_inline() && labels.off,
-                        cx,
+                        row.kind, labels, selected, labels.off, cx,
                     ))
                 })
-                .child(copy)
-                .when(display.row_offers_turn_on(row.kind, selecting), |this| {
-                    this.child(self.render_row_turn_on("resource-row-turn-on", row, labels, cx))
-                })
-                .when(labels.installed_nowhere, |this| {
-                    this.child(
-                        div()
-                            .flex_none()
-                            .self_center()
-                            .child(Self::render_installed_nowhere_badge()),
-                    )
-                }),
+                .child(copy),
         )
         .when(index + 1 < count, |this| {
             this.child(
                 div()
-                    .mx_4()
+                    .mx(px(PAGE_GUTTER))
                     .h(px(1.))
                     .flex_none()
                     .bg(cx.theme().border.opacity(0.7)),
+            )
+        })
+        // Drawn over the row: a border of its own would push the text in.
+        .when(active && focus_ring, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_1()
+                    .border_color(cx.theme().ring),
             )
         })
         .block_mouse_except_scroll()
@@ -1112,8 +989,8 @@ mod tests {
     use desktop_app::navigation::Route;
 
     #[gpui::test]
-    fn a_row_without_a_description_centres_its_name_on_its_icon(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = frame_harness(Route::Resources, cx);
+    fn a_row_without_a_description_centres_its_name_on_its_checkbox(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = frame_harness(Route::Skills, cx);
         let id = view.read_with(cx, |view, cx| {
             view.library_route
                 .read(cx)
@@ -1128,15 +1005,64 @@ mod tests {
         });
         let bounds = |selector: String, cx: &mut gpui::VisualTestContext| {
             cx.debug_bounds(Box::leak(selector.into_boxed_str()))
-                .unwrap_or_else(|| panic!("the first row draws its name and icon"))
+                .unwrap_or_else(|| panic!("the first row draws its name and checkbox"))
         };
         let name = bounds(format!("resource-row-name-{id}"), cx);
-        let icon = bounds(format!("resource-row-icon-{id}"), cx);
-        let offset = (name.center().y - icon.center().y).abs();
+        let check = bounds(format!("resource-row-check-{id}"), cx);
+        let offset = (name.center().y - check.center().y).abs();
         assert!(
             offset <= gpui::px(1.),
-            "the name sits {offset:?} off the icon's centre (name {name:?}, icon {icon:?})"
+            "the name sits {offset:?} off the checkbox's centre (name {name:?}, box {check:?})"
         );
+    }
+
+    fn first_row_part(part: &str, cx: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+        let selector = format!("resource-row-{part}-resource-resource-0");
+        cx.debug_bounds(Box::leak(selector.into_boxed_str()))
+            .unwrap_or_else(|| panic!("the first row draws its {part}"))
+    }
+
+    /// Names start under the page's name, and stay there while a row is hovered, while the
+    /// keyboard's row is ringed, and while several are selected: the checkbox has the gutter.
+    #[gpui::test]
+    fn row_names_line_up_with_the_page_name_and_never_move(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = frame_harness(Route::Skills, cx);
+        cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
+        let page_name = cx.update(|window, _| {
+            desktop_ui::rendered_node(window, "resource-page-name")
+                .bounds()
+                .left()
+        });
+        let rest = first_row_part("name", cx);
+        assert_eq!(rest.left(), page_name);
+        let check = first_row_part("check", cx);
+        assert_eq!(check.right(), rest.left(), "the box fills the gutter");
+        assert!(check.size.width >= gpui::px(24.) && check.size.height >= gpui::px(24.));
+
+        cx.simulate_mouse_move(rest.center(), None, gpui::Modifiers::default());
+        crate::test_harness::settle(cx);
+        assert_eq!(first_row_part("name", cx), rest, "hovered");
+
+        view.update_in(cx, |view, window, cx| {
+            view.focus_library_collection(window, cx);
+        });
+        cx.simulate_keystrokes("down");
+        crate::test_harness::settle(cx);
+        assert_eq!(first_row_part("name", cx).left(), rest.left(), "ringed");
+        cx.simulate_keystrokes("shift-down");
+        crate::test_harness::settle(cx);
+        assert!(many_ids(&view, cx).is_some());
+        assert_eq!(first_row_part("name", cx).left(), rest.left(), "selecting");
+    }
+
+    /// A press anywhere in the gutter checks the row; it does not open it.
+    #[gpui::test]
+    fn the_whole_gutter_is_the_checkbox(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = frame_harness(Route::Skills, cx);
+        let corner = first_row_part("check", cx).origin + gpui::point(gpui::px(1.), gpui::px(2.));
+        cx.simulate_click(corner, gpui::Modifiers::default());
+        crate::test_harness::settle(cx);
+        assert_eq!(many_ids(&view, cx), Some(ids(&[0])));
     }
 
     fn many_ids(
@@ -1165,7 +1091,7 @@ mod tests {
     /// reopening on the anchor; a second Escape closes them as before.
     #[gpui::test]
     fn the_keyboard_selects_several_resources(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = frame_harness(Route::Resources, cx);
+        let (view, cx) = frame_harness(Route::Skills, cx);
         cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
         view.update_in(cx, |view, window, cx| {
             view.focus_library_collection(window, cx);

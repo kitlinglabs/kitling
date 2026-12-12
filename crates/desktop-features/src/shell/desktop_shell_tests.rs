@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::actions::{
-    ClearLibraryFilters, NewPrompt, ShowAbout, ShowPrompts, ShowResources, ShowSettings, ToggleFps,
+    ClearLibraryFilters, NewPrompt, ShowAbout, ShowPrompts, ShowSettings, ShowSkills, ToggleFps,
 };
 use crate::routes::library::library_projection::KindFilter;
 use crate::shell::navigation::SettingsPage;
@@ -184,13 +184,15 @@ fn settings_ignores_notifications_that_change_nothing_it_shows(cx: &mut gpui::Te
     assert_eq!(notified.get(), 2);
 }
 
-/// The Settings view shows a harness's instruction page in place of the Harnesses list, with
-/// the inline editor, and its Back button reaches the shell.
+/// The Instructions page shows the inline editor with the file's length and idle cost, and
+/// leaving the page settles it.
 #[gpui::test]
-fn settings_view_shows_the_harness_instruction_page(cx: &mut gpui::TestAppContext) {
+fn the_instructions_page_shows_the_inline_editor(cx: &mut gpui::TestAppContext) {
     use desktop_ui::rendered_node;
     let (view, cx) = shell_window(cx);
     view.update_in(cx, |view, window, cx| {
+        view.set_route(Route::Instructions, window, cx);
+        view.instructions_view(window, cx);
         let draft = crate::routes::resource_editor::state::EditorDraft {
             name: "Codex instructions".into(),
             content: "Explain changes plainly.".into(),
@@ -208,29 +210,154 @@ fn settings_view_shows_the_harness_instruction_page(cx: &mut gpui::TestAppContex
                     harness: domain::harness::HarnessId::Codex,
                     shared_with: Vec::new(),
                     file_name: None,
+                    path: None,
                 },
             );
             cx.notify();
         });
         view.settings_route.update(cx, |route, cx| {
-            route.set_page(SettingsPage::Harnesses, cx);
             route.start_new_instruction(domain::harness::HarnessId::Codex, cx);
         });
-        view.set_route(Route::Settings, window, cx);
     });
     settle(cx);
     cx.update(|window, _| {
-        let back = rendered_node(window, "back-to-harnesses");
-        assert_eq!(back.role(), Some(gpui::Role::Button));
-        assert_eq!(back.label(), Some("Harnesses"));
+        let length = rendered_node(window, "instruction-length");
+        let label = length.label().unwrap_or_default().to_owned();
+        assert!(
+            label.starts_with("1 line · ~") && label.ends_with(" idle tokens"),
+            "the footer counts the file's cost: {label}"
+        );
     });
-    click_rendered(&["back-to-harnesses"], cx);
+    view.update_in(cx, |view, window, cx| {
+        view.show_skills(&crate::actions::ShowSkills, window, cx);
+    });
+    settle(cx);
     view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.route(cx),
+            Route::Skills,
+            "a clean new file lets the page go"
+        );
         assert!(
             view.resource_editor
                 .as_ref()
                 .is_none_or(|editor| editor.read(cx).intent(cx).is_none()),
-            "Back settles the open instruction editor"
+            "leaving the page settles the open instruction editor"
+        );
+        assert!(view.settings_route.read(cx).instruction_target().is_none());
+    });
+}
+
+/// An instruction file opens to read, drawn like a Resource's content in the Library; Edit
+/// shows its Markdown to change, and Cancel goes back to reading while nothing changed.
+#[gpui::test]
+fn an_instruction_opens_to_read_and_edit_shows_its_markdown(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resource_editor::state::EditorSurface;
+    let library = crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let id = library
+        .create_harness_instruction(domain::harness::HarnessId::Codex, "# Plainly\n\nExplain.")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = crate::test_harness::open_library(cx, &library);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_instructions(&crate::actions::ShowInstructions, window, cx);
+        shell.resource_editor(window, cx).update(cx, |editor, cx| {
+            editor.open_harness_instruction(domain::harness::HarnessId::Codex, id, window, cx);
+        });
+    });
+    crate::test_harness::settle_library(cx);
+    let surface = |shell: &Entity<KitlingDesktop>, cx: &mut gpui::VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            shell
+                .resource_editor
+                .as_ref()
+                .map(|editor| editor.read(cx).state().read(cx).surface())
+        })
+    };
+    assert_eq!(surface(&shell, cx), Some(EditorSurface::Preview));
+    cx.update(|window, _| {
+        assert!(
+            gpui_base::test_support::find(window, &[], &"instruction-content".into()).is_some()
+        );
+        let edit = desktop_ui::rendered_node(window, "instruction-edit");
+        assert_eq!(edit.label(), Some("Edit"));
+    });
+    shell.update_in(cx, |shell, window, cx| {
+        shell
+            .resource_editor(window, cx)
+            .update(cx, |editor, cx| editor.edit_instruction(window, cx));
+    });
+    crate::test_harness::settle_library(cx);
+    assert_eq!(surface(&shell, cx), Some(EditorSurface::Markdown));
+    cx.update(|window, _| {
+        assert!(
+            gpui_base::test_support::find(window, &[], &"instruction-content".into()).is_none()
+        );
+        // As in the Library: Cancel and Save end the edit, and Save waits for a change.
+        assert_eq!(
+            desktop_ui::rendered_node(window, "instruction-cancel").label(),
+            Some("Cancel")
+        );
+        let save = desktop_ui::rendered_node(window, "instruction-save");
+        assert_eq!(save.label(), Some("Save"));
+        assert_eq!(save.disabled(), Some(true));
+    });
+    shell.update_in(cx, |shell, window, cx| {
+        shell
+            .resource_editor(window, cx)
+            .update(cx, |editor, cx| editor.read_instruction(window, cx));
+    });
+    crate::test_harness::settle_library(cx);
+    assert_eq!(surface(&shell, cx), Some(EditorSurface::Preview));
+}
+
+/// Open in hands the file to the person's editor, never to macOS's default for its type (Xcode,
+/// for Markdown, on a Mac that has it).
+#[gpui::test]
+fn an_instruction_opens_in_the_persons_editor(cx: &mut gpui::TestAppContext) {
+    use crate::test_harness::RecordedEditors;
+    use desktop_app::editors::{Editor, OpenWith};
+
+    let editors = cx.update(|cx| RecordedEditors::install(&[Editor::Cursor, Editor::Xcode], cx));
+    let library = crate::test_harness::TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let id = library
+        .create_harness_instruction(domain::harness::HarnessId::Codex, "# Plainly\n\nExplain.")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = crate::test_harness::open_library(cx, &library);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_instructions(&crate::actions::ShowInstructions, window, cx);
+        shell.resource_editor(window, cx).update(cx, |editor, cx| {
+            editor.open_harness_instruction(domain::harness::HarnessId::Codex, id, window, cx);
+        });
+    });
+    crate::test_harness::settle_library(cx);
+    // The temporary Library delivers nothing, so name the file the harness would read.
+    let file = std::path::PathBuf::from("/Users/sam/.codex/AGENTS.md");
+    shell.update_in(cx, |shell, window, cx| {
+        let editor = shell.resource_editor(window, cx).read(cx).state().clone();
+        editor.update(cx, |state, cx| {
+            let context = state
+                .instruction_context
+                .as_mut()
+                .unwrap_or_else(|| panic!("the instruction is open"));
+            context.path = Some(file.to_string_lossy().into_owned());
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let button =
+        cx.update(|window, _| desktop_ui::rendered_node(window, "instruction-open-in-editor"));
+    assert_eq!(button.label(), Some("Open in Cursor"));
+    cx.simulate_click(button.bounds().center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(editors.opened(), [(file, OpenWith::Editor(Editor::Cursor))]);
+
+    // Another editor chosen in Settings renames the button.
+    cx.update(|_, cx| desktop_app::preference_writer::set_editor(Some(Editor::Xcode), cx));
+    crate::test_harness::settle_library(cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            desktop_ui::rendered_node(window, "instruction-open-in-editor").label(),
+            Some("Open in Xcode")
         );
     });
 }
@@ -263,7 +390,7 @@ fn reopening_same_resource_after_settings_restores_preview(cx: &mut gpui::TestAp
 
             // Settings clears the document while retaining the selection and edit session.
             view.set_route(Route::Settings, window, cx);
-            view.set_route(Route::Resources, window, cx);
+            view.set_route(Route::Skills, window, cx);
             view.resource_route.update(cx, |route, cx| {
                 route.set_inspector_visible(true, cx);
                 route.replace_detail(detail, window, cx);
@@ -313,10 +440,10 @@ fn resource_type_switching_preserves_authored_fields(cx: &mut gpui::TestAppConte
                 editor.creation_mut().begin_creation(
                     crate::routes::resource_editor::controller::CreateResourceContext {
                         kind: ResourceKind::Agent,
-                        return_scope: KindFilter::All,
                         workspace:
                             desktop_app::workspace_selection::WorkspaceSelection::GlobalVault,
                         model_invocation: false,
+                        options_open: false,
                     },
                 );
                 editor.set_editor_kind(ResourceKind::Command, cx);
@@ -355,12 +482,10 @@ fn kind_filter_changes_restore_with_back_and_forward(cx: &mut gpui::TestAppConte
             let index = view.shell_state().read(cx).history().current_index();
             view.activate_filter(KindFilter::Agent, window, cx);
             assert_eq!(view.shell_state().read(cx).history().current_index(), index);
+            // Outside a Project every kind is its own page: All is no page, and stays put.
             view.activate_filter(KindFilter::All, window, cx);
-            view.navigate_back(&crate::actions::NavigateBack, window, cx);
-            assert_eq!(
-                view.library_route.read(cx).model().kind_filter,
-                KindFilter::Agent
-            );
+            assert_eq!(view.route(cx), Route::Agents);
+            assert_eq!(view.shell_state().read(cx).history().current_index(), index);
         });
     });
 }
@@ -374,14 +499,11 @@ fn all_resources_keeps_the_harness_filter(cx: &mut gpui::TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.handle_collection_event(
-                &crate::routes::library::library_collection_view::ResourceCollectionEvent::HarnessFilter {
-                    harness: Some(HarnessId::Cursor),
-                    reset_kind: false,
-                },
+                &crate::routes::library::library_collection_view::ResourceCollectionEvent::HarnessFilter(Some(HarnessId::Cursor)),
                 window,
                 cx,
             );
-            view.show_resources(&ShowResources, window, cx);
+            view.show_skills(&ShowSkills, window, cx);
         });
     });
     settle(cx);
@@ -453,7 +575,7 @@ fn full_shell_renders_every_route_with_cached_panes(cx: &mut gpui::TestAppContex
             "the detail pane shows the loaded detail"
         );
     });
-    for page in SettingsPage::ALL {
+    for page in SettingsPage::all() {
         view.update_in(cx, |view, window, cx| {
             view.settings_route
                 .update(cx, |route, cx| route.set_page(page, cx));
@@ -473,10 +595,11 @@ fn full_shell_renders_every_route_with_cached_panes(cx: &mut gpui::TestAppContex
         assert_eq!(sidebar_item_selected(id, cx), Some(true), "{page:?}");
     }
     for (route, create) in [
-        (Route::Setup, None),
-        (Route::Prompts, Some("New prompt")),
-        (Route::Contexts, Some("New context")),
-        (Route::Resources, Some("New resource")),
+        (Route::Setup, None::<&str>),
+        // New sits in the sidebar; the titlebar shows it only while the sidebar is hidden.
+        (Route::Prompts, None),
+        (Route::Contexts, None),
+        (Route::Skills, None),
     ] {
         view.update_in(cx, |view, window, cx| view.set_route(route, window, cx));
         settle(cx);
@@ -529,7 +652,7 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
     // window chrome, or that persist Setup preferences, are checked for availability only. Save
     // and Cancel Editing are handled only while an editor is open (checked at the end).
     let registered: Vec<Box<dyn gpui::Action>> = vec![
-        Box::new(ShowResources),
+        Box::new(ShowSkills),
         Box::new(ShowPrompts),
         Box::new(crate::actions::ShowContexts),
         Box::new(crate::actions::ShowUsage),
@@ -586,9 +709,9 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
         (Box::new(ShowPrompts), Route::Prompts),
         (Box::new(crate::actions::ShowContexts), Route::Contexts),
         (Box::new(ShowSettings), Route::Settings),
-        (Box::new(ShowResources), Route::Resources),
+        (Box::new(ShowSkills), Route::Skills),
         (Box::new(NavigateBack), Route::Settings),
-        (Box::new(NavigateForward), Route::Resources),
+        (Box::new(NavigateForward), Route::Skills),
         (Box::new(ShowAbout), Route::Settings),
     ];
     for (action, expected) in expectations {
@@ -641,17 +764,18 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
 
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.activate_filter(KindFilter::Skill, window, cx);
+            view.activate_filter(KindFilter::Agent, window, cx);
+            view.resource_route
+                .update(cx, |route, cx| route.set_only_off(true, cx));
         });
     });
     cx.update(|window, cx| window.dispatch_action(Box::new(ClearLibraryFilters), cx));
     settle(cx);
     view.read_with(cx, |view, cx| {
-        assert_eq!(
-            view.library_route.read(cx).model().kind_filter,
-            KindFilter::All,
-            "Clear Filters"
-        );
+        let model = view.library_route.read(cx).model();
+        assert!(!model.only_off, "Clear Filters");
+        // The kind is the page, not a filter: it stays.
+        assert_eq!(model.kind_filter, KindFilter::Agent, "Clear Filters");
     });
 
     cx.update(|_, cx| {
@@ -683,11 +807,15 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
     // The shipped shortcuts resolve to the same handlers.
     cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
     for (keystroke, expected) in [
-        ("cmd-1", Route::Resources),
-        ("cmd-2", Route::Prompts),
-        ("cmd-3", Route::Contexts),
-        ("cmd-4", Route::Discover),
-        ("cmd-5", Route::Usage),
+        ("cmd-1", Route::Skills),
+        ("cmd-2", Route::Agents),
+        ("cmd-3", Route::Commands),
+        ("cmd-4", Route::Instructions),
+        ("cmd-5", Route::Prompts),
+        ("cmd-6", Route::Contexts),
+        ("cmd-7", Route::Discover),
+        ("cmd-9", Route::Evals),
+        ("cmd-8", Route::Usage),
         ("cmd-,", Route::Settings),
         ("cmd-[", Route::Usage),
         ("cmd-]", Route::Settings),
@@ -716,7 +844,7 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
     );
     cx.simulate_keystrokes("cmd-1");
     settle(cx);
-    assert_eq!(route(cx), Route::Resources);
+    assert_eq!(route(cx), Route::Skills);
     cx.update(|window, cx| window.dispatch_action(Box::new(NewResource), cx));
     settle(cx);
     assert_eq!(editing(cx), (true, true), "the New resource editor is open");
@@ -754,9 +882,9 @@ fn primary_sidebar_items_are_keyboard_reachable_and_announce_the_route(
         assert_eq!(contexts.role(), Some(gpui::Role::TreeItem));
         assert_eq!(contexts.label(), Some("Contexts"));
         assert_eq!(contexts.selected(), Some(false));
-        let resources = item(window, "primary-nav-resources");
-        assert_eq!(resources.label(), Some("Resources"));
-        assert_eq!(resources.selected(), Some(true));
+        let skills = item(window, "primary-nav-skills");
+        assert_eq!(skills.label(), Some("Skills"));
+        assert_eq!(skills.selected(), Some(true));
     });
 
     // Tab until the Contexts item has focus, then activate it from the keyboard.
@@ -844,7 +972,7 @@ impl gpui::Render for SetupActionProbe {
 
 #[gpui::test]
 fn settings_general_run_setup_again_dispatches_show_setup(cx: &mut gpui::TestAppContext) {
-    let (shell, probe, cx) = mount(cx, Route::Resources, 0, SetupActionProbe::new);
+    let (shell, probe, cx) = mount(cx, Route::Skills, 0, SetupActionProbe::new);
     shell.update_in(cx, |view, window, cx| {
         view.settings_route
             .update(cx, |route, cx| route.set_page(SettingsPage::General, cx));
@@ -864,7 +992,7 @@ fn settings_general_run_setup_again_dispatches_show_setup(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn setup_set_up_later_dispatches_skip_setup(cx: &mut gpui::TestAppContext) {
-    let (shell, probe, cx) = mount(cx, Route::Resources, 0, SetupActionProbe::new);
+    let (shell, probe, cx) = mount(cx, Route::Skills, 0, SetupActionProbe::new);
     shell.update_in(cx, |view, window, cx| {
         // A first run: its first step, still waiting for the choices.
         view.setup_route.update(cx, |route, cx| {
@@ -913,26 +1041,6 @@ fn settings_and_setup_pages_are_built_on_their_first_visit(cx: &mut gpui::TestAp
     assert_eq!(built(cx), (true, true), "showing Setup builds its page");
 }
 
-/// The instruction page's editor reaches a Settings page built after the Resource editor.
-#[gpui::test]
-fn settings_built_after_the_resource_editor_still_gets_its_instruction_editor(
-    cx: &mut gpui::TestAppContext,
-) {
-    let (view, cx) = shell_window(cx);
-    let settings = view.update_in(cx, |view, window, cx| {
-        view.resource_editor(window, cx);
-        assert!(view.settings_view.is_none(), "Settings is not built yet");
-        view.set_route(Route::Settings, window, cx);
-        view.settings_view(window, cx)
-    });
-    settings.read_with(cx, |settings, _| {
-        assert!(
-            settings.has_instruction_editor(),
-            "the late Settings page took the editor"
-        );
-    });
-}
-
 /// Arriving at the harnesses step puts focus on the first harness, so Space chooses it and Tab
 /// walks the others; the step never leaves focus nowhere.
 #[gpui::test]
@@ -957,7 +1065,7 @@ fn the_tools_step_focuses_the_first_harness(cx: &mut gpui::TestAppContext) {
             }],
         }
     });
-    let (shell, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
     // Detection lands when the harnesses are first configured.
     assert!(cx.update(|_, app| {
         handle.configure_harnesses(app, false, [domain::harness::HarnessId::ClaudeCode])
@@ -1005,7 +1113,7 @@ fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::Te
             }],
         }
     });
-    let (shell, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
     assert!(cx.update(|_, app| {
         handle.configure_harnesses(app, false, [domain::harness::HarnessId::ClaudeCode])
     }));
@@ -1082,7 +1190,7 @@ fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::Te
 #[gpui::test]
 fn the_ready_steps_progress_bar_spans_the_step(cx: &mut gpui::TestAppContext) {
     use crate::routes::setup::setup_route::SetupStep;
-    let (shell, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
     shell.update_in(cx, |view, window, cx| {
         view.setup_route.update(cx, |route, cx| {
             route.update_session(SetupSession::retry, cx);
@@ -1115,7 +1223,7 @@ fn show_contexts_browses_without_creating_a_collection(cx: &mut gpui::TestAppCon
         focus.focus(window, cx);
     });
     cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
-    cx.simulate_keystrokes("cmd-3");
+    cx.simulate_keystrokes("cmd-6");
     settle(cx);
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Contexts);
 
@@ -1135,7 +1243,7 @@ fn typing_in_the_resource_editor_does_not_notify_the_shell(cx: &mut gpui::TestAp
     use crate::routes::resource_editor::state::EditorDraft;
     use domain::resource::ResourceKind;
 
-    let (view, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::uncached);
+    let (view, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::uncached);
     cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
     settle(cx);
     let selected = |cx: &mut gpui::VisualTestContext| {
@@ -1220,7 +1328,7 @@ fn mutation_progress_shown(cx: &mut gpui::VisualTestContext) -> bool {
 /// Setup, which has no progress bar, hides it.
 #[gpui::test]
 fn mutation_progress_bar_tracks_busy_and_hides_on_setup(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = frame_harness(Route::Resources, cx);
+    let (view, cx) = frame_harness(Route::Skills, cx);
     assert!(!mutation_progress_shown(cx));
     // The same path every mutation (import, delete, project add) takes.
     let mutation = begin_mutation(&view, cx);
@@ -1236,7 +1344,7 @@ fn mutation_progress_bar_tracks_busy_and_hides_on_setup(cx: &mut gpui::TestAppCo
     settle(cx);
     assert!(!mutation_progress_shown(cx), "Setup shows no progress bar");
     view.update_in(cx, |view, window, cx| {
-        view.set_route(Route::Resources, window, cx);
+        view.set_route(Route::Skills, window, cx);
     });
     settle(cx);
     assert!(mutation_progress_shown(cx), "leaving Setup shows it again");
@@ -1247,7 +1355,7 @@ fn mutation_progress_bar_tracks_busy_and_hides_on_setup(cx: &mut gpui::TestAppCo
 /// view without the shell.
 #[gpui::test]
 fn updater_notifications_do_not_notify_the_shell(cx: &mut gpui::TestAppContext) {
-    for route in [Route::Resources, Route::Settings] {
+    for route in [Route::Skills, Route::Settings] {
         let (view, cx) = frame_harness(route, cx);
         let updater = view.read_with(cx, |view, cx| view.settings_route.read(cx).updater());
         let (notifications, _subscription) = notification_counter(&view, cx);
@@ -1322,7 +1430,7 @@ impl gpui::Render for ChromeActionProbe {
 #[gpui::test]
 fn titlebar_controls_reach_the_shell(cx: &mut gpui::TestAppContext) {
     use desktop_ui::rendered_node;
-    let (view, probe, cx) = mount(cx, Route::Resources, 0, ChromeActionProbe::new);
+    let (view, probe, cx) = mount(cx, Route::Skills, 0, ChromeActionProbe::new);
     settle(cx);
     cx.update(Window::blur);
     let collapsed = |cx: &mut gpui::VisualTestContext| {
@@ -1359,56 +1467,68 @@ fn titlebar_controls_reach_the_shell(cx: &mut gpui::TestAppContext) {
     });
     settle(cx);
     click_rendered(&["navigate-back"], cx);
-    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
+    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Skills);
     click_rendered(&["navigate-forward"], cx);
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Prompts);
+    // Quick open and New live in the sidebar; New joins the titlebar only while it is hidden.
+    click_rendered(&["primary-nav-quick-open"], cx);
+    click_rendered(&["primary-nav-new"], cx);
+    click_rendered(&["toggle-primary-sidebar"], cx);
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "titlebar-create-resource").label(),
-            Some("New prompt")
+            Some("New")
         );
     });
-
-    click_rendered(&["titlebar-search"], cx);
     click_rendered(&["titlebar-create-resource"], cx);
     cx.update(|_, cx| {
         assert_eq!(
             *probe.read(cx).seen.borrow(),
-            vec!["OpenGlobalSearch", "NewResource"]
+            vec!["OpenGlobalSearch", "NewResource", "NewResource"]
         );
     });
 }
 
-/// Every titlebar control sits in one row beside the traffic lights, in reading order: over the
-/// sidebar while it shows, at the start of the content titlebar once it is hidden.
+/// The titlebar holds only the sidebar toggle and Back and Forward beside the traffic lights, in
+/// reading order: over the sidebar while it shows, at the start of the content titlebar once it
+/// is hidden, where New joins them.
 #[gpui::test]
 fn titlebar_groups_every_control_beside_the_traffic_lights(cx: &mut gpui::TestAppContext) {
     use desktop_ui::rendered_node;
-    let (view, _, cx) = mount(cx, Route::Resources, 0, ChromeActionProbe::new);
+    let (view, _, cx) = mount(cx, Route::Skills, 0, ChromeActionProbe::new);
     settle(cx);
     let sidebar_width = desktop_ui::tokens::SIDEBAR_MEASUREMENTS.width(false);
-    let row = |window: &Window| {
-        [
-            "toggle-primary-sidebar",
-            "navigate-back",
-            "navigate-forward",
-            "titlebar-create-resource",
-            "titlebar-search",
-        ]
-        .map(|id| rendered_node(window, id).bounds())
+    let row = |window: &Window, ids: &[&'static str]| {
+        ids.iter()
+            .map(|id| rendered_node(window, *id).bounds())
+            .collect::<Vec<_>>()
     };
-    let assert_in_order = |bounds: &[gpui::Bounds<gpui::Pixels>; 5]| {
+    let assert_in_order = |bounds: &[gpui::Bounds<gpui::Pixels>]| {
         for pair in bounds.windows(2) {
             assert!(pair[0].right() <= pair[1].left(), "{bounds:?}");
         }
     };
+    let shown = [
+        "toggle-primary-sidebar",
+        "navigate-back",
+        "navigate-forward",
+    ];
 
     cx.update(|window, _| {
-        let bounds = row(window);
+        let bounds = row(window, &shown);
         assert_in_order(&bounds);
         assert!(
-            bounds[4].right() < sidebar_width,
+            bounds[2].right() < sidebar_width,
             "the row fits over the sidebar: {bounds:?}"
+        );
+        assert!(
+            gpui_base::test_support::find(
+                window,
+                &[],
+                &gpui::ElementId::from("titlebar-create-resource")
+            )
+            .is_none(),
+            "New is in the sidebar while it shows"
         );
     });
 
@@ -1417,10 +1537,18 @@ fn titlebar_groups_every_control_beside_the_traffic_lights(cx: &mut gpui::TestAp
     });
     settle(cx);
     cx.update(|window, _| {
-        let bounds = row(window);
+        let bounds = row(
+            window,
+            &[
+                "toggle-primary-sidebar",
+                "navigate-back",
+                "navigate-forward",
+                "titlebar-create-resource",
+            ],
+        );
         assert_in_order(&bounds);
         assert!(
-            bounds[4].right() < sidebar_width,
+            bounds[3].right() < sidebar_width,
             "the row stays where it was"
         );
     });
@@ -1477,7 +1605,7 @@ fn start_a_new_library_sets_the_old_one_aside_and_opens_setup(cx: &mut gpui::Tes
 #[gpui::test]
 fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::TestAppContext) {
     use desktop_ui::rendered_node;
-    let (view, probe, cx) = mount(cx, Route::Resources, 0, ChromeActionProbe::new);
+    let (view, probe, cx) = mount(cx, Route::Skills, 0, ChromeActionProbe::new);
     view.update(cx, |view, cx| {
         view.library.update(cx, |library, cx| {
             library.switch_library("/nonexistent/Kitling/Library".into(), cx);
@@ -1486,6 +1614,7 @@ fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::Te
             open.registration_failed(runtime::errors::SupervisorError::LibraryUnavailable(
                 "database disk image is malformed".into(),
             ));
+            library.sync_gate(cx);
             cx.notify();
         });
     });
@@ -1494,7 +1623,7 @@ fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::Te
         gpui::ElementId::from("primary-nav-contexts"),
         gpui::ElementId::from("sidebar-item"),
     ];
-    for route in [Route::Resources, Route::Prompts, Route::Setup] {
+    for route in [Route::Skills, Route::Prompts, Route::Setup] {
         view.update_in(cx, |view, window, cx| view.set_route(route, window, cx));
         settle(cx);
         assert!(drawn("library-unavailable-heading", cx), "{route:?}");
@@ -1531,6 +1660,65 @@ fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::Te
     );
 }
 
+/// While the Library is opening within `SLOW_OPEN`, the shell renders only a bare canvas (no
+/// sidebar, no top loading banner, no spinner). Past `SLOW_OPEN`, it reveals the quiet Opening
+/// screen in the same bare frame; once attached, it reveals the workspace with its items.
+#[gpui::test]
+fn an_opening_library_holds_bare_canvas_until_slow_open_then_reveals_workspace(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::features::library_unavailable::{LibraryGate, SLOW_OPEN, UnavailableScreen};
+    use crate::test_harness::{TempLibrary, open_library_with, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("temp library: {error}"));
+    library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("skill: {error}"));
+    let mut release = None;
+    let (view, cx) = open_library_with(cx, &library, |supervisor| {
+        release = Some(supervisor.hold_open_for_test());
+    });
+    let gate = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| view.library.read(cx).library_gate())
+    };
+    assert_eq!(gate(cx), LibraryGate::OpeningQuiet);
+    assert!(drawn("library-opening-quiet", cx));
+    assert!(!drawn("library-opening", cx));
+    assert!(!drawn("resource-library-loading", cx));
+
+    cx.executor().advance_clock(SLOW_OPEN);
+    settle_library(cx);
+    assert_eq!(
+        gate(cx),
+        LibraryGate::Unavailable(UnavailableScreen::Opening)
+    );
+    assert!(drawn("library-opening", cx));
+    assert!(!drawn("library-opening-quiet", cx));
+    assert!(!drawn("resource-library-loading", cx));
+    cx.update(|window, _| {
+        assert_eq!(
+            desktop_ui::rendered_node(window, "library-opening").label(),
+            Some("Opening your Library")
+        );
+    });
+
+    drop(release);
+    settle_library(cx);
+    assert_eq!(gate(cx), LibraryGate::Workspace);
+    assert!(!drawn("library-opening", cx));
+    assert!(!drawn("library-opening-quiet", cx));
+    cx.update(|window, _| {
+        assert!(
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .any(|node| {
+                    node.label()
+                        .is_some_and(|label| label.starts_with("Review, Skill"))
+                }),
+            "expected workspace to show Review skill after attach"
+        );
+    });
+}
+
 /// The sidebar's choices that coordinate several routes reach the shell as events.
 #[gpui::test]
 fn primary_sidebar_events_reach_the_shell(cx: &mut gpui::TestAppContext) {
@@ -1562,7 +1750,7 @@ fn primary_sidebar_events_reach_the_shell(cx: &mut gpui::TestAppContext) {
     };
     assert_eq!(
         shown(cx),
-        (Route::Resources, WorkspaceSelection::Project(project)),
+        (Route::Project, WorkspaceSelection::Project(project)),
         "a Project's item opens its page"
     );
     // A Project is a page, not a mode: leaving it shows the whole Library everywhere else.
@@ -1584,6 +1772,11 @@ fn primary_sidebar_events_reach_the_shell(cx: &mut gpui::TestAppContext) {
         "Back returns to the Project's page"
     );
 
+    emit(PrimarySidebarEvent::OpenHarnesses, cx);
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.route(cx), Route::Settings);
+        assert_eq!(view.settings_route.read(cx).page(), SettingsPage::Harnesses);
+    });
     emit(PrimarySidebarEvent::OpenAccount, cx);
     view.read_with(cx, |view, cx| {
         assert_eq!(view.route(cx), Route::Settings);
@@ -1617,7 +1810,7 @@ fn settings_sidebar_shows_the_page_and_navigates(cx: &mut gpui::TestAppContext) 
         assert_eq!(item(window, "settings-nav-about").selected(), Some(false));
         assert_eq!(
             item(window, "leave-settings").label(),
-            Some("Back to Library from Settings")
+            Some("Back to Skills from Settings")
         );
     });
 
@@ -1631,7 +1824,42 @@ fn settings_sidebar_shows_the_page_and_navigates(cx: &mut gpui::TestAppContext) 
     });
 
     click_rendered(&["leave-settings", "sidebar-item"], cx);
-    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
+    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Skills);
+}
+
+#[gpui::test]
+fn leaving_settings_restores_an_open_resource_and_its_details(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = shell_window(cx);
+    let detail = desktop_app::resource_test_support::test_resource_detail(
+        "resource:reading",
+        "revision:reading",
+        "# API Design",
+    );
+    view.update_in(cx, |view, window, cx| {
+        select_resource(view, detail.resource.id.as_str(), Some(true), cx);
+        view.resource_route.update(cx, |route, cx| {
+            route.replace_detail(detail.clone(), window, cx);
+        });
+        view.show_settings(&ShowSettings, window, cx);
+    });
+    settle(cx);
+    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Settings);
+
+    click_rendered(&["leave-settings", "sidebar-item"], cx);
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.route(cx), Route::Skills);
+        let selection = view.resource_route.read(cx).selection().read(cx);
+        assert_eq!(
+            selection
+                .selected_id()
+                .map(domain::identifiers::ResourceId::as_str),
+            Some("resource:reading")
+        );
+        assert!(
+            selection.inspector_visible(),
+            "leaving Settings restores the open resource details"
+        );
+    });
 }
 
 /// The General Settings page reads the Library session directly: a watch failure shows as a
@@ -1716,8 +1944,7 @@ fn settings_agents_controls_stay_inside_their_groups(cx: &mut gpui::TestAppConte
     });
     settle(cx);
     cx.update(|window, _| {
-        let group =
-            desktop_ui::rendered_node(window, "settings-section-Connect AI harnesses").bounds();
+        let group = desktop_ui::rendered_node(window, "settings-section-MCP connection").bounds();
         // Check again always shows; the snippet's copy button only when this build can
         // connect harnesses (a build without the command-line tool hides the command).
         let check_again = desktop_ui::rendered_node(window, "mcp-check-again");
@@ -1815,7 +2042,7 @@ fn open_inspector_source(view: &Entity<KitlingDesktop>, cx: &mut gpui::VisualTes
 /// input, but typing edits only the Resources route's session: the shell is not notified.
 #[gpui::test]
 fn inspector_typing_inside_the_shell_does_not_notify_it(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = frame_harness(Route::Resources, cx);
+    let (view, cx) = frame_harness(Route::Skills, cx);
     open_inspector_source(&view, cx);
     // The first keystroke switches the window to keyboard input modality, which GPUI answers
     // with one whole-window refresh, so it is typed before measuring.
@@ -1855,7 +2082,7 @@ fn inspector_typing_inside_the_shell_does_not_notify_it(cx: &mut gpui::TestAppCo
 /// text input. Each is built on the first visit or opening.
 #[gpui::test]
 fn routes_and_surfaces_are_built_on_first_use(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = frame_harness(Route::Resources, cx);
+    let (view, cx) = frame_harness(Route::Skills, cx);
     let built = |cx: &mut gpui::VisualTestContext| {
         view.read_with(cx, |view, cx| {
             [
@@ -2461,7 +2688,7 @@ fn undo_takes_back_an_instruction_save(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// ⌘F finds in the page shown: on the Library it puts focus in Search resources, as Find does
+/// ⌘F finds in the page shown: on the Library it puts focus in the page's search field, as Find does
 /// in a Mac app; ⌘K and the title bar keep the Library-wide palette.
 #[gpui::test]
 fn find_focuses_the_library_filter(cx: &mut gpui::TestAppContext) {
@@ -2492,7 +2719,7 @@ fn find_focuses_the_library_filter(cx: &mut gpui::TestAppContext) {
         let search = view.read(cx).library_route.read(cx).model().search.clone();
         assert!(
             search.read(cx).focus_handle(cx).is_focused(window),
-            "⌘F focuses Search resources"
+            "⌘F focuses the page's search field"
         );
     });
 }
@@ -2502,7 +2729,7 @@ fn find_focuses_the_library_filter(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_first_run_with_no_harnesses_skips_sources_and_agents(cx: &mut gpui::TestAppContext) {
     use crate::routes::setup::setup_route::SetupStep;
-    let (shell, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
     shell.update_in(cx, |view, window, cx| {
         view.setup_route.update(cx, |route, cx| {
             route.update_session(SetupSession::retry, cx);
@@ -2526,7 +2753,7 @@ fn a_first_run_with_no_harnesses_skips_sources_and_agents(cx: &mut gpui::TestApp
 fn a_harness_installed_after_an_empty_setup_is_turned_on(cx: &mut gpui::TestAppContext) {
     use crate::routes::setup::setup_route::SetupStep;
     use domain::harness::HarnessId;
-    let (shell, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
     shell.update_in(cx, |view, window, cx| {
         view.setup_route.update(cx, |route, cx| {
             route.update_session(SetupSession::retry, cx);
@@ -2620,7 +2847,7 @@ fn a_harness_installed_during_setup_replaces_the_install_list(cx: &mut gpui::Tes
     use crate::routes::setup::setup_route::SetupStep;
     use desktop_ui::rendered_node;
     let (installed, handle) = harness_appears_later(cx);
-    let (shell, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
+    let (shell, _, cx) = mount(cx, Route::Skills, 0, ShellFrame::cached);
     shell.update_in(cx, |view, window, cx| {
         view.setup_route.update(cx, |route, cx| {
             route.update_session(SetupSession::retry, cx);
@@ -2661,7 +2888,7 @@ fn the_library_says_when_the_first_harness_arrives(cx: &mut gpui::TestAppContext
     use crate::routes::library::harness_line::NO_HARNESS_YET;
     use desktop_ui::rendered_node;
     let (installed, handle) = harness_appears_later(cx);
-    let (_, _, cx) = mount(cx, Route::Resources, 2, ShellFrame::cached);
+    let (_, _, cx) = mount(cx, Route::Skills, 2, ShellFrame::cached);
     settle(cx);
     let line = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, _| {
@@ -2695,7 +2922,7 @@ fn the_library_says_when_the_first_harness_arrives(cx: &mut gpui::TestAppContext
 fn panes_keep_their_accessibility_nodes_on_a_frame_they_did_not_re_render(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::uncached);
+    let (_, _, cx) = mount(cx, Route::Skills, 3, ShellFrame::uncached);
     settle(cx);
     cx.update(|window, _| window.force_a11y_active_for_tests(true));
     settle(cx);

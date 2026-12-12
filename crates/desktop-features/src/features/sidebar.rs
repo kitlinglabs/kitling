@@ -5,6 +5,7 @@ use gpui_component::{
     ActiveTheme,
     sidebar::{SidebarGroup, SidebarMenu, SidebarMenuItem},
 };
+use gpui_updater::UpdateStatus;
 
 /// The Prompts navigation icon, a Kitling-owned SVG asset outside the gpui-component icon
 /// catalog; render it with `Icon::empty().path(PROMPTS_ICON_PATH)`.
@@ -22,6 +23,22 @@ pub const QUEUED_ICON_PATH: &str = "ui/clock.svg";
 /// contrast when bright or dark windows sit behind the sidebar.
 pub fn sidebar_muted_foreground(cx: &App) -> Hsla {
     cx.theme().sidebar_foreground.opacity(0.72)
+}
+
+/// Small trailing dot for sidebar rows that need attention or hold a pending update.
+#[must_use]
+pub fn attention_dot(color: Hsla) -> gpui::Div {
+    div().size_2().rounded_full().bg(color)
+}
+
+/// Accessible suffix for a pending app update on navigation items.
+#[must_use]
+pub const fn update_pending_label(status: &UpdateStatus) -> Option<&'static str> {
+    match status {
+        UpdateStatus::Available(_) => Some("update available"),
+        UpdateStatus::Staged(_) => Some("restart to finish updating"),
+        _ => None,
+    }
 }
 
 /// Subtle `1px` specular rim for the active sidebar pill so selection holds its edge across
@@ -74,6 +91,22 @@ pub fn sidebar_divided_section(
             .mt_2()
             .pt_2()
             .border_t_1()
+            .border_color(cx.theme().sidebar_border.opacity(0.75))
+            .children(items),
+    )
+}
+
+pub fn sidebar_bottom_divided_section(
+    name: impl Into<SharedString>,
+    items: impl IntoIterator<Item = SidebarMenuItem>,
+    cx: &App,
+) -> SidebarGroup<SidebarMenu> {
+    SidebarGroup::new(name).show_label(false).child(
+        SidebarMenu::new()
+            .gap_1p5()
+            .pb_2()
+            .mb_1()
+            .border_b_1()
             .border_color(cx.theme().sidebar_border.opacity(0.75))
             .children(items),
     )

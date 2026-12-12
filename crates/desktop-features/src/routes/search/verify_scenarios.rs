@@ -22,14 +22,14 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .with_id("global-search-prompt-error");
     Ok(vec![
         // Global search palette opened with ⌘K over Resources.
-        Scenario::new(ScenarioRoute::Resources, "palette", Seed::fixture())?
+        Scenario::new(ScenarioRoute::Skills, "palette", Seed::fixture())?
             .act(Act::keys("cmd-k"))
             .expect(Expectation::Present(palette_field()))
             .expect(Expectation::Present(result("API Design")))
             .expect(Expectation::Present(result("Code Review"))),
         // Partial search failure names the failed section with retry while keeping other results.
         Scenario::new(
-            ScenarioRoute::Resources,
+            ScenarioRoute::Skills,
             "palette-load-failed",
             Seed::fixture(),
         )?

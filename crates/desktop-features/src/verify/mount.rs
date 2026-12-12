@@ -45,7 +45,7 @@ pub(crate) fn test_shell(
         let shell = KitlingDesktop::from_startup(
             ShellStartup {
                 data_root,
-                fresh_library: false,
+                freshness: crate::shell::desktop_shell::LibraryFreshness::Existing,
                 sidebar_surface_mode: SidebarSurfaceMode::Solid,
                 theme_preference,
                 setup_preferences,
@@ -58,6 +58,7 @@ pub(crate) fn test_shell(
             // An empty loaded Library, not the missing-folder error page.
             shell.library.update(cx, |library, cx| {
                 library.session_mut().open_mut().close();
+                library.sync_gate(cx);
                 cx.notify();
             });
         }
@@ -216,6 +217,8 @@ pub(crate) fn seed_resource_page_with(
                 Ok(entry)
             })
             .collect::<Result<_, SeedError>>()?;
+        page.off_count = page.entries.iter().filter(|entry| entry.off).count();
+        page.on_count = count - page.off_count;
         match route.accept_library_page(std::sync::Arc::new(page)) {
             ResourcePageAcceptance::Initial => Ok(()),
             other => Err(SeedError::NotInitial(other)),
@@ -293,8 +296,6 @@ pub fn app_root(
         Ok(())
     });
     let frame = cx.new(|cx| AppFrame::new(shell.clone(), cx));
-    // As a window the app opens: the first since an update shows What's new.
-    crate::routes::settings::whats_new::show_after_update(window, cx);
     let root = cx.new(|cx| {
         let background = SidebarSurfaceMode::Solid.window_background(cx.theme().background);
         Root::new(frame, window, cx).bg(background)
@@ -369,11 +370,11 @@ pub fn release_library(shell: &Entity<KitlingDesktop>, cx: &mut App) {
     library.update(cx, |library, _| library.session_mut().switch_library());
 }
 
-/// What the verify sandbox shows in place of the CLI socket's path in Settings › About. Never
-/// set in the app.
+/// What the verify sandbox shows in place of the CLI socket's path in Settings › Agent access.
+/// Never set in the app.
 ///
 /// The real path names the run's sandbox (hashed into the socket's name) and this Mac's
-/// temporary folder, so showing it would make every About screenshot differ.
+/// temporary folder, so showing it would make every Agent access screenshot differ.
 pub struct ShownSocketPath(pub &'static str);
 
 impl gpui::Global for ShownSocketPath {}

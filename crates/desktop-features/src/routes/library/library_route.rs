@@ -22,8 +22,11 @@ use crate::debounce::Debounced;
 use crate::routes::library::library_projection::{
     KindFilter, ResourceListView, project_resource_list_view,
 };
+use crate::routes::library::project_page_header::ProjectKinds;
 use desktop_app::diagnostics::{self, Milestone};
 use desktop_app::pending_changes::PendingResources;
+use desktop_app::preference_writer;
+use desktop_app::preferences::LibraryLayout;
 use desktop_app::workspace_selection::WorkspaceSelection;
 use domain::{harness::HarnessId, library::Project};
 use engine::{
@@ -54,21 +57,6 @@ pub enum LibraryRouteEvent {
 
 impl gpui::EventEmitter<LibraryRouteEvent> for LibraryRoute {}
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum LibraryCollectionView {
-    #[default]
-    List,
-    CompactList,
-    Grid,
-}
-
-impl LibraryCollectionView {
-    /// Whether this view renders the virtualized list (either density) rather than the grid.
-    pub(crate) const fn is_list(self) -> bool {
-        matches!(self, Self::List | Self::CompactList)
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourcePageAcceptance {
     Ignored,
@@ -89,9 +77,7 @@ pub(crate) struct LibraryViewState {
     pub(crate) project_suggestions: Vec<runtime::project_suggestions::ProjectSuggestion>,
     pub(crate) workspace_selection: WorkspaceSelection,
     pub(crate) kind_filter: KindFilter,
-    pub(crate) kind_operator: engine::queries::ResourceFilterOperator,
     pub(crate) harness_filter: Option<HarnessId>,
-    pub(crate) harness_operator: engine::queries::ResourceFilterOperator,
     pub(crate) only_off: bool,
     pub(crate) tag_filter: Option<engine::queries::ResourceTagFilter>,
     pub(crate) tag_page: bool,
@@ -99,7 +85,8 @@ pub(crate) struct LibraryViewState {
     pub(crate) search: Entity<InputState>,
     pub(crate) activity_window: ActivityWindow,
     pub(crate) resource_sort: ResourceSort,
-    pub(crate) preferred_collection_view: LibraryCollectionView,
+    /// Settings › Appearance, Library layout.
+    pub(crate) preferred_collection_view: LibraryLayout,
     pub(crate) collection_focus: FocusHandle,
     pub(crate) resource_list_scroll: UniformListScrollHandle,
     pub(crate) resource_grid_scroll: UniformListScrollHandle,
@@ -133,11 +120,9 @@ pub struct LibraryRoute {
     page_request: page_transitions::PageRequest,
     pending_changes: Arc<PendingResources>,
     projected_page: RefCell<Option<ProjectedPageCache>>,
+    project_kinds: Option<ProjectKinds>,
     refresh_task: Option<Task<()>>,
     query_debounce: Debounced,
-    /// The GPUI task draining the process-owned Library subscription mailbox.
-    subscription_task: Option<Task<()>>,
-    registration_task: Option<Task<()>>,
     /// Projects added in the app that sync on their own once their files are adopted and clean.
     auto_trust: std::collections::BTreeMap<String, AutoTrust>,
     _input_subscriptions: Vec<Subscription>,
@@ -172,6 +157,14 @@ impl Focusable for LibraryRoute {
 }
 
 impl LibraryRoute {
+    /// What the open Project adds, by kind, once its page has been read.
+    pub(crate) fn project_kinds(&self) -> Option<&ProjectKinds> {
+        let project_id = self.model.workspace_selection.project_id()?;
+        self.project_kinds
+            .as_ref()
+            .filter(|kinds| kinds.is_of(project_id))
+    }
+
     pub(crate) const fn model(&self) -> &LibraryViewState {
         &self.model
     }
@@ -203,32 +196,12 @@ impl LibraryRoute {
         self.model.activity_coverage_unavailable = false;
     }
 
-    pub(crate) fn set_kind_filter(&mut self, value: KindFilter) {
+    pub(crate) const fn set_kind_filter(&mut self, value: KindFilter) {
         self.model.kind_filter = value;
-        if value == KindFilter::All {
-            self.model.kind_operator = engine::queries::ResourceFilterOperator::Is;
-        }
     }
 
     pub(crate) const fn set_harness_filter(&mut self, value: Option<HarnessId>) {
         self.model.harness_filter = value;
-        if value.is_none() {
-            self.model.harness_operator = engine::queries::ResourceFilterOperator::Is;
-        }
-    }
-
-    pub(crate) const fn set_kind_operator(
-        &mut self,
-        value: engine::queries::ResourceFilterOperator,
-    ) {
-        self.model.kind_operator = value;
-    }
-
-    pub(crate) const fn set_harness_operator(
-        &mut self,
-        value: engine::queries::ResourceFilterOperator,
-    ) {
-        self.model.harness_operator = value;
     }
 
     pub(crate) const fn set_only_off(&mut self, value: bool) {
@@ -263,7 +236,8 @@ impl LibraryRoute {
         self.model.resource_sort = value;
     }
 
-    pub(crate) const fn set_collection_view(&mut self, value: LibraryCollectionView) {
+    #[cfg(test)]
+    pub(crate) const fn set_collection_view(&mut self, value: LibraryLayout) {
         self.model.preferred_collection_view = value;
     }
 
@@ -271,7 +245,7 @@ impl LibraryRoute {
         let query = self.model.search.read(cx).value();
         let off_filter = if self.model.only_off {
             engine::queries::ResourceOffFilter::OnlyOff
-        } else if self.model.tag_page || !query.trim().is_empty() {
+        } else if self.model.tag_page {
             engine::queries::ResourceOffFilter::All
         } else {
             engine::queries::ResourceOffFilter::OnlyOn
@@ -283,8 +257,6 @@ impl LibraryRoute {
             self.model.kind_filter.resource_kind(),
         )
         .with_activity_window(self.model.activity_window)
-        .with_kind_operator(self.model.kind_operator)
-        .with_harness_operator(self.model.harness_operator)
         .with_sort(self.model.resource_sort)
         .with_instruction_filter(
             crate::routes::library::library_projection::LIBRARY_RESOURCE_INSTRUCTION_FILTER,
@@ -320,6 +292,15 @@ impl LibraryRoute {
                 });
             }
         });
+        // Settings › Appearance changes the layout while the Library is open in the background.
+        let layout_subscription =
+            cx.observe_global::<preference_writer::PreferenceWriter>(|this, cx| {
+                let layout = preference_writer::library_layout(cx);
+                if this.model.preferred_collection_view != layout {
+                    this.model.preferred_collection_view = layout;
+                    cx.notify();
+                }
+            });
         Self {
             panel_sizes: cx.new(|_| gpui_component::resizable::ResizableState::default()),
             navigation_scroll: HashMap::new(),
@@ -328,9 +309,7 @@ impl LibraryRoute {
                 project_suggestions: Vec::new(),
                 workspace_selection: WorkspaceSelection::default(),
                 kind_filter: KindFilter::All,
-                kind_operator: engine::queries::ResourceFilterOperator::Is,
                 harness_filter: None,
-                harness_operator: engine::queries::ResourceFilterOperator::Is,
                 only_off: false,
                 tag_filter: None,
                 tag_page: false,
@@ -338,7 +317,7 @@ impl LibraryRoute {
                 search,
                 activity_window: ActivityWindow::Days30,
                 resource_sort: DEFAULT_RESOURCE_SORT,
-                preferred_collection_view: LibraryCollectionView::default(),
+                preferred_collection_view: preference_writer::library_layout(cx),
                 collection_focus: cx.focus_handle().tab_stop(true),
                 resource_list_scroll: UniformListScrollHandle::new(),
                 resource_grid_scroll: UniformListScrollHandle::new(),
@@ -349,12 +328,11 @@ impl LibraryRoute {
             page_request: page_transitions::PageRequest::None,
             pending_changes: Arc::default(),
             projected_page: RefCell::new(None),
+            project_kinds: None,
             refresh_task: None,
             query_debounce: Debounced::default(),
-            subscription_task: None,
-            registration_task: None,
             auto_trust: std::collections::BTreeMap::new(),
-            _input_subscriptions: vec![search_subscription],
+            _input_subscriptions: vec![search_subscription, layout_subscription],
         }
     }
 
@@ -553,25 +531,9 @@ impl LibraryRoute {
         self.refresh_task = None;
     }
 
-    pub(crate) fn set_subscription_task(&mut self, task: Task<()>) {
-        self.subscription_task = None;
-        self.subscription_task = Some(task);
-    }
-
-    pub(crate) fn set_registration_task(&mut self, task: Task<()>) {
-        self.subscription_task = None;
-        self.registration_task = Some(task);
-    }
-
-    pub(crate) fn clear_subscription_tasks(&mut self) {
-        self.registration_task = None;
-        self.subscription_task = None;
-    }
-
     pub(crate) fn clear_tasks(&mut self) {
         self.clear_refresh_task();
         self.query_debounce.cancel();
-        self.clear_subscription_tasks();
     }
 }
 

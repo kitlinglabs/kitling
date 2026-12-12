@@ -75,6 +75,7 @@ Use flare sparingly so Kitling stays focused:
 - **Radii & elevation:** Control and panel radii come from `radius` / `radius.lg` in `theme.json` (tighter inside panels, larger at boundaries). Borders are low-alpha hairlines; shadows stay subordinate to surface contrast. Selected states use `*.active.background`, never a brand-color outline; focus uses `ring`.
 - **Typography:** macOS system font through GPUI (`text_2xl` / `text_xl` / `text_lg` for major headings, `text_sm` for body/interface copy, `text_xs` for metadata and status, theme mono for paths and commands).
 - **Layout:** Compact 4 px rhythm defined in [tokens.rs](../../crates/desktop-ui/src/tokens.rs). The macOS toolbar reserves space for traffic lights and dragging; content paints opaque themed surfaces below it.
+- **Page edges:** Every page's content starts and ends at `PAGE_GUTTER`, and text lines up with the page name above it. Controls that come and go (a row's checkbox) sit in the gutter, so they never move text.
 
 ## Component patterns
 
@@ -86,7 +87,7 @@ Use flare sparingly so Kitling stays focused:
   - `button::tag_button` — pill label (`text_xs`, muted fill, no border, full radius) that opens its tag while remaining keyboard focusable.
 - **Segmented controls & tabs:** Muted container with a raised selected item (`TabBar` for view switches, `RadioGroup` of `choice` tiles for single-choice options, or `indicated_choice` rows with a leading radio mark when the options stack as plain text; single Tab stop with arrow-key navigation).
 - **Settings panels:** One raised panel per conceptual group, inline errors, no modals for routine preferences.
-- **Harness marks:** Always render through the shared harness icon component (which handles light/dark variants) paired with the harness's name—never standalone. The Resource detail pane's `Harnesses` row is the sole exception, rendering a compact overlapping avatar stack with per-disc hover tooltips and a comma-joined group accessible label; list rows continue to highlight only exceptions rather than repeating every harness icon.
+- **Harness marks:** Always render through the shared harness icon component (which handles light/dark variants) paired with the harness's name—never standalone. Two places are the exception, rendering a compact overlapping avatar stack with per-disc hover tooltips and a comma-joined group accessible label: the Resource detail pane's `Harnesses` row, and the primary sidebar footer's harnesses button (a smaller stack beside its count, which names the count for assistive technology); list rows continue to highlight only exceptions rather than repeating every harness icon.
 
 ## Light and dark mode
 

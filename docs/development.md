@@ -7,6 +7,7 @@ How to build, run, validate, and debug Kitling locally.
 - macOS (Apple Silicon)
 - Rust toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml) (`rustup` installs it automatically)
 - `cargo-nextest` (optional locally, used in CI)
+- [Forge](https://github.com/0xtlt/forge) (optional, local builds only): see [CONTRIBUTING.md](../CONTRIBUTING.md#building-with-forge-optional)
 
 ## Repository layout
 

@@ -188,7 +188,7 @@ fn notifications_wait_while_setup_shows(cx: &mut gpui::TestAppContext) {
         assert_eq!(notice_count(cx), 0, "nothing shows over Setup");
 
         view.update_in(cx, |view, window, cx| {
-            view.set_route(Route::Resources, window, cx);
+            view.set_route(Route::Skills, window, cx);
         });
         settle_library(cx);
         assert_eq!(notice_count(cx), 2, "both show once Setup ends");

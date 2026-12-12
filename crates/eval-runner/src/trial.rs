@@ -20,7 +20,7 @@ use harnesses::trial::delivery::TrialDelivery;
 use harnesses::trial::{Env, Next};
 
 use super::environment::{TrialPaths, child_environment};
-use super::helper::ClaudeHelper;
+use super::helper::EvalHelper;
 use super::mcp::{McpServer, ServerToolCalls};
 use super::probe::HarnessSetup;
 use super::process::{self, Ending, Reply, Stdin};
@@ -82,7 +82,7 @@ pub(crate) struct TrialRequest<'a> {
     pub budget_usd: Option<&'a str>,
     pub scratch: &'a Path,
     pub env: Env<'a>,
-    pub judge: Option<&'a ClaudeHelper>,
+    pub judge: Option<&'a EvalHelper>,
     pub mcp: Option<&'a McpServer>,
 }
 

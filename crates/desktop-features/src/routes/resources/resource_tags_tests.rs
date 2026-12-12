@@ -22,11 +22,27 @@ fn click(suffix: &[gpui::ElementId], cx: &mut gpui::VisualTestContext) {
     settle_library(cx);
 }
 
-fn sidebar_tag(name: &'static str) -> [gpui::ElementId; 2] {
-    [
-        desktop_ui::keyed_id("primary-nav-tag", name),
-        "sidebar-item".into(),
-    ]
+/// The Library's tag names, as the Filter menu lists them.
+fn listed_tags(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, cx| {
+        view.library_route
+            .read(cx)
+            .shown_tags()
+            .iter()
+            .map(|tag| tag.name.clone())
+            .collect()
+    })
+}
+
+fn open_tag_page(
+    view: &gpui::Entity<KitlingDesktop>,
+    name: &str,
+    cx: &mut gpui::VisualTestContext,
+) {
+    view.update_in(cx, |view, window, cx| {
+        view.show_tag(name.to_owned(), window, cx);
+    });
+    settle_library(cx);
 }
 
 fn tag_page(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext) -> Option<String> {
@@ -52,10 +68,8 @@ fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) 
         .unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = open_library(cx, &library);
 
-    let item = drawn(&sidebar_tag("review"), cx)
-        .unwrap_or_else(|| panic!("the sidebar draws no tag while a Resource carries one"));
-    assert_eq!(item.label(), Some("review, 1 resource"));
-    click(&sidebar_tag("review"), cx);
+    assert_eq!(listed_tags(&view, cx), ["review"]);
+    open_tag_page(&view, "review", cx);
     assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
 
     view.update_in(cx, |view, window, cx| {
@@ -72,8 +86,8 @@ fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) 
     });
     settle_library(cx);
     assert!(
-        drawn(&sidebar_tag("review"), cx).is_none(),
-        "the tag outlived its last member in the sidebar"
+        listed_tags(&view, cx).is_empty(),
+        "the tag outlived its last member"
     );
     assert_eq!(
         tag_page(&view, cx),
@@ -95,7 +109,7 @@ fn a_tag_page_turns_off_only_its_tagged_skills_agents_and_commands(cx: &mut gpui
     let instruction = create("Conventions", ResourceKind::Instruction, &["review"]);
     let untagged = create("Plain", ResourceKind::Skill, &[]);
     let (view, cx) = open_library(cx, &library);
-    click(&sidebar_tag("review"), cx);
+    open_tag_page(&view, "review", cx);
     assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
 
     let turn_off = ["tag-page-turn-off".into()];
@@ -163,7 +177,7 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
     });
     settle_library(cx);
     assert!(
-        drawn(&sidebar_tag("team"), cx).is_none(),
+        listed_tags(&view, cx).is_empty(),
         "no tags exist before inline tagging"
     );
 
@@ -190,10 +204,9 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
         Some("Open tag team")
     );
     assert_eq!(
-        drawn(&sidebar_tag("team"), cx)
-            .unwrap_or_else(|| panic!("the sidebar reflects the new tag immediately"))
-            .label(),
-        Some("team, 1 resource")
+        listed_tags(&view, cx),
+        ["team"],
+        "the Library lists the new tag immediately"
     );
     // After a tag, it is the borderless `+`, still named Add tag.
     let plus = drawn(&trigger, cx).unwrap_or_else(|| panic!("the Tags row keeps its `+`"));
@@ -209,8 +222,8 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
         "removing the tag clears its chip from the detail pane"
     );
     assert!(
-        drawn(&sidebar_tag("team"), cx).is_none(),
-        "removing the last resource's tag clears it from the sidebar"
+        listed_tags(&view, cx).is_empty(),
+        "removing the last resource's tag clears it from the Library"
     );
 }
 
@@ -309,9 +322,14 @@ fn detail_pane_displays_and_copies_invocation_and_reflects_plugin_name(
 }
 
 #[gpui::test]
-fn detail_more_actions_offers_show_in_finder_and_open_in_editor(cx: &mut gpui::TestAppContext) {
-    use crate::routes::resources::resource_presenters::{OPEN_IN_EDITOR, SHOW_IN_FINDER};
+fn detail_more_actions_shows_in_finder_and_opens_in_the_persons_editor(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::routes::resources::resource_presenters::SHOW_IN_FINDER;
+    use crate::test_harness::RecordedEditors;
+    use desktop_app::editors::{Editor, OpenWith};
 
+    let editors = cx.update(|cx| RecordedEditors::install(&[Editor::Cursor, Editor::Xcode], cx));
     let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
     let skill_id = library
         .create_skill("Code Review", "# Code Review")
@@ -339,8 +357,8 @@ fn detail_more_actions_offers_show_in_finder_and_open_in_editor(cx: &mut gpui::T
         "More actions missing {SHOW_IN_FINDER}: {labels:?}"
     );
     assert!(
-        labels.iter().any(|label| label == OPEN_IN_EDITOR),
-        "More actions missing {OPEN_IN_EDITOR}: {labels:?}"
+        labels.iter().any(|label| label == "Open in Cursor"),
+        "More actions missing Open in Cursor: {labels:?}"
     );
     // The Versions row opens Version history, so More actions does not repeat it; Delete
     // names what it deletes.
@@ -351,5 +369,25 @@ fn detail_more_actions_offers_show_in_finder_and_open_in_editor(cx: &mut gpui::T
     assert!(
         labels.iter().any(|label| label == "Delete skill…"),
         "More actions missing Delete skill…: {labels:?}"
+    );
+
+    let item = cx.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .find(|node| node.label() == Some("Open in Cursor"))
+            .map_or_else(
+                || panic!("no Open in Cursor"),
+                |node| node.bounds().center(),
+            )
+    });
+    cx.simulate_click(item, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let opened = editors.opened();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].1, OpenWith::Editor(Editor::Cursor));
+    assert!(
+        opened[0].0.ends_with("SKILL.md"),
+        "opened {}",
+        opened[0].0.display()
     );
 }

@@ -1,33 +1,29 @@
-//! Settings page content (General, including Agents & CLI; Appearance; About; the harness
-//! instruction page) as its own GPUI view, and the Settings navigation sidebar.
+//! Settings page content (General, including Agents & CLI; Appearance; About) as its own GPUI
+//! view, and the Settings navigation sidebar.
 //!
 //! The view observes everything it renders: [`SettingsRoute`] preferences, page, and updater
-//! state, the Library session, the Library and Setup routes, the Resource editor and the
-//! Resources route an instruction page shows, and whether a mutation runs. The Account and
-//! Harnesses pages are child views. The sidebar is a cached child view the shell places in its
-//! sidebar slot. Refreshing and clearing usage history act on the Library session here, and the
-//! instruction page's choices go to the Resource editor; page changes and leaving Settings go to
-//! the shell as [`SettingsEvent`]s, because they are recorded in navigation history.
+//! state, the Library session, the Library and Setup routes, and whether a mutation runs. The
+//! Account and Harnesses pages are child views. The sidebar is a cached child view the shell
+//! places in its sidebar slot. Refreshing and clearing usage history act on the Library session
+//! here; page changes, leaving Settings, and a harness's instructions link go to the shell as
+//! [`SettingsEvent`]s, because they are recorded in navigation history.
 
 use crate::actions::ShowSetup;
 use crate::features::library_file::{LibraryFileView, Placement as LibraryFilePlacement};
+use crate::features::menu::checked_items;
 use crate::features::settings_layout::{
     SettingsGroup, settings_group, settings_panel, settings_row,
 };
 use crate::features::sidebar::{
-    sidebar_frame, sidebar_labeled_section, sidebar_menu_item, sidebar_section,
+    attention_dot, sidebar_bottom_divided_section, sidebar_divided_section, sidebar_frame,
+    sidebar_labeled_section, sidebar_menu_item, update_pending_label,
 };
 use crate::presenters::library_watch_error_message;
 use crate::presenters::{display_settings_scan_timestamp, settings_last_checked_label};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::resource_editor::editor_controller::ResourceEditorController;
-use crate::routes::resource_editor::state::ResourceEditorState;
-use crate::routes::resource_editor::{
-    ResourceEditorBodyView, ResourceEditorHost, ResourceEditorMode,
-};
 use crate::routes::resources::resource_route::ResourceRoute;
-use crate::routes::settings::account_view::AccountView;
+use crate::routes::settings::account_view::{AccountView, account_needs_attention};
 use crate::routes::settings::agent_setup_view::AgentSetupView;
 use crate::routes::settings::agents_settings;
 use crate::routes::settings::harnesses_view::{HarnessesEvent, HarnessesView};
@@ -37,9 +33,10 @@ use crate::routes::setup::setup_route::SetupRoute;
 use crate::shell::app_window::sidebar_surface_policy::SidebarSurfaceMode;
 use crate::shell::desktop_shell::MutationState;
 use crate::shell::navigation::SettingsPage;
+use desktop_app::editors::{self, Editor};
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::preference_writer;
-use desktop_app::preferences::ThemePreference;
+use desktop_app::preferences::{LibraryLayout, ThemePreference};
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, disclosure_button,
 };
@@ -48,7 +45,7 @@ use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone as StatusTone, status_line};
-use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
+use desktop_ui::tokens::{PAGE_GUTTER, SIDEBAR_MEASUREMENTS};
 use domain::harness::HarnessId;
 use gpui::{
     App, Axis, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement, ObjectFit, Role,
@@ -62,6 +59,7 @@ use gpui_component::{
     button::Button,
     clipboard::Clipboard,
     h_flex,
+    menu::DropdownMenu as _,
     notification::Notification,
     scroll::ScrollableElement as _,
     separator::Separator,
@@ -79,15 +77,15 @@ use std::sync::Arc;
 
 const USAGE_HISTORY_DESCRIPTION: &str =
     "Resets usage counts for your resources, including how often each was used over time.";
+const OPEN_FILES_IN: &str = "Open files in";
 const LIBRARY_KEPT_ON_THIS_MAC: &str = "Kept on this Mac.";
-const SETTINGS_CONTENT_MAX_WIDTH: f32 = 680.;
-const SETTINGS_PAGE_PADDING: f32 = 32.;
+const SETTINGS_CONTENT_MAX_WIDTH: f32 = 740.;
 
 /// The main region a Settings page renders in, scrolling with an overlay scrollbar: a column
 /// centred beside the navigation, with the page's level 1 heading, an optional description, an
-/// optional control above them, and the page body. Settings pages carry no description; a
-/// subpage may. The scrolling part is a scroll area (`Role::ScrollView`), so verification
-/// knows a control its bottom edge cuts is reached by scrolling.
+/// optional control above them, and the page body. The scrolling part is a scroll area
+/// (`Role::ScrollView`), so verification knows a control its bottom edge cuts is reached by
+/// scrolling.
 pub(crate) fn settings_page(
     title: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -125,7 +123,7 @@ pub(crate) fn settings_page(
                         .min_h_full()
                         .max_w(px(max_width))
                         .mx_auto()
-                        .p(px(SETTINGS_PAGE_PADDING))
+                        .p(px(PAGE_GUTTER))
                         .gap_6()
                         .children(leading)
                         .child(
@@ -380,10 +378,7 @@ pub(crate) struct SettingsView {
     library_route: Entity<LibraryRoute>,
     setup_route: Entity<SetupRoute>,
     mutation_state: Entity<MutationState>,
-    editor: Option<Entity<ResourceEditorState>>,
-    resource_editor: Option<Entity<ResourceEditorController>>,
     resource_route: Entity<ResourceRoute>,
-    instruction_editor: Option<Entity<ResourceEditorBodyView>>,
     account: Entity<AccountView>,
     harnesses: Entity<HarnessesView>,
     sources: Entity<super::sources_settings::SourcesSettingsView>,
@@ -401,7 +396,7 @@ pub(crate) struct SettingsView {
     sidebar: Entity<SettingsSidebarView>,
     logs: LogsSave,
     logs_task: Option<Task<()>>,
-    subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -486,7 +481,7 @@ impl SettingsView {
             }),
             cx.observe(&setup_route, |view, _, cx| view.refresh_facts(cx)),
             // The route notifies on every query and page change; this view shows only its
-            // status read model (the instruction page's list).
+            // status read model.
             cx.observe(&library_route, move |_, route, cx| {
                 let status = &route.read(cx).model().library_status_read_model;
                 let same = match (status, &shown_status) {
@@ -523,10 +518,7 @@ impl SettingsView {
             library_route,
             setup_route,
             mutation_state,
-            editor: None,
-            resource_editor: None,
             resource_route,
-            instruction_editor: None,
             account,
             harnesses,
             sources,
@@ -540,7 +532,7 @@ impl SettingsView {
             sidebar,
             logs: LogsSave::Idle,
             logs_task: None,
-            subscriptions,
+            _subscriptions: subscriptions,
         };
         if shown_page == SettingsPage::Evals {
             view.show_evals(cx);
@@ -598,38 +590,8 @@ impl SettingsView {
         super::report_problem_sheet::open(status.as_deref(), None, window, cx);
     }
 
-    pub(crate) fn attach_editor(
-        &mut self,
-        resource_editor: &Entity<ResourceEditorController>,
-        cx: &mut Context<Self>,
-    ) {
-        let editor = resource_editor.read(cx).state().clone();
-        let instruction_editor = cx.new(|cx| {
-            ResourceEditorBodyView::new(
-                resource_editor.downgrade(),
-                &editor,
-                ResourceEditorMode::EditSheet,
-                ResourceEditorHost::InlinePage,
-                cx,
-            )
-        });
-        // Editor keystrokes notify the editor state. Off Settings this view is not drawn, and
-        // on Settings an editor is open only on the instruction page, which shows it.
-        self.subscriptions
-            .push(cx.observe(&editor, |_, _, cx| cx.notify()));
-        self.editor = Some(editor);
-        self.resource_editor = Some(resource_editor.clone());
-        self.instruction_editor = Some(instruction_editor);
-        cx.notify();
-    }
-
     pub(crate) const fn sidebar(&self) -> &Entity<SettingsSidebarView> {
         &self.sidebar
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn has_instruction_editor(&self) -> bool {
-        self.instruction_editor.is_some()
     }
 
     #[cfg(test)]
@@ -991,17 +953,70 @@ impl SettingsView {
             ))
             .child(Separator::horizontal())
             .child(self.library_file.clone())
-            .child(Separator::horizontal())
-            .child(self.render_usage_history_settings(cx))
     }
 
     fn render_general_settings(&self, cx: &Context<Self>) -> impl IntoElement {
         v_flex()
             .gap_6()
             .child(self.render_library_settings(cx))
+            .children(self.render_editor_settings(cx))
             .when(cfg!(target_os = "macos"), |this| {
                 this.child(self.render_launch_at_login_settings(cx))
             })
+            .child(settings_panel("History").child(self.render_usage_history_settings(cx)))
+    }
+
+    /// Which app a button such as "Open in Cursor" opens files in. Without a code editor on this
+    /// Mac there is nothing to choose: files open in its text editor.
+    fn render_editor_settings(&self, cx: &Context<Self>) -> Option<SettingsGroup> {
+        let found = desktop_app::host::Host::get(cx).editors.found();
+        let automatic = editors::automatic_editor(&found)?;
+        // One chosen earlier and since uninstalled is Automatic again.
+        let current = self
+            .settings_route
+            .read(cx)
+            .preferences()
+            .editor
+            .filter(|editor| found.installed.contains(editor));
+        let description = current.map_or_else(
+            || {
+                format!(
+                    "{} for code and Markdown, your text editor for plain text.",
+                    automatic.name()
+                )
+            },
+            |editor| format!("{} for every file.", editor.name()),
+        );
+        let label = |editor: Option<Editor>| editor.map_or("Automatic", Editor::name);
+        let view = cx.weak_entity();
+        let menu = app_button("settings-editor", ButtonRole::Neutral)
+            .label(label(current))
+            .outline()
+            .dropdown_caret(true)
+            .accessibility_label(format!("{OPEN_FILES_IN}, {}", label(current)))
+            .dropdown_menu(move |popup, _, _| {
+                let choices =
+                    std::iter::once(None).chain(found.installed.iter().copied().map(Some));
+                let view = view.clone();
+                checked_items(
+                    popup,
+                    choices,
+                    |choice| *choice == current,
+                    |choice| label(*choice),
+                    move |choice, _, cx| {
+                        let _ = view.update(cx, |view, cx| {
+                            view.settings_route
+                                .update(cx, |settings, cx| settings.set_editor(choice, cx));
+                        });
+                    },
+                )
+            });
+        Some(settings_panel("Files").child(settings_row(
+            "settings-editor-row",
+            OPEN_FILES_IN,
+            description,
+            menu,
+        )))
     }
 
     fn set_agent_writes(&self, policy: AgentWritePolicy, cx: &mut Context<Self>) {
@@ -1047,6 +1062,7 @@ impl SettingsView {
             .when_some(policy_error, |this, error| {
                 this.child(settings_error("agent-writes-error", error))
             })
+            .child(Separator::horizontal())
             .child(settings_row(
                 "agent-evals-group",
                 agents_settings::AGENT_EVALS_LABEL,
@@ -1070,7 +1086,7 @@ impl SettingsView {
                     })),
             ))
             .when(evals.evals_on(), |this| {
-                this.child(settings_row(
+                this.child(Separator::horizontal()).child(settings_row(
                     "agent-transcripts-group",
                     agents_settings::AGENT_TRANSCRIPTS_LABEL,
                     agents_settings::AGENT_TRANSCRIPTS_DESCRIPTION,
@@ -1148,6 +1164,36 @@ impl SettingsView {
             }))
     }
 
+    fn render_library_layout_choice(&self, cx: &Context<Self>) -> RadioGroup {
+        let selected = self.settings_route.read(cx).preferences().library_layout;
+        RadioGroup::new("library-layout-group")
+            .aria_label("Library layout")
+            .axis(Axis::Horizontal)
+            .flex()
+            .gap_1()
+            .children(LibraryLayout::ALL.map(|layout| {
+                let select = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.settings_route.update(cx, |settings, cx| {
+                        settings.set_library_layout(layout, cx);
+                    });
+                });
+                choice(
+                    ("library-layout-option", layout.index()),
+                    layout.label(),
+                    layout == selected,
+                    false,
+                    cx,
+                )
+                .h(px(CONTROL_HEIGHT))
+                .px_3()
+                .flex()
+                .items_center()
+                .text_sm()
+                .on_change(move |_, event, window, cx| select(event, window, cx))
+                .child(layout.label())
+            }))
+    }
+
     fn render_appearance_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let resolved_label = if cx.theme().mode.is_dark() {
             "dark"
@@ -1163,12 +1209,23 @@ impl SettingsView {
         };
 
         settings_group("settings-section-Theme")
-            .accessibility_label("Theme")
+            .accessibility_label("Appearance")
             .child(settings_row(
                 "theme-preference-row",
                 "Theme",
                 preference_description,
                 self.render_theme_choice(cx),
+            ))
+            .child(Separator::horizontal())
+            .child(settings_row(
+                "library-layout-row",
+                "Library layout",
+                match self.settings_route.read(cx).preferences().library_layout {
+                    LibraryLayout::List => "Name and description on two lines.",
+                    LibraryLayout::Compact => "One line per item, to see more at once.",
+                    LibraryLayout::Grid => "Cards in three columns.",
+                },
+                self.render_library_layout_choice(cx),
             ))
             .when_some(
                 self.settings_route
@@ -1340,7 +1397,6 @@ impl SettingsView {
                     }),
             )
             .child(self.render_help_settings(cx))
-            .child(Self::render_troubleshooting_settings(cx))
     }
 
     fn render_help_settings(&self, cx: &Context<Self>) -> SettingsGroup {
@@ -1418,18 +1474,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (page, instruction_harness) = {
-            let settings = self.settings_route.read(cx);
-            (
-                settings.page(),
-                settings.instruction_target().map(|(_, harness)| *harness),
-            )
-        };
-        if page == SettingsPage::Harnesses
-            && let Some(harness) = instruction_harness
-        {
-            return self.render_harness_instruction_page(harness, cx);
-        }
+        let page = self.settings_route.read(cx).page();
         let content = match page {
             SettingsPage::General => self.render_general_settings(cx).into_any_element(),
             SettingsPage::Harnesses => v_flex()
@@ -1461,6 +1506,7 @@ impl Render for SettingsView {
                 ))
                 .child(self.agent_setup.clone())
                 .child(settings_panel("Teach your agents").child(self.kitling_skill.clone()))
+                .child(Self::render_troubleshooting_settings(cx))
                 .into_any_element(),
             // Built by the route observer before Evals first shows.
             SettingsPage::Evals => self
@@ -1474,7 +1520,7 @@ impl Render for SettingsView {
         };
         settings_page(
             page.label(),
-            None,
+            page.description().map(Into::into),
             SETTINGS_CONTENT_MAX_WIDTH,
             None,
             None,
@@ -1488,7 +1534,7 @@ pub(crate) struct SettingsSidebarView {
     settings_route: Entity<SettingsRoute>,
     parent: WeakEntity<SettingsView>,
     surface_mode: SidebarSurfaceMode,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl SettingsSidebarView {
@@ -1498,12 +1544,16 @@ impl SettingsSidebarView {
         surface_mode: SidebarSurfaceMode,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscription = cx.observe(&settings_route, |_, _, cx| cx.notify());
+        let account_runtime = settings_route.read(cx).account_runtime();
+        let subscriptions = [
+            cx.observe(&settings_route, |_, _, cx| cx.notify()),
+            cx.observe(&account_runtime, |_, _, cx| cx.notify()),
+        ];
         Self {
             settings_route,
             parent,
             surface_mode,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -1515,23 +1565,37 @@ impl SettingsSidebarView {
         &self,
         page: SettingsPage,
         selected: bool,
+        account_attention: bool,
+        update_pending: Option<&'static str>,
         cx: &gpui::App,
     ) -> SidebarMenuItem {
         let id = match page {
             SettingsPage::General => "settings-nav-general",
+            SettingsPage::Appearance => "settings-nav-appearance",
             SettingsPage::Harnesses => "settings-nav-harnesses",
+            SettingsPage::Sources => "settings-nav-sources",
             SettingsPage::Agents => "settings-nav-agents",
             SettingsPage::Evals => "settings-nav-evals",
-            SettingsPage::Sources => "settings-nav-sources",
-            SettingsPage::Appearance => "settings-nav-appearance",
             SettingsPage::Account => "settings-nav-account",
             SettingsPage::About => "settings-nav-about",
         };
         let parent = self.parent.clone();
-        sidebar_menu_item(page.label(), selected, cx)
+        let item = sidebar_menu_item(page.label(), selected, cx)
             .id(id)
             .icon(Icon::empty().path(page.icon_path()))
-            .on_click(move |_, _, cx| Self::emit(&parent, SettingsEvent::ShowPage(page), cx))
+            .on_click(move |_, _, cx| Self::emit(&parent, SettingsEvent::ShowPage(page), cx));
+        match page {
+            SettingsPage::Account if account_attention => item
+                .accessibility_label("Account, needs attention")
+                .suffix(|_, cx| attention_dot(cx.theme().warning)),
+            SettingsPage::About => match update_pending {
+                Some(pending) => item
+                    .accessibility_label(format!("About, {pending}"))
+                    .suffix(|_, cx| attention_dot(cx.theme().primary)),
+                None => item,
+            },
+            _ => item,
+        }
     }
 }
 
@@ -1548,9 +1612,22 @@ impl Render for SettingsSidebarView {
         let background = self
             .surface_mode
             .sidebar_child_background(cx.theme().sidebar);
-        let (current_page, return_route) = {
+        let (current_page, return_route, account_attention, update_pending) = {
             let settings = self.settings_route.read(cx);
-            (settings.page(), settings.return_route())
+            let account_runtime = settings.account_runtime();
+            let account = account_runtime.read(cx);
+            let account_attention = account_needs_attention(
+                &account.state(),
+                account.session_expired(),
+                account.auth_error().is_some(),
+            );
+            let update_pending = update_pending_label(&settings.update_status(cx));
+            (
+                settings.page(),
+                settings.return_route(),
+                account_attention,
+                update_pending,
+            )
         };
         let parent = self.parent.clone();
         let back_item = sidebar_menu_item(
@@ -1568,10 +1645,18 @@ impl Render for SettingsSidebarView {
             crate::shell::navigation::route_label(return_route)
         ))
         .on_click(move |_, _, cx| Self::emit(&parent, SettingsEvent::Leave, cx));
-        let settings_items = SettingsPage::ALL
-            .into_iter()
-            .map(|page| self.render_nav_item(page, page == current_page, cx))
-            .collect::<Vec<_>>();
+        let nav_item = |page| {
+            self.render_nav_item(
+                page,
+                page == current_page,
+                account_attention,
+                update_pending,
+                cx,
+            )
+        };
+        let app_items = SettingsPage::APP_PAGES.map(nav_item);
+        let library_items = SettingsPage::LIBRARY_PAGES.map(nav_item);
+        let account_items = SettingsPage::ACCOUNT_PAGES.map(nav_item);
         let sidebar_width = settings_sidebar_width(window);
         let sidebar = Sidebar::new("settings-navigation")
             .w(sidebar_width)
@@ -1581,9 +1666,10 @@ impl Render for SettingsSidebarView {
             .border_color(cx.theme().sidebar_border)
             .border_r_0()
             .children([
-                sidebar_section("Leave Settings", [back_item]),
-                // The visible heading sets the pages apart from Back, which is not a page.
-                sidebar_labeled_section("Settings", settings_items),
+                sidebar_bottom_divided_section("Leave Settings", [back_item], cx),
+                sidebar_labeled_section("Settings", app_items),
+                sidebar_divided_section("Library settings", library_items, cx),
+                sidebar_divided_section("Account and about", account_items, cx),
             ]);
         sidebar_frame(
             "settings-navigation-frame",
@@ -1596,8 +1682,6 @@ impl Render for SettingsSidebarView {
     }
 }
 
-#[path = "harness_instruction_page.rs"]
-mod instruction_page;
 #[path = "settings_controller.rs"]
 mod usage_history;
 
@@ -1696,5 +1780,47 @@ mod tests {
                 update_description(&gpui_updater::UpdateStatus::Errored(error.clone()), None);
             assert_eq!(description.as_ref(), expected, "{error}");
         }
+    }
+
+    #[gpui::test]
+    fn settings_sidebar_flags_an_expired_account_in_its_accessible_name(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::{SettingsRoute, SettingsSidebarView, SidebarSurfaceMode};
+        use desktop_app::account_session::AccountRuntime;
+        use gpui::{AppContext as _, ElementId, WeakEntity};
+
+        cx.update(gpui_component::init);
+        let account = cx.update(AccountRuntime::shared);
+        let route = cx.new(|cx| SettingsRoute::new(account.clone(), cx));
+        let (_sidebar, cx) = cx.add_window_view(|_, cx| {
+            SettingsSidebarView::new(
+                route,
+                WeakEntity::new_invalid(),
+                SidebarSurfaceMode::Solid,
+                cx,
+            )
+        });
+        let account_label = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|node| {
+                        node.path().ends_with(&[
+                            ElementId::from("settings-nav-account"),
+                            ElementId::from("sidebar-item"),
+                        ])
+                    })
+                    .and_then(|node| node.label().map(ToOwned::to_owned))
+            })
+        };
+        assert_eq!(account_label(cx).as_deref(), Some("Account"));
+        account.update(cx, AccountRuntime::mark_session_expired_for_test);
+        assert_eq!(
+            account_label(cx).as_deref(),
+            Some("Account, needs attention")
+        );
     }
 }

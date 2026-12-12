@@ -324,9 +324,15 @@ pub struct ResourcePage {
     pub offset: usize,
     pub limit: usize,
     pub total_count: usize,
+    /// How many of the query's matches are on, and how many off, whichever `off_filter` lists.
+    pub on_count: usize,
     pub off_count: usize,
     pub kind_counts: [usize; 4],
     pub harness_counts: Vec<(HarnessId, usize)>,
+    /// Tag counts and untagged count scoped to the query's kind, scope, status, and other
+    /// active filters (ignoring the tag filter itself).
+    pub tag_counts: Vec<(String, usize)>,
+    pub untagged_count: usize,
     pub entries: Vec<ResourceListEntry>,
 }
 
@@ -698,9 +704,12 @@ impl ResourcePage {
             offset: request.offset,
             limit: request.limit,
             total_count: 0,
+            on_count: 0,
             off_count: 0,
             kind_counts: [0; 4],
             harness_counts: Vec::new(),
+            tag_counts: Vec::new(),
+            untagged_count: 0,
             entries: Vec::new(),
         }
     }

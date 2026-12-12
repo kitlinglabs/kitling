@@ -24,16 +24,16 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::{DropdownMenu as _, PopupMenuItem},
     skeleton::Skeleton,
     v_flex,
 };
 
 use super::eval_setup::{
     self as copy, HarnessRow, ModelPick, ModelSlot, SetupForm, SetupMode, SetupPage, SetupProblem,
-    model_menu_label, other_model_label,
+    other_model_label,
 };
-use super::model_picker::{ModelCatalog, ModelPicker, ModelValue};
+use super::model_picker::{ModelPicker, ModelValue};
 use crate::features::harness_icons::icon;
 use crate::features::settings_layout::settings_panel;
 use domain::harness::HarnessId;
@@ -205,6 +205,19 @@ impl EvalSetupView {
         }
     }
 
+    pub(crate) fn pick_drafting_harness(
+        &mut self,
+        harness: domain::harness::HarnessId,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(form) = self.form_mut() {
+            form.pick_drafting_harness(harness);
+            self.touched = true;
+            self.changed(cx);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn pick(
         &mut self,
         slot: ModelSlot,
@@ -338,48 +351,13 @@ impl EvalSetupView {
             .when_some(problem_for(None), |this, message| {
                 this.child(problem_line("eval-setup-problem-harnesses", message, cx))
             });
-        let drafting =
-            settings_panel(copy::DRAFTING).child(form.drafting_menu.as_ref().map_or_else(
-                || {
-                    div()
-                        .id("eval-setup-no-claude-code")
-                        .test_support()
-                        .px_1()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(copy::NO_CLAUDE_CODE)
-                        .into_any_element()
-                },
-                |menu| {
-                    let change = |label: String| {
-                        drafting_button(label.into(), self.mode, menu, &form.drafting, &view)
-                    };
-                    let row = match self.mode {
-                        SetupMode::Gate => {
-                            SettingRow::new("eval-setup-drafting", form.drafting_line(&typed))
-                                .wide_description(true)
-                        }
-                        SetupMode::Settings => SettingRow::new(
-                            "eval-setup-drafting",
-                            display_name(HarnessId::ClaudeCode),
-                        )
-                        .leading(icon(HarnessId::ClaudeCode, cx.theme().mode.is_dark())),
-                    }
-                    .described(copy::DRAFTING_DETAIL)
-                    .field(change(match self.mode {
-                        SetupMode::Gate => copy::CHANGE.to_owned(),
-                        SetupMode::Settings => form.drafting_label(),
-                    }));
-                    v_flex()
-                        .gap_2()
-                        .child(row)
-                        .children(self.render_typed(ModelSlot::Drafting, &form.drafting))
-                        .when_some(problem_for(Some(ModelSlot::Drafting)), |this, message| {
-                            this.child(problem_line("eval-setup-problem-drafting", message, cx))
-                        })
-                        .into_any_element()
-                },
-            ));
+        let drafting = self.render_drafting_panel(
+            form,
+            problem_for(Some(ModelSlot::Drafting)),
+            &typed,
+            &view,
+            cx,
+        );
         v_flex()
             .gap_6()
             .child(harnesses)
@@ -394,6 +372,82 @@ impl EvalSetupView {
                 )
             })
             .into_any_element()
+    }
+
+    fn render_drafting_panel(
+        &self,
+        form: &SetupForm,
+        problem: Option<String>,
+        typed: &impl Fn(ModelSlot) -> String,
+        view: &WeakEntity<Self>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let eligible = form.helper_harnesses();
+        let body = form.drafting_row().map_or_else(
+            || {
+                let message = if form.has_ticked_harness() {
+                    copy::NO_HELPER_HARNESS
+                } else {
+                    copy::NO_ENABLED_HARNESS
+                };
+                div()
+                    .id("eval-setup-no-claude-code")
+                    .test_support()
+                    .px_1()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(message)
+                    .into_any_element()
+            },
+            |row| {
+                let harness = row.harness;
+                let picker_view = view.clone();
+                let model_picker = ModelPicker::new(
+                    "eval-setup-drafting-change",
+                    harness,
+                    row.catalog.clone(),
+                    form.drafting_value(),
+                    Rc::new(move |value, window, cx| {
+                        let _ = picker_view.update(cx, |view, cx| {
+                            view.pick(ModelSlot::Drafting, value, window, cx);
+                        });
+                    }),
+                );
+                let controls = if eligible.len() > 1 {
+                    let options: Vec<(HarnessId, &'static str)> =
+                        eligible.iter().map(|r| (r.harness, r.name)).collect();
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(drafting_harness_button(harness, options, view))
+                        .child(model_picker)
+                        .into_any_element()
+                } else {
+                    model_picker.into_any_element()
+                };
+                let row_el = match self.mode {
+                    SetupMode::Gate => {
+                        SettingRow::new("eval-setup-drafting", form.drafting_line(typed))
+                            .wide_description(true)
+                    }
+                    SetupMode::Settings => {
+                        SettingRow::new("eval-setup-drafting", display_name(harness))
+                            .leading(icon(harness, cx.theme().mode.is_dark()))
+                    }
+                }
+                .described(copy::DRAFTING_DETAIL)
+                .field(controls);
+                v_flex()
+                    .gap_2()
+                    .child(row_el)
+                    .children(self.render_typed(ModelSlot::Drafting, &form.drafting))
+                    .when_some(problem, |this, message| {
+                        this.child(problem_line("eval-setup-problem-drafting", message, cx))
+                    })
+                    .into_any_element()
+            },
+        );
+        settings_panel(copy::DRAFTING).child(body).into_any_element()
     }
 
     fn render_harness_row(
@@ -546,48 +600,33 @@ fn problem_line(id: impl Into<gpui::ElementId>, message: String, cx: &App) -> An
         .into_any_element()
 }
 
-/// Drafting and judging's button, which opens its model menu: Change beside the drafting line,
-/// or in Settings the model's name with a caret. It takes no effort, so it keeps a plain menu:
-/// Claude Code's models by name, and Other model ID…, the one it holds checked.
-fn drafting_button(
-    label: SharedString,
-    mode: SetupMode,
-    catalog: &ModelCatalog,
-    current: &ModelPick,
+/// Harness selector shown beside the drafting model picker when 2+ enabled harnesses support
+/// drafting and judging.
+fn drafting_harness_button(
+    current: HarnessId,
+    options: Vec<(HarnessId, &'static str)>,
     view: &WeakEntity<EvalSetupView>,
 ) -> impl IntoElement {
-    let (catalog, current, view) = (catalog.clone(), current.clone(), view.clone());
-    let on_pick = Rc::new(move |pick: ModelPick, window: &mut Window, cx: &mut App| {
-        let value = ModelValue { pick, effort: None };
-        let _ = view.update(cx, |view, cx| {
-            view.pick(ModelSlot::Drafting, value, window, cx);
-        });
-    });
-    let accessible = format!("{label}, {}", model_menu_label(ModelSlot::Drafting));
-    app_button("eval-setup-drafting-change", ButtonRole::Neutral)
+    let view = view.clone();
+    let label = display_name(current);
+    app_button("eval-setup-drafting-harness", ButtonRole::Neutral)
         .label(label)
         .outline()
-        .dropdown_caret(mode == SetupMode::Settings)
-        .accessibility_label(accessible)
+        .dropdown_caret(true)
+        .accessibility_label(format!("{label}, {}", copy::DRAFTING_HARNESS_LABEL))
         .dropdown_menu(move |popup, _, _| {
-            let item = |popup: PopupMenu, label: &str, pick: ModelPick| {
-                let on_pick = Rc::clone(&on_pick);
-                let checked = current == pick;
+            options.iter().fold(popup, |popup, (harness, name)| {
+                let harness = *harness;
+                let view = view.clone();
                 popup.item(
-                    PopupMenuItem::new(label.to_owned())
-                        .checked(checked)
-                        .on_click(move |_, window, cx| on_pick(pick.clone(), window, cx)),
+                    PopupMenuItem::new(*name)
+                        .checked(harness == current)
+                        .on_click(move |_, _, cx| {
+                            let _ = view
+                                .update(cx, |view, cx| view.pick_drafting_harness(harness, cx));
+                        }),
                 )
-            };
-            let popup = catalog.models.iter().fold(popup, |popup, model| {
-                item(popup, &model.name, ModelPick::Chosen(model.id.clone()))
-            });
-            let popup = if catalog.models.is_empty() {
-                popup
-            } else {
-                popup.separator()
-            };
-            item(popup, copy::OTHER_MODEL, ModelPick::Other)
+            })
         })
 }
 
@@ -615,7 +654,7 @@ impl Render for EvalSetupView {
                     .w_full()
                     .max_w(px(SETUP_WIDTH))
                     .mx_auto()
-                    .px_4()
+                    .px(px(desktop_ui::tokens::PAGE_GUTTER))
                     .py(px(64.))
                     .gap_6()
                     .child(

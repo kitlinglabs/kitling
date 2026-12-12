@@ -18,7 +18,12 @@ pub type Scenario = gpui_verify::scenario::Scenario<ScenarioRoute, Seed, ReadFau
 #[serde(rename_all = "snake_case")]
 pub enum ScenarioRoute {
     Setup,
-    Resources,
+    /// The Library opens on its Skills page; `resources` names it in older scenario files.
+    #[serde(alias = "resources")]
+    Skills,
+    Agents,
+    Commands,
+    Instructions,
     Prompts,
     Contexts,
     Discover,
@@ -32,7 +37,10 @@ impl ScenarioRoute {
     pub const fn route(self) -> Route {
         match self {
             Self::Setup => Route::Setup,
-            Self::Resources => Route::Resources,
+            Self::Skills => Route::Skills,
+            Self::Agents => Route::Agents,
+            Self::Commands => Route::Commands,
+            Self::Instructions => Route::Instructions,
             Self::Prompts => Route::Prompts,
             Self::Contexts => Route::Contexts,
             Self::Discover => Route::Discover,
@@ -47,7 +55,10 @@ impl gpui_verify::scenario::Route for ScenarioRoute {
     fn name(&self) -> &str {
         match self {
             Self::Setup => "setup",
-            Self::Resources => "resources",
+            Self::Skills => "skills",
+            Self::Agents => "agents",
+            Self::Commands => "commands",
+            Self::Instructions => "instructions",
             Self::Prompts => "prompts",
             Self::Contexts => "contexts",
             Self::Discover => "discover",
@@ -71,6 +82,10 @@ pub enum Seed {
     Fixture(String),
     EvalsNotSetUp,
     ClaudeCodeInstalled,
+    /// The fixture Library open on a Project that adds two skills and this many agents.
+    Project {
+        agents: usize,
+    },
     /// A copy of a person's own Library, made by `cargo xtask verify --library-copy`: its
     /// paths rewritten into the sandbox and scanned before the frame starts. Only ad hoc
     /// scenarios use it (they name the person's Resources): no registered scenario, never CI.
@@ -113,7 +128,7 @@ mod tests {
             r#"{"id":"adhoc/search","route":"resources","seed":{"fixture":"library"},
                 "acts":[{"key":"cmd-k"}]}"#,
         )?;
-        assert_eq!(scenario.route, ScenarioRoute::Resources);
+        assert_eq!(scenario.route, ScenarioRoute::Skills);
         assert_eq!(scenario.seed, Seed::Fixture(LIBRARY_FIXTURE.to_owned()));
         assert!(matches!(scenario.acts[0], Act::Key(_)));
         let empty: Scenario = serde_json::from_str(

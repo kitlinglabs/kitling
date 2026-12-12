@@ -6,7 +6,6 @@
 
 use super::instruction_history::InstructionChange;
 use crate::presenters::{ResourceSaveFailure, resource_save_failure, submission_error_message};
-use crate::routes::library::library_projection::KindFilter;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resource_editor::drafts::{
@@ -387,7 +386,7 @@ impl ResourceEditorController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let return_scope = create_context.map_or(KindFilter::All, |context| context.return_scope);
+        let created = create_context.map(|context| context.kind);
         self.creation.end_creation();
         self.update_state(cx, |route| {
             route.clear();
@@ -431,7 +430,7 @@ impl ResourceEditorController {
         // The shell shows the saved Resource and records the navigation.
         cx.emit(ResourceEditorEvent::Saved {
             resource_id: saved.resource_id,
-            return_scope,
+            created,
             read_model: saved.read_model,
         });
     }

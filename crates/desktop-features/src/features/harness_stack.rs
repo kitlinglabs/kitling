@@ -4,22 +4,38 @@ use std::sync::Arc;
 
 use domain::harness::HarnessId;
 use gpui::{
-    App, ElementId, IntoElement, RenderOnce, Role, SharedString, StyleRefinement, Styled, Window,
-    div, prelude::*, px, relative,
+    App, ElementId, Hsla, IntoElement, RenderOnce, Role, SharedString, StyleRefinement, Styled,
+    Window, div, prelude::*, px, relative,
 };
 use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
 use gpui_component::{ActiveTheme as _, StyledExt as _, h_flex, tooltip::Tooltip};
 
 use crate::features::harness_icons;
 
-/// Outer diameter of each avatar disc, including its 2 px background cutout ring.
-const AVATAR_SIZE_PX: f32 = 24.;
 /// Width of the background cutout ring around each disc (`border_2`).
 const AVATAR_RING_PX: f32 = 2.;
-/// Horizontal overlap between adjacent discs in the stack.
-const AVATAR_OVERLAP_PX: f32 = 6.;
-/// Brand mark size centered inside each disc's inner well.
-const AVATAR_ICON_SIZE_PX: f32 = 12.;
+
+/// The disc geometry: outer diameter (cutout ring included), overlap, and brand-mark size.
+#[derive(Clone, Copy)]
+struct DiscSize {
+    disc: f32,
+    overlap: f32,
+    icon: f32,
+}
+
+/// The detail pane's `Harnesses` fact.
+const REGULAR: DiscSize = DiscSize {
+    disc: 24.,
+    overlap: 6.,
+    icon: 12.,
+};
+
+/// The sidebar footer's harnesses button, at the scale of the sidebar's 13 px labels.
+const SMALL: DiscSize = DiscSize {
+    disc: 20.,
+    overlap: 5.,
+    icon: 10.,
+};
 /// Font size of the `+N` label inside the overflow disc.
 const OVERFLOW_TEXT_SIZE_PX: f32 = 10.;
 /// Default maximum number of visible harness discs before collapsing the remainder into `+N`.
@@ -35,6 +51,8 @@ pub struct HarnessAvatarStack {
     id: ElementId,
     harnesses: Arc<[HarnessId]>,
     limit: usize,
+    size: DiscSize,
+    cutout: Option<Hsla>,
     style: StyleRefinement,
 }
 
@@ -46,8 +64,26 @@ impl HarnessAvatarStack {
             id: id.into(),
             harnesses: harnesses.into(),
             limit: DEFAULT_LIMIT,
+            size: REGULAR,
+            cutout: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Smaller discs, for the sidebar footer.
+    #[must_use]
+    pub const fn small(mut self) -> Self {
+        self.size = SMALL;
+        self
+    }
+
+    /// The surface the stack sits on, which each disc's ring cuts out of the one before it.
+    /// Defaults to the window background; a stack on a tinted band or the sidebar passes that
+    /// surface so the overlap shows no halo.
+    #[must_use]
+    pub const fn cutout(mut self, surface: Hsla) -> Self {
+        self.cutout = Some(surface);
+        self
     }
 
     /// Sets the maximum number of visible harness discs before showing a `+N` overflow disc.
@@ -73,6 +109,10 @@ impl RenderOnce for HarnessAvatarStack {
         let overflow = (self.limit > 0 && self.harnesses.len() > self.limit)
             .then(|| &self.harnesses[visible_count..]);
         let parent_id = Arc::new(self.id.clone());
+        let disc = Disc {
+            size: self.size,
+            cutout: self.cutout.unwrap_or(cx.theme().background),
+        };
 
         let stack = h_flex()
             .items_center()
@@ -88,7 +128,13 @@ impl RenderOnce for HarnessAvatarStack {
                     SharedString::new_static("overflow"),
                 );
                 let tooltip_text = joined_names(rest);
-                this.child(overflow_disc(overflow_id, rest.len(), tooltip_text, cx))
+                this.child(overflow_disc(
+                    overflow_id,
+                    rest.len(),
+                    tooltip_text,
+                    disc,
+                    cx,
+                ))
             })
             .children(
                 self.harnesses
@@ -102,7 +148,7 @@ impl RenderOnce for HarnessAvatarStack {
                             Arc::clone(&parent_id),
                             SharedString::from(format!("item-{ix}")),
                         );
-                        harness_disc(disc_id, harness, ix > 0, is_dark, cx)
+                        harness_disc(disc_id, harness, ix > 0, is_dark, disc, cx)
                     }),
             );
 
@@ -128,25 +174,33 @@ fn joined_names(harnesses: &[HarnessId]) -> SharedString {
     joined.into()
 }
 
+/// One disc's size and the surface its ring cuts out.
+#[derive(Clone, Copy)]
+struct Disc {
+    size: DiscSize,
+    cutout: Hsla,
+}
+
 fn harness_disc(
     id: ElementId,
     harness: HarnessId,
     overlap: bool,
     is_dark: bool,
+    disc: Disc,
     cx: &App,
 ) -> impl IntoElement {
     let name = runtime::harness_catalog::display_name(harness);
     div()
         .id(id)
         .flex()
-        .size(px(AVATAR_SIZE_PX))
+        .size(px(disc.size.disc))
         .flex_none()
         .rounded_full()
         .border_2()
-        .border_color(cx.theme().background)
-        .bg(cx.theme().background)
+        .border_color(disc.cutout)
+        .bg(disc.cutout)
         .aria_hidden(true)
-        .when(overlap, |this| this.ms(px(-AVATAR_OVERLAP_PX), cx))
+        .when(overlap, |this| this.ms(px(-disc.size.overlap), cx))
         .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
         .child(
             div()
@@ -162,7 +216,7 @@ fn harness_disc(
                 .child(harness_icons::icon_with_size(
                     harness,
                     is_dark,
-                    px(AVATAR_ICON_SIZE_PX),
+                    px(disc.size.icon),
                 )),
         )
 }
@@ -171,19 +225,20 @@ fn overflow_disc(
     id: ElementId,
     count: usize,
     tooltip_text: SharedString,
+    disc: Disc,
     cx: &App,
 ) -> impl IntoElement {
     div()
         .id(id)
         .flex()
-        .size(px(AVATAR_SIZE_PX))
+        .size(px(disc.size.disc))
         .flex_none()
         .rounded_full()
         .border_2()
-        .border_color(cx.theme().background)
-        .bg(cx.theme().background)
+        .border_color(disc.cutout)
+        .bg(disc.cutout)
         .aria_hidden(true)
-        .ms(px(-AVATAR_OVERLAP_PX), cx)
+        .ms(px(-disc.size.overlap), cx)
         .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
         .child(
             div()

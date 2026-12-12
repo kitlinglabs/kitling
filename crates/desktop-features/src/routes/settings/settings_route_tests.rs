@@ -287,3 +287,49 @@ fn sources_invalidated_while_loading_still_finish_loading(cx: &mut TestAppContex
         "loading skeletons must clear once the re-read finishes"
     );
 }
+
+/// Settings › General › Open files in offers Automatic and the editors on this Mac, and the choice
+/// decides where every file opens; without a code editor there is nothing to choose.
+#[gpui::test]
+fn open_files_in_offers_the_installed_editors(cx: &mut TestAppContext) {
+    use crate::test_harness::{RecordedEditors, redraw};
+    use desktop_app::editors::{Editor, open_with};
+
+    let _editors = cx.update(|cx| RecordedEditors::install(&[Editor::Cursor, Editor::Zed], cx));
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = open_library(cx, &library);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_settings(&crate::actions::ShowSettings, window, cx);
+    });
+    settle_library(cx);
+    let button = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            desktop_ui::rendered_node(window, "settings-editor")
+                .label()
+                .map(str::to_owned)
+        })
+    };
+    assert_eq!(button(cx).as_deref(), Some("Open files in, Automatic"));
+    click("settings-editor", cx);
+    redraw(cx);
+    let zed = cx.update(|window, _| {
+        let nodes = gpui_base::test_support::snapshots(window);
+        for name in ["Automatic", "Cursor", "Zed"] {
+            assert!(
+                nodes.iter().any(|node| node.label() == Some(name)),
+                "the menu offers {name}"
+            );
+        }
+        nodes
+            .iter()
+            .find(|node| node.label() == Some("Zed"))
+            .map_or_else(|| panic!("no Zed"), |node| node.bounds().center())
+    });
+    cx.simulate_click(zed, gpui::Modifiers::default());
+    settle_library(cx);
+    assert_eq!(button(cx).as_deref(), Some("Open files in, Zed"));
+    cx.update(|_, cx| {
+        let label = open_with(std::path::Path::new("AGENTS.md"), cx).label();
+        assert_eq!(label, "Open in Zed");
+    });
+}

@@ -1,0 +1,603 @@
+//! The Instructions page: the Library's global instruction files beside the inline instruction
+//! editor. Opening a file goes to the Resource editor, which settles unsaved changes first;
+//! whenever no file is open (the page was just entered, a save or Discard closed the editor),
+//! the page opens the one last shown, else the first.
+
+use crate::features::collection_route::{PaneLayout, pane_toolbar, route_root};
+use crate::features::retry::load_failed;
+use crate::routes::library::library_projection::{
+    GlobalInstructionSummary, global_instruction_summaries_from_read_model,
+};
+use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::resource_editor::editor_controller::ResourceEditorController;
+use crate::routes::resource_editor::{
+    ResourceEditorBodyView, ResourceEditorHost, ResourceEditorMode,
+};
+use crate::routes::resources::resource_route::ResourceRoute;
+use crate::routes::settings::settings_route::SettingsRoute;
+use crate::routes::usage::usage_presenters::join_names;
+use crate::shell::shell_state::ShellState;
+use desktop_app::navigation::Route;
+use desktop_app::supervisor::ApplicationSupervisor;
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::controls::{segmented_choice, segmented_radio_group};
+use desktop_ui::primitives::empty_state::EmptyState;
+use desktop_ui::primitives::list_row::list_row_selection;
+use desktop_ui::primitives::window_drag::WindowDrag;
+use desktop_ui::tokens::PAGE_GUTTER;
+use domain::harness::HarnessId;
+use domain::identifiers::ResourceId;
+use domain::resource::ResourceKind;
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, Role,
+    SharedString, Window, div, prelude::*, px,
+};
+use gpui_component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+
+pub(crate) const INSTRUCTIONS_TITLE: &str = "Instructions";
+
+const INSTRUCTIONS_LOAD_FAILED: &str = "Couldn’t load these instructions";
+
+const LIST_WIDTH: f32 = 236.;
+
+pub(crate) struct InstructionsView {
+    library_route: Entity<LibraryRoute>,
+    resource_route: Entity<ResourceRoute>,
+    settings_route: Entity<SettingsRoute>,
+    shell_state: Entity<ShellState>,
+    resource_editor: Option<Entity<ResourceEditorController>>,
+    editor_body: Option<Entity<ResourceEditorBodyView>>,
+    /// The file last shown, which the page reopens after a save or Discard closes it.
+    selected: Option<ResourceId>,
+    pane_layout: PaneLayout,
+    window_drag: WindowDrag,
+    focus_handle: FocusHandle,
+}
+
+/// The harness an entry opens for: the first that reads it.
+fn entry_harness(entry: &GlobalInstructionSummary) -> Option<HarnessId> {
+    entry.harnesses.first().copied()
+}
+
+/// "Claude Code, Cursor and Pi": who reads the file.
+fn readers_label(entry: &GlobalInstructionSummary) -> String {
+    let names = entry
+        .harnesses
+        .iter()
+        .copied()
+        .map(runtime::harness_catalog::display_name)
+        .collect::<Vec<_>>();
+    join_names(&names)
+}
+
+/// The enabled harnesses on this Mac that take instructions and read none yet: each can start
+/// one.
+fn harnesses_without_instructions(
+    entries: &[GlobalInstructionSummary],
+    settings: &SettingsRoute,
+    cx: &App,
+) -> Vec<HarnessId> {
+    let desired = settings
+        .preferences()
+        .setup
+        .harness_configuration()
+        .snapshot();
+    let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {
+        return Vec::new();
+    };
+    let read_model = supervisor.harness_availability().read(cx).read_model();
+    read_model
+        .harnesses
+        .iter()
+        .filter(|observation| {
+            observation.detected
+                && desired.is_enabled_for_detection(observation.harness, observation.detected)
+                && runtime::harness_catalog::supports_kind(
+                    observation.harness,
+                    ResourceKind::Instruction,
+                )
+                && !entries
+                    .iter()
+                    .any(|entry| entry.harnesses.contains(&observation.harness))
+        })
+        .map(|observation| observation.harness)
+        .collect()
+}
+
+impl InstructionsView {
+    pub(crate) fn new(
+        library_route: Entity<LibraryRoute>,
+        resource_route: Entity<ResourceRoute>,
+        settings_route: Entity<SettingsRoute>,
+        shell_state: Entity<ShellState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe_in(&library_route, window, |this, _, window, cx| {
+            this.ensure_open(window, cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe_in(&settings_route, window, |this, _, window, cx| {
+            this.ensure_open(window, cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe_in(&shell_state, window, |this, _, window, cx| {
+            this.ensure_open(window, cx);
+        })
+        .detach();
+        cx.observe(&resource_route, |_, _, cx| cx.notify()).detach();
+        Self {
+            library_route,
+            resource_route,
+            settings_route,
+            shell_state,
+            resource_editor: None,
+            editor_body: None,
+            selected: None,
+            pane_layout: PaneLayout::default(),
+            window_drag: WindowDrag::default(),
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    pub(crate) fn attach_editor(
+        &mut self,
+        resource_editor: &Entity<ResourceEditorController>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = resource_editor.read(cx).state().clone();
+        let body = cx.new(|cx| {
+            ResourceEditorBodyView::new(
+                resource_editor.downgrade(),
+                &state,
+                ResourceEditorMode::EditSheet,
+                ResourceEditorHost::InlinePage,
+                cx,
+            )
+        });
+        // A save or Discard closes the editor: the page opens its file again.
+        cx.observe_in(&state, window, |this, _, window, cx| {
+            this.ensure_open(window, cx);
+            cx.notify();
+        })
+        .detach();
+        self.resource_editor = Some(resource_editor.clone());
+        self.editor_body = Some(body);
+        self.ensure_open(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_pane_layout(&mut self, layout: PaneLayout, cx: &mut Context<Self>) {
+        if self.pane_layout != layout {
+            self.pane_layout = layout;
+            cx.notify();
+        }
+    }
+
+    fn entries(&self, cx: &App) -> Vec<GlobalInstructionSummary> {
+        global_instruction_summaries_from_read_model(
+            self.library_route
+                .read(cx)
+                .model()
+                .library_status_read_model
+                .as_deref(),
+            None,
+        )
+    }
+
+    /// The file open or opening, if any.
+    fn shown(&self, cx: &App) -> Option<ResourceId> {
+        let settings = self.settings_route.read(cx);
+        settings
+            .pending_instruction()
+            .or_else(|| settings.instruction_target())
+            .and_then(|(id, _)| id.clone())
+    }
+
+    fn editor_open(&self, cx: &App) -> bool {
+        self.resource_editor
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).intent(cx).is_some())
+    }
+
+    /// Opens the file last shown, else the first, while the page shows and nothing is open.
+    fn ensure_open(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(shown) = self.shown(cx) {
+            self.selected = Some(shown);
+        }
+        let Some(editor) = self.resource_editor.clone() else {
+            return;
+        };
+        if self.shell_state.read(cx).route() != Route::Instructions || self.editor_open(cx) {
+            return;
+        }
+        {
+            let settings = self.settings_route.read(cx);
+            if settings.pending_instruction().is_some() || settings.instruction_target().is_some() {
+                return;
+            }
+        }
+        let entries = self.entries(cx);
+        let entry = self
+            .selected
+            .as_ref()
+            .and_then(|selected| entries.iter().find(|entry| entry.id == *selected))
+            .or_else(|| entries.first());
+        let Some((resource_id, harness)) =
+            entry.and_then(|entry| Some((entry.id.clone(), entry_harness(entry)?)))
+        else {
+            return;
+        };
+        // Deferred: the observers that call this run inside the editor's own updates.
+        window.defer(cx, move |window, cx| {
+            editor.update(cx, |editor, cx| {
+                if editor.intent(cx).is_none() {
+                    editor.open_harness_instruction(harness, resource_id, window, cx);
+                }
+            });
+        });
+    }
+
+    fn open(&self, entry: &GlobalInstructionSummary, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(editor), Some(harness)) = (self.resource_editor.clone(), entry_harness(entry))
+        else {
+            return;
+        };
+        let resource_id = entry.id.clone();
+        editor.update(cx, |editor, cx| {
+            editor.open_harness_instruction(harness, resource_id, window, cx);
+        });
+    }
+
+    fn create(&self, harness: HarnessId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.resource_editor.clone() else {
+            return;
+        };
+        editor.update(cx, |editor, cx| {
+            editor.new_harness_instruction(harness, window, cx);
+        });
+    }
+
+    /// New on this page: instructions for the first enabled harness that reads none.
+    pub(crate) fn create_for_next_harness(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = self.entries(cx);
+        if let Some(harness) =
+            harnesses_without_instructions(&entries, self.settings_route.read(cx), cx)
+                .first()
+                .copied()
+        {
+            self.create(harness, window, cx);
+        }
+    }
+
+    fn retry(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.resource_editor {
+            editor.update(cx, |editor, cx| {
+                editor.retry_harness_instruction(window, cx);
+            });
+        }
+    }
+
+    fn step_selection(&self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = self.entries(cx);
+        if entries.is_empty() {
+            return;
+        }
+        let current = self
+            .selected
+            .as_ref()
+            .and_then(|selected| entries.iter().position(|entry| entry.id == *selected))
+            .unwrap_or(0);
+        let next = current.saturating_add_signed(step).min(entries.len() - 1);
+        if next != current {
+            self.open(&entries[next], window, cx);
+        }
+    }
+
+    fn render_list(
+        &self,
+        entries: &[GlobalInstructionSummary],
+        missing: &[HarnessId],
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        v_flex()
+            .id("instructions-list-pane")
+            .w(px(LIST_WIDTH))
+            .flex_none()
+            .h_full()
+            .min_h_0()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .child(
+                pane_toolbar(
+                    &self.window_drag,
+                    Some(div().text_sm().font_semibold().child(INSTRUCTIONS_TITLE)),
+                    div(),
+                )
+                .border_b_1()
+                .border_color(cx.theme().border),
+            )
+            .child(
+                v_flex()
+                    .id("instructions-list")
+                    .role(Role::ListBox)
+                    .aria_label("Global instructions")
+                    .track_focus(&self.focus_handle)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        match event.keystroke.key.as_str() {
+                            "up" => this.step_selection(-1, window, cx),
+                            "down" => this.step_selection(1, window, cx),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .py_1()
+                    .children(entries.iter().map(|entry| {
+                        let selected = self.selected.as_ref() == Some(&entry.id);
+                        let readers = readers_label(entry);
+                        let open_entry = entry.clone();
+                        list_row_selection(
+                            SharedString::from(format!("instruction-entry-{}", entry.id.as_str())),
+                            format!("{}, used by {readers}", entry.filename),
+                            selected,
+                            cx,
+                        )
+                        .px(px(PAGE_GUTTER))
+                        .py_2()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open(&open_entry, window, cx);
+                        }))
+                        .child(
+                            v_flex()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_medium()
+                                        .truncate()
+                                        .child(entry.filename.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .truncate()
+                                        .child(readers),
+                                ),
+                        )
+                    })),
+            )
+            .when(!missing.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        .flex_none()
+                        .gap_1()
+                        .px(px(PAGE_GUTTER))
+                        .py_3()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .children(missing.iter().copied().map(|harness| {
+                            let name = runtime::harness_catalog::display_name(harness);
+                            app_button(
+                                SharedString::from(format!(
+                                    "new-instructions-{}",
+                                    harness.wire_value()
+                                )),
+                                ButtonRole::Neutral,
+                            )
+                            .label(format!("New for {name}"))
+                            .w_full()
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.create(harness, window, cx);
+                                },
+                            ))
+                        })),
+                )
+            })
+    }
+
+    fn render_switcher(
+        &self,
+        entries: &[GlobalInstructionSummary],
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        segmented_radio_group("instructions-switcher", "Global instructions", cx).children(
+            entries.iter().map(|entry| {
+                let open_entry = entry.clone();
+                let open = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    this.open(&open_entry, window, cx);
+                });
+                segmented_choice(
+                    SharedString::from(format!(
+                        "instructions-switcher-option-{}",
+                        entry.id.as_str()
+                    )),
+                    entry.filename.clone(),
+                    self.selected.as_ref() == Some(&entry.id),
+                    false,
+                    cx,
+                )
+                .px_3()
+                .py_1()
+                .text_sm()
+                .on_change(move |_, event, window, cx| open(event, window, cx))
+                .child(entry.filename.clone())
+            }),
+        )
+    }
+
+    fn render_editor_pane(
+        &self,
+        entries: &[GlobalInstructionSummary],
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let editor_open = self.editor_open(cx);
+        let target = self.settings_route.read(cx).instruction_target().is_some();
+        let failed =
+            !editor_open && target && self.resource_route.read(cx).inspector().error().is_some();
+        let stacked = self.pane_layout == PaneLayout::Stacked;
+        v_flex()
+            .id("instructions-editor-pane")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .min_h_0()
+            .when(stacked && entries.len() > 1, |this| {
+                this.child(
+                    h_flex()
+                        .w_full()
+                        .flex_none()
+                        .px(px(PAGE_GUTTER))
+                        .py_2()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(self.render_switcher(entries, cx)),
+                )
+            })
+            .when(editor_open, |this| this.children(self.editor_body.clone()))
+            .when(!editor_open, |this| {
+                this.child(
+                    pane_toolbar(&self.window_drag, Option::<gpui::Div>::None, div())
+                        .border_b_1()
+                        .border_color(cx.theme().border),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .px(px(PAGE_GUTTER))
+                        .pt_5()
+                        .pb_4()
+                        .when(failed, |this| {
+                            this.child(load_failed(
+                                "instructions-error",
+                                INSTRUCTIONS_LOAD_FAILED,
+                                "retry-instructions",
+                                cx.listener(|this, _, window, cx| this.retry(window, cx)),
+                            ))
+                        })
+                        .when(!failed, |this| {
+                            this.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Loading instructions"),
+                            )
+                        }),
+                )
+            })
+    }
+
+    fn render_empty(missing: &[HarnessId], cx: &Context<Self>) -> impl IntoElement {
+        let first = missing.first().copied();
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .child(
+                EmptyState::new(
+                    "instructions-empty",
+                    "No global instructions yet",
+                    "Global instructions load at the start of every session, in every project.",
+                )
+                .when_some(first, |this, harness| {
+                    this.action(
+                        app_button("new-instructions", ButtonRole::Primary)
+                            .label(format!(
+                                "New for {}",
+                                runtime::harness_catalog::display_name(harness)
+                            ))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.create(harness, window, cx);
+                            })),
+                    )
+                }),
+            )
+    }
+}
+
+impl Focusable for InstructionsView {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for InstructionsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let entries = self.entries(cx);
+        let missing = harnesses_without_instructions(&entries, self.settings_route.read(cx), cx);
+        // A file open, opening, or new shows even with nothing to list it yet.
+        let busy = self.editor_open(cx) || {
+            let settings = self.settings_route.read(cx);
+            settings.instruction_target().is_some() || settings.pending_instruction().is_some()
+        };
+        let stacked = self.pane_layout == PaneLayout::Stacked;
+        route_root(
+            "instructions-route",
+            "instructions-heading",
+            INSTRUCTIONS_TITLE,
+        )
+        .flex_col()
+        .bg(cx.theme().background)
+        .child(if entries.is_empty() && !busy {
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    pane_toolbar(
+                        &self.window_drag,
+                        Some(div().text_sm().font_semibold().child(INSTRUCTIONS_TITLE)),
+                        div(),
+                    )
+                    .border_b_1()
+                    .border_color(cx.theme().border),
+                )
+                .child(Self::render_empty(&missing, cx))
+                .into_any_element()
+        } else {
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .items_start()
+                .when(!stacked && !entries.is_empty(), |this| {
+                    this.child(self.render_list(&entries, &missing, cx))
+                })
+                .child(self.render_editor_pane(&entries, cx))
+                .into_any_element()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_names_every_harness_that_reads_it() {
+        let Ok(id) = ResourceId::try_new("res_1".to_owned()) else {
+            panic!("a valid id");
+        };
+        let entry = GlobalInstructionSummary {
+            bundle_digest: String::new(),
+            id,
+            filename: "AGENTS.md".into(),
+            harnesses: vec![HarnessId::Codex, HarnessId::Cursor, HarnessId::Pi],
+        };
+        assert_eq!(readers_label(&entry), "Codex, Cursor and Pi");
+        assert_eq!(entry_harness(&entry), Some(HarnessId::Codex));
+    }
+}

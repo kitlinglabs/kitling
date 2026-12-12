@@ -1,6 +1,7 @@
+use crate::editors::Editor;
 use crate::host::Host;
 use crate::preferences::{
-    AppearancePreferences, InertPreferences, PreferenceStore, ThemePreference,
+    AppearancePreferences, InertPreferences, LibraryLayout, PreferenceStore, ThemePreference,
 };
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Global, Subscription, Task};
@@ -469,6 +470,34 @@ pub fn set_theme(theme: ThemePreference, cx: &mut App) {
     let store = Host::get(cx).preferences;
     drop(change_appearance(
         |appearance| appearance.theme = theme,
+        cx,
+        move |appearance| store.save_appearance(appearance),
+    ));
+}
+
+/// How the Library pages lay out their Resources.
+pub fn library_layout(cx: &App) -> LibraryLayout {
+    current_appearance(cx).0.library_layout
+}
+
+pub fn set_library_layout(layout: LibraryLayout, cx: &mut App) {
+    let store = Host::get(cx).preferences;
+    drop(change_appearance(
+        |appearance| appearance.library_layout = layout,
+        cx,
+        move |appearance| store.save_appearance(appearance),
+    ));
+}
+
+/// The app files open in; `None` is Automatic.
+pub fn editor(cx: &App) -> Option<Editor> {
+    current_appearance(cx).0.editor
+}
+
+pub fn set_editor(editor: Option<Editor>, cx: &mut App) {
+    let store = Host::get(cx).preferences;
+    drop(change_appearance(
+        |appearance| appearance.editor = editor,
         cx,
         move |appearance| store.save_appearance(appearance),
     ));

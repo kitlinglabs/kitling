@@ -1,10 +1,11 @@
 use crate::features::relative_time::{AgoStyle, ago};
 use crate::features::resource_components::kind_label;
-use crate::routes::library::library_route::LibraryCollectionView;
+use crate::routes::library::library_projection::KindFilter;
 use crate::routes::resources::resource_presenters::{
     NOT_INSTALLED_ANYWHERE_PHRASE, OFF, harness_resource_status_label,
     resource_description_summary, turn_off_label,
 };
+use desktop_app::preferences::LibraryLayout;
 use desktop_ui::tokens::RESOURCE_GRID_COLUMNS;
 use domain::harness::HarnessId;
 use engine::{
@@ -26,14 +27,11 @@ pub enum ResourceListPresentation {
 }
 
 impl ResourceListPresentation {
-    pub(crate) const fn collection_view(
-        self,
-        preferred: LibraryCollectionView,
-    ) -> LibraryCollectionView {
-        // Beside the details there is no room for cards, and the view switcher is hidden; the
-        // collection alone (a full canvas, or a narrow window's one pane) shows any view.
+    pub(crate) const fn collection_view(self, preferred: LibraryLayout) -> LibraryLayout {
+        // Beside the details there is no room for cards; the collection alone (a full canvas, or
+        // a narrow window's one pane) shows any layout.
         match (self, preferred) {
-            (Self::MasterDetail, LibraryCollectionView::Grid) => LibraryCollectionView::List,
+            (Self::MasterDetail, LibraryLayout::Grid) => LibraryLayout::List,
             _ => preferred,
         }
     }
@@ -146,6 +144,19 @@ pub(crate) fn resource_count_label(count: usize) -> String {
     crate::presenters::counted(count, "resource", "resources")
 }
 
+/// A count in the page's own noun: "128 skills" on Skills, "128 resources" on a page of several
+/// kinds.
+pub(crate) fn kind_count_label(kind: KindFilter, count: usize) -> String {
+    let (one, many) = match kind {
+        KindFilter::Skill => ("skill", "skills"),
+        KindFilter::Agent => ("agent", "agents"),
+        KindFilter::Command => ("command", "commands"),
+        KindFilter::Instruction => ("instruction", "instructions"),
+        KindFilter::All => ("resource", "resources"),
+    };
+    crate::presenters::counted(count, one, many)
+}
+
 pub(crate) fn resource_list_label(scope: &str, count: usize) -> String {
     format!(
         "{scope}, {}",
@@ -225,10 +236,8 @@ pub(crate) const fn resource_sort_shows_usage(sort: ResourceSort) -> bool {
 
 pub(crate) fn rows_show_kind_icon(
     filter: crate::routes::library::library_projection::KindFilter,
-    operator: engine::queries::ResourceFilterOperator,
 ) -> bool {
     filter == crate::routes::library::library_projection::KindFilter::All
-        || operator == engine::queries::ResourceFilterOperator::IsNot
 }
 
 pub(crate) fn resource_usage_label(insights: &ResourceInsightSummary, now_ms: i64) -> String {

@@ -894,7 +894,7 @@ impl Render for SourcesSettingsView {
         let check_failed = self.sources.read(cx).check_failed();
         v_flex()
             .id("sources-settings")
-            .gap_4()
+            .gap_6()
             // The page heading already says "Sources", so this group has no title of its own.
             .child(settings_group("settings-section-daily-checks").child(switch))
             .when_some(github, |this, github| {

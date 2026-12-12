@@ -112,6 +112,7 @@ pub(super) const fn status_icon(kind: StatusKind) -> (IconName, Tone) {
         StatusKind::Better => (IconName::ArrowUp, Tone::Success),
         StatusKind::Worse => (IconName::ArrowDown, Tone::Error),
         StatusKind::Problem => (IconName::TriangleAlert, Tone::Warning),
+        StatusKind::Danger => (IconName::TriangleAlert, Tone::Error),
         StatusKind::Neutral => (IconName::Minus, Tone::Neutral),
     }
 }

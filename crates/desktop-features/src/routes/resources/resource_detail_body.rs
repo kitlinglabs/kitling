@@ -10,9 +10,8 @@ use super::{ResourceDetailEvent, ResourceDetailView, emit_on_click};
 use crate::routes::resources::resource_inspector::{ResourceContentKind, ResourceInspectorView};
 use crate::routes::resources::resource_presenters::{
     DeliveryException, FollowBanner, InstallationFact, PermissionsFact,
-    RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, RESOURCE_CONTENT_PARAGRAPH_GAP_REM,
-    RESOURCE_CONTENT_VERTICAL_PADDING_PX, RESOURCE_DETAIL_READER_MAX_WIDTH, resource_markdown,
-    resource_text_style,
+    RESOURCE_CONTENT_PARAGRAPH_GAP_REM, RESOURCE_CONTENT_VERTICAL_PADDING_PX,
+    RESOURCE_DETAIL_READER_MAX_WIDTH, resource_markdown, resource_text_style,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::document_accessibility::document_accessibility;
@@ -34,6 +33,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(super) struct DetailSummary {
     pub(super) kind: ResourceKind,
+    pub(super) show_type: bool,
     pub(super) harnesses: Arc<[HarnessId]>,
     /// What waits for the user's yes on this Resource. Shown before, and instead of, the
     /// follow banner: one banner at a time.
@@ -78,6 +78,7 @@ impl DetailSummary {
             .chain([
                 FactsStrip {
                     kind: self.kind,
+                    show_type: self.show_type,
                     harnesses: self.harnesses,
                     invocation: self.invocation,
                     versions: self.versions,
@@ -100,6 +101,12 @@ impl DetailSummary {
                     inspector,
                 }
                 .into_any_element(),
+                // The band's inner hairline: the facts above, when agents use it below.
+                div()
+                    .h(px(1.))
+                    .w_full()
+                    .bg(cx.theme().border)
+                    .into_any_element(),
                 render_resource_description(self.description, cx),
             ])
             .collect()
@@ -112,6 +119,33 @@ fn body_label(cx: &App) -> impl IntoElement {
     section_label("resource-body-label", BODY_LABEL, cx)
 }
 
+/// The frontmatter band: the summary on a tinted surface, full-bleed, with a hairline below
+/// that separates it from the open document canvas.
+fn frontmatter_band(
+    resource_name: &SharedString,
+    cx: &App,
+) -> gpui_base::ObservedElement<gpui::Stateful<Div>> {
+    div()
+        .id("resource-detail-summary")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(format!("Summary for {resource_name}"))
+        .flex()
+        .flex_col()
+        .w_full()
+        .flex_shrink_0()
+        .pt(px(FRONTMATTER_PADDING_TOP_PX))
+        .pb(px(FRONTMATTER_PADDING_BOTTOM_PX))
+        .bg(cx.theme().sidebar)
+        .border_b_1()
+        .border_color(cx.theme().border)
+}
+
+const FRONTMATTER_PADDING_TOP_PX: f32 = 14.;
+const FRONTMATTER_PADDING_BOTTOM_PX: f32 = 15.;
+/// The canvas's space above the Instructions label.
+const CANVAS_PADDING_TOP_PX: f32 = 18.;
+
 /// The details' one column, which the header, the rows under it, the summary, and the body all
 /// sit in, so they share a left edge and a right edge. Compact, the pane is the window, so the
 /// column fills it; otherwise it starts from the left and stops at a reading width.
@@ -123,7 +157,7 @@ pub(super) fn reader_column(compact: bool) -> Div {
                 .max_w(px(RESOURCE_DETAIL_READER_MAX_WIDTH))
                 .self_start()
         })
-        .px(px(RESOURCE_CONTENT_HORIZONTAL_PADDING_PX))
+        .px(px(desktop_ui::tokens::PAGE_GUTTER))
 }
 
 #[derive(IntoElement)]
@@ -153,23 +187,13 @@ impl RenderOnce for SourceBody {
             .overflow_y_scroll()
             .track_scroll(&body_scroll)
             .child(
-                div()
-                    .id("resource-detail-summary")
-                    .role(Role::Group)
-                    .aria_label(format!("Summary for {}", self.resource_name))
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .flex_shrink_0()
-                    .gap_3()
-                    .pb_6()
-                    .child(
-                        reader_column(self.compact)
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .children(self.summary.render(self.inspector.clone(), cx)),
-                    ),
+                frontmatter_band(&self.resource_name, cx).child(
+                    reader_column(self.compact)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .children(self.summary.render(self.inspector.clone(), cx)),
+                ),
             )
             .child(Overview {
                 resource_name: self.resource_name,
@@ -221,6 +245,7 @@ impl RenderOnce for Overview {
                             .flex()
                             .flex_col()
                             .gap_1()
+                            .pt(px(CANVAS_PADDING_TOP_PX))
                             .pb(px(RESOURCE_CONTENT_VERTICAL_PADDING_PX))
                             .child(body_label(cx))
                             .child(
@@ -330,16 +355,7 @@ impl PreviewItems {
             .w_full()
             .gap_3()
             .children(self.summary.clone().render(self.inspector.clone(), cx));
-        div()
-            .id("resource-detail-summary")
-            .role(Role::Group)
-            .aria_label(format!("Summary for {}", self.resource_name))
-            .flex()
-            .flex_col()
-            .w_full()
-            .flex_shrink_0()
-            .gap_3()
-            .pb_6()
+        frontmatter_band(&self.resource_name, cx)
             .child(reader_column(self.compact).child(summary))
             .into_any_element()
     }
@@ -369,6 +385,7 @@ impl PreviewItems {
         div()
             .w_full()
             .flex_shrink_0()
+            .pt(px(CANVAS_PADDING_TOP_PX))
             .pb_1()
             .child(
                 reader_column(self.compact)

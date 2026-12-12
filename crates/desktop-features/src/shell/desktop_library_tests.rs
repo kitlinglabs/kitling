@@ -743,15 +743,23 @@ fn reading_shows_the_full_description_and_edits_nothing(cx: &mut gpui::TestAppCo
     check((|| {
         let (_library, view, cx) = open_with_long_description(cx)?;
         assert!(!rendered("resource-description-toggle", cx));
+        let line = gpui::px(
+            crate::routes::resources::resource_presenters::RESOURCE_CONTENT_LINE_HEIGHT_PX,
+        );
         let text = cx
             .debug_bounds("resource-description-summary")
             .ok_or("the description is shown")?;
         assert!(
-            text.size.height
-                > gpui::px(
-                    3.0 * crate::routes::resources::resource_presenters::RESOURCE_CONTENT_LINE_HEIGHT_PX
-                ),
-            "the description is not clamped: {text:?}"
+            text.size.height <= line * 2.5,
+            "a long description starts clamped: {text:?}"
+        );
+        click_control("resource-description-disclosure", cx);
+        let text = cx
+            .debug_bounds("resource-description-summary")
+            .ok_or("the description is shown")?;
+        assert!(
+            text.size.height > line * 3.,
+            "Show more shows all of it: {text:?}"
         );
         assert!(cx.debug_bounds("resource-description-label").is_some());
         click_selector("resource-description-summary", cx)?;
@@ -812,8 +820,10 @@ fn an_instructions_label_starts_the_body(cx: &mut gpui::TestAppContext) {
                 "{label:?} {description:?}"
             );
             assert!(body.top() >= label.bottom(), "{body:?} {label:?}");
+            // Reading, the summary band's Show more, bottom padding and hairline and the
+            // canvas's top padding sit between them.
             assert!(
-                label.top() - description.bottom() <= gpui::px(32.),
+                label.top() - description.bottom() <= gpui::px(72.),
                 "the label sits a section gap below the description: {label:?} {description:?}"
             );
         }
@@ -938,8 +948,9 @@ fn a_narrow_details_pane_keeps_one_column(cx: &mut gpui::TestAppContext) {
         let last = cx.update(|window, _| {
             desktop_ui::rendered_node(window, "resource-more-actions").bounds()
         });
+        // Its glyph does: the button around it reaches 9px further.
         assert_eq!(
-            last.right(),
+            last.right() - gpui::px(9.),
             right,
             "the header's last action ends there too"
         );
@@ -1458,17 +1469,49 @@ fn a_narrow_version_history_stacks_its_header_like_the_details(cx: &mut gpui::Te
 fn a_fact_value_sits_next_to_its_label(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (_library, _resource_id, _view, cx) = open_with_two_versions(cx)?;
-        let (value, cell) = cx.update(|window, _| {
-            let node = |id: gpui::ElementId| desktop_ui::rendered_node(window, id).bounds();
+        let (value, cell, add_tag) = cx.update(|window, _| {
+            let node = |id: &'static str| desktop_ui::rendered_node(window, id).bounds();
             (
-                node("resource-versions-fact".into()),
-                node("resource-versions-fact-value".into()),
+                node("resource-versions-fact"),
+                node("resource-versions-fact-value"),
+                node("resource-detail-tag-trigger"),
             )
         });
-        assert_eq!(value.origin.x, cell.origin.x);
+        // A borderless button's words start after its own 4px of padding.
+        assert_eq!(value.origin.x + gpui::px(4.), cell.origin.x);
+        assert_eq!(
+            add_tag.origin.x, value.origin.x,
+            "every value shares one edge"
+        );
         assert!(
             value.size.width < cell.size.width,
             "the value is as wide as its words: {value:?} in {cell:?}"
+        );
+        Ok(())
+    })());
+}
+
+/// Side by side, the list's header and the details' header end on one line, and the details'
+/// last control ends where their content does.
+#[gpui::test]
+fn the_list_and_details_headers_share_a_bottom_edge(cx: &mut gpui::TestAppContext) {
+    check((|| {
+        let (_library, _resource_id, _view, cx) = open_with_two_versions(cx)?;
+        let details = cx
+            .debug_bounds("resource-detail-header")
+            .ok_or("the details header is shown")?;
+        let (list, close) = cx.update(|window, _| {
+            let node = |id: &'static str| desktop_ui::rendered_node(window, id).bounds();
+            (
+                node("resource-results-header"),
+                node("close-resource-details"),
+            )
+        });
+        assert_eq!(list.bottom(), details.bottom());
+        // The glyph sits 9px inside its button.
+        assert_eq!(
+            close.right() - gpui::px(9.),
+            details.right() - gpui::px(desktop_ui::tokens::PAGE_GUTTER)
         );
         Ok(())
     })());
@@ -2043,7 +2086,7 @@ fn typing_in_global_search_pages_the_library_and_enter_opens_the_highlighted_res
         assert!(!active, "confirming a result closes search");
         assert!(!cx.update(gpui_component::WindowExt::has_active_dialog));
         view.read_with(cx, |view, cx| {
-            assert_eq!(view.route(cx), Route::Resources);
+            assert_eq!(view.route(cx), Route::Skills);
             assert_eq!(view.resource_route.read(cx).selected_id(cx), Some(&beta));
         });
         Ok(())
@@ -2716,12 +2759,7 @@ fn instructions_that_fail_to_load_say_so_with_a_retry(cx: &mut gpui::TestAppCont
         let (view, cx) = open_library(cx, &library);
         fault_details(desktop_app::verify_faults::FaultAnswer::Fail, None, cx);
         view.update_in(cx, |view, window, cx| {
-            view.show_settings(&crate::actions::ShowSettings, window, cx);
-            view.set_settings_page(
-                crate::shell::navigation::SettingsPage::Harnesses,
-                window,
-                cx,
-            );
+            view.show_instructions(&crate::actions::ShowInstructions, window, cx);
             view.resource_editor(window, cx).update(cx, |editor, cx| {
                 editor.open_harness_instruction(
                     domain::harness::HarnessId::Codex,
@@ -2733,13 +2771,13 @@ fn instructions_that_fail_to_load_say_so_with_a_retry(cx: &mut gpui::TestAppCont
         });
         settle_library(cx);
         cx.update(|window, _| {
-            let error = desktop_ui::rendered_node(window, "harness-instructions-error");
+            let error = desktop_ui::rendered_node(window, "instructions-error");
             assert_eq!(error.role(), Some(gpui::Role::Alert));
             assert_eq!(
                 error.label(),
                 Some("Couldn’t load these instructions. Nothing in your Library changed.")
             );
-            let retry = desktop_ui::rendered_node(window, "retry-harness-instructions");
+            let retry = desktop_ui::rendered_node(window, "retry-instructions");
             assert_eq!(retry.label(), Some("Try again"));
         });
         Ok(())

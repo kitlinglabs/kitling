@@ -20,10 +20,13 @@ use crate::routes::settings::settings_route::SettingsRoute;
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::library_status::library_watch_needs_retry;
 use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability};
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, disclosure_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, button as app_button, disclosure_button, quiet_open_button,
+};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::setting_row::SettingRow;
+use desktop_ui::primitives::status::{Tone, status_line};
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
 use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
@@ -92,6 +95,8 @@ pub(crate) struct HarnessesView {
     removed: Vec<HarnessId>,
     sheet: Option<(Entity<AddHarnessSheet>, Subscription)>,
     sheet_dialog: Option<crate::shell::native_sheet::NativeSheetHandle>,
+    /// Whether the harnesses not on this Mac are shown.
+    others_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -138,6 +143,7 @@ impl HarnessesView {
             removed: Vec::new(),
             sheet: None,
             sheet_dialog: None,
+            others_open: false,
             _subscriptions: subscriptions,
         };
         view.load_custom(cx);
@@ -482,19 +488,56 @@ impl HarnessesView {
         );
     }
 
-    fn harness_instructions_button(harness: HarnessId, cx: &Context<Self>) -> impl IntoElement {
+    /// The instructions file the harness reads, by name, opening it on the Instructions page.
+    fn harness_instructions_button(
+        harness: HarnessId,
+        file_name: Option<String>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let harness_name = runtime::harness_catalog::display_name(harness);
-        app_button(
+        quiet_open_button(
             gpui::SharedString::from(format!(
                 "open-harness-instructions-{}",
                 harness.wire_value()
             )),
-            ButtonRole::Neutral,
+            file_name.unwrap_or_else(|| "Instructions".to_owned()),
+            cx,
         )
-        .label("Instructions")
         .accessibility_label(format!("Instructions for {harness_name}"))
         .on_click(cx.listener(move |_, _, _, cx| {
             cx.emit(HarnessesEvent::OpenInstructions(harness));
+        }))
+    }
+
+    /// The row's plain description; a missing harness's warning is drawn on its own.
+    fn row_status(
+        harness: HarnessId,
+        detected: bool,
+        enabled: bool,
+        folder: Option<&str>,
+    ) -> Option<String> {
+        let skills_only = harness.is_skills_only();
+        if !harness.is_built_in() {
+            Some(spec_status(detected, enabled).to_owned())
+        } else if detected {
+            copy::installed_status(enabled, folder, skills_only)
+        } else if enabled {
+            None
+        } else {
+            copy::not_installed_status(skills_only)
+        }
+    }
+
+    fn turn_off_button(harness: HarnessId, cx: &Context<Self>) -> impl IntoElement {
+        let harness_name = runtime::harness_catalog::display_name(harness);
+        app_button(
+            SharedString::from(format!("turn-off-harness-{}", harness.wire_value())),
+            ButtonRole::Neutral,
+        )
+        .label(copy::TURN_OFF)
+        .accessibility_label(format!("{} {harness_name}", copy::TURN_OFF))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.set_harness_enabled(harness, false, window, cx);
         }))
     }
 
@@ -522,8 +565,14 @@ impl HarnessesView {
             }))
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "one row reads the catalog, the harness state, the Library's files and plugins"
+    )]
     fn render_harness_settings_row(
         harness: HarnessId,
+        instruction_file: Option<String>,
         catalog: &engine::harness_catalog::HarnessCatalog,
         read_model: &HarnessConfigurationReadModel,
         broken_links: &[(std::path::PathBuf, usize)],
@@ -538,17 +587,9 @@ impl HarnessesView {
         let spec_controlled = !harness.is_built_in();
         let skills_only = harness.is_skills_only();
         let folder = crate::presenters::harness_folder_line(harness, read_model);
-        let status = if spec_controlled {
-            Some(spec_status(detected, enabled).to_owned())
-        } else if detected {
-            Some(copy::installed_status(
-                enabled,
-                folder.as_deref(),
-                skills_only,
-            ))
-        } else {
-            copy::not_installed_status(enabled, skills_only)
-        };
+        // A built-in still on but gone from this Mac: a warning and Turn off, no switch.
+        let missing = !spec_controlled && !detected && enabled;
+        let status = Self::row_status(harness, detected, enabled, folder.as_deref());
         // Only a spec written by hand keeps its folder on a line of its own: a built-in's is
         // its status.
         let folder = folder.filter(|_| detected && spec_controlled);
@@ -571,16 +612,28 @@ impl HarnessesView {
             .find(|entry| entry.harness == harness)
             .and_then(|entry| entry.install_url)
             .filter(|_| !has_controls);
-        // One whose spec takes no instructions has no Instructions button.
-        let instructions = (has_controls
+        // Only one that is on links its instructions, and only if its spec takes any.
+        let instructions = (enabled
+            && (detected || spec_controlled)
             && runtime::harness_catalog::supports_kind(harness, ResourceKind::Instruction))
-        .then(|| Self::harness_instructions_button(harness, cx));
+        .then(|| Self::harness_instructions_button(harness, instruction_file, cx));
         let row = SettingRow::new(
             SharedString::from(format!("harness-settings-row-{}", harness.wire_value())),
             harness_name,
         )
         .leading(Self::mark(harness, cx))
         .when_some(status, SettingRow::described)
+        .when(missing, |row| {
+            let line = copy::missing_status(skills_only);
+            row.accessibility_description(line.clone())
+                .description(status_line(
+                    SharedString::from(format!("harness-missing-{}", harness.wire_value())),
+                    line,
+                    Tone::Warning,
+                    IconName::TriangleAlert,
+                    cx,
+                ))
+        })
         // A harness not on this Mac has nothing to switch on and no instructions file yet: its
         // row offers only the way to get it.
         .field(
@@ -588,7 +641,10 @@ impl HarnessesView {
                 .items_center()
                 .gap_3()
                 .children(instructions)
-                .when(has_controls, |this| this.child(switch))
+                .when(missing, |this| {
+                    this.child(Self::turn_off_button(harness, cx))
+                })
+                .when(has_controls && !missing, |this| this.child(switch))
                 .children(install_url.map(|url| install_link("settings", harness, url))),
         );
         let note = |id: String, line: String| Self::note(id, line, cx);
@@ -747,6 +803,7 @@ impl HarnessesView {
                 } else {
                     Self::render_harness_settings_row(
                         harness,
+                        self.instruction_file(harness, cx),
                         &self.catalog,
                         read_model,
                         broken_links,
@@ -989,6 +1046,7 @@ impl HarnessesView {
                 .map(|harness| {
                     Self::render_harness_settings_row(
                         harness,
+                        self.instruction_file(harness, cx),
                         catalog,
                         read_model,
                         broken_links,
@@ -1007,15 +1065,49 @@ impl HarnessesView {
                 .children(separated(rows(on_this_mac)))
                 .into_any_element()
         });
-        let not_installed = (!not_installed.is_empty()).then(|| {
-            SettingsGroup::titled("harness-settings-not-installed", NOT_INSTALLED)
+        // With nothing on this Mac they are the page; otherwise they wait behind a disclosure.
+        let count = not_installed.len();
+        let open = none_found || self.others_open;
+        let not_installed = (count > 0).then(|| {
+            let group = SettingsGroup::titled("harness-settings-not-installed", NOT_INSTALLED)
                 .when(none_found, |group| {
                     group.description(Self::group_note(NONE_FOUND_NOTE, cx))
                 })
-                .children(separated(rows(not_installed)))
+                .children(separated(rows(not_installed)));
+            if none_found {
+                return group.into_any_element();
+            }
+            v_flex()
+                .gap_2()
+                .items_start()
+                .child(
+                    disclosure_button(
+                        "harness-others-disclosure",
+                        copy::other_supported_label(count),
+                        open,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.others_open = !this.others_open;
+                        cx.notify();
+                    })),
+                )
+                .when(open, |this| this.child(group))
                 .into_any_element()
         });
         (on_this_mac, not_installed)
+    }
+
+    /// The name of the instructions file `harness` reads, from the Library's status.
+    fn instruction_file(&self, harness: HarnessId, cx: &App) -> Option<String> {
+        let library = self.library.read(cx).library_route().read(cx);
+        crate::routes::library::library_projection::global_instruction_summaries_from_read_model(
+            library.model().library_status_read_model.as_deref(),
+            Some(harness),
+        )
+        .into_iter()
+        .next()
+        .map(|entry| entry.filename)
     }
 
     fn group_note(text: &'static str, cx: &Context<Self>) -> AnyElement {
@@ -1334,9 +1426,13 @@ mod tests {
     }
 
     /// Every harness on this Mac, full or skills-only, is under On this Mac with the same
-    /// switch: a skills-only one found but never turned on is Off until the person turns it on.
-    /// Every one not installed is under Not installed with its maker's page.
+    /// switch: a skills-only one found but never turned on is off until the person turns it on.
+    /// Every one not installed waits behind Other supported harnesses, with its maker's page.
     #[gpui::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one page, before and after the disclosure"
+    )]
     fn every_installed_harness_has_a_switch_and_the_rest_are_not_installed(
         cx: &mut TestAppContext,
     ) {
@@ -1397,31 +1493,26 @@ mod tests {
             );
             assert_eq!(
                 description("gemini").description(),
-                Some("Off · Skills only")
+                Some("Skills only"),
+                "its switch says it is off"
             );
             assert_eq!(
                 description("kiro").description(),
                 Some("~/.kiro (default) · Skills only")
             );
-            assert_eq!(
-                description("copilot").description(),
-                Some(crate::routes::settings::harness_presenters::SKILLS_ONLY),
-                "not installed, but says what it gets"
-            );
-            assert_eq!(description("cursor").description(), None, "not installed");
             assert!(present(window, "open-harness-instructions-codex"));
             assert!(
                 !present(window, "open-harness-instructions-gemini"),
                 "skills-only harnesses have no instructions"
             );
-            for harness in ["claude-code", "cursor", "copilot", "cline", "amp"] {
-                assert!(
-                    present(window, &format!("settings-install-{harness}")),
-                    "{harness} offers its maker's page"
-                );
-            }
-            assert!(!present(window, "settings-install-gemini"));
-            assert!(!present(window, "harness-show-more"), "nothing hidden");
+            assert!(
+                !present(window, "harness-settings-row-cursor"),
+                "the ones not installed wait behind the disclosure"
+            );
+            assert_eq!(
+                rendered_node(window, "harness-others-disclosure").label(),
+                Some("Other supported harnesses (9)")
+            );
             assert_eq!(
                 rendered_node(window, "harness-install-note").label(),
                 Some(copy::ON_THIS_MAC_DETAIL)
@@ -1430,6 +1521,84 @@ mod tests {
                 rendered_node(window, "harness-add").label(),
                 Some(crate::routes::settings::harness_presenters::ADD_HARNESS)
             );
+        });
+        let disclosure = cx.update(|window, _| {
+            rendered_node(window, "harness-others-disclosure")
+                .bounds()
+                .center()
+        });
+        cx.simulate_click(disclosure, gpui::Modifiers::none());
+        settle(cx);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let description = |harness: &str| {
+                rendered_node(
+                    window,
+                    SharedString::from(format!("harness-settings-row-{harness}")),
+                )
+            };
+            assert_eq!(
+                description("copilot").description(),
+                Some(crate::routes::settings::harness_presenters::SKILLS_ONLY),
+                "not installed, but says what it gets"
+            );
+            assert_eq!(description("cursor").description(), None, "not installed");
+            for harness in ["claude-code", "cursor", "copilot", "cline", "amp"] {
+                assert!(
+                    present(window, &format!("settings-install-{harness}")),
+                    "{harness} offers its maker's page"
+                );
+            }
+            assert!(!present(window, "settings-install-gemini"));
+        });
+    }
+
+    /// A harness still on but gone from this Mac sits last under On this Mac with a warning and
+    /// Turn off in place of its switch.
+    #[gpui::test]
+    fn a_missing_harness_that_is_still_on_offers_turn_off(cx: &mut TestAppContext) {
+        let handle = cx.update(|app| {
+            ApplicationSupervisor::install_for_test(app);
+            app.global::<ApplicationSupervisor>().handle()
+        });
+        cx.run_until_parked();
+        handle.set_harness_detector_for_test(move |_| HarnessConfigurationReadModel {
+            confirmed: true,
+            harnesses: [
+                (HarnessId::Codex, true, true),
+                (HarnessId::Gemini, false, true),
+            ]
+            .map(|(harness, detected, enabled)| DeviceHarnessState {
+                harness,
+                detected,
+                enabled,
+                active: detected && enabled,
+                folder: None,
+                folder_from_env: None,
+            })
+            .to_vec(),
+        });
+        let (_, _, cx) = mount(cx, Route::Settings, 0, |shell, cx| Page::new(&shell, cx));
+        assert!(cx.update(|_, app| handle.configure_harnesses(
+            app,
+            true,
+            [HarnessId::Codex, HarnessId::Gemini]
+        )));
+        settle(cx);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                rendered_node(window, "harness-missing-gemini").label(),
+                Some("Not found on this Mac · Still enabled · Skills only")
+            );
+            assert_eq!(
+                rendered_node(window, "turn-off-harness-gemini").label(),
+                Some("Turn off Gemini CLI")
+            );
+            assert!(!present(window, "enable-harness-Gemini"), "no switch");
+            let codex = rendered_node(window, "harness-settings-row-codex").bounds();
+            let gemini = rendered_node(window, "harness-settings-row-gemini").bounds();
+            assert!(gemini.top() > codex.top(), "the missing one is last");
         });
     }
 

@@ -20,6 +20,7 @@ use gpui_component::{
     IconName, Sizable as _,
     input::{Input, InputEvent, InputState},
     menu::DropdownMenu as _,
+    separator::Separator,
     v_flex,
 };
 use runtime::preferences::eval_setup::{EvalSetup, TrialsAtOnce};
@@ -244,6 +245,7 @@ impl Render for EvalsSettingsView {
         v_flex().gap_6().child(self.setup.clone()).child(
             settings_panel(copy::RUNS)
                 .child(self.render_trials(cx))
+                .child(Separator::horizontal())
                 .child(self.render_budget(cx)),
         )
     }

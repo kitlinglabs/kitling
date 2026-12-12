@@ -50,22 +50,79 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, Weak},
 };
 
 pub(super) type OpeningLibrary = Shared<Task<Result<(), SupervisorError>>>;
 
-pub(super) enum OpenHandoff {
-    Pending,
+enum OpenHandoffState {
     Opening,
     Ready(Box<OpenedLibrary>),
     Taken,
     ShuttingDown,
 }
 
+pub(super) enum OpenShutdown {
+    StillOpening,
+    ReadyToDrop(Box<OpenedLibrary>),
+    Done,
+}
+
+pub(super) struct OpenHandoff(Mutex<OpenHandoffState>);
+
+impl OpenHandoff {
+    pub(super) const fn new() -> Self {
+        Self(Mutex::new(OpenHandoffState::Opening))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, OpenHandoffState> {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| panic!("open handoff lock poisoned: {error}"))
+    }
+
+    pub(super) fn is_shutting_down(&self) -> bool {
+        matches!(*self.lock(), OpenHandoffState::ShuttingDown)
+    }
+
+    pub(super) fn store_opened(&self, opened: OpenedLibrary) -> Result<(), SupervisorError> {
+        let mut slot = self.lock();
+        if matches!(*slot, OpenHandoffState::Opening) {
+            *slot = OpenHandoffState::Ready(Box::new(opened));
+            Ok(())
+        } else {
+            drop(slot);
+            // Quit started while opening: release the Library and its watcher off the foreground
+            // before closing the background-done channel.
+            drop(opened);
+            Err(SupervisorError::ShuttingDown)
+        }
+    }
+
+    pub(super) fn take_opened(&self) -> Result<OpenedLibrary, SupervisorError> {
+        let mut slot = self.lock();
+        match std::mem::replace(&mut *slot, OpenHandoffState::Taken) {
+            OpenHandoffState::Ready(opened) => Ok(*opened),
+            OpenHandoffState::ShuttingDown => Err(SupervisorError::ShuttingDown),
+            OpenHandoffState::Opening | OpenHandoffState::Taken => {
+                Err(SupervisorError::RegistrationLost)
+            }
+        }
+    }
+
+    pub(super) fn cancel_for_shutdown(&self) -> OpenShutdown {
+        let mut slot = self.lock();
+        match std::mem::replace(&mut *slot, OpenHandoffState::ShuttingDown) {
+            OpenHandoffState::Opening => OpenShutdown::StillOpening,
+            OpenHandoffState::Ready(opened) => OpenShutdown::ReadyToDrop(opened),
+            OpenHandoffState::Taken | OpenHandoffState::ShuttingDown => OpenShutdown::Done,
+        }
+    }
+}
+
 pub(super) struct OpeningEntry {
     pub(super) task: OpeningLibrary,
-    pub(super) handoff: Arc<Mutex<OpenHandoff>>,
+    pub(super) handoff: Arc<OpenHandoff>,
     pub(super) background_done: Receiver<()>,
 }
 
@@ -94,6 +151,9 @@ pub(super) struct LibraryRegistry {
     /// registry owns, so concurrent registrations of one folder await it instead of racing for
     /// its owner lock, and a caller dropping its registration never abandons a half-open Library.
     pub(super) opening: HashMap<PathBuf, OpeningEntry>,
+    /// Recently retired runtimes in this process, by canonical root, so an immediate reopen waits
+    /// for in-process lane tasks or CLI sessions to drop the lock while external locks fail fast.
+    pub(super) retiring_roots: HashMap<PathBuf, Weak<LibraryRuntime>>,
     pub(super) harness_availability: Option<Entity<HarnessAvailability>>,
     pub(super) root_changes: Vec<engine::harness_catalog::TargetRootChange>,
     #[cfg(any(test, feature = "test-support"))]
@@ -135,10 +195,11 @@ pub(super) fn open_library(
     automatic_source_checks: bool,
     detection_ticket: u64,
     watcher: Arc<dyn LibraryWatcher>,
+    retiring: Option<Weak<LibraryRuntime>>,
 ) -> Result<OpenedLibrary, SupervisorError> {
     // One runtime owns a Library at a time; a second app instance or a CLI holding it is a
     // clear error rather than two writers racing.
-    let OwnedLibrary { location, owner } = acquire_owner(root)?;
+    let OwnedLibrary { location, owner } = acquire_owner(root, retiring)?;
     let configured = harness_host.snapshot();
     let harness_read_model = harness_host.read_model();
     // Read before anything runs on the Library, whose next publication records the new folders.
@@ -190,15 +251,27 @@ const OWNER_RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(2
 /// Takes the Library's ownership lock and opens it. A runtime this process just unregistered keeps
 /// the lock until its lane tasks and CLI sessions let go of it, so a prompt re-registration waits
 /// briefly for that instead of failing.
-fn acquire_owner(root: &Path) -> Result<OwnedLibrary, SupervisorError> {
+fn acquire_owner(
+    root: &Path,
+    mut retiring: Option<Weak<LibraryRuntime>>,
+) -> Result<OwnedLibrary, SupervisorError> {
     let deadline = std::time::Instant::now() + OWNER_RELEASE_WAIT;
     loop {
         match RuntimeOwner::open(root) {
             Ok(owned) => return Ok(owned),
             Err(OpenLibraryError::Owned(AlreadyOwned::Held { .. }))
-                if std::time::Instant::now() < deadline =>
+                if retiring.is_some() && std::time::Instant::now() < deadline =>
             {
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                if retiring
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.strong_count() > 0)
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                } else {
+                    // The retiring runtime finished dropping after our last try; attempt one final
+                    // open, then fail fast if an external process still holds the lock.
+                    retiring = None;
+                }
             }
             Err(OpenLibraryError::Owned(error)) => {
                 return Err(SupervisorError::LibraryInUse(error.to_string()));
@@ -278,6 +351,7 @@ impl Default for LibraryRegistry {
             agent_socket_path: None,
             agent_server: AgentServer::Stopped,
             opening: HashMap::new(),
+            retiring_roots: HashMap::new(),
             harness_availability: None,
             root_changes: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
@@ -307,6 +381,11 @@ impl LibraryRegistry {
         self.next_subscriber
     }
 
+    pub(super) fn retiring_runtime(&mut self, root: &Path) -> Option<Weak<LibraryRuntime>> {
+        self.retiring_roots
+            .retain(|_, runtime| runtime.strong_count() > 0);
+        self.retiring_roots.get(root).cloned()
+    }
     pub(super) fn subscribe_if_registered(
         &mut self,
         handle: SupervisorHandle,
@@ -908,6 +987,10 @@ impl LibraryRegistry {
         let Some(mut registration) = self.libraries.remove(library) else {
             return;
         };
+        self.retiring_roots.insert(
+            registration.root.clone(),
+            Arc::downgrade(&registration.runtime),
+        );
         // Its changes in flight end with it; a late answer finds no registration.
         registration.changes.abandon_all();
         self.agent_hosts.remove(library);
@@ -938,20 +1021,16 @@ impl LibraryRegistry {
         let mut opening_done = Vec::new();
         let mut background_drops = Vec::new();
         for entry in std::mem::take(&mut self.opening).into_values() {
-            let previous = std::mem::replace(
-                &mut *entry.handoff.lock().unwrap_or_else(PoisonError::into_inner),
-                OpenHandoff::ShuttingDown,
-            );
-            match previous {
-                OpenHandoff::Opening => opening_done.push(entry.background_done),
-                OpenHandoff::Ready(opened) => {
+            match entry.handoff.cancel_for_shutdown() {
+                OpenShutdown::StillOpening => opening_done.push(entry.background_done),
+                OpenShutdown::ReadyToDrop(opened) => {
                     if let Some(background) = background {
                         background_drops.push(background.spawn(async move { drop(opened) }));
                     } else {
                         drop(opened);
                     }
                 }
-                OpenHandoff::Pending | OpenHandoff::Taken | OpenHandoff::ShuttingDown => {}
+                OpenShutdown::Done => {}
             }
             drop(entry.task);
         }

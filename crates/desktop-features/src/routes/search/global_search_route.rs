@@ -525,6 +525,19 @@ impl GlobalSearchRoute {
         .then_some(self.results.len())
     }
 
+    /// The kind a listed Library Resource was found with, so opening it can go to its page.
+    pub(crate) fn listed_kind(
+        &self,
+        resource_id: &domain::identifiers::ResourceId,
+    ) -> Option<domain::resource::ResourceKind> {
+        self.results
+            .iter()
+            .find(|entry| {
+                matches!(&entry.target, GlobalSearchTarget::LibraryResource(id) if id == resource_id)
+            })
+            .and_then(|entry| entry.kind)
+    }
+
     #[cfg(test)]
     pub fn results(&self) -> Rc<[GlobalSearchEntry]> {
         Rc::clone(&self.results)

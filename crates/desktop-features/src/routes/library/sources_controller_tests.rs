@@ -76,13 +76,16 @@ fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
                 fields.set_url("https://kitling.invalid/acme/skills", window, cx);
             });
             library.continue_add_from_git(window, cx);
-            assert!(library.add_from_git.read(cx).is_fetching(), "no fetch");
+            assert!(
+                library.add_from_git_sheet(cx).read(cx).is_fetching(),
+                "no fetch"
+            );
         });
         view.switch_to_library(other.path(), window, cx);
         view.library.update(cx, |library, cx| {
             library.open_add_from_git(window, cx);
             // The new Library's own fetch, begun without reaching git.
-            let begun = library.add_from_git.update(cx, |sheet, cx| {
+            let begun = library.add_from_git_sheet(cx).update(cx, |sheet, cx| {
                 sheet.begin("https://github.com/acme/skills", "", "", cx)
             });
             assert!(begun.is_some(), "the reopened sheet did not fetch");
@@ -91,7 +94,12 @@ fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
     settle_library(cx);
 
     let (fetching, error) = view.read_with(cx, |view, cx| {
-        let sheet = view.library.read(cx).add_from_git.read(cx);
+        let sheet = view
+            .library
+            .read(cx)
+            .existing_add_from_git()
+            .unwrap_or_else(|| panic!("add from git sheet was never opened"))
+            .read(cx);
         (
             sheet.is_fetching(),
             sheet.error().map(|error| error.message.clone()),
@@ -234,7 +242,10 @@ fn folder_target(source: &str) -> SourceTarget {
 
 fn folder_phase(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> FolderPhase {
     view.read_with(cx, |view, cx| {
-        view.library.read(cx).source_folder.read(cx).phase()
+        view.library
+            .read(cx)
+            .existing_source_folder()
+            .map_or(FolderPhase::Closed, |sheet| sheet.read(cx).phase())
     })
 }
 
@@ -259,7 +270,7 @@ fn a_folder_list_answered_after_a_switch_does_not_fill_the_reopened_sheet(
         // The new Library's sheet, loading another source, before its own read is asked.
         view.library.update(cx, |library, cx| {
             library
-                .source_folder
+                .source_folder_sheet(cx)
                 .update(cx, |sheet, cx| sheet.open(folder_target("new-source"), cx));
         });
     });

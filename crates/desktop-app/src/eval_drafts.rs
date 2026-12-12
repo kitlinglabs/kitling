@@ -19,8 +19,20 @@ pub type DraftResult = Result<Vec<DraftCase>, String>;
 
 pub const NOT_SET_UP: &str = "evals aren't set up yet";
 
+pub type DraftTarget = (
+    domain::harness::HarnessId,
+    runtime::preferences::eval_setup::EvalModel,
+    Option<domain::eval_suite::EvalEffort>,
+);
+
 pub trait EvalDrafter {
-    fn draft(&self, source: DraftSource, cancel: Arc<AtomicBool>, cx: &App) -> Task<DraftResult>;
+    fn draft(
+        &self,
+        source: DraftSource,
+        target: Option<DraftTarget>,
+        cancel: Arc<AtomicBool>,
+        cx: &App,
+    ) -> Task<DraftResult>;
 }
 
 #[derive(Debug)]
@@ -44,7 +56,7 @@ impl EvalDrafts {
     }
 
     pub fn install(cx: &mut App) {
-        cx.set_global(Self::new(Rc::new(ClaudeDrafter)));
+        cx.set_global(Self::new(Rc::new(HarnessDrafter)));
     }
 
     /// Installs the drafter a sandboxed process uses (`kitling-desktop verify`, the scenario
@@ -56,28 +68,57 @@ impl EvalDrafts {
     }
 
     pub fn start(source: &DraftSource, cx: &App) -> Option<(Task<DraftResult>, DraftCancel)> {
+        Self::start_on(source, None, cx)
+    }
+
+    pub fn start_on(
+        source: &DraftSource,
+        target: Option<DraftTarget>,
+        cx: &App,
+    ) -> Option<(Task<DraftResult>, DraftCancel)> {
         let drafts = cx.try_global::<Self>()?.clone();
         let cancel = Arc::new(AtomicBool::new(false));
-        let task = drafts.0.draft(source.clone(), Arc::clone(&cancel), cx);
+        let task = drafts.0.draft(source.clone(), target, Arc::clone(&cancel), cx);
         Some((task, DraftCancel(cancel)))
     }
 }
 
-struct ClaudeDrafter;
+struct HarnessDrafter;
 
-impl EvalDrafter for ClaudeDrafter {
-    fn draft(&self, source: DraftSource, cancel: Arc<AtomicBool>, cx: &App) -> Task<DraftResult> {
-        let Some(setup) = crate::preference_writer::current_eval_setup(cx).0 else {
-            return Task::ready(Err(NOT_SET_UP.to_owned()));
+impl EvalDrafter for HarnessDrafter {
+    fn draft(
+        &self,
+        source: DraftSource,
+        target: Option<DraftTarget>,
+        cancel: Arc<AtomicBool>,
+        cx: &App,
+    ) -> Task<DraftResult> {
+        let (harness, model, effort) = if let Some(target) = target {
+            target
+        } else {
+            let Some(setup) = crate::preference_writer::current_eval_setup(cx).0 else {
+                return Task::ready(Err(NOT_SET_UP.to_owned()));
+            };
+            (
+                setup.drafting_harness(),
+                setup.drafting_model().clone(),
+                setup.drafting_effort().cloned(),
+            )
         };
-        let model = setup.drafting_model().clone();
         let (answer, answered) = async_channel::bounded(1);
         let started = std::thread::Builder::new()
             .name("kitling-eval-draft".to_owned())
             .spawn(move || {
                 let environment = runtime::evals::EvalEnvironment::of_process();
-                let drafted = runtime::evals::draft_cases(&environment, &model, &source, &cancel)
-                    .map_err(|error| error.to_string());
+                let drafted = runtime::evals::draft_cases(
+                    &environment,
+                    harness,
+                    &model,
+                    effort.as_ref(),
+                    &source,
+                    &cancel,
+                )
+                .map_err(|error| error.to_string());
                 let _ = answer.send_blocking(drafted);
             });
         if let Err(error) = started {
@@ -97,7 +138,13 @@ struct SandboxDrafter;
 
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 impl EvalDrafter for SandboxDrafter {
-    fn draft(&self, source: DraftSource, _: Arc<AtomicBool>, cx: &App) -> Task<DraftResult> {
+    fn draft(
+        &self,
+        source: DraftSource,
+        _: Option<DraftTarget>,
+        _: Arc<AtomicBool>,
+        cx: &App,
+    ) -> Task<DraftResult> {
         let fault = crate::verify_faults::VerifyFaults::current(cx)
             .and_then(|faults| faults.answer(crate::verify_faults::Read::DraftEval));
         fault.map_or_else(

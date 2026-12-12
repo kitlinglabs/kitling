@@ -12,36 +12,54 @@ fn startup_flags_accept_split_and_equals_paths_and_reject_missing_ones() {
     };
     let path = |value: &str| Ok(Some(PathBuf::from(value)));
     let missing = |flag| Err(StartupArgumentError::MissingPath(flag));
-    for (values, flag, expected) in [
+    for (values, expected_data_dir, expected_perf, expected_launch) in [
         (
             &["--data-dir", "/tmp/library"][..],
-            "--data-dir",
             path("/tmp/library"),
+            Ok(None),
+            Launch::ByPerson,
         ),
         (
             &["--data-dir=/tmp/library"],
-            "--data-dir",
             path("/tmp/library"),
+            Ok(None),
+            Launch::ByPerson,
         ),
-        (&[], "--data-dir", Ok(None)),
-        (&["--data-dir"], "--data-dir", missing("--data-dir")),
-        (&["--data-dir="], "--data-dir", missing("--data-dir")),
+        (&[], Ok(None), Ok(None), Launch::ByPerson),
+        (
+            &["--data-dir"],
+            missing("--data-dir"),
+            Ok(None),
+            Launch::ByPerson,
+        ),
+        (
+            &["--data-dir="],
+            missing("--data-dir"),
+            Ok(None),
+            Launch::ByPerson,
+        ),
         (
             &[
                 "--data-dir",
                 "/tmp/library",
                 "--performance-output=/tmp/performance.jsonl",
+                infrastructure::setup_preference::LAUNCHED_AT_LOGIN_ARG,
             ],
-            "--performance-output",
+            path("/tmp/library"),
             path("/tmp/performance.jsonl"),
+            Launch::AtLogin,
         ),
         (
             &["--performance-output"],
-            "--performance-output",
+            Ok(None),
             missing("--performance-output"),
+            Launch::ByPerson,
         ),
     ] {
-        assert_eq!(flag_path(args(values), flag), expected, "{values:?}");
+        let parsed = StartupArgs::parse(args(values));
+        assert_eq!(parsed.data_dir, expected_data_dir, "{values:?}");
+        assert_eq!(parsed.performance_output, expected_perf, "{values:?}");
+        assert_eq!(parsed.launch, expected_launch, "{values:?}");
     }
     assert_eq!(
         StartupArgumentError::MissingPath("--data-dir").to_string(),
@@ -56,14 +74,9 @@ fn startup_uses_saved_library_only_when_the_argument_is_absent() {
         data_root_or_fallback(Ok(None), Some(saved.clone())),
         Ok(Some(saved))
     );
+    let parsed = StartupArgs::parse([OsString::from("kitling"), OsString::from("--data-dir")]);
     assert_eq!(
-        data_root_or_fallback(
-            flag_path(
-                [OsString::from("kitling"), OsString::from("--data-dir")],
-                "--data-dir",
-            ),
-            Some(PathBuf::from("/tmp/saved-library")),
-        ),
+        data_root_or_fallback(parsed.data_dir, Some(PathBuf::from("/tmp/saved-library"))),
         Err(StartupArgumentError::MissingPath("--data-dir"))
     );
 }

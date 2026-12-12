@@ -295,9 +295,12 @@ impl SqliteLibraryBackend {
             offset: request.offset,
             limit: request.limit,
             total_count: indexed_page.total_count,
+            on_count: indexed_page.on_count,
             off_count: indexed_page.off_count,
             kind_counts: indexed_page.kind_counts,
             harness_counts: indexed_page.harness_counts,
+            tag_counts: indexed_page.tag_counts,
+            untagged_count: indexed_page.untagged_count,
             entries,
         }))
     }

@@ -93,7 +93,7 @@ fn the_list_updates_a_turn_off_before_the_write_commits(cx: &mut gpui::TestAppCo
     };
     assert_eq!(off("Review", cx), Some(false));
 
-    // On default Resources (OnlyOn), turning off Review removes it immediately and surfaces `1 off`.
+    // On default Resources (OnlyOn), turning off Review removes it immediately and surfaces `Off 1`.
     view.update_in(cx, |view, window, cx| {
         view.resource_route.update(cx, |route, cx| {
             route.turn_off_resources(
@@ -118,8 +118,8 @@ fn the_list_updates_a_turn_off_before_the_write_commits(cx: &mut gpui::TestAppCo
     );
     cx.update(|window, _| {
         assert_eq!(
-            desktop_ui::rendered_node(window, "resource-off-count").label(),
-            Some("Show 1 off resource")
+            desktop_ui::rendered_node(window, "resource-status-off").label(),
+            Some("Off, 1 skill")
         );
     });
 
@@ -129,7 +129,7 @@ fn the_list_updates_a_turn_off_before_the_write_commits(cx: &mut gpui::TestAppCo
     assert_eq!(off("Deploy", cx), Some(false));
     assert_eq!(notice_count(cx), 1);
 
-    // Switching to Filters -> Off shows Review with its Turn on row button.
+    // Showing the off ones lists Review.
     view.update(cx, |view, cx| {
         view.resource_route
             .update(cx, |route, cx| route.set_only_off(true, cx));

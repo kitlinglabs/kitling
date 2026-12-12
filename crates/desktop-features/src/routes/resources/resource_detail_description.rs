@@ -1,19 +1,27 @@
-//! The detail pane's Resource description: read in full, or, while Edit is on, a bordered field.
+//! The detail pane's Resource description: read (a long one clamped to two lines behind Show
+//! more), or, while Edit is on, a bordered field.
 
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     RESOURCE_CONTENT_BODY_FONT_SIZE_PX, RESOURCE_CONTENT_LINE_HEIGHT_PX,
 };
+use desktop_ui::primitives::button::disclosure_button;
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::text_line;
 use domain::resource::ResourceKind;
-use gpui::{App, Entity, SharedString, div, prelude::*, px};
+use gpui::{App, Entity, SharedString, WeakEntity, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _,
     input::{Textarea, TextareaState},
     v_flex,
 };
+
+/// Longer than this (about two lines at the pane's reading width), a description is clamped.
+const CLAMP_AFTER_CHARS: usize = 135;
+const CLAMPED_LINES: usize = 2;
+const SHOW_MORE: &str = "Show more";
+const SHOW_LESS: &str = "Show less";
 
 const fn description_label(kind: ResourceKind) -> &'static str {
     match kind {
@@ -37,12 +45,17 @@ pub(super) struct ResourceDescriptionSnapshot {
     value: SharedString,
     editing: bool,
     kind: ResourceKind,
+    /// Show more is on for this Resource.
+    expanded: bool,
+    view: WeakEntity<super::ResourceDetailView>,
 }
 
 impl ResourceDescriptionSnapshot {
     pub(super) fn capture(
         inspector: &Entity<ResourceInspectorView>,
         kind: ResourceKind,
+        expanded: bool,
+        view: WeakEntity<super::ResourceDetailView>,
         cx: &App,
     ) -> Self {
         let inspector = inspector.read(cx);
@@ -52,6 +65,8 @@ impl ResourceDescriptionSnapshot {
             input,
             editing: inspector.editing(),
             kind,
+            expanded,
+            view,
         }
     }
 }
@@ -68,8 +83,16 @@ fn label(kind: ResourceKind, cx: &App) -> impl IntoElement {
     section_label("resource-description-label", description_label(kind), cx)
 }
 
-fn render_reading(value: SharedString, kind: ResourceKind, cx: &App) -> gpui::AnyElement {
+fn render_reading(snapshot: ResourceDescriptionSnapshot, cx: &App) -> gpui::AnyElement {
+    let ResourceDescriptionSnapshot {
+        value,
+        kind,
+        expanded,
+        view,
+        ..
+    } = snapshot;
     let empty = value.trim().is_empty();
+    let long = value.chars().count() > CLAMP_AFTER_CHARS;
     v_flex()
         .id("resource-description")
         .test_support()
@@ -93,8 +116,31 @@ fn render_reading(value: SharedString, kind: ResourceKind, cx: &App) -> gpui::An
                 cx.theme().muted_foreground
             } else {
                 cx.theme().foreground
+            })
+            // Clamped, the label still carries the whole description.
+            .when(long && !expanded, |this| {
+                this.line_clamp(CLAMPED_LINES).text_ellipsis()
             }),
         )
+        .when(long, |this| {
+            this.child(
+                div().child(
+                    disclosure_button(
+                        "resource-description-disclosure",
+                        if expanded { SHOW_LESS } else { SHOW_MORE },
+                        expanded,
+                        cx,
+                    )
+                    .on_click(move |_, _, cx| {
+                        if let Some(view) = view.upgrade() {
+                            view.update(cx, |view, cx| {
+                                view.toggle_description(cx);
+                            });
+                        }
+                    }),
+                ),
+            )
+        })
         .into_any_element()
 }
 
@@ -125,6 +171,6 @@ pub(super) fn render_resource_description(
     if snapshot.editing {
         render_editing(&snapshot.input, snapshot.kind, cx)
     } else {
-        render_reading(snapshot.value, snapshot.kind, cx)
+        render_reading(snapshot, cx)
     }
 }

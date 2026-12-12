@@ -79,7 +79,7 @@ fn account_auth_error_message(error: &AccountAuthError) -> SharedString {
 
 const SIGNING_IN: &str = "Signing in";
 const FINISH_IN_BROWSER: &str = "Finish signing in in your browser.";
-const WAITING_FOR_KEYCHAIN: &str = "Waiting for Keychain…";
+const WAITING_FOR_KEYCHAIN: &str = "Waiting for Keychain";
 const KEYCHAIN_DETAIL: &str =
     "Answer the macOS dialog, or continue without your account. Your Library is unaffected.";
 
@@ -192,6 +192,7 @@ impl AccountView {
 
     fn render_signed_in_account(state: &AccountSessionState, cx: &Context<Self>) -> SettingRow {
         SettingRow::new("account-signed-in", "Kitling account")
+            .wide_description(true)
             .description(signed_in_detail(account_profile_identity(state)))
             .field(
                 app_button("account-sign-out", ButtonRole::Neutral)
@@ -227,6 +228,7 @@ impl AccountView {
             })
             .child(
                 SettingRow::new("account-guest", copy.title)
+                    .wide_description(true)
                     .description(
                         div()
                             .id("account-guest-status")
@@ -246,11 +248,13 @@ impl AccountView {
 
     fn render_signing_out_account() -> SettingRow {
         SettingRow::new("account-signing-out", "Signing out")
+            .wide_description(true)
             .description("Removing the account credential from this Mac.")
     }
 
     fn render_sign_out_failed(error: &SignOutError, cx: &Context<Self>) -> SettingRow {
         SettingRow::new("account-sign-out-failed", "Sign-out incomplete")
+            .wide_description(true)
             .description(
                 div()
                     .id("account-sign-out-error")
@@ -274,6 +278,7 @@ impl AccountView {
     /// behind another window. The person can answer it, or go on without the account.
     fn render_waiting_for_keychain(cx: &Context<Self>) -> gpui::AnyElement {
         SettingRow::new("account-waiting-for-keychain", WAITING_FOR_KEYCHAIN)
+            .wide_description(true)
             .description(
                 div()
                     .id("account-keychain-status")
@@ -325,6 +330,7 @@ impl AccountView {
             _ => (false, ButtonRole::Neutral),
         };
         SettingRow::new("account-signing-in", SIGNING_IN)
+            .wide_description(true)
             .description(
                 div()
                     .id("account-browser-sign-in")

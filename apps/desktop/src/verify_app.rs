@@ -119,7 +119,18 @@ impl VerifyApp for KitlingVerify {
         }
         restore_harness_configuration(cx);
         set_automatic_source_checks(false, cx);
-        seed_claude_code(frame.scenario.seed == Seed::ClaudeCodeInstalled, cx)?;
+        let project_agents = match frame.scenario.seed {
+            Seed::Project { agents } => Some(agents),
+            _ => None,
+        };
+        seed_claude_code(
+            project_agents.is_some() || frame.scenario.seed == Seed::ClaudeCodeInstalled,
+            cx,
+        )?;
+        if let Some(agents) = project_agents {
+            let project = seed_project(frame.data_dir, &home, agents)?;
+            cx.set_global(SeededProject(project));
+        }
         seed_app_state(frame, cx)
     }
 
@@ -129,7 +140,7 @@ impl VerifyApp for KitlingVerify {
         cx: &mut App,
     ) -> Mounted<Root, Entity<KitlingDesktop>> {
         // `before_window` already rejected an unknown fixture; an unbacked shell stands in.
-        let plan = plan(frame).unwrap_or_else(|_| MountPlan {
+        let mut plan = plan(frame).unwrap_or_else(|_| MountPlan {
             route: frame.scenario.route.route(),
             library: MountLibrary::Unbacked { resources: 0 },
             theme: theme_preference(frame.appearance),
@@ -137,6 +148,11 @@ impl VerifyApp for KitlingVerify {
             picks: false,
             project: None,
         });
+        if matches!(frame.scenario.seed, Seed::Project { .. }) {
+            plan.project = cx
+                .try_global::<SeededProject>()
+                .map(|project| project.0.clone());
+        }
         let (root, shell, shown) = mount::app_root(&plan, window, cx);
         Mounted {
             root,
@@ -217,6 +233,7 @@ fn plan(
         Seed::DamagedLibrary
         | Seed::EvalsNotSetUp
         | Seed::ClaudeCodeInstalled
+        | Seed::Project { .. }
         | Seed::LibraryCopy => MountLibrary::Opened(frame.data_dir.to_path_buf()),
         Seed::Fixture(name) => return Err(UnknownFixture(name.clone())),
     };
@@ -333,6 +350,90 @@ fn seed_claude_code(installed: bool, cx: &App) -> Result<(), HookError> {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
+}
+
+/// The Project [`seed_project`] added for the frame being mounted.
+struct SeededProject(String);
+
+impl gpui::Global for SeededProject {}
+
+/// Adds a Project with two skills and `agents` agents to the Library in `library`, as adding its
+/// folder and checking its files would. Returns its id. `home` is confined to the sandbox.
+fn seed_project(library: &Path, home: &Path, agents: usize) -> Result<String, HookError> {
+    use engine::commands::{CommandResult, LibraryCommand};
+    use engine::mutations::{LibraryMutation, MutationOutcome};
+    let folder = home.join("git/storefront");
+    match std::fs::remove_dir_all(&folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    for (name, description) in [
+        (
+            "checkout-flow",
+            "Change the checkout without breaking payments.",
+        ),
+        (
+            "storefront-theme",
+            "Follow the storefront's colors, type and spacing.",
+        ),
+    ] {
+        let skill = folder.join(".claude/skills").join(name);
+        std::fs::create_dir_all(&skill)?;
+        std::fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n"),
+        )?;
+    }
+    std::fs::create_dir_all(folder.join(".claude/agents"))?;
+    for index in 1..=agents {
+        std::fs::write(
+            folder.join(format!(".claude/agents/release-checker-{index}.md")),
+            format!(
+                "---\nname: release-checker-{index}\ndescription: Checks a release before it ships.\n---\n\nCheck the release.\n"
+            ),
+        )?;
+    }
+    let coordinator = engine::coordinator::LibraryCoordinator::new(
+        engine::ids::LibraryId::from_u128(1),
+        library_backend::SqliteLibraryBackend::new(
+            library,
+            harnesses::inventory::HarnessEnvironment::for_home(home),
+        ),
+        engine::config::CoordinatorConfig::default(),
+    );
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::Project { project_id, .. },
+        ..
+    } = coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::AddProject {
+            input: domain::inputs::AddProjectInput {
+                name: "storefront".into(),
+                path: folder.display().to_string(),
+            },
+        },
+    })?
+    else {
+        return Err("the project was not added".into());
+    };
+    let CommandResult::SourceRefresh { result, .. } =
+        coordinator.execute(LibraryCommand::ObserveSources {
+            generation: coordinator.current_generation()?,
+            request: engine::library_runtime::SourceRefreshRequest::full_scan(),
+        })?
+    else {
+        return Err("the project's files were not read".into());
+    };
+    let candidates = result
+        .candidates
+        .into_iter()
+        .map(|candidate| candidate.candidate)
+        .collect::<Box<[_]>>();
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::AdoptNativeResources { candidates },
+    })?;
+    Ok(project_id)
 }
 
 /// The home the sandboxed supervisor reads, refused unless it is the sandbox's or a temporary

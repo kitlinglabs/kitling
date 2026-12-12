@@ -1,5 +1,5 @@
 use super::*;
-use crate::actions::{NavigateBack, NavigateForward, ShowResources, ShowUsage};
+use crate::actions::{NavigateBack, NavigateForward, ShowSkills, ShowUsage};
 use crate::busy_backoff::BUSY_BACKOFF;
 use crate::routes::usage::usage_presenters::tests::overview;
 use crate::shell::desktop_shell::KitlingDesktop;
@@ -341,7 +341,7 @@ fn back_and_forward_restore_the_period(cx: &mut gpui::TestAppContext) {
     assert_eq!(period(cx), ActivityWindow::Days7);
 
     shell.update_in(cx, |shell, window, cx| {
-        shell.show_resources(&ShowResources, window, cx);
+        shell.show_skills(&ShowSkills, window, cx);
     });
     settle(cx);
     for (step, expected_route, expected_period) in [
@@ -987,7 +987,7 @@ fn edit_opens_the_editor_for_that_resource(cx: &mut gpui::TestAppContext) {
     });
     settle_library(cx);
     shell.read_with(cx, |shell, cx| {
-        assert_eq!(shell.route(cx), Route::Resources);
+        assert_eq!(shell.route(cx), Route::Skills);
         assert_eq!(
             shell.resource_route.read(cx).selected_id(cx),
             Some(&ids[0])
@@ -1292,7 +1292,7 @@ fn a_return_reads_again_only_once_the_overview_is_stale(cx: &mut gpui::TestAppCo
     let reads = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.read.generation);
     let away_and_back = |cx: &mut VisualTestContext| {
         shell.update_in(cx, |shell, window, cx| {
-            shell.show_resources(&ShowResources, window, cx);
+            shell.show_skills(&ShowSkills, window, cx);
         });
         settle(cx);
         show_usage(&shell, cx);
@@ -1304,7 +1304,7 @@ fn a_return_reads_again_only_once_the_overview_is_stale(cx: &mut gpui::TestAppCo
     assert_eq!(reads(cx), first, "a return within a minute reads nothing");
 
     shell.update_in(cx, |shell, window, cx| {
-        shell.show_resources(&ShowResources, window, cx);
+        shell.show_skills(&ShowSkills, window, cx);
     });
     settle(cx);
     view.update(cx, UsageView::refresh_if_shown);

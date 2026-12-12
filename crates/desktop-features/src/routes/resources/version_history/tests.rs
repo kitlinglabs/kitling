@@ -522,6 +522,7 @@ fn item(id: &str, is_current: bool) -> VersionHistoryItem {
         description: format!("{id} description"),
         use_state: VersionUse::Available,
         attempt: None,
+        evaluated: false,
     }
 }
 
@@ -558,7 +559,7 @@ fn an_agent_change_reads_with_its_eval_result() {
             "Changed by Claude".to_owned(),
             Some(&comparison(ChangeVerdict::Better, &before, Some((86, 93))))
         ),
-        "Changed by Claude · Better on evals (86 → 93)"
+        "Changed by Claude · Eval 93 · Better"
     );
     assert_eq!(
         agent_change_label(
@@ -637,7 +638,7 @@ fn a_published_attempt_reads_with_its_comparison_to_the_version_before()
     };
     assert_eq!(
         label(&compared(&first)).as_deref(),
-        Some("Changed by Claude · Better on evals (86 → 93)")
+        Some("Changed by Claude · Eval 93 · Better")
     );
     assert_eq!(
         label(&compared(&revision("sha256:other"))).as_deref(),
@@ -999,36 +1000,25 @@ fn an_attempt_group_says_how_many_were_tried_and_the_best_verdict() {
 }
 
 #[test]
-fn attempts_are_one_shut_row_under_their_version_until_opened() {
+fn version_history_lists_published_versions_and_evals_lists_attempts() {
     let items = vec![
         item("sha256:head", true),
         attempt("sha256:try-2", "sha256:head", Some(ChangeVerdict::Better)),
         attempt("sha256:try-1", "sha256:head", None),
         item("sha256:old", false),
     ];
-    let shut = history_rows(&items, &[]);
-    let key = (revision("sha256:head"), "Claude".to_owned());
     assert_eq!(
-        shut,
-        [
-            HistoryRow::Version(0),
-            HistoryRow::Attempts(AttemptGroup {
-                key: key.clone(),
-                summary: "Claude tried 2 versions · best: Better on evals".into(),
-                items: 1..3,
-                open: false,
-            }),
-            HistoryRow::Version(3),
-        ]
+        history_rows(&items, HistoryScope::Published),
+        [HistoryRow::Version(0), HistoryRow::Version(3)]
     );
-    let open = history_rows(&items, std::slice::from_ref(&key));
     assert_eq!(
-        open.iter()
-            .filter(|row| matches!(row, HistoryRow::Version(_)))
-            .count(),
-        4
+        history_rows(&items, HistoryScope::Attempts),
+        [HistoryRow::Version(1), HistoryRow::Version(2)]
     );
-    assert_eq!(open[2], HistoryRow::Version(1));
+    assert_eq!(
+        current_attempts_summary(&items).as_deref(),
+        Some("Claude tried 2 versions · best: Better on evals")
+    );
     assert_eq!(
         version_accessible_name(&items[1]),
         "Tried 4m ago, Better on evals, not published"
@@ -1039,11 +1029,8 @@ fn attempts_are_one_shut_row_under_their_version_until_opened() {
     );
 
     let without = vec![item("sha256:head", true), item("sha256:old", false)];
-    assert!(
-        history_rows(&without, &[])
-            .iter()
-            .all(|row| matches!(row, HistoryRow::Version(_)))
-    );
+    assert!(history_rows(&without, HistoryScope::Attempts).is_empty());
+    assert_eq!(current_attempts_summary(&without), None);
 }
 
 #[test]
@@ -1151,20 +1138,15 @@ fn attempts_follow_the_version_they_were_tried_on() -> Result<(), Box<dyn std::e
         listed(early.revision_id()).use_state,
         VersionUse::TriedOnEarlier
     );
-    let rows = history_rows(&items, &[]);
-    let summaries: Vec<&str> = rows
-        .iter()
-        .filter_map(|row| match row {
-            HistoryRow::Attempts(group) => Some(group.summary.as_str()),
-            HistoryRow::Version(_) => None,
-        })
-        .collect();
+    // The published list leaves them out; the line under it sums up the current version's.
+    assert!(
+        history_rows(&items, HistoryScope::Published)
+            .iter()
+            .all(|HistoryRow::Version(index)| items[*index].attempt.is_none())
+    );
     assert_eq!(
-        summaries,
-        [
-            "Claude tried 2 versions · best: Better on evals",
-            "Codex tried 1 version"
-        ]
+        current_attempts_summary(&items).as_deref(),
+        Some("Claude tried 2 versions · best: Better on evals")
     );
     Ok(())
 }
@@ -1190,11 +1172,24 @@ fn use_this_version_on_an_attempt_publishes_it(cx: &mut TestAppContext) {
             assert_eq!(
                 selected,
                 Some(revision("sha256:old")),
-                "attempts wait in their shut group"
+                "the version history leaves attempts out"
             );
-            let key = (revision("sha256:head"), "Claude".to_owned());
-            history.toggle_attempts(key.clone(), cx);
-            assert_eq!(history.rows().len(), 4);
+            assert_eq!(history.rows().len(), 2);
+            // Evals lists them, newest first, and opens the newest.
+            history.open_attempts(desktop_app::test_id("resource:history"), cx);
+            let request = history
+                .begin_list_request()
+                .unwrap_or_else(|| panic!("the attempts load"));
+            let selected = history.complete_list_request(
+                &request,
+                VersionListState::Loaded(Rc::from([
+                    item("sha256:head", true),
+                    attempt("sha256:try", "sha256:head", Some(ChangeVerdict::Better)),
+                    item("sha256:old", false),
+                ])),
+            );
+            assert_eq!(selected, Some(revision("sha256:try")));
+            assert_eq!(history.rows().as_ref(), [HistoryRow::Version(1)]);
             let _ = history.begin_selection(revision("sha256:try"));
             let request = history
                 .begin_restore()
@@ -1243,30 +1238,6 @@ fn use_this_version_on_an_attempt_publishes_it(cx: &mut TestAppContext) {
                 history.focus_row,
                 Some(FocusRow::Version(revision("sha256:try")))
             );
-
-            // Shutting the group of the expanded attempt collapses it.
-            let selected = open_with(
-                history,
-                Some("sha256:try"),
-                vec![
-                    item("sha256:head", true),
-                    attempt("sha256:try", "sha256:head", None),
-                ],
-            );
-            assert_eq!(
-                selected,
-                Some(revision("sha256:try")),
-                "a requested attempt opens"
-            );
-            assert!(
-                history
-                    .rows()
-                    .iter()
-                    .any(|row| matches!(row, HistoryRow::Attempts(group) if group.open))
-            );
-            let _ = history.begin_selection(revision("sha256:try"));
-            history.toggle_attempts(key, cx);
-            assert_eq!(history.selected_index(), None);
         });
     });
 }
@@ -1450,15 +1421,12 @@ fn saved_copies_stay_non_current_follow_their_parent_and_diff_against_it()
             ),
         ]
     );
-    // Saved copies are not grouped like attempts, and both current-parent and earlier-parent
-    // saved copies remain restorable (`VersionUse::Available`).
-    let rows = history_rows(&items, &[]);
-    assert!(matches!(rows[0], HistoryRow::Version(0)));
-    assert!(matches!(rows[1], HistoryRow::Version(1)));
-    assert!(matches!(rows[2], HistoryRow::Version(2)));
-    assert!(matches!(rows[3], HistoryRow::Attempts(_)));
-    assert!(matches!(rows[4], HistoryRow::Version(4)));
-    assert!(matches!(rows[5], HistoryRow::Version(5)));
+    // Saved copies stay in the version history, which leaves the attempt to Evals, and both
+    // current-parent and earlier-parent saved copies remain restorable.
+    assert_eq!(
+        history_rows(&items, HistoryScope::Published),
+        [0, 1, 2, 4, 5].map(HistoryRow::Version)
+    );
     assert_eq!(items[1].use_state, VersionUse::Available);
     assert_eq!(items[2].use_state, VersionUse::Available);
     assert_eq!(items[5].use_state, VersionUse::Available);

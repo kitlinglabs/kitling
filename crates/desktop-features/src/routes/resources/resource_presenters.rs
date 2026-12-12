@@ -84,7 +84,6 @@ pub(crate) const fn resource_model_invocation_description() -> &'static str {
 
 /// Resource detail and row menu labels for revealing/opening files and copying invocation commands.
 pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
-pub(crate) const OPEN_IN_EDITOR: &str = "Open in Editor";
 pub(crate) const COPY_INVOCATION: &str = "Copy invocation";
 pub(crate) const COPY_COMMAND: &str = "Copy command";
 
@@ -1660,12 +1659,11 @@ pub(crate) fn resource_content_body(content: &str) -> &str {
 
 pub(crate) const RESOURCE_CONTENT_BODY_FONT_SIZE_PX: f32 = 14.;
 pub(crate) const RESOURCE_CONTENT_LINE_HEIGHT_PX: f32 = 22.;
-pub(crate) const RESOURCE_CONTENT_HORIZONTAL_PADDING_PX: f32 = 24.;
 pub(crate) const RESOURCE_CONTENT_VERTICAL_PADDING_PX: f32 = 16.;
 pub(crate) const RESOURCE_CONTENT_PARAGRAPH_GAP_REM: f32 = 1.;
 pub(crate) const RESOURCE_CONTENT_MAX_WIDTH: f32 = 640.;
 pub(crate) const RESOURCE_DETAIL_READER_MAX_WIDTH: f32 =
-    RESOURCE_CONTENT_HORIZONTAL_PADDING_PX.mul_add(2., RESOURCE_CONTENT_MAX_WIDTH);
+    desktop_ui::tokens::PAGE_GUTTER.mul_add(2., RESOURCE_CONTENT_MAX_WIDTH);
 /// Heading sizes in Preview: H1 matches the pane title (`text_lg`) and never outranks it.
 pub(crate) const fn resource_content_heading_font_size_px(level: u8) -> f32 {
     match level {

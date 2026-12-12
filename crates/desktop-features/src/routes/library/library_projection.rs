@@ -31,6 +31,7 @@ impl KindFilter {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ResourceListView {
     pub total_count: usize,
+    pub on_count: usize,
     pub off_count: usize,
     pub page: Option<Arc<ResourcePage>>,
     pub rows: Rc<[ResourceRowLabels]>,
@@ -113,6 +114,7 @@ pub fn derive_resource_page_list_view(
 ) -> ResourceListView {
     ResourceListView {
         total_count: page.total_count,
+        on_count: page.on_count,
         off_count: page.off_count,
         page: Some(Arc::clone(page)),
         rows,

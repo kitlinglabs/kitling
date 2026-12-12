@@ -18,10 +18,10 @@ use crate::routes::library::source_presenters::{SourceLine, detail_source_line, 
 use crate::routes::library::sources_state::{SourcesLoad, SourcesState};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
-    InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
-    TakenFileChoice, available_harnesses, current_plugin_name, delivery_exception, display_home,
-    follow_banner, has_duplicate_leading_title, installation_facts, invocation_plugin_name,
-    off_fact, override_file_lines, plugin_lines, render_resource_edit_status,
+    InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, TakenFileChoice, available_harnesses,
+    current_plugin_name, delivery_exception, display_home, follow_banner,
+    has_duplicate_leading_title, installation_facts, invocation_plugin_name, off_fact,
+    override_file_lines, plugin_lines, render_resource_edit_status,
     resource_detail_not_installed_anywhere, resource_invocation_command, resource_local_path,
     taken_copy_holders, taken_copy_keep_mutations, taken_copy_kinds, taken_copy_lines,
     taken_copy_project, taken_copy_reasons, taken_copy_targets, taken_file_lines,
@@ -37,8 +37,7 @@ use desktop_ui::primitives::button::icon_button;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::LIBRARY_COMPACT_WIDTH;
-use desktop_ui::tokens::RESOURCE_PANEL_HEADER_HEIGHT;
+use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, PAGE_GUTTER, RESOURCE_PANEL_HEADER_HEIGHT};
 use domain::resource::{Resource, ResourceKind};
 use engine::read_models::ResourceDetail;
 use gpui::{
@@ -201,6 +200,8 @@ pub(crate) struct ResourceDetailView {
     focus_heading_after: Option<(domain::identifiers::ResourceId, Banner)>,
     /// The inline tag picker state while open.
     tag_popover: Option<DetailTagPopover>,
+    /// The Resource whose long description is shown in full (Show more).
+    expanded_description: Option<domain::identifiers::ResourceId>,
     /// What the shown detail alone determines, derived once per detail instead of every render.
     derivations: DetailDerivations,
     /// Whether the shown Resource had a change in progress when last rendered; the Library
@@ -272,6 +273,20 @@ pub(super) enum Banner {
 impl EventEmitter<ResourceDetailEvent> for ResourceDetailView {}
 
 impl ResourceDetailView {
+    /// Show more / Show less on the shown Resource's description.
+    pub(super) fn toggle_description(&mut self, cx: &mut Context<Self>) {
+        let shown = self
+            .route
+            .upgrade()
+            .and_then(|route| route.read(cx).selected_id_cloned(cx));
+        self.expanded_description = if self.expanded_description.is_some() {
+            None
+        } else {
+            shown
+        };
+        cx.notify();
+    }
+
     pub(crate) fn new(
         inspector: Entity<ResourceInspectorView>,
         route: &Entity<super::ResourceRoute>,
@@ -325,6 +340,7 @@ impl ResourceDetailView {
             more_actions_focus: cx.focus_handle(),
             focus_heading_after: None,
             tag_popover: None,
+            expanded_description: None,
             derivations: DetailDerivations::default(),
             mutation_pending: false,
             _subscriptions: subscriptions,
@@ -458,7 +474,7 @@ impl ResourceDetailView {
                 model_invocation: (resource.kind != ResourceKind::Instruction)
                     .then_some(model_invocation),
                 mutation_pending,
-                has_local_files: false,
+                local_path: None,
                 shareable: resource.kind == ResourceKind::Skill,
                 // The Evals page lists a skill whose files hold `evals/` as having an eval.
                 eval: (resource.kind == ResourceKind::Skill).then(|| {
@@ -519,7 +535,9 @@ impl ResourceDetailView {
                 false,
             ),
             (None, Some(outgoing)) => (Arc::clone(outgoing), true),
-            (None, None) => return render_detail_placeholder(session, compact, cx),
+            (None, None) => {
+                return render_detail_placeholder(session, compact, &self.window_drag, cx);
+            }
         };
 
         let resource = &detail.resource;
@@ -541,9 +559,9 @@ impl ResourceDetailView {
         let derived = self.derivations.derived(&detail, home.as_deref());
         let mut header =
             self.detail_header(route, resource, compact, detail_error, mutation_pending, cx);
-        // Show in Finder and Open in Editor appear whenever the Resource has a local file/folder.
+        // Show in Finder and Open in appear whenever the Resource has a local file/folder.
         let data_root = route.library.read(cx).data_root();
-        header.actions.has_local_files = resource_local_path(&detail, data_root).is_some();
+        header.actions.local_path = resource_local_path(&detail, data_root);
         // An Instruction is never off, so it has no switch; an Off Resource's Off line offers
         // Turn on.
         header.actions.turn_off = resource.kind != ResourceKind::Instruction && !detail.off;
@@ -622,8 +640,12 @@ impl ResourceDetailView {
                 .as_ref()
                 .map(|popover| popover.input.clone()),
         };
+        // A kind's own page names the kind; only a mixed list (a Project's All tab) needs Type.
+        let show_type = self.library_route.read(cx).model().kind_filter
+            == crate::routes::library::library_projection::KindFilter::All;
         let summary = DetailSummary {
             kind: resource.kind,
+            show_type,
             harnesses: derived.harnesses,
             follow_banner,
             check_banner,
@@ -660,7 +682,13 @@ impl ResourceDetailView {
                     .is_some_and(|supervisor| {
                         supervisor.harness_availability().read(cx).none_active()
                     }),
-            description: ResourceDescriptionSnapshot::capture(&self.inspector, resource.kind, cx),
+            description: ResourceDescriptionSnapshot::capture(
+                &self.inspector,
+                resource.kind,
+                self.expanded_description.as_ref() == Some(&resource.id),
+                cx.weak_entity(),
+                cx,
+            ),
         };
         let resource_name: SharedString = resource.name.clone().into();
         let body = if editing {
@@ -710,7 +738,8 @@ impl ResourceDetailView {
             .min_w(px(320.))
             .h_full()
             .overflow_hidden()
-            .bg(cx.theme().background)
+            // The open document canvas; the header and the frontmatter band are tinted above it.
+            .bg(cx.theme().colors.list)
             .child(header)
             .children(
                 route
@@ -840,9 +869,12 @@ impl ResourceDetailView {
         let header = if compact {
             header::compact_panel_header("version-history", back, None, kind, title, cx)
         } else {
-            header::panel_header("version-history-header", back, title)
+            header::panel_header("version-history-header", back, title, cx)
                 .child(header::close_button(&view, cx))
         };
+        let header = self
+            .window_drag
+            .apply(div().id("version-history-titlebar").child(header));
         div()
             .id("resource-inspector")
             .role(Role::Complementary)
@@ -857,19 +889,11 @@ impl ResourceDetailView {
             .min_w(px(320.))
             .h_full()
             .overflow_hidden()
-            .bg(cx.theme().background)
+            .bg(cx.theme().colors.list)
             .child(header)
-            .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .px(px(RESOURCE_CONTENT_HORIZONTAL_PADDING_PX))
-                    .child(description::section_label(
-                        "version-history-label",
-                        VERSION_HISTORY_LABEL,
-                        cx,
-                    )),
-            )
+            .child(div().flex_none().w_full().px(px(PAGE_GUTTER)).child(
+                description::section_label("version-history-label", VERSION_HISTORY_LABEL, cx),
+            ))
             .child(self.version_history.clone())
             .into_any_element()
     }
@@ -900,6 +924,7 @@ fn placeholder_message(message: &'static str, cx: &Context<ResourceDetailView>) 
 fn render_detail_placeholder(
     session: &ResourceInspectorSession,
     compact: bool,
+    window_drag: &WindowDrag,
     cx: &Context<ResourceDetailView>,
 ) -> AnyElement {
     let view = cx.weak_entity();
@@ -937,35 +962,43 @@ fn render_detail_placeholder(
         .when(!compact, |this| this.min_w(px(320.)))
         .h_full()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .when(compact, |this| {
-                    this.px_4().justify_start().pt_4().child(
-                        icon_button(
-                            "back-to-library-loading",
-                            "Back to Library",
-                            IconName::ArrowLeft,
-                            cx,
-                        )
-                        .on_click(emit_on_click(view.clone(), ResourceDetailEvent::Close)),
-                    )
-                })
-                .when(!compact, |this| {
-                    this.px(px(RESOURCE_CONTENT_HORIZONTAL_PADDING_PX))
-                        .h(px(RESOURCE_PANEL_HEADER_HEIGHT))
-                        .flex_none()
-                        .justify_end()
-                        .child(
+            window_drag.apply(
+                div()
+                    .id("resource-detail-placeholder-titlebar")
+                    .flex()
+                    .items_center()
+                    .when(compact, |this| {
+                        this.px(px(PAGE_GUTTER)).justify_start().pt_4().child(
                             icon_button(
-                                "close-resource-details-loading",
-                                "Close details",
-                                IconName::Close,
+                                "back-to-library-loading",
+                                "Back to Library",
+                                IconName::ArrowLeft,
                                 cx,
                             )
                             .on_click(emit_on_click(view.clone(), ResourceDetailEvent::Close)),
                         )
-                }),
+                    })
+                    .when(!compact, |this| {
+                        // The details' header, so its close button stays put when they load.
+                        this.px(px(PAGE_GUTTER))
+                            .h(px(RESOURCE_PANEL_HEADER_HEIGHT))
+                            .flex_none()
+                            .justify_end()
+                            .bg(cx.theme().sidebar)
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                icon_button(
+                                    "close-resource-details-loading",
+                                    "Close details",
+                                    IconName::Close,
+                                    cx,
+                                )
+                                .mr(px(-header::CONTROL_GLYPH_INSET))
+                                .on_click(emit_on_click(view.clone(), ResourceDetailEvent::Close)),
+                            )
+                    }),
+            ),
         )
         .child(
             div()
@@ -1409,7 +1442,7 @@ impl super::ResourceRoute {
                     resource_local_path(detail, self.library.read(cx).data_root())
                 });
                 if let Some(path) = path {
-                    cx.open_with_system(&path);
+                    desktop_app::editors::open(&path, cx);
                 }
             }
         }

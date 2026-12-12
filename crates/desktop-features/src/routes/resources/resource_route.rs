@@ -383,9 +383,13 @@ pub(crate) const fn should_render_resource_inspector(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceRouteEvent {
     DetailLoaded,
-    DetailFailed { resource_id: ResourceId },
+    DetailFailed {
+        resource_id: ResourceId,
+    },
     CloseDetails,
-    ShowVersionHistory { select: Option<RevisionId> },
+    ShowVersionHistory {
+        select: Option<RevisionId>,
+    },
     ShowWaitingUpdate,
     LeaveVersionHistory,
     DeletionsEnded,
@@ -393,6 +397,8 @@ pub(crate) enum ResourceRouteEvent {
     ShowProject(String),
     OpenEvalSheet(ResourceId),
     SeeEvalCases(ResourceId),
+    /// Version history's Open in Evals or Review in Evals: the skill on the Evals page.
+    OpenInEvals(ResourceId),
     OpenResource(ResourceId),
     ShowTag(String),
 }
@@ -478,16 +484,21 @@ impl ResourceRoute {
             cx.subscribe_in(
                 &version_history,
                 window,
-                |this, _, event, window, cx| match event {
+                |this, history, event, window, cx| match event {
                     VersionHistoryEvent::UseVersion => this.use_selected_version(window, cx),
                     VersionHistoryEvent::AllowPermissions => {
                         this.allow_permissions_from_history(window, cx);
+                    }
+                    VersionHistoryEvent::OpenInEvals => {
+                        if let Some(resource_id) = history.read(cx).resource_id().cloned() {
+                            cx.emit(ResourceRouteEvent::OpenInEvals(resource_id));
+                        }
                     }
                 },
             ),
         ];
         Self {
-            workflow: InspectorWorkflow::new(Route::Resources),
+            workflow: InspectorWorkflow::new(Route::Skills),
             active_route: route,
             saves_suspended: false,
             selection,
@@ -623,9 +634,8 @@ impl ResourceRoute {
             }
             ResourceCollectionEvent::Select { .. }
             | ResourceCollectionEvent::Navigate { .. }
-            | ResourceCollectionEvent::KindFilter { .. }
-            | ResourceCollectionEvent::HarnessFilter { .. }
-            | ResourceCollectionEvent::FilterOperator { .. }
+            | ResourceCollectionEvent::KindFilter(_)
+            | ResourceCollectionEvent::HarnessFilter(_)
             | ResourceCollectionEvent::ManageHarnesses
             | ResourceCollectionEvent::Create(_) => {}
         }
@@ -826,18 +836,15 @@ impl ResourceRoute {
     pub(crate) fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (unchanged, search) = {
             let model = self.library_route.read(cx).model();
+            // The kind is the page (or a Project's tab), not a filter: it stays.
             (
-                model.kind_filter == KindFilter::All
-                    && model.harness_filter.is_none()
-                    && !model.only_off
-                    && model.source_filter.is_none(),
+                model.harness_filter.is_none() && !model.only_off && model.source_filter.is_none(),
                 model.search.clone(),
             )
         };
         let filters_changed = !unchanged || !search.read(cx).value().is_empty();
         if !unchanged {
             LibraryRoute::mutate(&self.library_route, cx, |route| {
-                route.set_kind_filter(KindFilter::All);
                 route.set_harness_filter(None);
                 route.set_only_off(false);
                 route.set_source_filter(None);

@@ -39,55 +39,8 @@ pub(crate) fn open_tag_label(tag: &str) -> String {
     format!("Open tag {}", visible(tag))
 }
 
-pub(crate) fn sidebar_tag_label(tag: &TagSummary) -> String {
-    format!(
-        "{}, {}",
-        visible(&tag.name),
-        resource_count_label(tag.resource_count)
-    )
-}
-
-pub(crate) const SIDEBAR_TAGS_SHOWN: usize = 5;
-
-#[derive(Debug, Eq, PartialEq)]
-pub(crate) struct SidebarTags<'a> {
-    pub(crate) shown: Vec<&'a TagSummary>,
-    pub(crate) toggle: Option<String>,
-}
-
-pub(crate) fn sidebar_tags<'a>(
-    tags: &'a [TagSummary],
-    expanded: bool,
-    active: Option<&str>,
-) -> SidebarTags<'a> {
-    let mut ordered = tags.iter().collect::<Vec<_>>();
-    ordered.sort_by(|left, right| {
-        right
-            .resource_count
-            .cmp(&left.resource_count)
-            .then_with(|| left.name.cmp(&right.name))
-    });
-    if ordered.len() <= SIDEBAR_TAGS_SHOWN {
-        return SidebarTags {
-            shown: ordered,
-            toggle: None,
-        };
-    }
-    if expanded {
-        return SidebarTags {
-            shown: ordered,
-            toggle: Some("Show fewer".to_owned()),
-        };
-    }
-    let total = ordered.len();
-    let shown = ordered
-        .into_iter()
-        .enumerate()
-        .filter(|(index, tag)| *index < SIDEBAR_TAGS_SHOWN || Some(tag.name.as_str()) == active)
-        .map(|(_, tag)| tag)
-        .collect::<Vec<_>>();
-    let toggle = Some(format!("Show {} more", total - shown.len()));
-    SidebarTags { shown, toggle }
+pub(crate) fn tag_count_label(name: &str, count: usize) -> String {
+    format!("{}, {}", visible(name), resource_count_label(count))
 }
 
 pub(crate) fn tag_page_summary(tag: &TagSummary) -> String {
@@ -227,51 +180,6 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_lists_the_most_used_tags_then_shows_the_rest_on_request() {
-        let named = |name: &str, count: usize| TagSummary {
-            name: name.into(),
-            ..tag(count, &[], None)
-        };
-        let shown = |tags: &SidebarTags<'_>| {
-            tags.shown
-                .iter()
-                .map(|tag| tag.name.clone())
-                .collect::<Vec<_>>()
-        };
-        let few = [named("b", 1), named("a", 1)];
-        let listed = sidebar_tags(&few, false, None);
-        assert_eq!(shown(&listed), ["a", "b"]);
-        assert_eq!(listed.toggle, None, "everything fits: nothing to show");
-
-        let many = [
-            named("api", 1),
-            named("docs", 1),
-            named("git", 2),
-            named("quality", 2),
-            named("release", 1),
-            named("review", 2),
-            named("writing", 3),
-            named("zebra", 1),
-        ];
-        let folded = sidebar_tags(&many, false, None);
-        assert_eq!(
-            shown(&folded),
-            ["writing", "git", "quality", "review", "api"]
-        );
-        assert_eq!(folded.toggle.as_deref(), Some("Show 3 more"));
-        let open_page = sidebar_tags(&many, false, Some("zebra"));
-        assert_eq!(
-            shown(&open_page),
-            ["writing", "git", "quality", "review", "api", "zebra"],
-            "the open tag's page keeps its item"
-        );
-        assert_eq!(open_page.toggle.as_deref(), Some("Show 2 more"));
-        let expanded = sidebar_tags(&many, true, None);
-        assert_eq!(expanded.shown.len(), many.len());
-        assert_eq!(expanded.toggle.as_deref(), Some("Show fewer"));
-    }
-
-    #[test]
     fn a_tag_filter_and_a_tag_read_as_words() {
         assert_eq!(
             tag_filter_label(&ResourceTagFilter::Tag("review".into())),
@@ -279,8 +187,8 @@ mod tests {
         );
         assert_eq!(tag_filter_label(&ResourceTagFilter::Untagged), "Untagged");
         assert_eq!(open_tag_label("review"), "Open tag review");
-        assert_eq!(sidebar_tag_label(&tag(4, &[], None)), "review, 4 resources");
-        assert_eq!(sidebar_tag_label(&tag(1, &[], None)), "review, 1 resource");
+        assert_eq!(tag_count_label("review", 4), "review, 4 resources");
+        assert_eq!(tag_count_label("review", 1), "review, 1 resource");
     }
 
     #[test]

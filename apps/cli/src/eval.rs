@@ -77,11 +77,13 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
         },
         None => None,
     };
-    let judge_model = drafting_model();
+    let (judge_harness, judge_model, judge_effort) = drafting_target();
     let options = match options(
         arguments,
         current.suite.as_ref().map(EvalSuite::pins),
+        judge_harness,
         judge_model,
+        judge_effort,
     ) {
         Ok(options) => options,
         Err(refusal) => return fail(refusal),
@@ -251,8 +253,20 @@ fn display_name(harness: HarnessId) -> &'static str {
     harnesses::spec::display_name(harness)
 }
 
-fn drafting_model() -> EvalModel {
-    drafting_model_of(runtime::preferences::eval_setup::load_eval_setup().as_ref())
+fn drafting_target() -> (
+    HarnessId,
+    EvalModel,
+    Option<domain::eval_suite::EvalEffort>,
+) {
+    let setup = runtime::preferences::eval_setup::load_eval_setup();
+    let harness = setup
+        .as_ref()
+        .map_or(HarnessId::ClaudeCode, EvalSetup::drafting_harness);
+    let model = drafting_model_of(setup.as_ref());
+    let effort = setup
+        .as_ref()
+        .and_then(|setup| setup.drafting_effort().cloned());
+    (harness, model, effort)
 }
 
 fn drafting_model_of(setup: Option<&EvalSetup>) -> EvalModel {
@@ -264,7 +278,9 @@ fn drafting_model_of(setup: Option<&EvalSetup>) -> EvalModel {
 fn options(
     arguments: &EvalArgs,
     pins: Option<&ModelPins>,
+    judge_harness: HarnessId,
     judge_model: EvalModel,
+    judge_effort: Option<domain::eval_suite::EvalEffort>,
 ) -> Result<EvalRunOptions, ModelRefusal> {
     let named: Vec<HarnessId> = arguments
         .models
@@ -326,7 +342,9 @@ fn options(
         models,
         efforts,
         this_run: domain::eval_suite::ModelPins::default(),
+        judge_harness,
         judge_model,
+        judge_effort,
         cases: arguments.cases.clone(),
         depth: arguments
             .trials
@@ -567,10 +585,15 @@ fn draft(arguments: &EvalArgs, current: &SkillUnderEval) -> i32 {
     else {
         return fail("not a skill");
     };
-    let helper = match eval_runner::helper::ClaudeHelper::probe(drafting_model().as_str(), &lookup)
-    {
+    let (harness, model, effort) = drafting_target();
+    let helper = match eval_runner::helper::EvalHelper::probe(
+        harness,
+        model.as_str(),
+        effort.as_ref().map(domain::eval_suite::EvalEffort::as_str),
+        &lookup,
+    ) {
         Ok(helper) => helper,
-        Err(error) => return fail(format!("drafting needs Claude Code: {error}")),
+        Err(error) => return fail(format!("drafting needs {}: {error}", display_name(harness))),
     };
     eprintln!("Drafting tests from SKILL.md…");
     let drafts = match eval_runner::draft::draft_tests(
@@ -698,7 +721,13 @@ mod tests {
         pinned: &[(HarnessId, &str)],
     ) -> Result<Vec<(HarnessId, String)>, ModelRefusal> {
         let parsed = parse(arguments).unwrap_or_else(|error| panic!("{error}"));
-        let options = options(&parsed, Some(&pins(pinned)), EvalModel::default_drafting())?;
+        let options = options(
+            &parsed,
+            Some(&pins(pinned)),
+            HarnessId::ClaudeCode,
+            EvalModel::default_drafting(),
+            None,
+        )?;
         Ok(options
             .harnesses
             .iter()
@@ -796,7 +825,14 @@ mod tests {
         use HarnessId::{ClaudeCode, Codex};
         let efforts_of = |arguments: &[&str]| {
             let parsed = parse(arguments).unwrap_or_else(|error| panic!("{error}"));
-            options(&parsed, None, EvalModel::default_drafting()).map(|options| {
+            options(
+                &parsed,
+                None,
+                HarnessId::ClaudeCode,
+                EvalModel::default_drafting(),
+                None,
+            )
+            .map(|options| {
                 options
                     .efforts
                     .iter()

@@ -230,28 +230,28 @@ mod tests {
 
     #[test]
     fn close_and_workspace_change_reject_pending_details() {
-        let mut session = ResourceInspectorSession::new(Route::Resources);
-        session.begin_request(Route::Resources, Some("one"));
+        let mut session = ResourceInspectorSession::new(Route::Skills);
+        session.begin_request(Route::Skills, Some("one"));
         session.set_workspace_selection(WorkspaceSelection::Project("project".into()));
-        assert!(!session.accepts_result("one", Route::Resources, Some("one")));
+        assert!(!session.accepts_result("one", Route::Skills, Some("one")));
         assert!(!session.loading());
-        session.begin_request(Route::Resources, Some("one"));
+        session.begin_request(Route::Skills, Some("one"));
         // Closing the inspector clears the selection and the detail.
         session.clear_detail();
         assert!(!session.loading());
-        assert!(!session.accepts_result("one", Route::Resources, Some("one")));
-        assert!(!session.accepts_result("one", Route::Resources, None));
+        assert!(!session.accepts_result("one", Route::Skills, Some("one")));
+        assert!(!session.accepts_result("one", Route::Skills, None));
     }
 
     #[test]
     fn selection_reset_invalidates_stale_detail() {
-        let mut session = ResourceInspectorSession::new(Route::Resources);
-        session.begin_request(Route::Resources, Some("one"));
+        let mut session = ResourceInspectorSession::new(Route::Skills);
+        session.begin_request(Route::Skills, Some("one"));
         // A new selection clears the request in flight.
         session.clear_detail();
-        assert!(!session.accepts_result("one", Route::Resources, Some("two")));
-        session.begin_request(Route::Resources, Some("two"));
-        assert!(!session.accepts_result("one", Route::Resources, Some("two")));
+        assert!(!session.accepts_result("one", Route::Skills, Some("two")));
+        session.begin_request(Route::Skills, Some("two"));
+        assert!(!session.accepts_result("one", Route::Skills, Some("two")));
     }
 
     #[test]
@@ -259,10 +259,10 @@ mod tests {
         let detail = |id: &str| {
             crate::resource_test_support::test_resource_detail(id, "revision-1", "# Body")
         };
-        let mut session = ResourceInspectorSession::new(Route::Resources);
+        let mut session = ResourceInspectorSession::new(Route::Skills);
         session.replace_detail(detail("one"));
         session.move_to_next();
-        session.begin_request(Route::Resources, Some("two"));
+        session.begin_request(Route::Skills, Some("two"));
         assert!(session.detail().is_none(), "the stand-in is not the detail");
         assert_eq!(
             session.outgoing().map(|d| d.resource.id.as_str()),
@@ -271,7 +271,7 @@ mod tests {
 
         // Leaving a Resource that never answered keeps the stand-in already shown.
         session.move_to_next();
-        session.begin_request(Route::Resources, Some("three"));
+        session.begin_request(Route::Skills, Some("three"));
         assert_eq!(
             session.outgoing().map(|d| d.resource.id.as_str()),
             Some("one")
@@ -280,13 +280,13 @@ mod tests {
         assert!(session.outgoing().is_none(), "the next detail replaces it");
 
         session.move_to_next();
-        session.begin_request(Route::Resources, Some("four"));
+        session.begin_request(Route::Skills, Some("four"));
         session.finish_error("failed".into());
         assert!(session.outgoing().is_none(), "an error shows at once");
 
         session.replace_detail(detail("four"));
         session.move_to_next();
-        session.begin_request(Route::Resources, Some("five"));
+        session.begin_request(Route::Skills, Some("five"));
         assert!(!session.loading_slow());
         session.loading_delay_elapsed();
         assert!(session.outgoing().is_none(), "the delay drops it");
@@ -300,17 +300,17 @@ mod tests {
 
     #[test]
     fn route_change_invalidates_pending_detail() {
-        let mut session = ResourceInspectorSession::new(Route::Resources);
-        session.begin_request(Route::Resources, Some("one"));
+        let mut session = ResourceInspectorSession::new(Route::Skills);
+        session.begin_request(Route::Skills, Some("one"));
         session.normalize_route(Route::Settings);
-        assert!(!session.accepts_result("one", Route::Resources, Some("one")));
+        assert!(!session.accepts_result("one", Route::Skills, Some("one")));
     }
 
     #[test]
     fn committed_resource_update_preserves_loaded_detail_without_loading() {
         use domain::resource::InvocationPolicy;
 
-        let mut session = ResourceInspectorSession::new(Route::Resources);
+        let mut session = ResourceInspectorSession::new(Route::Skills);
         session.replace_detail(crate::resource_test_support::test_resource_detail(
             "resource-1",
             "revision-1",
@@ -318,7 +318,7 @@ mod tests {
         ));
 
         let request = session
-            .begin_request(Route::Resources, Some("resource-1"))
+            .begin_request(Route::Skills, Some("resource-1"))
             .unwrap_or_else(|| panic!("selected resource should be requestable"));
         assert_eq!(request.as_str(), "resource-1");
         assert!(session.refreshing());

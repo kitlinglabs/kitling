@@ -9,9 +9,7 @@ use crate::features::resource_components::kind_tile as resource_kind_tile;
 use crate::features::retry::refresh_failed;
 use crate::routes::library::source_presenters::SHOW_SOURCE;
 use crate::routes::paged_query_collection::REFRESH_FAILED;
-use crate::routes::resources::resource_presenters::{
-    OPEN_IN_EDITOR, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, SHOW_IN_FINDER, TURN_OFF,
-};
+use crate::routes::resources::resource_presenters::{SHOW_IN_FINDER, TURN_OFF};
 use desktop_app::resource_edit_session::{ResourceEditSession, ResourceEditStatus};
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
@@ -20,13 +18,13 @@ use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::hidden_heading::hidden_heading;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::window_drag::WindowDrag;
-use desktop_ui::tokens::RESOURCE_PANEL_HEADER_HEIGHT;
+use desktop_ui::tokens::{PAGE_GUTTER, RESOURCE_PANEL_HEADER_HEIGHT};
 use domain::resource::ResourceKind;
 use gpui::{
     AnyElement, App, Div, Entity, SharedString, Stateful, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Disableable as _, IconName, StyledExt as _, h_flex,
+    ActiveTheme as _, Disableable as _, IconName, StyledExt as _, h_flex,
     input::{Input, InputState},
     kbd::Kbd,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -53,9 +51,8 @@ pub(super) struct DetailActions {
     pub(super) model_invocation: Option<bool>,
     /// A mutation of this Resource is in flight, so it cannot be deleted yet.
     pub(super) mutation_pending: bool,
-    /// Whether the Resource has a local file or bundle directory on disk for Show in Finder /
-    /// Open in Editor.
-    pub(super) has_local_files: bool,
+    /// The Resource's file or bundle directory on disk, which Show in Finder and Open in act on.
+    pub(super) local_path: Option<std::path::PathBuf>,
     /// A Skill, which Share exports or adds to a marketplace.
     pub(super) shareable: bool,
     /// A Skill, offered Edit eval when it has one (`true`) and Add eval when not; `None`
@@ -176,7 +173,13 @@ impl RenderOnce for DetailHeader {
             ))
             .into_any_element();
         let editing = self.edit != EditState::Reading;
-        let identity = name(&self.name, editing, &self.heading_focus, cx);
+        let identity = name(
+            &self.name,
+            editing,
+            &self.heading_focus,
+            &self.window_drag,
+            cx,
+        );
         let header = if self.compact {
             compact_header(
                 self.kind,
@@ -229,6 +232,7 @@ fn compact_header(
             h_flex()
                 .items_center()
                 .gap_1()
+                .mr(px(-CONTROL_GLYPH_INSET))
                 .children(load_status)
                 .children(edit_status)
                 .child(actions)
@@ -260,9 +264,13 @@ pub(super) fn compact_panel_header(
         .id(SharedString::from(part("compact-header")))
         .flex()
         .flex_col()
+        .flex_none()
         .gap_2()
         .pt_3()
         .pb_3()
+        .bg(cx.theme().sidebar)
+        .border_b_1()
+        .border_color(cx.theme().border)
         .child(
             h_flex()
                 .id(SharedString::from(navigation.clone()))
@@ -303,6 +311,7 @@ fn wide_header(
         "resource-detail-header",
         resource_kind_tile("resource-detail-kind", kind, false, cx).into_any_element(),
         identity,
+        cx,
     )
     .child(
         div()
@@ -331,6 +340,7 @@ pub(super) fn panel_header(
     id: &'static str,
     leading: AnyElement,
     title: AnyElement,
+    cx: &App,
 ) -> Stateful<Div> {
     div()
         .id(id)
@@ -338,10 +348,13 @@ pub(super) fn panel_header(
         .flex()
         .flex_none()
         .gap_3()
-        .px(px(RESOURCE_CONTENT_HORIZONTAL_PADDING_PX))
+        .px(px(PAGE_GUTTER))
         .h(px(RESOURCE_PANEL_HEADER_HEIGHT))
         .items_center()
         .justify_between()
+        .bg(cx.theme().sidebar)
+        .border_b_1()
+        .border_color(cx.theme().border)
         .child(
             div()
                 .flex()
@@ -379,6 +392,10 @@ pub(super) fn panel_title(
         .text_lg()
 }
 
+/// How far an icon button's glyph sits in from the button's edge. The last control moves out by
+/// this much, so its glyph, not its empty box, ends at the gutter.
+pub(super) const CONTROL_GLYPH_INSET: f32 = 9.;
+
 /// Close details, at the right end of the panel's header.
 pub(super) fn close_button(view: &WeakEntity<ResourceDetailView>, cx: &App) -> AnyElement {
     icon_button(
@@ -387,6 +404,7 @@ pub(super) fn close_button(view: &WeakEntity<ResourceDetailView>, cx: &App) -> A
         IconName::Close,
         cx,
     )
+    .mr(px(-CONTROL_GLYPH_INSET))
     .on_click(emit_on_click(view.clone(), ResourceDetailEvent::Close))
     .into_any_element()
 }
@@ -397,6 +415,7 @@ fn name(
     name: &Entity<InputState>,
     editing: bool,
     heading_focus: &gpui::FocusHandle,
+    window_drag: &WindowDrag,
     cx: &App,
 ) -> AnyElement {
     if editing {
@@ -422,8 +441,11 @@ fn name(
             )
             .into_any_element();
     }
-    panel_title("resource-name", name.read(cx).value())
-        .track_focus(heading_focus)
+    // `track_focus` prevents default on left mouse down in the bubble phase, which would
+    // stop the enclosing titlebar's `WindowDrag` from seeing presses across the stretched
+    // heading; applying `window_drag` on the heading itself lets it arm before focus does.
+    window_drag
+        .apply(panel_title("resource-name", name.read(cx).value()).track_focus(heading_focus))
         .into_any_element()
 }
 
@@ -515,7 +537,7 @@ fn actions_menu(
         kind,
         model_invocation,
         mutation_pending,
-        has_local_files,
+        local_path,
         shareable,
         eval,
         turn_off,
@@ -525,17 +547,17 @@ fn actions_menu(
     let menu_focus = focus.clone();
     more_actions_button("resource-more-actions", "More actions", cx)
         .track_focus(focus)
-        .dropdown_menu(move |menu, _, _| {
+        .dropdown_menu(move |menu, _, cx| {
             let emit = |label: SharedString, event: ResourceDetailEvent| {
                 view_item(&view, label, move |_, _, cx| cx.emit(event.clone()))
             };
-            let menu = if has_local_files {
+            let menu = if let Some(path) = &local_path {
                 menu.item(emit(
                     SHOW_IN_FINDER.into(),
                     ResourceDetailEvent::ShowInFinder,
                 ))
                 .item(emit(
-                    OPEN_IN_EDITOR.into(),
+                    desktop_app::editors::open_with(path, cx).label().into(),
                     ResourceDetailEvent::OpenInEditor,
                 ))
                 .item(PopupMenuItem::separator())

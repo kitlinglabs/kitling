@@ -109,17 +109,18 @@ pub(crate) fn connect_client(client: McpClient, cx: &App) -> Task<Option<SharedS
 
 pub(crate) fn open_settings_file(client: McpClient, window: &Window, cx: &App) {
     let setup = Host::get(cx).agent_setup;
-    let open = cx.background_spawn(async move { setup.open_settings_file(client) });
+    let open = cx.background_spawn(async move { setup.settings_file_to_open(client) });
     window
         .spawn(cx, async move |cx| {
-            if let Err(error) = open.await {
-                let _ = cx.update(|window, cx| {
-                    window.push_notification(
-                        Notification::error(format!("Couldn’t open the config file: {error}")),
-                        cx,
-                    );
-                });
-            }
+            let file = open.await;
+            let _ = cx.update(|window, cx| match file {
+                Ok(Some(path)) => desktop_app::editors::open(&path, cx),
+                Ok(None) => {}
+                Err(error) => window.push_notification(
+                    Notification::error(format!("Couldn’t open the config file: {error}")),
+                    cx,
+                ),
+            });
         })
         .detach();
 }

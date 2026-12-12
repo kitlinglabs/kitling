@@ -351,6 +351,8 @@ pub fn normalized_gain_pct(with_pct: u32, without_pct: u32) -> Option<i32> {
 pub struct RevisionFacts {
     pub quality: Vec<QualityResult>,
     pub security: SecurityLevel,
+    pub security_flags: Vec<String>,
+    pub entrypoint_lines: Option<usize>,
     pub idle_tokens: Option<u64>,
 }
 

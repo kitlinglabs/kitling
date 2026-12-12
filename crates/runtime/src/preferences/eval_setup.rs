@@ -114,7 +114,9 @@ pub enum EvalSetupError {
 pub struct EvalSetup {
     harnesses: BTreeMap<HarnessId, EvalModel>,
     efforts: BTreeMap<HarnessId, EvalEffort>,
+    drafting_harness: HarnessId,
     drafting_model: EvalModel,
+    drafting_effort: Option<EvalEffort>,
     trials_at_once: TrialsAtOnce,
     run_token_budget: Option<NonZeroU64>,
 }
@@ -124,13 +126,20 @@ impl EvalSetup {
         harnesses: BTreeMap<HarnessId, EvalModel>,
         drafting_model: EvalModel,
     ) -> Result<Self, EvalSetupError> {
-        if harnesses.is_empty() {
+        let Some(&first_harness) = harnesses.keys().next() else {
             return Err(EvalSetupError::NoHarness);
-        }
+        };
+        let drafting_harness = if harnesses.contains_key(&HarnessId::ClaudeCode) {
+            HarnessId::ClaudeCode
+        } else {
+            first_harness
+        };
         Ok(Self {
             harnesses,
             efforts: BTreeMap::new(),
+            drafting_harness,
             drafting_model,
+            drafting_effort: None,
             trials_at_once: TrialsAtOnce::ONE,
             run_token_budget: None,
         })
@@ -143,6 +152,21 @@ impl EvalSetup {
         self
     }
 
+    /// Sets the harness used for drafting cases and judging task results, when that harness is
+    /// enabled in this setup; a disabled harness is ignored so evals never invoke one.
+    #[must_use]
+    pub fn with_drafting_harness(mut self, harness: HarnessId) -> Self {
+        if self.harnesses.contains_key(&harness) {
+            self.drafting_harness = harness;
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn with_drafting_effort(mut self, effort: Option<EvalEffort>) -> Self {
+        self.drafting_effort = effort;
+        self
+    }
     #[must_use]
     pub const fn with_trials_at_once(mut self, trials_at_once: TrialsAtOnce) -> Self {
         self.trials_at_once = trials_at_once;
@@ -180,8 +204,18 @@ impl EvalSetup {
     }
 
     #[must_use]
+    pub const fn drafting_harness(&self) -> HarnessId {
+        self.drafting_harness
+    }
+
+    #[must_use]
     pub const fn drafting_model(&self) -> &EvalModel {
         &self.drafting_model
+    }
+
+    #[must_use]
+    pub const fn drafting_effort(&self) -> Option<&EvalEffort> {
+        self.drafting_effort.as_ref()
     }
 
     #[must_use]
@@ -204,11 +238,16 @@ impl EvalSetup {
 
     fn to_file(&self) -> String {
         use std::fmt::Write as _;
-        // Version 2 adds effort lines; a setup without efforts stays version 1, as before.
-        let mut text = String::from(if self.efforts.is_empty() {
-            "version=1"
-        } else {
+        // Version 3 adds drafting_harness and optional drafting_effort; version 2 adds per-harness
+        // effort lines; a setup without those stays version 1.
+        let needs_v3 =
+            self.drafting_harness != HarnessId::ClaudeCode || self.drafting_effort.is_some();
+        let mut text = String::from(if needs_v3 {
+            "version=3"
+        } else if !self.efforts.is_empty() {
             "version=2"
+        } else {
+            "version=1"
         });
         for (harness, model) in &self.harnesses {
             let _ = write!(text, "\nmodel.{}={model}", harness.wire_value());
@@ -216,13 +255,23 @@ impl EvalSetup {
         for (harness, effort) in &self.efforts {
             let _ = write!(text, "\neffort.{}={effort}", harness.wire_value());
         }
+        if needs_v3 {
+            let _ = write!(
+                text,
+                "\ndrafting_harness={}",
+                self.drafting_harness.wire_value()
+            );
+            if let Some(effort) = &self.drafting_effort {
+                let _ = write!(text, "\ndrafting_effort={effort}");
+            }
+        }
         let _ = write!(
             text,
             "\ndrafting_model={}\ntrials_at_once={}\nrun_tokens={}",
             self.drafting_model,
             self.trials_at_once.get(),
             self.run_token_budget
-                .map_or_default(|tokens| tokens.to_string()),
+                .map_or_else(String::new, |tokens| tokens.to_string()),
         );
         text
     }
@@ -250,29 +299,60 @@ impl EvalSetup {
             }
         }
         let version = fields.get("version").copied();
+        let has_drafting_harness = fields.contains_key("drafting_harness");
+        let has_drafting_effort = fields.contains_key("drafting_effort");
+        let expected_fields =
+            4 + usize::from(has_drafting_harness) + usize::from(has_drafting_effort);
         let readable = match version {
-            Some("1") => efforts.is_empty(),
-            Some("2") => efforts
-                .keys()
-                .all(|harness| harnesses.contains_key(harness)),
+            Some("1") => efforts.is_empty() && !has_drafting_harness && !has_drafting_effort,
+            Some("2") => {
+                efforts
+                    .keys()
+                    .all(|harness| harnesses.contains_key(harness))
+                    && !has_drafting_harness
+                    && !has_drafting_effort
+            }
+            Some("3") => {
+                efforts
+                    .keys()
+                    .all(|harness| harnesses.contains_key(harness))
+                    && has_drafting_harness
+            }
             _ => false,
         };
-        if fields.len() != 4 || !readable {
+        if fields.len() != expected_fields || !readable {
             return None;
         }
+        let drafting_harness = if let Some(raw) = fields.get("drafting_harness").copied() {
+            let harness = HarnessId::built_in(raw)?;
+            if !harnesses.contains_key(&harness) {
+                return None;
+            }
+            Some(harness)
+        } else {
+            None
+        };
+        let drafting_effort = if let Some(raw) = fields.get("drafting_effort").copied() {
+            Some(EvalEffort::new(raw).ok()?)
+        } else {
+            None
+        };
         let drafting_model = EvalModel::new(fields.get("drafting_model")?).ok()?;
         let trials_at_once = TrialsAtOnce::new(fields.get("trials_at_once")?.parse().ok()?)?;
         let run_token_budget = match fields.get("run_tokens").copied()? {
             "" => None,
             tokens => Some(tokens.parse::<NonZeroU64>().ok()?),
         };
-        Some(
-            Self::new(harnesses, drafting_model)
-                .ok()?
-                .with_efforts(efforts)
-                .with_trials_at_once(trials_at_once)
-                .with_run_token_budget(run_token_budget),
-        )
+        let mut setup = Self::new(harnesses, drafting_model)
+            .ok()?
+            .with_efforts(efforts)
+            .with_drafting_effort(drafting_effort)
+            .with_trials_at_once(trials_at_once)
+            .with_run_token_budget(run_token_budget);
+        if let Some(harness) = drafting_harness {
+            setup = setup.with_drafting_harness(harness);
+        }
+        Some(setup)
     }
 }
 

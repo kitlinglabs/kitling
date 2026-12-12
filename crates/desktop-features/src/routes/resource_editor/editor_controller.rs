@@ -5,7 +5,6 @@
 //! shell, which subscribes to [`ResourceEditorEvent`] for what a save, an import, or a discard
 //! leads to.
 
-use crate::routes::library::library_projection::KindFilter;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resource_editor::controller::ResourceCreation;
@@ -24,7 +23,8 @@ use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Wi
 pub(crate) enum ResourceEditorEvent {
     Saved {
         resource_id: ResourceId,
-        return_scope: KindFilter,
+        /// The kind of a Resource just created; `None` after an edit, which stays where it is.
+        created: Option<domain::resource::ResourceKind>,
         read_model: std::sync::Arc<LibraryStatusReadModel>,
     },
     Imported {
@@ -111,6 +111,7 @@ impl ResourceEditorController {
                 | ResourceRouteEvent::ShowProject(_)
                 | ResourceRouteEvent::OpenEvalSheet(_)
                 | ResourceRouteEvent::SeeEvalCases(_)
+                | ResourceRouteEvent::OpenInEvals(_)
                 | ResourceRouteEvent::OpenResource(_)
                 | ResourceRouteEvent::ShowTag(_) => {}
             },
@@ -120,8 +121,8 @@ impl ResourceEditorController {
             window,
             |this, _, event, window, cx| match event {
                 VersionHistoryEvent::UseVersion => this.use_instruction_version(window, cx),
-                // An instruction has no permissions to allow.
-                VersionHistoryEvent::AllowPermissions => {}
+                // An instruction has no permissions to allow, and no evals.
+                VersionHistoryEvent::AllowPermissions | VersionHistoryEvent::OpenInEvals => {}
             },
         ));
         // The sheet's title and the Settings page header show Version history once earlier

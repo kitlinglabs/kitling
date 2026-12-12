@@ -1,7 +1,7 @@
 //! Opening and watching the Library, project adding, and Setup's automatic adoption of
 //! discovered resources, on the window's Library session.
 
-use super::{LibrarySessionController, LibrarySessionEvent};
+use super::{LibraryConnectionTask, LibrarySessionController, LibrarySessionEvent};
 use crate::features::library_unavailable::UnavailableScreen;
 use crate::presenters::user_operation_error;
 use crate::routes::library::library_route::LibraryRoute;
@@ -18,7 +18,7 @@ use engine::{
     mutations::{LibraryMutation, MutationOutcome},
     read_models::SourceRefreshResult,
 };
-use gpui::{App, AppContext as _, Context, Window};
+use gpui::{App, Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::LibraryMutationUpdate;
 use std::path::Path;
@@ -115,7 +115,7 @@ impl LibrarySessionController {
                         cx.emit(LibrarySessionEvent::ProjectAdded(
                             WorkspaceSelection::Project(project_id),
                         ));
-                        this.queue_refresh(true, cx);
+                        this.queue_refresh(cx);
                         window.push_notification(Notification::success("Project added"), cx);
                     }
                     Ok(LibraryMutationUpdate::Completed { .. }) => {
@@ -157,40 +157,22 @@ impl LibrarySessionController {
             return;
         };
         let task = cx.spawn_in(window, async move |this, cx| {
-            // Whether the folder is there is read off the foreground: it may be on a slow volume.
-            let folder_exists = |cx: &mut gpui::AsyncWindowContext| {
-                let root = data_root.clone();
-                cx.background_spawn(async move { root.is_dir() })
-            };
-            let exists = folder_exists(cx).await;
-            let Ok(current) = this.update(cx, |this, cx| {
-                let current = this.data_root() == Some(data_root.as_path());
-                if current {
-                    this.set_status(super::updates::library_folder_status(exists), cx);
-                }
-                current
-            }) else {
-                return;
-            };
-            if !current {
-                return;
-            }
             let registered = registration.await;
-            let exists = folder_exists(cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // A Library switch while registering makes this registration stale.
                 if this.data_root() != Some(data_root.as_path()) {
                     return;
                 }
-                let Some((epoch, mailbox)) =
-                    this.attach_library_subscription(exists, registered, cx)
+                let in_use_attempts = this.connection.in_use_attempts();
+                let Some((epoch, mailbox)) = this.attach_library_subscription(registered, cx)
                 else {
-                    this.retry_when_released(window, cx);
+                    this.retry_when_released(in_use_attempts, window, cx);
                     return;
                 };
                 let task = Self::spawn_library_subscription_task(window, cx, epoch, mailbox);
-                this.library_route
-                    .update(cx, |route, _| route.set_subscription_task(task));
+                this.connection = LibraryConnectionTask::Subscribed {
+                    _subscription_task: task,
+                };
                 let library = this
                     .session
                     .subscription()
@@ -203,33 +185,41 @@ impl LibrarySessionController {
                         .update(cx, |requests, cx| requests.watch(library, cx));
                 }
                 if this.source_scan_wanted {
-                    this.queue_refresh(true, cx);
+                    this.queue_refresh(cx);
                 }
             });
         });
-        self.library_route
-            .update(cx, |route, _| route.set_registration_task(task));
+        if let LibraryConnectionTask::Registering {
+            _registration_task: slot,
+            ..
+        } = &mut self.connection
+        {
+            *slot = Some(task);
+        }
     }
 
     /// After an open refused because another copy of Kitling (or the `kitling` command) owns
     /// the Library, opens it again once a backoff passes: 1 s, doubling to at most 30 s. The
     /// screen keeps saying it waits; nothing needs pressing.
-    fn retry_when_released(&mut self, window: &Window, cx: &Context<Self>) {
+    fn retry_when_released(&mut self, attempts: u32, window: &Window, cx: &Context<Self>) {
         if self.unavailable_screen() != Some(UnavailableScreen::InUse) {
             return;
         }
         let delay = IN_USE_RETRY_FIRST
-            .saturating_mul(1 << self.in_use_attempts.min(5))
+            .saturating_mul(1 << attempts.min(5))
             .min(IN_USE_RETRY_MAX);
-        self.in_use_attempts = self.in_use_attempts.saturating_add(1);
-        self.in_use_retry = Some(cx.spawn_in(window, async move |this, cx| {
+        let retry_task = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.unavailable_screen() == Some(UnavailableScreen::InUse) {
                     this.open_library(window, cx);
                 }
             });
-        }));
+        });
+        self.connection = LibraryConnectionTask::WaitingInUse {
+            attempts: attempts.saturating_add(1),
+            _retry_task: retry_task,
+        };
     }
 
     pub(super) fn receive_source_refresh(

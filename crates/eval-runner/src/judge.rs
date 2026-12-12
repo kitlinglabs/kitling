@@ -14,7 +14,7 @@ use engine::eval_trial::{JudgeVerdict, TrialEvent, TrialObservation};
 use harnesses::trial::Env;
 use serde_json::Value;
 
-use super::helper::{ClaudeHelper, HelperError};
+use super::helper::{EvalHelper, HelperError};
 
 const JUDGE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_JUDGED_CHARS: usize = 16 * 1024;
@@ -113,7 +113,7 @@ pub(crate) fn judge_prompt(
 }
 
 pub(crate) fn judge(
-    helper: &ClaudeHelper,
+    helper: &EvalHelper,
     case: &EvalCase,
     criterion: &str,
     observation: &TrialObservation,

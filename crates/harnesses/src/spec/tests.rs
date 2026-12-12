@@ -666,9 +666,15 @@ fn built_in_headless_sections_read_their_tagged_shapes() {
     );
     assert!(
         headless(HarnessId::ClaudeCode)
-            .helper_arguments("haiku", "{}")
+            .helper_arguments("haiku", "{}", "/tmp/schema.json", None)
             .windows(2)
             .any(|pair| pair == ["--json-schema", "{}"])
+    );
+    assert!(
+        headless(HarnessId::Codex)
+            .helper_arguments("gpt-5.6-luna", "{}", "/tmp/schema.json", Some("high"))
+            .windows(2)
+            .any(|pair| pair == ["--output-schema", "/tmp/schema.json"])
     );
     assert_eq!(
         headless(HarnessId::Codex).model_catalog.map(|catalog| (

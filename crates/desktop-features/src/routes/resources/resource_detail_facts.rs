@@ -60,6 +60,8 @@ pub(super) struct DetailTagPicker {
 pub(super) struct FactsStrip {
     /// The Resource's kind (`Skill`, `Agent`, `Command`, `Instruction`).
     pub(super) kind: ResourceKind,
+    /// Whether the Type row shows: only where kinds mix.
+    pub(super) show_type: bool,
     /// The AI harnesses the Resource is currently available in, in display order.
     pub(super) harnesses: Arc<[HarnessId]>,
     /// How Claude Code invokes this Resource (`/kitling:<slug>` or `kitling:<slug>`). `None` for
@@ -110,6 +112,7 @@ impl RenderOnce for FactsStrip {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             kind,
+            show_type,
             harnesses,
             invocation,
             versions,
@@ -174,7 +177,7 @@ impl RenderOnce for FactsStrip {
             .when_some(off_line, |this, line| {
                 this.child(off_line_row(line, view.clone(), cx))
             })
-            .child(type_row(kind, labels, cx))
+            .when(show_type, |this| this.child(type_row(kind, labels, cx)))
             .when(on, |this| {
                 let display = if !harnesses.is_empty() {
                     HarnessesDisplay::Present(harnesses)
@@ -443,6 +446,10 @@ const MARKETPLACE_LABEL: &str = "Shared";
 const FACT_LABEL_WIDTH: f32 = 64.;
 const WIDE_FACT_LABEL_WIDTH: f32 = 76.;
 
+/// An `xsmall` button's own side padding. A borderless button that starts a value moves out by
+/// this much, so its words start where every other value's do.
+const FACT_BUTTON_PADDING: f32 = 4.;
+
 /// One fact: its muted label in a column `labels` wide, then its value. `value_id` names the
 /// value's cell. The cell is a row, so a value such as the Versions text keeps its own width and
 /// starts right after the label; in a plain block it would stretch and centre its words in the
@@ -522,6 +529,7 @@ fn tags_row(
         quiet_button("resource-detail-tag-trigger", cx)
             .label(ADD_TAG_PROMPT)
             .accessibility_label(ADD_TAG_LABEL)
+            .ml(px(-FACT_BUTTON_PADDING))
     } else {
         icon_button(
             "resource-detail-tag-trigger",
@@ -614,6 +622,7 @@ fn versions_row(
             quiet_open_button("resource-versions-fact", versions, cx)
                 .tooltip(VERSION_HISTORY_LABEL)
                 .xsmall()
+                .ml(px(-FACT_BUTTON_PADDING))
                 .min_w_0()
                 .on_click(emit_on_click(
                     view.clone(),

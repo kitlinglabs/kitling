@@ -20,8 +20,9 @@ pub(crate) const DESCRIPTION: &str =
     "Evals run your skills in an AI harness, on your own login and plan. Choose what they run on.";
 pub(crate) const HARNESSES: &str = "AI harnesses";
 pub(crate) const DRAFTING: &str = "Drafting and judging";
-pub(crate) const DRAFTING_DETAIL: &str = "Writes draft cases and checks task results.";
-pub(crate) const CHANGE: &str = "Change";
+pub(crate) const DRAFTING_DETAIL: &str =
+    "Writes draft cases and grades task outputs across all harnesses.";
+pub(crate) const DRAFTING_HARNESS_LABEL: &str = "Harness for drafting and judging";
 pub(crate) const SAVE: &str = "Save and continue";
 pub(crate) const CHOOSE_MODEL: &str = "Choose a model";
 pub(crate) const OTHER_MODEL: &str = "Other model ID";
@@ -36,15 +37,16 @@ pub(crate) fn no_harness() -> String {
     )
 }
 pub(crate) const CHECK_AGAIN: &str = "Check again";
-pub(crate) const NO_CLAUDE_CODE: &str =
-    "Drafting and judging need Claude Code. You can still write cases yourself.";
+pub(crate) const NO_ENABLED_HARNESS: &str =
+    "Enable at least one harness above to draft cases and grade task results.";
+pub(crate) const NO_HELPER_HARNESS: &str =
+    "None of the enabled harnesses can draft or judge yet. You can still write cases yourself.";
 pub(crate) const CHOOSE_HARNESS: &str = "Choose an AI harness for evals to run in.";
 pub(crate) const CHECKING: &str = "Looking for AI harnesses";
 pub(crate) const REFRESH: &str = "Refresh";
 pub(crate) const REFRESH_LABEL: &str = "Refresh AI harnesses";
 pub(crate) const OTHER_MODEL_PLACEHOLDER: &str = "Model ID";
-pub(crate) const NEW_EVALS_RUN_ON: &str = "New evals run on";
-
+pub(crate) const NEW_EVALS_RUN_ON: &str = "Evals run on";
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SetupMode {
     Gate,
@@ -57,8 +59,8 @@ pub(crate) fn choose_model_for(name: &str) -> String {
 }
 
 #[must_use]
-pub(crate) fn drafting_line(model: &str) -> String {
-    format!("{} ({model})", display_name(HarnessId::ClaudeCode))
+pub(crate) fn drafting_line(harness: HarnessId, model: &str) -> String {
+    format!("{} ({model})", display_name(harness))
 }
 
 #[must_use]
@@ -192,15 +194,15 @@ impl SetupPage {
                 catalog: ModelCatalog::of(harness),
             })
             .collect();
-        let claude_code = installed
-            .iter()
-            .find(|harness| harness.harness == HarnessId::ClaudeCode);
-        Self::Form(SetupForm {
+        let mut form = SetupForm {
             rows,
-            drafting: ModelPick::Chosen(EvalModel::default_drafting().as_str().to_owned()),
-            drafting_menu: claude_code.map(|claude| ModelCatalog::of(claude)),
+            drafting_harness: None,
+            drafting: ModelPick::Unchosen,
+            drafting_effort: None,
             attempted: false,
-        })
+        };
+        form.sync_drafting();
+        Self::Form(form)
     }
 }
 
@@ -214,8 +216,6 @@ impl SetupPage {
         let Self::Form(mut form) = Self::of(&harnesses, None) else {
             return Self::Checking;
         };
-        // A saved setup drafts on Claude Code, which the probe hasn't confirmed yet.
-        form.drafting_menu.get_or_insert_with(ModelCatalog::default);
         form.seed(setup);
         Self::Form(form)
     }
@@ -224,27 +224,125 @@ impl SetupPage {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SetupForm {
     pub(crate) rows: Vec<HarnessRow>,
+    pub(crate) drafting_harness: Option<HarnessId>,
     pub(crate) drafting: ModelPick,
-    pub(crate) drafting_menu: Option<ModelCatalog>,
+    pub(crate) drafting_effort: Option<EvalEffort>,
     pub(crate) attempted: bool,
 }
 
+#[must_use]
+pub(crate) fn supports_helper(harness: HarnessId) -> bool {
+    harnesses::spec::spec(harness)
+        .headless
+        .as_ref()
+        .is_some_and(harnesses::spec::HeadlessSpec::supports_helper)
+}
+
+fn default_drafting_model(row: &HarnessRow) -> ModelPick {
+    if row.harness == HarnessId::ClaudeCode {
+        let default = EvalModel::default_drafting().as_str().to_owned();
+        return ModelPick::Chosen(default);
+    }
+    if let ModelPick::Chosen(model) = &row.model {
+        return ModelPick::Chosen(model.clone());
+    }
+    row.catalog
+        .models
+        .first()
+        .map_or(ModelPick::Unchosen, |model| {
+            ModelPick::Chosen(model.id.clone())
+        })
+}
+
 impl SetupForm {
+    /// Enabled (ticked) harnesses that support structured drafting and judging.
+    #[must_use]
+    pub(crate) fn helper_harnesses(&self) -> Vec<&HarnessRow> {
+        self.rows
+            .iter()
+            .filter(|row| row.ticked && supports_helper(row.harness))
+            .collect()
+    }
+
+    /// The currently selected drafting/judging harness row, guaranteed to be ticked and eligible.
+    #[must_use]
+    pub(crate) fn drafting_row(&self) -> Option<&HarnessRow> {
+        let harness = self.drafting_harness?;
+        self.rows
+            .iter()
+            .find(|row| row.harness == harness && row.ticked && supports_helper(row.harness))
+    }
+
+    #[must_use]
+    pub(crate) fn has_ticked_harness(&self) -> bool {
+        self.rows.iter().any(|row| row.ticked)
+    }
+
+    fn sync_drafting(&mut self) {
+        let eligible: Vec<HarnessId> = self
+            .rows
+            .iter()
+            .filter(|row| row.ticked && supports_helper(row.harness))
+            .map(|row| row.harness)
+            .collect();
+        if eligible.is_empty() {
+            self.drafting_harness = None;
+            return;
+        }
+        if let Some(current) = self.drafting_harness
+            && eligible.contains(&current)
+        {
+            return;
+        }
+        let next = eligible[0];
+        self.drafting_harness = Some(next);
+        if let Some(row) = self.rows.iter().find(|row| row.harness == next) {
+            self.drafting = default_drafting_model(row);
+            self.drafting_effort = None;
+        }
+    }
+
     pub(crate) fn toggle(&mut self, harness: HarnessId, ticked: bool) {
         if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
             row.ticked = ticked;
         }
+        self.sync_drafting();
+    }
+
+    pub(crate) fn pick_drafting_harness(&mut self, harness: HarnessId) {
+        let Some(row) = self
+            .rows
+            .iter()
+            .find(|row| row.harness == harness && row.ticked && supports_helper(row.harness))
+        else {
+            return;
+        };
+        if self.drafting_harness == Some(harness) {
+            return;
+        }
+        self.drafting_harness = Some(harness);
+        self.drafting = default_drafting_model(row);
+        self.drafting_effort = None;
     }
 
     pub(crate) fn pick(&mut self, slot: ModelSlot, value: ModelValue) {
         match slot {
             ModelSlot::Harness(harness) => {
                 if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
-                    row.model = value.pick;
+                    row.model = value.pick.clone();
                     row.effort = value.effort;
                 }
+                if self.drafting_harness == Some(harness)
+                    && self.drafting == ModelPick::Unchosen
+                    && let ModelPick::Chosen(model) = value.pick
+                {
+                    self.drafting = ModelPick::Chosen(model);
+                }
             }
-            ModelSlot::Drafting => self.drafting = value.pick,
+            ModelSlot::Drafting => {
+                self.drafting = value.pick;
+                self.drafting_effort = value.effort;
+            }
         }
     }
 
@@ -261,11 +359,19 @@ impl SetupForm {
                 row.effort = None;
             }
         }
+        let drafting_harness = setup.drafting_harness();
         let drafting = setup.drafting_model().as_str();
+        self.drafting_harness = Some(drafting_harness);
         self.drafting = ModelPick::Chosen(drafting.to_owned());
-        if let Some(menu) = &mut self.drafting_menu {
-            menu.offer(drafting);
+        self.drafting_effort = setup.drafting_effort().cloned();
+        if let Some(row) = self
+            .rows
+            .iter_mut()
+            .find(|row| row.harness == drafting_harness)
+        {
+            row.catalog.offer(drafting);
         }
+        self.sync_drafting();
     }
 
     pub(crate) fn carry_over(&mut self, before: &Self) {
@@ -280,32 +386,46 @@ impl SetupForm {
                 row.catalog.offer(model);
             }
         }
+        self.drafting_harness = before.drafting_harness;
         self.drafting = before.drafting.clone();
-        if let (ModelPick::Chosen(model), Some(menu)) = (&self.drafting, &mut self.drafting_menu) {
-            menu.offer(model);
+        self.drafting_effort.clone_from(&before.drafting_effort);
+        if let (Some(harness), ModelPick::Chosen(model)) = (self.drafting_harness, &self.drafting)
+            && let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness)
+        {
+            row.catalog.offer(model);
         }
+        self.sync_drafting();
         self.attempted = before.attempted;
     }
 
     #[must_use]
-    pub(crate) fn drafting_label(&self) -> String {
-        let value = ModelValue {
+    pub(crate) fn drafting_value(&self) -> ModelValue {
+        ModelValue {
             pick: self.drafting.clone(),
-            effort: None,
-        };
-        self.drafting_menu.as_ref().map_or_else(
+            effort: self.drafting_effort.clone(),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn drafting_label(&self) -> String {
+        let value = self.drafting_value();
+        self.drafting_row().map_or_else(
             || ModelCatalog::default().label(&value),
-            |catalog| catalog.label(&value),
+            |row| row.catalog.label(&value),
         )
     }
 
     #[must_use]
     pub(crate) fn drafting_line(&self, typed: &dyn Fn(ModelSlot) -> String) -> String {
-        drafting_line(&match &self.drafting {
-            ModelPick::Chosen(_) => self.drafting_label(),
-            ModelPick::Other => typed(ModelSlot::Drafting).trim().to_owned(),
-            ModelPick::Unchosen => CHOOSE_MODEL.to_owned(),
-        })
+        let harness = self.drafting_harness.unwrap_or(HarnessId::ClaudeCode);
+        drafting_line(
+            harness,
+            &match &self.drafting {
+                ModelPick::Chosen(_) => self.drafting_label(),
+                ModelPick::Other => typed(ModelSlot::Drafting).trim().to_owned(),
+                ModelPick::Unchosen => CHOOSE_MODEL.to_owned(),
+            },
+        )
     }
 
     pub(crate) fn setup(
@@ -339,12 +459,23 @@ impl SetupForm {
                 efforts.insert(row.harness, effort.clone());
             }
         }
-        let drafting = model(ModelSlot::Drafting, &self.drafting, &mut problems);
+        let drafting = if self.drafting_row().is_some() {
+            model(ModelSlot::Drafting, &self.drafting, &mut problems)
+        } else {
+            Some(EvalModel::default_drafting())
+        };
         match (
             EvalSetup::new(models, drafting.unwrap_or_else(EvalModel::default_drafting)),
             problems.is_empty(),
         ) {
-            (Ok(setup), true) => Ok(setup.with_efforts(efforts)),
+            (Ok(mut setup), true) => {
+                if let Some(harness) = self.drafting_harness {
+                    setup = setup.with_drafting_harness(harness);
+                }
+                Ok(setup
+                    .with_efforts(efforts)
+                    .with_drafting_effort(self.drafting_effort.clone()))
+            }
             _ => Err(problems),
         }
     }

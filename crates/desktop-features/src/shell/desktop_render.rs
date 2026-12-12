@@ -25,8 +25,9 @@ use gpui::{
     App, Context, Div, Entity, ExternalPaths, FocusHandle, Focusable as _, IntoElement, Role,
     Stateful, StyleRefinement, Subscription, Window, div, prelude::*, px,
 };
+use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, TitleBar, h_flex, progress::Progress,
+    ActiveTheme as _, Disableable as _, IconName, TitleBar, h_flex, progress::Progress,
 };
 #[cfg(feature = "dev-fps")]
 use gpui_fps::{FpsMonitor, FpsOverlay};
@@ -90,9 +91,10 @@ mod fps_budget {
     }
 }
 
-/// The titlebar controls: the sidebar toggle, Back and Forward, the create action, and search.
-/// The shell places this view, cached, in the sidebar's strip while the sidebar is shown and in
-/// the content titlebar once it is hidden. It observes the shell state it shows, so it
+/// The titlebar controls: the sidebar toggle and Back and Forward, the window's own chrome. Quick
+/// open and New sit in the sidebar's utility row below; while the sidebar is hidden, New moves
+/// here so creating stays a click away. The shell places this view, cached, in the sidebar's
+/// strip while the sidebar is shown and in the content titlebar once it is hidden. It observes the shell state it shows, so it
 /// re-renders only when that changes. Its buttons dispatch the shell's actions on the shell
 /// root's focus handle, so a click reaches the shell's handlers whatever holds focus.
 pub(crate) struct TitlebarControlsView {
@@ -166,45 +168,29 @@ impl TitlebarControlsView {
             .child(forward)
             .into_any_element()
     }
+}
 
-    fn render_search_action(root_focus: FocusHandle, cx: &App) -> gpui::AnyElement {
-        sidebar_icon_button("titlebar-search", "Search Library", IconName::Search, cx)
-            .when_some(
-                keyshortcut(&OpenGlobalSearch, "Kitling", cx),
-                gpui::StatefulInteractiveElement::aria_keyshortcuts,
-            )
-            .tooltip_with_action("Search Library", &OpenGlobalSearch, Some("Kitling"))
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                root_focus.dispatch_action(&OpenGlobalSearch, window, cx);
-            })
-            .into_any_element()
-    }
-
-    fn render_create_action(route: Route, root_focus: FocusHandle, cx: &App) -> gpui::AnyElement {
-        let label = match route {
-            Route::Prompts => "New prompt",
-            Route::Contexts => "New context",
-            _ => "New resource",
-        };
-        sidebar_icon_button(
-            "titlebar-create-resource",
-            label,
-            Icon::empty().path("ui/compose.svg"),
-            cx,
-        )
+/// New (⌘N): the one create control, in the sidebar's utility row and, while the sidebar is
+/// hidden, in the titlebar. What it creates follows the page.
+pub(crate) fn create_action(
+    id: &'static str,
+    root_focus: FocusHandle,
+    cx: &App,
+) -> gpui::AnyElement {
+    sidebar_icon_button(id, NEW_LABEL, IconName::Plus, cx)
         .when_some(
             keyshortcut(&NewResource, "Kitling", cx),
             gpui::StatefulInteractiveElement::aria_keyshortcuts,
         )
-        .tooltip_with_action(label, &NewResource, Some("Kitling"))
+        .tooltip_with_action(NEW_LABEL, &NewResource, Some("Kitling"))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             root_focus.dispatch_action(&NewResource, window, cx);
         })
         .into_any_element()
-    }
 }
+
+pub(crate) const NEW_LABEL: &str = "New";
 
 impl Render for TitlebarControlsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -219,7 +205,7 @@ impl Render for TitlebarControlsView {
             .size_full()
             .items_center()
             .gap(SIDEBAR_MEASUREMENTS.titlebar_group_gap_pixels());
-        // Settings' sidebar does not collapse and Settings has nothing to create or search.
+        // Settings' sidebar does not collapse and Settings has nothing to create.
         if route == Route::Settings {
             return bar
                 .child(self.render_navigation_controls(cx))
@@ -228,15 +214,9 @@ impl Render for TitlebarControlsView {
         let root_focus = self.root_focus(cx);
         bar.child(sidebar_toggle(collapsed, root_focus.clone(), cx))
             .child(self.render_navigation_controls(cx))
-            .child(
-                h_flex()
-                    .id("titlebar-actions")
-                    .items_center()
-                    .gap(SIDEBAR_MEASUREMENTS.titlebar_control_gap_pixels())
-                    .flex_none()
-                    .child(Self::render_create_action(route, root_focus.clone(), cx))
-                    .child(Self::render_search_action(root_focus, cx)),
-            )
+            .when(collapsed, |bar| {
+                bar.child(create_action("titlebar-create-resource", root_focus, cx))
+            })
             .into_any_element()
     }
 }
@@ -376,7 +356,7 @@ impl KitlingDesktop {
 
     pub(crate) fn find_in_page(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.shell_state().read(cx).route() {
-            Route::Resources if !self.editor_open(cx) => {
+            route if route.is_library() && !self.editor_open(cx) => {
                 let collection = self.resource_route.read(cx).collection_view().clone();
                 collection.update(cx, |collection, cx| collection.focus_search(window, cx));
             }
@@ -405,12 +385,18 @@ impl KitlingDesktop {
             Route::Contexts => self
                 .context_view(window, cx)
                 .update(cx, |view, cx| view.create_collection(window, cx)),
+            Route::Instructions => {
+                let view = self.instructions_view(window, cx);
+                view.update(cx, |view, cx| view.create_for_next_harness(window, cx));
+            }
+            // A Project's tab names the kind; elsewhere a Skill.
             _ => {
-                let model = self.library_route.read(cx).model();
-                let kind = model
+                let kind = self
+                    .library_route
+                    .read(cx)
+                    .model()
                     .kind_filter
                     .resource_kind()
-                    .filter(|_| model.kind_operator == engine::queries::ResourceFilterOperator::Is)
                     .unwrap_or(ResourceKind::Skill);
                 self.new_resource_of_kind(kind, window, cx);
             }
@@ -504,7 +490,11 @@ impl KitlingDesktop {
                 || div().into_any_element(),
                 |view| cached_unless_a11y(view, StyleRefinement::default().size_full(), window),
             ),
-            Route::Resources => self
+            Route::Instructions => self.instructions_view.clone().map_or_else(
+                || div().into_any_element(),
+                |view| cached_unless_a11y(view, StyleRefinement::default().size_full(), window),
+            ),
+            Route::Skills | Route::Agents | Route::Commands | Route::Project => self
                 .resource_route
                 .read(cx)
                 .view()
@@ -545,7 +535,11 @@ impl KitlingDesktop {
                 .into_any_element(),
             // The shell places the sidebar; its width is the frame's, so the cached layout
             // matches what the view draws.
-            Route::Resources
+            Route::Skills
+            | Route::Agents
+            | Route::Commands
+            | Route::Instructions
+            | Route::Project
             | Route::Prompts
             | Route::Contexts
             | Route::Discover
@@ -571,20 +565,32 @@ impl KitlingDesktop {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let unavailable =
-            route != Route::Settings && self.library.read(cx).unavailable_screen().is_some();
-        if unavailable || route == Route::Setup {
-            let content = if unavailable {
-                cached_unless_a11y(
-                    self.library_unavailable.clone(),
-                    StyleRefinement::default().size_full(),
-                    window,
-                )
+        let gate = self.library.read(cx).gate().read(cx).gate();
+        let gated = route != Route::Settings && gate.blocks_workspace();
+        if gated || route == Route::Setup {
+            let content = if gated {
+                match gate {
+                    crate::features::library_unavailable::LibraryGate::OpeningQuiet => div()
+                        .id("library-opening-quiet")
+                        .test_support()
+                        .size_full()
+                        .into_any_element(),
+                    crate::features::library_unavailable::LibraryGate::Unavailable(_) => {
+                        cached_unless_a11y(
+                            self.library_unavailable.clone(),
+                            StyleRefinement::default().size_full(),
+                            window,
+                        )
+                    }
+                    crate::features::library_unavailable::LibraryGate::Workspace => {
+                        unreachable!("gated implies gate.blocks_workspace()")
+                    }
+                }
             } else {
                 self.render_route_content(route, window, cx)
             };
             return div()
-                .id(if unavailable {
+                .id(if gated {
                     "library-unavailable-window"
                 } else {
                     "setup-window"
@@ -619,10 +625,11 @@ impl KitlingDesktop {
         let sidebar_visible = route == Route::Settings || !sidebar_collapsed;
         // The collection routes' toolbars (search, sort, and their actions) take the titlebar's
         // place, as the Library's filter bar does; Usage and Settings keep a titled column.
-        let content_draws_titlebar = matches!(
-            route,
-            Route::Resources | Route::Prompts | Route::Contexts | Route::Discover
-        );
+        let content_draws_titlebar = route.is_library()
+            || matches!(
+                route,
+                Route::Instructions | Route::Prompts | Route::Contexts | Route::Discover
+            );
         desktop_shell(
             DesktopShellOptions {
                 sidebar: self.render_sidebar(route, sidebar_collapsed, window, cx),
@@ -712,7 +719,10 @@ impl KitlingDesktop {
 
     #[expect(clippy::too_many_lines, reason = "one flat list of action handlers")]
     fn shell_actions(root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
-        root.on_action(cx.listener(Self::show_resources))
+        root.on_action(cx.listener(Self::show_skills))
+            .on_action(cx.listener(Self::show_agents))
+            .on_action(cx.listener(Self::show_commands))
+            .on_action(cx.listener(Self::show_instructions))
             .on_action(cx.listener(Self::show_prompts))
             .on_action(cx.listener(Self::show_discover))
             .on_action(cx.listener(Self::reveal_discover))

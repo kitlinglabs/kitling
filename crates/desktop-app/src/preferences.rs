@@ -6,6 +6,7 @@
 //! single ordered writer in
 //! [`crate::preference_writer`] is the only caller.
 
+use crate::editors::Editor;
 use runtime::preferences::eval_setup::EvalSetup;
 use runtime::preferences::{AgentEvalSettings, AgentWritePolicy, SetupPreferences, WindowFrame};
 use std::path::PathBuf;
@@ -40,9 +41,49 @@ impl ThemePreference {
     }
 }
 
+/// How the Library pages lay out their Resources (Settings › Appearance).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LibraryLayout {
+    #[default]
+    List,
+    Compact,
+    Grid,
+}
+
+impl LibraryLayout {
+    pub const ALL: [Self; 3] = [Self::List, Self::Compact, Self::Grid];
+
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::List => 0,
+            Self::Compact => 1,
+            Self::Grid => 2,
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::List => "List",
+            Self::Compact => "Compact list",
+            Self::Grid => "Grid",
+        }
+    }
+
+    /// Whether this layout is the virtualized list (either density) rather than the grid.
+    #[must_use]
+    pub const fn is_list(self) -> bool {
+        matches!(self, Self::List | Self::Compact)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AppearancePreferences {
     pub theme: ThemePreference,
+    pub library_layout: LibraryLayout,
+    /// The app files open in (Settings › General); `None` is Automatic.
+    pub editor: Option<Editor>,
 }
 
 pub trait PreferenceStore: Send + Sync {

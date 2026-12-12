@@ -3,7 +3,6 @@
 //! saved or imported Resource, and a confirmed global search result.
 
 use crate::actions::NewPrompt;
-use crate::routes::library::library_collection_view::toolbar::ResourceFilterProperty;
 use crate::routes::library::library_collection_view::{
     CreateIntent, ResourceCollectionEvent, ResourceRowAction,
 };
@@ -12,14 +11,13 @@ use crate::routes::library::library_session_controller::LibrarySessionController
 use crate::routes::resource_editor::editor_controller::{
     ResourceEditorController, ResourceEditorEvent,
 };
-use crate::routes::resources::resource_route::ResourceRoute;
 use crate::routes::search::global_search_route::{GlobalSearchRoute, GlobalSearchTarget};
 use crate::routes::settings::settings_route::HeldNavigation;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::shell::navigation::SettingsPage;
 use crate::shell::primary_sidebar::PrimarySidebarEvent;
 use desktop_app::navigation::Route;
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UsageOpen {
@@ -38,7 +36,9 @@ impl KitlingDesktop {
             PrimarySidebarEvent::ShowProject(project_id) => {
                 self.show_project(project_id.clone(), window, cx);
             }
-            PrimarySidebarEvent::ShowTag(tag) => self.show_tag(tag.clone(), window, cx),
+            PrimarySidebarEvent::OpenHarnesses => {
+                self.open_settings_page(SettingsPage::Harnesses, window, cx);
+            }
             PrimarySidebarEvent::OpenAccount => {
                 self.open_settings_page(SettingsPage::Account, window, cx);
             }
@@ -90,38 +90,12 @@ impl KitlingDesktop {
                 });
                 self.record_navigation(previous, cx);
             }
-            ResourceCollectionEvent::KindFilter {
-                filter,
-                clear_harness,
-            } => {
-                if *clear_harness {
-                    self.resource_route
-                        .update(cx, |route, cx| route.set_harness_filter(None, cx));
-                }
+            ResourceCollectionEvent::KindFilter(filter) => {
                 self.activate_filter(*filter, window, cx);
             }
-            ResourceCollectionEvent::HarnessFilter {
-                harness,
-                reset_kind,
-            } => {
-                if *reset_kind {
-                    self.activate_filter(KindFilter::All, window, cx);
-                }
+            ResourceCollectionEvent::HarnessFilter(harness) => {
                 self.resource_route
                     .update(cx, |route, cx| route.set_harness_filter(*harness, cx));
-            }
-            ResourceCollectionEvent::FilterOperator { property, operator } => {
-                let previous = self.navigation_location(cx);
-                self.library_route.update(cx, |route, cx| {
-                    match property {
-                        ResourceFilterProperty::Resource => route.set_kind_operator(*operator),
-                        ResourceFilterProperty::Harness => route.set_harness_operator(*operator),
-                    }
-                    cx.notify();
-                });
-                self.resource_route.update(cx, ResourceRoute::reset_query);
-                self.record_navigation(previous, cx);
-                self.focus_library_collection(window, cx);
             }
             ResourceCollectionEvent::ManageHarnesses => {
                 self.open_settings_page(SettingsPage::Harnesses, window, cx);
@@ -182,20 +156,28 @@ impl KitlingDesktop {
         match event {
             ResourceEditorEvent::Saved {
                 resource_id,
-                return_scope,
+                created,
                 read_model,
             } => {
                 let previous = self.navigation_location(cx);
-                self.library_route.update(cx, |route, cx| {
-                    route.accept_status(read_model.clone());
-                    route.set_kind_filter(*return_scope);
+                let route = self.route_showing_saved(*created, cx);
+                self.library_route.update(cx, |route_state, cx| {
+                    route_state.accept_status(read_model.clone());
+                    // A Project's tab that would hide the new Resource gives way to All.
+                    if route == Route::Project
+                        && created.is_some_and(|kind| {
+                            route_state.model().kind_filter.resource_kind() != Some(kind)
+                        })
+                    {
+                        route_state.set_kind_filter(KindFilter::All);
+                    }
                     cx.notify();
                 });
                 let search = self.library_route.read(cx).model().search.clone();
                 search.update(cx, |state, cx| {
                     state.set_value("", window, cx);
                 });
-                self.set_route(Route::Resources, window, cx);
+                self.set_route(route, window, cx);
                 self.library
                     .update(cx, LibrarySessionController::request_library_resource_page);
                 self.resource_route.update(cx, |route, cx| {
@@ -238,11 +220,8 @@ impl KitlingDesktop {
         self.resource_route.update(cx, |route, cx| {
             route.select(Some(resource_id), cx);
         });
-        self.library_route.update(cx, |route, cx| {
-            route.set_kind_filter(KindFilter::All);
-            cx.notify();
-        });
-        self.set_route(Route::Resources, window, cx);
+        // An import may bring any kind; the Skills page shows the usual one.
+        self.set_route(Route::Skills, window, cx);
         self.resource_route
             .update(cx, |route, cx| route.set_inspector_visible(false, cx));
         let search = self.library_route.read(cx).model().search.clone();
@@ -289,22 +268,108 @@ impl KitlingDesktop {
             route.close();
             cx.notify();
         });
-        if self.route(cx) != Route::Resources {
-            self.set_route(Route::Resources, window, cx);
+        let page = self.page_listing(&resource_id, cx);
+        self.show_resource_on(page, resource_id, window, cx);
+        self.record_navigation(previous, cx);
+    }
+
+    /// Selects a Resource on `page` with its details open. The selection waits for the page to
+    /// list it, so a page still loading does not drop it.
+    fn show_resource_on(
+        &mut self,
+        page: Route,
+        resource_id: domain::identifiers::ResourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.route(cx) != page {
+            self.set_route(page, window, cx);
         }
-        self.library_route.update(cx, |route, cx| {
-            route.set_kind_filter(KindFilter::All);
-            cx.notify();
-        });
         self.resource_route.update(cx, |route, cx| {
-            route.select(Some(resource_id), cx);
+            route.select_saved(resource_id, cx);
             route.set_inspector_visible(true, cx);
         });
         self.library
             .update(cx, LibrarySessionController::request_library_resource_page);
         self.resource_route
             .update(cx, |route, cx| route.request_detail(window, cx));
-        self.record_navigation(previous, cx);
+    }
+
+    /// Opening a Resource by id alone guesses its page; once its details arrive, a Resource of
+    /// another single-kind page moves there, in place of the guess in Back/Forward history.
+    pub(crate) fn follow_detail_to_its_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let route = self.route(cx);
+        if crate::shell::navigation::page_kind(route).is_none() {
+            return;
+        }
+        let Some((resource_id, kind)) = self
+            .resource_route
+            .read(cx)
+            .selected_detail()
+            .map(|detail| (detail.resource.id.clone(), detail.resource.kind))
+        else {
+            return;
+        };
+        // Instructions have no single-kind page of the Library's.
+        if kind == domain::resource::ResourceKind::Instruction {
+            return;
+        }
+        let page = crate::shell::navigation::page_for_kind(kind);
+        if page == route {
+            return;
+        }
+        let history_open = self
+            .resource_route
+            .read(cx)
+            .version_history()
+            .read(cx)
+            .is_open();
+        self.show_resource_on(page, resource_id, window, cx);
+        if history_open {
+            self.resource_route.update(cx, |route, cx| {
+                route.open_version_history(None, window, cx);
+            });
+        }
+        let location = self.navigation_location(cx);
+        self.shell_state()
+            .update(cx, |state, cx| state.replace_current(location, cx));
+    }
+
+    /// The page a saved Resource shows on: a Project's own page when one is open, the page of a
+    /// new Resource's kind, or, after an edit, the Library page already showing.
+    fn route_showing_saved(
+        &self,
+        created: Option<domain::resource::ResourceKind>,
+        cx: &App,
+    ) -> Route {
+        let current = self.route(cx);
+        match created {
+            _ if current == Route::Project => Route::Project,
+            Some(kind) => crate::shell::navigation::page_for_kind(kind),
+            None if current.is_library() => current,
+            None => Route::Skills,
+        }
+    }
+
+    /// The page to open a Resource on before its details say its kind: the kind global search
+    /// listed it with, else the single-kind page already showing, else Skills.
+    /// [`Self::follow_detail_to_its_page`] corrects a guess once the details arrive.
+    fn page_listing(&self, resource_id: &domain::identifiers::ResourceId, cx: &App) -> Route {
+        let searched = self
+            .global_search_route
+            .read(cx)
+            .listed_kind(resource_id)
+            .filter(|kind| *kind != domain::resource::ResourceKind::Instruction);
+        let current = self.route(cx);
+        match searched {
+            Some(kind) => crate::shell::navigation::page_for_kind(kind),
+            None if crate::shell::navigation::page_kind(current).is_some() => current,
+            None => Route::Skills,
+        }
     }
 
     pub(crate) fn open_resource_for_edit(

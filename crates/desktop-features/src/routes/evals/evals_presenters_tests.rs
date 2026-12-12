@@ -148,6 +148,9 @@ pub(in crate::routes::evals) fn card(summary: EvalSummary, previous: bool) -> Ev
             check: QualityCheck::HasExample,
             passed: false,
         }],
+        security_flags: Vec::new(),
+        entrypoint_lines: None,
+        idle_tokens: None,
         history: vec![(5, 97), (6, 86)],
         ran_on: vec![EvalRanOn {
             effort: None,
